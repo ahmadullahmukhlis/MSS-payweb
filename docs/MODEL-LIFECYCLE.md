@@ -1,0 +1,6 @@
+# Model tools
+
+Use `from pyweb.model_tools import fill, boolean, decimal, observe`.
+Declare `__fillable__` as an explicit allowlist of mapped column names and `__casts__` as a mapping of fields to trusted conversion functions. Then call `fill(Product(), validated_data).save(session)`. Existing constructors and create/save APIs are unchanged and are not mass-assignment guards. Always authorize and validate input first. The boolean and decimal casts reject ambiguous values; decimal deliberately rejects binary floats. Casts run before assignment; custom attribute setters may still fail during assignment.
+
+Register an observer with `observe(Product, observer)` during startup. Callback names: before_insert, after_insert, before_update, after_update, before_delete, after_delete. Callbacks receive the instance and SQLAlchemy connection inside the flush transaction. Soft deletion/restoration are updates. No-op column updates are skipped. Direct SQL and bulk ORM DML do not invoke these mapper callbacks. Do not perform irreversible external side effects or nested session operations in callbacks; after_insert does not mean committed. Use an outbox for post-commit delivery. The returned unregister function is intended for shutdown/tests, not concurrent request mutation.
