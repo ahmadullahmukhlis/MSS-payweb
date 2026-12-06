@@ -8,7 +8,7 @@ from binascii import Error as Base64Error
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from sqlalchemy import String, Integer, ForeignKey, delete
+from sqlalchemy import String, Integer, ForeignKey, delete, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 from .security import BrowserSession, Signer, digest
@@ -40,9 +40,12 @@ class PublicClient:
 class ConfidentialClient(PublicClient):
     """The registered secret is a SHA-256 digest of a random high-entropy secret."""
     secret_digest: str = field(repr=False)
+    refresh_enabled: bool = False
 
     def __post_init__(self):
         super().__post_init__()
+        if type(self.refresh_enabled) is not bool:
+            raise ValueError('refresh_enabled must be boolean')
         if urlsplit(self.redirect_uri).scheme != 'https':
             raise ValueError('Confidential clients require HTTPS redirects')
         if not isinstance(self.secret_digest,str) or not re.fullmatch(r'[0-9a-f]{64}',self.secret_digest):
@@ -107,6 +110,68 @@ def redirect(uri,**fields):
 
 def pkce(verifier): return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
 
+REFRESH = re.compile(r'[a-f0-9]{32}\.[A-Za-z0-9_-]{43}\Z')
+
+
+def _family_digest(family):
+    return digest('refresh-family:'+family)
+
+
+def _issue_tokens(s, client_id, client, sid, now, expiry, family='', refresh=False):
+    ttl=min(900,expiry-now)
+    access=secrets.token_urlsafe(32)
+    s.add(OAuthGrant(digest=digest(access),kind='access',client_id=client_id,session_id=sid,
+                     redirect_uri=client.redirect_uri,challenge=family,expires=now+ttl))
+    result={'access_token':access,'token_type':'Bearer','expires_in':ttl,'scope':'profile:read'}
+    if refresh:
+        raw=family+'.'+secrets.token_urlsafe(32)
+        s.add(OAuthGrant(digest=digest(raw),kind='refresh',client_id=client_id,session_id=sid,
+                         redirect_uri=client.redirect_uri,challenge=family,expires=expiry))
+        result['refresh_token']=raw
+    return result
+
+
+def _lock_family(s, client_id, client, raw, now):
+    if not isinstance(client,ConfidentialClient) or not client.refresh_enabled or not REFRESH.fullmatch(raw):
+        return None
+    family=raw.split('.',1)[0]
+    # Acquire a write lock on the stable family row BEFORE reading the token.
+    # MySQL reports matched rows via SQLAlchemy; SQLite serializes writers.
+    locked=s.execute(update(OAuthGrant).where(
+        OAuthGrant.digest==_family_digest(family),OAuthGrant.kind=='family',
+        OAuthGrant.client_id==client_id,OAuthGrant.redirect_uri==client.redirect_uri,
+        OAuthGrant.expires>now).values(expires=OAuthGrant.expires)).rowcount
+    if locked!=1:
+        return None
+    row=s.get(OAuthGrant,digest(raw),with_for_update=True)
+    if not row or row.kind not in ('refresh','used_refresh') or row.challenge!=family or row.client_id!=client_id or row.expires<=now:
+        return None
+    return row
+
+
+def _revoke_family(s, client_id, family):
+    s.execute(delete(OAuthGrant).where(OAuthGrant.client_id==client_id,OAuthGrant.challenge==family,
+              OAuthGrant.kind.in_(('family','refresh','used_refresh','access'))))
+
+
+def _rotate(s, client_id, client, raw, now):
+    row=_lock_family(s,client_id,client,raw,now)
+    if row is None:
+        return None
+    family=row.challenge
+    if row.kind=='used_refresh':
+        _revoke_family(s,client_id,family)
+        return None
+    session=s.get(BrowserSession,row.session_id)
+    if not session or session.expires<=now:
+        _revoke_family(s,client_id,family)
+        return None
+    sid,expiry=row.session_id,min(row.expires,session.expires)
+    row.kind='used_refresh'
+    s.execute(delete(OAuthGrant).where(OAuthGrant.client_id==client_id,
+        OAuthGrant.challenge==family,OAuthGrant.kind=='access'))
+    return _issue_tokens(s,client_id,client,sid,now,expiry,family,refresh=True)
+
 class OAuthServer:
     def __init__(self,auth,clients,signing_key):
         self.db=auth.db; self.auth=auth; self.clients=dict(clients); self.signer=Signer(signing_key)
@@ -134,7 +199,8 @@ class OAuthServer:
             except ValueError: return error('invalid_request')
             sid=browser(request)
             token=self.signer.sign({'purpose':'oauth-consent','sid':sid,'data':data},ttl=180)
-            return HTMLResponse('<!doctype html><html lang="en"><meta charset="utf-8"><title>Authorize application</title><h1>Authorize '+escape(client.name)+'</h1><p>Allow access to your PyWeb user identifier (profile:read)?</p><form method="post"><input type="hidden" name="consent" value="'+escape(token,quote=True)+'"><button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Deny</button></form></html>',headers=SAFE)
+            refresh_notice=' The backend may renew this access until your session expires.' if isinstance(client,ConfidentialClient) and client.refresh_enabled else ''
+            return HTMLResponse('<!doctype html><html lang="en"><meta charset="utf-8"><title>Authorize application</title><h1>Authorize '+escape(client.name)+'</h1><p>Allow access to your PyWeb user identifier (profile:read)?'+refresh_notice+'</p><form method="post"><input type="hidden" name="consent" value="'+escape(token,quote=True)+'"><button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Deny</button></form></html>',headers=SAFE)
         @self.router.post('/authorize')
         async def consent(request:Request):
             limited(request); sid=browser(request)
@@ -163,21 +229,32 @@ class OAuthServer:
             limited(request)
             try: data=await form(request)
             except (ValueError,UnicodeError): return error('invalid_request')
-            if data.get('grant_type')!='authorization_code': return error('unsupported_grant_type')
+            if data.get('grant_type') not in ('authorization_code','refresh_token'): return error('unsupported_grant_type')
             authenticated=client_auth(request,data,self.clients)
             if authenticated is None: return invalid_client()
-            client_id,client=authenticated; verifier=data.get('code_verifier',''); code=data.get('code','')
+            client_id,client=authenticated
+            if data['grant_type']=='refresh_token':
+                if set(data)-{'grant_type','client_id','refresh_token','scope'} or data.get('scope','profile:read')!='profile:read':
+                    return error('invalid_request')
+                with self.db.transaction() as s:
+                    result=_rotate(s,client_id,client,data.get('refresh_token',''),int(time.time()))
+                return JSONResponse(result,headers=SAFE) if result else error('invalid_grant')
+            verifier=data.get('code_verifier',''); code=data.get('code','')
             if not client or data.get('redirect_uri')!=client.redirect_uri or not VERIFIER.fullmatch(verifier) or not code or len(code)>256: return error('invalid_grant')
             with self.db.transaction() as s:
                 row=s.get(OAuthGrant,digest(code)); now=int(time.time())
                 if not row or row.kind!='code' or row.expires<=now or row.client_id!=client_id or row.redirect_uri!=client.redirect_uri or not hmac.compare_digest(row.challenge,pkce(verifier)): return error('invalid_grant')
                 session=s.get(BrowserSession,row.session_id)
                 if not session or session.expires<=now: return error('invalid_grant')
-                sid=row.session_id; ttl=min(900,session.expires-now)
+                sid=row.session_id
                 if s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(code),OAuthGrant.kind=='code',OAuthGrant.expires>now)).rowcount!=1: return error('invalid_grant')
-                access=secrets.token_urlsafe(32)
-                s.add(OAuthGrant(digest=digest(access),kind='access',client_id=client_id,session_id=sid,redirect_uri=client.redirect_uri,challenge='',expires=now+ttl))
-            return JSONResponse({'access_token':access,'token_type':'Bearer','expires_in':ttl,'scope':'profile:read'},headers=SAFE)
+                refresh=isinstance(client,ConfidentialClient) and client.refresh_enabled
+                family=secrets.token_hex(16) if refresh else ''
+                if refresh:
+                    s.add(OAuthGrant(digest=_family_digest(family),kind='family',client_id=client_id,
+                                     session_id=sid,redirect_uri=client.redirect_uri,challenge=family,expires=session.expires))
+                result=_issue_tokens(s,client_id,client,sid,now,session.expires,family,refresh)
+            return JSONResponse(result,headers=SAFE)
         @self.router.get('/profile')
         def profile(request:Request):
             value=request.headers.get('authorization',''); scheme,_,raw=value.partition(' ')
@@ -195,9 +272,15 @@ class OAuthServer:
             except (ValueError,UnicodeError): return error('invalid_request')
             authenticated=client_auth(request,data,self.clients)
             if authenticated is None: return invalid_client()
-            client_id,_=authenticated
+            client_id,client=authenticated
             if not data.get('token') or len(data['token'])>256: return error('invalid_request')
-            with self.db.transaction() as s: s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(data['token']),OAuthGrant.kind=='access',OAuthGrant.client_id==client_id))
+            with self.db.transaction() as s:
+                raw=data['token']
+                if REFRESH.fullmatch(raw):
+                    row=_lock_family(s,client_id,client,raw,int(time.time()))
+                    if row is not None: _revoke_family(s,client_id,row.challenge)
+                else:
+                    s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(raw),OAuthGrant.kind=='access',OAuthGrant.client_id==client_id))
             return JSONResponse({},headers=SAFE)
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(OAuthGrant).where(OAuthGrant.expires<=int(time.time()))).rowcount
