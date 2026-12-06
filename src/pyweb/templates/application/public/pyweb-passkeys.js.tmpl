@@ -1,0 +1,65 @@
+// PyWeb's same-origin passkey browser client. Never persist access or CSRF tokens here.
+function support() {
+  if (!globalThis.isSecureContext || !globalThis.PublicKeyCredential ||
+      !navigator.credentials ||
+      typeof PublicKeyCredential.parseCreationOptionsFromJSON !== 'function' ||
+      typeof PublicKeyCredential.parseRequestOptionsFromJSON !== 'function') {
+    throw new Error('A secure context and a compatible WebAuthn browser are required');
+  }
+}
+
+async function request(path, {method='GET', data, token, csrf}={}) {
+  const headers = {'Accept': 'application/json'};
+  if (data !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  const response = await fetch(path, {
+    method, headers, credentials:'same-origin', cache:'no-store',
+    redirect:'error', body:data === undefined ? undefined : JSON.stringify(data)
+  });
+  if (!response.ok) throw new Error('Account request failed (' + response.status + ')');
+  return response.status === 204 ? undefined : response.json();
+}
+
+export async function enrollPasskey({token, password, otp}){
+  support();
+  if (!token) throw new Error('Authentication required');
+  const start = await request('/api/auth/passkeys/enroll/start', {method:'POST', token, data:{password, otp}});
+  const credential = await navigator.credentials.create({
+    publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(start.options)
+  });
+  if (!credential || typeof credential.toJSON !== 'function') throw new Error('No compatible credential returned');
+  return request('/api/auth/passkeys/enroll/finish', {method:'POST', token,
+    data:{ceremony:start.ceremony, credential:credential.toJSON()}});
+}
+
+export async function signInWithPasskey(email){
+  support();
+  const start = await request('/api/auth/passkeys/login/start', {method:'POST', data:{email}});
+  const credential = await navigator.credentials.get({
+    publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(start.options)
+  });
+  if (!credential || typeof credential.toJSON !== 'function') throw new Error('No compatible credential returned');
+  return request('/api/auth/passkeys/login/finish', {method:'POST',
+    data:{email, ceremony:start.ceremony, credential:credential.toJSON()}});
+}
+
+export async function listPasskeys(token){
+  if (!token) throw new Error('Authentication required');
+  return request('/api/auth/passkeys', {token});
+}
+
+export async function removePasskey({id,token,password,otp}){
+  if (!token || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(id))
+    throw new Error('Authentication and a valid credential ID required');
+  return request('/api/auth/passkeys/'+encodeURIComponent(id), {method:'DELETE', token, data:{password,otp}});
+}
+
+export async function sessionUser(){
+  return request('/api/auth/session/me');
+}
+
+export async function signOutSession(csrf){
+  if (!csrf) throw new Error('CSRF token required');
+  return request('/api/auth/session/logout', {method:'POST', csrf});
+}

@@ -46,6 +46,7 @@ def main(argv=None):
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
+    sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
@@ -71,6 +72,10 @@ def main(argv=None):
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
+        elif cmd=='passkeys:install':
+            from .passkey_client import install
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install(Path.cwd()))
         elif cmd=='components:install':
             from .reactive_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
