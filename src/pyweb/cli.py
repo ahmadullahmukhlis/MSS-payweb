@@ -8,6 +8,10 @@ def project():
     sys.path.insert(0,str(Path.cwd()))
     return importlib.import_module('main')
 GENERATORS={
+
+'resource':('resources','from pydantic import BaseModel\nfrom pyweb.resources import Resource\n\nclass {name}Fields(BaseModel):\n    id: int\n\nclass {name}(Resource):\n    schema = {name}Fields\n'),
+'observer':('observers','class {name}:\n    def after_insert(self, target, connection):\n        pass\n'),
+'validator':('requests','from pyweb.validation import Validator\n\nclass {name}(Validator):\n    def __init__(self):\n        super().__init__({{}}, reject_unknown=True)\n'),
 'controller':('controllers','class {name}:\n    def index(self):\n        return {{"message": "{name}"}}\n'),
 'model':('models','from pyweb import Model\nfrom sqlalchemy.orm import Mapped, mapped_column\n\nclass {name}(Model):\n    __tablename__ = "{table}"\n    id: Mapped[int] = mapped_column(primary_key=True)\n'),
 'middleware':('middleware','from starlette.middleware.base import BaseHTTPMiddleware\n\nclass {name}(BaseHTTPMiddleware):\n    async def dispatch(self, request, call_next):\n        return await call_next(request)\n'),
