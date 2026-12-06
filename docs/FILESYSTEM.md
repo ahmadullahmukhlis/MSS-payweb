@@ -1,0 +1,5 @@
+# Local filesystem
+
+Storage(root) retains put/get/delete and adds streaming uploads with an optional byte limit, open_read, exists, metadata, copy, move and recursive files listing. A failed stream leaves the previous destination unchanged. Uploads use an owner-only temporary file and atomic replacement. Copy and move overwrite an existing file; move requires the same filesystem. Paths must be relative and cannot traverse parents or existing symbolic links. Absolute paths and backslashes are rejected.
+
+Use an application-controlled storage root that is not writable by untrusted local users. The path checks are not a sandbox against concurrent symlink replacement or hardlinks created by another local process. Enforce authorization, content validation and request/upload limits at the HTTP boundary. Do not expose the private disk directly through the web server. File listings are recursive and intended for bounded application directories. The S3 adapter is unchanged; remote copy/move, signed URLs and disk configuration remain future work.
