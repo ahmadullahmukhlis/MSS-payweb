@@ -4,11 +4,12 @@ The caller must require recent authentication for enrollment and rate-limit cere
 import secrets, time, hashlib
 from sqlalchemy import String, Text, Integer, LargeBinary, ForeignKey, delete, update, select
 from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy.dialects.mysql import VARCHAR
 from .database import Model
 
 class Passkey(Model):
     __tablename__='pyweb_passkeys'
-    id:Mapped[str]=mapped_column(String(1024),primary_key=True)
+    id:Mapped[str]=mapped_column(String(1024).with_variant(VARCHAR(1024,charset='ascii',collation='ascii_bin'),'mysql'),primary_key=True)
     user_id:Mapped[int]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
     public_key:Mapped[bytes]=mapped_column(LargeBinary)
     sign_count:Mapped[int]=mapped_column(Integer)
