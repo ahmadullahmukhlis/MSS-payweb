@@ -1,0 +1,23 @@
+name: Frontend starter builds
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        starter: [angular, next, nuxt, react, vue, svelte, vanilla]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: pip install -e '.[browser]'
+      - run: pyweb new demo --frontend ${{ matrix.starter }} --install-frontend
+      - run: pyweb build
+        working-directory: demo
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/frontend_browser.py demo ${{ matrix.starter }}

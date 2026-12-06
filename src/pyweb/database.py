@@ -1,0 +1,76 @@
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from sqlalchemy import create_engine, select, event, func, DateTime, inspect, update, delete
+from sqlalchemy.orm import DeclarativeBase, sessionmaker, Mapped, mapped_column, selectinload
+from sqlalchemy.pool import StaticPool
+
+class Model(DeclarativeBase):
+    @classmethod
+    def query(cls,session): return Query(cls,session)
+    @classmethod
+    def find(cls,session,id): return cls.query(session).filter(*[c == v for c,v in zip(inspect(cls).primary_key, (id,) if not isinstance(id,tuple) else id, strict=True)]).first()
+    @classmethod
+    def create(cls,session,**data):
+        obj=cls(**data); session.add(obj); session.flush(); return obj
+    def save(self,session):
+        session.add(self); session.flush(); return self
+    def delete(self,session,*,force=False):
+        if isinstance(self,SoftDeletes) and not force: self.deleted_at=datetime.now(timezone.utc); session.flush()
+        else: session.delete(self); session.flush()
+    def to_dict(self,*,include=None):
+        hidden=set(getattr(self,'__hidden__',())) | {'password_hash','digest','secret'}
+        return {a.key:getattr(self,a.key) for a in inspect(type(self)).column_attrs if a.key not in hidden and (include is None or a.key in include)}
+
+class SoftDeletes:
+    deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
+    def restore(self,session): self.deleted_at=None; session.flush()
+
+class Timestamps:
+    created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
+    updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc),onupdate=lambda:datetime.now(timezone.utc))
+
+class Query:
+    def __init__(self,model,session,statement=None,*,include_deleted=False):
+        self.model=model; self.session=session; self.statement=select(model) if statement is None else statement; self.include_deleted=include_deleted
+    def _new(self,stmt,**kw): return Query(self.model,self.session,stmt,include_deleted=kw.get('include_deleted',self.include_deleted))
+    def _select(self):
+        return self.statement.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else self.statement
+    def where(self,column,value): return self.filter(getattr(self.model,column)==value)
+    def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
+    def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
+    def filter(self,*expressions): return self._new(self.statement.where(*expressions))
+    def with_trashed(self): return self._new(self.statement,include_deleted=True)
+    def only_trashed(self):
+        if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
+        return self.with_trashed().filter(self.model.deleted_at.is_not(None))
+    def with_related(self,*names): return self._new(self.statement.options(*(selectinload(getattr(self.model,n)) for n in names)))
+    def order_by(self,column,descending=False):
+        attr=getattr(self.model,column); return self._new(self.statement.order_by(attr.desc() if descending else attr.asc()))
+    def limit(self,n):
+        if n<0: raise ValueError('Invalid limit')
+        return self._new(self.statement.limit(n))
+    def get(self): return list(self.session.scalars(self._select()).unique())
+    def first(self): return self.session.scalars(self._select().limit(1)).first()
+    def count(self): return self.session.scalar(select(func.count()).select_from(self._select().order_by(None).subquery()))
+    def exists(self): return self.session.scalar(select(self._select().exists()))
+    def paginate(self,page=1,per_page=20):
+        if page<1 or not 1<=per_page<=100: raise ValueError('Invalid pagination')
+        return self._new(self.statement.offset((page-1)*per_page).limit(per_page)).get()
+    def page(self,page=1,per_page=20):
+        items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
+    def scope(self,name,*args,**kwargs): return getattr(self.model,'scope_'+name)(self,*args,**kwargs)
+
+class Database:
+    def __init__(self,url):
+        options={'connect_args':{'check_same_thread':False}} if url.startswith('sqlite') else {}
+        if url in ('sqlite://','sqlite:///:memory:','sqlite+pysqlite:///:memory:'): options['poolclass']=StaticPool
+        self.engine=create_engine(url,pool_pre_ping=True,**options)
+        if self.engine.dialect.name=='sqlite':
+            @event.listens_for(self.engine,'connect')
+            def foreign_keys(conn,_): conn.execute('PRAGMA foreign_keys=ON')
+        self.Session=sessionmaker(bind=self.engine,expire_on_commit=False)
+    @contextmanager
+    def transaction(self):
+        with self.Session.begin() as session: yield session
+    def dependency(self):
+        with self.transaction() as session: yield session

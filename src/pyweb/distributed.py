@@ -1,0 +1,141 @@
+"""Shared database services. Deploy on a shared PostgreSQL database in production."""
+import json, time, secrets
+from sqlalchemy import String, Text, Integer, select, delete, update
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.exc import IntegrityError
+from .database import Model
+
+class CacheEntry(Model):
+    __tablename__ = 'pyweb_cache'
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    expires: Mapped[int] = mapped_column(Integer, index=True)
+
+class Lease(Model):
+    __tablename__ = 'pyweb_leases'
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[int] = mapped_column(Integer, index=True)
+
+class Broadcast(Model):
+    __tablename__ = 'pyweb_broadcasts'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    channel: Mapped[str] = mapped_column(String(160), index=True)
+    payload: Mapped[str] = mapped_column(Text)
+    created: Mapped[int] = mapped_column(Integer, index=True)
+
+class DatabaseCache:
+    def __init__(self, db, namespace='default'):
+        self.db, self.namespace = db, namespace
+    def _key(self, key):
+        key = self.namespace + ':' + key
+        if len(key)>255: raise ValueError('Cache key too long')
+        return key
+    def put(self,key,value,ttl=60):
+        if ttl<1: raise ValueError('Positive TTL required')
+        key=self._key(key); data=dict(value=json.dumps(value,allow_nan=False),expires=int(time.time())+ttl)
+        try:
+            with self.db.transaction() as s:
+                if not s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data)).rowcount:
+                    s.add(CacheEntry(key=key,**data))
+        except IntegrityError:
+            with self.db.transaction() as s:
+                s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data))
+    def get(self,key,default=None):
+        with self.db.transaction() as s:
+            row=s.get(CacheEntry,self._key(key))
+            return json.loads(row.value) if row and row.expires>time.time() else default
+    def forget(self,key):
+        with self.db.transaction() as s: s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key)))
+    def prune(self):
+        with self.db.transaction() as s: return s.execute(delete(CacheEntry).where(CacheEntry.expires<=int(time.time()))).rowcount
+
+class Leases:
+    def __init__(self, db): self.db=db
+    def acquire(self,key,ttl):
+        if ttl<1 or len(key)>255: raise ValueError('Invalid lease')
+        owner=secrets.token_hex(24); now=int(time.time())
+        try:
+            with self.db.transaction() as s:
+                if s.execute(update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owner,expires=now+ttl)).rowcount: return owner
+                if s.get(Lease,key): return None
+                s.add(Lease(key=key,owner=owner,expires=now+ttl))
+            return owner
+        except IntegrityError: return None
+    def release(self,key,owner):
+        with self.db.transaction() as s: return bool(s.execute(delete(Lease).where(Lease.key==key,Lease.owner==owner)).rowcount)
+    def prune(self):
+        with self.db.transaction() as s: return s.execute(delete(Lease).where(Lease.expires<=int(time.time()))).rowcount
+
+class DistributedScheduler:
+    """At most one claim per time slot; missed slots are not replayed. Jobs must be idempotent."""
+    def __init__(self, db): self.leases=Leases(db); self.jobs={}
+    def every(self, name, seconds, callback):
+        if seconds<1 or not name or len(name)>180 or name in self.jobs: raise ValueError('Invalid schedule')
+        self.jobs[name]=(seconds,callback)
+    def tick(self,now=None):
+        now=int(time.time()) if now is None else int(now); ran=[]
+        for name,(seconds,callback) in self.jobs.items():
+            slot=now//seconds
+            if self.leases.acquire(f'schedule:{name}:{slot}',max(60,seconds*2)):
+                callback(); ran.append(name)
+        return ran
+    def work(self):
+        while True: self.tick(); time.sleep(1)
+
+class BroadcastBus:
+    """Durable polling transport, not Redis pub/sub. Application must authorize channels."""
+    def __init__(self,db): self.db=db
+    def publish(self,channel,payload):
+        if not channel or len(channel)>160: raise ValueError('Invalid channel')
+        data=json.dumps(payload,allow_nan=False)
+        if len(data.encode())>65536: raise ValueError('Payload too large')
+        with self.db.transaction() as s: return Broadcast.create(s,channel=channel,payload=data,created=int(time.time())).id
+    def poll(self,channel,after=0,limit=100):
+        if after<0 or not 1<=limit<=100: raise ValueError('Invalid cursor')
+        with self.db.transaction() as s:
+            rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after).order_by(Broadcast.id).limit(limit))
+            return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
+    def prune(self, retention_seconds=86400):
+        if retention_seconds<1: raise ValueError('Invalid retention')
+        with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.created<int(time.time())-retention_seconds)).rowcount
+
+def broadcast_router(bus,current_user,authorize):
+    """Authenticated polling API. Explicitly authorize each requested channel."""
+    from fastapi import APIRouter,Depends,HTTPException,Query
+    router=APIRouter(prefix='/broadcast',tags=['broadcast'])
+    @router.get('/{channel}')
+    def poll(channel:str,after:int=Query(0,ge=0),limit:int=Query(100,ge=1,le=100),user=Depends(current_user)):
+        if len(channel)>160 or not authorize(user,channel): raise HTTPException(403,'Forbidden channel')
+        return bus.poll(channel,after,limit)
+    return router
+
+class RateWindow(Model):
+    __tablename__='pyweb_rate_windows'
+    key:Mapped[str]=mapped_column(String(64),primary_key=True)
+    hits:Mapped[int]=mapped_column(Integer)
+    expires:Mapped[int]=mapped_column(Integer,index=True)
+
+class SharedRateLimiter:
+    """Atomic fixed-window SQL counter shared by application workers.
+    Boundary bursts are possible; apply edge/proxy limits as well.
+    """
+    def __init__(self,db,limit=10,seconds=60,namespace='auth'):
+        if not 1<=limit<=100000 or not 1<=seconds<=86400: raise ValueError('Invalid rate limit')
+        self.db,self.limit,self.seconds,self.namespace=db,limit,seconds,namespace
+    def allow(self,key):
+        import hashlib
+        now=int(time.time()); slot=now//self.seconds
+        identifier=hashlib.sha256(json.dumps([self.namespace,self.seconds,slot,key],separators=(',',':')).encode()).hexdigest()
+        def increment(s):
+            return s.execute(update(RateWindow).where(RateWindow.key==identifier,RateWindow.hits<self.limit).values(hits=RateWindow.hits+1)).rowcount==1
+        try:
+            with self.db.transaction() as s:
+                if increment(s): return True
+                if s.get(RateWindow,identifier): return False
+                s.add(RateWindow(key=identifier,hits=1,expires=(slot+1)*self.seconds));s.flush()
+                return True
+        except IntegrityError:
+            with self.db.transaction() as s: return increment(s)
+    def prune(self):
+        with self.db.transaction() as s: return s.execute(delete(RateWindow).where(RateWindow.expires<=int(time.time()))).rowcount

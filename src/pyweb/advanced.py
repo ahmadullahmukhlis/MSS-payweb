@@ -1,0 +1,78 @@
+"""Small, independently usable framework services; no external service implied."""
+import asyncio, inspect, json, time, threading
+from importlib.metadata import entry_points
+from sqlalchemy import String, Integer, Text, select, or_, delete
+from sqlalchemy.orm import Mapped, mapped_column
+from .database import Model
+from .core import ServiceProvider
+
+class Flag(Model):
+    __tablename__='feature_flags'
+    name:Mapped[str]=mapped_column(String(150),primary_key=True)
+    enabled:Mapped[int]=mapped_column(Integer,default=0)
+class Flags:
+    def __init__(self,db): self.db=db
+    def set(self,name,enabled):
+        with self.db.transaction() as s: s.merge(Flag(name=name,enabled=int(bool(enabled))))
+    def active(self,name):
+        with self.db.transaction() as s:
+            flag=s.get(Flag,name); return bool(flag and flag.enabled)
+
+class Search:
+    """Database substring search with explicit allowlisted fields, not a ranked full-text engine."""
+    def __init__(self,model,fields): self.model=model; self.fields=tuple(fields)
+    def query(self,session,text):
+        if not self.fields or not text.strip(): raise ValueError('Search requires fields and a term')
+        return self.model.query(session).filter(or_(*(getattr(self.model,f).icontains(text,autoescape=True) for f in self.fields)))
+
+class RolePolicy:
+    def __init__(self,permissions): self.permissions={role:frozenset(values) for role,values in permissions.items()}
+    def allows(self,roles,ability): return any(ability in self.permissions.get(role,()) for role in roles)
+
+class Notifications:
+    def __init__(self): self.channels={}
+    def register(self,name,send): self.channels[name]=send
+    def send(self,channels,recipient,message): return {name:self.channels[name](recipient,message) for name in channels}
+
+class Factory:
+    def __init__(self,model,defaults): self.model=model; self.defaults=defaults
+    def make(self,**overrides): return self.model(**{**self.defaults(),**overrides})
+    def create(self,session,**overrides): obj=self.make(**overrides); session.add(obj); session.flush(); return obj
+
+class Metrics:
+    """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
+    def __init__(self,max_routes=1000): self.values={}; self.max_routes=max_routes; self.lock=threading.Lock()
+    def record(self,route,method,status,seconds):
+        with self.lock:
+            key=(route,method,status)
+            if key not in self.values and len(self.values)>=self.max_routes: key=('<other>','*',0)
+            row=self.values.setdefault(key,[0,0.]); row[0]+=1; row[1]+=seconds
+    def snapshot(self):
+        with self.lock: return [{'route':k[0],'method':k[1],'status':k[2],'count':v[0],'duration_seconds':v[1]} for k,v in self.values.items()]
+    def attach(self,app):
+        @app.middleware('http')
+        async def measure(request,call_next):
+            start=time.monotonic(); status=500
+            try:
+                response=await call_next(request); status=response.status_code; return response
+            finally: self.record(getattr(request.scope.get('route'),'path','<unmatched>'),request.method,status,time.monotonic()-start)
+
+class AsyncEvents:
+    def __init__(self): self.listeners={}
+    def listen(self,event,callback): self.listeners.setdefault(event,[]).append(callback)
+    async def dispatch(self,event,payload=None):
+        results=[]
+        for fn in self.listeners.get(event,[]):
+            if inspect.iscoroutinefunction(fn): results.append(await fn(payload))
+            else: results.append(await asyncio.to_thread(fn,payload))
+        return results
+
+def discover_providers(*,allowlist):
+    """Explicit opt-in only: importing a package executes trusted installed code."""
+    providers=[]
+    for ep in entry_points(group='pyweb.providers'):
+        if ep.name in allowlist:
+            provider=ep.load()()
+            if not isinstance(provider,ServiceProvider): raise TypeError('Expected ServiceProvider')
+            providers.append(provider)
+    return providers

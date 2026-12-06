@@ -1,0 +1,108 @@
+import html,re,secrets
+from urllib.parse import urlsplit,parse_qs
+import pytest
+from fastapi.testclient import TestClient
+from pyweb import Application,Database,Model,Settings
+from pyweb.auth import Auth
+from pyweb.oauth import OAuthServer,PublicClient,pkce
+from pyweb.security import Encryption
+from pyweb.release import checks
+from pyweb.passkey_routes import passkey_router
+from pyweb.accounts import AccountState
+from pyweb.passkeys import Passkey
+
+@pytest.fixture
+def setup(tmp_path):
+    db=Database('sqlite:///'+str(tmp_path/'release.sqlite'));Model.metadata.create_all(db.engine)
+    auth=Auth(db,secure_cookies=False,encryption=Encryption([Encryption.key()]))
+    app=Application();app.include_router(auth.router)
+    service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback')},b'x'*32)
+    app.include_router(service.router)
+    auth.limiter.limit=100
+    client=TestClient(app);data={'email':'user@example.org','password':'a-test-password-123'}
+    token=client.post('/auth/register',json=data).json()['access_token'];csrf=client.post('/auth/session/login',json=data).json()['csrf_token']
+    return db,auth,app,client,data,token,csrf
+
+def request_params(verifier):return dict(client_id='demo',redirect_uri='https://client.example/callback',response_type='code',scope='profile:read',state='client-state',code_challenge_method='S256',code_challenge=pkce(verifier))
+def consent(client,params):
+    r=client.get('/oauth/authorize',params=params);assert r.status_code==200
+    assert 'frame-ancestors' in r.headers['content-security-policy']
+    return html.unescape(re.search('name="consent" value="([^"]+)"',r.text)[1])
+def approve(client,params):
+    token=consent(client,params);r=client.post('/oauth/authorize',data={'consent':token,'decision':'allow'},follow_redirects=False);assert r.status_code==303
+    q=parse_qs(urlsplit(r.headers['location']).query);assert q['state']==['client-state']
+    return q['code'][0],token
+
+def exchange(client,params,code,verifier):return client.post('/oauth/token',data=dict(grant_type='authorization_code',client_id=params['client_id'],redirect_uri=params['redirect_uri'],code=code,code_verifier=verifier))
+
+def test_oauth_flow_and_revocation(setup):
+    db,auth,app,client,_,_,_=setup;v=secrets.token_urlsafe(48);p=request_params(v);code,token=approve(client,p)
+    assert client.post('/oauth/authorize',data={'consent':token,'decision':'allow'},follow_redirects=False).status_code==400
+    assert exchange(client,p,code,'x'*43).status_code==400
+    r=exchange(client,p,code,v);assert r.status_code==200;assert r.headers['cache-control']=='no-store'
+    access=r.json()['access_token'];h={'Authorization':'Bearer '+access}
+    assert client.get('/oauth/profile',headers=h).json()=={'user_id':1,'scope':'profile:read'}
+    assert client.get('/auth/me',headers=h).status_code==401
+    assert exchange(client,p,code,v).status_code==400
+    assert client.post('/oauth/revoke',data={'client_id':'other','token':access}).status_code==200
+    assert client.get('/oauth/profile',headers=h).status_code==200
+    assert client.post('/oauth/revoke',data={'client_id':'demo','token':access}).status_code==200
+    assert client.get('/oauth/profile',headers=h).status_code==401
+
+def test_oauth_redirect_and_session_binding(setup):
+    _,_,app,client,_,_,csrf=setup;v=secrets.token_urlsafe(48);p=request_params(v)
+    assert client.get('/oauth/authorize',params={**p,'redirect_uri':'https://client.example.evil/callback'}).status_code==400
+    assert client.get('/oauth/authorize',params={**p,'code_challenge_method':'plain'}).status_code==400
+    assert client.get('/oauth/authorize',params={**p,'scope':'admin'}).status_code==400
+    token=consent(client,p);other=TestClient(app)
+    assert other.post('/oauth/authorize',data={'consent':token,'decision':'allow'},follow_redirects=False).status_code==401
+    code,_=approve(client,p);r=exchange(client,p,code,v);access=r.json()['access_token'];h={'Authorization':'Bearer '+access}
+    assert client.post('/auth/session/logout',headers={'X-CSRF-Token':csrf}).status_code==204
+    assert client.get('/oauth/profile',headers=h).status_code==401
+
+def test_release_check(tmp_path):
+    (tmp_path/'.env').write_text('test');(tmp_path/'.env').chmod(0o644)
+    issues=checks(Settings(environment='production',debug=True,cors_origins=('*',)),{},tmp_path)
+    assert {'debug','key','cors','env_permissions'} <= {i['code'] for i in issues if i['level']=='error'}
+    (tmp_path/'.env').chmod(0o600)
+    assert checks(Settings(environment='production',database_url='postgresql://localhost/db'),{'APP_KEY':Encryption.key()},tmp_path)==[]
+
+def test_passkey_router_orchestration(setup):
+    db,auth,app,client,data,token,_=setup
+    class Stub:
+        def registration_options(self,uid,email): return 'register-ceremony','{"challenge":"mock"}'
+        def register(self,uid,ceremony,credential):
+            assert ceremony=='register-ceremony'
+            with db.transaction() as s:s.add(Passkey(id='demo-key',user_id=uid,public_key=b'mock',sign_count=0))
+            return 'demo-key'
+        def authentication_options(self,uid):return 'login-ceremony','{"challenge":"mock"}'
+        def authenticate(self,uid,ceremony,credential):assert ceremony=='login-ceremony';return uid
+    app.include_router(passkey_router(auth,Stub()));h={'Authorization':'Bearer '+token}
+    assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':'wrong-password-123'}).status_code==401
+    assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':data['password']}).json()['ceremony']=='register-ceremony'
+    assert client.post('/auth/passkeys/enroll/finish',headers=h,json={'ceremony':'register-ceremony','credential':{}}).json()['id']=='demo-key'
+    assert client.get('/auth/passkeys',headers=h).json()==[{'id':'demo-key'}]
+    assert client.post('/auth/passkeys/login/start',json={'email':data['email']}).status_code==200
+    assert client.post('/auth/passkeys/login/finish',json={'email':data['email'],'ceremony':'login-ceremony','credential':{}}).status_code==200
+    with db.transaction() as s:s.add(AccountState(user_id=1,verified=1,mfa_secret='enabled',last_step=0))
+    assert client.post('/auth/passkeys/login/start',json={'email':data['email']}).status_code==400
+
+
+def test_shared_rate_limit(tmp_path,monkeypatch):
+    from pyweb.distributed import SharedRateLimiter
+    db=Database('sqlite:///'+str(tmp_path/'limit.sqlite'));Model.metadata.create_all(db.engine)
+    now=120;monkeypatch.setattr('pyweb.distributed.time.time',lambda:now)
+    a,b=SharedRateLimiter(db,3,60),SharedRateLimiter(db,3,60)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        hits=list(pool.map(lambda i:(a if i%2 else b).allow('shared'),range(12)))
+    assert sum(hits)==3;assert b.allow('different')
+    now=180;assert a.allow('shared');assert b.prune()==2
+
+@pytest.mark.parametrize('kind',['react','vue','svelte','vanilla'])
+def test_vite_auth_starters(tmp_path,monkeypatch,kind):
+    from pyweb.scaffold import new_project
+    monkeypatch.chdir(tmp_path);root=new_project('demo',kind)/'frontend'/'src'
+    assert 'Dashboard' in (root/'account.js').read_text()
+    assert 'Switch to registration' in (root/'account.js').read_text()
+    api=(root/'api.js').read_text(); assert '/auth/me' in api and '/auth/logout' in api and 'authenticate' in api

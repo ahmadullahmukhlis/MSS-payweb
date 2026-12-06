@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "mss-pyweb"
+version = "0.4.0a2"
+description = "Independent Laravel-inspired Python web framework"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "sqlalchemy>=2,<3", "alembic>=1.13,<2", "pydantic>=2,<3", "argon2-cffi>=23,<26", "jinja2>=3.1,<4", "python-dotenv>=1,<2", "httpx>=0.27,<1", "cryptography>=44,<48", "PyJWT>=2.10,<3"]
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+passkeys = ["webauthn>=2.2,<3"]
+browser = ["playwright>=1.50,<2"]
+postgres = ["psycopg[binary]>=3.2,<4"]
+mysql = ["pymysql>=1.1,<2"]
+redis = ["redis>=5,<8"]
+s3 = ["boto3>=1.35,<2"]
+[project.scripts]
+pyweb = "pyweb.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
+[tool.pytest.ini_options]
+pythonpath = ["src"]

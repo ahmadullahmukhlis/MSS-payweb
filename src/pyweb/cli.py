@@ -1,0 +1,174 @@
+import argparse,importlib,sys,re,subprocess,os,time,datetime
+from pathlib import Path
+from . import __version__
+from .scaffold import FRONTENDS,new_project,frontend
+
+def project():
+    if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb application directory')
+    sys.path.insert(0,str(Path.cwd()))
+    return importlib.import_module('main')
+GENERATORS={
+'controller':('controllers','class {name}:\n    def index(self):\n        return {{"message": "{name}"}}\n'),
+'model':('models','from pyweb import Model\nfrom sqlalchemy.orm import Mapped, mapped_column\n\nclass {name}(Model):\n    __tablename__ = "{table}"\n    id: Mapped[int] = mapped_column(primary_key=True)\n'),
+'middleware':('middleware','from starlette.middleware.base import BaseHTTPMiddleware\n\nclass {name}(BaseHTTPMiddleware):\n    async def dispatch(self, request, call_next):\n        return await call_next(request)\n'),
+'provider':('providers','from pyweb import ServiceProvider\n\nclass {name}(ServiceProvider):\n    def register(self, container):\n        pass\n    def boot(self, app):\n        pass\n'),
+'request':('requests','from pydantic import BaseModel\n\nclass {name}(BaseModel):\n    pass\n'),
+'job':('jobs','class {name}:\n    def handle(self, payload):\n        raise NotImplementedError\n'),
+'event':('events','from dataclasses import dataclass\n\n@dataclass\nclass {name}:\n    payload: dict\n'),
+'listener':('listeners','class {name}:\n    def handle(self, event):\n        raise NotImplementedError\n'),
+'service':('services','class {name}:\n    pass\n'),
+'policy':('policies','class {name}:\n    def allows(self, user, resource):\n        return False\n'),
+'notification':('notifications','class {name}:\n    def message(self):\n        raise NotImplementedError\n'),
+'factory':('../database/factories','def {name}():\n    return {{}}\n'),
+'seeder':('../database','def {name}(db):\n    pass\n'),
+}
+def generate(kind,name):
+    if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',name): raise ValueError('Invalid Python identifier')
+    if kind=='migration':
+        target=Path('database/migrations')/(datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')+'_'+name+'.py')
+        content='import sqlalchemy as sa\n\ndef upgrade(op):\n    raise NotImplementedError("Write the schema upgrade")\n\ndef downgrade(op):\n    raise NotImplementedError("Write the schema downgrade")\n'
+    elif kind=='test':
+        target=Path('tests')/('test_'+name.lower()+'.py'); content='def test_'+name.lower()+'():\n    raise NotImplementedError("Write assertions")\n'
+    else:
+        folder,template=GENERATORS[kind]; target=Path('app')/folder/(name+'.py'); content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with target.open('x',encoding='utf-8') as f: f.write(content)
+    return target
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
+    parser.add_argument('--version',action='version',version=__version__)
+    sub=parser.add_subparsers(dest='command',required=True)
+    p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
+    sub.add_parser('components:install',help='Generate reactive component browser client')
+    sub.add_parser('inertia:install',help='Generate React Inertia integration')
+    sub.add_parser('inertia:build',help='Build installed Inertia frontend')
+    sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
+    sub.add_parser('release:check',help='Check local deployment configuration')
+    sub.add_parser('frontend:list', help='List built-in frontend starter kits')
+    for kind in [*GENERATORS,'migration','test']:
+        p=sub.add_parser('make:'+kind);p.add_argument('name')
+    for command in ['dev','serve']:
+        p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
+        if command=='dev':p.add_argument('--with-frontend',action='store_true')
+    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','about','test','build','list']:
+        sub.add_parser(command)
+    p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
+    p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
+    p=sub.add_parser('flag:get');p.add_argument('name')
+    p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
+    args=parser.parse_args(argv);cmd=args.command
+    try:
+        if cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='frontend':
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
+        elif cmd=='components:install':
+            from .reactive_client import install
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install(Path.cwd()))
+        elif cmd=='inertia:install':
+            from .inertia_starter import install
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install(Path.cwd()))
+        elif cmd=='inertia:build':
+            return subprocess.call(['npm','run','build'],cwd='inertia-demo')
+        elif cmd=='frontend:list':
+            for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
+        elif cmd.startswith('make:'): print('Created',generate(cmd[5:],args.name))
+        elif cmd=='list': parser.print_help()
+        elif cmd=='release:check':
+            from .release import checks
+            issues=checks()
+            for issue in issues: print(issue['level'].upper(), issue['code'], issue['message'])
+            if not issues: print('No configuration issues detected; independent review still required')
+            return 1 if any(i['level']=='error' for i in issues) else 0
+        elif cmd=='about': print('PyWeb',__version__,'Python',sys.version.split()[0])
+        elif cmd=='key:generate':
+            from .security import Encryption
+            p=Path('.env')
+            if not Path('main.py').is_file() or not p.is_file(): raise ValueError('Run inside a PyWeb project')
+            data=p.read_text()
+            if re.search(r'^APP_KEY=.+$',data,re.M): raise ValueError('APP_KEY already exists; rotation requires explicit data migration')
+            key='APP_KEY='+Encryption.key()
+            data=re.sub(r'^APP_KEY=$',key,data,flags=re.M) if 'APP_KEY=' in data else data.rstrip()+'\n'+key+'\n'
+            p.write_text(data);p.chmod(0o600);print('Application key generated')
+        elif cmd=='test': return subprocess.call([sys.executable,'-m','pytest'])
+        elif cmd=='build':
+            if not Path('frontend/package.json').is_file(): raise ValueError('No npm frontend found')
+            return subprocess.call(['npm','run','build'],cwd='frontend')
+        elif cmd in ('dev','serve'):
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            import uvicorn
+            process=None
+            if getattr(args,'with_frontend',False):
+                if not Path('frontend/node_modules').exists(): raise ValueError('Run npm install in frontend first')
+                proxy_host='127.0.0.1' if args.host=='0.0.0.0' else ('::1' if args.host=='::' else args.host)
+                if ':' in proxy_host: proxy_host=f'[{proxy_host}]'
+                env={**os.environ,'PYWEB_API_URL':f'http://{proxy_host}:{args.port}'}
+                process=subprocess.Popen(['npm','run','dev'],cwd='frontend',env=env,start_new_session=True)
+            try: uvicorn.run('main:app',host=args.host,port=args.port,reload=cmd=='dev')
+            finally:
+                if process:
+                    import signal
+                    if process.poll() is None: os.killpg(process.pid,signal.SIGTERM)
+                    process.wait(timeout=10)
+        else:
+            app=project()
+            if cmd=='platform:prune':
+                from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
+                print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='route:list':
+                for route in app.app.routes: print(','.join(sorted(getattr(route,'methods',None) or ['WS'])),route.path,route.name)
+            elif cmd.startswith('migrate'):
+                from .migrations import Migrator
+                m=Migrator(app.db)
+                if cmd=='migrate': m.upgrade(); print('Migrations applied')
+                elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
+                else:
+                    for name,done in m.status(): print('Applied' if done else 'Pending',name)
+            elif cmd=='db:seed': importlib.import_module('database.seeders').run(app.db)
+            elif cmd=='queue:stats':
+                import json
+                print(json.dumps(app.queue.stats(),sort_keys=True))
+            elif cmd=='queue:retry':
+                if not app.queue.retry(args.id): raise ValueError('Failed job not found')
+                print('Job queued')
+            elif cmd=='session:prune': print(app.auth.sessions.prune())
+            elif cmd=='auth:providers':
+                for name in ('google','github'):
+                    keys=[os.getenv(name.upper()+'_OAUTH_'+part) for part in ('CLIENT_ID','CLIENT_SECRET','CALLBACK')]
+                    print(name, 'enabled' if all(keys) else 'disabled')
+            elif cmd=='auth:prune':
+                from sqlalchemy import delete
+                from .social import SocialAttempt
+                from .accounts import AccountAction
+                from .auth import Token
+                from .oauth import OAuthGrant
+                from .passkeys import Ceremony
+                with app.db.transaction() as session:
+                    now=int(time.time())
+                    for model in (SocialAttempt,AccountAction,Token,OAuthGrant,Ceremony):
+                        count=session.execute(delete(model).where(model.expires<=now)).rowcount
+                        print(model.__tablename__,count)
+                print('browser_sessions',app.auth.sessions.prune())
+            elif cmd in ('flag:set','flag:get'):
+                from .advanced import Flags
+                flags=Flags(app.db)
+                if cmd=='flag:set': flags.set(args.name,args.value=='on')
+                else: print('on' if flags.active(args.name) else 'off')
+            elif cmd=='queue:work': app.queue.work()
+            elif cmd=='queue:once': print('Processed' if app.queue.once() else 'No pending jobs')
+            elif cmd=='queue:dispatch':
+                import json
+                print(app.queue.dispatch(args.name,json.loads(args.payload)))
+            elif cmd.startswith('schedule:'):
+                scheduler=importlib.import_module('app.schedule').scheduler
+                if cmd=='schedule:work':scheduler.work()
+                else:scheduler.tick()
+        return 0
+    except (ValueError,OSError,subprocess.CalledProcessError) as exc: parser.error(str(exc))
+    except KeyboardInterrupt: return 130
+if __name__=='__main__': raise SystemExit(main())
