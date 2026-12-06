@@ -1,0 +1,67 @@
+"""Application secrets, signed values and server-side browser sessions."""
+import base64, hashlib, hmac, json, secrets, time
+from cryptography.fernet import Fernet, MultiFernet
+from sqlalchemy import String, Integer, ForeignKey, delete
+from sqlalchemy.orm import Mapped, mapped_column
+from fastapi import HTTPException, Request, Response
+from .database import Model
+
+class Encryption:
+    def __init__(self,keys): self.engine=MultiFernet([Fernet(k.encode() if isinstance(k,str) else k) for k in keys])
+    @staticmethod
+    def key(): return Fernet.generate_key().decode()
+    def encrypt(self,data): return self.engine.encrypt(data).decode()
+    def decrypt(self,token,ttl=None): return self.engine.decrypt(token.encode(),ttl=ttl)
+    def rotate(self,token): return self.engine.rotate(token.encode()).decode()
+
+def digest(value): return hashlib.sha256(value.encode()).hexdigest()
+
+class Signer:
+    def __init__(self,key):
+        if len(key)<32: raise ValueError('Signing key must contain at least 32 bytes')
+        self.key=key
+    def sign(self,value,ttl=300):
+        raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':')).encode()).decode()
+        return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
+    def verify(self,token):
+        try:
+            raw,mac=token.rsplit('.',1)
+            if not hmac.compare_digest(hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest(),mac): raise ValueError
+            value,expires=json.loads(base64.urlsafe_b64decode(raw))
+            if expires<=time.time(): raise ValueError
+            return value
+        except (ValueError,TypeError,UnicodeError): raise ValueError('Invalid or expired signature') from None
+
+class BrowserSession(Model):
+    __tablename__='browser_sessions'
+    digest:Mapped[str]=mapped_column(String(64),primary_key=True)
+    user_id:Mapped[int]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
+    csrf:Mapped[str]=mapped_column(String(64))
+    expires:Mapped[int]=mapped_column(Integer,index=True)
+
+class Sessions:
+    def __init__(self,db,*,secure=True,ttl=3600,cookie='pyweb_session'):
+        self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie
+    def create(self,session,user_id,response,previous=None):
+        if previous: session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous)))
+        raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
+        session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+self.ttl))
+        response.set_cookie(self.cookie,raw,max_age=self.ttl,httponly=True,secure=self.secure,samesite='strict',path='/')
+        response.headers['Cache-Control']='no-store'
+        return csrf
+    def current(self,request:Request):
+        raw=request.cookies.get(self.cookie)
+        if not raw: raise HTTPException(401,'Session required')
+        with self.db.transaction() as s:
+            row=s.get(BrowserSession,digest(raw))
+            if not row or row.expires<=time.time(): raise HTTPException(401,'Invalid session')
+            if request.method not in ('GET','HEAD','OPTIONS'):
+                if not hmac.compare_digest(row.csrf,digest(request.headers.get('X-CSRF-Token',''))): raise HTTPException(403,'Invalid CSRF token')
+            return row.user_id
+    def revoke(self,request,response):
+        raw=request.cookies.get(self.cookie)
+        if raw:
+            with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
+        response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
+    def prune(self):
+        with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount

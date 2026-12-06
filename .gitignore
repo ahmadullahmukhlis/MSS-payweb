@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# PyWeb generated files
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.env
+*.sqlite3
+*.egg-info/
+dist/
+build/
+node_modules/

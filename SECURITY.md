@@ -1,0 +1,3 @@
+# Security
+
+This alpha is not supported for public production deployments. Report potential vulnerabilities privately to the repository maintainer once a repository/contact is established. Avoid including live secrets or personal information. Known gaps include distributed throttling, account recovery, MFA, secure browser sessions, websocket authorization, job crash recovery and database migration coordination. Run behind HTTPS and a trusted proxy, restrict CORS, and use least-privilege database credentials. The local rate limiter is per process and is not sufficient for public authentication. Dependency security audit and external penetration test are not included.

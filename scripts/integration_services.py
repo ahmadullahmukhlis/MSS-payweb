@@ -1,0 +1,34 @@
+"""Run against disposable, empty services only; never use a production database."""
+import os,tempfile
+from pathlib import Path
+from pyweb import Database
+from pyweb.scaffold import new_project
+from pyweb.migrations import Migrator
+from pyweb.distributed import DatabaseCache,SharedRateLimiter,BroadcastBus,Leases
+from pyweb.auth import User
+from pyweb.queue import Queue
+from sqlalchemy import inspect
+
+def main():
+    url=os.environ['PYWEB_TEST_DATABASE_URL'];db=Database(url)
+    if inspect(db.engine).get_table_names(): raise RuntimeError('Test database must be empty')
+    old=Path.cwd()
+    with tempfile.TemporaryDirectory() as temp:
+        os.chdir(temp)
+        try:
+            root=new_project('demo','api');m=Migrator(db,root/'database/migrations');m.upgrade()
+            with db.transaction() as s: assert User.create(s,email='isolated@example.org',password_hash='test-only').id
+            a,b=DatabaseCache(db),DatabaseCache(db);a.put('integration',{'ok':1});assert b.get('integration')=={'ok':1}
+            limiter=SharedRateLimiter(db,2,60,'integration');assert limiter.allow('test') and limiter.allow('test') and not limiter.allow('test')
+            bus=BroadcastBus(db);bus.publish('test',{'id':1});assert bus.poll('test')[0]['payload']=={'id':1}
+            lease=Leases(db);owner=lease.acquire('test',30);assert owner and not lease.acquire('test',30) and lease.release('test',owner)
+            q=Queue(db);seen=[];q.register('test',seen.append);q.dispatch('test',{'ok':1});assert q.once() and seen==[{'ok':1}]
+            if os.getenv('PYWEB_TEST_REDIS_URL'):
+                from pyweb.services import RedisCache
+                import secrets
+                r=RedisCache(os.environ['PYWEB_TEST_REDIS_URL'],prefix='pyweb-integration:'+secrets.token_hex(8)+':');r.put('test',{'ok':1});assert r.get('test')=={'ok':1};r.forget('test');assert r.get('test') is None
+            for _ in range(5): assert m.rollback()
+            assert not m.rollback()
+        finally:os.chdir(old);db.engine.dispose()
+    print('PASS: migration, data, queue, shared rate limit, cache, broadcasts and rollback')
+if __name__=='__main__':main()
