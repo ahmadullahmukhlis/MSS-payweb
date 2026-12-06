@@ -1,0 +1,13 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { api, type User } from '../lib/api';
+const user = ref<User | null>(null), status = ref('Ready'), busy = ref(false);
+const mode = ref<'login' | 'register'>('login'), email = ref(''), password = ref('');
+let token = '';
+async function check() { try { status.value = (await api.health()).status; } catch(e) { status.value = String(e); } }
+async function submit() { busy.value = true; try { const result = await api.authenticate(mode.value, email.value, password.value); token = result.access_token; user.value = await api.me(token); status.value = 'Signed in'; } catch(e) { token = ''; user.value = null; status.value = String(e); } finally { password.value = ''; busy.value = false; } }
+async function logout() { busy.value = true; try { await api.logout(token); token = ''; user.value = null; status.value = 'Signed out'; } catch(e) { status.value = String(e); } finally { busy.value = false; } }
+</script>
+<template><main><header><div class="eyebrow">MSS PyWeb · Nuxt</div><h1>Welcome to PyWeb</h1><p>Your Python backend and Nuxt starter are ready.</p><button class="secondary" @click="check">Check API</button></header>
+<section v-if="user"><h2>Dashboard</h2><p>Signed in as {{ user.email }}</p><button :disabled="busy" @click="logout">Sign out</button></section>
+<section v-else><h2>{{ mode === 'login' ? 'Sign in' : 'Create account' }}</h2><form @submit.prevent="submit"><label>Email<input v-model="email" type="email" required autocomplete="email"></label><label>Password<input v-model="password" type="password" required minlength="12" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"></label><button :disabled="busy">{{ mode === 'login' ? 'Sign in' : 'Register' }}</button><button type="button" class="secondary" :disabled="busy" @click="mode = mode === 'login' ? 'register' : 'login'">Switch to {{ mode === 'login' ? 'registration' : 'sign in' }}</button></form></section><p class="notice" role="status">{{ status }}</p><p><a href="http://127.0.0.1:8000/docs">Backend API documentation</a></p></main></template>

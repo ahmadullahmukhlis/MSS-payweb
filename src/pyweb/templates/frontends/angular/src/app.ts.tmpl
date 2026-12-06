@@ -1,0 +1,27 @@
+import { Component, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { api, type User } from './api';
+
+@Component({ selector: 'app-root', standalone: true, imports: [FormsModule], templateUrl: './app.html' })
+export class App {
+  user = signal<User | null>(null);
+  status = signal('Ready');
+  busy = signal(false);
+  mode = signal<'login' | 'register'>('login');
+  email = ''; password = ''; private token = '';
+  async check() { try { this.status.set((await api.health()).status); } catch(e) { this.status.set(String(e)); } }
+  async submit() {
+    this.busy.set(true);
+    try {
+      const result = await api.authenticate(this.mode(), this.email, this.password);
+      this.token = result.access_token;
+      this.user.set(await api.me(this.token)); this.status.set('Signed in');
+    } catch(e) { this.token = ''; this.user.set(null); this.status.set(String(e)); }
+    finally { this.password = ''; this.busy.set(false); }
+  }
+  async logout() {
+    this.busy.set(true);
+    try { await api.logout(this.token); this.token = ''; this.user.set(null); this.status.set('Signed out'); }
+    catch(e) { this.status.set(String(e)); } finally { this.busy.set(false); }
+  }
+}

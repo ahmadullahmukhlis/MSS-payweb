@@ -1,0 +1,1 @@
+<script setup>import {ref,onMounted,onBeforeUnmount} from 'vue';import {mountAccount} from './account.js';const root=ref(null);let cleanup;onMounted(()=>{cleanup=mountAccount(root.value)});onBeforeUnmount(()=>cleanup?.());</script><template><main><h1>PyWeb + Vue</h1><div ref="root"></div></main></template>

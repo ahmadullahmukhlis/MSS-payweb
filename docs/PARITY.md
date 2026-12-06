@@ -56,3 +56,7 @@ See PLATFORM-0.4.md for actual code and limitations: SQL cache/leases/scheduler/
 ## 0.4.0a2 additions
 
 See RELEASE-0.4.0a2.md: experimental public-client authorization-code delegation with PKCE, consent and revocation; passkey API orchestration; shared SQL rate limits; authentication demo for all seven npm starters; deployment checks; external database/browser/dependency audit and manual publishing workflows. These supersede earlier statements that no OAuth server or passkey endpoints exist; they remain preview implementations, not production-ready Laravel equivalents. External checks, complete parity and independent review remain pending.
+
+## 0.4.0a3 additions
+
+Packaged, individually editable application and npm starter templates, expanded application layout, explicit JSON translation catalogs with locale fallback, and named REST resource routes are implemented. Full OAuth/OIDC, distributed services, actual frontend and browser builds, external-service verification and independent security review remain open.

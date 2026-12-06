@@ -1,0 +1,2 @@
+const backend = (process.env.PYWEB_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+export default defineNuxtConfig({ css: ['~/assets/main.css'], routeRules: {'/api/**': {proxy: `${backend}/api/**`}}, devtools: {enabled: false} });

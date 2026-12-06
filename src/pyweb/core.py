@@ -14,6 +14,26 @@ class Router(APIRouter):
     def patch(self,path,handler=None,**kwargs): return self._method('PATCH',path,handler,**kwargs)
     def delete(self,path,handler=None,**kwargs): return self._method('DELETE',path,handler,**kwargs)
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
+    def resource(self, path, controller, *, name=None, only=None):
+        """Register explicit REST actions and stable route names from a controller instance."""
+        if not path.startswith('/') or path == '/' or '{' in path or '}' in path:
+            raise ValueError('Resource path must be a static, non-root path')
+        path = path.rstrip('/')
+        name = name or path.strip('/').replace('/', '.')
+        actions = {'index': ('GET', ''), 'store': ('POST', ''),
+                   'show': ('GET', '/{id}'), 'update': ('PUT', '/{id}'),
+                   'destroy': ('DELETE', '/{id}')}
+        selected = tuple(actions) if only is None else tuple(only)
+        if len(set(selected)) != len(selected) or any(action not in actions for action in selected):
+            raise ValueError('Unknown or duplicate resource action')
+        endpoints = [(action, getattr(controller, action, None)) for action in selected]
+        if any(not callable(handler) for _, handler in endpoints):
+            raise ValueError('Controller must implement each selected resource action')
+        for action, handler in endpoints:
+            method, suffix = actions[action]
+            self.add_api_route(path + suffix, handler, methods=[method], name=f'{name}.{action}')
+        return self
+
 
 class Container:
     def __init__(self): self._bindings={}; self._instances={}; self._lock=RLock()

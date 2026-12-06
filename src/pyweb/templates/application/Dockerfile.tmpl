@@ -1,0 +1,6 @@
+FROM python:3.13-slim
+WORKDIR /app
+COPY . .
+RUN pip install --no-cache-dir "mss-pyweb>=0.4.0a3"
+EXPOSE 8000
+CMD ["pyweb", "serve", "--host", "0.0.0.0"]
