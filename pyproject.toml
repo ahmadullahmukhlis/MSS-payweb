@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 [project]
 name = "mss-pyweb"
-version = "0.4.0a2"
+version = "0.4.0a3"
 description = "Independent Laravel-inspired Python web framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,5 +21,8 @@ s3 = ["boto3>=1.35,<2"]
 pyweb = "pyweb.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
+namespaces = false
+[tool.setuptools.package-data]
+pyweb = ["templates/**/*.tmpl"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]

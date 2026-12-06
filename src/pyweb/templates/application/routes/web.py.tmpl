@@ -1,0 +1,6 @@
+from pyweb import Router
+from pyweb.services import Views
+router=Router()
+views=Views('resources/views')
+@router.get('/')
+def home(): return views.render('welcome.html', title='Welcome to PyWeb')

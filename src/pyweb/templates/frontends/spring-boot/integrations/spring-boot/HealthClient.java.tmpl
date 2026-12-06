@@ -1,0 +1,5 @@
+import org.springframework.web.client.RestClient;
+public class HealthClient {
+    private final RestClient client = RestClient.create("http://localhost:8000");
+    public String health() { return client.get().uri("/api/health").retrieve().body(String.class); }
+}

@@ -1,0 +1,60 @@
+from pyweb import Application, Settings, Database, Translator
+from pyweb.auth import Auth
+from pyweb.social import SocialLogin, SocialConfig
+from pyweb.security import Encryption
+from pyweb.advanced import Flags, Metrics
+import os
+from pyweb.services import Views
+from pyweb.queue import Queue
+from routes.web import router as web
+from routes.api import router as api
+from app.jobs import register
+settings=Settings.load()
+db=Database(settings.database_url)
+key=os.getenv("APP_KEY")
+if settings.environment=="production" and (not key or settings.debug):
+    raise RuntimeError("Production requires APP_KEY and APP_DEBUG=false")
+auth=Auth(db,secure_cookies=settings.environment != "local",encryption=Encryption([key]) if key else None)
+flags=Flags(db)
+metrics=Metrics()
+queue=Queue(db)
+register(queue)
+app=Application(web,settings=settings)
+app.container.instance(Database,db)
+app.container.instance(Translator,Translator("lang"))
+app.container.instance(Flags,flags)
+metrics.attach(app)
+app.include_router(api,prefix='/api')
+app.include_router(auth.router,prefix='/api')
+providers={}
+for name in ('google','github'):
+    prefix=name.upper()+'_OAUTH_'
+    values=[os.getenv(prefix+part) for part in ('CLIENT_ID','CLIENT_SECRET','CALLBACK')]
+    if any(values):
+        if not all(values): raise RuntimeError('Incomplete OAuth settings for '+name)
+        providers[name]=SocialConfig(*values)
+if providers:
+    app.include_router(SocialLogin(auth,providers).router,prefix='/api')
+from pyweb.distributed import DatabaseCache, BroadcastBus, SharedRateLimiter
+from pyweb.operations import operator_router
+from pyweb.inertia_starter import mount_inertia
+if os.getenv("PYWEB_SHARED_RATE_LIMIT", "false").lower()=="true":
+    auth.limiter=SharedRateLimiter(db)
+cache=DatabaseCache(db)
+broadcasts=BroadcastBus(db)
+app.container.instance(DatabaseCache,cache)
+app.container.instance(BroadcastBus,broadcasts)
+if os.getenv('PYWEB_OPERATOR_IDS'):
+    app.include_router(operator_router(auth,queue,metrics,[int(v) for v in os.environ['PYWEB_OPERATOR_IDS'].split(',')]),prefix='/api')
+mount_inertia(app)
+if os.getenv('PYWEB_OAUTH_CLIENTS'):
+    import json, base64
+    from pyweb.oauth import OAuthServer, PublicClient
+    if not key: raise RuntimeError('APP_KEY is required for OAuth delegation')
+    clients={k:PublicClient(**v) for k,v in json.loads(os.environ['PYWEB_OAUTH_CLIENTS']).items()}
+    app.include_router(OAuthServer(auth,clients,base64.urlsafe_b64decode(key)).router)
+if os.getenv('PYWEB_PASSKEY_RP_ID'):
+    from pyweb.passkeys import Passkeys
+    from pyweb.passkey_routes import passkey_router
+    passkeys=Passkeys(db,os.environ['PYWEB_PASSKEY_RP_ID'],os.environ['PYWEB_PASSKEY_ORIGIN'])
+    app.include_router(passkey_router(auth,passkeys),prefix='/api')

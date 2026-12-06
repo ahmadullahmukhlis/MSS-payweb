@@ -1,0 +1,7 @@
+# PyWeb + nuxt
+
+Node.js 22.12+ (Node 24 recommended). Run `npm install`, then `npm run dev` or `npm run build`. In the project root, run `pyweb migrate` and `pyweb dev --with-frontend` to start both services. The starter proxies `/api` to PyWeb (default port 8000; set PYWEB_API_URL for standalone npm commands). Set the backend URL at build/configuration time for production.
+
+The welcome page includes health check, registration, sign-in, current-user dashboard and logout. Bearer tokens are held only in component memory; refreshing clears the local session but does not revoke the server token. Use sign out to revoke it. This is an alpha demo, not a production session/authentication design. Use HTTPS and review security before deployment.
+
+For Angular native CLI use `npm run ng -- generate component features/example`. Next.js and Nuxt use their local npm scripts and file-based conventions.

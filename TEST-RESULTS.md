@@ -18,3 +18,10 @@ Executed December 6, 2026 on Linux with Python 3.13.5.
 - Independent production security audit, complete OAuth conformance, real Stripe/OAuth/AI integration, production load testing and PyPI publication remain outstanding. Prior benchmark was in-process and is not a new production benchmark.
 
 See docs/RELEASE-0.4.0a2.md, docs/THREAT-MODEL.md and docs/NEXT-MILESTONES.md.
+
+## 0.4.0a3 source-layout update
+
+- Prior 0.4.0a2 results above are historical.
+- `pytest -q tests/test_template_layout.py`: 13 passed (all ten generator options, including the separate Spring Boot integration; localization, resource routing and invalid template paths).
+- Earlier combined starter/framework regression run reached 22 passing tests before the execution timeout; not a completed full suite.
+- A wheel build included all 113 template files. External integrations, frontend builds and independent security review are still unverified.

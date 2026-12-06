@@ -1,6 +1,10 @@
-# MSS PyWeb — v0.4.0a1
+# MSS PyWeb — v0.4.0a3
 
 An independent MIT-licensed Laravel-inspired Python web framework, intended as a contribution to the wider Laravel developer community. Not an official Laravel project. This is an executable alpha, not a full Laravel replacement or production-ready security framework.
+
+## New in 0.4.0a3
+
+The application skeleton and seven npm starter kits are now individually editable, packaged source templates under `src/pyweb/templates`. The HTML and API options use the shared application skeleton. Spring Boot remains a separate backend client integration. New projects contain bootstrap, language catalogs, resources, exception and command directories and framework storage. `Translator` supports JSON catalogs, locale fallback and named parameters; `Router.resource` registers named REST controller actions. See [source layout](docs/SOURCE-LAYOUT.md).
 
 ## New in 0.4.0a1
 

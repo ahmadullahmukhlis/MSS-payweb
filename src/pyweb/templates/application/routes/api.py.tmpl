@@ -1,0 +1,11 @@
+from pyweb import Router
+router=Router()
+@router.get('/health')
+def health(): return {'status':'ok','framework':'PyWeb'}
+@router.websocket('/ws')
+async def echo(socket: __import__('fastapi').WebSocket):
+    from starlette.websockets import WebSocketDisconnect
+    await socket.accept()
+    try:
+        while True: await socket.send_text(await socket.receive_text())
+    except WebSocketDisconnect: pass

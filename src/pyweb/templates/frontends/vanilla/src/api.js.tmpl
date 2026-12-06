@@ -1,0 +1,12 @@
+async function request(path, options={}, token='') {
+  const headers=new Headers(options.headers); if(options.body) headers.set('Content-Type','application/json');
+  if(token) headers.set('Authorization',`Bearer ${token}`);
+  const r=await fetch('/api'+path,{...options,headers,cache:'no-store'});
+  if(!r.ok){const e=await r.json().catch(()=>null);throw Error(typeof e?.detail==='string'?e.detail:`HTTP ${r.status}`);}
+  return r.status===204?undefined:r.json();
+}
+export const health=()=>request('/health');
+export const login=(email,password)=>authenticate('login',email,password);
+export const authenticate=(mode,email,password)=>request('/auth/'+mode,{method:'POST',body:JSON.stringify({email,password})});
+export const me=token=>request('/auth/me',{},token);
+export const logout=token=>request('/auth/logout',{method:'POST'},token);
