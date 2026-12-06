@@ -1,8 +1,7 @@
 from fastapi import FastAPI, APIRouter, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from .config import Settings
-from inspect import signature
-from threading import RLock
+from .container import Container, ScopeMiddleware
 
 class Router(APIRouter):
     def _method(self, method, path, handler=None, **kwargs):
@@ -35,21 +34,6 @@ class Router(APIRouter):
         return self
 
 
-class Container:
-    def __init__(self): self._bindings={}; self._instances={}; self._lock=RLock()
-    def bind(self,key,factory,*,singleton=False):
-        with self._lock:
-            self._bindings[key]=(factory,singleton); self._instances.pop(key,None)
-    def instance(self,key,value):
-        with self._lock: self._instances[key]=value
-    def resolve(self,key):
-        with self._lock:
-            if key in self._instances: return self._instances[key]
-            if key not in self._bindings: raise KeyError(key)
-            factory,singleton=self._bindings[key]; value=factory(self)
-            if singleton: self._instances[key]=value
-            return value
-
 class ServiceProvider:
     def register(self,container): pass
     def boot(self,app): pass
@@ -59,6 +43,7 @@ class Application(FastAPI):
         self.settings=settings or Settings.load()
         super().__init__(title=self.settings.name,debug=self.settings.debug if debug is None else debug,**kwargs)
         self.container=Container(); self.container.instance(Settings,self.settings)
+        self.add_middleware(ScopeMiddleware,container=self.container)
         if self.settings.cors_origins:
             self.add_middleware(CORSMiddleware,allow_origins=list(self.settings.cors_origins),allow_methods=['*'],allow_headers=['*'])
         if router is not None: self.include_router(router)

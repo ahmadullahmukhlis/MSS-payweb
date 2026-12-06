@@ -1,0 +1,99 @@
+"""Explicit dependency injection with synchronous factories and request scopes."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from inspect import Parameter, signature
+from threading import RLock
+from typing import get_type_hints
+
+
+class Container:
+    def __init__(self):
+        self._bindings = {}
+        self._instances = {}
+        self._lock = RLock()
+        self._scope = ContextVar('pyweb_scope', default=None)
+        self._resolving = ContextVar('pyweb_resolving', default=())
+
+    def bind(self, key, factory, *, singleton=False, scoped=False):
+        if singleton and scoped:
+            raise ValueError('A binding cannot be both singleton and scoped')
+        if not callable(factory):
+            raise TypeError('Factory must be callable')
+        with self._lock:
+            self._bindings[key] = (factory, 'singleton' if singleton else 'scoped' if scoped else 'transient')
+            self._instances.pop(key, None)
+
+    def instance(self, key, value):
+        with self._lock:
+            self._instances[key] = value
+
+    @contextmanager
+    def scope(self):
+        token = self._scope.set({})
+        try:
+            yield self
+        finally:
+            self._scope.reset(token)
+
+    def resolve(self, key):
+        with self._lock:
+            if key in self._instances:
+                return self._instances[key]
+            if key not in self._bindings:
+                raise KeyError(key)
+            factory, lifetime = self._bindings[key]
+            stack = self._resolving.get()
+            if any(k == key for k, _ in stack):
+                raise RuntimeError(f'Circular dependency: {key!r}')
+            scope = self._scope.get()
+            if lifetime == 'scoped':
+                if any(kind == 'singleton' for _, kind in stack):
+                    raise RuntimeError('Singleton cannot capture a scoped dependency')
+                if scope is None:
+                    raise RuntimeError('Scoped dependency requires an active scope')
+                if key in scope:
+                    return scope[key]
+            token = self._resolving.set(stack + ((key, lifetime),))
+            try:
+                value = factory(self)
+                if lifetime == 'singleton':
+                    self._instances[key] = value
+                elif lifetime == 'scoped':
+                    scope[key] = value
+                return value
+            finally:
+                self._resolving.reset(token)
+
+    def autowire(self, cls, *, singleton=False, scoped=False):
+        """Register a class using explicitly registered constructor annotations."""
+        params = signature(cls).parameters
+        hints = get_type_hints(cls.__init__)
+
+        def factory(container):
+            kwargs = {}
+            for name, param in params.items():
+                if param.kind in (Parameter.VAR_POSITIONAL, Parameter.VAR_KEYWORD):
+                    continue
+                if param.kind == Parameter.POSITIONAL_ONLY:
+                    raise TypeError(f'Cannot autowire positional-only parameter {name}')
+                annotation = hints.get(name, param.annotation)
+                if annotation in container._bindings or annotation in container._instances:
+                    kwargs[name] = container.resolve(annotation)
+                elif param.default is Parameter.empty:
+                    raise KeyError(f'No binding for {cls.__name__}.{name}')
+            return cls(**kwargs)
+
+        self.bind(cls, factory, singleton=singleton, scoped=scoped)
+
+
+class ScopeMiddleware:
+    def __init__(self, app, *, container):
+        self.app = app
+        self.container = container
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] in ('http', 'websocket'):
+            with self.container.scope():
+                await self.app(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
