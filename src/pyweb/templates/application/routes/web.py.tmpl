@@ -8,3 +8,6 @@ def home(): return views.render('welcome.html', title='Welcome to PyWeb')
 from starlette.responses import FileResponse
 @router.get('/pyweb/passkeys.js',include_in_schema=False)
 def passkey_client(): return FileResponse('public/pyweb-passkeys.js',media_type='text/javascript',headers={'X-Content-Type-Options':'nosniff'})
+
+@router.get('/pyweb/components.js',include_in_schema=False)
+def component_client(): return FileResponse('public/pyweb-components.js',media_type='text/javascript',headers={'X-Content-Type-Options':'nosniff'})
