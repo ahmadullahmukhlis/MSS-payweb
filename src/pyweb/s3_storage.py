@@ -1,0 +1,112 @@
+"""Private S3-compatible storage with optional prefix isolation."""
+from tempfile import SpooledTemporaryFile
+
+
+def _key(name):
+    if not isinstance(name, str) or not name or any(ord(c) < 32 or ord(c) == 127 for c in name) or '\\' in name:
+        raise ValueError('Invalid object name')
+    if any(part in ('', '.', '..') for part in name.split('/')):
+        raise ValueError('Invalid object name')
+    if len(name.encode('utf-8')) > 1024:
+        raise ValueError('Object name too long')
+    return name
+
+
+class S3Storage:
+    def __init__(self, bucket, *, prefix='', client=None, **options):
+        if not bucket:
+            raise ValueError('Bucket is required')
+        if client is None:
+            import boto3
+            client = boto3.client('s3', **options)
+        elif options:
+            raise ValueError('Client options cannot accompany an injected client')
+        self.client, self.bucket = client, bucket
+        self.prefix = _key(prefix.rstrip('/')) + '/' if prefix else ''
+
+    def key(self, name):
+        return _key(self.prefix + _key(name))
+
+    def put(self, name, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('Expected bytes')
+        self.client.put_object(Bucket=self.bucket, Key=self.key(name), Body=bytes(data))
+
+    def put_stream(self, name, chunks, *, max_bytes):
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError('Invalid byte limit')
+        key = self.key(name)
+        total = 0
+        with SpooledTemporaryFile(max_size=1024*1024, mode='w+b') as stream:
+            for chunk in chunks:
+                if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                    raise TypeError('Expected byte chunks')
+                chunk = bytes(chunk)
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError('Storage byte limit exceeded')
+                stream.write(chunk)
+            stream.seek(0)
+            self.client.upload_fileobj(stream, self.bucket, key)
+        return total
+
+    def open_read(self, name):
+        return self.client.get_object(Bucket=self.bucket, Key=self.key(name))['Body']
+
+    def get(self, name):
+        body = self.open_read(name)
+        try:
+            return body.read()
+        finally:
+            body.close()
+
+    def metadata(self, name):
+        info = self.client.head_object(Bucket=self.bucket, Key=self.key(name))
+        return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
+                'content_type': info.get('ContentType'), 'etag': info.get('ETag')}
+
+    def exists(self, name):
+        from botocore.exceptions import ClientError
+        try:
+            self.metadata(name)
+            return True
+        except ClientError as exc:
+            if exc.response.get('Error', {}).get('Code') in ('404', 'NoSuchKey', 'NotFound'):
+                return False
+            raise
+
+    def copy(self, source, destination):
+        self.client.copy_object(Bucket=self.bucket, Key=self.key(destination),
+                                CopySource={'Bucket': self.bucket, 'Key': self.key(source)})
+
+    def delete(self, name):
+        self.client.delete_object(Bucket=self.bucket, Key=self.key(name))
+
+    def list_page(self, directory=None, *, limit=100, cursor=None):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError('Invalid page size')
+        prefix = self.prefix if directory is None else self.key(directory) + '/'
+        params = {'Bucket': self.bucket, 'Prefix': prefix, 'MaxKeys': limit}
+        if cursor is not None:
+            if not isinstance(cursor, str) or not cursor or len(cursor) > 8192:
+                raise ValueError('Invalid cursor')
+            params['ContinuationToken'] = cursor
+        result = self.client.list_objects_v2(**params)
+        names = []
+        for item in result.get('Contents', []):
+            key = item['Key']
+            if not key.startswith(prefix) or key.endswith('/'):
+                continue
+            name = key[len(self.prefix):]
+            try:
+                _key(name)
+            except ValueError:
+                continue
+            names.append(name)
+        return {'files': names, 'next_cursor': result.get('NextContinuationToken') if result.get('IsTruncated') else None}
+
+    def temporary_url(self, name, *, expires=300):
+        if type(expires) is not int or not 1 <= expires <= 3600:
+            raise ValueError('Expiry must be between 1 and 3600 seconds')
+        return self.client.generate_presigned_url('get_object',
+            Params={'Bucket': self.bucket, 'Key': self.key(name)}, ExpiresIn=expires, HttpMethod='GET')

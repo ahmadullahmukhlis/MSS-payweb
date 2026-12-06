@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.responses import HTMLResponse
 from .filesystem import Storage
+from .s3_storage import S3Storage
 
 class Cache:
     def __init__(self): self._data={}; self._lock=threading.RLock()
@@ -50,13 +51,6 @@ class RateLimiter:
             while q and q[0]<=now-self.seconds: q.popleft()
             if len(q)>=self.limit: return False
             q.append(now); return True
-class S3Storage:
-    def __init__(self,bucket,**options):
-        import boto3
-        self.client=boto3.client('s3',**options); self.bucket=bucket
-    def put(self,name,data): self.client.put_object(Bucket=self.bucket,Key=name,Body=data)
-    def get(self,name): return self.client.get_object(Bucket=self.bucket,Key=name)['Body'].read()
-    def delete(self,name): self.client.delete_object(Bucket=self.bucket,Key=name)
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
