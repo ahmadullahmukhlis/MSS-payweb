@@ -106,3 +106,26 @@ def test_vite_auth_starters(tmp_path,monkeypatch,kind):
     assert 'Dashboard' in (root/'account.js').read_text()
     assert 'Switch to registration' in (root/'account.js').read_text()
     api=(root/'api.js').read_text(); assert '/auth/me' in api and '/auth/logout' in api and 'authenticate' in api
+
+def test_oauth_denied_consent_cannot_be_replayed(setup):
+    _,_,_,client,_,_,_=setup
+    verifier=secrets.token_urlsafe(48)
+    params=request_params(verifier)
+    marker=consent(client,params)
+    response=client.post('/oauth/authorize',data={'consent':marker,'decision':'deny'},follow_redirects=False)
+    assert response.status_code==303
+    query=parse_qs(urlsplit(response.headers['location']).query)
+    assert query=={'error':['access_denied'],'state':['client-state']}
+    for decision in ('allow','deny'):
+        replay=client.post('/oauth/authorize',data={'consent':marker,'decision':decision},follow_redirects=False)
+        assert replay.status_code==400
+        assert replay.json()['error']=='invalid_request'
+
+
+def test_oauth_form_limits(setup):
+    _,_,_,client,_,_,_=setup
+    headers={'Content-Type':'application/x-www-form-urlencoded'}
+    for raw in ('grant_type='+'a'*16384,'grant_type=authorization_code&grant_type=authorization_code'):
+        response=client.post('/oauth/token',content=raw,headers=headers)
+        assert response.status_code==400
+        assert response.json()['error']=='invalid_request'

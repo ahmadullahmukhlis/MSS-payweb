@@ -40,8 +40,8 @@ async def form(request):
         raise ValueError('Expected form encoding')
     raw=bytearray()
     async for chunk in request.stream():
+        if len(raw)+len(chunk)>16384: raise ValueError('Form too large')
         raw.extend(chunk)
-        if len(raw)>16384: raise ValueError('Form too large')
     fields=parse_qs(raw.decode('utf-8'),keep_blank_values=True,strict_parsing=True,max_num_fields=16)
     if any(len(v)!=1 for v in fields.values()): raise ValueError('Duplicate field')
     return {k:v[0] for k,v in fields.items()}
@@ -89,8 +89,8 @@ class OAuthServer:
                 data=await form(request); payload=self.signer.verify(data['consent']); params=payload['data']; client=valid(params)
                 if payload['purpose']!='oauth-consent' or not hmac.compare_digest(payload['sid'],sid) or data.get('decision') not in ('allow','deny'): raise ValueError
             except (ValueError,KeyError,TypeError,UnicodeError): return error('invalid_request')
-            if data['decision']=='deny': return redirect(client.redirect_uri,error='access_denied',state=params['state'])
-            code=secrets.token_urlsafe(32)
+            approved=data['decision']=='allow'
+            code=secrets.token_urlsafe(32) if approved else None
             with self.db.transaction() as s:
                 # A consent form can be submitted only once, even in parallel.
                 marker=digest(data['consent'])
@@ -100,7 +100,10 @@ class OAuthServer:
                     with s.begin_nested():
                         s.add(OAuthGrant(digest=marker,kind='consent',client_id=params['client_id'],session_id=sid,redirect_uri=client.redirect_uri,challenge=params['code_challenge'],expires=int(time.time())+180)); s.flush()
                 except IntegrityError: return error('invalid_request')
-                s.add(OAuthGrant(digest=digest(code),kind='code',client_id=params['client_id'],session_id=sid,redirect_uri=client.redirect_uri,challenge=params['code_challenge'],expires=int(time.time())+60))
+                if approved:
+                    s.add(OAuthGrant(digest=digest(code),kind='code',client_id=params['client_id'],session_id=sid,redirect_uri=client.redirect_uri,challenge=params['code_challenge'],expires=int(time.time())+60))
+            if not approved:
+                return redirect(client.redirect_uri,error='access_denied',state=params['state'])
             return redirect(client.redirect_uri,code=code,state=params['state'])
         @self.router.post('/token')
         async def token(request:Request):
