@@ -1,9 +1,10 @@
-"""Experimental, opt-in OAuth authorization-code delegation for public clients.
+"""Experimental, opt-in OAuth authorization-code delegation for public and confidential clients.
 Not an OIDC identity provider or a certified production authorization server.
 """
 import base64, hashlib, hmac, re, secrets, time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
+from binascii import Error as Base64Error
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -34,6 +35,58 @@ class PublicClient:
         url = urlsplit(self.redirect_uri)
         if (not self.name or len(self.name)>128 or len(self.redirect_uri)>1024 or not url.hostname or url.username or url.password or url.fragment or url.query or any(c.isspace() or ord(c)<32 or c=='\\' for c in self.redirect_uri) or not (url.scheme=='https' or (url.scheme=='http' and url.hostname in ('localhost','127.0.0.1','::1')))):
             raise ValueError('Invalid public-client redirect URI')
+
+@dataclass(frozen=True)
+class ConfidentialClient(PublicClient):
+    """The registered secret is a SHA-256 digest of a random high-entropy secret."""
+    secret_digest: str = field(repr=False)
+
+    def __post_init__(self):
+        super().__post_init__()
+        if urlsplit(self.redirect_uri).scheme != 'https':
+            raise ValueError('Confidential clients require HTTPS redirects')
+        if not isinstance(self.secret_digest,str) or not re.fullmatch(r'[0-9a-f]{64}',self.secret_digest):
+            raise ValueError('Expected lowercase SHA-256 client secret digest')
+
+
+def client_auth(request, data, clients):
+    # Only client_secret_basic and unauthenticated public clients are supported.
+    # IDs and generated secrets are URL-safe, so RFC 6749 form encoding is unchanged.
+    if 'client_secret' in data:
+        return None
+    headers=request.headers.getlist('authorization')
+    if not headers:
+        client=clients.get(data.get('client_id'))
+        if type(client) is PublicClient:
+            return data['client_id'],client
+        return None
+    if len(headers)!=1 or len(headers[0])>2048:
+        return None
+    scheme,separator,encoded=headers[0].partition(' ')
+    if not separator or scheme.lower()!='basic':
+        return None
+    try:
+        raw=base64.b64decode(encoded,validate=True).decode('ascii')
+        client_id,separator,secret=raw.partition(':')
+    except (ValueError,UnicodeError,Base64Error):
+        return None
+    if not separator or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',client_id) or not re.fullmatch(r'[A-Za-z0-9_-]{43,128}',secret):
+        return None
+    if 'client_id' in data and data['client_id']!=client_id:
+        return None
+    client=clients.get(client_id)
+    if not isinstance(client,ConfidentialClient):
+        return None
+    if not hmac.compare_digest(client.secret_digest,digest(secret)):
+        return None
+    return client_id,client
+
+
+def invalid_client():
+    return JSONResponse({'error':'invalid_client'},status_code=401,
+                        headers={**SAFE,'WWW-Authenticate':'Basic realm="PyWeb OAuth"'})
+
+
 
 async def form(request):
     if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/x-www-form-urlencoded':
@@ -111,17 +164,19 @@ class OAuthServer:
             try: data=await form(request)
             except (ValueError,UnicodeError): return error('invalid_request')
             if data.get('grant_type')!='authorization_code': return error('unsupported_grant_type')
-            client=self.clients.get(data.get('client_id')); verifier=data.get('code_verifier',''); code=data.get('code','')
+            authenticated=client_auth(request,data,self.clients)
+            if authenticated is None: return invalid_client()
+            client_id,client=authenticated; verifier=data.get('code_verifier',''); code=data.get('code','')
             if not client or data.get('redirect_uri')!=client.redirect_uri or not VERIFIER.fullmatch(verifier) or not code or len(code)>256: return error('invalid_grant')
             with self.db.transaction() as s:
                 row=s.get(OAuthGrant,digest(code)); now=int(time.time())
-                if not row or row.kind!='code' or row.expires<=now or row.client_id!=data['client_id'] or row.redirect_uri!=client.redirect_uri or not hmac.compare_digest(row.challenge,pkce(verifier)): return error('invalid_grant')
+                if not row or row.kind!='code' or row.expires<=now or row.client_id!=client_id or row.redirect_uri!=client.redirect_uri or not hmac.compare_digest(row.challenge,pkce(verifier)): return error('invalid_grant')
                 session=s.get(BrowserSession,row.session_id)
                 if not session or session.expires<=now: return error('invalid_grant')
                 sid=row.session_id; ttl=min(900,session.expires-now)
                 if s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(code),OAuthGrant.kind=='code',OAuthGrant.expires>now)).rowcount!=1: return error('invalid_grant')
                 access=secrets.token_urlsafe(32)
-                s.add(OAuthGrant(digest=digest(access),kind='access',client_id=data['client_id'],session_id=sid,redirect_uri=client.redirect_uri,challenge='',expires=now+ttl))
+                s.add(OAuthGrant(digest=digest(access),kind='access',client_id=client_id,session_id=sid,redirect_uri=client.redirect_uri,challenge='',expires=now+ttl))
             return JSONResponse({'access_token':access,'token_type':'Bearer','expires_in':ttl,'scope':'profile:read'},headers=SAFE)
         @self.router.get('/profile')
         def profile(request:Request):
@@ -138,8 +193,11 @@ class OAuthServer:
             limited(request)
             try: data=await form(request)
             except (ValueError,UnicodeError): return error('invalid_request')
-            if data.get('client_id') not in self.clients or not data.get('token') or len(data['token'])>256: return error('invalid_request')
-            with self.db.transaction() as s: s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(data['token']),OAuthGrant.kind=='access',OAuthGrant.client_id==data['client_id']))
+            authenticated=client_auth(request,data,self.clients)
+            if authenticated is None: return invalid_client()
+            client_id,_=authenticated
+            if not data.get('token') or len(data['token'])>256: return error('invalid_request')
+            with self.db.transaction() as s: s.execute(delete(OAuthGrant).where(OAuthGrant.digest==digest(data['token']),OAuthGrant.kind=='access',OAuthGrant.client_id==client_id))
             return JSONResponse({},headers=SAFE)
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(OAuthGrant).where(OAuthGrant.expires<=int(time.time()))).rowcount
