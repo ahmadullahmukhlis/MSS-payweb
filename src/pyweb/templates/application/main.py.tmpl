@@ -1,5 +1,6 @@
 from pyweb import Application, Settings, Database, Translator
 from pyweb.config_cache import Config
+from pyweb.disks import Disks
 from pyweb.auth import Auth
 from pyweb.social import SocialLogin, SocialConfig
 from pyweb.security import Encryption
@@ -23,6 +24,13 @@ register(queue)
 app=Application(web,settings=settings)
 app.container.instance(Database,db)
 app.container.instance(Config,Config.load())
+disks=Disks()
+disks.local('local','storage/private')
+if os.getenv('PYWEB_S3_BUCKET'):
+    options={}
+    if os.getenv('PYWEB_S3_ENDPOINT'): options['endpoint_url']=os.environ['PYWEB_S3_ENDPOINT']
+    disks.s3('s3',os.environ['PYWEB_S3_BUCKET'],prefix=os.getenv('PYWEB_S3_PREFIX',''),**options)
+app.container.instance(Disks,disks)
 app.container.instance(Translator,Translator("lang"))
 app.container.instance(Flags,flags)
 metrics.attach(app)
