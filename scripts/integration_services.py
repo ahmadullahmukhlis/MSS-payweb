@@ -67,6 +67,16 @@ def main():
                 assert len(records)==1 and records[0]['queries']==1 and records[0]['route']=='/diagnostic/{value}'
                 assert 'private-test-value' not in str(records)
             finally:diagnostics.close()
+            from pyweb.watchers import Watchers
+            watchers=Watchers(db,slow_ms=0)
+            try:
+                with watchers.capture():
+                    a.put('watcher-integration',{'ok':True})
+                    assert a.get('watcher-integration')=={'ok':True}
+                assert watchers.listing(kind='query')['entries']
+                assert watchers.listing(kind='cache')['entries']
+                assert watchers.listing(slow=True)['entries']
+            finally:watchers.close()
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets
