@@ -46,6 +46,9 @@ def _compile(spec):
         return Rule(lambda v, _: isinstance(v, str) and v in choices, 'Invalid selection.')
     if sep and name == 'same' and param:
         return Rule(lambda v, data: param in data and type(v) is type(data[param]) and v == data[param], 'Values must match.')
+    from .validation_catalog import compile_extra
+    extra=compile_extra(spec)
+    if extra is not None:return extra
     raise ValueError(f'Unknown or invalid validation rule: {spec}')
 
 
