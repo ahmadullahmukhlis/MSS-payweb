@@ -11,7 +11,7 @@ SAFE = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-
 GROUP = r'^[a-f0-9]{32}$'
 
 
-def operator_router(auth,queue,metrics,operator_ids):
+def operator_router(auth,queue,metrics,operator_ids,*,diagnostics=None):
     allowed=frozenset(operator_ids)
     router=APIRouter(prefix='/operations',tags=['operations'])
     def operator(response:Response,user=Depends(auth.current_user)):
@@ -76,6 +76,12 @@ def operator_router(auth,queue,metrics,operator_ids):
         paused=request.url.path.endswith('/pause')
         if not WorkerRegistry(queue.db).pause(worker,paused):raise HTTPException(404,'Worker not available',headers=SAFE)
         return {'pause_requested':paused}
+
+    @router.get('/requests')
+    def requests(before:int|None=Query(None,ge=1,le=2**63-1),limit:int=Query(50,ge=1,le=100),
+                 status:int|None=Query(None,ge=100,le=599),slow_ms:int|None=Query(None,ge=0,le=3600000),user=Depends(operator)):
+        if diagnostics is None:return {'enabled':False,'entries':[],'next_before':None}
+        return diagnostics.listing(before=before,limit=limit,status=status,slow_ms=slow_ms)
 
     @router.get('/metrics')
     def request_metrics(user=Depends(operator)): return metrics.snapshot()

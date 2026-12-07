@@ -58,6 +58,7 @@ def main(argv=None):
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
+    p=sub.add_parser('diagnostics:prune');p.add_argument('--days',type=int,default=7)
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
     sub.add_parser('release:check',help='Check local deployment configuration')
@@ -173,6 +174,9 @@ def main(argv=None):
             if cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='diagnostics:prune':
+                from .request_diagnostics import prune
+                print('Deleted',prune(app.db,args.days),'request records')
             elif cmd=='route:list':
                 from .route_inventory import routes
                 for method,path,name in routes(app.app): print(method,path,name)

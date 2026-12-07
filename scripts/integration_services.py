@@ -51,6 +51,22 @@ def main():
                 assert registry.pause(ident,False) and worker.tick()
                 assert registry.listing()[0]['state']=='idle'
             assert registry.listing()[0]['state']=='stopped'
+            from pyweb.request_diagnostics import Diagnostics,RequestDiagnosticsMiddleware
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+            from sqlalchemy import text
+            diagnostics=Diagnostics(db);app=FastAPI()
+            app.add_middleware(RequestDiagnosticsMiddleware,diagnostics=diagnostics)
+            @app.get('/diagnostic/{value}')
+            def diagnostic(value:str):
+                with db.transaction() as s:s.execute(text('SELECT :value'),{'value':value})
+                return {'ok':True}
+            try:
+                with TestClient(app) as client:assert client.get('/diagnostic/private-test-value').status_code==200
+                records=diagnostics.listing()['entries']
+                assert len(records)==1 and records[0]['queries']==1 and records[0]['route']=='/diagnostic/{value}'
+                assert 'private-test-value' not in str(records)
+            finally:diagnostics.close()
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets
