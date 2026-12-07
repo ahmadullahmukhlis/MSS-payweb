@@ -16,6 +16,9 @@ class Command:
     name=""
     description=""
     aliases=()
+    isolation_ttl=None
+    def isolation_database(self):
+        raise NotImplementedError("Configure the shared command database")
     def configure(self,parser):
         """Declare positional arguments and options."""
     def handle(self,args):
@@ -48,6 +51,10 @@ class Console:
                 if inspect.isclass(obj) and obj is not Command and issubclass(obj,Command) and obj.__module__==module.__name__:
                     self.register(obj())
         return self
+    def register_providers(self,providers):
+        for provider in providers:
+            provider.commands(self)
+        return self
     def attach(self,subparsers):
         for name,command in self.commands.items():
             if name!=command.name:continue
@@ -55,7 +62,14 @@ class Console:
             command.configure(parser)
             parser.set_defaults(_application_command=command)
     def execute(self,command,args):
-        result=command.handle(args)
+        if command.isolation_ttl is not None:
+            from .console_operations import isolated_command, CommandBusy
+            try:
+                with isolated_command(command.isolation_database(),command.name,command.isolation_ttl):
+                    result=command.handle(args)
+            except CommandBusy:
+                command.error('Command already running');return 75
+        else:result=command.handle(args)
         if inspect.isawaitable(result):
             if inspect.iscoroutine(result):result.close()
             raise TypeError("Console commands must be synchronous")
