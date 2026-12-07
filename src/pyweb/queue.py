@@ -30,7 +30,9 @@ class JobContext:
 
 class Queue:
     """At-least-once delivery. Jobs must be idempotent; lease must exceed job duration."""
-    def __init__(self,db,max_attempts=3,lease_seconds=300):
+    def __init__(self,db,max_attempts=3,lease_seconds=300,*,history=False):
+        if type(history) is not bool: raise ValueError('Expected boolean history setting')
+        self.history_enabled=history; self.worker_id=secrets.token_hex(16)
         if max_attempts<1 or lease_seconds<1: raise ValueError('Invalid queue settings')
         self.db=db; self.handlers={}; self.context_handlers=set(); self.max_attempts=max_attempts; self.lease_seconds=lease_seconds
     def register(self,name,handler,*,with_context=False):
@@ -125,6 +127,7 @@ class Queue:
                 changed=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token)).rowcount
             else: changed=0
         if not changed: return bool(reconcile(self.db))
+        started=time.monotonic()
         try:
             data=json.loads(payload)
             if name in self.context_handlers: self.handlers[name](data,JobContext(id,attempts,self,token))
@@ -134,6 +137,9 @@ class Queue:
         else: values=dict(state='done',error=None)
         with self.db.transaction() as s:
             changed=s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None)).rowcount
+            if changed and self.history_enabled:
+                from .queue_history import record
+                record(s,self.worker_id,'retried' if values['state']=='pending' else values['state'],started)
             if changed and values['state']=='done' and group is not None and step is not None and step>=0:
                 s.execute(update(Job).where(Job.group_id==group,Job.chain_step==step+1,Job.state=='waiting').values(state='pending',available=int(time.time())))
         return True

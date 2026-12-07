@@ -35,6 +35,12 @@ def main():
             assert seen[-2:]==[{'group_id':group,'event':'success'},{'group_id':group,'event':'finally'}]
             assert q.group_status(group)['counts']=={'done':1}
             assert all(v['state']=='done' for v in q.group_callbacks(group).values())
+            from pyweb.queue_history import history
+            telemetry=Queue(db,history=True,max_attempts=1);telemetry.register('test',seen.append)
+            telemetry.dispatch('test',{'telemetry':True});assert telemetry.once()
+            report=history(db,5)
+            assert report['attempts']==1 and sum(p['done'] for p in report['points'])==1
+            assert report['workers'][0]['id']==telemetry.worker_id
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets

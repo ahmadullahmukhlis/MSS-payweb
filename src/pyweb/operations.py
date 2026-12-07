@@ -56,6 +56,12 @@ def operator_router(auth,queue,metrics,operator_ids):
         if queue.group_status(group) is None:raise HTTPException(404,'Group not found',headers=SAFE)
         return {'cancelled':queue.cancel_group(group)}
 
+    @router.get('/queue-history')
+    def queue_history(minutes:int=Query(60,ge=1,le=1440),user=Depends(operator)):
+        if not queue.history_enabled:return {'enabled':False}
+        from .queue_history import history
+        return history(queue.db,minutes)
+
     @router.get('/metrics')
     def request_metrics(user=Depends(operator)): return metrics.snapshot()
 

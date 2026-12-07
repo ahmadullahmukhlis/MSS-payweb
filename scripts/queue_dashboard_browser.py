@@ -15,6 +15,7 @@ from pyweb.auth import Auth
 from pyweb.advanced import Metrics
 from pyweb.queue import Queue
 from pyweb.operations import operator_router
+from pyweb.queue_history import QueueAttempt
 
 
 def main():
@@ -22,7 +23,7 @@ def main():
         db=Database('sqlite:///'+str(Path(temp)/'dashboard.db'))
         auth=Auth(db,secure_cookies=False)
         Model.metadata.create_all(db.engine)
-        queue=Queue(db,max_attempts=1)
+        queue=Queue(db,max_attempts=1,history=True)
         def broken(_):raise RuntimeError('secret-error')
         queue.register('broken',broken);queue.register('item',lambda _:None);queue.register('notify',lambda _:None)
         failed=queue.dispatch('broken',{'secret':'hidden-payload'});assert queue.once()
@@ -55,6 +56,10 @@ def main():
                 expect(page.locator('#jobs tr')).to_have_count(5)
                 expect(page.locator('#jobs')).to_contain_text('<img src=x onerror=alert(1)>')
                 assert page.locator('#jobs img').count()==0
+                page.get_by_role('button',name='Load history').click()
+                expect(page.locator('#history-summary')).to_contain_text('1 recorded attempts')
+                expect(page.locator('#history-rows tr')).to_have_count(1)
+                expect(page.locator('#history-workers')).to_contain_text(queue.worker_id)
                 page.get_by_label('State',exact=True).select_option('failed')
                 page.get_by_role('button',name='Apply filters').click()
                 expect(page.locator('#jobs tr')).to_have_count(1)
@@ -75,6 +80,8 @@ def main():
                 page.get_by_role('button',name='Clear session').click()
                 expect(page.get_by_label('Operator token')).to_have_value('')
                 expect(page.locator('#details')).to_have_text('')
+                expect(page.locator('#history-summary')).to_have_text('')
+                expect(page.locator('#history-rows tr')).to_have_count(0)
                 expect(page.locator('#jobs tr')).to_have_count(0)
                 assert page.evaluate('localStorage.length + sessionStorage.length')==0
                 assert not errors, errors
