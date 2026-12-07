@@ -57,3 +57,9 @@ def test_failed_ack_closes():
     with pytest.raises(TimeoutError):
         with bus.subscribe('orders',ready_timeout=0): pass
     pub.close.assert_called_once()
+
+
+def test_reject_invalid_connection_configuration():
+    for url in (None,'','https://example.org','unix:///tmp/redis.sock'):
+        with pytest.raises(ValueError):RedisBroadcast(url)
+    with pytest.raises(ValueError):RedisBroadcast('redis://localhost',client=Mock())

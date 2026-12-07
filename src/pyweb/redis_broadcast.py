@@ -60,8 +60,8 @@ class RedisBroadcast:
     def __init__(self,url=None,*,namespace='pyweb',client=None):
         self.namespace=_name(namespace)
         if client is None:
-            if not url:
-                raise ValueError('Redis URL required')
+            if not isinstance(url,str) or not url.startswith(('redis://','rediss://')):
+                raise ValueError('Redis or TLS Redis URL required')
             import redis
             client=redis.Redis.from_url(url,decode_responses=True,
                 socket_connect_timeout=5,socket_timeout=35)
