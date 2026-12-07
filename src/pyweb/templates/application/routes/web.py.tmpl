@@ -14,3 +14,6 @@ def component_client(): return FileResponse('public/pyweb-components.js',media_t
 
 @router.get('/pyweb/precognition.mjs',include_in_schema=False)
 def precognition_client(): return FileResponse('public/pyweb-precognition.mjs',media_type='text/javascript',headers={'X-Content-Type-Options':'nosniff'})
+
+@router.get('/pyweb/live.mjs',include_in_schema=False)
+def live_component_client(): return FileResponse('public/pyweb-live.mjs',media_type='text/javascript',headers={'X-Content-Type-Options':'nosniff'})
