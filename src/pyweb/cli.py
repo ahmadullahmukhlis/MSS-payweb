@@ -108,6 +108,11 @@ def main(argv=None):
     if Path('main.py').is_file():
         sys.path.insert(0,str(Path.cwd()))
         console.discover()
+        from .config_cache import Config
+        for path in Config.load().get('console.providers',[]):
+            module,separator,name=path.partition(':')
+            if not separator or not module or not name:raise ValueError('Invalid console provider')
+            console.register_providers([getattr(importlib.import_module(module),name)()])
         if set(console.commands)&set(sub.choices):parser.error('Application command conflicts with a built-in command')
         console.attach(sub)
     args=parser.parse_args(argv);cmd=args.command
