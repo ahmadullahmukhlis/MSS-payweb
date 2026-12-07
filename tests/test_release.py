@@ -1,10 +1,10 @@
-import html,re,secrets
+import html,re,secrets,hashlib
 from urllib.parse import urlsplit,parse_qs
 import pytest
 from fastapi.testclient import TestClient
 from pyweb import Application,Database,Model,Settings
 from pyweb.auth import Auth
-from pyweb.oauth import OAuthServer,PublicClient,pkce
+from pyweb.oauth import OAuthServer,PublicClient,ConfidentialClient,pkce
 from pyweb.security import Encryption
 from pyweb.release import checks
 from pyweb.passkey_routes import passkey_router
@@ -16,7 +16,7 @@ def setup(tmp_path):
     db=Database('sqlite:///'+str(tmp_path/'release.sqlite'));Model.metadata.create_all(db.engine)
     auth=Auth(db,secure_cookies=False,encryption=Encryption([Encryption.key()]))
     app=Application();app.include_router(auth.router)
-    service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback')},b'x'*32)
+    service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback'),'server':ConfidentialClient('Server','https://server.example/callback',hashlib.sha256(('s'*43).encode()).hexdigest())},b'x'*32)
     app.include_router(service.router)
     auth.limiter.limit=100
     client=TestClient(app);data={'email':'user@example.org','password':'a-test-password-123'}
@@ -129,3 +129,35 @@ def test_oauth_form_limits(setup):
         response=client.post('/oauth/token',content=raw,headers=headers)
         assert response.status_code==400
         assert response.json()['error']=='invalid_request'
+
+def test_confidential_client_requires_basic_and_pkce(setup):
+    _,_,_,client,_,_,_=setup
+    verifier=secrets.token_urlsafe(48)
+    params={**request_params(verifier),'client_id':'server','redirect_uri':'https://server.example/callback'}
+    code,_=approve(client,params)
+    data={'grant_type':'authorization_code','code':code,'redirect_uri':params['redirect_uri'],'code_verifier':verifier}
+    assert client.post('/oauth/token',data={**data,'client_id':'server'}).status_code==401
+    assert client.post('/oauth/token',data=data,auth=('server','x'*43)).status_code==401
+    assert client.post('/oauth/token',data={**data,'client_id':'demo'},auth=('server','s'*43)).status_code==401
+    assert client.post('/oauth/token',data={**data,'client_secret':'s'*43,'client_id':'server'}).status_code==401
+    assert client.post('/oauth/token',data={**data,'code_verifier':'x'*43},auth=('server','s'*43)).status_code==400
+    response=client.post('/oauth/token',data=data,auth=('server','s'*43))
+    assert response.status_code==200
+    access=response.json()['access_token']
+    headers={'Authorization':'Bearer '+access}
+    assert client.get('/oauth/profile',headers=headers).status_code==200
+    assert client.post('/oauth/revoke',data={'client_id':'server','token':access}).status_code==401
+    assert client.post('/oauth/revoke',data={'token':access},auth=('server','s'*43)).status_code==200
+    assert client.get('/oauth/profile',headers=headers).status_code==401
+    assert client.post('/oauth/token',data=data,auth=('server','s'*43)).status_code==400
+
+
+def test_confidential_configuration_and_secret_repr():
+    secret='s'*43
+    digest=hashlib.sha256(secret.encode()).hexdigest()
+    client=ConfidentialClient('Server','https://example.org/callback',digest)
+    assert digest not in repr(client)
+    with pytest.raises(ValueError):
+        ConfidentialClient('Server','http://localhost/callback',digest)
+    with pytest.raises(ValueError):
+        ConfidentialClient('Server','https://example.org/callback',secret)
