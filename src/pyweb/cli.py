@@ -132,7 +132,8 @@ def main(argv=None):
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
             elif cmd=='route:list':
-                for route in app.app.routes: print(','.join(sorted(getattr(route,'methods',None) or ['WS'])),route.path,route.name)
+                from .route_inventory import routes
+                for method,path,name in routes(app.app): print(method,path,name)
             elif cmd.startswith('migrate'):
                 from .migrations import Migrator
                 m=Migrator(app.db)
