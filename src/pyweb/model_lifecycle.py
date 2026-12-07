@@ -70,11 +70,10 @@ def fresh(instance, session):
     # SQLAlchemy identity maps return the same instance, not a detached copy.
     identity = inspect(instance).identity
     with session.no_autoflush:
-        return type(instance).query(session).filter(*[
+        query = type(instance).query(session).filter(*[
             key == value for key, value in zip(inspect(type(instance)).primary_key, identity, strict=True)
-        ])._new(type(instance).query(session).filter(*[
-            key == value for key, value in zip(inspect(type(instance)).primary_key, identity, strict=True)
-        ]).statement.execution_options(populate_existing=True)).first()
+        ])
+        return query._new(query.statement.execution_options(populate_existing=True)).first()
 
 
 def replicate(instance, *, allowed, overrides=None):
