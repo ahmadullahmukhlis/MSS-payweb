@@ -29,6 +29,22 @@ def set_value(user,data):
     state[user['id']]=data.value
 components.register('counter', '<p id="value">{{ value }}</p><button type="button" data-pyweb-action="increment">Increment</button><form data-pyweb-action="set_value"><label>Value<input name="value"></label><button type="submit">Save</button></form>',load_counter,{'increment':(Empty,increment),'set_value':(SetValue,set_value)})
 app.include_router(components.router(auth.current_user),prefix='/api')
+from pyweb.live_components import LiveComponents, Transition, Upload
+class LiveState(BaseModel):
+    count: int = 0
+    label: str = ''
+class FileInput(BaseModel):
+    file: Upload
+live=LiveComponents(db,lambda user,name,action:name=='counter',lambda user:user['id'])
+def live_increment(user,state,data,session):
+    return Transition(LiveState(count=state.count+1,label=state.label),('updated',))
+def live_upload(user,state,data,session):
+    return Transition(LiveState(count=len(data.file.bytes()),label=state.label))
+live.register('counter',LiveState,
+    '<p id="live-count">{{ count }}</p><p id="live-label">{{ label }}</p><p id="live-double">{{ double }}</p><label>Live label<input data-pyweb-bind="label" data-pyweb-live value="{{ label }}"></label><div data-pyweb-preserve="island">Local island</div><button type="button" data-pyweb-action="increment">Live increment</button><form data-pyweb-action="upload"><label>Small file<input type="file" name="file"></label><button type="submit">Upload small file</button></form>',
+    lambda user:LiveState(),lambda user,s:{**s.model_dump(),'double':s.count*2},
+    bindings=('label',),actions={'increment':(Empty,live_increment),'upload':(FileInput,live_upload)},events=('updated',))
+app.include_router(live.router(auth.current_user),prefix='/api')
 """)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -65,6 +81,32 @@ app.include_router(components.router(auth.current_user),prefix='/api')
                     try{mountComponent(document.body,'counter',()=>'', 'https://example.invalid/api');return false;}
                     catch{return true;}
                 }""")
+                page.evaluate("""async token=>{
+                    const {mountLive}=await import('/pyweb/live.mjs');
+                    const root=document.createElement('div');root.id='live-test';document.body.append(root);
+                    window.liveEvents=0;root.addEventListener('pyweb:updated',()=>window.liveEvents++);
+                    window.live=mountLive(root,'counter',()=>token,{debounceMs:50});
+                    await live.mount();
+                    window.oldIsland=root.querySelector('[data-pyweb-preserve]');
+                    window.oldIsland.textContent='Preserved local content';
+                }""",token)
+                expect(page.locator('#live-count')).to_have_text('0')
+                page.get_by_role('button',name='Live increment').click()
+                expect(page.locator('#live-count')).to_have_text('1')
+                expect(page.locator('#live-double')).to_have_text('2')
+                assert page.evaluate('window.liveEvents')==1
+                assert page.evaluate("window.oldIsland===document.querySelector('[data-pyweb-preserve]')")
+                page.get_by_label('Live label').fill('<script>private</script>')
+                expect(page.locator('#live-label')).to_have_text('<script>private</script>')
+                assert page.locator('#live-label script').count()==0
+                page.get_by_label('Small file').set_input_files({'name':'demo.txt','mimeType':'text/plain','buffer':b'abc'})
+                page.get_by_role('button',name='Upload small file').click()
+                expect(page.locator('#live-count')).to_have_text('3')
+                expect(page.locator('#live-double')).to_have_text('6')
+                page.evaluate('window.live.refresh()')
+                expect(page.locator('#live-count')).to_have_text('3')
+                page.evaluate('window.live.destroy()')
+                assert page.locator('#live-test').get_attribute('data-pyweb-live-root') is None
                 browser.close()
             print('PASS: real browser reactive button, form, escaping and origin checks')
         finally:
