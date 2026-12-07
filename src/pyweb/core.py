@@ -44,6 +44,8 @@ class Application(FastAPI):
         super().__init__(title=self.settings.name,debug=self.settings.debug if debug is None else debug,**kwargs)
         self.container=Container(); self.container.instance(Settings,self.settings)
         self.add_middleware(ScopeMiddleware,container=self.container)
+        from .maintenance import Maintenance, MaintenanceMiddleware
+        self.add_middleware(MaintenanceMiddleware,maintenance=Maintenance())
         if self.settings.cors_origins:
             self.add_middleware(CORSMiddleware,allow_origins=list(self.settings.cors_origins),allow_methods=['*'],allow_headers=['*'])
         if router is not None: self.include_router(router)
