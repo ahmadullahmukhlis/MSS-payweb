@@ -21,6 +21,46 @@ class Model(DeclarativeBase):
         hidden=set(getattr(self,'__hidden__',())) | {'password_hash','digest','secret'}
         return {a.key:getattr(self,a.key) for a in inspect(type(self)).column_attrs if a.key not in hidden and (include is None or a.key in include)}
 
+    def fill(self,values,*,allowed):
+        from .model_lifecycle import fill
+        return fill(self,values,allowed=allowed)
+    def is_dirty(self,*names):
+        from .model_lifecycle import is_dirty
+        return is_dirty(self,*names)
+    def is_clean(self,*names):
+        from .model_lifecycle import is_clean
+        return is_clean(self,*names)
+    def dirty_values(self):
+        from .model_lifecycle import dirty_values
+        return dirty_values(self)
+    def original_values(self):
+        from .model_lifecycle import original_values
+        return original_values(self)
+    def refresh(self,session):
+        from .model_lifecycle import refresh
+        return refresh(self,session)
+    def fresh(self,session):
+        from .model_lifecycle import fresh
+        return fresh(self,session)
+    def replicate(self,*,allowed,overrides=None):
+        from .model_lifecycle import replicate
+        return replicate(self,allowed=allowed,overrides=overrides)
+    def trashed(self):
+        from .model_lifecycle import trashed
+        return trashed(self)
+    @classmethod
+    def first_or_new(cls,session,match,defaults=None,*,allowed):
+        from .model_lifecycle import first_or_new
+        return first_or_new(cls,session,match,defaults,allowed=allowed)
+    @classmethod
+    def first_or_create(cls,session,match,defaults=None,*,allowed):
+        from .model_lifecycle import first_or_create
+        return first_or_create(cls,session,match,defaults,allowed=allowed)
+    @classmethod
+    def update_or_create(cls,session,match,values,*,allowed):
+        from .model_lifecycle import update_or_create
+        return update_or_create(cls,session,match,values,allowed=allowed)
+
 class SoftDeletes:
     deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
     def restore(self,session): self.deleted_at=None; session.flush()
