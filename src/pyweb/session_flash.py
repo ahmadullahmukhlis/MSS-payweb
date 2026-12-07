@@ -76,3 +76,14 @@ class SessionFlash:
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request,write=True)
             return bool(s.execute(delete(FlashEntry).where(FlashEntry.key==self._key(sid,name))).rowcount)
+
+    def pull_if(self,request,name,predicate,default=None):
+        if request.method!='GET':raise HTTPException(405,'Conditional flash reads require GET')
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            row=s.get(FlashEntry,self._key(sid,name))
+            if row is None:return default
+            value=json.loads(row.value)
+            if predicate(value) is not True:return default
+            s.delete(row)
+            return value

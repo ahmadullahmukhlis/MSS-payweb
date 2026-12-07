@@ -58,7 +58,7 @@ def main(argv=None):
     sub.add_parser('components:live-install',help='Generate stateful reactive browser client')
     sub.add_parser('components:prune',help='Delete expired stateful component instances')
     sub.add_parser('components:uploads-prune',help='Delete expired temporary component files')
-    sub.add_parser('inertia:install',help='Generate React Inertia integration')
+    p=sub.add_parser('inertia:install',help='Generate React, Vue or Svelte Inertia integration');p.add_argument('--frontend',choices=['react','vue','svelte'],default='react')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
     p=sub.add_parser('diagnostics:prune');p.add_argument('--days',type=int,default=7)
@@ -129,7 +129,7 @@ def main(argv=None):
         elif cmd=='inertia:install':
             from .inertia_starter import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
-            print('Created',install(Path.cwd()))
+            print('Created',install(Path.cwd(),args.frontend))
         elif cmd=='inertia:build':
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
         elif cmd=='frontend:list':

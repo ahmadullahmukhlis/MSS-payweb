@@ -6,6 +6,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend: [react, vue, svelte]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -13,9 +17,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
       - run: pip install -e '.[test,browser]'
-      - run: python -m pytest tests/test_inertia_protocol.py -q
+      - run: python -m pytest tests/test_inertia_protocol.py tests/test_inertia_extras.py -q
       - run: pyweb new demo --frontend html
-      - run: pyweb inertia:install
+      - run: pyweb inertia:install --frontend ${{ matrix.frontend }}
         working-directory: demo
       - run: npm install
         working-directory: demo/inertia-demo

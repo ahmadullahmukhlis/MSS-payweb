@@ -3,7 +3,8 @@ from pathlib import Path
 import json
 
 
-def install(root):
+def install(root,kind='react'):
+    if kind not in ('react','vue','svelte'):raise ValueError('Unsupported Inertia frontend')
     root=Path(root); target=root/'inertia-demo'
     target.mkdir(exist_ok=False)
     files={
@@ -31,6 +32,9 @@ createInertiaApp({resolve:name=>{if(!Object.hasOwn(pages,name))throw Error('Unkn
 ''',
         'README.md':'''# Inertia React integration\nRun `npm install` and `npm run build` here. From the project root run `pyweb serve`. The generated application mounts `/inertia` and `/inertia/about` when the build exists. The demo exercises deferred and optional props, partial navigation, array merging and resetting. For custom projects call `mount_inertia(app)` from `pyweb.inertia_starter`. This is an Inertia v2 protocol subset, not complete v2 or v3 parity.\n'''
     }
+    if kind!='react':
+        from .inertia_frontends import alternative
+        files=alternative(kind)
     for name,contents in files.items():
         p=target/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(contents,encoding='utf-8')
     return target

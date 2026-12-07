@@ -1,0 +1,95 @@
+"""Explicit once/scroll metadata and session-backed Inertia validation."""
+from dataclasses import dataclass
+from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+from .inertia import Inertia, key, local_url
+
+
+@dataclass(frozen=True)
+class Once:
+    value: object
+    cache_key: str | None = None
+    expires_at: int | None = None
+    fresh: bool = False
+
+    def __post_init__(self):
+        if self.cache_key is not None and not key(self.cache_key): raise ValueError('Invalid once key')
+        if self.expires_at is not None and (type(self.expires_at) is not int or not 0 < self.expires_at < 2**53): raise ValueError('Invalid expiry')
+        if type(self.fresh) is not bool: raise ValueError('Invalid fresh flag')
+
+
+@dataclass(frozen=True)
+class Scroll:
+    value: object
+    current: int
+    previous: int | None = None
+    next: int | None = None
+    page_name: str = 'page'
+    match: str | None = None
+
+    def __post_init__(self):
+        if type(self.current) is not int or not 1 <= self.current < 2**53: raise ValueError('Invalid current page')
+        if self.previous is not None and (type(self.previous) is not int or not 1 <= self.previous < self.current): raise ValueError('Invalid previous page')
+        if self.next is not None and (type(self.next) is not int or not self.current < self.next < 2**53): raise ValueError('Invalid next page')
+        if not key(self.page_name) or self.match is not None and not key(self.match): raise ValueError('Invalid scroll options')
+
+
+def once(loader, *, cache_key=None, expires_at=None, fresh=False):
+    return Once(loader, cache_key, expires_at, fresh)
+
+
+def scroll(loader, *, current, previous=None, next=None, page_name='page', match=None):
+    return Scroll(loader, current, previous, next, page_name, match)
+
+
+def safe_errors(errors):
+    if not isinstance(errors,dict) or len(errors)>32 or any(not key(k) or not isinstance(v,str) or not 1<=len(v)<=160 for k,v in errors.items()):
+        raise ValueError('Invalid validation errors')
+    return errors
+
+
+class SessionInertia(Inertia):
+    """Authenticated session validation only; application chooses trusted targets."""
+    def __init__(self, flash, *args, bags=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.flash=flash;self.bags=frozenset(bags)
+        if any(not key(b) for b in self.bags):raise ValueError('Invalid error bag')
+
+    def invalid(self,request,target,errors):
+        target=local_url(target)
+        if '#' in target:raise ValueError('Validation target cannot contain a fragment')
+        errors=safe_errors(errors)
+        bag=request.headers.get('X-Inertia-Error-Bag')
+        if bag is not None:
+            if bag not in self.bags:raise HTTPException(400,'Unknown error bag')
+            errors={bag:errors}
+        self.flash.put(request,'inertia.errors',{'target':target,'errors':errors})
+        return self.redirect(request,target)
+
+    def render(self,request,component,props=None,*,errors=None,**kwargs):
+        mismatch=request.headers.get('X-Inertia')=='true' and request.headers.get('X-Inertia-Version') not in (None,self.version)
+        if errors is None and request.method=='GET' and not mismatch and request.headers.get('Purpose','').lower()!='prefetch' and not request.headers.get('X-Inertia-Partial-Component'):
+            target=local_url(request.url.path+('?' + request.url.query if request.url.query else ''))
+            if request.cookies.get(self.flash.sessions.cookie):
+                value=self.flash.pull_if(request,'inertia.errors',lambda v:isinstance(v,dict) and v.get('target')==target)
+                errors=value['errors'] if value is not None else {}
+        return super().render(request,component,props,errors=errors,**kwargs)
+
+    def install_validation(self,app,targets):
+        """Opt-in exception handler for exact mutation routes, never arbitrary Referer."""
+        targets={local_url(path):local_url(target) for path,target in targets.items()}
+        async def handler(request,exc):
+            target=targets.get(request.url.path)
+            if target is None or request.method not in ('POST','PUT','PATCH','DELETE') or request.headers.get('X-Inertia')!='true':
+                return await request_validation_exception_handler(request,exc)
+            fields={}
+            for error in exc.errors()[:32]:
+                loc=error.get('loc',())
+                field=loc[1] if len(loc)>1 and loc[0]=='body' and key(loc[1]) else 'form'
+                fields[field]='Invalid or missing value.'
+            try:return await run_in_threadpool(self.invalid,request,target,fields or {'form':'Invalid input.'})
+            except HTTPException as exc:return JSONResponse({'detail':exc.detail},status_code=exc.status_code,headers={'Cache-Control':'no-store'})
+        app.add_exception_handler(RequestValidationError,handler)
