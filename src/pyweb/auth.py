@@ -90,6 +90,8 @@ class Auth:
                 if not user: raise HTTPException(401,'Invalid token')
                 return {'id':user.id,'email':user.email}
         self.current_user=current
+        from .auth_guards import default_guards
+        self.guards=default_guards(self)
         def password_ok(account,password):
             try: return self.hasher.verify(account.password_hash,password)
             except (VerificationError,InvalidHashError): return False

@@ -1,0 +1,99 @@
+"""Explicit authentication selection, with no fallback after invalid credentials."""
+from dataclasses import dataclass
+from typing import Protocol,Mapping,Any
+from types import MappingProxyType
+import re,time
+from fastapi import Request,HTTPException
+from .security import digest
+from .auth import User,Token
+
+@dataclass(frozen=True)
+class Principal:
+    id:int|str
+    attributes:Mapping[str,Any]
+    def __post_init__(self):
+        if type(self.id) not in (int,str) or self.id=="":raise ValueError("Invalid identity")
+        object.__setattr__(self,"attributes",MappingProxyType(dict(self.attributes)))
+    def public(self):return {**self.attributes,"id":self.id}
+
+class UserProvider(Protocol):
+    def retrieve(self,session,identity)->Principal|None:...
+
+class DatabaseUserProvider:
+    def retrieve(self,session,identity):
+        row=session.get(User,identity)
+        return Principal(row.id,{"email":row.email}) if row else None
+
+class Guard(Protocol):
+    def resolve(self,request:Request)->Principal|None:...
+
+class TokenGuard:
+    def __init__(self,db,provider=None):
+        self.db=db;self.provider=provider or DatabaseUserProvider()
+    def resolve(self,request):
+        headers=request.headers.getlist("authorization")
+        if not headers:return None
+        if len(headers)!=1:raise HTTPException(401,"Invalid bearer credentials")
+        match=re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})",headers[0],re.I)
+        if not match:raise HTTPException(401,"Invalid bearer credentials",headers={"WWW-Authenticate":"Bearer"})
+        with self.db.transaction() as session:
+            token=session.get(Token,digest(match[1]))
+            if not token or token.expires<=time.time():raise HTTPException(401,"Invalid or expired token",headers={"WWW-Authenticate":"Bearer"})
+            principal=self.provider.retrieve(session,token.user_id)
+            if principal is None:raise HTTPException(401,"Invalid identity")
+            return principal
+
+class SessionGuard:
+    def __init__(self,sessions,provider=None):
+        self.sessions=sessions;self.provider=provider or DatabaseUserProvider()
+    def resolve(self,request):
+        if self.sessions.cookie not in request.cookies:return None
+        # Existing session service enforces expiry and CSRF on unsafe methods.
+        identity=self.sessions.current(request)
+        with self.sessions.db.transaction() as session:
+            principal=self.provider.retrieve(session,identity)
+            if principal is None:raise HTTPException(401,"Invalid identity")
+            return principal
+
+class CallbackGuard:
+    def __init__(self,callback):self.callback=callback
+    def resolve(self,request):
+        result=self.callback(request)
+        if result is not None and not isinstance(result,Principal):raise TypeError("Guard must return Principal or None")
+        return result
+
+class AuthManager:
+    def __init__(self,default="api"):
+        self.default=default;self.guards={}
+    def register(self,name,guard):
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name) or name in self.guards:raise ValueError("Invalid or duplicate guard")
+        if not callable(getattr(guard,"resolve",None)):raise TypeError("Invalid guard")
+        self.guards[name]=guard
+        return self
+    def resolve(self,request,*names):
+        selected=names or (self.default,)
+        for name in selected:
+            if name not in self.guards:raise ValueError("Unknown guard: "+name)
+            principal=self.guards[name].resolve(request)
+            if principal is not None:
+                if not isinstance(principal,Principal):raise TypeError("Invalid guard identity")
+                return principal
+        return None
+    def require(self,*names):
+        def dependency(request:Request):
+            user=self.resolve(request,*names)
+            if user is None:raise HTTPException(401,"Authentication required")
+            return user.public()
+        return dependency
+    def optional(self,*names):
+        def dependency(request:Request):
+            user=self.resolve(request,*names)
+            return user.public() if user is not None else None
+        return dependency
+    def guest(self,*names):
+        def dependency(request:Request):
+            if self.resolve(request,*names) is not None:raise HTTPException(403,"Guest access required")
+        return dependency
+
+def default_guards(auth):
+    return AuthManager().register("api",TokenGuard(auth.db)).register("web",SessionGuard(auth.sessions))
