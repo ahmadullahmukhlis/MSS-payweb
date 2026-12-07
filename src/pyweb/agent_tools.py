@@ -55,7 +55,9 @@ class AgentTool:
 
 class Agent:
     """Provider-neutral JSON protocol. Register only trusted, read-only tools."""
-    def __init__(self,provider,tools=None,max_steps=4,*,max_context_bytes=65536,max_tool_bytes=12000):
+    def __init__(self,provider,tools=None,max_steps=4,*,max_context_bytes=65536,max_tool_bytes=12000,require_typed=False):
+        if type(require_typed) is not bool:
+            raise TypeError('Expected boolean typed-tool requirement')
         if type(max_steps) is not int or not 1<=max_steps<=10:
             raise ValueError('Invalid step limit')
         if type(max_context_bytes) is not int or not 4096<=max_context_bytes<=262144:
@@ -72,7 +74,7 @@ class Agent:
                 raise ValueError('Invalid tool name')
             if isinstance(tool,AgentTool):
                 catalog[name]={'description':tool.description,'arguments':tool.schema.model_json_schema()}
-            elif callable(tool):
+            elif callable(tool) and not require_typed:
                 # Compatibility path: callers must enforce validation and authorization themselves.
                 catalog[name]={'description':'Legacy read-only callable'}
             else:

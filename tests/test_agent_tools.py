@@ -68,3 +68,21 @@ def test_legacy_callable_and_schema_configuration():
         value:int
     with pytest.raises(ValueError):
         AgentTool(OpenInput,lambda data:None,lambda c,d:True)
+
+
+def test_typed_only_mode_and_nested_duplicate_keys():
+    with pytest.raises(TypeError):
+        Agent(Provider(),{'lookup':lambda id:id},require_typed=True)
+    seen=[]
+    tool=AgentTool(Lookup,lambda data:seen.append(data),lambda context,data:True)
+    agent=Agent(Provider('{"tool":"lookup","arguments":{"record_id":1,"record_id":2}}'),{'lookup':tool},require_typed=True)
+    with pytest.raises(ValueError):agent.run('Question')
+    assert seen==[]
+    assert Agent(Provider('{"answer":"ok"}'),{'lookup':tool},require_typed=True).run('Question')=='ok'
+
+
+def test_typed_tool_rejects_non_json_output():
+    for output in (object(),float('nan')):
+        tool=AgentTool(Lookup,lambda data:output,lambda context,data:True)
+        with pytest.raises(ValueError):
+            Agent(Provider('{"tool":"lookup","arguments":{"record_id":1}}'),{'lookup':tool},require_typed=True).run('Question')

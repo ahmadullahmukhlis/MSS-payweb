@@ -15,3 +15,5 @@ answer = Agent(provider, {'lookup': tool}).run(question, context=authenticated_u
 ```
 
 The agent rejects duplicate JSON keys, non-finite JSON numbers, unknown tools and malformed action envelopes. It bounds steps, catalog, question, serialized tool output and conversation context. These are byte limits, not provider token/cost estimates or execution timeouts. Configure provider and tool timeouts independently. Oversized tool output fails instead of being silently truncated. Legacy callable tools remain supported but do not receive framework-level schema validation or authorization; migrate them to AgentTool. This is a provider-neutral bounded loop, not a guarantee against prompt injection, a durable agent runtime or full autonomous task execution.
+
+Set require_typed=True on Agent to reject legacy callables at registration. All typed tools still require their own authorization callback and receive server-provided context; the stricter main-branch API is retained.
