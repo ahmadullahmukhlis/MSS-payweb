@@ -59,6 +59,12 @@ class Query:
     def where_not_null(self,column):
         if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
         return self.filter(getattr(self.model,column).is_not(None))
+    def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
+        from .relation_stats import count_predicate
+        return self.filter(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
+    def relation_stats(self,**stats):
+        from .relation_stats import relation_stats
+        return relation_stats(self,stats)
     def order_by(self,column,descending=False):
         attr=getattr(self.model,column); return self._new(self.statement.order_by(attr.desc() if descending else attr.asc()))
     def limit(self,n):
