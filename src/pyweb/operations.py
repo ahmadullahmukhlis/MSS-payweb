@@ -83,6 +83,13 @@ def operator_router(auth,queue,metrics,operator_ids,*,diagnostics=None):
         if diagnostics is None:return {'enabled':False,'entries':[],'next_before':None}
         return diagnostics.listing(before=before,limit=limit,status=status,slow_ms=slow_ms)
 
+    @router.get('/watchers')
+    def watchers(kind:str|None=Query(None,max_length=16),before:int|None=Query(None,ge=1,le=2**63-1),
+                 limit:int=Query(50,ge=1,le=100),slow:bool=False,correlation:str|None=Query(None,pattern=GROUP),user=Depends(operator)):
+        if diagnostics is None or diagnostics.watchers is None:return {'enabled':False,'entries':[],'next_before':None}
+        try:return diagnostics.watchers.listing(kind=kind,before=before,limit=limit,slow=slow,correlation=correlation)
+        except ValueError:raise HTTPException(400,'Invalid watcher filter',headers=SAFE) from None
+
     @router.get('/metrics')
     def request_metrics(user=Depends(operator)): return metrics.snapshot()
 

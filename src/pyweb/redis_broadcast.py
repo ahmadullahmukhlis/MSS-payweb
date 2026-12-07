@@ -1,4 +1,5 @@
 """Ephemeral Redis Pub/Sub broadcasting. For durable replay, use BroadcastBus."""
+from .watcher_hooks import observed, run_scheduled
 import json
 import math
 import re
@@ -31,6 +32,7 @@ class RedisSubscription:
         self._pubsub=pubsub
         self._key=key
 
+    @observed('redis','receive')
     def receive(self,timeout=1):
         """Return one event or None. Invalid or foreign frames are ignored."""
         timeout=_timeout(timeout)
@@ -76,6 +78,7 @@ class RedisBroadcast:
         # Length-prefixed namespace avoids collisions when names contain colons.
         return f'pyweb:broadcast:{len(self.namespace)}:{self.namespace}:{_name(channel)}'
 
+    @observed('redis','publish')
     def publish(self,channel,payload):
         key=self.key(channel)
         event={'id':secrets.token_hex(16),'payload':payload}

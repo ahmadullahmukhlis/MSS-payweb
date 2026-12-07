@@ -1,0 +1,82 @@
+"""Bounded metadata-only observation hooks; inert outside a capture scope."""
+from contextvars import ContextVar
+from contextlib import contextmanager
+from functools import wraps
+from dataclasses import dataclass, field
+from threading import Lock
+import time
+
+ACTIONS = {
+    'query': ('execute',), 'exception': ('raised',), 'log': ('debug','info','warning','error','critical','other'),
+    'cache': ('get','put','forget','clear','prune','flush'), 'mail': ('send',),
+    'notification': ('send',), 'schedule': ('run',), 'model': ('insert','update','delete'),
+    'redis': ('get','put','forget','publish','receive','lock','renew','release','flush'), 'http': ('request',),
+}
+CURRENT = ContextVar('pyweb_watcher_capture', default=None)
+
+
+@dataclass
+class Buffer:
+    owner: object
+    correlation: str
+    cap: int
+    slow_ms: int
+    events: list = field(default_factory=list)
+    dropped: int = 0
+    closed: bool = False
+    lock: Lock = field(default_factory=Lock)
+
+    def add(self, kind, action, outcome='ok', duration_ms=0, status=None, count=1):
+        if action not in ACTIONS.get(kind, ()) or outcome not in ('ok','error'):
+            return
+        with self.lock:
+            if self.closed:return
+            if len(self.events)>=self.cap:
+                self.dropped=min(self.dropped+1, 2**31-1);return
+            self.events.append(dict(kind=kind,action=action,outcome=outcome,
+                duration_ms=min(max(0,int(duration_ms)),2**63-1),
+                slow=kind=='query' and duration_ms>=self.slow_ms,
+                status=status if type(status) is int and 100<=status<=599 else None,
+                count=min(max(1,int(count)),1000000)))
+
+
+def emit(kind, action, **metadata):
+    buffer=CURRENT.get()
+    if buffer is not None:buffer.add(kind,action,**metadata)
+
+
+@contextmanager
+def muted():
+    token=CURRENT.set(None)
+    try:yield
+    finally:CURRENT.reset(token)
+
+
+def observed(kind, action, *, http=False, also_redis=False):
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(*args,**kwargs):
+            buffer=CURRENT.get()
+            if buffer is None:return fn(*args,**kwargs)
+            start=time.monotonic();outcome='error';status=None
+            try:
+                result=fn(*args,**kwargs)
+                if http:status=result.status_code
+                outcome='ok' if not http or status<400 else 'error'
+                return result
+            finally:
+                duration=(time.monotonic()-start)*1000
+                buffer.add(kind,action,outcome,duration,status)
+                if also_redis:buffer.add('redis',action,outcome,duration)
+        return wrapped
+    return decorate
+
+
+@observed('schedule','run')
+def _run(callback):return callback()
+
+
+def run_scheduled(owner, callback):
+    store=getattr(owner,'watchers',None)
+    if store is None or CURRENT.get() is not None:return _run(callback)
+    with store.capture():return _run(callback)

@@ -1,4 +1,5 @@
 """Atomic Redis cache tags and owner-checked expiring locks."""
+from .watcher_hooks import observed, run_scheduled
 import hashlib
 import json
 import secrets
@@ -71,9 +72,11 @@ class CacheLock:
         self._key=key
         self._owner=owner
 
+    @observed('redis','release')
     def release(self):
         return bool(self._client.eval(RELEASE,1,self._key,self._owner))
 
+    @observed('redis','renew')
     def renew(self,ttl):
         return bool(self._client.eval(RENEW,1,self._key,self._owner,_ttl(ttl)))
 
@@ -84,6 +87,7 @@ class AtomicCache:
         self.client=client
         self.prefix='pyweb:atomic:{'+_hash(_name(namespace))+'}:'
 
+    @observed('redis','lock')
     def lock(self,name,ttl=30):
         key=self.prefix+'lock:'+_hash(_name(name))
         owner=secrets.token_hex(32)
@@ -115,6 +119,7 @@ class TaggedCache:
     def _key(self,key):
         return self._prefix+_hash(_name(key))
 
+    @observed('cache','put',also_redis=True)
     def put(self,key,value,ttl=60):
         raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
         if len(raw.encode('utf-8'))>1048576:
@@ -122,14 +127,17 @@ class TaggedCache:
         keys=(self._key(key),*self._tags)
         self.cache.client.eval(PUT,len(keys),*keys,raw,_ttl(ttl),secrets.token_hex(32))
 
+    @observed('cache','get',also_redis=True)
     def get(self,key,default=None):
         keys=(self._key(key),*self._tags)
         raw=self.cache.client.eval(GET,len(keys),*keys)
         return default if raw is None else json.loads(raw)
 
+    @observed('cache','forget',also_redis=True)
     def forget(self,key):
         return bool(self.cache.client.delete(self._key(key)))
 
+    @observed('cache','flush',also_redis=True)
     def flush(self):
         """Invalidate every entry sharing ANY selected tag, without scanning Redis."""
         return self.cache.client.eval(FLUSH,len(self._tags),*self._tags,secrets.token_hex(32))

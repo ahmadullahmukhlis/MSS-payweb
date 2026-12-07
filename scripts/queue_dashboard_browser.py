@@ -18,6 +18,7 @@ from pyweb.operations import operator_router
 from pyweb.queue_history import QueueAttempt
 from pyweb.queue_supervision import WorkerRegistry
 from pyweb.request_diagnostics import Diagnostics,RequestDiagnosticsMiddleware
+from pyweb.watchers import Watchers
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
         # Exercise text-only DOM rendering of a deliberately hostile job name.
         queue.register('<img src=x onerror=alert(1)>',lambda _:None)
         queue.dispatch('<img src=x onerror=alert(1)>')
-        diagnostics=Diagnostics(db)
+        watchers=Watchers(db);diagnostics=Diagnostics(db,watchers=watchers)
         app=FastAPI();app.add_middleware(RequestDiagnosticsMiddleware,diagnostics=diagnostics);app.include_router(auth.router);app.include_router(operator_router(auth,queue,Metrics(),[1],diagnostics=diagnostics),prefix='/api')
         sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         url=f'http://127.0.0.1:{port}'
@@ -77,6 +78,11 @@ def main():
                 page.get_by_role('button',name='Inspect requests',exact=True).click()
                 expect(page.locator('#request-rows')).to_contain_text('/auth/register')
                 expect(page.locator('#request-rows tr')).to_have_count(1)
+                page.get_by_role('button',name='Inspect events',exact=True).click()
+                expect(page.locator('#watch-rows')).to_contain_text('query')
+                page.get_by_label('Watcher',exact=True).select_option('model')
+                page.get_by_role('button',name='Inspect events',exact=True).click()
+                expect(page.locator('#watch-rows')).to_contain_text('model')
                 page.get_by_label('State',exact=True).select_option('failed')
                 page.get_by_role('button',name='Apply filters').click()
                 expect(page.locator('#jobs tr')).to_have_count(1)
@@ -101,13 +107,14 @@ def main():
                 expect(page.locator('#history-rows tr')).to_have_count(0)
                 expect(page.locator('#worker-rows tr')).to_have_count(0)
                 expect(page.locator('#request-rows tr')).to_have_count(0)
+                expect(page.locator('#watch-rows tr')).to_have_count(0)
                 expect(page.locator('#jobs tr')).to_have_count(0)
                 assert page.evaluate('localStorage.length + sessionStorage.length')==0
                 assert not errors, errors
                 browser.close()
             print('PASS: real Chromium operator dashboard authentication, filters, retry, cancellation, XSS-safe rendering and session clearing')
         finally:
-            server.should_exit=True;thread.join(timeout=10);sock.close();diagnostics.close();db.engine.dispose()
+            server.should_exit=True;thread.join(timeout=10);sock.close();diagnostics.close();watchers.close();db.engine.dispose()
             if thread.is_alive():raise RuntimeError('Test server did not stop')
 
 

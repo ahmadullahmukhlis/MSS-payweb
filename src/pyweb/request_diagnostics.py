@@ -9,6 +9,7 @@ from sqlalchemy import BigInteger, Boolean, Integer, String, delete, event, sele
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.concurrency import run_in_threadpool
 from .database import Model
+from .watcher_hooks import muted
 
 METHODS = ('GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS','TRACE','CONNECT')
 
@@ -33,11 +34,12 @@ class Counter:
 
 
 class Diagnostics:
-    def __init__(self, db, *, sample_percent=100):
+    def __init__(self, db, *, sample_percent=100,watchers=None):
         if type(sample_percent) is not int or not 1 <= sample_percent <= 100:
             raise ValueError('Sample percentage must be 1 to 100')
         self.db = db
         self.sample_percent = sample_percent
+        self.watchers=watchers
         self.current = ContextVar('pyweb_diagnostics_counter', default=None)
         event.listen(db.engine, 'before_cursor_execute', self._query)
 
@@ -91,6 +93,13 @@ class RequestDiagnosticsMiddleware:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http' or any(scope['path']==p or scope['path'].startswith(p+'/') for p in self.exclude) or secrets.randbelow(100)>=self.diagnostics.sample_percent:
             return await self.app(scope,receive,send)
+        request_id=secrets.token_hex(16)
+        if self.diagnostics.watchers is not None:
+            async with self.diagnostics.watchers.capture_async(request_id):
+                return await self._recorded(scope,receive,send,request_id)
+        return await self._recorded(scope,receive,send,request_id)
+
+    async def _recorded(self,scope,receive,send,request_id):
         started = time.monotonic()
         counter = Counter()
         token = self.diagnostics.current.set(counter)
@@ -109,7 +118,8 @@ class RequestDiagnosticsMiddleware:
             method = scope.get('method')
             with counter.lock: count=counter.count
             try:
-                await run_in_threadpool(self.diagnostics.record, request_id=secrets.token_hex(16),
+                with muted():
+                    await run_in_threadpool(self.diagnostics.record, request_id=request_id,
                     route=route, method=method if method in METHODS else 'OTHER',
                     status=status, duration_ms=max(0,int((time.monotonic()-started)*1000)),
                     queries=count, incomplete=not complete, recorded=int(time.time()))
