@@ -29,21 +29,26 @@ def set_value(user,data):
     state[user['id']]=data.value
 components.register('counter', '<p id="value">{{ value }}</p><button type="button" data-pyweb-action="increment">Increment</button><form data-pyweb-action="set_value"><label>Value<input name="value"></label><button type="submit">Save</button></form>',load_counter,{'increment':(Empty,increment),'set_value':(SetValue,set_value)})
 app.include_router(components.router(auth.current_user),prefix='/api')
-from pyweb.live_components import LiveComponents, Transition, Upload
+from pyweb.live_components import Transition, Upload
+from pyweb.live_advanced import AdvancedLive
 class LiveState(BaseModel):
     count: int = 0
     label: str = ''
 class FileInput(BaseModel):
     file: Upload
-live=LiveComponents(db,lambda user,name,action:name=='counter',lambda user:user['id'])
+class TemporaryInput(BaseModel):
+    token: str
+live=AdvancedLive(db,lambda user,name,action:name=='counter',lambda user:user['id'])
 def live_increment(user,state,data,session):
     return Transition(LiveState(count=state.count+1,label=state.label),('updated',))
 def live_upload(user,state,data,session):
     return Transition(LiveState(count=len(data.file.bytes()),label=state.label))
+def live_consume(user,state,data,session):
+    return Transition(LiveState(count=len(live.consume_upload(session,user,data.token)),label=state.label))
 live.register('counter',LiveState,
-    '<p id="live-count">{{ count }}</p><p id="live-label">{{ label }}</p><p id="live-double">{{ double }}</p><label>Live label<input data-pyweb-bind="label" data-pyweb-live value="{{ label }}"></label><div data-pyweb-preserve="island">Local island</div><button type="button" data-pyweb-action="increment">Live increment</button><form data-pyweb-action="upload"><label>Small file<input type="file" name="file"></label><button type="submit">Upload small file</button></form>',
+    '<p id="live-count" data-pyweb-key="count" data-pyweb-optimistic="count">{{ count }}</p><p id="live-label">{{ label }}</p><p id="live-double">{{ double }}</p><label>Live label<input data-pyweb-bind="label" data-pyweb-live value="{{ label }}"></label><div data-pyweb-preserve="island">Local island</div><button type="button" data-pyweb-action="increment">Live increment</button><form data-pyweb-action="upload"><label>Small file<input type="file" name="file"></label><button type="submit">Upload small file</button></form>',
     lambda user:LiveState(),lambda user,s:{**s.model_dump(),'double':s.count*2},
-    bindings=('label',),actions={'increment':(Empty,live_increment),'upload':(FileInput,live_upload)},events=('updated',))
+    bindings=('label',),actions={'increment':(Empty,live_increment),'upload':(FileInput,live_upload),'consume':(TemporaryInput,live_consume)},events=('updated',),url_fields=('label',),stream=lambda user,state:iter(['first',state.label]))
 app.include_router(live.router(auth.current_user),prefix='/api')
 """)
         with socket.socket() as sock:
@@ -85,8 +90,9 @@ app.include_router(live.router(auth.current_user),prefix='/api')
                     const {mountLive}=await import('/pyweb/live.mjs');
                     const root=document.createElement('div');root.id='live-test';document.body.append(root);
                     window.liveEvents=0;root.addEventListener('pyweb:updated',()=>window.liveEvents++);
-                    window.live=mountLive(root,'counter',()=>token,{debounceMs:50});
+                    window.live=mountLive(root,'counter',()=>token,{debounceMs:50,morph:true,urlPrefix:'counter'});
                     await live.mount();
+                    window.oldCount=root.querySelector('#live-count');
                     window.oldIsland=root.querySelector('[data-pyweb-preserve]');
                     window.oldIsland.textContent='Preserved local content';
                 }""",token)
@@ -95,6 +101,7 @@ app.include_router(live.router(auth.current_user),prefix='/api')
                 expect(page.locator('#live-count')).to_have_text('1')
                 expect(page.locator('#live-double')).to_have_text('2')
                 assert page.evaluate('window.liveEvents')==1
+                assert page.evaluate("window.oldCount===document.querySelector('#live-count')")
                 assert page.evaluate("window.oldIsland===document.querySelector('[data-pyweb-preserve]')")
                 page.get_by_label('Live label').fill('<script>private</script>')
                 expect(page.locator('#live-label')).to_have_text('<script>private</script>')
@@ -105,6 +112,13 @@ app.include_router(live.router(auth.current_user),prefix='/api')
                 expect(page.locator('#live-double')).to_have_text('6')
                 page.evaluate('window.live.refresh()')
                 expect(page.locator('#live-count')).to_have_text('3')
+                assert page.evaluate("JSON.parse(new URL(location.href).searchParams.get('counter.label'))")=='<script>private</script>'
+                page.evaluate("""async()=>{const address=new URL(location.href);address.searchParams.set('counter.label',JSON.stringify('restored'));await live.restoreUrl(address);}""")
+                expect(page.locator('#live-label')).to_have_text('restored')
+                assert page.evaluate("""async()=>{const received=[];await live.stream(text=>received.push(text));return received;}""")==['first','restored']
+                page.evaluate("""async()=>{const token=await live.upload(new Blob([new Uint8Array(270000)]));await live.action('consume',{token});}""")
+                expect(page.locator('#live-count')).to_have_text('270000')
+                assert page.evaluate("""async()=>{try{await live.previewAction('unknown',{},'count','optimistic');return false;}catch{return document.querySelector('#live-count').textContent==='270000';}}""")
                 page.evaluate('window.live.destroy()')
                 assert page.locator('#live-test').get_attribute('data-pyweb-live-root') is None
                 browser.close()
