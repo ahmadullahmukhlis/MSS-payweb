@@ -1,4 +1,5 @@
 """Shared database services. Deploy on a shared PostgreSQL database in production."""
+from .watcher_hooks import observed, run_scheduled
 import json, time, secrets
 from sqlalchemy import String, Text, Integer, select, delete, update
 from sqlalchemy.orm import Mapped, mapped_column
@@ -31,6 +32,7 @@ class DatabaseCache:
         key = self.namespace + ':' + key
         if len(key)>255: raise ValueError('Cache key too long')
         return key
+    @observed('cache','put')
     def put(self,key,value,ttl=60):
         if ttl<1: raise ValueError('Positive TTL required')
         key=self._key(key); data=dict(value=json.dumps(value,allow_nan=False),expires=int(time.time())+ttl)
@@ -41,12 +43,15 @@ class DatabaseCache:
         except IntegrityError:
             with self.db.transaction() as s:
                 s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data))
+    @observed('cache','get')
     def get(self,key,default=None):
         with self.db.transaction() as s:
             row=s.get(CacheEntry,self._key(key))
             return json.loads(row.value) if row and row.expires>time.time() else default
+    @observed('cache','forget')
     def forget(self,key):
         with self.db.transaction() as s: s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key)))
+    @observed('cache','prune')
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(CacheEntry).where(CacheEntry.expires<=int(time.time()))).rowcount
 
@@ -78,7 +83,7 @@ class DistributedScheduler:
         for name,(seconds,callback) in self.jobs.items():
             slot=now//seconds
             if self.leases.acquire(f'schedule:{name}:{slot}',max(60,seconds*2)):
-                callback(); ran.append(name)
+                run_scheduled(self,callback); ran.append(name)
         return ran
     def work(self):
         while True: self.tick(); time.sleep(1)

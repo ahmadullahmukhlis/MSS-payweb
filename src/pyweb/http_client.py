@@ -1,4 +1,5 @@
 """Fluent HTTP client for trusted service origins, backed by HTTPX."""
+from .watcher_hooks import observed, run_scheduled
 from dataclasses import dataclass, field, replace
 import math
 import time
@@ -83,6 +84,7 @@ class ServiceHttp:
             raise ValueError('Invalid retry attempts')
         return self._clone(attempts=attempts,delay=_seconds(delay,low=0,high=5))
 
+    @observed('http','request',http=True)
     def request(self,method,path,*,params=None,json=None,data=None,content=None):
         if not isinstance(method,str) or method.upper() not in ('GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE'):
             raise ValueError('Invalid HTTP method')

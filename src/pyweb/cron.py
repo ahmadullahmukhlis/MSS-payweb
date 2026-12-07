@@ -7,6 +7,7 @@ import re
 import time
 from zoneinfo import ZoneInfo
 from .distributed import Leases
+from .watcher_hooks import run_scheduled
 
 
 def _field(value,low,high):
@@ -125,7 +126,7 @@ class CronScheduler:
                 elif task.overlap_seconds is not None:
                     owner=self.leases.acquire(key+':overlap',task.overlap_seconds)
                     if owner is None:state='skipped_overlap'
-                if state=='ran':task.callback()
+                if state=='ran':run_scheduled(self,task.callback)
             except Exception:
                 state='failed'
             finally:
