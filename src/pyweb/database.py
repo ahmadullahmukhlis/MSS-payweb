@@ -44,6 +44,21 @@ class Query:
         if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
         return self.with_trashed().filter(self.model.deleted_at.is_not(None))
     def with_related(self,*names): return self._new(self.statement.options(*(selectinload(getattr(self.model,n)) for n in names)))
+    def where_has(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.filter(related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+    def where_doesnt_have(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.filter(~related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+    def with_scoped_related(self,name,*criteria,include_deleted=False):
+        from .relationships import related_loader
+        return self._new(self.statement.options(related_loader(self.model,name,criteria,include_deleted=include_deleted)))
+    def where_between(self,column,lower,upper):
+        if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
+        return self.filter(getattr(self.model,column).between(lower,upper))
+    def where_not_null(self,column):
+        if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
+        return self.filter(getattr(self.model,column).is_not(None))
     def order_by(self,column,descending=False):
         attr=getattr(self.model,column); return self._new(self.statement.order_by(attr.desc() if descending else attr.asc()))
     def limit(self,n):
