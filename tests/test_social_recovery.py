@@ -117,7 +117,7 @@ def test_generated_cli_and_migration(tmp_path,monkeypatch):
     monkeypatch.chdir(tmp_path);p=new_project('demo','angular')
     db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade()
     assert {'mfa_recovery_codes','social_attempts','social_identities'}<=set(inspect(db.engine).get_table_names())
-    assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert 'social_attempts' not in inspect(db.engine).get_table_names();m.upgrade()
+    assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert 'social_attempts' not in inspect(db.engine).get_table_names();m.upgrade()
     assert 'GOOGLE_OAUTH_CALLBACK=' in (p/'.env.example').read_text()
     import os,subprocess,sys
     from pathlib import Path

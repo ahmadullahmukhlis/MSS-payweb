@@ -1,0 +1,115 @@
+"""Cooperative SQL-backed worker supervision, independent of job leases."""
+import re
+import time
+from sqlalchemy import Boolean, BigInteger, String, select, update, delete, or_, and_, case
+from sqlalchemy.orm import Mapped, mapped_column
+from .database import Model
+
+
+class Worker(Model):
+    __tablename__ = 'pyweb_queue_workers'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    state: Mapped[str] = mapped_column(String(16))
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    started: Mapped[int] = mapped_column(BigInteger)
+    seen: Mapped[int] = mapped_column(BigInteger)
+    expires: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+def _id(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{32}', value):
+        raise ValueError('Invalid worker ID')
+    return value
+
+
+class WorkerRegistry:
+    def __init__(self, db, ttl=30):
+        if type(ttl) is not int or not 5 <= ttl <= 3600:
+            raise ValueError('Worker heartbeat TTL must be 5 to 3600 seconds')
+        self.db, self.ttl = db, ttl
+
+    def start(self, worker):
+        now = int(time.time())
+        with self.db.transaction() as s:
+            s.add(Worker(id=_id(worker), state='idle', paused=False,
+                         started=now, seen=now, expires=now+self.ttl))
+
+    def poll(self, worker):
+        """Read the desired pause flag at an atomic polling boundary."""
+        now = int(time.time())
+        with self.db.transaction() as s:
+            changed = s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state=case((Worker.paused.is_(True), 'paused'), else_='busy'), seen=now, expires=now+self.ttl)).rowcount
+            if changed != 1:
+                raise RuntimeError('Worker registration unavailable')
+            return not s.scalar(select(Worker.paused).where(Worker.id==worker))
+
+    def touch(self, worker, state='busy'):
+        if state not in ('busy','idle'):
+            raise ValueError('Invalid worker state')
+        now = int(time.time())
+        with self.db.transaction() as s:
+            changed = s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state=state, seen=now, expires=now+self.ttl)).rowcount
+            if changed != 1:
+                raise RuntimeError('Worker registration unavailable')
+
+    def stop(self, worker):
+        now = int(time.time())
+        with self.db.transaction() as s:
+            return s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state='stopped', seen=now, expires=now)).rowcount == 1
+
+    def pause(self, worker, paused=True):
+        if type(paused) is not bool:
+            raise ValueError('Invalid pause flag')
+        with self.db.transaction() as s:
+            # Desired state is independent of the current in-flight job.
+            return s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(paused=paused)).rowcount == 1
+
+    def listing(self, limit=100):
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError('Invalid worker limit')
+        now = int(time.time())
+        with self.db.transaction() as s:
+            rows = s.scalars(select(Worker).order_by(Worker.seen.desc(),Worker.id).limit(limit)).all()
+            return [{'id':r.id, 'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,
+                     'pause_requested':r.paused, 'started':r.started, 'last_seen':r.seen,
+                     'expires':r.expires} for r in rows]
+
+    def prune(self, days=7):
+        if type(days) is not int or not 1<=days<=365:
+            raise ValueError('Worker retention must be 1 to 365 days')
+        cutoff=int(time.time())-days*86400
+        with self.db.transaction() as s:
+            return s.execute(delete(Worker).where(Worker.expires<cutoff)).rowcount
+
+
+class SupervisedWorker:
+    """One worker registration per run; pauses never interrupt a handler."""
+    def __init__(self, queue, ttl=30):
+        self.queue=queue
+        self.registry=WorkerRegistry(queue.db,ttl)
+
+    def __enter__(self):
+        import secrets
+        if self.queue._supervisor is not None:
+            raise RuntimeError('Queue already supervised')
+        self.queue.worker_id=secrets.token_hex(16)
+        self.registry.start(self.queue.worker_id)
+        self.queue._supervisor=self.registry
+        return self
+
+    def __exit__(self,*exc):
+        self.queue._supervisor=None
+        self.registry.stop(self.queue.worker_id)
+
+    def tick(self):
+        if self.queue._supervisor is not self.registry:
+            raise RuntimeError('Worker must be entered first')
+        if not self.registry.poll(self.queue.worker_id):
+            return False
+        try:
+            return self.queue.once()
+        finally:
+            self.registry.touch(self.queue.worker_id,'idle')

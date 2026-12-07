@@ -72,6 +72,10 @@ def main(argv=None):
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
     p=sub.add_parser('queue:callbacks');p.add_argument('group')
+    sub.add_parser('queue:workers')
+    p=sub.add_parser('queue:pause');p.add_argument('worker')
+    p=sub.add_parser('queue:resume');p.add_argument('worker')
+    p=sub.add_parser('queue:workers-prune');p.add_argument('--days',type=int,default=7)
     p=sub.add_parser('queue:history');p.add_argument('--minutes',type=int,default=60)
     p=sub.add_parser('queue:history-prune');p.add_argument('--days',type=int,default=30)
     p=sub.add_parser('queue:cancel-group');p.add_argument('group')
@@ -184,6 +188,14 @@ def main(argv=None):
                 result=app.queue.group_status(args.group)
                 if result is None: raise ValueError('Job group not found')
                 print(json.dumps(result,sort_keys=True))
+            elif cmd in ('queue:workers','queue:pause','queue:resume','queue:workers-prune'):
+                import json
+                from .queue_supervision import WorkerRegistry
+                registry=WorkerRegistry(app.db)
+                if cmd=='queue:workers':print(json.dumps(registry.listing(),sort_keys=True))
+                elif cmd=='queue:workers-prune':print('Deleted',registry.prune(args.days),'worker registrations')
+                elif not registry.pause(args.worker,cmd=='queue:pause'):raise ValueError('Worker not available')
+                else:print('Worker control requested')
             elif cmd in ('queue:history','queue:history-prune'):
                 import json
                 from .queue_history import history,prune
