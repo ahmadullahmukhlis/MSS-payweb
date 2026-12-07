@@ -1,0 +1,45 @@
+name: Docker development integration
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgres, mysql, sqlite]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -e '.[test]' build
+      - run: python -m pytest tests/test_docker_dev.py -q
+      - run: python -m build --wheel
+      - run: pyweb new docker_demo --frontend api
+      - name: Initialize and start generated stack
+        working-directory: docker_demo
+        run: |
+          pyweb docker:init --wheel "$(find "$GITHUB_WORKSPACE/dist" -name 'mss_pyweb-*.whl' -print -quit)" --database ${{ matrix.database }} --port 8123
+          pyweb docker:up
+          pyweb docker:migrate
+      - name: Verify HTTP and database
+        working-directory: docker_demo
+        run: |
+          curl --fail --silent http://127.0.0.1:8123/api/health
+          curl --fail --silent --output /dev/null -H 'Content-Type: application/json' -d '{"email":"docker-ci@example.org","password":"docker-test-password-123"}' http://127.0.0.1:8123/api/auth/register
+          pyweb docker:status
+          docker compose --env-file pyweb-docker/dev.env -f compose.pyweb.yaml exec -T redis redis-cli ping | grep PONG
+      - name: Show logs on failure
+        if: failure()
+        working-directory: docker_demo
+        run: pyweb docker:logs
+      - name: Remove disposable CI services
+        if: always()
+        working-directory: docker_demo
+        run: |
+          if test -f compose.pyweb.yaml; then
+            docker compose --env-file pyweb-docker/dev.env -f compose.pyweb.yaml down --volumes
+          fi
