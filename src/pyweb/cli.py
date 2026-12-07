@@ -50,6 +50,8 @@ def main(argv=None):
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
+    sub.add_parser('config:cache',help='Snapshot application JSON configuration')
+    sub.add_parser('config:clear',help='Remove the configuration snapshot')
     sub.add_parser('release:check',help='Check local deployment configuration')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     for kind in [*GENERATORS,'migration','test']:
@@ -83,6 +85,11 @@ def main(argv=None):
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
         elif cmd.startswith('make:'): print('Created',generate(cmd[5:],args.name))
         elif cmd=='list': parser.print_help()
+        elif cmd in ('config:cache','config:clear'):
+            from .config_cache import Config
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            if cmd=='config:cache': Config.build(); print('Configuration cached')
+            else: Config.clear(); print('Configuration cache cleared')
         elif cmd=='release:check':
             from .release import checks
             issues=checks()

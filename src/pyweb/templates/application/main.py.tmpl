@@ -1,4 +1,5 @@
 from pyweb import Application, Settings, Database, Translator
+from pyweb.config_cache import Config
 from pyweb.auth import Auth
 from pyweb.social import SocialLogin, SocialConfig
 from pyweb.security import Encryption
@@ -21,6 +22,7 @@ queue=Queue(db)
 register(queue)
 app=Application(web,settings=settings)
 app.container.instance(Database,db)
+app.container.instance(Config,Config.load())
 app.container.instance(Translator,Translator("lang"))
 app.container.instance(Flags,flags)
 metrics.attach(app)
