@@ -1,0 +1,49 @@
+name: Docker frontend and mail integration
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kit: [react, vue, svelte, vanilla, angular, next, nuxt]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -e '.[test]' build
+      - run: python -m pytest tests/test_docker_dev.py tests/test_docker_addons.py -q
+      - run: python -m build --wheel
+      - run: pyweb new docker_demo --frontend ${{ matrix.kit }}
+      - name: Initialize and start containers
+        working-directory: docker_demo
+        run: |
+          pyweb docker:init --wheel "$(find "$GITHUB_WORKSPACE/dist" -name 'mss_pyweb-*.whl' -print -quit)" --database sqlite --port 8123 --frontend --frontend-port 8124 --mailpit --mail-port 8125
+          pyweb docker:up
+          pyweb docker:migrate
+      - name: Verify frontend proxy and captured email
+        working-directory: docker_demo
+        run: |
+          curl --fail --silent http://127.0.0.1:8124/
+          curl --fail --silent http://127.0.0.1:8124/api/health | grep '"status":"ok"'
+          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:8125/api/v1/messages
+          docker compose --env-file pyweb-docker/dev.env -f compose.pyweb.yaml exec -T app python -c 'import os; from pyweb.services import Mailer; Mailer(os.environ["MAIL_HOST"],port=int(os.environ["MAIL_PORT"]),starttls=False).send("sender@example.test","receiver@example.test","PyWeb Docker test","Captured locally")'
+          for attempt in $(seq 1 15); do
+            if curl --fail --silent http://127.0.0.1:8125/api/v1/messages | grep -q 'PyWeb Docker test'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Logs
+        if: failure()
+        working-directory: docker_demo
+        run: |
+          if test -f compose.pyweb.yaml; then docker compose --env-file pyweb-docker/dev.env -f compose.pyweb.yaml logs --tail 100; fi
+      - name: Remove disposable CI services
+        if: always()
+        working-directory: docker_demo
+        run: |
+          if test -f compose.pyweb.yaml; then docker compose --env-file pyweb-docker/dev.env -f compose.pyweb.yaml down --volumes; fi

@@ -49,7 +49,7 @@ def main(argv=None):
     p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
-    p=sub.add_parser('docker:init',help='Generate a local Docker Compose stack');p.add_argument('--wheel',required=True);p.add_argument('--database',choices=['postgres','mysql','sqlite'],default='postgres');p.add_argument('--port',type=int,default=8000)
+    p=sub.add_parser('docker:init',help='Generate a local Docker Compose stack');p.add_argument('--wheel',required=True);p.add_argument('--database',choices=['postgres','mysql','sqlite'],default='postgres');p.add_argument('--port',type=int,default=8000);p.add_argument('--frontend',action='store_true');p.add_argument('--frontend-port',type=int,default=5173);p.add_argument('--mailpit',action='store_true');p.add_argument('--mail-port',type=int,default=8025)
     for action in ('up','down','status','logs','migrate','test'):sub.add_parser('docker:'+action)
     p=sub.add_parser('docker:exec',help='Execute a trusted command in the app container');p.add_argument('arguments',nargs=argparse.REMAINDER)
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
@@ -89,7 +89,7 @@ def main(argv=None):
             return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
         elif cmd=='docker:init':
             from .docker_dev import install
-            print('Created',install(Path.cwd(),args.wheel,database=args.database,port=args.port))
+            print('Created',install(Path.cwd(),args.wheel,database=args.database,port=args.port,frontend=args.frontend,frontend_port=args.frontend_port,mailpit=args.mailpit,mail_port=args.mail_port))
         elif cmd.startswith('docker:'):
             from .docker_dev import run
             arguments=getattr(args,'arguments',[])
