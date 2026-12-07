@@ -1,0 +1,29 @@
+from urllib.parse import urlsplit,urlunsplit,parse_qsl,urlencode,quote,unquote
+def query_pairs(url):return parse_qsl(urlsplit(url).query,keep_blank_values=True)
+def query_values(url,key):return [v for k,v in query_pairs(url) if k==key]
+def append_query(url,**values):
+    p=urlsplit(url)
+    return urlunsplit(p._replace(query=urlencode(query_pairs(url)+list(values.items()),doseq=True)))
+def replace_query(url,**values):
+    p=urlsplit(url)
+    return urlunsplit(p._replace(query=urlencode([(k,v) for k,v in query_pairs(url) if k not in values]+list(values.items()),doseq=True)))
+def remove_query(url,*names):
+    p=urlsplit(url)
+    return urlunsplit(p._replace(query=urlencode([(k,v) for k,v in query_pairs(url) if k not in names])))
+def without_fragment(url):return urlunsplit(urlsplit(url)._replace(fragment=""))
+def with_fragment(url,value):return urlunsplit(urlsplit(url)._replace(fragment=quote(value,safe="")))
+def encode_segment(value):return quote(value,safe="")
+def decode_segment(value):return unquote(value,errors="strict")
+def origin(url):
+    p=urlsplit(url)
+    if p.scheme not in ("http","https") or not p.hostname or p.username is not None or p.password is not None:raise ValueError("Invalid HTTP origin")
+    host=p.hostname.lower()
+    if ":" in host:host="["+host+"]"
+    port=p.port
+    return p.scheme+"://"+host+(":"+str(port) if port and port!=(443 if p.scheme=="https" else 80) else "")
+def same_origin(left,right):return origin(left)==origin(right)
+def relative_target(url):
+    if not isinstance(url,str) or any(ord(c)<32 or ord(c)==127 for c in url) or "\\" in url or not url.startswith("/") or url.startswith("//"):raise ValueError("Expected local path")
+    p=urlsplit(url)
+    if p.scheme or p.netloc or unquote(p.path).startswith("//") or "\\" in unquote(p.path):raise ValueError("Expected local path")
+    return url
