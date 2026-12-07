@@ -1,0 +1,112 @@
+"""Additional strict, declarative validation rules."""
+import re,json,ipaddress,uuid,math
+from datetime import date
+from decimal import Decimal,InvalidOperation
+from urllib.parse import urlsplit
+
+def _uuid(v):
+    if not isinstance(v,str):return False
+    try:return str(uuid.UUID(v))==v.lower()
+    except ValueError:return False
+def _ip(v):
+    if not isinstance(v,str):return None
+    try:return ipaddress.ip_address(v).version
+    except ValueError:return None
+def _json(v):
+    if not isinstance(v,str):return False
+    try:json.loads(v,parse_constant=lambda x:(_ for _ in ()).throw(ValueError()));return True
+    except (ValueError,RecursionError):return False
+def _date(v):
+    if not isinstance(v,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',v):return False
+    try:date.fromisoformat(v);return True
+    except ValueError:return False
+def _url(v):
+    if not isinstance(v,str) or any(c.isspace() or ord(c)<32 for c in v) or '\\' in v:return False
+    try:
+        u=urlsplit(v)
+        return u.scheme in ('http','https') and bool(u.hostname) and u.username is None and u.password is None and (u.port is None or 1<=u.port<=65535)
+    except ValueError:return False
+def _digits(v):return (type(v) is int and v>=0 or isinstance(v,str)) and bool(re.fullmatch(r'[0-9]+',str(v)))
+def _number(v):
+    if type(v) not in (int,float):return None
+    try:
+        d=Decimal(str(v))
+        return d if d.is_finite() else None
+    except InvalidOperation:return None
+def _measure(v):
+    return len(v) if isinstance(v,(str,list,dict)) else _number(v)
+def _positive(p):
+    if not re.fullmatch(r'[0-9]{1,8}',p):raise ValueError('Invalid size')
+    return int(p)
+def _bounds(p):
+    a,b=map(_positive,p.split(','))
+    if a>b:raise ValueError('Invalid bounds')
+    return a,b
+def _step(p):
+    try:d=Decimal(p)
+    except InvalidOperation:raise ValueError('Invalid divisor') from None
+    if not d.is_finite() or d<=0:raise ValueError('Invalid divisor')
+    return d
+def _choices(p):
+    values=p.split(',')
+    if not all(values):raise ValueError('Empty choice')
+    return values
+
+RULES={
+    'accepted': (False, lambda v,d,p: v in ('yes','on','1','true') if isinstance(v,str) else v is True or type(v) is int and v==1),
+    'declined': (False, lambda v,d,p: v in ('no','off','0','false') if isinstance(v,str) else v is False or type(v) is int and v==0),
+    'ascii': (False, lambda v,d,p: isinstance(v,str) and v.isascii()),
+    'alpha': (False, lambda v,d,p: isinstance(v,str) and v.isalpha()),
+    'alpha_num': (False, lambda v,d,p: isinstance(v,str) and v.isalnum()),
+    'alpha_dash': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9_-]+',v))),
+    'lowercase': (False, lambda v,d,p: isinstance(v,str) and v==v.lower()),
+    'uppercase': (False, lambda v,d,p: isinstance(v,str) and v==v.upper()),
+    'hex_color': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})',v))),
+    'uuid': (False, lambda v,d,p: _uuid(v)),
+    'ulid': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-7][0-9A-HJKMNP-TV-Z]{25}',v,re.I))),
+    'ip': (False, lambda v,d,p: _ip(v) is not None),
+    'ipv4': (False, lambda v,d,p: _ip(v)==4),
+    'ipv6': (False, lambda v,d,p: _ip(v)==6),
+    'json': (False, lambda v,d,p: _json(v)),
+    'date': (False, lambda v,d,p: _date(v)),
+    'url': (False, lambda v,d,p: _url(v)),
+    'list': (False, lambda v,d,p: isinstance(v,list)),
+    'distinct': (False, lambda v,d,p: isinstance(v,list) and all(x not in v[:i] for i,x in enumerate(v))),
+    'filled': (False, lambda v,d,p: v is not None and (not isinstance(v,(str,list,dict)) or bool(v.strip() if isinstance(v,str) else v))),
+    'starts_with': (True, lambda v,d,p: isinstance(v,str) and v.startswith(tuple(_choices(p)))),
+    'ends_with': (True, lambda v,d,p: isinstance(v,str) and v.endswith(tuple(_choices(p)))),
+    'doesnt_start_with': (True, lambda v,d,p: isinstance(v,str) and not v.startswith(tuple(_choices(p)))),
+    'doesnt_end_with': (True, lambda v,d,p: isinstance(v,str) and not v.endswith(tuple(_choices(p)))),
+    'not_in': (True, lambda v,d,p: isinstance(v,str) and v not in _choices(p)),
+    'different': (True, lambda v,d,p: p in d and (type(v) is not type(d[p]) or v!=d[p])),
+    'confirmed': (True, lambda v,d,p: p in d and type(v) is type(d[p]) and v==d[p]),
+    'digits': (True, lambda v,d,p: _digits(v) and len(str(v))==_positive(p)),
+    'min_digits': (True, lambda v,d,p: _digits(v) and len(str(v))>=_positive(p)),
+    'max_digits': (True, lambda v,d,p: _digits(v) and len(str(v))<=_positive(p)),
+    'digits_between': (True, lambda v,d,p: _digits(v) and _bounds(p)[0]<=len(str(v))<=_bounds(p)[1]),
+    'size': (True, lambda v,d,p: _measure(v)==_positive(p)),
+    'between': (True, lambda v,d,p: _measure(v) is not None and _bounds(p)[0]<=_measure(v)<=_bounds(p)[1]),
+    'multiple_of': (True, lambda v,d,p: _number(v) is not None and _number(v)%_step(p)==0),
+    'gt': (True, lambda v,d,p: _number(v) is not None and _number(d.get(p)) is not None and _number(v)>_number(d[p])),
+    'gte': (True, lambda v,d,p: _number(v) is not None and _number(d.get(p)) is not None and _number(v)>=_number(d[p])),
+    'lt': (True, lambda v,d,p: _number(v) is not None and _number(d.get(p)) is not None and _number(v)<_number(d[p])),
+    'lte': (True, lambda v,d,p: _number(v) is not None and _number(d.get(p)) is not None and _number(v)<=_number(d[p])),
+    'before': (True, lambda v,d,p: _date(v) and _date(p) and v<p),
+    'after': (True, lambda v,d,p: _date(v) and _date(p) and v>p),
+}
+
+def compile_extra(spec):
+    name,sep,param=spec.partition(':')
+    if name not in RULES:return None
+    takes_parameter,check=RULES[name]
+    if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
+    if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in'):_choices(param)
+    if name in ('digits','min_digits','max_digits','size'):_positive(param)
+    if name in ('digits_between','between'):_bounds(param)
+    if name=='multiple_of':_step(param)
+    if name in ('before','after') and not _date(param):raise ValueError('Invalid date bound')
+    from .validation import Rule
+    def validate(value,data):
+        try:return bool(check(value,data,param))
+        except (ArithmeticError,ValueError,TypeError):return False
+    return Rule(validate,'Must satisfy '+name+'.')
