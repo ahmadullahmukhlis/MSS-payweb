@@ -1,0 +1,7 @@
+# Session flash messages
+
+SessionFlash(auth.sessions) provides JSON-valued messages scoped to an existing browser session. Copy docs/upgrade/0007_session_flash.py to database/migrations in existing applications and run pyweb migrate. New projects include the migration. Import the module to register the ORM model when using metadata.create_all in tests.
+
+Call put(request, key, value) in an authenticated CSRF-protected mutation before redirecting, then pull(request,key,default=None) during the next intended page rendering. peek reads without consuming; forget requires CSRF and a mutation method. Values are overwritten per key. Flash entries are consumed once per key on explicit pull, not automatically aged on every unrelated request; this differs from Laravel request-cycle flash semantics. No anonymous sessions or session driver abstraction are added.
+
+The session row is locked through a conditional update before access, coordinating concurrent pulls and session deletion in shared SQL databases. Logout, session replacement and expiry pruning cascade to stored entries. Use no-store on rendered pages; GET consumption is an intentional one-time presentation side effect, so do not use prefetchable endpoints or HEAD for consumption. Do not store secrets, large payloads or unbounded user-controlled key names. JSON is not encrypted. Configure migrations, CSRF, authorization and request limits normally. External concurrent database verification remains necessary.

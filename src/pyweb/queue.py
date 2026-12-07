@@ -1,4 +1,4 @@
-import time, json, secrets
+import time, json, secrets, re
 from dataclasses import dataclass, field
 from sqlalchemy import String, Text, Integer, select, update, func, or_, and_
 from sqlalchemy.orm import Mapped,mapped_column
@@ -71,7 +71,17 @@ class Queue:
         if not counts: return None
         total=sum(counts.values())
         return {'id':group,'total':total,'counts':counts,'complete':counts.get('done',0)==total,
-                'has_failures':bool(counts.get('failed',0))}
+                'has_failures':bool(counts.get('failed',0)),
+                'cancelled':counts.get('cancelled',0),
+                'finished':not any(counts.get(state,0) for state in ('pending','waiting','running'))}
+    def cancel_group(self,group):
+        """Cancel unfinished jobs and invalidate active leases; does not interrupt Python handlers."""
+        if not isinstance(group,str) or not re.fullmatch(r'[a-f0-9]{32}',group):
+            raise ValueError('Invalid job group ID')
+        with self.db.transaction() as s:
+            return s.execute(update(Job).where(Job.group_id==group,
+                Job.state.in_(('pending','waiting','running','failed'))).values(
+                state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount
     def stats(self):
         with self.db.transaction() as s: return dict(s.execute(select(Job.state,func.count()).group_by(Job.state)).all())
     def retry(self,id):

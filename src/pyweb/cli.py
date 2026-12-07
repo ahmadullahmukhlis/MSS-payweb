@@ -45,7 +45,12 @@ def main(argv=None):
     parser.add_argument('--version',action='version',version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    sub.add_parser('new:interactive',help='Create a project using interactive prompts')
+    p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
+    sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
@@ -59,18 +64,33 @@ def main(argv=None):
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
-    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','about','test','build','list']:
+    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
+    p=sub.add_parser('queue:group');p.add_argument('group')
+    p=sub.add_parser('queue:cancel-group');p.add_argument('group')
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
     args=parser.parse_args(argv);cmd=args.command
     try:
         if cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='new:interactive':
+            from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
+            try: root=project_wizard(Prompts(),new_project,FRONTENDS)
+            except PromptCancelled: print('Project creation cancelled'); return 130
+            except PromptUnavailable as exc: raise ValueError(str(exc)) from None
+            print('Created '+str(root) if root is not None else 'Project creation declined')
+        elif cmd in ('format','lint','quality:check'):
+            from .quality import run_quality
+            return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
+        elif cmd=='passkeys:install':
+            from .passkey_client import install
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install(Path.cwd()))
         elif cmd=='components:install':
             from .reactive_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
@@ -145,6 +165,13 @@ def main(argv=None):
             elif cmd=='queue:stats':
                 import json
                 print(json.dumps(app.queue.stats(),sort_keys=True))
+            elif cmd=='queue:group':
+                import json
+                result=app.queue.group_status(args.group)
+                if result is None: raise ValueError('Job group not found')
+                print(json.dumps(result,sort_keys=True))
+            elif cmd=='queue:cancel-group':
+                print('Cancelled',app.queue.cancel_group(args.group),'jobs')
             elif cmd=='queue:retry':
                 if not app.queue.retry(args.id): raise ValueError('Failed job not found')
                 print('Job queued')
@@ -176,6 +203,17 @@ def main(argv=None):
             elif cmd=='queue:dispatch':
                 import json
                 print(app.queue.dispatch(args.name,json.loads(args.payload)))
+            elif cmd.startswith('schedule:cron-'):
+                import json
+                module=importlib.import_module('app.schedule')
+                scheduler=getattr(module,'cron_scheduler',None)
+                if scheduler is None:raise ValueError('Configure cron_scheduler in app/schedule.py')
+                if cmd=='schedule:cron-work':scheduler.work()
+                elif cmd=='schedule:cron-list':print(json.dumps(scheduler.describe(),sort_keys=True))
+                else:
+                    results=scheduler.tick()
+                    print(json.dumps(results,sort_keys=True))
+                    if any(item['status']=='failed' for item in results):return 1
             elif cmd.startswith('schedule:'):
                 scheduler=importlib.import_module('app.schedule').scheduler
                 if cmd=='schedule:work':scheduler.work()

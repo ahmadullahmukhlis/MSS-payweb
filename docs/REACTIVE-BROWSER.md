@@ -1,0 +1,7 @@
+# Declarative reactive browser actions
+
+New projects include public/pyweb-components.js, exposed at /pyweb/components.js. Existing projects can run pyweb components:install to generate the file (no overwrite) and explicitly expose it using FileResponse or import it into a frontend bundle. For new projects the installer is unnecessary because the file is already included.
+
+Mount the component with a trusted same-origin endpoint and a token provider. Use button type="button" data-pyweb-action="increment" for an empty action, or form data-pyweb-action="save" with uniquely named text fields. Forms send strings; use suitable Pydantic schemas or explicit conversion. Files and duplicate names are rejected. All submitted fields must be authorized on the server. The client replaces the returned HTML fragment, serializes requests by rejecting overlap, blocks additional declarative submissions while busy, and emits a generic pyweb:error event. It never automatically retries mutations. destroy() unregisters listeners and prevents later DOM replacement; it cannot undo an already accepted server action.
+
+The server must render trusted autoescaped HTML. Do not use untrusted templates or mark untrusted content safe. Keep bearer tokens in memory and use HTTPS in production. No cross-origin endpoint or redirects are accepted. This is declarative event wiring, not full DOM morphing, reactive property synchronization or upload support. Browser CI now includes an isolated button and form flow.

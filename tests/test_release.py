@@ -1,10 +1,10 @@
-import html,re,secrets
+import html,re,secrets,hashlib
 from urllib.parse import urlsplit,parse_qs
 import pytest
 from fastapi.testclient import TestClient
 from pyweb import Application,Database,Model,Settings
 from pyweb.auth import Auth
-from pyweb.oauth import OAuthServer,PublicClient,pkce
+from pyweb.oauth import OAuthServer,PublicClient,ConfidentialClient,pkce
 from pyweb.security import Encryption
 from pyweb.release import checks
 from pyweb.passkey_routes import passkey_router
@@ -16,7 +16,7 @@ def setup(tmp_path):
     db=Database('sqlite:///'+str(tmp_path/'release.sqlite'));Model.metadata.create_all(db.engine)
     auth=Auth(db,secure_cookies=False,encryption=Encryption([Encryption.key()]))
     app=Application();app.include_router(auth.router)
-    service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback')},b'x'*32)
+    service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback'),'server':ConfidentialClient('Server','https://server.example/callback',hashlib.sha256(('s'*43).encode()).hexdigest()),'refresh':ConfidentialClient('Refresh','https://refresh.example/callback',hashlib.sha256(('r'*43).encode()).hexdigest(),refresh_enabled=True)},b'x'*32)
     app.include_router(service.router)
     auth.limiter.limit=100
     client=TestClient(app);data={'email':'user@example.org','password':'a-test-password-123'}
@@ -129,3 +129,107 @@ def test_oauth_form_limits(setup):
         response=client.post('/oauth/token',content=raw,headers=headers)
         assert response.status_code==400
         assert response.json()['error']=='invalid_request'
+
+def test_confidential_client_requires_basic_and_pkce(setup):
+    _,_,_,client,_,_,_=setup
+    verifier=secrets.token_urlsafe(48)
+    params={**request_params(verifier),'client_id':'server','redirect_uri':'https://server.example/callback'}
+    code,_=approve(client,params)
+    data={'grant_type':'authorization_code','code':code,'redirect_uri':params['redirect_uri'],'code_verifier':verifier}
+    assert client.post('/oauth/token',data={**data,'client_id':'server'}).status_code==401
+    assert client.post('/oauth/token',data=data,auth=('server','x'*43)).status_code==401
+    assert client.post('/oauth/token',data={**data,'client_id':'demo'},auth=('server','s'*43)).status_code==401
+    assert client.post('/oauth/token',data={**data,'client_secret':'s'*43,'client_id':'server'}).status_code==401
+    assert client.post('/oauth/token',data={**data,'code_verifier':'x'*43},auth=('server','s'*43)).status_code==400
+    response=client.post('/oauth/token',data=data,auth=('server','s'*43))
+    assert response.status_code==200
+    access=response.json()['access_token']
+    headers={'Authorization':'Bearer '+access}
+    assert client.get('/oauth/profile',headers=headers).status_code==200
+    assert client.post('/oauth/revoke',data={'client_id':'server','token':access}).status_code==401
+    assert client.post('/oauth/revoke',data={'token':access},auth=('server','s'*43)).status_code==200
+    assert client.get('/oauth/profile',headers=headers).status_code==401
+    assert client.post('/oauth/token',data=data,auth=('server','s'*43)).status_code==400
+
+
+def test_confidential_configuration_and_secret_repr():
+    secret='s'*43
+    digest=hashlib.sha256(secret.encode()).hexdigest()
+    client=ConfidentialClient('Server','https://example.org/callback',digest)
+    assert digest not in repr(client)
+    with pytest.raises(ValueError):
+        ConfidentialClient('Server','http://localhost/callback',digest)
+    with pytest.raises(ValueError):
+        ConfidentialClient('Server','https://example.org/callback',secret)
+
+def refresh_pair(client):
+    verifier=secrets.token_urlsafe(48)
+    params={**request_params(verifier),'client_id':'refresh','redirect_uri':'https://refresh.example/callback'}
+    code,_=approve(client,params)
+    response=client.post('/oauth/token',data={'grant_type':'authorization_code','code':code,
+        'redirect_uri':params['redirect_uri'],'code_verifier':verifier},auth=('refresh','r'*43))
+    assert response.status_code==200
+    return response.json()
+
+
+def rotate(client,raw,auth=('refresh','r'*43),**extra):
+    return client.post('/oauth/token',data={'grant_type':'refresh_token','refresh_token':raw,**extra},auth=auth)
+
+
+def profile_with(client,access):
+    return client.get('/oauth/profile',headers={'Authorization':'Bearer '+access})
+
+
+def test_refresh_rotation_and_family_replay(setup):
+    db,_,_,client,_,_,_=setup
+    first=refresh_pair(client)
+    assert rotate(client,first['refresh_token'],auth=('server','s'*43)).status_code==400
+    assert rotate(client,first['refresh_token'],scope='admin').status_code==400
+    response=rotate(client,first['refresh_token'])
+    assert response.status_code==200 and response.headers['cache-control']=='no-store'
+    second=response.json()
+    assert second['refresh_token']!=first['refresh_token']
+    assert profile_with(client,first['access_token']).status_code==401
+    assert profile_with(client,second['access_token']).status_code==200
+    from pyweb.oauth import OAuthGrant
+    from sqlalchemy import select
+    with db.transaction() as s:
+        rows=list(s.scalars(select(OAuthGrant)))
+        assert not any(row.digest in (first['refresh_token'],second['refresh_token']) for row in rows)
+        assert any(row.kind=='used_refresh' for row in rows)
+    assert rotate(client,first['refresh_token']).status_code==400
+    assert profile_with(client,second['access_token']).status_code==401
+    assert rotate(client,second['refresh_token']).status_code==400
+
+
+def test_refresh_revocation_and_session_logout(setup):
+    _,_,_,client,_,_,csrf=setup
+    first=refresh_pair(client)
+    assert client.post('/oauth/revoke',data={'token':first['refresh_token']},auth=('refresh','r'*43)).status_code==200
+    assert profile_with(client,first['access_token']).status_code==401
+    assert rotate(client,first['refresh_token']).status_code==400
+    second=refresh_pair(client)
+    assert client.post('/auth/session/logout',headers={'X-CSRF-Token':csrf}).status_code==204
+    assert rotate(client,second['refresh_token']).status_code==400
+    assert profile_with(client,second['access_token']).status_code==401
+
+
+def test_refresh_opt_in_and_absolute_expiry(setup):
+    db,_,_,client,_,_,_=setup
+    v=secrets.token_urlsafe(48);p=request_params(v);code,_=approve(client,p)
+    public=exchange(client,p,code,v)
+    assert public.status_code==200 and 'refresh_token' not in public.json()
+    pair=refresh_pair(client)
+    from pyweb.oauth import OAuthGrant
+    from sqlalchemy import select
+    with db.transaction() as s:
+        family=s.scalars(select(OAuthGrant).where(OAuthGrant.kind=='family')).one()
+        expiry=family.expires
+    rotated=rotate(client,pair['refresh_token']).json()
+    assert 'refresh_token' in rotated
+    with db.transaction() as s:
+        active=s.scalars(select(OAuthGrant).where(OAuthGrant.kind=='refresh')).one()
+        assert active.expires==expiry
+        family=s.scalars(select(OAuthGrant).where(OAuthGrant.kind=='family')).one()
+        family.expires=0
+    assert rotate(client,rotated['refresh_token']).status_code==400

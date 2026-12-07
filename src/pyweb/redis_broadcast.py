@@ -1,0 +1,109 @@
+"""Ephemeral Redis Pub/Sub broadcasting. For durable replay, use BroadcastBus."""
+import json
+import math
+import re
+import secrets
+import time
+from contextlib import contextmanager
+
+NAME = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
+MAX_BYTES = 65536
+
+
+def _name(value):
+    if not isinstance(value,str) or not NAME.fullmatch(value):
+        raise ValueError('Invalid broadcast name')
+    return value
+
+
+def _timeout(value):
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=30:
+        raise ValueError('Timeout must be between 0 and 30 seconds')
+    return value
+
+
+def _invalid_constant(value):
+    raise ValueError('Invalid JSON constant')
+
+
+class RedisSubscription:
+    def __init__(self,pubsub,key):
+        self._pubsub=pubsub
+        self._key=key
+
+    def receive(self,timeout=1):
+        """Return one event or None. Invalid or foreign frames are ignored."""
+        timeout=_timeout(timeout)
+        message=self._pubsub.get_message(ignore_subscribe_messages=True,timeout=timeout)
+        if not message or message.get('type')!='message':
+            return None
+        channel=message.get('channel')
+        if channel not in (self._key,self._key.encode()):
+            return None
+        data=message.get('data')
+        if not isinstance(data,(str,bytes)):
+            return None
+        try:
+            if len(data if isinstance(data,bytes) else data.encode('utf-8'))>MAX_BYTES:
+                return None
+            event=json.loads(data,parse_constant=_invalid_constant)
+            if (not isinstance(event,dict) or set(event)!={'id','payload'} or
+                not isinstance(event['id'],str) or not re.fullmatch(r'[a-f0-9]{32}',event['id'])):
+                return None
+        except (ValueError,UnicodeError,RecursionError):
+            return None
+        return event
+
+
+class RedisBroadcast:
+    """Synchronous Pub/Sub adapter. Create one subscription per consumer."""
+    def __init__(self,url=None,*,namespace='pyweb',client=None):
+        self.namespace=_name(namespace)
+        if client is None:
+            if not isinstance(url,str) or not url.startswith(('redis://','rediss://')):
+                raise ValueError('Redis or TLS Redis URL required')
+            import redis
+            client=redis.Redis.from_url(url,decode_responses=True,
+                socket_connect_timeout=5,socket_timeout=35)
+            self._owned=True
+        else:
+            if url is not None:
+                raise ValueError('Specify a URL or a client, not both')
+            self._owned=False
+        self.client=client
+
+    def key(self,channel):
+        # Length-prefixed namespace avoids collisions when names contain colons.
+        return f'pyweb:broadcast:{len(self.namespace)}:{self.namespace}:{_name(channel)}'
+
+    def publish(self,channel,payload):
+        key=self.key(channel)
+        event={'id':secrets.token_hex(16),'payload':payload}
+        raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+        if len(raw.encode('utf-8'))>MAX_BYTES:
+            raise ValueError('Broadcast payload too large')
+        subscribers=self.client.publish(key,raw)
+        return {'id':event['id'],'subscribers':subscribers}
+
+    @contextmanager
+    def subscribe(self,channel,*,ready_timeout=5):
+        key=self.key(channel)
+        ready_timeout=_timeout(ready_timeout)
+        pubsub=self.client.pubsub(ignore_subscribe_messages=False)
+        try:
+            pubsub.subscribe(key)
+            deadline=time.monotonic()+ready_timeout
+            while True:
+                remaining=max(0,deadline-time.monotonic())
+                message=pubsub.get_message(ignore_subscribe_messages=False,timeout=remaining)
+                if message and message.get('type')=='subscribe' and message.get('channel') in (key,key.encode()):
+                    break
+                if time.monotonic()>=deadline:
+                    raise TimeoutError('Redis subscription acknowledgement timed out')
+            yield RedisSubscription(pubsub,key)
+        finally:
+            pubsub.close()
+
+    def close(self):
+        if self._owned:
+            self.client.close()

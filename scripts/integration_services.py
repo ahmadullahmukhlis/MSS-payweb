@@ -27,6 +27,21 @@ def main():
                 from pyweb.services import RedisCache
                 import secrets
                 r=RedisCache(os.environ['PYWEB_TEST_REDIS_URL'],prefix='pyweb-integration:'+secrets.token_hex(8)+':');r.put('test',{'ok':1});assert r.get('test')=={'ok':1};r.forget('test');assert r.get('test') is None
+                from pyweb.redis_broadcast import RedisBroadcast
+                namespace='integration-'+secrets.token_hex(8)
+                publisher=RedisBroadcast(os.environ['PYWEB_TEST_REDIS_URL'],namespace=namespace)
+                subscriber=RedisBroadcast(os.environ['PYWEB_TEST_REDIS_URL'],namespace=namespace)
+                other=RedisBroadcast(os.environ['PYWEB_TEST_REDIS_URL'],namespace=namespace+'-other')
+                try:
+                    with subscriber.subscribe('orders') as subscription:
+                        assert other.publish('orders',{'private':True})['subscribers']==0
+                        assert publisher.publish('unrelated',{'private':True})['subscribers']==0
+                        sent=publisher.publish('orders',{'id':1})
+                        assert sent['subscribers']>=1
+                        assert subscription.receive(timeout=5)=={'id':sent['id'],'payload':{'id':1}}
+                        assert subscription.receive(timeout=.1) is None
+                finally:
+                    publisher.close();subscriber.close();other.close()
             applied=m.status()
             assert applied and all(done for _,done in applied)
             for _ in applied: assert m.rollback()
