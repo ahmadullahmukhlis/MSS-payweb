@@ -12,14 +12,16 @@ body{font:15px system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 
 <section><h2>Group and callback details</h2><label>Group ID <input id="group" maxlength="32"></label><button id="inspect">Inspect group</button> <button id="cancel" class="danger" disabled>Cancel unfinished jobs</button><pre id="details"></pre></section>
 <section><h2>Attempt history</h2><label>History window <select id="history-window"><option value="15">15 minutes</option><option value="60" selected>60 minutes</option><option value="240">4 hours</option></select></label><button id="history-load">Load history</button><p id="history-summary"></p><div class="table"><table><thead><tr><th>Minute (UTC)</th><th>Attempts</th><th>Done</th><th>Failed</th><th>Retried</th><th>Average runtime (ms)</th></tr></thead><tbody id="history-rows"></tbody></table></div><h3>Recently recorded worker activity</h3><pre id="history-workers"></pre></section>
 <section><h2>Live worker supervision</h2><button id="workers-load">Refresh workers</button><p id="worker-summary"></p><div class="table"><table><thead><tr><th>Worker</th><th>State</th><th>Pause requested</th><th>Last heartbeat (UTC)</th><th>Action</th></tr></thead><tbody id="worker-rows"></tbody></table></div></section>
+<section><h2>Request diagnostics</h2><label>HTTP status <input id="request-status" type="number" min="100" max="599" placeholder="Any"></label><label>Minimum duration (ms) <input id="request-slow" type="number" min="0" max="3600000" placeholder="Any"></label><button id="requests-load">Inspect requests</button><p id="request-summary"></p><div class="table"><table><thead><tr><th>Time (UTC)</th><th>Request ID</th><th>Method</th><th>Route</th><th>Status</th><th>Duration (ms)</th><th>SQL executions</th></tr></thead><tbody id="request-rows"></tbody></table></div><button id="requests-older" disabled>Older requests</button></section>
 <section><h2>Request metrics</h2><pre id="metrics"></pre></section>
 <script nonce="__NONCE__">
 const el=id=>document.getElementById(id), groupPattern=/^[a-f0-9]{32}$/;
 let busy=false, before=null, next=null, inspected=null, epoch=0, controller=null;
-const controls=['load','filter','first','inspect','cancel','older','history-load','workers-load'];
+let requestNext=null, requestFilter=new URLSearchParams();
+const controls=['load','filter','first','inspect','cancel','older','history-load','workers-load','requests-load','requests-older'];
 function notice(value){el('notice').textContent=value;}
-function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('cancel').disabled=busy||inspected===null;for(const id of ['jobs','worker-rows'])for(const b of el(id).querySelectorAll('button'))b.disabled=busy;}
-function clearData(){for(const id of ['counts','jobs','details','metrics','history-summary','history-rows','history-workers','worker-summary','worker-rows'])el(id).replaceChildren();next=null;inspected=null;sync();}
+function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('requests-older').disabled=busy||requestNext===null;el('cancel').disabled=busy||inspected===null;for(const id of ['jobs','worker-rows'])for(const b of el(id).querySelectorAll('button'))b.disabled=busy;}
+function clearData(){for(const id of ['counts','jobs','details','metrics','history-summary','history-rows','history-workers','worker-summary','worker-rows','request-summary','request-rows'])el(id).replaceChildren();requestNext=null;requestFilter=new URLSearchParams();next=null;inspected=null;sync();}
 function lock(){epoch++;controller?.abort();el('token').value='';el('auto').checked=false;before=null;clearData();notice('Session cleared.');}
 async function api(path,method='GET'){
   const token=el('token').value;if(!token)throw Error('Enter an operator token.');
@@ -63,6 +65,23 @@ async function loadWorkers(id){
     el('worker-rows').append(row);
   }
 }
+async function loadRequests(id,older=false){
+  if(!older){
+    if(!el('request-status').validity.valid||!el('request-slow').validity.valid)throw Error('Invalid request filter.');
+    requestFilter=new URLSearchParams({limit:'25'});
+    if(el('request-status').value)requestFilter.set('status',el('request-status').value);
+    if(el('request-slow').value)requestFilter.set('slow_ms',el('request-slow').value);
+  }
+  const params=new URLSearchParams(requestFilter);if(older&&requestNext!==null)params.set('before',String(requestNext));
+  const result=await api('/requests?'+params);if(id!==epoch)return;
+  el('request-rows').replaceChildren();requestNext=result.next_before;
+  el('request-summary').textContent=result.enabled?result.entries.length+' request records shown.':'Request diagnostics are disabled.';
+  for(const entry of result.entries){
+    const row=document.createElement('tr');cell(row,new Date(entry.recorded*1000).toISOString());cell(row,entry.request_id);cell(row,entry.method);cell(row,entry.route);cell(row,entry.status+(entry.incomplete?' (incomplete)':''));cell(row,entry.duration_ms);cell(row,entry.queries);el('request-rows').append(row);
+  }
+}
+el('requests-load').onclick=()=>perform(id=>loadRequests(id));
+el('requests-older').onclick=()=>perform(id=>loadRequests(id,true));
 el('workers-load').onclick=()=>perform(loadWorkers);
 el('history-load').onclick=()=>perform(loadHistory);
 el('load').onclick=()=>perform(refresh);el('lock').onclick=lock;el('token').oninput=()=>{epoch++;controller?.abort();clearData();before=null;};
