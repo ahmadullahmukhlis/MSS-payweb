@@ -21,6 +21,46 @@ class Model(DeclarativeBase):
         hidden=set(getattr(self,'__hidden__',())) | {'password_hash','digest','secret'}
         return {a.key:getattr(self,a.key) for a in inspect(type(self)).column_attrs if a.key not in hidden and (include is None or a.key in include)}
 
+    def fill(self,values,*,allowed):
+        from .model_lifecycle import fill
+        return fill(self,values,allowed=allowed)
+    def is_dirty(self,*names):
+        from .model_lifecycle import is_dirty
+        return is_dirty(self,*names)
+    def is_clean(self,*names):
+        from .model_lifecycle import is_clean
+        return is_clean(self,*names)
+    def dirty_values(self):
+        from .model_lifecycle import dirty_values
+        return dirty_values(self)
+    def original_values(self):
+        from .model_lifecycle import original_values
+        return original_values(self)
+    def refresh(self,session):
+        from .model_lifecycle import refresh
+        return refresh(self,session)
+    def fresh(self,session):
+        from .model_lifecycle import fresh
+        return fresh(self,session)
+    def replicate(self,*,allowed,overrides=None):
+        from .model_lifecycle import replicate
+        return replicate(self,allowed=allowed,overrides=overrides)
+    def trashed(self):
+        from .model_lifecycle import trashed
+        return trashed(self)
+    @classmethod
+    def first_or_new(cls,session,match,defaults=None,*,allowed):
+        from .model_lifecycle import first_or_new
+        return first_or_new(cls,session,match,defaults,allowed=allowed)
+    @classmethod
+    def first_or_create(cls,session,match,defaults=None,*,allowed):
+        from .model_lifecycle import first_or_create
+        return first_or_create(cls,session,match,defaults,allowed=allowed)
+    @classmethod
+    def update_or_create(cls,session,match,values,*,allowed):
+        from .model_lifecycle import update_or_create
+        return update_or_create(cls,session,match,values,allowed=allowed)
+
 class SoftDeletes:
     deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
     def restore(self,session): self.deleted_at=None; session.flush()
@@ -34,7 +74,9 @@ class Query:
         self.model=model; self.session=session; self.statement=select(model) if statement is None else statement; self.include_deleted=include_deleted
     def _new(self,stmt,**kw): return Query(self.model,self.session,stmt,include_deleted=kw.get('include_deleted',self.include_deleted))
     def _select(self):
-        return self.statement.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else self.statement
+        from .orm_tools import global_predicates
+        stmt=self.statement.where(*global_predicates(self.model,self.session))
+        return stmt.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else stmt
     def where(self,column,value): return self.filter(getattr(self.model,column)==value)
     def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
     def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
@@ -44,6 +86,27 @@ class Query:
         if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
         return self.with_trashed().filter(self.model.deleted_at.is_not(None))
     def with_related(self,*names): return self._new(self.statement.options(*(selectinload(getattr(self.model,n)) for n in names)))
+    def where_has(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.filter(related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+    def where_doesnt_have(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.filter(~related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+    def with_scoped_related(self,name,*criteria,include_deleted=False):
+        from .relationships import related_loader
+        return self._new(self.statement.options(related_loader(self.model,name,criteria,include_deleted=include_deleted)))
+    def where_between(self,column,lower,upper):
+        if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
+        return self.filter(getattr(self.model,column).between(lower,upper))
+    def where_not_null(self,column):
+        if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
+        return self.filter(getattr(self.model,column).is_not(None))
+    def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
+        from .relation_stats import count_predicate
+        return self.filter(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
+    def relation_stats(self,**stats):
+        from .relation_stats import relation_stats
+        return relation_stats(self,stats)
     def order_by(self,column,descending=False):
         attr=getattr(self.model,column); return self._new(self.statement.order_by(attr.desc() if descending else attr.asc()))
     def limit(self,n):
@@ -58,7 +121,98 @@ class Query:
         return self._new(self.statement.offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
-    def scope(self,name,*args,**kwargs): return getattr(self.model,'scope_'+name)(self,*args,**kwargs)
+    def scope(self,name,*args,**kwargs):
+        from .orm_tools import local_scope
+        return local_scope(self,name,*args,**kwargs)
+    def chunks(self,size=100):
+        from .orm_tools import chunks
+        return chunks(self,size)
+    def lazy(self,size=100):
+        from .orm_tools import lazy_rows
+        return lazy_rows(self,size)
+    def where_any(self,*expressions):
+        from sqlalchemy import or_
+        from .orm_tools import predicate
+        if not expressions:raise ValueError('Expected predicates')
+        return self.filter(or_(*(predicate(e) for e in expressions)))
+    def pluck(self,column):
+        from .orm_tools import column as mapped_column
+        stmt=self._select().with_only_columns(mapped_column(self.model,column))
+        return list(self.session.scalars(stmt))
+
+    def where_not_in(self,column,values):
+        from .query_extensions import where_not_in
+        return where_not_in(self,column,values)
+    def where_not_between(self,column,lower,upper):
+        from .query_extensions import where_not_between
+        return where_not_between(self,column,lower,upper)
+    def where_like(self,column,pattern,*,insensitive=False):
+        from .query_extensions import where_like
+        return where_like(self,column,pattern,insensitive=insensitive)
+    def offset(self,amount):
+        from .query_extensions import offset
+        return offset(self,amount)
+    def reorder(self,column,*,descending=False):
+        from .query_extensions import reorder
+        return reorder(self,column,descending=descending)
+    def first_or_fail(self):
+        from .query_extensions import first_or_fail
+        return first_or_fail(self)
+    def sole(self):
+        from .query_extensions import sole
+        return sole(self)
+    def value(self,column):
+        from .query_extensions import value
+        return value(self,column)
+    def distinct_values(self,column):
+        from .query_extensions import distinct_values
+        return distinct_values(self,column)
+    def aggregate(self,column,operation):
+        from .query_extensions import aggregate
+        return aggregate(self,column,operation)
+    def bulk_update(self,values,*,allowed):
+        from .query_extensions import bulk_update
+        return bulk_update(self,values,allowed=allowed)
+    def bulk_delete(self,*,force=False):
+        from .query_extensions import bulk_delete
+        return bulk_delete(self,force=force)
+
+    def when(self,condition,callback,otherwise=None):
+        from .query_selection import when
+        return when(self,condition,callback,otherwise)
+    def unless(self,condition,callback,otherwise=None):
+        from .query_selection import unless
+        return unless(self,condition,callback,otherwise)
+    def where_all(self,*expressions):
+        from .query_selection import where_all
+        return where_all(self,*expressions)
+    def where_none(self,*expressions):
+        from .query_selection import where_none
+        return where_none(self,*expressions)
+    def where_column(self,left,comparison,right):
+        from .query_selection import where_column
+        return where_column(self,left,comparison,right)
+    def where_date(self,column,day):
+        from .query_selection import where_date
+        return where_date(self,column,day)
+    def where_year(self,column,year):
+        from .query_selection import where_year
+        return where_year(self,column,year)
+    def latest(self,column='created_at'):
+        from .query_selection import latest
+        return latest(self,column)
+    def oldest(self,column='created_at'):
+        from .query_selection import oldest
+        return oldest(self,column)
+    def doesnt_exist(self):
+        from .query_selection import doesnt_exist
+        return doesnt_exist(self)
+    def find_many(self,identities):
+        from .query_selection import find_many
+        return find_many(self,identities)
+    def simple_page(self,page=1,per_page=20):
+        from .query_selection import simple_page
+        return simple_page(self,page,per_page)
 
 class Database:
     def __init__(self,url):

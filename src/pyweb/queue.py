@@ -1,4 +1,4 @@
-import time, json, secrets
+import time, json, secrets, re
 from dataclasses import dataclass, field
 from sqlalchemy import String, Text, Integer, select, update, func, or_, and_
 from sqlalchemy.orm import Mapped,mapped_column
@@ -30,7 +30,10 @@ class JobContext:
 
 class Queue:
     """At-least-once delivery. Jobs must be idempotent; lease must exceed job duration."""
-    def __init__(self,db,max_attempts=3,lease_seconds=300):
+    def __init__(self,db,max_attempts=3,lease_seconds=300,*,history=False,supervision=False):
+        if type(history) is not bool or type(supervision) is not bool: raise ValueError('Expected boolean queue settings')
+        self.supervision_enabled=supervision; self._supervisor=None
+        self.history_enabled=history; self.worker_id=secrets.token_hex(16)
         if max_attempts<1 or lease_seconds<1: raise ValueError('Invalid queue settings')
         self.db=db; self.handlers={}; self.context_handlers=set(); self.max_attempts=max_attempts; self.lease_seconds=lease_seconds
     def register(self,name,handler,*,with_context=False):
@@ -40,13 +43,19 @@ class Queue:
     def _renew(self,id,token):
         with self.db.transaction() as s:
             now=int(time.time())
-            return s.execute(update(Job).where(Job.id==id,Job.state=='running',Job.lease_token==token,Job.lease_until>now).values(lease_until=now+self.lease_seconds)).rowcount==1
+            renewed=s.execute(update(Job).where(Job.id==id,Job.state=='running',Job.lease_token==token,Job.lease_until>now).values(lease_until=now+self.lease_seconds)).rowcount==1
+        if renewed and self._supervisor is not None: self._supervisor.touch(self.worker_id)
+        return renewed
     def dispatch(self,name,payload=None,delay=0,*,session=None):
         if name not in self.handlers: raise ValueError('Unknown job')
         def insert(s): return Job.create(s,name=name,payload=json.dumps(payload),available=int(time.time())+delay).id
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
-    def _group(self,jobs,*,chain,session=None):
+    def _group(self,jobs,*,chain,session=None,on_success=None,on_failure=None,on_finally=None):
+        from .queue_callbacks import add_callbacks
+        handlers={'success':on_success,'failure':on_failure,'finally':on_finally}
+        if any(name is not None and (not isinstance(name,str) or name not in self.handlers) for name in handlers.values()):
+            raise ValueError('Unknown group callback job')
         items=[]
         for name,payload in jobs:
             if name not in self.handlers: raise ValueError('Unknown job')
@@ -59,35 +68,69 @@ class Queue:
             for i,(name,payload) in enumerate(items):
                 s.add(Job(name=name,payload=payload,available=now,group_id=group,
                           chain_step=i if chain else None,state='waiting' if chain and i else 'pending'))
+            add_callbacks(s,group,handlers)
             s.flush()
             return group
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
-    def batch(self,jobs,*,session=None): return self._group(jobs,chain=False,session=session)
-    def chain(self,jobs,*,session=None): return self._group(jobs,chain=True,session=session)
+    def batch(self,jobs,*,session=None,on_success=None,on_failure=None,on_finally=None):
+        return self._group(jobs,chain=False,session=session,on_success=on_success,on_failure=on_failure,on_finally=on_finally)
+    def chain(self,jobs,*,session=None,on_success=None,on_failure=None,on_finally=None):
+        return self._group(jobs,chain=True,session=session,on_success=on_success,on_failure=on_failure,on_finally=on_finally)
+    def group_callbacks(self,group):
+        from .queue_callbacks import status
+        return status(self.db,group)
     def group_status(self,group):
+        from .queue_callbacks import members
         with self.db.transaction() as s:
-            counts=dict(s.execute(select(Job.state,func.count()).where(Job.group_id==group).group_by(Job.state)).all())
+            counts=dict(s.execute(select(Job.state,func.count()).where(Job.group_id==group,members()).group_by(Job.state)).all())
         if not counts: return None
         total=sum(counts.values())
         return {'id':group,'total':total,'counts':counts,'complete':counts.get('done',0)==total,
-                'has_failures':bool(counts.get('failed',0))}
+                'has_failures':bool(counts.get('failed',0)),
+                'cancelled':counts.get('cancelled',0),
+                'finished':not any(counts.get(state,0) for state in ('pending','waiting','running'))}
+    def cancel_group(self,group):
+        """Cancel unfinished jobs and invalidate active leases; does not interrupt Python handlers."""
+        if not isinstance(group,str) or not re.fullmatch(r'[a-f0-9]{32}',group):
+            raise ValueError('Invalid job group ID')
+        from .queue_callbacks import members,lock_group,settle_locked
+        with self.db.transaction() as s:
+            lock_group(s,group)
+            settle_locked(s,group)
+            count=s.execute(update(Job).where(Job.group_id==group,members(),
+                Job.state.in_(('pending','waiting','running','failed'))).values(
+                state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount
+            settle_locked(s,group)
+            return count
     def stats(self):
         with self.db.transaction() as s: return dict(s.execute(select(Job.state,func.count()).group_by(Job.state)).all())
     def retry(self,id):
+        from .queue_callbacks import lock_group,settle_locked
         with self.db.transaction() as s:
+            row=s.execute(select(Job.group_id,Job.chain_step).where(Job.id==id,Job.state=='failed')).first()
+        if row is None: return False
+        group,step=row
+        with self.db.transaction() as s:
+            if group is not None and (step is None or step>=0):
+                lock_group(s,group)
+                settle_locked(s,group)
             return s.execute(update(Job).where(Job.id==id,Job.state=='failed').values(state='pending',attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None)).rowcount==1
     def once(self):
+        from .queue_callbacks import reconcile
+        reconcile(self.db)
         now=int(time.time()); token=secrets.token_hex(32)
         eligible=or_(and_(Job.state=='pending',Job.available<=now),and_(Job.state=='running',Job.lease_until<=now))
         with self.db.transaction() as s:
             s.execute(update(Job).where(eligible,Job.attempts>=self.max_attempts).values(state='failed',error='AttemptLimit',lease_until=None,lease_token=None))
             job=s.scalars(select(Job).where(eligible,Job.attempts<self.max_attempts).order_by(Job.id).limit(1)).first()
-            if not job: return False
-            id,name,payload,attempts=job.id,job.name,job.payload,job.attempts+1
-            group,step=job.group_id,job.chain_step
-            changed=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token)).rowcount
-            if not changed: return False
+            if job:
+                id,name,payload,attempts=job.id,job.name,job.payload,job.attempts+1
+                group,step=job.group_id,job.chain_step
+                changed=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token)).rowcount
+            else: changed=0
+        if not changed: return bool(reconcile(self.db))
+        started=time.monotonic()
         try:
             data=json.loads(payload)
             if name in self.context_handlers: self.handlers[name](data,JobContext(id,attempts,self,token))
@@ -97,9 +140,17 @@ class Queue:
         else: values=dict(state='done',error=None)
         with self.db.transaction() as s:
             changed=s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None)).rowcount
-            if changed and values['state']=='done' and group is not None and step is not None:
+            if changed and self.history_enabled:
+                from .queue_history import record
+                record(s,self.worker_id,'retried' if values['state']=='pending' else values['state'],started)
+            if changed and values['state']=='done' and group is not None and step is not None and step>=0:
                 s.execute(update(Job).where(Job.group_id==group,Job.chain_step==step+1,Job.state=='waiting').values(state='pending',available=int(time.time())))
         return True
     def work(self):
+        if self.supervision_enabled:
+            from .queue_supervision import SupervisedWorker
+            with SupervisedWorker(self) as worker:
+                while True:
+                    if not worker.tick(): time.sleep(1)
         while True:
             if not self.once(): time.sleep(1)

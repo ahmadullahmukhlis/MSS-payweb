@@ -41,16 +41,30 @@ def generate(kind,name):
     return target
 
 def main(argv=None):
+    from .console import Console, generate_command, command_inventory
+    console=Console()
     parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
     parser.add_argument('--version',action='version',version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    sub.add_parser('new:interactive',help='Create a project using interactive prompts')
+    p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('docker:init',help='Generate a local Docker Compose stack');p.add_argument('--wheel',required=True);p.add_argument('--database',choices=['postgres','mysql','sqlite'],default='postgres');p.add_argument('--port',type=int,default=8000);p.add_argument('--frontend',action='store_true');p.add_argument('--frontend-port',type=int,default=5173);p.add_argument('--mailpit',action='store_true');p.add_argument('--mail-port',type=int,default=8025)
+    for action in ('up','down','status','logs','migrate','test'):sub.add_parser('docker:'+action)
+    p=sub.add_parser('docker:exec',help='Execute a trusted command in the app container');p.add_argument('arguments',nargs=argparse.REMAINDER)
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
     sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
-    sub.add_parser('inertia:install',help='Generate React Inertia integration')
+    sub.add_parser('components:live-install',help='Generate stateful reactive browser client')
+    sub.add_parser('components:prune',help='Delete expired stateful component instances')
+    sub.add_parser('components:uploads-prune',help='Delete expired temporary component files')
+    p=sub.add_parser('inertia:install',help='Generate React, Vue or Svelte Inertia integration');p.add_argument('--frontend',choices=['react','vue','svelte'],default='react')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
+    p=sub.add_parser('diagnostics:prune');p.add_argument('--days',type=int,default=7)
+    p=sub.add_parser('watchers:prune');p.add_argument('--days',type=int,default=7)
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
     sub.add_parser('release:check',help='Check local deployment configuration')
@@ -60,15 +74,81 @@ def main(argv=None):
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
-    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','about','test','build','list']:
+    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
+    p=sub.add_parser('queue:group');p.add_argument('group')
+    p=sub.add_parser('queue:callbacks');p.add_argument('group')
+    p=sub.add_parser('queue:supervise',help='Run a backlog-scaled local worker pool')
+    p.add_argument('--min-workers',type=int,default=1);p.add_argument('--max-workers',type=int,default=4)
+    p.add_argument('--jobs-per-worker',type=int,default=4);p.add_argument('--interval',type=int,default=5)
+    p.add_argument('--down-samples',type=int,default=3);p.add_argument('--grace',type=int,default=60)
+    sub.add_parser('queue:workers')
+    p=sub.add_parser('queue:pause');p.add_argument('worker')
+    p=sub.add_parser('queue:resume');p.add_argument('worker')
+    p=sub.add_parser('queue:workers-prune');p.add_argument('--days',type=int,default=7)
+    p=sub.add_parser('queue:history');p.add_argument('--minutes',type=int,default=60)
+    p=sub.add_parser('queue:history-prune');p.add_argument('--days',type=int,default=30)
+    p=sub.add_parser('queue:cancel-group');p.add_argument('group')
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
+    p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name')
+    p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace')
+    p=sub.add_parser('help',help='Show help for a command');p.add_argument('name')
+    p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
+    p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
+    p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:check',help='Probe the configured database')
+    p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('arguments',nargs=argparse.REMAINDER)
+    if Path('main.py').is_file():
+        sys.path.insert(0,str(Path.cwd()))
+        console.discover()
+        if set(console.commands)&set(sub.choices):parser.error('Application command conflicts with a built-in command')
+        console.attach(sub)
     args=parser.parse_args(argv);cmd=args.command
     try:
-        if cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        if getattr(args,'_application_command',None) is not None:return console.execute(args._application_command,args)
+        elif cmd=='make:command':print('Created',generate_command(args.name))
+        elif cmd=='commands:list':
+            import json
+            print(json.dumps(command_inventory(sub,args.namespace)))
+        elif cmd=='help':
+            if args.name not in sub.choices:raise ValueError('Unknown command')
+            sub.choices[args.name].print_help()
+        elif cmd=='shell':
+            import code
+            module=project()
+            code.interact(local={'app':module.app,'db':module.db})
+        elif cmd=='test:run':
+            arguments=args.arguments
+            return subprocess.call([sys.executable,'-m','pytest',*(arguments[1:] if arguments and arguments[0]=='--' else arguments)])
+        elif cmd=='config:get':
+            import json
+            from .config_cache import Config
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            config=Config.load()
+            # Only project-maintainer allowlisted keys may be printed.
+            if args.key not in config.get('console.public_keys',[]):raise ValueError('Configuration key is not public')
+            print(json.dumps(config.get(args.key)))
+        elif cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='new:interactive':
+            from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
+            try: root=project_wizard(Prompts(),new_project,FRONTENDS)
+            except PromptCancelled: print('Project creation cancelled'); return 130
+            except PromptUnavailable as exc: raise ValueError(str(exc)) from None
+            print('Created '+str(root) if root is not None else 'Project creation declined')
+        elif cmd in ('format','lint','quality:check'):
+            from .quality import run_quality
+            return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
+        elif cmd=='docker:init':
+            from .docker_dev import install
+            print('Created',install(Path.cwd(),args.wheel,database=args.database,port=args.port,frontend=args.frontend,frontend_port=args.frontend_port,mailpit=args.mailpit,mail_port=args.mail_port))
+        elif cmd.startswith('docker:'):
+            from .docker_dev import run
+            arguments=getattr(args,'arguments',[])
+            if arguments and arguments[0]=='--':arguments=arguments[1:]
+            return run(Path.cwd(),cmd[7:],arguments=arguments)
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
@@ -76,6 +156,10 @@ def main(argv=None):
             from .passkey_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
             print('Created',install(Path.cwd()))
+        elif cmd=='components:live-install':
+            from .reactive_client import install_live
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install_live(Path.cwd()))
         elif cmd=='components:install':
             from .reactive_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
@@ -83,7 +167,7 @@ def main(argv=None):
         elif cmd=='inertia:install':
             from .inertia_starter import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
-            print('Created',install(Path.cwd()))
+            print('Created',install(Path.cwd(),args.frontend))
         elif cmd=='inertia:build':
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
         elif cmd=='frontend:list':
@@ -133,9 +217,38 @@ def main(argv=None):
                     process.wait(timeout=10)
         else:
             app=project()
-            if cmd=='platform:prune':
+            if cmd=='db:check':
+                from .database_health import health_report
+                import json
+                result=health_report(app.db.engine)
+                print(json.dumps(result))
+                return 0 if result['connection']['ok'] else 1
+            elif cmd=='route:export':
+                from .route_inventory import routes
+                import json
+                rows=[{'methods':method,'path':path,'name':name} for method,path,name in routes(app.app) if (not args.path or args.path in path) and (not args.method or args.method.upper() in method.split(','))]
+                print(json.dumps(rows))
+            elif cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='components:uploads-prune':
+                from .live_advanced import TemporaryFile
+                from sqlalchemy import delete
+                with app.db.transaction() as session:
+                    count=session.execute(delete(TemporaryFile).where(TemporaryFile.expires<=int(time.time()))).rowcount
+                print('Deleted',count,'expired component uploads')
+            elif cmd=='components:prune':
+                from .live_components import Instance
+                from sqlalchemy import delete
+                with app.db.transaction() as session:
+                    count=session.execute(delete(Instance).where(Instance.expires<=int(time.time()))).rowcount
+                print('Deleted',count,'expired component instances')
+            elif cmd=='watchers:prune':
+                from .watchers import prune
+                print('Deleted',prune(app.db,args.days),'watcher records')
+            elif cmd=='diagnostics:prune':
+                from .request_diagnostics import prune
+                print('Deleted',prune(app.db,args.days),'request records')
             elif cmd=='route:list':
                 from .route_inventory import routes
                 for method,path,name in routes(app.app): print(method,path,name)
@@ -150,6 +263,30 @@ def main(argv=None):
             elif cmd=='queue:stats':
                 import json
                 print(json.dumps(app.queue.stats(),sort_keys=True))
+            elif cmd=='queue:group':
+                import json
+                result=app.queue.group_status(args.group)
+                if result is None: raise ValueError('Job group not found')
+                print(json.dumps(result,sort_keys=True))
+            elif cmd in ('queue:workers','queue:pause','queue:resume','queue:workers-prune'):
+                import json
+                from .queue_supervision import WorkerRegistry
+                registry=WorkerRegistry(app.db)
+                if cmd=='queue:workers':print(json.dumps(registry.listing(),sort_keys=True))
+                elif cmd=='queue:workers-prune':print('Deleted',registry.prune(args.days),'worker registrations')
+                elif not registry.pause(args.worker,cmd=='queue:pause'):raise ValueError('Worker not available')
+                else:print('Worker control requested')
+            elif cmd in ('queue:history','queue:history-prune'):
+                import json
+                from .queue_history import history,prune
+                if cmd=='queue:history':print(json.dumps(history(app.db,args.minutes),sort_keys=True))
+                else:print('Deleted',prune(app.db,args.days),'attempt records')
+            elif cmd=='queue:callbacks':
+                import json
+                if app.queue.group_status(args.group) is None: raise ValueError('Job group not found')
+                print(json.dumps(app.queue.group_callbacks(args.group),sort_keys=True))
+            elif cmd=='queue:cancel-group':
+                print('Cancelled',app.queue.cancel_group(args.group),'jobs')
             elif cmd=='queue:retry':
                 if not app.queue.retry(args.id): raise ValueError('Failed job not found')
                 print('Job queued')
@@ -176,13 +313,31 @@ def main(argv=None):
                 flags=Flags(app.db)
                 if cmd=='flag:set': flags.set(args.name,args.value=='on')
                 else: print('on' if flags.active(args.name) else 'off')
+            elif cmd=='queue:supervise':
+                from .queue_pool import Pool,PoolConfig
+                if not app.queue.supervision_enabled:raise ValueError('Enable queue supervision first')
+                config=PoolConfig(args.min_workers,args.max_workers,args.jobs_per_worker,args.interval,args.down_samples,args.grace)
+                Pool(app.db,Path.cwd(),config).run()
             elif cmd=='queue:work': app.queue.work()
             elif cmd=='queue:once': print('Processed' if app.queue.once() else 'No pending jobs')
             elif cmd=='queue:dispatch':
                 import json
                 print(app.queue.dispatch(args.name,json.loads(args.payload)))
+            elif cmd.startswith('schedule:cron-'):
+                import json
+                module=importlib.import_module('app.schedule')
+                scheduler=getattr(module,'cron_scheduler',None)
+                if scheduler is None:raise ValueError('Configure cron_scheduler in app/schedule.py')
+                scheduler.watchers=getattr(app,'watchers',None)
+                if cmd=='schedule:cron-work':scheduler.work()
+                elif cmd=='schedule:cron-list':print(json.dumps(scheduler.describe(),sort_keys=True))
+                else:
+                    results=scheduler.tick()
+                    print(json.dumps(results,sort_keys=True))
+                    if any(item['status']=='failed' for item in results):return 1
             elif cmd.startswith('schedule:'):
                 scheduler=importlib.import_module('app.schedule').scheduler
+                scheduler.watchers=getattr(app,'watchers',None)
                 if cmd=='schedule:work':scheduler.work()
                 else:scheduler.tick()
         return 0

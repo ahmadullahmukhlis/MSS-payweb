@@ -19,7 +19,7 @@ if settings.environment=="production" and (not key or settings.debug):
 auth=Auth(db,secure_cookies=settings.environment != "local",encryption=Encryption([key]) if key else None)
 flags=Flags(db)
 metrics=Metrics()
-queue=Queue(db)
+queue=Queue(db,history=os.getenv('PYWEB_QUEUE_HISTORY','false').lower()=='true',supervision=os.getenv('PYWEB_QUEUE_SUPERVISION','false').lower()=='true')
 register(queue)
 app=Application(web,settings=settings)
 app.container.instance(Database,db)
@@ -34,6 +34,15 @@ app.container.instance(Disks,disks)
 app.container.instance(Translator,Translator("lang"))
 app.container.instance(Flags,flags)
 metrics.attach(app)
+diagnostics=None
+watchers=None
+if os.getenv('PYWEB_DIAGNOSTIC_WATCHERS','false').lower()=='true':
+    from pyweb.watchers import Watchers
+    watchers=Watchers(db,cap=int(os.getenv('PYWEB_WATCHER_CAP','200')),slow_ms=int(os.getenv('PYWEB_SLOW_QUERY_MS','100')))
+if watchers is not None or os.getenv('PYWEB_REQUEST_DIAGNOSTICS','false').lower()=='true':
+    from pyweb.request_diagnostics import Diagnostics, RequestDiagnosticsMiddleware
+    diagnostics=Diagnostics(db,sample_percent=int(os.getenv('PYWEB_DIAGNOSTICS_SAMPLE','100')),watchers=watchers)
+    app.add_middleware(RequestDiagnosticsMiddleware,diagnostics=diagnostics)
 app.include_router(api,prefix='/api')
 app.include_router(auth.router,prefix='/api')
 providers={}
@@ -55,7 +64,7 @@ broadcasts=BroadcastBus(db)
 app.container.instance(DatabaseCache,cache)
 app.container.instance(BroadcastBus,broadcasts)
 if os.getenv('PYWEB_OPERATOR_IDS'):
-    app.include_router(operator_router(auth,queue,metrics,[int(v) for v in os.environ['PYWEB_OPERATOR_IDS'].split(',')]),prefix='/api')
+    app.include_router(operator_router(auth,queue,metrics,[int(v) for v in os.environ['PYWEB_OPERATOR_IDS'].split(',')],diagnostics=diagnostics),prefix='/api')
 mount_inertia(app)
 if os.getenv('PYWEB_OAUTH_CLIENTS'):
     import json, base64

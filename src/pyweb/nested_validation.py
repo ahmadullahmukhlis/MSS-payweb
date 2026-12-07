@@ -1,0 +1,135 @@
+"""Explicit nested request schemas, array-item rules and indexed validation errors."""
+from collections.abc import Mapping
+from dataclasses import dataclass
+import re
+from fastapi import HTTPException
+from .validation import Validator, ValidationError, Rule
+
+MISSING=object()
+NAME=re.compile(r'[A-Za-z_][A-Za-z0-9_-]{0,79}\Z')
+
+
+@dataclass(frozen=True)
+class Field:
+    rules: object
+    required: bool=True
+    nullable: bool=False
+
+
+@dataclass(frozen=True)
+class Object:
+    fields: Mapping
+    required: bool=True
+    nullable: bool=False
+    reject_unknown: bool=True
+
+
+@dataclass(frozen=True)
+class Each:
+    item: object
+    required: bool=True
+    nullable: bool=False
+    min_items: int=0
+    max_items: int=100
+
+
+def _compile(node,depth=0):
+    if depth>12:raise ValueError('Schema nesting limit exceeded')
+    if not isinstance(node,(Field,Object,Each)):
+        raise TypeError('Expected Field, Object or Each')
+    if type(node.required) is not bool or type(node.nullable) is not bool:
+        raise TypeError('Expected boolean field flags')
+    if isinstance(node,Field):
+        rules=node.rules.split('|') if isinstance(node.rules,str) else tuple(node.rules)
+        if any(rule in ('required','sometimes','nullable') for rule in rules):
+            raise ValueError('Use Field required/nullable flags instead')
+        return ('field',node.required,node.nullable,Validator({'value':rules}))
+    if isinstance(node,Object):
+        if not isinstance(node.fields,Mapping) or len(node.fields)>100 or type(node.reject_unknown) is not bool:
+            raise ValueError('Invalid object schema')
+        fields={}
+        for name,child in node.fields.items():
+            if not isinstance(name,str) or not NAME.fullmatch(name):raise ValueError('Invalid schema field')
+            fields[name]=_compile(child,depth+1)
+        return ('object',node.required,node.nullable,(fields,node.reject_unknown))
+    if (type(node.min_items) is not int or type(node.max_items) is not int or
+        not 0<=node.min_items<=node.max_items<=1000):
+        raise ValueError('Invalid array length constraints')
+    return ('array',node.required,node.nullable,(_compile(node.item,depth+1),node.min_items,node.max_items))
+
+
+class NestedValidator:
+    def __init__(self,schema,*,max_nodes=5000,max_errors=100,messages=None):
+        if not isinstance(schema,Object):raise TypeError('Root must be an Object schema')
+        if type(max_nodes) is not int or not 1<=max_nodes<=100000:
+            raise ValueError('Invalid node budget')
+        if type(max_errors) is not int or not 1<=max_errors<=1000:
+            raise ValueError('Invalid error budget')
+        self.schema=_compile(schema)
+        self.max_nodes=max_nodes
+        self.max_errors=max_errors
+        self.messages=dict(messages or {})
+        for path,message in self.messages.items():
+            if not isinstance(path,str) or len(path)>1024 or not isinstance(message,str) or not 1<=len(message)<=512:
+                raise ValueError('Invalid custom message')
+
+    def validate(self,data):
+        errors={}
+        remaining=self.max_nodes
+
+        def error(path,pattern,message):
+            if len(errors)<self.max_errors:
+                errors.setdefault(path or '_payload',[self.messages.get(path,self.messages.get(pattern,message))])
+
+        def walk(node,value,path,pattern):
+            nonlocal remaining
+            remaining-=1
+            if remaining<0:
+                raise ValidationError({'_payload':['Validation complexity limit exceeded.']})
+            kind,required,nullable,config=node
+            if value is MISSING:
+                if required:error(path,pattern,'Field is required.')
+                return MISSING
+            if value is None:
+                if nullable:return None
+                error(path,pattern,'Field cannot be null.')
+                return MISSING
+            if kind=='field':
+                try:return config.validate({'value':value})['value']
+                except ValidationError as exc:
+                    error(path,pattern,exc.errors['value'][0])
+                    return MISSING
+            if kind=='object':
+                fields,reject_unknown=config
+                if not isinstance(value,Mapping):
+                    error(path,pattern,'Must be an object.')
+                    return MISSING
+                if reject_unknown and any(key not in fields for key in value):
+                    error(path,pattern,'Unknown fields are not allowed.')
+                output={}
+                for name,child in fields.items():
+                    item=walk(child,value.get(name,MISSING),f'{path}.{name}' if path else name,
+                        f'{pattern}.{name}' if pattern else name)
+                    if item is not MISSING:output[name]=item
+                return output
+            item_schema,min_items,max_items=config
+            if not isinstance(value,list):
+                error(path,pattern,'Must be an array.')
+                return MISSING
+            if not min_items<=len(value)<=max_items:
+                error(path,pattern,'Invalid array length.')
+                return MISSING
+            output=[]
+            for index,item in enumerate(value):
+                validated=walk(item_schema,item,f'{path}.{index}',f'{pattern}.*')
+                if validated is not MISSING:output.append(validated)
+            return output
+
+        result=walk(self.schema,data,'','')
+        if errors:raise ValidationError(errors)
+        return result
+
+    def validate_http(self,data):
+        try:return self.validate(data)
+        except ValidationError as exc:
+            raise HTTPException(422,detail={'message':str(exc),'errors':exc.errors}) from None

@@ -1,0 +1,119 @@
+"""Fluent HTTP client for trusted service origins, backed by HTTPX."""
+from .watcher_hooks import observed, run_scheduled
+from dataclasses import dataclass, field, replace
+import math
+import time
+from urllib.parse import urlsplit
+import httpx
+
+RETRY_METHODS=frozenset(('GET','HEAD','OPTIONS'))
+RETRY_STATUS=frozenset((429,502,503,504))
+
+
+def _origin(url):
+    if not isinstance(url,str) or any(c.isspace() or ord(c)<32 or c=='\\' for c in url):
+        raise ValueError('Invalid service URL')
+    parsed=urlsplit(url)
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+        or parsed.query or parsed.fragment or not (parsed.scheme=='https' or
+        (parsed.scheme=='http' and parsed.hostname in ('localhost','127.0.0.1','::1')))):
+        raise ValueError('Use a trusted HTTPS or loopback HTTP service URL')
+    return url.rstrip('/')
+
+
+def _path(path):
+    if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or any(
+        c.isspace() or ord(c)<32 or c in '\\?#' for c in path):
+        raise ValueError('Expected a relative service path beginning with /')
+    if any(part in ('.','..') for part in path.split('/')):
+        raise ValueError('Invalid service path')
+    return path
+
+
+def _seconds(value,*,low=.01,high=120):
+    if type(value) not in (int,float) or not math.isfinite(value) or not low<=value<=high:
+        raise ValueError('Invalid duration')
+    return value
+
+
+@dataclass(frozen=True)
+class RequestOptions:
+    headers: tuple=field(default=(),repr=False)
+    timeout: float=15
+    attempts: int=1
+    delay: float=.2
+    auth: object=field(default=None,repr=False)
+
+
+class ServiceHttp:
+    """Own a client at application scope; fluent variants borrow that client."""
+    def __init__(self,base_url,*,client=None,_options=None):
+        self.base=_origin(base_url)
+        self._owned=client is None
+        self.client=client if client is not None else httpx.Client(follow_redirects=False)
+        self._options=_options or RequestOptions()
+
+    def _clone(self,**changes):
+        return ServiceHttp(self.base,client=self.client,_options=replace(self._options,**changes))
+
+    def with_headers(self,headers):
+        updated=httpx.Headers(self._options.headers)
+        supplied=httpx.Headers(headers)
+        if 'host' in supplied or 'proxy-authorization' in supplied:
+            raise ValueError('Host and proxy authorization headers cannot be overridden')
+        updated.update(supplied)
+        return self._clone(headers=tuple(updated.multi_items()))
+
+    def with_token(self,token):
+        if not isinstance(token,str) or not token or len(token)>8192 or any(c.isspace() or ord(c)<32 for c in token):
+            raise ValueError('Invalid bearer token')
+        return self.with_headers({'Authorization':'Bearer '+token})._clone(auth=None)
+
+    def with_basic_auth(self,username,password):
+        if not isinstance(username,str) or not isinstance(password,str):
+            raise TypeError('Expected credentials')
+        if ':' in username or any(ord(c)<32 for c in username+password):
+            raise ValueError('Invalid Basic credentials')
+        headers=httpx.Headers(self._options.headers)
+        if 'authorization' in headers:del headers['authorization']
+        return self._clone(headers=tuple(headers.multi_items()),auth=httpx.BasicAuth(username,password))
+
+    def timeout(self,seconds):return self._clone(timeout=_seconds(seconds))
+    def retry(self,attempts=3,delay=.2):
+        if type(attempts) is not int or not 1<=attempts<=5:
+            raise ValueError('Invalid retry attempts')
+        return self._clone(attempts=attempts,delay=_seconds(delay,low=0,high=5))
+
+    @observed('http','request',http=True)
+    def request(self,method,path,*,params=None,json=None,data=None,content=None):
+        if not isinstance(method,str) or method.upper() not in ('GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE'):
+            raise ValueError('Invalid HTTP method')
+        method=method.upper()
+        if sum(value is not None for value in (json,data,content))>1:
+            raise ValueError('Select one request body format')
+        url=self.base+_path(path)
+        opts=self._options
+        attempts=opts.attempts if method in RETRY_METHODS and all(v is None for v in (json,data,content)) else 1
+        for i in range(attempts):
+            try:
+                response=self.client.request(method,url,params=params,json=json,data=data,content=content,
+                    headers=opts.headers,timeout=opts.timeout,auth=opts.auth,follow_redirects=False)
+            except (httpx.ConnectError,httpx.ConnectTimeout,httpx.ReadTimeout):
+                if i+1==attempts:raise
+            else:
+                if response.status_code not in RETRY_STATUS or i+1==attempts:return response
+                response.close()
+            time.sleep(opts.delay)
+        raise AssertionError('Unreachable')
+
+    def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
+    def post(self,path,**kwargs):return self.request('POST',path,**kwargs)
+    def put(self,path,**kwargs):return self.request('PUT',path,**kwargs)
+    def patch(self,path,**kwargs):return self.request('PATCH',path,**kwargs)
+    def delete(self,path,**kwargs):return self.request('DELETE',path,**kwargs)
+
+    def close(self):
+        if self._owned:self.client.close()
+
+    def __enter__(self):return self
+    def __exit__(self,*exc):self.close()

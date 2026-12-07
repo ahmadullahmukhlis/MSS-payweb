@@ -1,0 +1,140 @@
+"""Five-field cron scheduling, IANA time zones and shared SQL leases."""
+from dataclasses import dataclass
+from datetime import datetime,timezone
+import hashlib
+import json
+import re
+import time
+from zoneinfo import ZoneInfo
+from .distributed import Leases
+from .watcher_hooks import run_scheduled
+
+
+def _field(value,low,high):
+    if len(value)>128:raise ValueError('Cron field too long')
+    result=set()
+    for part in value.split(','):
+        raw,sep,step=part.partition('/')
+        if sep and (not re.fullmatch(r'[0-9]{1,3}',step) or not 1<=int(step)<=high-low+1):
+            raise ValueError('Invalid cron step')
+        stride=int(step) if sep else 1
+        if raw=='*':
+            start,end=low,high
+        elif re.fullmatch(r'[0-9]{1,2}-[0-9]{1,2}',raw):
+            start,end=map(int,raw.split('-'))
+        elif not sep and re.fullmatch(r'[0-9]{1,2}',raw):
+            start=end=int(raw)
+        else:raise ValueError('Invalid cron field')
+        if not low<=start<=end<=high:raise ValueError('Cron value out of range')
+        result.update(range(start,end+1,stride))
+    return frozenset(result)
+
+
+class Cron:
+    def __init__(self,expression):
+        if not isinstance(expression,str) or len(expression)>512:
+            raise ValueError('Invalid cron expression')
+        fields=expression.split()
+        if len(fields)!=5:raise ValueError('Expected five cron fields')
+        self.expression=' '.join(fields)
+        self.minute,self.hour,self.day,self.month,dow=(
+            _field(value,*bounds) for value,bounds in zip(fields,((0,59),(0,23),(1,31),(1,12),(0,7))))
+        self.weekday=frozenset(0 if day==7 else day for day in dow)
+        self.any_day=fields[2]=='*'
+        self.any_weekday=fields[4]=='*'
+
+    def matches(self,instant):
+        if not isinstance(instant,datetime) or instant.utcoffset() is None:
+            raise ValueError('Expected timezone-aware datetime')
+        if instant.minute not in self.minute or instant.hour not in self.hour or instant.month not in self.month:
+            return False
+        dom=instant.day in self.day
+        dow=(instant.weekday()+1)%7 in self.weekday
+        if self.any_day:return dow
+        if self.any_weekday:return dom
+        return dom or dow
+
+
+@dataclass(frozen=True)
+class Task:
+    name:str
+    cron:Cron
+    zone:ZoneInfo
+    callback:object
+    overlap_seconds:int|None
+    condition:object
+
+
+class CronScheduler:
+    """One claim per UTC minute across workers sharing the same lease database."""
+    def __init__(self,db,*,namespace='default'):
+        if not isinstance(namespace,str) or not 1<=len(namespace)<=120:
+            raise ValueError('Invalid scheduler namespace')
+        self.leases=Leases(db)
+        self.namespace=namespace
+        self.tasks={}
+
+    def cron(self,name,expression,callback,*,timezone_name='UTC',without_overlapping=None,when=None):
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,120}',name) or name in self.tasks:
+            raise ValueError('Invalid or duplicate task name')
+        if not callable(callback) or (when is not None and not callable(when)):
+            raise TypeError('Expected task and condition callbacks')
+        if without_overlapping is not None and (type(without_overlapping) is not int or not 1<=without_overlapping<=86400):
+            raise ValueError('Invalid overlap lease seconds')
+        try:zone=ZoneInfo(timezone_name)
+        except (KeyError,ValueError,TypeError):
+            raise ValueError('Unknown IANA timezone') from None
+        self.tasks[name]=Task(name,Cron(expression),zone,callback,without_overlapping,when)
+        return callback
+
+    def hourly(self,name,callback,*,minute=0,**options):
+        if type(minute) is not int or not 0<=minute<=59:raise ValueError('Invalid minute')
+        return self.cron(name,f'{minute} * * * *',callback,**options)
+
+    def daily_at(self,name,clock,callback,**options):
+        if not isinstance(clock,str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',clock):
+            raise ValueError('Expected HH:MM')
+        hour,minute=map(int,clock.split(':'))
+        return self.cron(name,f'{minute} {hour} * * *',callback,**options)
+
+    def describe(self):
+        return [{'name':t.name,'expression':t.cron.expression,'timezone':t.zone.key,
+                 'overlap_seconds':t.overlap_seconds} for t in self.tasks.values()]
+
+    def _key(self,name):
+        raw=json.dumps([self.namespace,name],separators=(',',':'))
+        return 'schedule:cron:'+hashlib.sha256(raw.encode()).hexdigest()
+
+    def tick(self,now=None):
+        now=datetime.now(timezone.utc) if now is None else now
+        if not isinstance(now,datetime) or now.utcoffset() is None:
+            raise ValueError('Expected timezone-aware datetime')
+        slot=int(now.timestamp())//60
+        results=[]
+        for task in self.tasks.values():
+            if not task.cron.matches(now.astimezone(task.zone)):
+                continue
+            key=self._key(task.name)
+            if not self.leases.acquire(f'{key}:minute:{slot}',172800):
+                continue
+            # Retain the minute claim even on failure or overlap; no automatic replay.
+            owner=None
+            state='ran'
+            try:
+                if task.condition is not None and not task.condition():
+                    state='skipped_condition'
+                elif task.overlap_seconds is not None:
+                    owner=self.leases.acquire(key+':overlap',task.overlap_seconds)
+                    if owner is None:state='skipped_overlap'
+                if state=='ran':run_scheduled(self,task.callback)
+            except Exception:
+                state='failed'
+            finally:
+                if owner is not None:self.leases.release(key+':overlap',owner)
+            results.append({'name':task.name,'status':state})
+        return results
+
+    def work(self):
+        while True:
+            for result in self.tick():print(json.dumps(result),flush=True)
+            time.sleep(1)

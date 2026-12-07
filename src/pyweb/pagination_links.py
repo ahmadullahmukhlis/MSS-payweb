@@ -1,0 +1,55 @@
+from urllib.parse import urlsplit,urlunsplit,parse_qsl,urlencode
+from math import ceil
+
+def page_url(url,page,parameter="page"):
+    if type(page) is not int or page<1:raise ValueError("Invalid page")
+    parts=urlsplit(url)
+    pairs=[(k,v) for k,v in parse_qsl(parts.query,keep_blank_values=True) if k!=parameter]
+    return urlunsplit(parts._replace(query=urlencode(pairs+[(parameter,page)])))
+
+def page_count(total,size):
+    if type(total) is not int or total<0 or type(size) is not int or size<1:raise ValueError("Invalid totals")
+    return max(1,(total+size-1)//size)
+
+def page_offset(page,size):
+    if type(page) is not int or page<1:raise ValueError("Invalid page")
+    page_count(0,size)
+    return (page-1)*size
+
+def item_bounds(total,page,size):
+    offset=page_offset(page,size);page_count(total,size)
+    return (offset+1,min(offset+size,total)) if offset<total else (None,None)
+
+def previous_page(page):
+    page_offset(page,1)
+    return page-1 if page>1 else None
+
+def next_page(page,total,size):
+    page_offset(page,size)
+    return page+1 if page<page_count(total,size) else None
+
+def page_window(page,last,radius=2):
+    if type(radius) is not int or not 0<=radius<=20 or not 1<=page<=last:raise ValueError("Invalid window")
+    return list(range(max(1,page-radius),min(last,page+radius)+1))
+
+def numbered_links(url,page,last,radius=2):
+    return [{"page":n,"url":page_url(url,n),"active":n==page} for n in page_window(page,last,radius)]
+
+def pagination_meta(total,page,size):
+    first,last=item_bounds(total,page,size)
+    return {"total":total,"current_page":page,"per_page":size,"last_page":page_count(total,size),"from":first,"to":last}
+
+def navigation_links(url,page,total,size):
+    last=page_count(total,size);prev=previous_page(page);nxt=next_page(page,total,size)
+    return {"first":page_url(url,1),"last":page_url(url,last),"prev":page_url(url,prev) if prev else None,"next":page_url(url,nxt) if nxt else None}
+
+def link_header(links):
+    entries=[]
+    for rel,url in links.items():
+        if url is None:continue
+        if rel not in ("first","last","prev","next") or any(c in url for c in "<>\r\n"):raise ValueError("Invalid link")
+        entries.append(f'<{url}>; rel="{rel}"')
+    return ", ".join(entries)
+
+def paginated_resource(items,total,page,size,url,serialize):
+    return {"data":[serialize(item) for item in items],"meta":pagination_meta(total,page,size),"links":navigation_links(url,page,total,size)}

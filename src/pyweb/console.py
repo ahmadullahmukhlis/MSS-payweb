@@ -1,0 +1,106 @@
+"""Artisan-inspired application console, using argparse and trusted project code."""
+from dataclasses import dataclass
+from pathlib import Path
+from importlib.util import spec_from_file_location,module_from_spec
+from contextlib import redirect_stdout,redirect_stderr
+from io import StringIO
+import argparse,inspect,keyword,re,sys
+
+@dataclass(frozen=True)
+class CommandResult:
+    code:int
+    stdout:str
+    stderr:str
+
+class Command:
+    name=""
+    description=""
+    aliases=()
+    def configure(self,parser):
+        """Declare positional arguments and options."""
+    def handle(self,args):
+        raise NotImplementedError
+    def info(self,message):
+        print(message)
+    def error(self,message):
+        print(message,file=sys.stderr)
+
+class Console:
+    def __init__(self):
+        self.commands={}
+    def register(self,command):
+        if not isinstance(command,Command):raise TypeError("Expected Command instance")
+        names=(command.name,*command.aliases)
+        if len(set(names))!=len(names) or any(not isinstance(n,str) or not re.fullmatch(r"[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)*",n) for n in names):raise ValueError("Invalid command name or alias")
+        if any(n in self.commands for n in names):raise ValueError("Duplicate command name")
+        self.commands.update({n:command for n in names})
+        return command
+    def discover(self,root="."):
+        folder=Path(root).resolve()/"app/commands"
+        if not folder.is_dir():return self
+        for path in sorted(folder.glob("*.py")):
+            if path.name.startswith("_"):continue
+            if path.is_symlink():raise ValueError("Command file cannot be a symlink")
+            spec=spec_from_file_location("_pyweb_command_"+path.stem,path)
+            module=module_from_spec(spec)
+            spec.loader.exec_module(module)
+            for obj in vars(module).values():
+                if inspect.isclass(obj) and obj is not Command and issubclass(obj,Command) and obj.__module__==module.__name__:
+                    self.register(obj())
+        return self
+    def attach(self,subparsers):
+        for name,command in self.commands.items():
+            if name!=command.name:continue
+            parser=subparsers.add_parser(name,aliases=list(command.aliases),help=command.description,description=command.description)
+            command.configure(parser)
+            parser.set_defaults(_application_command=command)
+    def execute(self,command,args):
+        result=command.handle(args)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):result.close()
+            raise TypeError("Console commands must be synchronous")
+        if result is None:return 0
+        if type(result) is not int or not 0<=result<=255:raise ValueError("Invalid command exit code")
+        return result
+    def call(self,name,arguments=()):
+        command=self.commands.get(name)
+        if command is None:raise ValueError("Unknown command")
+        parser=argparse.ArgumentParser(prog=name)
+        command.configure(parser)
+        try:return self.execute(command,parser.parse_args(list(arguments)))
+        except SystemExit as exc:return int(exc.code or 0)
+    def capture(self,name,arguments=()):
+        out,err=StringIO(),StringIO()
+        with redirect_stdout(out),redirect_stderr(err):
+            code=self.call(name,arguments)
+        return CommandResult(code,out.getvalue(),err.getvalue())
+
+def generate_command(name,root="."):
+    if not isinstance(name,str) or not name.isidentifier() or keyword.iskeyword(name) or not name.isascii() or not name[0].isupper():raise ValueError("Expected ASCII class name")
+    root=Path(root)
+    if not (root/"main.py").is_file():raise ValueError("Run inside a PyWeb project")
+    command=re.sub(r"(?<!^)(?=[A-Z])","-",name).lower()
+    target=root/"app/commands"/(name+".py")
+    target.parent.mkdir(parents=True,exist_ok=True)
+    source=f'''from pyweb.console import Command
+
+class {name}(Command):
+    name = "{command}"
+    description = "Describe this command"
+
+    def configure(self, parser):
+        parser.add_argument("--name", default="World")
+
+    def handle(self, args):
+        self.info(f"Hello {{args.name}}")
+        return 0
+'''
+    with target.open("x",encoding="utf-8") as stream:stream.write(source)
+    return target
+
+def command_inventory(subparsers,namespace=None):
+    result=[]
+    for name,parser in sorted(subparsers.choices.items()):
+        if namespace and not name.startswith(namespace+":"):continue
+        result.append({"name":name,"description":parser.description or ""})
+    return result

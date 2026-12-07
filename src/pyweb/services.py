@@ -1,3 +1,4 @@
+from .watcher_hooks import observed, run_scheduled
 import time, threading, smtplib, json
 from collections import defaultdict, deque
 from pathlib import Path
@@ -10,24 +11,31 @@ from .s3_storage import S3Storage
 
 class Cache:
     def __init__(self): self._data={}; self._lock=threading.RLock()
+    @observed('cache','put')
     def put(self,key,value,ttl=60):
         with self._lock: self._data[key]=(value,time.monotonic()+ttl)
+    @observed('cache','get')
     def get(self,key,default=None):
         with self._lock:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    @observed('cache','forget')
     def forget(self,key):
         with self._lock: self._data.pop(key,None)
+    @observed('cache','clear')
     def clear(self):
         with self._lock: self._data.clear()
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
         self.client=redis.Redis.from_url(url,decode_responses=True); self.prefix=prefix
+    @observed('cache','put',also_redis=True)
     def put(self,key,value,ttl=60): self.client.set(self.prefix+key,json.dumps(value),ex=ttl)
+    @observed('cache','get',also_redis=True)
     def get(self,key,default=None):
         raw=self.client.get(self.prefix+key); return json.loads(raw) if raw is not None else default
+    @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
@@ -59,7 +67,7 @@ class Scheduler:
     def tick(self,now=None):
         now=time.monotonic() if now is None else now
         for job in self.jobs:
-            if now>=job[2]: job[2]=now+job[0]; job[1]()
+            if now>=job[2]: job[2]=now+job[0]; run_scheduled(self,job[1])
     def work(self):
         while True: self.tick(); time.sleep(1)
 class Views:
@@ -67,6 +75,7 @@ class Views:
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
+    @observed('mail','send')
     def send(self,sender,to,subject,body):
         message=EmailMessage(); message['From']=sender; message['To']=to; message['Subject']=subject; message.set_content(body)
         with smtplib.SMTP(self.host,self.port,timeout=15) as smtp:

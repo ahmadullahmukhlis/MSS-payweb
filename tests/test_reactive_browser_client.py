@@ -19,3 +19,14 @@ def test_installer_does_not_overwrite(tmp_path):
     original=path.read_text()
     with pytest.raises(FileExistsError):install(tmp_path)
     assert path.read_text()==original
+
+
+def test_stateful_client_scaffold_and_install(tmp_path,monkeypatch):
+    from pyweb.reactive_client import install_live
+    monkeypatch.chdir(tmp_path)
+    root=new_project('live_demo','html')
+    assert 'mountLive' in (root/'public/pyweb-live.mjs').read_text()
+    assert '/pyweb/live.mjs' in (root/'routes/web.py').read_text()
+    target=install_live(tmp_path/'existing')
+    assert target.read_bytes()==(root/'public/pyweb-live.mjs').read_bytes()
+    with pytest.raises(FileExistsError):install_live(tmp_path/'existing')

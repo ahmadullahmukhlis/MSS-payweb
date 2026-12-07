@@ -1,4 +1,5 @@
 """Small, independently usable framework services; no external service implied."""
+from .watcher_hooks import observed, run_scheduled
 import asyncio, inspect, json, time, threading
 from importlib.metadata import entry_points
 from sqlalchemy import String, Integer, Text, select, or_, delete
@@ -32,6 +33,7 @@ class RolePolicy:
 class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send): self.channels[name]=send
+    @observed('notification','send')
     def send(self,channels,recipient,message): return {name:self.channels[name](recipient,message) for name in channels}
 
 class Factory:
