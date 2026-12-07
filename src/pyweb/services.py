@@ -5,6 +5,7 @@ from email.message import EmailMessage
 from fastapi import HTTPException
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.responses import HTMLResponse
+from .filesystem import Storage
 
 class Cache:
     def __init__(self): self._data={}; self._lock=threading.RLock()
@@ -49,16 +50,6 @@ class RateLimiter:
             while q and q[0]<=now-self.seconds: q.popleft()
             if len(q)>=self.limit: return False
             q.append(now); return True
-class Storage:
-    def __init__(self,root): self.root=Path(root).resolve(); self.root.mkdir(parents=True,exist_ok=True)
-    def path(self,name):
-        p=(self.root/name).resolve()
-        if p==self.root or not p.is_relative_to(self.root): raise ValueError('Invalid storage path')
-        return p
-    def put(self,name,data):
-        p=self.path(name); p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
-    def get(self,name): return self.path(name).read_bytes()
-    def delete(self,name): self.path(name).unlink(missing_ok=True)
 class S3Storage:
     def __init__(self,bucket,**options):
         import boto3
