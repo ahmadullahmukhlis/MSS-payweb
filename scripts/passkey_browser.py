@@ -25,15 +25,19 @@ def main():
                   const email='passkey@example.org',password='browser-test-password-123';
                   async function post(path,data,token){const r=await fetch('/api/auth'+path,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(data)});if(!r.ok)throw Error(path+' '+r.status+' '+await r.text());return r.json()}
                   const access=(await post('/register',{email,password})).access_token;
-                  const enrollment=await post('/passkeys/enroll/start',{password},access);
-                  const credential=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(enrollment.options)});
-                  await post('/passkeys/enroll/finish',{ceremony:enrollment.ceremony,credential:credential.toJSON()},access);
-                  const login=await post('/passkeys/login/start',{email});
-                  const assertion=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(login.options)});
-                  await post('/passkeys/login/finish',{email,ceremony:login.ceremony,credential:assertion.toJSON()});
-                  const me=await fetch('/api/auth/session/me');return {status:me.status,user:await me.json()};
+                  const client=await import('/pyweb/passkeys.js');
+                  const enrolled=await client.enrollPasskey({token:access,password});
+                  const keys=await client.listPasskeys(access);
+                  if(!keys.some(k=>k.id===enrolled.id))throw Error('Credential not listed');
+                  const session=await client.signInWithPasskey(email);
+                  const user=await client.sessionUser();
+                  await client.signOutSession(session.csrf_token);
+                  const revoked=await fetch('/api/auth/session/me');
+                  await client.removePasskey({id:enrolled.id,token:access,password});
+                  if((await client.listPasskeys(access)).length!==0)throw Error('Credential not removed');
+                  return {status:200,user,revoked:revoked.status};
                 }''')
-                assert result['status']==200 and result['user']['email']=='passkey@example.org';browser.close()
+                assert result['status']==200 and result['user']['email']=='passkey@example.org' and result['revoked']==401;browser.close()
             print('PASS: real virtual-authenticator enrollment, signature verification and browser session')
         finally:
             server.terminate()

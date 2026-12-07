@@ -67,9 +67,12 @@ def test_frontend_scaffold(tmp_path,monkeypatch,kind):
     if kind=='spring-boot':assert (p/'integrations/spring-boot/HealthClient.java').exists()
 
 def test_migrations_and_cli(tmp_path,monkeypatch):
-    monkeypatch.chdir(tmp_path);p=new_project('demo');db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade();m.upgrade();assert 'users' in inspect(db.engine).get_table_names();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert 'users' not in inspect(db.engine).get_table_names()
+    monkeypatch.chdir(tmp_path);p=new_project('demo');db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade();m.upgrade();assert 'users' in inspect(db.engine).get_table_names();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert 'users' not in inspect(db.engine).get_table_names()
     env={**os.environ,'PYTHONPATH':str(Path(__file__).resolve().parents[1]/'src'),'DATABASE_URL':'sqlite:///database/app.sqlite3'}
-    def cli(*args):return subprocess.run([sys.executable,'-m','pyweb.cli',*args],cwd=p,env=env,check=True,capture_output=True,text=True)
+    def cli(*args):
+        result=subprocess.run([sys.executable,'-m','pyweb.cli',*args],cwd=p,env=env,capture_output=True,text=True)
+        assert result.returncode==0, result.stderr
+        return result
     cli('migrate');assert '/api/health' in cli('route:list').stdout;cli('make:controller','ProductController');assert (p/'app/controllers/ProductController.py').exists();cli('queue:dispatch','example','--payload','{"value":1}');assert 'Processed' in cli('queue:once').stdout
     result=subprocess.run([sys.executable,'-m','pytest','-q'],cwd=p,env=env,capture_output=True,text=True);assert result.returncode==0,result.stdout+result.stderr
 

@@ -1,4 +1,4 @@
-import time, json, secrets
+import time, json, secrets, re
 from dataclasses import dataclass, field
 from sqlalchemy import String, Text, Integer, select, update, func, or_, and_
 from sqlalchemy.orm import Mapped,mapped_column
@@ -14,6 +14,8 @@ class Job(Model):
     error:Mapped[str|None]=mapped_column(Text,nullable=True)
     lease_until:Mapped[int|None]=mapped_column(Integer,nullable=True)
     lease_token:Mapped[str|None]=mapped_column(String(64),nullable=True)
+    group_id:Mapped[str|None]=mapped_column(String(32),nullable=True,index=True)
+    chain_step:Mapped[int|None]=mapped_column(Integer,nullable=True)
 @dataclass(frozen=True)
 class JobContext:
     """Cooperative renewal for an active job attempt; does not guarantee exactly-once work."""
@@ -44,6 +46,42 @@ class Queue:
         def insert(s): return Job.create(s,name=name,payload=json.dumps(payload),available=int(time.time())+delay).id
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
+    def _group(self,jobs,*,chain,session=None):
+        items=[]
+        for name,payload in jobs:
+            if name not in self.handlers: raise ValueError('Unknown job')
+            items.append((name,json.dumps(payload,allow_nan=False)))
+            if len(items)>1000: raise ValueError('At most 1000 jobs per group')
+        if not items: raise ValueError('Empty job group')
+        group=secrets.token_hex(16)
+        def insert(s):
+            now=int(time.time())
+            for i,(name,payload) in enumerate(items):
+                s.add(Job(name=name,payload=payload,available=now,group_id=group,
+                          chain_step=i if chain else None,state='waiting' if chain and i else 'pending'))
+            s.flush()
+            return group
+        if session is not None: return insert(session)
+        with self.db.transaction() as s: return insert(s)
+    def batch(self,jobs,*,session=None): return self._group(jobs,chain=False,session=session)
+    def chain(self,jobs,*,session=None): return self._group(jobs,chain=True,session=session)
+    def group_status(self,group):
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(Job.state,func.count()).where(Job.group_id==group).group_by(Job.state)).all())
+        if not counts: return None
+        total=sum(counts.values())
+        return {'id':group,'total':total,'counts':counts,'complete':counts.get('done',0)==total,
+                'has_failures':bool(counts.get('failed',0)),
+                'cancelled':counts.get('cancelled',0),
+                'finished':not any(counts.get(state,0) for state in ('pending','waiting','running'))}
+    def cancel_group(self,group):
+        """Cancel unfinished jobs and invalidate active leases; does not interrupt Python handlers."""
+        if not isinstance(group,str) or not re.fullmatch(r'[a-f0-9]{32}',group):
+            raise ValueError('Invalid job group ID')
+        with self.db.transaction() as s:
+            return s.execute(update(Job).where(Job.group_id==group,
+                Job.state.in_(('pending','waiting','running','failed'))).values(
+                state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount
     def stats(self):
         with self.db.transaction() as s: return dict(s.execute(select(Job.state,func.count()).group_by(Job.state)).all())
     def retry(self,id):
@@ -57,6 +95,7 @@ class Queue:
             job=s.scalars(select(Job).where(eligible,Job.attempts<self.max_attempts).order_by(Job.id).limit(1)).first()
             if not job: return False
             id,name,payload,attempts=job.id,job.name,job.payload,job.attempts+1
+            group,step=job.group_id,job.chain_step
             changed=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token)).rowcount
             if not changed: return False
         try:
@@ -67,7 +106,9 @@ class Queue:
             values=dict(state='failed' if attempts>=self.max_attempts else 'pending',available=int(time.time())+min(60,2**min(attempts,6)),error=type(exc).__name__)
         else: values=dict(state='done',error=None)
         with self.db.transaction() as s:
-            s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None))
+            changed=s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None)).rowcount
+            if changed and values['state']=='done' and group is not None and step is not None:
+                s.execute(update(Job).where(Job.group_id==group,Job.chain_step==step+1,Job.state=='waiting').values(state='pending',available=int(time.time())))
         return True
     def work(self):
         while True:
