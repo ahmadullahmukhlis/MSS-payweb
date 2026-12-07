@@ -93,7 +93,7 @@ def test_inertia_starter_and_protocol(tmp_path):
         assert c.get('/inertia',headers={'X-Inertia':'true','X-Inertia-Partial-Component':'Welcome','X-Inertia-Partial-Data':'unknown'}).json()['props']=={}
 
 def test_new_migration(tmp_path,monkeypatch):
-    monkeypatch.chdir(tmp_path);p=new_project('demo');db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade();assert 'pyweb_vectors' in inspect(db.engine).get_table_names();assert m.rollback();assert m.rollback();assert 'pyweb_oauth_grants' not in inspect(db.engine).get_table_names();assert m.rollback();assert 'pyweb_vectors' not in inspect(db.engine).get_table_names();m.upgrade();assert 'pyweb_cache' in inspect(db.engine).get_table_names()
+    monkeypatch.chdir(tmp_path);p=new_project('demo');db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade();assert 'pyweb_vectors' in inspect(db.engine).get_table_names();assert m.rollback();assert m.rollback();assert m.rollback();assert 'pyweb_oauth_grants' not in inspect(db.engine).get_table_names();assert m.rollback();assert 'pyweb_vectors' not in inspect(db.engine).get_table_names();m.upgrade();assert 'pyweb_cache' in inspect(db.engine).get_table_names()
 
 def test_billing_webhook_route(db):
     from pyweb.billing import webhook_router
