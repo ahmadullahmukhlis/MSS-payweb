@@ -35,9 +35,13 @@ app.container.instance(Translator,Translator("lang"))
 app.container.instance(Flags,flags)
 metrics.attach(app)
 diagnostics=None
-if os.getenv('PYWEB_REQUEST_DIAGNOSTICS','false').lower()=='true':
+watchers=None
+if os.getenv('PYWEB_DIAGNOSTIC_WATCHERS','false').lower()=='true':
+    from pyweb.watchers import Watchers
+    watchers=Watchers(db,cap=int(os.getenv('PYWEB_WATCHER_CAP','200')),slow_ms=int(os.getenv('PYWEB_SLOW_QUERY_MS','100')))
+if watchers is not None or os.getenv('PYWEB_REQUEST_DIAGNOSTICS','false').lower()=='true':
     from pyweb.request_diagnostics import Diagnostics, RequestDiagnosticsMiddleware
-    diagnostics=Diagnostics(db,sample_percent=int(os.getenv('PYWEB_DIAGNOSTICS_SAMPLE','100')))
+    diagnostics=Diagnostics(db,sample_percent=int(os.getenv('PYWEB_DIAGNOSTICS_SAMPLE','100')),watchers=watchers)
     app.add_middleware(RequestDiagnosticsMiddleware,diagnostics=diagnostics)
 app.include_router(api,prefix='/api')
 app.include_router(auth.router,prefix='/api')

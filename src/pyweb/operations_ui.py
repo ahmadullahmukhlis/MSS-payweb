@@ -13,15 +13,17 @@ body{font:15px system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 
 <section><h2>Attempt history</h2><label>History window <select id="history-window"><option value="15">15 minutes</option><option value="60" selected>60 minutes</option><option value="240">4 hours</option></select></label><button id="history-load">Load history</button><p id="history-summary"></p><div class="table"><table><thead><tr><th>Minute (UTC)</th><th>Attempts</th><th>Done</th><th>Failed</th><th>Retried</th><th>Average runtime (ms)</th></tr></thead><tbody id="history-rows"></tbody></table></div><h3>Recently recorded worker activity</h3><pre id="history-workers"></pre></section>
 <section><h2>Live worker supervision</h2><button id="workers-load">Refresh workers</button><p id="worker-summary"></p><div class="table"><table><thead><tr><th>Worker</th><th>State</th><th>Pause requested</th><th>Last heartbeat (UTC)</th><th>Action</th></tr></thead><tbody id="worker-rows"></tbody></table></div></section>
 <section><h2>Request diagnostics</h2><label>HTTP status <input id="request-status" type="number" min="100" max="599" placeholder="Any"></label><label>Minimum duration (ms) <input id="request-slow" type="number" min="0" max="3600000" placeholder="Any"></label><button id="requests-load">Inspect requests</button><p id="request-summary"></p><div class="table"><table><thead><tr><th>Time (UTC)</th><th>Request ID</th><th>Method</th><th>Route</th><th>Status</th><th>Duration (ms)</th><th>SQL executions</th></tr></thead><tbody id="request-rows"></tbody></table></div><button id="requests-older" disabled>Older requests</button></section>
+<section><h2>Diagnostic watchers</h2><label>Watcher <select id="watch-kind"><option value="">All</option><option>query</option><option>exception</option><option>log</option><option>cache</option><option>mail</option><option>notification</option><option>schedule</option><option>model</option><option>redis</option><option>http</option></select></label><label><input id="watch-slow" type="checkbox">Slow queries only</label><label>Correlation ID <input id="watch-correlation" maxlength="32" pattern="[a-f0-9]{32}"></label><button id="watch-load">Inspect events</button><p id="watch-summary"></p><div class="table"><table><thead><tr><th>Time (UTC)</th><th>Correlation</th><th>Kind</th><th>Action</th><th>Outcome</th><th>Duration (ms)</th><th>HTTP status</th><th>Count</th></tr></thead><tbody id="watch-rows"></tbody></table></div><button id="watch-older" disabled>Older events</button></section>
 <section><h2>Request metrics</h2><pre id="metrics"></pre></section>
 <script nonce="__NONCE__">
 const el=id=>document.getElementById(id), groupPattern=/^[a-f0-9]{32}$/;
 let busy=false, before=null, next=null, inspected=null, epoch=0, controller=null;
 let requestNext=null, requestFilter=new URLSearchParams();
-const controls=['load','filter','first','inspect','cancel','older','history-load','workers-load','requests-load','requests-older'];
+let watchNext=null, watchFilter=new URLSearchParams();
+const controls=['load','filter','first','inspect','cancel','older','history-load','workers-load','requests-load','requests-older','watch-load','watch-older'];
 function notice(value){el('notice').textContent=value;}
-function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('requests-older').disabled=busy||requestNext===null;el('cancel').disabled=busy||inspected===null;for(const id of ['jobs','worker-rows'])for(const b of el(id).querySelectorAll('button'))b.disabled=busy;}
-function clearData(){for(const id of ['counts','jobs','details','metrics','history-summary','history-rows','history-workers','worker-summary','worker-rows','request-summary','request-rows'])el(id).replaceChildren();requestNext=null;requestFilter=new URLSearchParams();next=null;inspected=null;sync();}
+function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('requests-older').disabled=busy||requestNext===null;el('watch-older').disabled=busy||watchNext===null;el('cancel').disabled=busy||inspected===null;for(const id of ['jobs','worker-rows'])for(const b of el(id).querySelectorAll('button'))b.disabled=busy;}
+function clearData(){for(const id of ['counts','jobs','details','metrics','history-summary','history-rows','history-workers','worker-summary','worker-rows','request-summary','request-rows','watch-summary','watch-rows'])el(id).replaceChildren();watchNext=null;watchFilter=new URLSearchParams();requestNext=null;requestFilter=new URLSearchParams();next=null;inspected=null;sync();}
 function lock(){epoch++;controller?.abort();el('token').value='';el('auto').checked=false;before=null;clearData();notice('Session cleared.');}
 async function api(path,method='GET'){
   const token=el('token').value;if(!token)throw Error('Enter an operator token.');
@@ -80,6 +82,20 @@ async function loadRequests(id,older=false){
     const row=document.createElement('tr');cell(row,new Date(entry.recorded*1000).toISOString());cell(row,entry.request_id);cell(row,entry.method);cell(row,entry.route);cell(row,entry.status+(entry.incomplete?' (incomplete)':''));cell(row,entry.duration_ms);cell(row,entry.queries);el('request-rows').append(row);
   }
 }
+async function loadWatchers(id,older=false){
+  if(!older){
+    const correlation=el('watch-correlation').value.trim();if(correlation&&!groupPattern.test(correlation))throw Error('Invalid correlation ID.');
+    watchFilter=new URLSearchParams({limit:'25'});if(correlation)watchFilter.set('correlation',correlation);
+    if(el('watch-kind').value)watchFilter.set('kind',el('watch-kind').value);
+    if(el('watch-slow').checked)watchFilter.set('slow','true');
+  }
+  const params=new URLSearchParams(watchFilter);if(older&&watchNext!==null)params.set('before',String(watchNext));
+  const data=await api('/watchers?'+params);if(id!==epoch)return;
+  el('watch-rows').replaceChildren();watchNext=data.next_before;el('watch-summary').textContent=data.enabled?data.entries.length+' events shown.':'Diagnostic watchers are disabled.';
+  for(const e of data.entries){const row=document.createElement('tr');cell(row,new Date(e.recorded*1000).toISOString());cell(row,e.correlation);cell(row,e.kind);cell(row,e.action+(e.slow?' (slow)':''));cell(row,e.outcome);cell(row,e.duration_ms);cell(row,e.status);cell(row,e.count);el('watch-rows').append(row);}
+}
+el('watch-load').onclick=()=>perform(id=>loadWatchers(id));
+el('watch-older').onclick=()=>perform(id=>loadWatchers(id,true));
 el('requests-load').onclick=()=>perform(id=>loadRequests(id));
 el('requests-older').onclick=()=>perform(id=>loadRequests(id,true));
 el('workers-load').onclick=()=>perform(loadWorkers);

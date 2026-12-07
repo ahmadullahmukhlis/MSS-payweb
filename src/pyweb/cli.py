@@ -59,6 +59,7 @@ def main(argv=None):
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
     p=sub.add_parser('diagnostics:prune');p.add_argument('--days',type=int,default=7)
+    p=sub.add_parser('watchers:prune');p.add_argument('--days',type=int,default=7)
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
     sub.add_parser('release:check',help='Check local deployment configuration')
@@ -174,6 +175,9 @@ def main(argv=None):
             if cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='watchers:prune':
+                from .watchers import prune
+                print('Deleted',prune(app.db,args.days),'watcher records')
             elif cmd=='diagnostics:prune':
                 from .request_diagnostics import prune
                 print('Deleted',prune(app.db,args.days),'request records')
@@ -256,6 +260,7 @@ def main(argv=None):
                 module=importlib.import_module('app.schedule')
                 scheduler=getattr(module,'cron_scheduler',None)
                 if scheduler is None:raise ValueError('Configure cron_scheduler in app/schedule.py')
+                scheduler.watchers=getattr(app,'watchers',None)
                 if cmd=='schedule:cron-work':scheduler.work()
                 elif cmd=='schedule:cron-list':print(json.dumps(scheduler.describe(),sort_keys=True))
                 else:
@@ -264,6 +269,7 @@ def main(argv=None):
                     if any(item['status']=='failed' for item in results):return 1
             elif cmd.startswith('schedule:'):
                 scheduler=importlib.import_module('app.schedule').scheduler
+                scheduler.watchers=getattr(app,'watchers',None)
                 if cmd=='schedule:work':scheduler.work()
                 else:scheduler.tick()
         return 0
