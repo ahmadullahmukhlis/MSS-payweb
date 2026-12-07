@@ -55,6 +55,8 @@ def main(argv=None):
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
     sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
+    sub.add_parser('components:live-install',help='Generate stateful reactive browser client')
+    sub.add_parser('components:prune',help='Delete expired stateful component instances')
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
@@ -115,6 +117,10 @@ def main(argv=None):
             from .passkey_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
             print('Created',install(Path.cwd()))
+        elif cmd=='components:live-install':
+            from .reactive_client import install_live
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install_live(Path.cwd()))
         elif cmd=='components:install':
             from .reactive_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
@@ -175,6 +181,12 @@ def main(argv=None):
             if cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='components:prune':
+                from .live_components import Instance
+                from sqlalchemy import delete
+                with app.db.transaction() as session:
+                    count=session.execute(delete(Instance).where(Instance.expires<=int(time.time()))).rowcount
+                print('Deleted',count,'expired component instances')
             elif cmd=='watchers:prune':
                 from .watchers import prune
                 print('Deleted',prune(app.db,args.days),'watcher records')

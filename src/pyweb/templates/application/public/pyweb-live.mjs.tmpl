@@ -1,0 +1,62 @@
+// Stateful same-origin components. Templates and event handlers are trusted app code.
+const NAME=/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, ID=/^[a-f0-9]{32}$/;
+const mounted=new WeakMap();
+export function mountLive(root,name,tokenProvider,{base='/api/live-components',csrfProvider,pollMs=0,debounceMs=300}={}){
+  if(!NAME.test(name)||mounted.has(root)||root.closest('[data-pyweb-live-root]')||root.querySelector('[data-pyweb-live-root]'))throw Error('Invalid or nested component');
+  const url=new URL(base,location.origin);
+  if(url.origin!==location.origin||url.username||url.password||url.search||url.hash)throw Error('Expected same-origin endpoint');
+  if(!Number.isInteger(pollMs)||(pollMs!==0&&(pollMs<1000||pollMs>60000))||!Number.isInteger(debounceMs)||debounceMs<0||debounceMs>2000)throw Error('Invalid timing');
+  url.pathname=url.pathname.replace(/\/+$/,'')+'/'+name;
+  let instance=null,version=0,busy=false,preparing=false,dead=false,controller=null,timer=null,poll=null;
+  let pending=Object.create(null);
+  root.setAttribute('data-pyweb-live-root','');
+  function report(error){if(!dead)root.dispatchEvent(new CustomEvent('pyweb:live-error',{bubbles:true,detail:{message:'Component request failed',status:error.status??0,fields:error.fields??[]}}));}
+  function render(html,focus){
+    const template=document.createElement('template');template.innerHTML=html;
+    // Explicit stable islands preserve local DOM state; all other markup is replaced.
+    const islands=new Map();for(const node of root.querySelectorAll('[data-pyweb-preserve]')){const key=node.dataset.pywebPreserve;if(NAME.test(key)&&!islands.has(key))islands.set(key,node);}
+    for(const node of template.content.querySelectorAll('[data-pyweb-preserve]')){const old=islands.get(node.dataset.pywebPreserve);if(old&&old.tagName===node.tagName){node.replaceWith(old);islands.delete(node.dataset.pywebPreserve);}}
+    const {field,selection}=focus;
+    root.replaceChildren(template.content);
+    if(field){const next=[...root.querySelectorAll('[data-pyweb-bind]')].find(n=>n.dataset.pywebBind===field);if(next){next.focus();if(selection&&typeof next.setSelectionRange==='function')try{next.setSelectionRange(...selection);}catch{}}}
+  }
+  async function request(action,data={},mount=false){
+    if(dead||busy||preparing||(!mount&&!instance)||(mount&&instance))throw Error('Component not ready');
+    if(!mount&&!NAME.test(action))throw Error('Invalid action');
+    if(action==='refresh'&&Object.keys(pending).length)throw Error('Synchronize pending changes first');
+    const active=document.activeElement,field=root.contains(active)?active.getAttribute('data-pyweb-bind'):null;
+    const selection=field&&typeof active.selectionStart==='number'?[active.selectionStart,active.selectionEnd]:null;
+    const inert=root.inert;busy=true;root.inert=true;root.setAttribute('aria-busy','true');controller=new AbortController();
+    const changes=mount||action==='refresh'?{}:pending;
+    if(!mount&&action!=='refresh')pending=Object.create(null);
+    try{
+      const headers={'Content-Type':'application/json'};
+      if(tokenProvider){const token=await tokenProvider();if(!token)throw Error('Authentication required');headers.Authorization='Bearer '+token;}
+      if(csrfProvider){const csrf=await csrfProvider();if(!csrf)throw Error('CSRF required');headers['X-CSRF-Token']=csrf;}
+      if(dead)return;
+      const endpoint=new URL(url);endpoint.pathname+='/'+(mount?'mount':instance);
+      const response=await fetch(endpoint,{method:'POST',headers,body:mount?undefined:JSON.stringify({version,action,patch:changes,data}),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
+      if(!response.ok){const error=Error('Component request failed');error.status=response.status;if(response.status===422){const info=await response.json();error.fields=Array.isArray(info.fields)?info.fields.filter(f=>typeof f==='string'&&NAME.test(f)):[];}throw error;}
+      const result=await response.json();
+      if(!ID.test(result.instance)||(!mount&&result.instance!==instance)||!Number.isSafeInteger(result.version)||result.version!==(mount?0:version+1)||typeof result.html!=='string'||!Array.isArray(result.events)||result.events.some(e=>typeof e!=='string'||!NAME.test(e)))throw Error('Invalid response');
+      if(dead)return;
+      instance=result.instance;version=result.version;root.inert=inert;render(result.html,{field,selection});
+      for(const event of result.events)root.dispatchEvent(new CustomEvent('pyweb:'+event,{bubbles:true}));
+      return result;
+    }catch(error){pending=Object.assign(Object.create(null),changes,pending);throw error;}
+    finally{busy=false;controller=null;if(!dead){root.inert=inert;root.removeAttribute('aria-busy');}}
+  }
+  function value(field){if(field.type==='checkbox')return field.checked;if(field.multiple&&field.tagName==='SELECT')return [...field.selectedOptions].map(o=>o.value);if(field.hasAttribute('data-pyweb-json'))return JSON.parse(field.value);return field.value;}
+  function bind(event){const field=event.target;if(dead||busy||preparing||!(field instanceof Element)||!field.hasAttribute('data-pyweb-bind')||!root.contains(field))return;
+    const key=field.dataset.pywebBind;if(!NAME.test(key)||field.type==='file')return;
+    try{pending[key]=value(field);if(field.hasAttribute('data-pyweb-live')){clearTimeout(timer);timer=setTimeout(()=>{if(!busy&&!dead&&Object.keys(pending).length)request('sync').catch(report);},debounceMs);}}catch(error){report(error);}}
+  async function formData(form){const data=Object.create(null);for(const field of form.elements){if(!field.name||field.matches(':disabled')||field.hasAttribute('data-pyweb-bind')||['submit','button','reset'].includes(field.type)||field.type==='radio'&&!field.checked)continue;if(!NAME.test(field.name)||Object.hasOwn(data,field.name))throw Error('Invalid or duplicate form field');
+    if(field.type==='file'){if(field.files.length!==1||field.files[0].size>262144)throw Error('Select one file up to 256 KiB');const bytes=new Uint8Array(await field.files[0].arrayBuffer());let raw='';for(const b of bytes)raw+=String.fromCharCode(b);data[field.name]={content:btoa(raw)};}else data[field.name]=value(field);
+  }return data;}
+  function click(event){const button=event.target instanceof Element&&event.target.closest('button[data-pyweb-action]');if(!button||!root.contains(button)||button.type!=='button')return;event.preventDefault();if(!busy&&!preparing)request(button.dataset.pywebAction).catch(report);}
+  async function submit(event){const form=event.target;if(!(form instanceof HTMLFormElement)||!root.contains(form)||!form.hasAttribute('data-pyweb-action'))return;event.preventDefault();if(busy||preparing)return;preparing=true;const inert=root.inert;root.inert=true;try{const data=await formData(form);preparing=false;root.inert=inert;if(!busy&&!dead)await request(form.dataset.pywebAction,data);}catch(error){report(error);}finally{preparing=false;if(!dead)root.inert=inert;}}
+  root.addEventListener('input',bind);root.addEventListener('change',bind);root.addEventListener('click',click);root.addEventListener('submit',submit);
+  const api={mount:()=>request('mount',{},true),action:(name,data={})=>request(name,data),sync:()=>request('sync'),refresh:()=>request('refresh'),destroy:()=>{dead=true;controller?.abort();clearTimeout(timer);clearInterval(poll);for(const [event,handler] of [['input',bind],['change',bind],['click',click],['submit',submit]])root.removeEventListener(event,handler);root.removeAttribute('aria-busy');root.removeAttribute('data-pyweb-live-root');root.inert=false;mounted.delete(root);}};
+  if(pollMs)poll=setInterval(()=>{if(instance&&!busy&&!preparing&&!dead&&!document.hidden&&!Object.keys(pending).length)api.refresh().catch(report);},pollMs);
+  mounted.set(root,api);return api;
+}
