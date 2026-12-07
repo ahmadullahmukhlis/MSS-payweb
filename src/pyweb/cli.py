@@ -71,6 +71,7 @@ def main(argv=None):
         sub.add_parser(command)
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
+    p=sub.add_parser('queue:callbacks');p.add_argument('group')
     p=sub.add_parser('queue:cancel-group');p.add_argument('group')
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
@@ -181,6 +182,10 @@ def main(argv=None):
                 result=app.queue.group_status(args.group)
                 if result is None: raise ValueError('Job group not found')
                 print(json.dumps(result,sort_keys=True))
+            elif cmd=='queue:callbacks':
+                import json
+                if app.queue.group_status(args.group) is None: raise ValueError('Job group not found')
+                print(json.dumps(app.queue.group_callbacks(args.group),sort_keys=True))
             elif cmd=='queue:cancel-group':
                 print('Cancelled',app.queue.cancel_group(args.group),'jobs')
             elif cmd=='queue:retry':

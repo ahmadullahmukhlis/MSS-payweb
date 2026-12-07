@@ -23,6 +23,18 @@ def main():
             bus=BroadcastBus(db);bus.publish('test',{'id':1});assert bus.poll('test')[0]['payload']=={'id':1}
             lease=Leases(db);owner=lease.acquire('test',30);assert owner and not lease.acquire('test',30) and lease.release('test',owner)
             q=Queue(db);seen=[];q.register('test',seen.append);q.dispatch('test',{'ok':1});assert q.once() and seen==[{'ok':1}]
+            from concurrent.futures import ThreadPoolExecutor
+            from pyweb.queue_callbacks import reconcile
+            q.register('notify',seen.append)
+            group=q.batch([('test',{'member':1})],on_success='notify',on_finally='notify')
+            assert q.once()
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                counts=list(pool.map(lambda _:reconcile(db),range(8)))
+            assert sum(counts)==2
+            assert q.once() and q.once() and not q.once()
+            assert seen[-2:]==[{'group_id':group,'event':'success'},{'group_id':group,'event':'finally'}]
+            assert q.group_status(group)['counts']=={'done':1}
+            assert all(v['state']=='done' for v in q.group_callbacks(group).values())
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets
