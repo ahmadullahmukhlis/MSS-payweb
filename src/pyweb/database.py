@@ -137,6 +137,43 @@ class Query:
         from .query_extensions import bulk_delete
         return bulk_delete(self,force=force)
 
+    def when(self,condition,callback,otherwise=None):
+        from .query_selection import when
+        return when(self,condition,callback,otherwise)
+    def unless(self,condition,callback,otherwise=None):
+        from .query_selection import unless
+        return unless(self,condition,callback,otherwise)
+    def where_all(self,*expressions):
+        from .query_selection import where_all
+        return where_all(self,*expressions)
+    def where_none(self,*expressions):
+        from .query_selection import where_none
+        return where_none(self,*expressions)
+    def where_column(self,left,comparison,right):
+        from .query_selection import where_column
+        return where_column(self,left,comparison,right)
+    def where_date(self,column,day):
+        from .query_selection import where_date
+        return where_date(self,column,day)
+    def where_year(self,column,year):
+        from .query_selection import where_year
+        return where_year(self,column,year)
+    def latest(self,column='created_at'):
+        from .query_selection import latest
+        return latest(self,column)
+    def oldest(self,column='created_at'):
+        from .query_selection import oldest
+        return oldest(self,column)
+    def doesnt_exist(self):
+        from .query_selection import doesnt_exist
+        return doesnt_exist(self)
+    def find_many(self,identities):
+        from .query_selection import find_many
+        return find_many(self,identities)
+    def simple_page(self,page=1,per_page=20):
+        from .query_selection import simple_page
+        return simple_page(self,page,per_page)
+
 class Database:
     def __init__(self,url):
         options={'connect_args':{'check_same_thread':False}} if url.startswith('sqlite') else {}
