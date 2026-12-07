@@ -4,4 +4,9 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["mss-pyweb>=0.4.0a3"]
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.11,<1"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["storage", "bootstrap/cache", "frontend", "integrations"]
