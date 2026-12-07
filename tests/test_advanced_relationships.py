@@ -1,5 +1,6 @@
+import os
 import pytest
-from sqlalchemy import Column, ForeignKey, Integer, Table, select
+from sqlalchemy import Column, ForeignKey, Integer, Table, select, inspect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pyweb import Database,Model,SoftDeletes
 from pyweb.relation_stats import RelationStat
@@ -43,8 +44,12 @@ class Tag(SoftDeletes,Model):
 
 @pytest.fixture
 def db(tmp_path):
-    db=Database('sqlite:///'+str(tmp_path/'orm.db'))
-    Model.metadata.create_all(db.engine,tables=[Parent.__table__,Child.__table__,Leaf.__table__,Tag.__table__,links])
+    url=os.getenv('PYWEB_ORM_TEST_DATABASE_URL')
+    db=Database(url or 'sqlite:///'+str(tmp_path/'orm.db'))
+    if url and inspect(db.engine).get_table_names():
+        db.engine.dispose();raise RuntimeError('ORM test database must be empty')
+    tables=[Parent.__table__,Child.__table__,Leaf.__table__,Tag.__table__,links]
+    Model.metadata.create_all(db.engine,tables=tables)
     with db.transaction() as s:
         for i in range(1,4):Parent.create(s,id=i);Tag.create(s,id=i)
         for i,parent,amount in ((1,1,10),(2,1,30),(3,2,50)):Child.create(s,id=i,parent_id=parent,amount=amount)
@@ -52,8 +57,10 @@ def db(tmp_path):
         Leaf.create(s,id=1,child_id=1,score=9)
         Leaf.create(s,id=2,child_id=2,score=10).delete(s)
         Leaf.create(s,id=3,child_id=3,score=11)
-    yield db
-    db.engine.dispose()
+    try:yield db
+    finally:
+        Model.metadata.drop_all(db.engine,tables=tables)
+        db.engine.dispose()
 
 
 def ids(rows):return [r.id for r in rows]
@@ -73,8 +80,8 @@ def test_nested_has_missing_and_soft_deletes(db):
 def test_nested_eager_load(db):
     with db.transaction() as s:
         rows=Parent.query(s).order_by('id').with_scoped_related('children.leaves',Leaf.score>=9).get()
-        assert [ids(p.children) for p in rows]==[[1,2],[],[]]
-        assert [ids(c.leaves) for c in rows[0].children]==[[1],[]]
+        assert [sorted(ids(p.children)) for p in rows]==[[1,2],[],[]]
+        assert [sorted(ids(c.leaves)) for c in sorted(rows[0].children,key=lambda c:c.id)]==[[1],[]]
 
 
 def test_aggregates_and_count_filter(db):
@@ -99,7 +106,7 @@ def test_pivot_attach_detach_sync_and_stats(db):
         parent=Parent.find(s,1);tags=Tag.query(s).order_by('id').get()
         assert attach(s,parent,'tags',*tags[:2])=={'attached':2,'detached':0}
         assert attach(s,parent,'tags',tags[0])=={'attached':0,'detached':0}
-        assert ids(parent.tags)==[1,2]
+        assert sorted(ids(parent.tags))==[1,2]
         assert ids(tags[0].parents)==[1]
         assert detach(s,parent,'tags',tags[0])=={'attached':0,'detached':1}
         assert tags[0].parents==[]
