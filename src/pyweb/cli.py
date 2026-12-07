@@ -45,6 +45,7 @@ def main(argv=None):
     parser.add_argument('--version',action='version',version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    sub.add_parser('new:interactive',help='Create a project using interactive prompts')
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
     sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
@@ -71,6 +72,12 @@ def main(argv=None):
     args=parser.parse_args(argv);cmd=args.command
     try:
         if cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='new:interactive':
+            from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
+            try: root=project_wizard(Prompts(),new_project,FRONTENDS)
+            except PromptCancelled: print('Project creation cancelled'); return 130
+            except PromptUnavailable as exc: raise ValueError(str(exc)) from None
+            print('Created '+str(root) if root is not None else 'Project creation declined')
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
