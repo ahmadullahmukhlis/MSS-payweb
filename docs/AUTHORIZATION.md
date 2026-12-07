@@ -1,0 +1,2 @@
+# Persistent authorization
+Import models before migrations. Authorization(db) provides role and permission creation, grant/revoke, assignment/removal, role and permission queries, single/all/any checks, and FastAPI dependencies via require(auth, *permissions). Mutations are trusted administrative service calls, not exposed public endpoints. Deny by default; no wildcard expansion. Use separate object-level policies for resource ownership. Run python -m pytest -q tests/test_authorization.py.
