@@ -20,7 +20,7 @@ class RelationStat:
     def expression(self,model):
         if not isinstance(self.name,str) or self.name not in inspect(model).relationships:
             raise ValueError('Expected a direct mapped relationship')
-        if self.operation not in ('count','sum','avg','min','max') or type(self.include_deleted) is not bool:
+        if self.operation not in ('count','exists','sum','avg','min','max') or type(self.include_deleted) is not bool:
             raise ValueError('Invalid aggregate options')
         relationship=inspect(model).relationships[self.name]
         target=relationship.mapper.class_
@@ -34,8 +34,8 @@ class RelationStat:
             if python_inspect.iscoroutine(condition):condition.close();raise TypeError('Expected synchronous predicate')
             if not isinstance(condition,ColumnElement):raise TypeError('Expected SQL predicate')
             conditions.append(condition)
-        if self.operation=='count':
-            if self.column is not None:raise ValueError('Count does not take a column')
+        if self.operation in ('count','exists'):
+            if self.column is not None:raise ValueError('Count/exists does not take a column')
             aggregate=func.count()
         else:
             if not isinstance(self.column,str) or self.column not in inspect(target).column_attrs:
@@ -44,6 +44,8 @@ class RelationStat:
             if self.operation in ('sum','avg') and not isinstance(column.type,(Integer,Numeric)):
                 raise ValueError('Expected a numeric related column')
             aggregate=getattr(func,self.operation)(column)
+        if self.operation=='exists':
+            return select(1).select_from(parent).join(getattr(parent,self.name).of_type(related)).where(*conditions).correlate(model).exists()
         return (select(aggregate).select_from(parent).join(getattr(parent,self.name).of_type(related))
                 .where(*conditions).correlate(model).scalar_subquery())
 

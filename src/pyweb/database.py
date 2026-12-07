@@ -34,7 +34,9 @@ class Query:
         self.model=model; self.session=session; self.statement=select(model) if statement is None else statement; self.include_deleted=include_deleted
     def _new(self,stmt,**kw): return Query(self.model,self.session,stmt,include_deleted=kw.get('include_deleted',self.include_deleted))
     def _select(self):
-        return self.statement.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else self.statement
+        from .orm_tools import global_predicates
+        stmt=self.statement.where(*global_predicates(self.model,self.session))
+        return stmt.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else stmt
     def where(self,column,value): return self.filter(getattr(self.model,column)==value)
     def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
     def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
@@ -79,7 +81,24 @@ class Query:
         return self._new(self.statement.offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
-    def scope(self,name,*args,**kwargs): return getattr(self.model,'scope_'+name)(self,*args,**kwargs)
+    def scope(self,name,*args,**kwargs):
+        from .orm_tools import local_scope
+        return local_scope(self,name,*args,**kwargs)
+    def chunks(self,size=100):
+        from .orm_tools import chunks
+        return chunks(self,size)
+    def lazy(self,size=100):
+        from .orm_tools import lazy_rows
+        return lazy_rows(self,size)
+    def where_any(self,*expressions):
+        from sqlalchemy import or_
+        from .orm_tools import predicate
+        if not expressions:raise ValueError('Expected predicates')
+        return self.filter(or_(*(predicate(e) for e in expressions)))
+    def pluck(self,column):
+        from .orm_tools import column as mapped_column
+        stmt=self._select().with_only_columns(mapped_column(self.model,column))
+        return list(self.session.scalars(stmt))
 
 class Database:
     def __init__(self,url):
