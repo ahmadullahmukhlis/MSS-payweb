@@ -12,3 +12,4 @@ jobs:
       - run: python scripts/browser_smoke.py
       - run: python scripts/passkey_browser.py
       - run: python scripts/reactive_browser.py
+      - run: python scripts/queue_dashboard_browser.py

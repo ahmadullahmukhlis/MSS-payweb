@@ -1,0 +1,45 @@
+"""Static operator page, with no server data or persisted browser credentials."""
+PAGE = r'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PyWeb Operations</title>
+<style>
+body{font:15px system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#172033;background:#f8fafc} h1,h2{margin:.8rem 0} section{background:white;border:1px solid #dbe2ea;border-radius:8px;padding:1rem;margin:1rem 0} label{display:inline-block;margin:.35rem}input,button,select{font:inherit;padding:.45rem .65rem;border:1px solid #aeb9c8;border-radius:5px}button{background:#fff;cursor:pointer}button:disabled{opacity:.5;cursor:default} #counts{display:flex;flex-wrap:wrap;gap:.5rem} #counts span{background:#edf2f7;border-radius:5px;padding:.5rem .8rem} .table{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:.6rem;border-bottom:1px solid #e0e7ef;text-align:left}td{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}#notice{min-height:1.5em}button.danger{color:#a11919} @media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}section,button,input,select{background:#1f2937;color:#e5e7eb;border-color:#475569}#counts span{background:#374151}td,th{border-color:#475569}button.danger{color:#fca5a5}}
+</style></head><body>
+<h1>PyWeb Operations</h1><p>Queue monitoring and management · Shared database</p>
+<section><label>Operator token <input id="token" type="password" autocomplete="off" spellcheck="false"></label><button id="load">Refresh</button> <button id="lock">Clear session</button> <label><input id="auto" type="checkbox"> Refresh every 5 seconds</label><p id="notice" role="status" aria-live="polite"></p></section>
+<section><h2>Queue overview</h2><div id="counts"></div></section>
+<section><h2>Jobs</h2><label>State <select id="state"><option value="">All states</option><option>pending</option><option>waiting</option><option>running</option><option>failed</option><option>done</option><option>cancelled</option><option>callback_waiting</option><option>callback_skipped</option></select></label><label>Group ID <input id="filter-group" maxlength="32"></label><button id="filter">Apply filters</button>
+<div class="table"><table><thead><tr><th>ID</th><th>Job</th><th>State</th><th>Attempts</th><th>Group</th><th>Action</th></tr></thead><tbody id="jobs"></tbody></table></div><button id="first">Newest</button> <button id="older" disabled>Older</button></section>
+<section><h2>Group and callback details</h2><label>Group ID <input id="group" maxlength="32"></label><button id="inspect">Inspect group</button> <button id="cancel" class="danger" disabled>Cancel unfinished jobs</button><pre id="details"></pre></section>
+<section><h2>Request metrics</h2><pre id="metrics"></pre></section>
+<script nonce="__NONCE__">
+const el=id=>document.getElementById(id), groupPattern=/^[a-f0-9]{32}$/;
+let busy=false, before=null, next=null, inspected=null, epoch=0, controller=null;
+const controls=['load','filter','first','inspect','cancel','older'];
+function notice(value){el('notice').textContent=value;}
+function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('cancel').disabled=busy||inspected===null;for(const b of el('jobs').querySelectorAll('button'))b.disabled=busy;}
+function clearData(){for(const id of ['counts','jobs','details','metrics'])el(id).replaceChildren();next=null;inspected=null;sync();}
+function lock(){epoch++;controller?.abort();el('token').value='';el('auto').checked=false;before=null;clearData();notice('Session cleared.');}
+async function api(path,method='GET'){
+  const token=el('token').value;if(!token)throw Error('Enter an operator token.');
+  const response=await fetch(location.pathname.replace(/\/$/,'')+path,{method,headers:{Authorization:'Bearer '+token},credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  return response.json();
+}
+async function perform(fn){if(busy)return;busy=true;const id=epoch;controller=new AbortController();sync();try{await fn(id);if(id===epoch)notice('Updated.');}catch(e){if(id===epoch){clearData();notice(e.message||'Request failed.');}}finally{busy=false;controller=null;sync();}}
+function cell(row,value){const td=document.createElement('td');td.textContent=value??'—';row.append(td);return td;}
+function button(td,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;td.append(b);}
+async function refresh(id){
+  const params=new URLSearchParams({limit:'25'}),state=el('state').value,group=el('filter-group').value.trim();
+  if(state)params.set('state',state);if(group){if(!groupPattern.test(group))throw Error('Invalid group ID.');params.set('group',group);}if(before!==null)params.set('before',String(before));
+  const result=await api('/queues?'+params), metrics=await api('/metrics');if(id!==epoch)return;
+  el('counts').replaceChildren();for(const [key,value] of Object.entries({...result.counts,ready:result.ready,expired_leases:result.expired_leases})){const span=document.createElement('span');span.textContent=key+': '+value;el('counts').append(span);}
+  el('jobs').replaceChildren();for(const job of result.jobs){const row=document.createElement('tr');cell(row,job.id);cell(row,job.name+(job.is_callback?' (callback)':''));cell(row,job.state+(job.lease_expired?' (lease expired)':''));cell(row,job.attempts);const groupCell=cell(row,job.group_id);if(job.group_id)button(groupCell,'Inspect',()=>{el('group').value=job.group_id;perform(inspect);});const action=cell(row,'');if(job.state==='failed'&&Number.isSafeInteger(job.id))button(action,'Retry',()=>{if(confirm('Retry job '+job.id+'?'))perform(async id=>{await api('/queues/'+job.id+'/retry','POST');if(id===epoch)await refresh(id);});});el('jobs').append(row);}
+  next=result.next_before;el('metrics').textContent=JSON.stringify(metrics,null,2);
+}
+async function inspect(id){const group=el('group').value.trim();if(!groupPattern.test(group))throw Error('Invalid group ID.');const data=await api('/groups/'+group);if(id!==epoch)return;inspected=group;el('details').textContent=JSON.stringify(data,null,2);}
+el('load').onclick=()=>perform(refresh);el('lock').onclick=lock;el('token').oninput=()=>{epoch++;controller?.abort();clearData();before=null;};
+el('filter').onclick=el('first').onclick=()=>{before=null;perform(refresh);};el('older').onclick=()=>{if(next!==null){before=next;perform(refresh);}};
+el('inspect').onclick=()=>perform(inspect);el('group').oninput=()=>{inspected=null;el('details').replaceChildren();sync();};
+el('cancel').onclick=()=>{const group=inspected;if(group&&confirm('Cancel unfinished jobs in group '+group+'? Running work may already have side effects.'))perform(async id=>{await api('/groups/'+group+'/cancel','POST');if(id!==epoch)return;await refresh(id);if(id===epoch){el('group').value=group;await inspect(id);}});};
+setInterval(()=>{if(el('auto').checked&&el('token').value&&!busy)perform(refresh);},5000);sync();
+</script></body></html>'''
