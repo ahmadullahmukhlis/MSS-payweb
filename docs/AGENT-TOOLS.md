@@ -1,20 +1,19 @@
-# Typed agent tools
+# Typed AI agent tools
 
-Define a named-field Pydantic schema with ConfigDict(extra='forbid'), and register AgentTool(schema, handler, description). The handler receives a validated model; strict validation prevents coercion. Agent includes tool definitions in its provider prompt, rejects duplicate JSON keys and nonfinite literals, optionally applies a per-invocation authorize_tool(name, arguments) callback, and refuses malformed or oversized tool results instead of truncating JSON. Enable require_typed=True to reject legacy callables. The existing read-only callable API remains supported, but arbitrary non-JSON tool results are now rejected.
+AgentTool adds a Pydantic input schema, a trusted read-only handler and a required authorization callback. The model receives tool names, descriptions and JSON schemas, never the server-supplied authorization context. Each invocation validates arguments strictly and checks authorize(context, data) before calling handler(data). Use context obtained from the authenticated application, never from model output. Define all nested schemas to reject unwanted fields and validate object ownership. Register only safe read-only tools; the framework cannot verify that a Python function is side-effect-free. Avoid exposing secrets through schemas, descriptions or results.
 
 ```python
 from pydantic import BaseModel, ConfigDict
-from pyweb.agents import Agent
-from pyweb.agent_tools import AgentTool
+from pyweb.agents import Agent, AgentTool
 
 class Lookup(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    id: int
+    record_id: int
 
-tool = AgentTool(Lookup, lambda data: {'id': data.id}, 'Read a record')
-agent = Agent(provider, {'lookup': tool}, require_typed=True,
-              authorize_tool=lambda name, args: name == 'lookup' and args.get('id') == 7)
-answer = agent.run('Find record seven')
+tool = AgentTool(Lookup, lookup_record, can_read_record, 'Read one record')
+answer = Agent(provider, {'lookup': tool}).run(question, context=authenticated_user)
 ```
 
-Tool code is trusted application code: the framework cannot enforce read-only behavior, prevent network access or guarantee safe model output. Bind a real user/tenant authorization policy to the agent instance and enforce row-level access inside handlers. Do not send sensitive data to a model provider without authorization. Prompt instructions are not a security boundary. Each invocation remains bounded by max_steps; external calls need their own timeouts. This is a provider-neutral JSON protocol, not native provider tool calling or persistent agent orchestration. Tests use a simulated provider; no live AI usage or charges.
+The agent rejects duplicate JSON keys, non-finite JSON numbers, unknown tools and malformed action envelopes. It bounds steps, catalog, question, serialized tool output and conversation context. These are byte limits, not provider token/cost estimates or execution timeouts. Configure provider and tool timeouts independently. Oversized tool output fails instead of being silently truncated. Legacy callable tools remain supported but do not receive framework-level schema validation or authorization; migrate them to AgentTool. This is a provider-neutral bounded loop, not a guarantee against prompt injection, a durable agent runtime or full autonomous task execution.
+
+Set require_typed=True on Agent to reject legacy callables at registration. All typed tools still require their own authorization callback and receive server-provided context; the stricter main-branch API is retained.

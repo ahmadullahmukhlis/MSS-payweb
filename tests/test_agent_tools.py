@@ -1,64 +1,88 @@
 import pytest
 from pydantic import BaseModel, ConfigDict
-from pyweb.agents import Agent
-from pyweb.agent_tools import AgentTool
+from pyweb.agents import Agent, AgentTool
 
 
-class Input(BaseModel):
+class Lookup(BaseModel):
     model_config=ConfigDict(extra='forbid')
-    id:int
+    record_id:int
 
 
 class Provider:
-    def __init__(self,answers):self.answers=iter(answers);self.messages=[]
+    def __init__(self,*responses):
+        self.responses=iter(responses)
+        self.messages=[]
     def complete(self,messages):
         self.messages.append(list(messages))
-        return next(self.answers)
+        return next(self.responses)
 
 
-def test_typed_tool_and_schema():
-    provider=Provider(['{"tool":"lookup","arguments":{"id":4}}','{"answer":"done"}'])
-    calls=[]
-    tool=AgentTool(Input,lambda data:calls.append(data.id) or {'result':data.id},'Read a public record')
-    assert Agent(provider,{'lookup':tool},require_typed=True).run('find')=='done'
-    assert calls==[4]
-    assert 'parameters' in provider.messages[0][0]['content']
-    assert 'Untrusted tool output' in provider.messages[1][-1]['content']
+def test_typed_tool_and_trusted_context():
+    seen=[]
+    tool=AgentTool(Lookup,lambda data:seen.append(data.record_id) or {'name':'public'},
+                   lambda context,data:context=={'allowed':data.record_id},'Look up a public record')
+    provider=Provider('{"tool":"lookup","arguments":{"record_id":7}}','{"answer":"found"}')
+    agent=Agent(provider,{'lookup':tool})
+    assert agent.run('Find record',context={'allowed':7})=='found'
+    assert seen==[7]
+    assert 'record_id' in provider.messages[0][0]['content']
+    assert 'Untrusted tool output:' in provider.messages[1][-1]['content']
+    assert '"allowed"' not in str(provider.messages)
 
 
 @pytest.mark.parametrize('raw',[
-    '{"tool":"lookup","arguments":{"id":"4"}}',
-    '{"tool":"lookup","arguments":{"id":4,"admin":true}}',
-    '{"tool":"lookup","arguments":{"id":4,"id":5}}',
-    '{"tool":"lookup","arguments":{"id":NaN}}',
+    '{"tool":"lookup","arguments":{"record_id":"7"}}',
+    '{"tool":"lookup","arguments":{"record_id":7,"admin":true}}',
+    '{"tool":"lookup","tool":"lookup","arguments":{"record_id":7}}',
+    '{"tool":"lookup","arguments":{"record_id":NaN}}',
 ])
-def test_invalid_model_arguments_not_executed(raw):
-    calls=[]
-    tool=AgentTool(Input,lambda data:calls.append(data),'Read a record')
-    with pytest.raises(ValueError):
-        Agent(Provider([raw]),{'lookup':tool}).run('find')
-    assert calls==[]
+def test_invalid_model_arguments_never_call_tool(raw):
+    seen=[]
+    tool=AgentTool(Lookup,lambda data:seen.append(data),lambda c,d:True)
+    with pytest.raises(ValueError):Agent(Provider(raw),{'lookup':tool}).run('Question')
+    assert seen==[]
 
 
-def test_authorization_and_legacy_mode():
-    calls=[]
-    tool=AgentTool(Input,lambda data:calls.append(data),'Read a record')
-    raw='{"tool":"lookup","arguments":{"id":4}}'
+def test_authorization_uses_server_context():
+    seen=[]
+    tool=AgentTool(Lookup,lambda data:seen.append(data),lambda c,d:c==d.record_id)
     with pytest.raises(PermissionError):
-        Agent(Provider([raw]),{'lookup':tool},authorize_tool=lambda name,args:False).run('find')
-    assert calls==[]
-    with pytest.raises(TypeError):Agent(Provider([]),{'lookup':lambda id:id},require_typed=True)
-    assert Agent(Provider([raw,'{"answer":"ok"}']),{'lookup':lambda id:id}).run('find')=='ok'
+        Agent(Provider('{"tool":"lookup","arguments":{"record_id":7}}'),{'lookup':tool}).run('Question',context=8)
+    assert seen==[]
 
 
-def test_reject_output_instead_of_partial_json():
-    raw='{"tool":"lookup","arguments":{"id":4}}'
-    for output in ('x'*12001,object(),float('nan')):
-        tool=AgentTool(Input,lambda data:output,'Read a record')
+def test_bounded_output_and_question():
+    tool=AgentTool(Lookup,lambda data:'é'*100,lambda c,d:True)
+    provider=Provider('{"tool":"lookup","arguments":{"record_id":7}}')
+    agent=Agent(provider,{'lookup':tool},max_tool_bytes=128)
+    with pytest.raises(ValueError,match='question'):agent.run('x'*8001)
+    assert not provider.messages
+    with pytest.raises(ValueError,match='output budget'):agent.run('Question')
+    assert len(provider.messages)==1
+
+
+def test_legacy_callable_and_schema_configuration():
+    assert Agent(Provider('{"tool":"get","arguments":{"id":1}}','{"answer":"ok"}'),
+                 {'get':lambda id:id}).run('Question')=='ok'
+    class OpenInput(BaseModel):
+        value:int
+    with pytest.raises(ValueError):
+        AgentTool(OpenInput,lambda data:None,lambda c,d:True)
+
+
+def test_typed_only_mode_and_nested_duplicate_keys():
+    with pytest.raises(TypeError):
+        Agent(Provider(),{'lookup':lambda id:id},require_typed=True)
+    seen=[]
+    tool=AgentTool(Lookup,lambda data:seen.append(data),lambda context,data:True)
+    agent=Agent(Provider('{"tool":"lookup","arguments":{"record_id":1,"record_id":2}}'),{'lookup':tool},require_typed=True)
+    with pytest.raises(ValueError):agent.run('Question')
+    assert seen==[]
+    assert Agent(Provider('{"answer":"ok"}'),{'lookup':tool},require_typed=True).run('Question')=='ok'
+
+
+def test_typed_tool_rejects_non_json_output():
+    for output in (object(),float('nan')):
+        tool=AgentTool(Lookup,lambda data:output,lambda context,data:True)
         with pytest.raises(ValueError):
-            Agent(Provider([raw]),{'lookup':tool}).run('find')
-
-
-def test_schema_requires_explicit_fields():
-    class Bad(BaseModel):id:int
-    with pytest.raises(ValueError):AgentTool(Bad,lambda data:None,'Read')
+            Agent(Provider('{"tool":"lookup","arguments":{"record_id":1}}'),{'lookup':tool},require_typed=True).run('Question')
