@@ -100,6 +100,43 @@ class Query:
         stmt=self._select().with_only_columns(mapped_column(self.model,column))
         return list(self.session.scalars(stmt))
 
+    def where_not_in(self,column,values):
+        from .query_extensions import where_not_in
+        return where_not_in(self,column,values)
+    def where_not_between(self,column,lower,upper):
+        from .query_extensions import where_not_between
+        return where_not_between(self,column,lower,upper)
+    def where_like(self,column,pattern,*,insensitive=False):
+        from .query_extensions import where_like
+        return where_like(self,column,pattern,insensitive=insensitive)
+    def offset(self,amount):
+        from .query_extensions import offset
+        return offset(self,amount)
+    def reorder(self,column,*,descending=False):
+        from .query_extensions import reorder
+        return reorder(self,column,descending=descending)
+    def first_or_fail(self):
+        from .query_extensions import first_or_fail
+        return first_or_fail(self)
+    def sole(self):
+        from .query_extensions import sole
+        return sole(self)
+    def value(self,column):
+        from .query_extensions import value
+        return value(self,column)
+    def distinct_values(self,column):
+        from .query_extensions import distinct_values
+        return distinct_values(self,column)
+    def aggregate(self,column,operation):
+        from .query_extensions import aggregate
+        return aggregate(self,column,operation)
+    def bulk_update(self,values,*,allowed):
+        from .query_extensions import bulk_update
+        return bulk_update(self,values,allowed=allowed)
+    def bulk_delete(self,*,force=False):
+        from .query_extensions import bulk_delete
+        return bulk_delete(self,force=force)
+
 class Database:
     def __init__(self,url):
         options={'connect_args':{'check_same_thread':False}} if url.startswith('sqlite') else {}
