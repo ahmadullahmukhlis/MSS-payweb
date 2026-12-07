@@ -77,6 +77,25 @@ def main():
                 assert watchers.listing(kind='cache')['entries']
                 assert watchers.listing(slow=True)['entries']
             finally:watchers.close()
+            from pydantic import BaseModel
+            from pyweb.live_components import Transition
+            from pyweb.live_advanced import AdvancedLive
+            class LiveState(BaseModel):
+                size:int=0
+            class LiveInput(BaseModel):
+                token:str
+            live=AdvancedLive(db,lambda user,name,action:True,lambda user:user)
+            def consume(user,state,data,session):
+                return Transition(LiveState(size=len(live.consume_upload(session,user,data.token))))
+            live.register('integration',LiveState,'{{ size }}',lambda user:LiveState(),lambda user,state:state.model_dump(),actions={'consume':(LiveInput,consume)})
+            live_app=FastAPI();live_app.include_router(live.router(lambda:'integration-user'))
+            with TestClient(live_app) as client:
+                mounted=client.post('/live-components/integration/mount').json()
+                url='/live-components/integration/'+mounted['instance']
+                upload=client.post(url+'/upload',content=b'x'*270000,headers={'content-type':'application/octet-stream'})
+                assert upload.status_code==200
+                response=client.post(url,json={'version':0,'action':'consume','patch':{},'data':{'token':upload.json()['upload']}})
+                assert response.status_code==200 and response.json()['html']=='270000'
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets

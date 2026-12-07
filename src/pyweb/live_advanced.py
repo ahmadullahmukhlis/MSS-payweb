@@ -88,6 +88,7 @@ class AdvancedLive(LiveComponents):
         for field in self.options[row.component][1]:
             value=getattr(state,field)
             if value is not None and type(value) not in (str,int,bool):raise ValueError('URL fields must be scalar')
+            if type(value) is int and abs(value)>2**53-1:raise ValueError('URL integer outside safe range')
             if len(json.dumps(value))>512:raise ValueError('URL value too large')
             url[field]=value
         result['url']=url

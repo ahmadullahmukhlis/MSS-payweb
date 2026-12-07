@@ -57,6 +57,7 @@ def main(argv=None):
     sub.add_parser('components:install',help='Generate reactive component browser client')
     sub.add_parser('components:live-install',help='Generate stateful reactive browser client')
     sub.add_parser('components:prune',help='Delete expired stateful component instances')
+    sub.add_parser('components:uploads-prune',help='Delete expired temporary component files')
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
@@ -181,6 +182,12 @@ def main(argv=None):
             if cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
+            elif cmd=='components:uploads-prune':
+                from .live_advanced import TemporaryFile
+                from sqlalchemy import delete
+                with app.db.transaction() as session:
+                    count=session.execute(delete(TemporaryFile).where(TemporaryFile.expires<=int(time.time()))).rowcount
+                print('Deleted',count,'expired component uploads')
             elif cmd=='components:prune':
                 from .live_components import Instance
                 from sqlalchemy import delete
