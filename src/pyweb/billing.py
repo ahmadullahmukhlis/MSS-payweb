@@ -5,6 +5,7 @@ from sqlalchemy import String, Text, Integer, ForeignKey
 from sqlalchemy.orm import Mapped,mapped_column
 from sqlalchemy.exc import IntegrityError
 from .database import Model
+from .billing_subscriptions import StripeSubscriptions
 
 class BillingEvent(Model):
     __tablename__='pyweb_billing_events'
@@ -68,8 +69,8 @@ def webhook_router(service):
     async def webhook(request:Request):
         body=bytearray()
         async for chunk in request.stream():
+            if len(body)+len(chunk)>1024*1024: raise HTTPException(413,'Payload too large')
             body.extend(chunk)
-            if len(body)>1024*1024: raise HTTPException(413,'Payload too large')
         try: processed=await run_in_threadpool(service.handle,bytes(body),request.headers.get('Stripe-Signature',''))
         except (ValueError,KeyError,TypeError): raise HTTPException(400,'Invalid webhook')
         return {'received':True,'processed':processed}
