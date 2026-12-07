@@ -76,6 +76,9 @@ def main(argv=None):
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
+    p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
+    sub.add_parser('migrate:history')
+    p=sub.add_parser('migrate:step');p.add_argument('steps',type=int);p.add_argument('--rollback',action='store_true')
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
     p=sub.add_parser('queue:callbacks');p.add_argument('group')
@@ -275,7 +278,16 @@ def main(argv=None):
             elif cmd.startswith('migrate'):
                 from .migrations import Migrator
                 m=Migrator(app.db)
-                if cmd=='migrate': m.upgrade(); print('Migrations applied')
+                if cmd=='migrate:plan':
+                    import json
+                    print(json.dumps(m.plan(rollback=args.rollback,steps=args.steps)))
+                elif cmd=='migrate:history':
+                    import json
+                    print(json.dumps(m.history()))
+                elif cmd=='migrate:step':
+                    import json
+                    print(json.dumps(m.rollback_steps(args.steps) if args.rollback else m.upgrade(args.steps)))
+                elif cmd=='migrate': m.upgrade(); print('Migrations applied')
                 elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
                 else:
                     for name,done in m.status(): print('Applied' if done else 'Pending',name)
