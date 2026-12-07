@@ -1,0 +1,41 @@
+from sqlalchemy import inspect, JSON, and_, or_
+def _attr(query,name):
+    if name not in inspect(query.model).column_attrs:raise ValueError("Unknown column")
+    attr=getattr(query.model,name)
+    if not isinstance(attr.type,JSON):raise TypeError("Expected JSON column")
+    return attr
+def _path(query,name,path):
+    if not isinstance(path,(tuple,list)) or not path or len(path)>16 or any(type(k) not in (str,int) or isinstance(k,int) and k<0 for k in path):raise ValueError("Invalid JSON path")
+    return _attr(query,name)[tuple(path)]
+def json_string(query,name,path,value):
+    if not isinstance(value,str):raise TypeError("Expected string")
+    return query.filter(_path(query,name,path).as_string()==value)
+def json_integer(query,name,path,value):
+    if type(value) is not int:raise TypeError("Expected integer")
+    return query.filter(_path(query,name,path).as_integer()==value)
+def json_boolean(query,name,path,value):
+    if type(value) is not bool:raise TypeError("Expected boolean")
+    return query.filter(_path(query,name,path).as_boolean()==value)
+def json_number(query,name,path,value):
+    if type(value) not in (int,float):raise TypeError("Expected number")
+    return query.filter(_path(query,name,path).as_float()==value)
+def json_string_in(query,name,path,values):
+    if any(not isinstance(v,str) for v in values):raise TypeError("Expected strings")
+    return query.filter(_path(query,name,path).as_string().in_(values))
+def json_integer_between(query,name,path,lower,upper):
+    if type(lower) is not int or type(upper) is not int or lower>upper:raise ValueError("Invalid bounds")
+    return query.filter(_path(query,name,path).as_integer().between(lower,upper))
+def json_string_like(query,name,path,pattern):
+    return query.filter(_path(query,name,path).as_string().like(pattern))
+def json_order_string(query,name,path,descending=False):
+    expr=_path(query,name,path).as_string()
+    return query._new(query.statement.order_by(expr.desc() if descending else expr.asc()))
+def json_order_integer(query,name,path,descending=False):
+    expr=_path(query,name,path).as_integer()
+    return query._new(query.statement.order_by(expr.desc() if descending else expr.asc()))
+def json_pluck_string(query,name,path):
+    return list(query.session.scalars(query._select().with_only_columns(_path(query,name,path).as_string())))
+def json_pluck_integer(query,name,path):
+    return list(query.session.scalars(query._select().with_only_columns(_path(query,name,path).as_integer())))
+def json_sql_null(query,name):
+    return query.filter(_attr(query,name).is_(None))
