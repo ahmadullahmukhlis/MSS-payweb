@@ -77,9 +77,10 @@ class Teams:
             if not invite or not user or invite.expires<=time.time() or invite.email!=user.email.casefold():raise HTTPException(400,"Invalid invitation")
             tid=invite.team_id
             s.execute(update(Team).where(Team.id==tid).values(name=Team.name))
-            s.refresh(invite)
+            s.expire_all()
+            invite=s.get(TeamInvite,digest(raw))
             t=s.get(Team,tid)
-            if not t or invite.expires<=time.time():raise HTTPException(400,"Invalid invitation")
+            if not t or not invite or invite.email!=user.email.casefold() or invite.expires<=time.time():raise HTTPException(400,"Invalid invitation")
             if s.execute(delete(TeamInvite).where(TeamInvite.digest==digest(raw),TeamInvite.expires>int(time.time()))).rowcount!=1:raise HTTPException(400,"Invalid invitation")
             if uid!=t.owner_id and not s.get(TeamMember,(tid,uid)):s.add(TeamMember(team_id=tid,user_id=uid,role=invite.role))
             return self._public(t)
