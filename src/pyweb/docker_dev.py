@@ -19,7 +19,7 @@ CMD ["pyweb", "dev", "--host", "0.0.0.0"]
 '''
 
 
-def install(root, wheel, *, database='postgres', port=8000):
+def install(root, wheel, *, database='postgres', port=8000, frontend=False, frontend_port=5173, mailpit=False, mail_port=8025):
     root = Path(root).resolve()
     if not (root/'main.py').is_file() or not (root/'.env').is_file():
         raise ValueError('Run inside an initialized PyWeb application')
@@ -56,6 +56,8 @@ def install(root, wheel, *, database='postgres', port=8000):
         services['db'] = db
         volumes['db-data'] = {}
         app['depends_on']['db'] = {'condition':'service_healthy'}
+    from .docker_addons import add_services
+    add_services(root, services, app_port=port, frontend=frontend, frontend_port=frontend_port, mailpit=mailpit, mail_port=mail_port)
     config = {'name':'pyweb-'+secrets.token_hex(6), 'services':services, 'volumes':volumes}
     uid = getattr(os,'getuid',lambda:1000)()
     gid = getattr(os,'getgid',lambda:1000)()

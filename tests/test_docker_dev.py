@@ -68,3 +68,15 @@ def test_missing_docker_and_uninitialized(project,monkeypatch):
     install(root,wheel)
     monkeypatch.setattr('pyweb.docker_dev.shutil.which',lambda _:None)
     with pytest.raises(ValueError,match='Docker Engine'):run(root,'status')
+
+
+def test_init_with_optional_services(project):
+    root,wheel=project
+    frontend=root/'frontend'
+    frontend.mkdir()
+    (frontend/'package.json').write_text('{"devDependencies":{"vite":"1"}}')
+    path=install(root,wheel,frontend=True,mailpit=True,port=8123,frontend_port=8124,mail_port=8125)
+    services=json.loads(path.read_text())['services']
+    assert services['frontend']['ports']==['127.0.0.1:8124:5173']
+    assert services['mailpit']['ports']==['127.0.0.1:8125:8025']
+    assert services['app']['environment']['MAIL_HOST']=='mailpit'
