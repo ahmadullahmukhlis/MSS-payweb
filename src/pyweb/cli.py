@@ -46,6 +46,9 @@ def main(argv=None):
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     sub.add_parser('new:interactive',help='Create a project using interactive prompts')
+    p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
+    p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
     sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
@@ -78,6 +81,9 @@ def main(argv=None):
             except PromptCancelled: print('Project creation cancelled'); return 130
             except PromptUnavailable as exc: raise ValueError(str(exc)) from None
             print('Created '+str(root) if root is not None else 'Project creation declined')
+        elif cmd in ('format','lint','quality:check'):
+            from .quality import run_quality
+            return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
