@@ -1,7 +1,7 @@
 """Opt-in operator dashboard; never expose job payloads, error text or lease tokens."""
 import secrets
 import time
-from fastapi import APIRouter, Depends, HTTPException, Query, Path as Param, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Path as Param, Response, Request
 from starlette.responses import HTMLResponse
 from sqlalchemy import select, func
 from .queue import Job
@@ -61,6 +61,21 @@ def operator_router(auth,queue,metrics,operator_ids):
         if not queue.history_enabled:return {'enabled':False}
         from .queue_history import history
         return history(queue.db,minutes)
+
+    @router.get('/workers')
+    def workers(user=Depends(operator)):
+        if not queue.supervision_enabled:return {'enabled':False,'workers':[]}
+        from .queue_supervision import WorkerRegistry
+        return {'enabled':True,'workers':WorkerRegistry(queue.db).listing()}
+
+    @router.post('/workers/{worker}/pause')
+    @router.post('/workers/{worker}/resume')
+    def worker_control(request:Request,worker:str=Param(...,pattern=GROUP),user=Depends(operator)):
+        if not queue.supervision_enabled:raise HTTPException(409,'Worker supervision disabled',headers=SAFE)
+        from .queue_supervision import WorkerRegistry
+        paused=request.url.path.endswith('/pause')
+        if not WorkerRegistry(queue.db).pause(worker,paused):raise HTTPException(404,'Worker not available',headers=SAFE)
+        return {'pause_requested':paused}
 
     @router.get('/metrics')
     def request_metrics(user=Depends(operator)): return metrics.snapshot()

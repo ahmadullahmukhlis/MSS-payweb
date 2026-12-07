@@ -16,6 +16,7 @@ from pyweb.advanced import Metrics
 from pyweb.queue import Queue
 from pyweb.operations import operator_router
 from pyweb.queue_history import QueueAttempt
+from pyweb.queue_supervision import WorkerRegistry
 
 
 def main():
@@ -23,7 +24,8 @@ def main():
         db=Database('sqlite:///'+str(Path(temp)/'dashboard.db'))
         auth=Auth(db,secure_cookies=False)
         Model.metadata.create_all(db.engine)
-        queue=Queue(db,max_attempts=1,history=True)
+        queue=Queue(db,max_attempts=1,history=True,supervision=True)
+        registry=WorkerRegistry(db);registry.start(queue.worker_id)
         def broken(_):raise RuntimeError('secret-error')
         queue.register('broken',broken);queue.register('item',lambda _:None);queue.register('notify',lambda _:None)
         failed=queue.dispatch('broken',{'secret':'hidden-payload'});assert queue.once()
@@ -60,6 +62,16 @@ def main():
                 expect(page.locator('#history-summary')).to_contain_text('1 recorded attempts')
                 expect(page.locator('#history-rows tr')).to_have_count(1)
                 expect(page.locator('#history-workers')).to_contain_text(queue.worker_id)
+                page.get_by_role('button',name='Refresh workers').click()
+                expect(page.locator('#worker-rows tr')).to_have_count(1)
+                page.once('dialog',lambda dialog:dialog.accept())
+                page.get_by_role('button',name='Pause',exact=True).click()
+                expect(page.get_by_role('button',name='Resume',exact=True)).to_be_visible()
+                assert registry.listing()[0]['pause_requested']
+                page.once('dialog',lambda dialog:dialog.accept())
+                page.get_by_role('button',name='Resume',exact=True).click()
+                expect(page.get_by_role('button',name='Pause',exact=True)).to_be_visible()
+                assert not registry.listing()[0]['pause_requested']
                 page.get_by_label('State',exact=True).select_option('failed')
                 page.get_by_role('button',name='Apply filters').click()
                 expect(page.locator('#jobs tr')).to_have_count(1)
@@ -82,6 +94,7 @@ def main():
                 expect(page.locator('#details')).to_have_text('')
                 expect(page.locator('#history-summary')).to_have_text('')
                 expect(page.locator('#history-rows tr')).to_have_count(0)
+                expect(page.locator('#worker-rows tr')).to_have_count(0)
                 expect(page.locator('#jobs tr')).to_have_count(0)
                 assert page.evaluate('localStorage.length + sessionStorage.length')==0
                 assert not errors, errors

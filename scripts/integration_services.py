@@ -41,6 +41,16 @@ def main():
             report=history(db,5)
             assert report['attempts']==1 and sum(p['done'] for p in report['points'])==1
             assert report['workers'][0]['id']==telemetry.worker_id
+            from pyweb.queue_supervision import WorkerRegistry,SupervisedWorker
+            registry=WorkerRegistry(db)
+            with SupervisedWorker(telemetry) as worker:
+                ident=telemetry.worker_id
+                telemetry.dispatch('test',{'supervised':True})
+                assert registry.pause(ident) and not worker.tick()
+                assert registry.listing()[0]['state']=='paused'
+                assert registry.pause(ident,False) and worker.tick()
+                assert registry.listing()[0]['state']=='idle'
+            assert registry.listing()[0]['state']=='stopped'
             if os.getenv('PYWEB_TEST_REDIS_URL'):
                 from pyweb.services import RedisCache
                 import secrets
