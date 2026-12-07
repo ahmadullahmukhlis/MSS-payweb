@@ -34,11 +34,12 @@ def main():
                 other=RedisBroadcast(os.environ['PYWEB_TEST_REDIS_URL'],namespace=namespace+'-other')
                 try:
                     with subscriber.subscribe('orders') as subscription:
-                        other.publish('orders',{'private':True})
-                        publisher.publish('other',{'private':True})
-                        assert publisher.publish('orders',{'id':7})==1
-                        assert subscription.receive(5)=={'payload':{'id':7}}
-                        assert subscription.receive(.1) is None
+                        assert other.publish('orders',{'private':True})['subscribers']==0
+                        assert publisher.publish('unrelated',{'private':True})['subscribers']==0
+                        sent=publisher.publish('orders',{'id':1})
+                        assert sent['subscribers']>=1
+                        assert subscription.receive(timeout=5)=={'id':sent['id'],'payload':{'id':1}}
+                        assert subscription.receive(timeout=.1) is None
                 finally:
                     publisher.close();subscriber.close();other.close()
             applied=m.status()

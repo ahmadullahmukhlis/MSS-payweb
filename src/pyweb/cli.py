@@ -63,6 +63,8 @@ def main(argv=None):
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','about','test','build','list']:
         sub.add_parser(command)
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
+    p=sub.add_parser('queue:group');p.add_argument('group')
+    p=sub.add_parser('queue:cancel-group');p.add_argument('group')
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
@@ -150,6 +152,13 @@ def main(argv=None):
             elif cmd=='queue:stats':
                 import json
                 print(json.dumps(app.queue.stats(),sort_keys=True))
+            elif cmd=='queue:group':
+                import json
+                result=app.queue.group_status(args.group)
+                if result is None: raise ValueError('Job group not found')
+                print(json.dumps(result,sort_keys=True))
+            elif cmd=='queue:cancel-group':
+                print('Cancelled',app.queue.cancel_group(args.group),'jobs')
             elif cmd=='queue:retry':
                 if not app.queue.retry(args.id): raise ValueError('Failed job not found')
                 print('Job queued')

@@ -1,83 +1,108 @@
-"""Optional native Redis Pub/Sub transport for ephemeral application events."""
-from contextlib import contextmanager
+"""Ephemeral Redis Pub/Sub broadcasting. For durable replay, use BroadcastBus."""
 import json
 import math
 import re
+import secrets
 import time
+from contextlib import contextmanager
 
 NAME = re.compile(r'[A-Za-z0-9_.:-]{1,160}\Z')
-NAMESPACE = re.compile(r'[A-Za-z0-9_-]{1,80}\Z')
 MAX_BYTES = 65536
 
 
-class Subscription:
-    def __init__(self, stream, key):
-        self._stream = stream
-        self._key = key
+def _name(value):
+    if not isinstance(value,str) or not NAME.fullmatch(value):
+        raise ValueError('Invalid broadcast name')
+    return value
 
-    def receive(self, timeout=1.0):
-        if type(timeout) not in (float, int) or not math.isfinite(timeout) or not 0 <= timeout <= 30:
-            raise ValueError('Invalid receive timeout')
-        deadline = time.monotonic() + timeout
-        while True:
-            message = self._stream.get_message(timeout=max(0, deadline-time.monotonic()))
-            if message is None:
+
+def _timeout(value):
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=30:
+        raise ValueError('Timeout must be between 0 and 30 seconds')
+    return value
+
+
+def _invalid_constant(value):
+    raise ValueError('Invalid JSON constant')
+
+
+class RedisSubscription:
+    def __init__(self,pubsub,key):
+        self._pubsub=pubsub
+        self._key=key
+
+    def receive(self,timeout=1):
+        """Return one event or None. Invalid or foreign frames are ignored."""
+        timeout=_timeout(timeout)
+        message=self._pubsub.get_message(ignore_subscribe_messages=True,timeout=timeout)
+        if not message or message.get('type')!='message':
+            return None
+        channel=message.get('channel')
+        if channel not in (self._key,self._key.encode()):
+            return None
+        data=message.get('data')
+        if not isinstance(data,(str,bytes)):
+            return None
+        try:
+            if len(data if isinstance(data,bytes) else data.encode('utf-8'))>MAX_BYTES:
                 return None
-            if message['type'] == 'message' and message['channel'] == self._key:
-                data = message['data']
-                if not isinstance(data, str) or len(data.encode('utf-8')) > MAX_BYTES:
-                    raise ValueError('Invalid broadcast payload')
-                def invalid(value):
-                    raise ValueError('Non-finite broadcast value')
-                return {'payload': json.loads(data, parse_constant=invalid)}
-            if time.monotonic() >= deadline:
+            event=json.loads(data,parse_constant=_invalid_constant)
+            if (not isinstance(event,dict) or set(event)!={'id','payload'} or
+                not isinstance(event['id'],str) or not re.fullmatch(r'[a-f0-9]{32}',event['id'])):
                 return None
+        except (ValueError,UnicodeError,RecursionError):
+            return None
+        return event
 
 
 class RedisBroadcast:
-    """Live delivery only; disconnected subscribers miss messages."""
-    def __init__(self, url=None, *, namespace='default', client=None):
-        if not isinstance(namespace, str) or not NAMESPACE.fullmatch(namespace):
-            raise ValueError('Invalid broadcast namespace')
-        if (url is None) == (client is None):
-            raise ValueError('Provide exactly one Redis URL or injected client')
-        self._owned = client is None
+    """Synchronous Pub/Sub adapter. Create one subscription per consumer."""
+    def __init__(self,url=None,*,namespace='pyweb',client=None):
+        self.namespace=_name(namespace)
         if client is None:
-            from redis import Redis
-            client = Redis.from_url(url, decode_responses=True, socket_connect_timeout=5, socket_timeout=35)
-        self.client = client
-        self.namespace = namespace
+            if not isinstance(url,str) or not url.startswith(('redis://','rediss://')):
+                raise ValueError('Redis or TLS Redis URL required')
+            import redis
+            client=redis.Redis.from_url(url,decode_responses=True,
+                socket_connect_timeout=5,socket_timeout=35)
+            self._owned=True
+        else:
+            if url is not None:
+                raise ValueError('Specify a URL or a client, not both')
+            self._owned=False
+        self.client=client
 
-    def key(self, channel):
-        if not isinstance(channel, str) or not NAME.fullmatch(channel):
-            raise ValueError('Invalid broadcast channel')
-        return 'pyweb:broadcast:'+self.namespace+':'+channel
+    def key(self,channel):
+        # Length-prefixed namespace avoids collisions when names contain colons.
+        return f'pyweb:broadcast:{len(self.namespace)}:{self.namespace}:{_name(channel)}'
 
-    def publish(self, channel, payload):
-        key = self.key(channel)
-        body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
-        if len(body.encode('utf-8')) > MAX_BYTES:
+    def publish(self,channel,payload):
+        key=self.key(channel)
+        event={'id':secrets.token_hex(16),'payload':payload}
+        raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+        if len(raw.encode('utf-8'))>MAX_BYTES:
             raise ValueError('Broadcast payload too large')
-        return self.client.publish(key, body)
+        subscribers=self.client.publish(key,raw)
+        return {'id':event['id'],'subscribers':subscribers}
 
     @contextmanager
-    def subscribe(self, channel, *, ready_timeout=5.0):
-        key = self.key(channel)
-        if type(ready_timeout) not in (int, float) or not math.isfinite(ready_timeout) or not 0 < ready_timeout <= 30:
-            raise ValueError('Invalid subscription timeout')
-        stream = self.client.pubsub(ignore_subscribe_messages=False)
+    def subscribe(self,channel,*,ready_timeout=5):
+        key=self.key(channel)
+        ready_timeout=_timeout(ready_timeout)
+        pubsub=self.client.pubsub(ignore_subscribe_messages=False)
         try:
-            stream.subscribe(key)
-            deadline = time.monotonic() + ready_timeout
-            while time.monotonic() < deadline:
-                event = stream.get_message(timeout=max(0, deadline-time.monotonic()))
-                if event and event['type'] == 'subscribe' and event['channel'] == key:
+            pubsub.subscribe(key)
+            deadline=time.monotonic()+ready_timeout
+            while True:
+                remaining=max(0,deadline-time.monotonic())
+                message=pubsub.get_message(ignore_subscribe_messages=False,timeout=remaining)
+                if message and message.get('type')=='subscribe' and message.get('channel') in (key,key.encode()):
                     break
-            else:
-                raise TimeoutError('Redis subscription not acknowledged')
-            yield Subscription(stream, key)
+                if time.monotonic()>=deadline:
+                    raise TimeoutError('Redis subscription acknowledgement timed out')
+            yield RedisSubscription(pubsub,key)
         finally:
-            stream.close()
+            pubsub.close()
 
     def close(self):
         if self._owned:
