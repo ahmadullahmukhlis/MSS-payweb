@@ -1,0 +1,86 @@
+"""Reviewable Alembic migration generation against explicitly selected metadata."""
+import ast
+import datetime
+import re
+from pathlib import Path
+from alembic.autogenerate import produce_migrations,render_python_code
+from alembic.migration import MigrationContext
+from alembic.operations import ops
+from sqlalchemy import MetaData
+from sqlalchemy.schema import CreateTable,CreateIndex
+
+def _metadata(metadata):
+    if not isinstance(metadata,MetaData):raise TypeError("SQLAlchemy MetaData required")
+    if any(t.schema is not None or t.name=="pyweb_migrations" for t in metadata.tables.values()):
+        raise ValueError("Use default-schema application metadata without migration ledger")
+    return metadata
+
+def _operations(container):
+    for operation in container.ops:
+        if hasattr(operation,"ops"):yield from _operations(operation)
+        else:yield operation
+
+class MigrationGenerator:
+    def __init__(self,migrator,metadata):
+        self.migrator=migrator
+        self.metadata=_metadata(metadata)
+    def _context(self,connection):
+        known=set(self.metadata.tables)
+        def include_name(name,type_,parent_names):
+            return type_!="table" or name in known
+        return MigrationContext.configure(connection,opts={
+            "target_metadata":self.metadata,"include_name":include_name,
+            "compare_type":True,"compare_server_default":False})
+    def _changes(self,connection):
+        context=self._context(connection)
+        script=produce_migrations(context,self.metadata)
+        return context,script
+    def _pending(self,connection):
+        return [name for name,applied in self.migrator._status(connection) if not applied]
+    def _inspect(self):
+        with self.migrator.locked() as connection:
+            context,script=self._changes(connection)
+            return self._describe(script)
+    def _describe(self,script):
+        return [{"operation":type(op).__name__,"table":getattr(op,"table_name",None),
+                 "column":getattr(op,"column_name",getattr(getattr(op,"column",None),"name",None))}
+                for op in _operations(script.upgrade_ops)]
+    def changes(self):
+        return self._inspect()
+    def drift(self):
+        return bool(self.changes())
+    def pending(self):
+        return self.migrator.plan()
+    def generate(self,name,*,allow_destructive=False):
+        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,79}",name):raise ValueError("Invalid migration name")
+        with self.migrator.locked() as connection:
+            if self._pending(connection):raise ValueError("Apply pending migrations first")
+            if connection.dialect.name!="sqlite":connection.commit()
+            context,script=self._changes(connection)
+            if script.upgrade_ops.is_empty():return None
+            safe=(ops.CreateTableOp,ops.AddColumnOp,ops.CreateIndexOp,ops.CreateUniqueConstraintOp,ops.CreateForeignKeyOp)
+            if not allow_destructive and any(not isinstance(op,safe) for op in _operations(script.upgrade_ops)):
+                raise ValueError("Potentially destructive changes require explicit approval")
+            options={"migration_context":context,"render_as_batch":connection.dialect.name=="sqlite"}
+            up=render_python_code(script.upgrade_ops,**options)
+            down=render_python_code(script.downgrade_ops,**options)
+            source="import sqlalchemy as sa\n\ndef upgrade(op):\n"+up+"\n\ndef downgrade(op):\n"+down+"\n"
+            ast.parse(source)
+            stamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+            root=self.migrator.root
+            root.mkdir(parents=True,exist_ok=True)
+            target=root/(stamp+"_"+name+".py")
+            with target.open("x",encoding="utf-8") as stream:stream.write(source)
+            return target
+    def schema_sql(self):
+        dialect=self.migrator.db.engine.dialect
+        statements=[]
+        for table in self.metadata.sorted_tables:
+            statements.append(str(CreateTable(table).compile(dialect=dialect)).strip()+";")
+            for index in sorted(table.indexes,key=lambda i:i.name or ""):
+                statements.append(str(CreateIndex(index).compile(dialect=dialect)).strip()+";")
+        return "\n\n".join(statements)+"\n" if statements else ""
+    def dump(self,path):
+        target=Path(path)
+        with target.open("x",encoding="utf-8") as stream:stream.write(self.schema_sql())
+        return target

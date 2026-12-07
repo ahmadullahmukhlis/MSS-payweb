@@ -78,6 +78,10 @@ def main(argv=None):
         sub.add_parser(command)
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
+    sub.add_parser('migrate:diff')
+    sub.add_parser('migrate:check')
+    p=sub.add_parser('migrate:generate');p.add_argument('name');p.add_argument('--allow-destructive',action='store_true')
+    p=sub.add_parser('migrate:dump');p.add_argument('path')
     p=sub.add_parser('migrate:step');p.add_argument('steps',type=int);p.add_argument('--rollback',action='store_true')
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
@@ -278,7 +282,19 @@ def main(argv=None):
             elif cmd.startswith('migrate'):
                 from .migrations import Migrator
                 m=Migrator(app.db)
-                if cmd=='migrate:plan':
+                if cmd in ('migrate:diff','migrate:check','migrate:generate','migrate:dump'):
+                    import json
+                    from .database import Model
+                    from .migration_generator import MigrationGenerator
+                    generator=MigrationGenerator(m,Model.metadata)
+                    if cmd=='migrate:diff':print(json.dumps(generator.changes()))
+                    elif cmd=='migrate:check':
+                        changed=generator.drift()
+                        print('Schema drift detected' if changed else 'No managed schema drift')
+                        return int(changed)
+                    elif cmd=='migrate:generate':print(generator.generate(args.name,allow_destructive=args.allow_destructive) or 'No changes')
+                    else:print(generator.dump(args.path))
+                elif cmd=='migrate:plan':
                     import json
                     print(json.dumps(m.plan(rollback=args.rollback,steps=args.steps)))
                 elif cmd=='migrate:history':
