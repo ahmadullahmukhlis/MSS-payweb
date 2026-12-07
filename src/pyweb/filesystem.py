@@ -1,0 +1,97 @@
+"""Local filesystem disk. Its root must be controlled by the application."""
+import os
+from pathlib import Path
+import tempfile
+
+
+class Storage:
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def path(self, name):
+        raw = os.fspath(name)
+        if not isinstance(raw, str) or '\\' in raw or '\x00' in raw:
+            raise ValueError('Invalid storage path')
+        relative = Path(raw)
+        if relative.is_absolute() or not relative.parts or '..' in relative.parts:
+            raise ValueError('Invalid storage path')
+        current = self.root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError('Symbolic links are not supported')
+        return current
+
+    def put(self, name, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('Expected bytes')
+        self.put_stream(name, (data,))
+
+    def put_stream(self, name, chunks, *, max_bytes=None):
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError('Invalid byte limit')
+        destination = self.path(name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix='.pyweb-upload-', dir=destination.parent)
+        total = 0
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                for chunk in chunks:
+                    if not isinstance(chunk, (bytes, bytearray, memoryview)):
+                        raise TypeError('Expected byte chunks')
+                    chunk = bytes(chunk)
+                    total += len(chunk)
+                    if max_bytes is not None and total > max_bytes:
+                        raise ValueError('Storage byte limit exceeded')
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, destination)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return total
+
+    def get(self, name):
+        return self.path(name).read_bytes()
+
+    def open_read(self, name):
+        return self.path(name).open('rb')
+
+    def exists(self, name):
+        return self.path(name).is_file()
+
+    def metadata(self, name):
+        path = self.path(name)
+        if not path.is_file():
+            raise FileNotFoundError(name)
+        info = path.stat()
+        return {'size': info.st_size, 'modified_at': info.st_mtime}
+
+    def copy(self, source, destination):
+        with self.open_read(source) as stream:
+            return self.put_stream(destination, iter(lambda: stream.read(65536), b''))
+
+    def move(self, source, destination):
+        source = self.path(source)
+        destination = self.path(destination)
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, destination)
+
+    def files(self, directory=None):
+        root = self.root if directory is None else self.path(directory)
+        if not root.is_dir():
+            raise NotADirectoryError(root)
+        result = []
+        for parent, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [name for name in dirs if not (Path(parent) / name).is_symlink()]
+            for name in files:
+                path = Path(parent) / name
+                if not name.startswith('.pyweb-upload-') and not path.is_symlink() and path.is_file():
+                    result.append(path.relative_to(self.root).as_posix())
+        return sorted(result)
+
+    def delete(self, name):
+        self.path(name).unlink(missing_ok=True)

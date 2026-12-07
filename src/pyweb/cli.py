@@ -8,6 +8,10 @@ def project():
     sys.path.insert(0,str(Path.cwd()))
     return importlib.import_module('main')
 GENERATORS={
+
+'resource':('resources','from pydantic import BaseModel\nfrom pyweb.resources import Resource\n\nclass {name}Fields(BaseModel):\n    id: int\n\nclass {name}(Resource):\n    schema = {name}Fields\n'),
+'observer':('observers','class {name}:\n    def after_insert(self, target, connection):\n        pass\n'),
+'validator':('requests','from pyweb.validation import Validator\n\nclass {name}(Validator):\n    def __init__(self):\n        super().__init__({{}}, reject_unknown=True)\n'),
 'controller':('controllers','class {name}:\n    def index(self):\n        return {{"message": "{name}"}}\n'),
 'model':('models','from pyweb import Model\nfrom sqlalchemy.orm import Mapped, mapped_column\n\nclass {name}(Model):\n    __tablename__ = "{table}"\n    id: Mapped[int] = mapped_column(primary_key=True)\n'),
 'middleware':('middleware','from starlette.middleware.base import BaseHTTPMiddleware\n\nclass {name}(BaseHTTPMiddleware):\n    async def dispatch(self, request, call_next):\n        return await call_next(request)\n'),
@@ -42,10 +46,13 @@ def main(argv=None):
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     p=sub.add_parser('frontend');p.add_argument('kind',choices=FRONTENDS);p.add_argument('--install',action='store_true')
+    sub.add_parser('passkeys:install',help='Generate the passkey browser client')
     sub.add_parser('components:install',help='Generate reactive component browser client')
     sub.add_parser('inertia:install',help='Generate React Inertia integration')
     sub.add_parser('inertia:build',help='Build installed Inertia frontend')
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
+    sub.add_parser('config:cache',help='Snapshot application JSON configuration')
+    sub.add_parser('config:clear',help='Remove the configuration snapshot')
     sub.add_parser('release:check',help='Check local deployment configuration')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     for kind in [*GENERATORS,'migration','test']:
@@ -65,6 +72,10 @@ def main(argv=None):
         elif cmd=='frontend':
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             frontend(Path.cwd(),args.kind,args.install); print('Frontend setup generated')
+        elif cmd=='passkeys:install':
+            from .passkey_client import install
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            print('Created',install(Path.cwd()))
         elif cmd=='components:install':
             from .reactive_client import install
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
@@ -79,6 +90,11 @@ def main(argv=None):
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
         elif cmd.startswith('make:'): print('Created',generate(cmd[5:],args.name))
         elif cmd=='list': parser.print_help()
+        elif cmd in ('config:cache','config:clear'):
+            from .config_cache import Config
+            if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
+            if cmd=='config:cache': Config.build(); print('Configuration cached')
+            else: Config.clear(); print('Configuration cache cleared')
         elif cmd=='release:check':
             from .release import checks
             issues=checks()
@@ -121,7 +137,8 @@ def main(argv=None):
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
             elif cmd=='route:list':
-                for route in app.app.routes: print(','.join(sorted(getattr(route,'methods',None) or ['WS'])),route.path,route.name)
+                from .route_inventory import routes
+                for method,path,name in routes(app.app): print(method,path,name)
             elif cmd.startswith('migrate'):
                 from .migrations import Migrator
                 m=Migrator(app.db)

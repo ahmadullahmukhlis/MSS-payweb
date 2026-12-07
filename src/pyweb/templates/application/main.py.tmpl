@@ -1,4 +1,6 @@
 from pyweb import Application, Settings, Database, Translator
+from pyweb.config_cache import Config
+from pyweb.disks import Disks
 from pyweb.auth import Auth
 from pyweb.social import SocialLogin, SocialConfig
 from pyweb.security import Encryption
@@ -21,6 +23,14 @@ queue=Queue(db)
 register(queue)
 app=Application(web,settings=settings)
 app.container.instance(Database,db)
+app.container.instance(Config,Config.load())
+disks=Disks()
+disks.local('local','storage/private')
+if os.getenv('PYWEB_S3_BUCKET'):
+    options={}
+    if os.getenv('PYWEB_S3_ENDPOINT'): options['endpoint_url']=os.environ['PYWEB_S3_ENDPOINT']
+    disks.s3('s3',os.environ['PYWEB_S3_BUCKET'],prefix=os.getenv('PYWEB_S3_PREFIX',''),**options)
+app.container.instance(Disks,disks)
 app.container.instance(Translator,Translator("lang"))
 app.container.instance(Flags,flags)
 metrics.attach(app)
@@ -49,9 +59,9 @@ if os.getenv('PYWEB_OPERATOR_IDS'):
 mount_inertia(app)
 if os.getenv('PYWEB_OAUTH_CLIENTS'):
     import json, base64
-    from pyweb.oauth import OAuthServer, PublicClient
+    from pyweb.oauth import OAuthServer, PublicClient, ConfidentialClient
     if not key: raise RuntimeError('APP_KEY is required for OAuth delegation')
-    clients={k:PublicClient(**v) for k,v in json.loads(os.environ['PYWEB_OAUTH_CLIENTS']).items()}
+    clients={k:(ConfidentialClient(**v) if 'secret_digest' in v else PublicClient(**v)) for k,v in json.loads(os.environ['PYWEB_OAUTH_CLIENTS']).items()}
     app.include_router(OAuthServer(auth,clients,base64.urlsafe_b64decode(key)).router)
 if os.getenv('PYWEB_PASSKEY_RP_ID'):
     from pyweb.passkeys import Passkeys

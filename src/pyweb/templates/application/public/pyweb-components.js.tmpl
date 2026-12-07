@@ -1,0 +1,74 @@
+// Trusted same-origin component templates only. Do not render untrusted HTML.
+export function mountComponent(root,name,tokenProvider,base='/api/components'){
+  if(!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) throw Error('Invalid component name');
+  const url=new URL(base,location.origin);
+  if(url.origin!==location.origin || url.username || url.password || url.search || url.hash)
+    throw Error('Component endpoint must be same-origin');
+  url.pathname=url.pathname.replace(/\/+$/,'')+'/'+encodeURIComponent(name);
+  let busy=false, destroyed=false;
+  async function request(action,data){
+    if(destroyed) throw Error('Component is unmounted');
+    if(busy) throw Error('Component request already running');
+    if(action!==undefined && !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(action)) throw Error('Invalid action name');
+    busy=true; root.setAttribute('aria-busy','true');
+    try{
+      const token=await tokenProvider();
+      if(!token) throw Error('Authentication required');
+      if(destroyed) return;
+      const headers={Authorization:'Bearer '+token};
+      const opts={headers,credentials:'same-origin',cache:'no-store',redirect:'error'};
+      if(action!==undefined){
+        headers['Content-Type']='application/json';
+        opts.method='POST'; opts.body=JSON.stringify({action,data});
+      }
+      const response=await fetch(url,opts);
+      if(!response.ok) throw Error('Component request failed: '+response.status);
+      const result=await response.json();
+      if(typeof result.html!=='string') throw Error('Invalid component response');
+      if(destroyed) return;
+      const template=document.createElement('template');
+      template.innerHTML=result.html;
+      root.replaceChildren(template.content);
+    }finally{
+      busy=false;
+      if(!destroyed) root.removeAttribute('aria-busy');
+    }
+  }
+  function report(){
+    if(!destroyed) root.dispatchEvent(new CustomEvent('pyweb:error',{bubbles:true,detail:{message:'Component request failed'}}));
+  }
+  function click(event){
+    if(!(event.target instanceof Element)) return;
+    const button=event.target.closest('button[data-pyweb-action]');
+    if(!button || !root.contains(button) || button.type!=='button') return;
+    event.preventDefault();
+    if(!busy) request(button.dataset.pywebAction,{}).catch(report);
+  }
+  function submit(event){
+    const form=event.target;
+    if(!(form instanceof HTMLFormElement) || !form.hasAttribute('data-pyweb-action') || !root.contains(form)) return;
+    event.preventDefault();
+    if(busy) return;
+    try{
+      const data=Object.create(null);
+      for(const [key,value] of new FormData(form)){
+        if(typeof value!=='string' || Object.prototype.hasOwnProperty.call(data,key))
+          throw Error('Only unique text fields are supported');
+        data[key]=value;
+      }
+      request(form.dataset.pywebAction,data).catch(report);
+    }catch{report();}
+  }
+  root.addEventListener('click',click);
+  root.addEventListener('submit',submit);
+  return {
+    refresh:()=>request(),
+    action:(name,data={})=>request(name,data),
+    destroy:()=>{
+      destroyed=true;
+      root.removeEventListener('click',click);
+      root.removeEventListener('submit',submit);
+      root.removeAttribute('aria-busy');
+    }
+  };
+}
