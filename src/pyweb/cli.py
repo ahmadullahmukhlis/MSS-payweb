@@ -72,6 +72,10 @@ def main(argv=None):
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
     p=sub.add_parser('queue:callbacks');p.add_argument('group')
+    p=sub.add_parser('queue:supervise',help='Run a backlog-scaled local worker pool')
+    p.add_argument('--min-workers',type=int,default=1);p.add_argument('--max-workers',type=int,default=4)
+    p.add_argument('--jobs-per-worker',type=int,default=4);p.add_argument('--interval',type=int,default=5)
+    p.add_argument('--down-samples',type=int,default=3);p.add_argument('--grace',type=int,default=60)
     sub.add_parser('queue:workers')
     p=sub.add_parser('queue:pause');p.add_argument('worker')
     p=sub.add_parser('queue:resume');p.add_argument('worker')
@@ -233,6 +237,11 @@ def main(argv=None):
                 flags=Flags(app.db)
                 if cmd=='flag:set': flags.set(args.name,args.value=='on')
                 else: print('on' if flags.active(args.name) else 'off')
+            elif cmd=='queue:supervise':
+                from .queue_pool import Pool,PoolConfig
+                if not app.queue.supervision_enabled:raise ValueError('Enable queue supervision first')
+                config=PoolConfig(args.min_workers,args.max_workers,args.jobs_per_worker,args.interval,args.down_samples,args.grace)
+                Pool(app.db,Path.cwd(),config).run()
             elif cmd=='queue:work': app.queue.work()
             elif cmd=='queue:once': print('Processed' if app.queue.once() else 'No pending jobs')
             elif cmd=='queue:dispatch':
