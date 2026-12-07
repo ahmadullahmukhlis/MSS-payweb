@@ -117,6 +117,9 @@ class LiveComponents:
         if len(raw.encode())>self.max_state:raise fail(413,'State too large')
         return raw,schema.model_validate_json(raw,strict=True)
 
+    def _hooks(self,name,phase,user,state,patch,session):
+        return state
+
     def _view(self,definition,user,row,state,events=()):
         _,template,_,render,_,_,_=definition
         return {'instance':row.id,'version':row.version,'html':template.render(**render(user,state)), 'events':list(events)}
@@ -145,13 +148,20 @@ class LiveComponents:
                 raise fail(409,'Stale component version')
             row=session.get(Instance,ident)
             if row.component!=name:raise fail(404,'Unknown instance')
-            state=checked(schema,{**json.loads(row.state),**body['patch']})
+            session.info['pyweb_live_instance']=(name,ident)
+            state=checked(schema,json.loads(row.state))
+            state=self._hooks(name,'hydrate',user,state,{},session)
+            if body['patch']:
+                state=self._hooks(name,'updating',user,state,body['patch'],session)
+                state=checked(schema,{**state.model_dump(mode='json'),**body['patch']})
+                state=self._hooks(name,'updated',user,state,body['patch'],session)
             events=()
             if action in actions:
                 inputs,handler=actions[action]
                 transition=handler(user,state,checked(inputs,body['data']),session)
                 if not isinstance(transition,Transition) or not isinstance(transition.events,tuple) or len(transition.events)>16 or any(not isinstance(e,str) or e not in allowed for e in transition.events):raise TypeError('Invalid component transition')
                 state,events=transition.state,transition.events
+            state=self._hooks(name,'dehydrate',user,state,{},session)
             row.state,state=self._state(schema,state);row.expires=now+self.ttl
             return self._view(definition,user,row,state,events)
 
