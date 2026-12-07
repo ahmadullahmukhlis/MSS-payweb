@@ -184,7 +184,6 @@ def main(argv=None):
             elif cmd=='components:prune':
                 from .live_components import Instance
                 from sqlalchemy import delete
-                import time
                 with app.db.transaction() as session:
                     count=session.execute(delete(Instance).where(Instance.expires<=int(time.time()))).rowcount
                 print('Deleted',count,'expired component instances')
