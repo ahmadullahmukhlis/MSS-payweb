@@ -101,6 +101,10 @@ def main(argv=None):
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
     p=sub.add_parser('db:check',help='Probe the configured database')
     p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('arguments',nargs=argparse.REMAINDER)
+    p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60)
+    sub.add_parser('up',help='Disable maintenance mode')
+    sub.add_parser('maintenance:status')
+    p=sub.add_parser('completion',help='Print static shell completion script');p.add_argument('shell',choices=['bash','zsh'])
     if Path('main.py').is_file():
         sys.path.insert(0,str(Path.cwd()))
         console.discover()
@@ -109,6 +113,17 @@ def main(argv=None):
     args=parser.parse_args(argv);cmd=args.command
     try:
         if getattr(args,'_application_command',None) is not None:return console.execute(args._application_command,args)
+        elif cmd in ('down','up','maintenance:status'):
+            import json
+            from .maintenance import Maintenance
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            maintenance=Maintenance()
+            if cmd=='down':maintenance.down(args.retry)
+            elif cmd=='up':maintenance.up()
+            print(json.dumps(maintenance.status()))
+        elif cmd=='completion':
+            from .console_operations import completion
+            print(completion(args.shell,sub.choices))
         elif cmd=='make:command':print('Created',generate_command(args.name))
         elif cmd=='commands:list':
             import json
