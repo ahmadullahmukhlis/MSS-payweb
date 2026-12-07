@@ -1,15 +1,19 @@
 name: Inertia client build
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.13'}
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
-      - run: pip install -e .
+      - run: pip install -e '.[test,browser]'
+      - run: python -m pytest tests/test_inertia_protocol.py -q
       - run: pyweb new demo --frontend html
       - run: pyweb inertia:install
         working-directory: demo
@@ -17,3 +21,5 @@ jobs:
         working-directory: demo/inertia-demo
       - run: pyweb inertia:build
         working-directory: demo
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/inertia_browser.py demo/public/inertia
