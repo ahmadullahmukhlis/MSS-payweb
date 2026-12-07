@@ -1,2 +1,5 @@
-from pyweb import Scheduler
+from pyweb import Scheduler, Database, Settings
+from pyweb.cron import CronScheduler
+
 scheduler=Scheduler()
+cron_scheduler=CronScheduler(Database(Settings.load().database_url))

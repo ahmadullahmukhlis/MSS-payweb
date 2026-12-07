@@ -60,7 +60,7 @@ def main(argv=None):
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
-    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','about','test','build','list']:
+    for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
@@ -190,6 +190,17 @@ def main(argv=None):
             elif cmd=='queue:dispatch':
                 import json
                 print(app.queue.dispatch(args.name,json.loads(args.payload)))
+            elif cmd.startswith('schedule:cron-'):
+                import json
+                module=importlib.import_module('app.schedule')
+                scheduler=getattr(module,'cron_scheduler',None)
+                if scheduler is None:raise ValueError('Configure cron_scheduler in app/schedule.py')
+                if cmd=='schedule:cron-work':scheduler.work()
+                elif cmd=='schedule:cron-list':print(json.dumps(scheduler.describe(),sort_keys=True))
+                else:
+                    results=scheduler.tick()
+                    print(json.dumps(results,sort_keys=True))
+                    if any(item['status']=='failed' for item in results):return 1
             elif cmd.startswith('schedule:'):
                 scheduler=importlib.import_module('app.schedule').scheduler
                 if cmd=='schedule:work':scheduler.work()
