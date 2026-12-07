@@ -96,3 +96,33 @@ def test_real_child_process_and_drain(setup,tmp_path,monkeypatch):
         assert len(WorkerRegistry(db).listing())==1
     finally:pool.shutdown()
     assert WorkerRegistry(db).listing()[0]['state']=='stopped'
+
+
+@pytest.mark.skipif(os.name!='posix',reason='POSIX supervisor signals')
+def test_supervisor_cli_scales_and_stops(setup,tmp_path,monkeypatch):
+    import sys
+    db,q=setup
+    (tmp_path/'main.py').write_text('import time\nfrom pyweb import Database\nfrom pyweb.queue import Queue\n'
+        +f'db=Database({str(db.engine.url)!r})\nqueue=Queue(db,supervision=True)\nqueue.register("job",lambda _:time.sleep(.5))\n')
+    import pyweb
+    source=str(Path(pyweb.__file__).resolve().parent.parent)
+    monkeypatch.setenv('PYTHONPATH',source+os.pathsep+os.environ.get('PYTHONPATH',''))
+    for _ in range(8):q.dispatch('job')
+    process=subprocess.Popen([sys.executable,'-m','pyweb.cli','queue:supervise','--max-workers','2',
+        '--jobs-per-worker','1','--interval','1','--down-samples','10','--grace','10'],cwd=tmp_path)
+    try:
+        deadline=time.monotonic()+20
+        while q.stats().get('done')!=8 and time.monotonic()<deadline:
+            assert process.poll() is None
+            time.sleep(.1)
+        assert q.stats()=={'done':8}
+        rows=WorkerRegistry(db).listing()
+        assert len(rows)==2 and all(row['state'] in ('busy','idle') for row in rows)
+        process.terminate()
+        assert process.wait(timeout=15)==0
+        assert all(row['state']=='stopped' for row in WorkerRegistry(db).listing())
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:process.wait(timeout=15)
+            except subprocess.TimeoutExpired:process.kill();process.wait()
