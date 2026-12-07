@@ -1,0 +1,15 @@
+import re,unicodedata
+def nfc(value):return unicodedata.normalize("NFC",value)
+def nfkc(value):return unicodedata.normalize("NFKC",value)
+def casefold_text(value):return nfc(value).casefold()
+def collapse_whitespace(value):return " ".join(value.split())
+def normalize_newlines(value):return value.replace("\r\n","\n").replace("\r","\n")
+def strip_marks(value):return "".join(c for c in unicodedata.normalize("NFD",value) if not unicodedata.category(c).startswith("M"))
+def strip_controls(value):return "".join(c for c in value if not unicodedata.category(c).startswith("C"))
+def decimal_digits(value):return "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in value)
+def words(value):return re.findall(r"[^\W_]+",value,flags=re.UNICODE)
+def word_count(value):return len(words(value))
+def utf8_length(value):return len(value.encode("utf-8"))
+def truncate_utf8(value,limit):
+    if type(limit) is not int or limit<0:raise ValueError("Invalid limit")
+    return value.encode("utf-8")[:limit].decode("utf-8",errors="ignore")
