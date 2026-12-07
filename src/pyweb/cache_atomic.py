@@ -1,0 +1,135 @@
+"""Atomic Redis cache tags and owner-checked expiring locks."""
+import hashlib
+import json
+import secrets
+from contextlib import contextmanager
+
+
+def _name(value):
+    if not isinstance(value,str) or not 1<=len(value)<=250 or any(ord(c)<32 for c in value):
+        raise ValueError('Invalid cache name')
+    return value
+
+
+def _hash(value):
+    return hashlib.sha256(value.encode('utf-8')).hexdigest()
+
+
+def _ttl(value):
+    if type(value) is not int or not 1<=value<=2592000:
+        raise ValueError('TTL must be between 1 and 2592000 seconds')
+    return value
+
+
+PUT = """
+for i=2,#KEYS do
+  local version=redis.call('GET',KEYS[i])
+  if not version then
+    version=ARGV[3]
+    redis.call('SET',KEYS[i],version)
+  end
+  redis.call('HSET',KEYS[1],'v'..i,version)
+end
+redis.call('HSET',KEYS[1],'data',ARGV[1])
+redis.call('EXPIRE',KEYS[1],ARGV[2])
+return 1
+"""
+GET = """
+for i=2,#KEYS do
+  local version=redis.call('GET',KEYS[i])
+  if not version or version~=redis.call('HGET',KEYS[1],'v'..i) then
+    return false
+  end
+end
+return redis.call('HGET',KEYS[1],'data')
+"""
+RELEASE = """
+if redis.call('GET',KEYS[1])==ARGV[1] then
+  return redis.call('DEL',KEYS[1])
+end
+return 0
+"""
+RENEW = """
+if redis.call('GET',KEYS[1])==ARGV[1] then
+  return redis.call('EXPIRE',KEYS[1],ARGV[2])
+end
+return 0
+"""
+FLUSH = """
+for i=1,#KEYS do redis.call('SET',KEYS[i],ARGV[1]) end
+return #KEYS
+"""
+
+
+class LockUnavailable(RuntimeError):
+    pass
+
+
+class CacheLock:
+    def __init__(self,client,key,owner):
+        self._client=client
+        self._key=key
+        self._owner=owner
+
+    def release(self):
+        return bool(self._client.eval(RELEASE,1,self._key,self._owner))
+
+    def renew(self,ttl):
+        return bool(self._client.eval(RENEW,1,self._key,self._owner,_ttl(ttl)))
+
+
+class AtomicCache:
+    """All keys in one namespace share a Redis Cluster hash slot."""
+    def __init__(self,client,*,namespace='default'):
+        self.client=client
+        self.prefix='pyweb:atomic:{'+_hash(_name(namespace))+'}:'
+
+    def lock(self,name,ttl=30):
+        key=self.prefix+'lock:'+_hash(_name(name))
+        owner=secrets.token_hex(32)
+        if not self.client.set(key,owner,nx=True,ex=_ttl(ttl)):
+            return None
+        return CacheLock(self.client,key,owner)
+
+    @contextmanager
+    def hold(self,name,ttl=30):
+        lock=self.lock(name,ttl)
+        if lock is None:
+            raise LockUnavailable('Cache lock unavailable')
+        try:yield lock
+        finally:lock.release()
+
+    def tags(self,*names):
+        if not 1<=len(names)<=16:
+            raise ValueError('Specify 1 to 16 cache tags')
+        values=tuple(sorted(set(_name(name) for name in names)))
+        return TaggedCache(self,values)
+
+
+class TaggedCache:
+    def __init__(self,cache,tags):
+        self.cache=cache
+        self._tags=tuple(cache.prefix+'tag:'+_hash(tag) for tag in tags)
+        self._prefix=cache.prefix+'data:'+_hash(json.dumps(tags))+':'
+
+    def _key(self,key):
+        return self._prefix+_hash(_name(key))
+
+    def put(self,key,value,ttl=60):
+        raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+        if len(raw.encode('utf-8'))>1048576:
+            raise ValueError('Cache value too large')
+        keys=(self._key(key),*self._tags)
+        self.cache.client.eval(PUT,len(keys),*keys,raw,_ttl(ttl),secrets.token_hex(32))
+
+    def get(self,key,default=None):
+        keys=(self._key(key),*self._tags)
+        raw=self.cache.client.eval(GET,len(keys),*keys)
+        return default if raw is None else json.loads(raw)
+
+    def forget(self,key):
+        return bool(self.cache.client.delete(self._key(key)))
+
+    def flush(self):
+        """Invalidate every entry sharing ANY selected tag, without scanning Redis."""
+        return self.cache.client.eval(FLUSH,len(self._tags),*self._tags,secrets.token_hex(32))
