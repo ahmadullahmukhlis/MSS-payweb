@@ -41,6 +41,8 @@ def generate(kind,name):
     return target
 
 def main(argv=None):
+    from .console import Console, generate_command, command_inventory
+    console=Console()
     parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
     parser.add_argument('--version',action='version',version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
@@ -91,9 +93,45 @@ def main(argv=None):
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
+    p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name')
+    p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace')
+    p=sub.add_parser('help',help='Show help for a command');p.add_argument('name')
+    p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
+    p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
+    p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:check',help='Probe the configured database')
+    p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('arguments',nargs=argparse.REMAINDER)
+    if Path('main.py').is_file():
+        sys.path.insert(0,str(Path.cwd()))
+        console.discover()
+        if set(console.commands)&set(sub.choices):parser.error('Application command conflicts with a built-in command')
+        console.attach(sub)
     args=parser.parse_args(argv);cmd=args.command
     try:
-        if cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        if getattr(args,'_application_command',None) is not None:return console.execute(args._application_command,args)
+        elif cmd=='make:command':print('Created',generate_command(args.name))
+        elif cmd=='commands:list':
+            import json
+            print(json.dumps(command_inventory(sub,args.namespace)))
+        elif cmd=='help':
+            if args.name not in sub.choices:raise ValueError('Unknown command')
+            sub.choices[args.name].print_help()
+        elif cmd=='shell':
+            import code
+            module=project()
+            code.interact(local={'app':module.app,'db':module.db})
+        elif cmd=='test:run':
+            arguments=args.arguments
+            return subprocess.call([sys.executable,'-m','pytest',*(arguments[1:] if arguments and arguments[0]=='--' else arguments)])
+        elif cmd=='config:get':
+            import json
+            from .config_cache import Config
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            config=Config.load()
+            # Only project-maintainer allowlisted keys may be printed.
+            if args.key not in config.get('console.public_keys',[]):raise ValueError('Configuration key is not public')
+            print(json.dumps(config.get(args.key)))
+        elif cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
         elif cmd=='new:interactive':
             from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
             try: root=project_wizard(Prompts(),new_project,FRONTENDS)
@@ -179,7 +217,18 @@ def main(argv=None):
                     process.wait(timeout=10)
         else:
             app=project()
-            if cmd=='platform:prune':
+            if cmd=='db:check':
+                from .database_health import health_report
+                import json
+                result=health_report(app.db.engine)
+                print(json.dumps(result))
+                return 0 if result['connection']['ok'] else 1
+            elif cmd=='route:export':
+                from .route_inventory import routes
+                import json
+                rows=[{'methods':method,'path':path,'name':name} for method,path,name in routes(app.app) if (not args.path or args.path in path) and (not args.method or args.method.upper() in method.split(','))]
+                print(json.dumps(rows))
+            elif cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
             elif cmd=='components:uploads-prune':
