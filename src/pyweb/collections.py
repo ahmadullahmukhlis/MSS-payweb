@@ -1,0 +1,121 @@
+"""Fluent Python collections inspired by Laravel, with explicit Python semantics."""
+from collections.abc import Mapping
+from itertools import chain, islice
+from functools import reduce
+from statistics import mean
+
+
+def data_get(value,key,default=None):
+    """Read mapping keys or nonnegative sequence indices; no attribute execution."""
+    if key is None:
+        return value
+    parts=key.split('.') if isinstance(key,str) else tuple(key)
+    for part in parts:
+        if isinstance(value,Mapping):
+            if part not in value:return default
+            value=value[part]
+        elif isinstance(value,(list,tuple)):
+            if isinstance(part,str) and part.isascii() and part.isdecimal() and len(part)<=18:
+                part=int(part)
+            if type(part) is not int or not 0<=part<len(value):return default
+            value=value[part]
+        else:return default
+    return value
+
+
+def _selector(key):
+    if key is None:return lambda value:value
+    if callable(key):return key
+    if isinstance(key,str):return lambda value:data_get(value,key)
+    raise TypeError('Expected callable or dot path')
+
+
+def _count(n,*,positive=False):
+    if type(n) is not int or n<(1 if positive else 0):raise ValueError('Invalid count')
+    return n
+
+
+class Collection:
+    """Eager immutable-style sequence wrapper; contained objects are not copied."""
+    def __init__(self,items=()):
+        self._items=tuple(items)
+
+    def __iter__(self):return iter(self._items)
+    def __len__(self):return len(self._items)
+    def __getitem__(self,index):
+        value=self._items[index]
+        return Collection(value) if isinstance(index,slice) else value
+    def __repr__(self):return f'Collection({self.all()!r})'
+    def all(self):return list(self._items)
+    def count(self):return len(self)
+    def is_empty(self):return not self._items
+    def map(self,callback):return Collection(map(callback,self))
+    def filter(self,callback=bool):return Collection(filter(callback,self))
+    def reject(self,callback):return self.filter(lambda value:not callback(value))
+    def flat_map(self,callback):return Collection(chain.from_iterable(map(callback,self)))
+    def pluck(self,key):return self.map(_selector(key))
+    def where(self,key,value):
+        missing=object()
+        return self.filter(lambda item:data_get(item,key,missing)==value)
+    def first(self,callback=None,default=None):
+        return next((item for item in self if callback is None or callback(item)),default)
+    def last(self,callback=None,default=None):
+        return next((item for item in reversed(self._items) if callback is None or callback(item)),default)
+    def contains(self,value):return value in self._items
+    def every(self,callback):return all(map(callback,self))
+    def some(self,callback):return any(map(callback,self))
+    def take(self,n):return Collection(self._items[:_count(n)])
+    def skip(self,n):return Collection(self._items[_count(n):])
+    def chunk(self,size):
+        size=_count(size,positive=True)
+        return Collection(Collection(self._items[i:i+size]) for i in range(0,len(self),size))
+    def concat(self,items):return Collection(chain(self,items))
+    def reverse(self):return Collection(reversed(self._items))
+    def sort_by(self,key=None,*,descending=False):return Collection(sorted(self,key=_selector(key),reverse=descending))
+    def unique(self,key=None):
+        select=_selector(key);seen=set();result=[]
+        for item in self:
+            marker=select(item)
+            if marker not in seen:
+                seen.add(marker);result.append(item)
+        return Collection(result)
+    def group_by(self,key):
+        select=_selector(key);groups={}
+        for item in self:groups.setdefault(select(item),[]).append(item)
+        return {key:Collection(items) for key,items in groups.items()}
+    def key_by(self,key):
+        select=_selector(key)
+        return {select(item):item for item in self}
+    def partition(self,callback):
+        yes=[];no=[]
+        for item in self:(yes if callback(item) else no).append(item)
+        return Collection(yes),Collection(no)
+    def reduce(self,callback,initial):return reduce(callback,self,initial)
+    def sum(self,key=None):return sum(map(_selector(key),self))
+    def average(self,key=None):return mean(map(_selector(key),self)) if self._items else None
+    def min(self,key=None,default=None):return min(map(_selector(key),self),default=default)
+    def max(self,key=None,default=None):return max(map(_selector(key),self),default=default)
+
+
+def collect(items=()):return Collection(items)
+
+
+class LazyCollection:
+    """Single-pass, lazy stream; each source is consumed only once."""
+    def __init__(self,items):self._iterator=iter(items)
+    def __iter__(self):return self._iterator
+    def map(self,callback):return LazyCollection(map(callback,self))
+    def filter(self,callback=bool):return LazyCollection(filter(callback,self))
+    def reject(self,callback):return self.filter(lambda value:not callback(value))
+    def take(self,n):return LazyCollection(islice(self,_count(n)))
+    def skip(self,n):return LazyCollection(islice(self,_count(n),None))
+    def chunk(self,size):
+        size=_count(size,positive=True)
+        def batches():
+            while True:
+                batch=list(islice(self,size))
+                if not batch:return
+                yield Collection(batch)
+        return LazyCollection(batches())
+    def collect(self):return Collection(self)
+    def all(self):return list(self)
