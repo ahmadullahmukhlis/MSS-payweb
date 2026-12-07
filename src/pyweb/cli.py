@@ -72,6 +72,8 @@ def main(argv=None):
     p=sub.add_parser('queue:retry');p.add_argument('id',type=int)
     p=sub.add_parser('queue:group');p.add_argument('group')
     p=sub.add_parser('queue:callbacks');p.add_argument('group')
+    p=sub.add_parser('queue:history');p.add_argument('--minutes',type=int,default=60)
+    p=sub.add_parser('queue:history-prune');p.add_argument('--days',type=int,default=30)
     p=sub.add_parser('queue:cancel-group');p.add_argument('group')
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
@@ -182,6 +184,11 @@ def main(argv=None):
                 result=app.queue.group_status(args.group)
                 if result is None: raise ValueError('Job group not found')
                 print(json.dumps(result,sort_keys=True))
+            elif cmd in ('queue:history','queue:history-prune'):
+                import json
+                from .queue_history import history,prune
+                if cmd=='queue:history':print(json.dumps(history(app.db,args.minutes),sort_keys=True))
+                else:print('Deleted',prune(app.db,args.days),'attempt records')
             elif cmd=='queue:callbacks':
                 import json
                 if app.queue.group_status(args.group) is None: raise ValueError('Job group not found')

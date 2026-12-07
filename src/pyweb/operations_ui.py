@@ -10,14 +10,15 @@ body{font:15px system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 
 <section><h2>Jobs</h2><label>State <select id="state"><option value="">All states</option><option>pending</option><option>waiting</option><option>running</option><option>failed</option><option>done</option><option>cancelled</option><option>callback_waiting</option><option>callback_skipped</option></select></label><label>Group ID <input id="filter-group" maxlength="32"></label><button id="filter">Apply filters</button>
 <div class="table"><table><thead><tr><th>ID</th><th>Job</th><th>State</th><th>Attempts</th><th>Group</th><th>Action</th></tr></thead><tbody id="jobs"></tbody></table></div><button id="first">Newest</button> <button id="older" disabled>Older</button></section>
 <section><h2>Group and callback details</h2><label>Group ID <input id="group" maxlength="32"></label><button id="inspect">Inspect group</button> <button id="cancel" class="danger" disabled>Cancel unfinished jobs</button><pre id="details"></pre></section>
+<section><h2>Attempt history</h2><label>History window <select id="history-window"><option value="15">15 minutes</option><option value="60" selected>60 minutes</option><option value="240">4 hours</option></select></label><button id="history-load">Load history</button><p id="history-summary"></p><div class="table"><table><thead><tr><th>Minute (UTC)</th><th>Attempts</th><th>Done</th><th>Failed</th><th>Retried</th><th>Average runtime (ms)</th></tr></thead><tbody id="history-rows"></tbody></table></div><h3>Recently recorded worker activity</h3><pre id="history-workers"></pre></section>
 <section><h2>Request metrics</h2><pre id="metrics"></pre></section>
 <script nonce="__NONCE__">
 const el=id=>document.getElementById(id), groupPattern=/^[a-f0-9]{32}$/;
 let busy=false, before=null, next=null, inspected=null, epoch=0, controller=null;
-const controls=['load','filter','first','inspect','cancel','older'];
+const controls=['load','filter','first','inspect','cancel','older','history-load'];
 function notice(value){el('notice').textContent=value;}
 function sync(){for(const id of controls)el(id).disabled=busy;el('older').disabled=busy||next===null;el('cancel').disabled=busy||inspected===null;for(const b of el('jobs').querySelectorAll('button'))b.disabled=busy;}
-function clearData(){for(const id of ['counts','jobs','details','metrics'])el(id).replaceChildren();next=null;inspected=null;sync();}
+function clearData(){for(const id of ['counts','jobs','details','metrics','history-summary','history-rows','history-workers'])el(id).replaceChildren();next=null;inspected=null;sync();}
 function lock(){epoch++;controller?.abort();el('token').value='';el('auto').checked=false;before=null;clearData();notice('Session cleared.');}
 async function api(path,method='GET'){
   const token=el('token').value;if(!token)throw Error('Enter an operator token.');
@@ -37,6 +38,17 @@ async function refresh(id){
   next=result.next_before;el('metrics').textContent=JSON.stringify(metrics,null,2);
 }
 async function inspect(id){const group=el('group').value.trim();if(!groupPattern.test(group))throw Error('Invalid group ID.');const data=await api('/groups/'+group);if(id!==epoch)return;inspected=group;el('details').textContent=JSON.stringify(data,null,2);}
+async function loadHistory(id){
+  const result=await api('/queue-history?minutes='+el('history-window').value);
+  if(id!==epoch)return;
+  for(const key of ['history-summary','history-rows','history-workers'])el(key).replaceChildren();
+  if(!result.enabled){el('history-summary').textContent='Attempt recording is disabled.';return;}
+  el('history-summary').textContent=result.attempts+' recorded attempts · Average runtime: '+(result.average_runtime_ms??'—')+' ms';
+  const peak=Math.max(1,...result.points.map(p=>p.done+p.failed+p.retried));
+  for(const point of result.points){const total=point.done+point.failed+point.retried;if(!total)continue;const row=document.createElement('tr');cell(row,new Date(point.minute*1000).toISOString());const count=cell(row,total);const bar=document.createElement('meter');bar.min=0;bar.max=peak;bar.value=total;bar.setAttribute('aria-label',total+' recorded attempts');count.append(' ',bar);cell(row,point.done);cell(row,point.failed);cell(row,point.retried);cell(row,point.average_runtime_ms);el('history-rows').append(row);}
+  el('history-workers').textContent=JSON.stringify(result.workers,null,2);
+}
+el('history-load').onclick=()=>perform(loadHistory);
 el('load').onclick=()=>perform(refresh);el('lock').onclick=lock;el('token').oninput=()=>{epoch++;controller?.abort();clearData();before=null;};
 el('filter').onclick=el('first').onclick=()=>{before=null;perform(refresh);};el('older').onclick=()=>{if(next!==null){before=next;perform(refresh);}};
 el('inspect').onclick=()=>perform(inspect);el('group').oninput=()=>{inspected=null;el('details').replaceChildren();sync();};

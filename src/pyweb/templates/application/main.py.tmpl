@@ -19,7 +19,7 @@ if settings.environment=="production" and (not key or settings.debug):
 auth=Auth(db,secure_cookies=settings.environment != "local",encryption=Encryption([key]) if key else None)
 flags=Flags(db)
 metrics=Metrics()
-queue=Queue(db)
+queue=Queue(db,history=os.getenv('PYWEB_QUEUE_HISTORY','false').lower()=='true')
 register(queue)
 app=Application(web,settings=settings)
 app.container.instance(Database,db)
