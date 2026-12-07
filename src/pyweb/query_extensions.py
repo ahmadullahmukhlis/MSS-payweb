@@ -1,0 +1,111 @@
+"""Composable query extensions. Bulk operations bypass model hooks."""
+from sqlalchemy import select, func, update, delete, inspect, and_, not_
+from .database import SoftDeletes
+from .orm_tools import column
+
+
+def where_not_in(query, name, values):
+    return query.filter(column(query.model, name).not_in(values))
+
+
+def where_not_between(query, name, lower, upper):
+    return query.filter(not_(column(query.model, name).between(lower, upper)))
+
+
+def where_like(query, name, pattern, *, insensitive=False):
+    attr = column(query.model, name)
+    return query.filter(attr.ilike(pattern) if insensitive else attr.like(pattern))
+
+
+def offset(query, amount):
+    if type(amount) is not int or amount < 0:
+        raise ValueError("Expected nonnegative integer offset")
+    return query._new(query.statement.offset(amount))
+
+
+def reorder(query, name, *, descending=False):
+    attr = column(query.model, name)
+    return query._new(query.statement.order_by(None).order_by(
+        attr.desc() if descending else attr.asc()))
+
+
+def first_or_fail(query):
+    result = query.first()
+    if result is None:
+        raise LookupError("Model not found")
+    return result
+
+
+def sole(query):
+    rows = query.limit(2).get()
+    if len(rows) != 1:
+        raise LookupError("Expected exactly one model")
+    return rows[0]
+
+
+def value(query, name):
+    stmt = query._select().with_only_columns(column(query.model, name)).limit(1)
+    return query.session.execute(stmt).scalar()
+
+
+def distinct_values(query, name):
+    stmt = query._select().order_by(None).with_only_columns(
+        column(query.model, name)).distinct()
+    return list(query.session.scalars(stmt))
+
+
+def aggregate(query, name, operation):
+    if operation not in ("sum", "avg", "min", "max"):
+        raise ValueError("Unsupported aggregate")
+    attr = column(query.model, name)
+    rows = query._select().with_only_columns(attr.label("metric")).subquery()
+    return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
+
+
+def _mutation_predicate(query):
+    mapper = inspect(query.model)
+    if mapper.persist_selectable is not mapper.local_table:
+        raise ValueError("Expected single-table model")
+    if query.statement._limit_clause is not None or query.statement._offset_clause is not None:
+        raise ValueError("Bulk operations do not support pagination")
+    keys = mapper.primary_key
+    if len(keys) != 1:
+        raise ValueError("Expected single primary key")
+    key = keys[0]
+    # Materialize selection before mutation, including global and soft-delete scopes.
+    query.session.flush()
+    ids = list(query.session.scalars(query._select().order_by(None)
+                                    .with_only_columns(key).limit(501)))
+    if len(ids) > 500:
+        raise ValueError("Bulk operation exceeds 500 rows")
+    return key.in_(ids)
+
+
+def bulk_update(query, values, *, allowed):
+    if not isinstance(values, dict) or not values or not set(values) <= set(allowed):
+        raise ValueError("Invalid update fields")
+    mapper = inspect(query.model)
+    protected = {mapper.get_property_by_column(k).key for k in mapper.primary_key}
+    protected.add("deleted_at")
+    if protected.intersection(values):
+        raise ValueError("Protected update fields")
+    for name in values:
+        column(query.model, name)
+    condition = _mutation_predicate(query)
+    result = query.session.execute(update(query.model).where(condition).values(**values))
+    query.session.expire_all()
+    return result.rowcount
+
+
+def bulk_delete(query, *, force=False):
+    from datetime import datetime, timezone
+    if type(force) is not bool:
+        raise ValueError("Expected boolean force")
+    condition = _mutation_predicate(query)
+    if issubclass(query.model, SoftDeletes) and not force:
+        stmt = update(query.model).where(condition).values(deleted_at=datetime.now(timezone.utc))
+    else:
+        stmt = delete(query.model).where(condition)
+    result = query.session.execute(stmt)
+    query.session.expire_all()
+    return result.rowcount
