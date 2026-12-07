@@ -3,6 +3,9 @@ from dataclasses import dataclass
 import inspect
 import json
 import re
+import logging
+import time
+from markupsafe import Markup
 from urllib.parse import quote, unquote, urlsplit
 from fastapi.encoders import jsonable_encoder
 from starlette.responses import JSONResponse, HTMLResponse, Response, RedirectResponse
@@ -63,12 +66,14 @@ def _keys(request,header):
 
 
 class Inertia:
-    def __init__(self,asset_url='/assets/app.js',version='1',*,shared=None,encrypt_history=False):
+    def __init__(self,asset_url='/assets/app.js',version='1',*,shared=None,encrypt_history=False,ssr=None):
         if shared is not None and not callable(shared):raise TypeError('Shared props must be request-scoped callback')
         if type(encrypt_history) is not bool:raise ValueError('Invalid history setting')
+        if ssr is not None and not callable(ssr):raise TypeError('SSR must be a trusted callable')
+        self.ssr=ssr
         self.asset_url=local_url(asset_url);self.version=str(version);self.shared=shared;self.encrypt_history=encrypt_history
         self.env=Environment(autoescape=select_autoescape(default=True))
-        self.template=self.env.from_string('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="{{ asset }}"></script></head><body><div id="app" data-page="{{ page }}"></div></body></html>')
+        self.template=self.env.from_string('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="{{ asset }}"></script></head><body><div id="app" data-page="{{ page }}">{{ ssr }}</div></body></html>')
 
     def redirect(self,request,target):
         return RedirectResponse(local_url(target),status_code=303 if request.method not in ('GET','HEAD') else 302,headers=SAFE)
@@ -90,6 +95,7 @@ class Inertia:
             only=_keys(request,'X-Inertia-Partial-Data') if partial else set()
             except_keys=_keys(request,'X-Inertia-Partial-Except') if partial else set()
             reset=_keys(request,'X-Inertia-Reset') if partial else set()
+            cached=_keys(request,'X-Inertia-Except-Once-Props') if inertia else set()
         except ValueError:return Response(status_code=400,headers=SAFE)
         shared=self.shared(request) if self.shared is not None else {}
         if not isinstance(shared,dict) or (props is not None and not isinstance(props,dict)):raise TypeError('Props must be dictionaries')
@@ -99,8 +105,30 @@ class Inertia:
             combined['errors']=always(errors)
         if any(not key(k) for k in combined):raise ValueError('Invalid prop key')
         page={'component':component,'props':{},'url':url,'version':self.version,'clearHistory':clear_history,'encryptHistory':self.encrypt_history if encrypt_history is None else encrypt_history}
+        from .inertia_extras import Once, Scroll
         groups={}
+        once_keys=set()
         for name,value in combined.items():
+            if isinstance(value,Once):
+                cache_key=value.cache_key or name
+                if cache_key in once_keys:raise ValueError('Duplicate once key')
+                once_keys.add(cache_key)
+                page.setdefault('onceProps',{})[cache_key]={'prop':name,'expiresAt':value.expires_at}
+                selected=not partial or (not only or name in only) and name not in except_keys
+                if selected and (cache_key not in cached or value.fresh or name in only or name in reset or clear_history or (value.expires_at is not None and value.expires_at<=int(time.time()*1000))):
+                    page['props'][name]=_resolve(value.value)
+                continue
+            if isinstance(value,Scroll):
+                if partial and ((only and name not in only) or name in except_keys):continue
+                resolved=_resolve(value.value)
+                if not isinstance(resolved,dict) or not isinstance(resolved.get('data'),list):raise ValueError('Scroll data must contain an array')
+                page['props'][name]=resolved
+                page.setdefault('scrollProps',{})[name]={'pageName':value.page_name,'previousPage':value.previous,'nextPage':value.next,'currentPage':value.current}
+                if name not in reset:
+                    direction=request.headers.get('X-Inertia-Infinite-Scroll-Merge-Intent') if partial else None
+                    page.setdefault('prependProps' if direction=='prepend' else 'mergeProps',[]).append(name+'.data')
+                    if value.match:page.setdefault('matchPropsOn',[]).append(name+'.data.'+value.match)
+                continue
             prop=value if isinstance(value,Prop) else Prop(value)
             if not partial and prop.mode=='deferred':groups.setdefault(prop.group,[]).append(name);continue
             if prop.mode!='always':
@@ -117,4 +145,12 @@ class Inertia:
         # Validate JSON for both representations before encoding it into the HTML attribute.
         encoded=json.dumps(page,allow_nan=False,ensure_ascii=True,separators=(',',':'))
         if inertia:return JSONResponse(page,status_code=status_code,headers={**SAFE,'X-Inertia':'true'})
-        return HTMLResponse(self.template.render(asset=self.asset_url,page=encoded),status_code=status_code,headers=SAFE)
+        markup=''
+        if self.ssr is not None and request.method=='GET':
+            try:
+                rendered=self.ssr(json.loads(encoded))
+                if inspect.iscoroutine(rendered):rendered.close();raise TypeError('SSR renderer must be synchronous')
+                if not isinstance(rendered,Markup) or len(rendered.encode())>1048576:raise ValueError('Expected bounded trusted SSR markup')
+                markup=rendered
+            except Exception:logging.getLogger(__name__).warning('Inertia SSR failed; using client rendering')
+        return HTMLResponse(self.template.render(asset=self.asset_url,page=encoded,ssr=markup),status_code=status_code,headers=SAFE)
