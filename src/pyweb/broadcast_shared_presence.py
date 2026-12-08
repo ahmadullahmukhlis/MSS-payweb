@@ -1,0 +1,30 @@
+import time
+from sqlalchemy import String,Integer,delete,select
+from sqlalchemy.orm import Mapped,mapped_column
+from .database import Model
+
+class PresenceMember(Model):
+    __tablename__="pyweb_presence_members"
+    channel:Mapped[str]=mapped_column(String(160),primary_key=True)
+    connection:Mapped[str]=mapped_column(String(64),primary_key=True)
+    subject:Mapped[str]=mapped_column(String(160))
+    expires:Mapped[int]=mapped_column(Integer,index=True)
+
+class Presence:
+    def __init__(self,db,authorize,*,clock=time.time):
+        self.db,self.authorize,self.clock=db,authorize,clock
+    def join(self,user,channel,connection,subject,*,ttl=60):
+        if user is None or not all(isinstance(v,str) and 1<=len(v)<=n for v,n in ((channel,160),(connection,64),(subject,160))) or type(ttl) is not int or not 1<=ttl<=300:raise ValueError("Invalid membership")
+        if self.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+        with self.db.transaction() as s:
+            row=s.get(PresenceMember,(channel,connection))
+            if row is not None and row.subject!=subject:raise PermissionError("Connection ownership mismatch")
+            s.merge(PresenceMember(channel=channel,connection=connection,subject=subject,expires=int(self.clock())+ttl))
+    def leave(self,channel,connection,subject):
+        with self.db.transaction() as s:return s.execute(delete(PresenceMember).where(PresenceMember.channel==channel,PresenceMember.connection==connection,PresenceMember.subject==subject)).rowcount==1
+    def members(self,user,channel,subject,*,limit=100):
+        if user is None or self.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+        if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid limit")
+        with self.db.transaction() as s:return list(s.scalars(select(PresenceMember.subject).where(PresenceMember.channel==channel,PresenceMember.expires>int(self.clock())).distinct().order_by(PresenceMember.subject).limit(limit)))
+    def prune(self):
+        with self.db.transaction() as s:return s.execute(delete(PresenceMember).where(PresenceMember.expires<=int(self.clock()))).rowcount
