@@ -1,0 +1,30 @@
+from sqlalchemy import String,Boolean,delete
+from sqlalchemy.orm import Mapped,mapped_column
+from .database import Model
+
+class FeatureAssignment(Model):
+    __tablename__="pyweb_feature_assignments"
+    feature:Mapped[str]=mapped_column(String(100),primary_key=True)
+    subject:Mapped[str]=mapped_column(String(160),primary_key=True)
+    enabled:Mapped[bool]=mapped_column(Boolean,nullable=False)
+
+class Assignments:
+    def __init__(self,db):self.db=db
+    @staticmethod
+    def validate(feature,subject):
+        if not isinstance(feature,str) or not 1<=len(feature)<=100 or not isinstance(subject,str) or not 1<=len(subject)<=160:raise ValueError("Invalid assignment identity")
+    def set(self,feature,subject,enabled):
+        self.validate(feature,subject)
+        if type(enabled) is not bool:raise ValueError("Expected boolean")
+        with self.db.transaction() as s:
+            s.merge(FeatureAssignment(feature=feature,subject=subject,enabled=enabled))
+    def enabled(self,feature,subject,*,default=False):
+        self.validate(feature,subject)
+        if type(default) is not bool:raise ValueError("Expected boolean default")
+        with self.db.transaction() as s:
+            row=s.get(FeatureAssignment,(feature,subject))
+            return default if row is None else row.enabled
+    def remove(self,feature,subject):
+        self.validate(feature,subject)
+        with self.db.transaction() as s:
+            return bool(s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.subject==subject)).rowcount)
