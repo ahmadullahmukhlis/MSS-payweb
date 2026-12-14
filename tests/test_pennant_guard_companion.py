@@ -63,3 +63,15 @@ def test_companion_exports_and_dependency_pin():
     spec.loader.exec_module(module)
     assert all(hasattr(module, name) for name in module.__all__)
     assert module.require_feature is require_feature
+
+
+def test_integrated_exports_resolve_to_core():
+    import importlib
+    path=Path(__file__).resolve().parents[1]/"packages/pennant/src/mss_pyweb_pennant/__init__.py"
+    spec=importlib.util.spec_from_file_location("mss_pyweb_pennant",path)
+    companion=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(companion)
+    for module,name in [["pennant_snapshot","snapshot_router"],["pennant_bulk","change_assignments"],["pennant_multi_guard","require_features"],["pennant_assignment_inventory","assignment_page"]]:
+        assert name in companion.__all__
+        assert getattr(companion,name) is getattr(importlib.import_module('pyweb.'+module),name)
+    assert len(companion.__all__)==len(set(companion.__all__))
