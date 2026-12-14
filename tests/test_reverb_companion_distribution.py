@@ -12,5 +12,17 @@ def test_companion_api():
     spec=importlib.util.spec_from_file_location("mss_pyweb_reverb",pkg/"src/mss_pyweb_reverb/__init__.py")
     module=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert set(module.__all__)=={"RedisBroadcast","RedisSubscription","Presence","presence_router"}
+    assert set(module.__all__)=={"RedisBroadcast","RedisSubscription","Presence","presence_router"} | set(["member_page","ChannelPublisher"])
     assert all(callable(getattr(module,n)) for n in module.__all__)
+
+
+def test_integrated_exports_resolve_to_core():
+    import importlib
+    path=Path(__file__).resolve().parents[1]/"packages/reverb/src/mss_pyweb_reverb/__init__.py"
+    spec=importlib.util.spec_from_file_location("mss_pyweb_reverb",path)
+    companion=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(companion)
+    for module,name in [["reverb_member_pages","member_page"],["reverb_publish_policy","ChannelPublisher"]]:
+        assert name in companion.__all__
+        assert getattr(companion,name) is getattr(importlib.import_module('pyweb.'+module),name)
+    assert len(companion.__all__)==len(set(companion.__all__))
