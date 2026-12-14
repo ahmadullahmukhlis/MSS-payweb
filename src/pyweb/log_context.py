@@ -53,6 +53,17 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':'))
 
 
+def ensure_request_id(scope):
+    """Share a server-generated identifier across middleware in either order."""
+    state = scope.setdefault('state', {})
+    value = state.get('_pyweb_internal_request_id')
+    if not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{32}', value):
+        value = secrets.token_hex(16)
+        state['_pyweb_internal_request_id'] = value
+    state['request_id'] = value
+    return value
+
+
 class RequestContextMiddleware:
     """Generate a fresh request ID; never trust a client-supplied correlation ID."""
     def __init__(self,app):self.app=app
@@ -61,8 +72,7 @@ class RequestContextMiddleware:
         if scope['type']!='http':
             await self.app(scope,receive,send)
             return
-        request_id=secrets.token_hex(16)
-        scope.setdefault('state',{})['request_id']=request_id
+        request_id=ensure_request_id(scope)
         async def wrapped(message):
             if message['type']=='http.response.start':
                 message=dict(message)
