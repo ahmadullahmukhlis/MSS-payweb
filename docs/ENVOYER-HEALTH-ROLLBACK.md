@@ -1,0 +1,2 @@
+# Health-gated deployment
+deploy holds the existing release lock through preflight, atomic symlink replacement, trusted service restart and post-switch health verification. On a normal callback failure it restores and checks the previous release. First deployment requires a separately established healthy release. Callbacks must be bounded, not acquire the same lock, and avoid irreversible migrations. Process crashes, machine failures and database rollbacks need external orchestration. This does not promise zero downtime.
