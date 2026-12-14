@@ -1,0 +1,2 @@
+# Personal tokens
+Install PersonalToken via migration. Issue only after authenticated, recently confirmed account authorization; the policy receives issue/list/revoke/use operations. Tokens are independent of parent bearer sessions and have explicit maximum one-year expiry; raw values are returned once. Require explicit abilities, use TLS, and implement account-wide revocation on password reset/compromise as appropriate. No wildcard abilities or unrestricted default access. The management API is a service primitive, not browser routes.
