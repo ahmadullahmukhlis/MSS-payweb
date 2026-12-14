@@ -1,0 +1,2 @@
+# Nested MongoDB documents
+NestedDocuments is a separate collection layout with a Pydantic schema, bounded nested JSON and complete replacement using optimistic versions. Use explicit nested schemas that forbid extra properties. It does not migrate the existing scalar Documents layout automatically. Tenant identity is server-resolved. Queries over nested fields and real replica-set transactions remain separate.
