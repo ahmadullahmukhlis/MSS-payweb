@@ -1,0 +1,2 @@
+# Component views
+ComponentViews connects registered components to trusted Jinja filesystem templates using the component global. Components render as trusted HTML while ordinary text is escaped. Attribute values are explicitly converted to ordinary strings before escaping, including Markup values. Template files and component definitions must be application-owned. This is a Python equivalent, not PHP Blade syntax compatibility.

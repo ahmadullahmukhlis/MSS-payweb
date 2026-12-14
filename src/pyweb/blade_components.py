@@ -13,7 +13,7 @@ def attributes(values):
     for key,value in sorted(values.items()):
         if not isinstance(key,str) or not ATTR.fullmatch(key): raise ValueError("Unsupported attribute")
         if not isinstance(value,str) or len(value)>2048: raise ValueError("Invalid attribute value")
-        result.append(f'{key}="{escape(value)}"')
+        result.append(f'{key}="{escape(str(value))}"')
     return Markup(" ".join(result))
 
 class Components:
