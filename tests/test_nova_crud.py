@@ -25,3 +25,18 @@ def test_crud_scope():
         assert service.execute(1,"items","update",{"name":"C"},identity)["fields"]["name"]=="C"
         assert service.execute(1,"items","delete",{},identity)["deleted"]
     finally:db.engine.dispose()
+
+def test_delete_callback_cannot_report_success_after_noop_or_scope_change():
+    db=Database("sqlite://");Item.__table__.create(db.engine)
+    registry=AdminResources(db,{"items":Resource(Item,("name",),lambda u:Item.owner==u,lambda u,a:True)})
+    try:
+        with db.transaction() as s:s.add(Item(id=1,owner=1,name="A"))
+        for handler in (lambda s,u,r,d:None,lambda s,u,r,d:setattr(r,"owner",2)):
+            service=CRUD(registry,{("items","delete"):Mutation(Empty,handler)})
+            with pytest.raises(HTTPException) as err:service.execute(1,"items","delete",{},1)
+            assert err.value.status_code==409
+            with db.transaction() as s:assert s.get(Item,1).owner==1
+        service=CRUD(registry,{("items","delete"):Mutation(Empty,lambda s,u,r,d:s.delete(r))})
+        assert service.execute(1,"items","delete",{},1)["deleted"]
+        with db.transaction() as s:assert s.get(Item,1) is None
+    finally:db.engine.dispose()
