@@ -1,0 +1,30 @@
+"use strict";
+const main=document.querySelector("main"), form=document.querySelector("#login");
+const status=document.querySelector("#status"), account=document.querySelector("#account");
+let csrf=null;
+async function request(path,body,token=null){
+  const headers={"Accept":"application/json"};
+  if(body!==undefined) headers["Content-Type"]="application/json";
+  if(token) headers["X-CSRF-Token"]=token;
+  const result=await fetch(main.dataset.api+"/auth/session/"+path,{method:body===undefined?"GET":"POST",headers,credentials:"same-origin",redirect:"error",cache:"no-store",body:body===undefined?undefined:JSON.stringify(body)});
+  if(!result.ok) throw new Error("Account request failed");
+  return result.status===204?null:result.json();
+}
+form.addEventListener("submit",async event=>{
+  event.preventDefault(); const button=form.querySelector("button"); button.disabled=true;
+  const fields=new FormData(form);
+  try {
+    const credentials={email:fields.get("email"),password:fields.get("password")};
+    if(fields.get("otp")) credentials.otp=fields.get("otp");
+    const session=await request("login",credentials);
+    csrf=session.csrf_token;
+    const user=await request("me");
+    document.querySelector("#identity").textContent=user.email;
+    form.reset(); form.hidden=true; account.hidden=false; status.textContent="Signed in";
+  } catch { status.textContent="Sign in failed. Check credentials or try again."; }
+  finally { form.elements.password.value=""; button.disabled=false; }
+});
+document.querySelector("#logout").addEventListener("click",async ()=>{
+  try { await request("logout",{},csrf); csrf=null; account.hidden=true; form.hidden=false; status.textContent="Signed out"; }
+  catch {status.textContent="Sign out failed. Try again.";}
+});

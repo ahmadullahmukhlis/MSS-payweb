@@ -1,0 +1,3 @@
+# Browser session starter
+
+Mount Auth.router under /api and breeze_router() at application root. Visit /breeze/login for email/password login, optional MFA code, authenticated dashboard and CSRF-protected logout. The JavaScript uses same-origin HttpOnly session cookies and retains the CSRF value only in memory, not persistent browser storage. Reloading requires signing in again to obtain a fresh token; old sessions remain subject to normal expiry. HTTPS and existing auth schema are required in production. Registration, password recovery screens, passkeys and framework-specific styling remain separate work.
