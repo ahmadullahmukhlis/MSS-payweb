@@ -1,0 +1,3 @@
+# Add revocable ability-scoped API token delegation
+
+ScopedTokens creates a separate hashed bearer credential with a fixed explicit ability catalog and lifetime capped by an existing authenticated parent token. Install ScopedToken through the existing install_tables service or an application migration after auth_tokens. Issue only after a trusted caller authenticates and authorizes the requested abilities. Mount require('orders:read') as a FastAPI dependency; ordinary Auth endpoints will reject scoped credentials. Revoking or expiring the parent also invalidates all delegates. This intentionally implements bounded delegation rather than independent permanent personal access tokens; full SPA and token management UI remain separate.
