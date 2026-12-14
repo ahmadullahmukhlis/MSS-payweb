@@ -1,0 +1,84 @@
+"""Signed Paddle webhook subscription projection and durable event deduplication."""
+from datetime import datetime,timezone
+from sqlalchemy import String,BigInteger,select,update
+from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy.exc import IntegrityError
+from fastapi import APIRouter,Request,HTTPException
+from starlette.concurrency import run_in_threadpool
+from .database import Model
+from .cashier_paddle import verify_webhook,_id
+from .persistent_webhook_inbox import InboxEvent,consume
+
+class PaddleSubscription(Model):
+    __tablename__="pyweb_paddle_subscriptions"
+    id:Mapped[str]=mapped_column(String(30),primary_key=True)
+    customer:Mapped[str]=mapped_column(String(30),index=True)
+    status:Mapped[str]=mapped_column(String(20))
+    event_us:Mapped[int]=mapped_column(BigInteger)
+
+def event_time(value):
+    if not isinstance(value,str) or len(value)>40:raise ValueError("Invalid occurrence time")
+    stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+    if stamp.tzinfo is None:raise ValueError("Timezone required")
+    delta=stamp.astimezone(timezone.utc)-datetime(1970,1,1,tzinfo=timezone.utc)
+    result=(delta.days*86400+delta.seconds)*1000000+delta.microseconds
+    if result<0:raise ValueError("Invalid occurrence time")
+    return result
+
+class PaddleSubscriptions:
+    def __init__(self,db,secret,*,source="paddle"):
+        if not isinstance(secret,bytes) or not secret:raise ValueError("Webhook secret required")
+        if not isinstance(source,str) or not 1<=len(source)<=100:raise ValueError("Invalid source")
+        self.db,self.secret,self.source=db,secret,source
+
+    def _project(self,s,event):
+        if event["event_type"] not in {"subscription.created","subscription.updated","subscription.activated","subscription.canceled","subscription.paused","subscription.resumed","subscription.past_due","subscription.trialing"}:return
+        data=event["data"]
+        identity,customer=_id(data.get("id"),"sub"),_id(data.get("customer_id"),"ctm")
+        status=data.get("status")
+        if status not in {"active","trialing","paused","past_due","canceled"}:raise ValueError("Invalid subscription status")
+        stamp=event_time(event.get("occurred_at"))
+        existing=s.get(PaddleSubscription,identity,with_for_update=True)
+        if existing is None:
+            s.add(PaddleSubscription(id=identity,customer=customer,status=status,event_us=stamp))
+            s.flush()
+        elif existing.customer!=customer:
+            raise ValueError("Subscription ownership changed")
+        elif existing.event_us<stamp:
+            s.execute(update(PaddleSubscription).where(PaddleSubscription.id==identity,PaddleSubscription.event_us<stamp).values(status=status,event_us=stamp))
+        elif existing.event_us==stamp and existing.status!=status:
+            raise ValueError("Ambiguous subscription event order; reconcile provider state")
+
+    def handle(self,body,signature,*,now=None):
+        event=verify_webhook(body,signature,self.secret,now=now)
+        # Retry once after a concurrent event or subscription insert rolls back.
+        for attempt in range(2):
+            try:
+                with self.db.transaction() as s:
+                    return consume(s,self.source,event["event_id"],event,self._project)
+            except IntegrityError:
+                if attempt:raise
+
+    def page(self,customer,*,after="",limit=20):
+        _id(customer,"ctm")
+        if after:_id(after,"sub")
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=list(s.scalars(select(PaddleSubscription).where(PaddleSubscription.customer==customer,PaddleSubscription.id>after).order_by(PaddleSubscription.id).limit(limit+1)))
+            result=[{"id":r.id,"status":r.status,"event_us":r.event_us} for r in rows[:limit]]
+        return {"data":result,"next_after":result[-1]["id"] if len(rows)>limit else None}
+
+def webhook_router(service):
+    router=APIRouter(prefix="/billing/paddle")
+    @router.post("/webhook")
+    async def receive(request:Request):
+        signatures=request.headers.getlist("Paddle-Signature")
+        if len(signatures)!=1:raise HTTPException(400,"Invalid signature")
+        body=bytearray()
+        async for chunk in request.stream():
+            if len(body)+len(chunk)>1048576:raise HTTPException(413,"Event too large")
+            body.extend(chunk)
+        try:processed=await run_in_threadpool(service.handle,bytes(body),signatures[0])
+        except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(400,"Invalid event") from None
+        return {"received":True,"processed":processed}
+    return router
