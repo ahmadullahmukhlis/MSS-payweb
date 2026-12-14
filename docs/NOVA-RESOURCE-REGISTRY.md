@@ -1,0 +1,3 @@
+# Administration resource registry
+
+Register trusted mapped models with explicitly approved nonsecret fields, a row-scope SQL expression callback and a separate administrator policy. Mount admin_router with authenticated current_user. The API provides resource discovery and bounded keyset listing; soft-deleted models are excluded. Scope must explicitly include tenant and all business access conditions; this registry does not automatically apply application query scopes. Only integer primary keys are supported. Mutations, filters, dashboards, custom actions and a browser resource-builder UI are not implemented.
