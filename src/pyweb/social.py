@@ -43,6 +43,8 @@ class SocialConfig:
             raise ValueError('OAuth callback requires HTTPS outside localhost')
 
 class SocialLogin:
+    nonce_providers=frozenset({'google'})
+    non_pkce_providers=frozenset()
     endpoints = {
         'google': ('https://accounts.google.com/o/oauth2/v2/auth','https://oauth2.googleapis.com/token','openid email profile'),
         'github': ('https://github.com/login/oauth/authorize','https://github.com/login/oauth/access_token','read:user user:email'),
@@ -61,7 +63,9 @@ class SocialLogin:
                 s.execute(delete(SocialAttempt).where(SocialAttempt.expires<=int(time.time())))
                 s.add(SocialAttempt(state_digest=digest(state),browser_digest=digest(browser),provider=provider,verifier=verifier,nonce=nonce,expires=int(time.time())+600))
             params={'client_id':conf.client_id,'redirect_uri':conf.callback,'response_type':'code','scope':self.endpoints[provider][2],'state':state,'code_challenge':base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode(),'code_challenge_method':'S256'}
-            if provider=='google': params['nonce']=nonce
+            if provider in self.non_pkce_providers:
+                params.pop('code_challenge'); params.pop('code_challenge_method')
+            if provider in self.nonce_providers: params['nonce']=nonce
             res=RedirectResponse(self.endpoints[provider][0]+'?'+urlencode(params),status_code=302)
             res.set_cookie('pyweb_social_flow',browser,httponly=True,secure=auth.sessions.secure,samesite='lax',max_age=600,path='/')
             res.headers['Cache-Control']='no-store'; res.headers['Referrer-Policy']='no-referrer'
