@@ -24,7 +24,13 @@ def test_batch_validation_and_rollback():
             with pytest.raises(ValueError):enqueue_batch(sync,s,[1,True])
             with pytest.raises(ValueError):enqueue_batch(sync,s,[1,1])
             assert s.scalar(select(Job)) is None
-        # Ensure SQLite outer transaction has a write before opening a savepoint.
+        # No preceding write: releasing the savepoint must not commit the jobs.
+        with pytest.raises(RuntimeError):
+            with db.transaction() as s:
+                assert len(enqueue_batch(sync,s,[1,2]))==2
+                raise RuntimeError("abort")
+        with db.transaction() as s:assert s.scalar(select(Job)) is None
+        # Also exercise a transaction that already contains a business write.
         with pytest.raises(RuntimeError):
             with db.transaction() as s:
                 queue.dispatch("sync",{"id":9},session=s)
