@@ -8,3 +8,8 @@ __all__ = [
     "Feature", "Features", "Assignments", "FeatureRollout",
     "FeatureContext", "require_feature",
 ]
+from pyweb.pennant_snapshot import snapshot_router
+from pyweb.pennant_bulk import change_assignments
+from pyweb.pennant_multi_guard import require_features
+from pyweb.pennant_assignment_inventory import assignment_page
+__all__ += ["snapshot_router","change_assignments","require_features","assignment_page"]
