@@ -1,0 +1,27 @@
+"""Opt-in authenticated operational reports over existing queue services."""
+from fastapi import APIRouter,Depends,HTTPException,Query,Response
+from .queue import Queue
+from .horizon_worker_history import worker_history
+from .horizon_job_backlog import job_backlog
+from .horizon_expired_leases import expired_leases
+
+def reports_router(queue,current_user,authorize):
+    if not isinstance(queue,Queue) or not callable(current_user) or not callable(authorize):
+        raise TypeError("Queue and trusted authorization required")
+    router=APIRouter(prefix="/horizon/reports")
+    headers={"Cache-Control":"private, no-store"}
+    def run(response,fn):
+        response.headers.update(headers)
+        try:return fn()
+        except PermissionError:raise HTTPException(403,"Report denied",headers=headers) from None
+        except ValueError:raise HTTPException(422,"Invalid report",headers=headers) from None
+    @router.get("/workers/{worker}")
+    def worker(worker:str,response:Response,minutes:int=Query(60,ge=1,le=1440),user=Depends(current_user)):
+        return run(response,lambda:worker_history(queue.db,user,worker,lambda u,w:authorize(u,"worker_history",w),minutes=minutes))
+    @router.get("/backlog")
+    def backlog(response:Response,names:list[str]=Query(min_length=1,max_length=100),user=Depends(current_user)):
+        return run(response,lambda:job_backlog(queue,user,names,lambda u,n:authorize(u,"backlog",n)))
+    @router.get("/expired-leases")
+    def leases(response:Response,names:list[str]=Query(min_length=1,max_length=100),after:int=Query(0,ge=0,lt=2**63),limit:int=Query(100,ge=1,le=500),user=Depends(current_user)):
+        return run(response,lambda:expired_leases(queue,user,names,lambda u,n:authorize(u,"expired_leases",n),after=after,limit=limit))
+    return router
