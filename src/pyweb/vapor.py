@@ -6,7 +6,7 @@ from dataclasses import dataclass
 class LambdaConfig:
     name:str
     memory:int=512
-    timeout:int=30
+    timeout:int=29
     architecture:str="arm64"
     def __post_init__(self):
         if not isinstance(self.name,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,47}",self.name):raise ValueError("Invalid function name")
