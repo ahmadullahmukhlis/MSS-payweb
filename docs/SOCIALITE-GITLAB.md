@@ -1,0 +1,2 @@
+# GitLab OAuth
+Use GitLabLogin instead of SocialLogin and register a GitLab.com OAuth application with the exact callback and read_user scope. Existing state, browser binding and PKCE checks remain in the parent flow. The provider profile must include a confirmed_at marker and active state; missing confirmation fails closed. Verify actual provider response and primary-email verification semantics in a dedicated integration environment before enabling account creation. No self-hosted dynamic issuer, automatic linking or token persistence is added.
