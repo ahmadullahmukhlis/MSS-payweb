@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }}</title></head><body><main>
-<h1>{{ title }}</h1><form id="account-form" data-target="{{ target }}" data-kind="{{ kind }}">
+<h1>{{ title }}</h1><form id="account-form" method="post" action="{{ target }}" data-target="{{ target }}" data-kind="{{ kind }}">
 {% for field in fields %}
 {% if field == "email" %}<label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
 {% elif field == "token" %}<label>Code from your email <input name="token" type="password" autocomplete="off" minlength="43" maxlength="43" required></label>
