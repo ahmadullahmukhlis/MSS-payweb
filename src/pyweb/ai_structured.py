@@ -20,11 +20,14 @@ class StructuredProvider(OpenAICompatible):
         if len(json.dumps(specification,allow_nan=False).encode())>65536:raise ValueError("Schema too large")
         result=self._post("/chat/completions",{"model":self.model,"messages":messages,"n":1,"max_tokens":max_tokens,
             "response_format":{"type":"json_schema","json_schema":{"name":"structured_output","strict":True,"schema":specification}}})
+        if not isinstance(result,dict):raise ValueError("Invalid provider response")
         choices=result.get("choices")
-        if not isinstance(choices,list) or len(choices)!=1 or choices[0].get("finish_reason")!="stop":raise ValueError("Incomplete structured output")
+        if not isinstance(choices,list) or len(choices)!=1 or not isinstance(choices[0],dict) or choices[0].get("finish_reason")!="stop":raise ValueError("Incomplete structured output")
         message=choices[0].get("message",{})
+        if not isinstance(message,dict):raise ValueError("Invalid provider message")
         raw=message.get("content")
         if message.get("refusal") or not isinstance(raw,str) or len(raw.encode())>max_bytes:raise ValueError("Structured output unavailable")
-        value=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite)
+        try:value=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite)
+        except RecursionError:raise ValueError("Structured output nesting exceeds limit") from None
         try:return schema.model_validate(value,strict=True)
         except ValidationError:raise ValueError("Structured output failed validation") from None
