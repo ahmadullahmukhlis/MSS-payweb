@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Confirm payment authentication</title></head>
+<body><main id="confirmation" data-kind="{{ kind }}" data-key="{{ key }}">
+<h1>Confirm {{ "payment" if kind == "payment" else "payment method" }}</h1>
+{% if kind == "payment" %}<p>Amount: {{ result.amount }} minor units ({{ result.currency|upper }}).</p>{% endif %}
+<p id="status" role="status">Current status: {{ result.status }}</p>
+<button id="confirm" type="button" {% if not result.requires_action %}disabled{% endif %}>Authenticate with your bank</button>
+<p>No card details are collected by this page. Payment completion is verified by the server.</p>
+</main><script src="https://js.stripe.com/v3/" defer></script><script type="module" src="/billing/confirm-client.mjs"></script></body></html>
