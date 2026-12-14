@@ -1,0 +1,2 @@
+# OAuth connections
+Mount connections_router with a trusted authenticated user dependency and explicit policy (including recent authentication for disconnect if required). Lists active access grants grouped by client, and removes all grants for the selected client across that user's sessions. No token digests or raw tokens are exposed. Browser mutations require CSRF. New consent after disconnect can establish a new grant; this is not a permanent client ban. Concurrent authorization/refresh flows require integration testing.
