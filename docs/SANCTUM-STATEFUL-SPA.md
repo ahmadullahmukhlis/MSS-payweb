@@ -1,0 +1,2 @@
+# Stateful authentication
+stateful_dependency composes the existing session service (including CSRF for unsafe methods) with a scoped token service's require method. Explicit bearer credentials never fall back to cookies. Configure trusted HTTPS origins and a resource policy that applies to both paths. The application's CORS and cookie settings remain separate; do not use wildcard credentialed CORS. The existing browser session endpoints provide login and logout.
