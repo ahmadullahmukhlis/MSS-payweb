@@ -1,0 +1,2 @@
+# Provider ordering
+Application validates its service-provider graph and orders registration and boot by provider type and explicit requires declarations. Missing dependencies, cycles and duplicate provider types fail before registration side effects. This integrates the existing dependency ordering helper. Applications that previously registered multiple instances of the same provider class must consolidate them or define distinct provider types.

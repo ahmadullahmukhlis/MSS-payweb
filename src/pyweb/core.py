@@ -40,6 +40,8 @@ class ServiceProvider:
 
 class Application(FastAPI):
     def __init__(self,router=None,*,settings=None,providers=(),debug=None,**kwargs):
+        from .core_provider_dependency_order import ordered_providers
+        providers=ordered_providers(providers)
         self.settings=settings or Settings.load()
         super().__init__(title=self.settings.name,debug=self.settings.debug if debug is None else debug,**kwargs)
         self.container=Container(); self.container.instance(Settings,self.settings)
