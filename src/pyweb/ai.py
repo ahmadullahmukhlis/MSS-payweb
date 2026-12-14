@@ -3,6 +3,8 @@ import math
 from dataclasses import dataclass
 from typing import Protocol
 import httpx
+from urllib.parse import urlsplit
+from .http_client import _origin
 
 class Provider(Protocol):
     def complete(self,messages:list[dict])->str: ...
@@ -10,10 +12,18 @@ class Provider(Protocol):
 
 class OpenAICompatible:
     def __init__(self,base_url,api_key,model,embedding_model=None,client=None):
-        if not base_url.startswith(('https://','http://localhost:','http://127.0.0.1:')): raise ValueError('Use HTTPS or a local provider')
-        self.base=base_url.rstrip('/'); self.model=model; self.embedding_model=embedding_model; self.key=api_key; self.client=client or httpx.Client(timeout=30,follow_redirects=False)
+        self.base = _origin(base_url)
+        parsed = urlsplit(self.base)
+        port = parsed.port
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError('Invalid provider port')
+        if any(ord(c) == 127 for c in self.base):
+            raise ValueError('Invalid provider URL')
+        if not isinstance(api_key, str) or not api_key or any(c.isspace() or ord(c) < 32 or ord(c) > 126 for c in api_key):
+            raise ValueError('Invalid provider credential')
+        self.model=model; self.embedding_model=embedding_model; self.key=api_key; self.client=client if client is not None else httpx.Client(timeout=30,follow_redirects=False)
     def _post(self,path,data):
-        r=self.client.post(self.base+path,json=data,headers={'Authorization':'Bearer '+self.key}); r.raise_for_status(); return r.json()
+        r=self.client.post(self.base+path,json=data,headers={'Authorization':'Bearer '+self.key},follow_redirects=False); r.raise_for_status(); return r.json()
     def complete(self,messages): return self._post('/chat/completions',{'model':self.model,'messages':messages})['choices'][0]['message']['content']
     def embed(self,text):
         if not self.embedding_model: raise ValueError('Configure an embedding model')
