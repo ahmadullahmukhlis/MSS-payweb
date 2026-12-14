@@ -58,15 +58,49 @@ class ValidationError(ValueError):
         self.errors = errors
 
 
+def _empty(value):
+    return (value is None or (isinstance(value, str) and not value.strip())
+            or (isinstance(value, (list, dict)) and not value))
+
+
+def _presence_rules(specs):
+    conditions = []
+    ordinary = []
+    for spec in specs:
+        if isinstance(spec, str) and spec.startswith('required_if:'):
+            parts = spec[len('required_if:'):].split(',')
+            if len(parts) < 2 or not parts[0] or not all(parts[1:]):
+                raise ValueError('Invalid required_if rule')
+            field, choices = parts[0], frozenset(parts[1:])
+            conditions.append(lambda data, field=field, choices=choices:
+                              isinstance(data.get(field), str) and data[field] in choices)
+        elif isinstance(spec, str) and spec.startswith('required_without:'):
+            fields = tuple(spec[len('required_without:'):].split(','))
+            if not all(fields):
+                raise ValueError('Invalid required_without rule')
+            conditions.append(lambda data, fields=fields:
+                              any(_empty(data.get(field)) for field in fields))
+        else:
+            ordinary.append(spec)
+    return conditions, ordinary
+
+
 class Validator:
     def __init__(self, schema, *, reject_unknown=False):
         self.fields = {}
         self.reject_unknown = reject_unknown
+        self.presence = {}
         for field, specs in schema.items():
             specs = specs.split('|') if isinstance(specs, str) else tuple(specs)
-            required = 'required' in specs
-            nullable = 'nullable' in specs
-            self.fields[field] = (required, nullable, 'sometimes' in specs, tuple(_compile(s) for s in specs if s not in ('required', 'nullable', 'sometimes')))
+            conditions, ordinary = _presence_rules(specs)
+            required = 'required' in ordinary
+            nullable = 'nullable' in ordinary
+            present = 'present' in ordinary
+            sometimes = 'sometimes' in ordinary
+            if sometimes and (conditions or present):
+                raise ValueError('sometimes conflicts with conditional presence rules')
+            self.presence[field] = (present, conditions)
+            self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present')))
 
     def validate(self, data):
         if not isinstance(data, Mapping):
@@ -75,12 +109,16 @@ class Validator:
         if self.reject_unknown and any(key not in self.fields for key in data):
             errors['_payload'] = ['Unknown fields are not allowed.']
         for field, (required, nullable, sometimes, rules) in self.fields.items():
+            present, conditions = self.presence[field]
+            required = required or any(condition(data) for condition in conditions)
             if field not in data:
                 if required and not sometimes:
                     errors[field] = ['Field is required.']
+                elif present:
+                    errors[field] = ['Field must be present.']
                 continue
             value = data[field]
-            if required and (value is None or (isinstance(value, str) and not value.strip()) or (isinstance(value, (list, dict)) and not value)):
+            if required and _empty(value):
                 errors[field] = ['Field is required.']
                 continue
             if value is None and nullable:

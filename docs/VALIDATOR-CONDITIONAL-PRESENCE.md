@@ -1,0 +1,3 @@
+# Conditional field presence
+
+The flat Validator now accepts `required_if:field,value[,value]`, `required_without:field[,field]`, and `present`. Required-if comparisons deliberately match strings strictly (no boolean or number coercion). Required-without activates when any named field is absent, null, blank, or an empty list/object; zero and false are not empty. Present requires a key even when its value may be null under nullable. An active required condition takes priority over nullable. Conditional presence and present cannot be combined with sometimes, which otherwise skips absent keys. Existing field rules and error formats remain unchanged. These rules operate on flat payloads, not nested wildcard paths.
