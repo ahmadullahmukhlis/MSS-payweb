@@ -1,0 +1,2 @@
+# Administrative CRUD
+Mount crud_router alongside the existing resource inventory and action routes. Register explicit Pydantic schemas and trusted mutation callbacks rather than arbitrary mass assignment. Creation and updates recheck scope before committing. Delete callbacks decide hard versus soft deletion and must actually perform the operation. Resource policies and row scope remain mandatory. Browser callers require CSRF. Test concurrent changes on production database engines before release.
