@@ -1,0 +1,3 @@
+# Recent authentication
+
+Mount RecentConfirmation(auth, dedicated_signing_key).router() and use its require() dependency on sensitive endpoints. The existing web guard authenticates browser sessions and enforces CSRF on unsafe methods. A successful password and configured MFA check returns a short-lived grant bound to the current browser session and authentication configuration. Pass it in X-Recent-Confirmation, keep it only in browser memory and never log it. Grants are not one-use transaction signatures. Use a shared limiter, HTTPS and ordinary resource authorization. Tests cover the binding, not all browser/MFA integrations.
