@@ -16,10 +16,11 @@ export class Echo {
     const state = {after, listener, retry: 0, socket: null, timer: null, closed: false};
     this.channels.set(name, state);
     const stop = () => {
+      if (state.closed) return;
       state.closed = true;
       if (state.timer !== null) this.cancel(state.timer);
       state.socket?.close();
-      this.channels.delete(name);
+      if (this.channels.get(name) === state) this.channels.delete(name);
     };
     const connect = () => {
       if (state.closed) return;
