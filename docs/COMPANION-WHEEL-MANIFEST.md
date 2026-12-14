@@ -1,0 +1,2 @@
+# Companion wheel completeness
+The existing CI script now discovers all declared companion manifests under packages, normalizes distribution names, and requires an exact match with installed companion metadata. It rejects missing or unexpected packages, duplicate distributions, inconsistent versions and broken public imports. Source manifests must be available when invoking the CI script. The Python verify() API still supports import-only checks without a source root. No publishing occurs.
