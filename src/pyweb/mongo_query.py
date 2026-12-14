@@ -6,14 +6,27 @@ from .mongo_store import Documents,_fields
 class Query:
     store:Documents
     filters:tuple=()
-    def where(self,field,operator,value):
+    def __post_init__(self):
+        if not isinstance(self.store,Documents) or not isinstance(self.filters,tuple) or len(self.filters)>16:
+            raise ValueError("Invalid query")
+        checked=[]
+        for clause in self.filters:
+            if not isinstance(clause,tuple) or len(clause)!=3:
+                raise ValueError("Invalid filter clause")
+            field,operator,value=clause
+            checked.append(self._filter(field,operator,value))
+        object.__setattr__(self,"filters",tuple(checked))
+
+    def _filter(self,field,operator,value):
         if field not in self.store.fields or operator not in ("eq","ne","gt","gte","lt","lte","in"):raise ValueError("Unsupported filter")
-        if len(self.filters)>=16:raise ValueError("Too many filters")
         if operator=="in":
             if not isinstance(value,(list,tuple)) or not 1<=len(value)<=100:raise ValueError("Invalid membership list")
             value=tuple(_fields({field:v},self.store.fields)[field] for v in value)
         else:value=_fields({field:value},self.store.fields)[field]
-        return Query(self.store,(*self.filters,(field,operator,value)))
+        return field,operator,value
+
+    def where(self,field,operator,value):
+        return Query(self.store,(*self.filters,self._filter(field,operator,value)))
 
     def predicate(self,after=None):
         terms=[{"tenant":self.store.tenant}]
