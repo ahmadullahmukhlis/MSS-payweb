@@ -1,0 +1,3 @@
+# Customer invoice balances
+
+CustomerBalances supports authorized balance inspection, transaction pagination, credit and debit adjustments in integer minor units. Stripe represents invoice credit with negative amounts and debit with positive amounts; these are not customer cash wallets, refunds or transfers. Restrict adjustment actions to authorized staff and trusted accounting amounts. Supply stable request IDs and reconcile uncertain provider responses before retrying. Adjustments are immutable at Stripe; use a separately authorized compensating transaction if required. See https://docs.stripe.com/api/customer_balance_transactions/create?api-version=2024-06-20. Tests use mocked transport only.
