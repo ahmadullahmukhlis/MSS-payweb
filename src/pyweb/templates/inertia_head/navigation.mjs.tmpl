@@ -1,0 +1,9 @@
+export function applyPageHead(page, doc = document) {
+  const head = page?.props?.pageHead;
+  if (!head || typeof head.title !== "string" || typeof head.description !== "string" ||
+      head.title.length>512 || head.description.length>2048) throw Error("Invalid page metadata");
+  doc.title=head.title;
+  let meta=doc.head.querySelector('meta[name="description"]');
+  if (!meta) {meta=doc.createElement("meta");meta.name="description";doc.head.append(meta);}
+  meta.content=head.description;
+}
