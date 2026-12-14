@@ -1,0 +1,3 @@
+# Echo-style browser client
+
+Install with `pyweb.echo_client.install_echo(asset_directory)`. Serve echo.mjs as a static ES module. Import Echo, create a same-origin instance and call `echo.channel('orders:1', (payload, id) => render(payload))`. Mount the existing SQL-backed websocket_router with explicit session and channel policies. The client maintains a numeric cursor, deduplicates replayed IDs, reconnects with bounded exponential backoff and stops on policy denial. Call leave or disconnect on unmount. This uses the existing PyWeb protocol, not the Pusher protocol; no presence or Redis ephemeral support yet. Retention gaps require an application refresh. IDs above JavaScript's safe integer range are rejected. Run the Node-backed test before release.
