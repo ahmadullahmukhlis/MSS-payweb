@@ -1,0 +1,2 @@
+# Request resources
+Add ResourceMiddleware with application-owned async context-manager factories. Each HTTP request acquires and releases its own resources, even on exceptions; retrieval uses a context variable and a closed marker shared with copied contexts. Use resource(name) during the request, not from detached jobs. This cannot revoke a reference explicitly retained by application code. Factories must clean up safely on cancellation. WebSockets and application lifespan are outside this middleware's scope.
