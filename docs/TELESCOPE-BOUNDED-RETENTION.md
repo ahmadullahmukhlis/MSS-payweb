@@ -1,0 +1,2 @@
+# Bounded retention maintenance
+Schedule `prune_batch(db, days=7, limit=500)` after migrations. Each call deletes at most limit rows per diagnostics table, rechecking age during deletion. The more flag indicates another batch was visible; schedule additional bounded calls rather than an unbounded loop. Concurrent maintenance may reduce returned delete counts; this is not an audit-grade retention guarantee. Recent records and all business tables are preserved.
