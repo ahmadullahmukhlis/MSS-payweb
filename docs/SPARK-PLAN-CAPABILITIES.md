@@ -1,0 +1,3 @@
+# SaaS plan capabilities
+
+Configure SaaSPlans with StripeBilling and a reviewed mapping from provider price IDs to feature capabilities. The service reuses existing customer authorization and provider ownership checks, allows only active/trialing subscriptions with complete item lists, and grants capabilities from recognized positive-quantity items. Do not trust browser-supplied customer or subscription IDs. Provider failure is an error, not an entitlement grant. For high-throughput usage, design a bounded, reconciled entitlement cache. No hosted billing UI, usage metering or multi-provider SaaS platform is included.
