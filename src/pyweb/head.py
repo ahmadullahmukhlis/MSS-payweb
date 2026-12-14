@@ -1,0 +1,61 @@
+"""Request-local document metadata for Jinja views."""
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+from html import escape
+import json
+from markupsafe import Markup
+
+def _url(value):
+    if not isinstance(value, str) or any(ord(c) < 33 or ord(c) == 127 for c in value) or "\\" in value:
+        raise ValueError("Invalid metadata URL")
+    p = urlsplit(value)
+    if p.scheme not in ("http", "https") or not p.hostname or p.username is not None or p.password is not None:
+        raise ValueError("Expected an absolute HTTP(S) URL")
+    return value
+
+def _text(value):
+    if not isinstance(value, str) or len(value) > 8192:
+        raise ValueError("Invalid metadata text")
+    return escape(value, quote=True)
+
+@dataclass
+class Head:
+    title: str = ""
+    description: str = ""
+    canonical: str | None = None
+    robots: str | None = None
+    open_graph: dict = field(default_factory=dict)
+    alternate: dict = field(default_factory=dict)
+    structured_data: list = field(default_factory=list)
+
+    def render(self):
+        tags = []
+        if self.title:
+            tags.append(f"<title>{_text(self.title)}</title>")
+        if self.description:
+            tags.append(f'<meta name="description" content="{_text(self.description)}">')
+        if self.canonical:
+            tags.append(f'<link rel="canonical" href="{_text(_url(self.canonical))}">')
+        if self.robots:
+            tags.append(f'<meta name="robots" content="{_text(self.robots)}">')
+        for key, value in sorted(self.open_graph.items()):
+            import re
+            if not re.fullmatch(r"[a-z][a-z0-9_:.-]{0,63}", key):
+                raise ValueError("Invalid Open Graph key")
+            if key in ("url", "image", "image:url", "video", "audio"):
+                _url(value)
+            tags.append(f'<meta property="og:{key}" content="{_text(value)}">')
+        for lang, value in sorted(self.alternate.items()):
+            import re
+            if not re.fullmatch(r"[A-Za-z0-9-]{1,35}", lang):
+                raise ValueError("Invalid alternate language")
+            tags.append(f'<link rel="alternate" hreflang="{lang}" href="{_text(_url(value))}">')
+        for value in self.structured_data:
+            if not isinstance(value, dict):
+                raise TypeError("JSON-LD requires an object")
+            encoded = json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            if len(encoded) > 65536:
+                raise ValueError("JSON-LD too large")
+            encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            tags.append('<script type="application/ld+json">' + encoded + '</script>')
+        return Markup("\n".join(tags))
