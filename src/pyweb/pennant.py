@@ -1,0 +1,42 @@
+"""Application feature definitions using persistent assignments and deterministic rollout."""
+from dataclasses import dataclass
+from .feature_rollout import FeatureRollout
+from .persistent_feature_assignments import FeatureAssignment,Assignments
+from sqlalchemy import select
+
+@dataclass(frozen=True)
+class Feature:
+    basis_points:int=0
+    eligible:object=lambda principal:True
+    def __post_init__(self):
+        if type(self.basis_points) is not int or not 0<=self.basis_points<=10000 or not callable(self.eligible):
+            raise ValueError("Invalid feature definition")
+
+class Features:
+    def __init__(self,db,definitions,*,namespace="default"):
+        self.db=db;self.definitions=dict(definitions)
+        if not 1<=len(self.definitions)<=100:raise ValueError("Invalid feature catalog")
+        for name,feature in self.definitions.items():
+            Assignments.validate(name,"validation")
+            if not isinstance(feature,Feature):raise TypeError("Expected Feature")
+        self.rollout=FeatureRollout(db,namespace=namespace)
+
+    def snapshot(self,subject,principal,*,names=None):
+        names=tuple(self.definitions) if names is None else tuple(names)
+        if len(names)>100 or len(set(names))!=len(names) or any(name not in self.definitions for name in names):
+            raise ValueError("Invalid feature selection")
+        for name in names:Assignments.validate(name,subject)
+        if not names:return {}
+        with self.db.transaction() as s:
+            assignments=dict(s.execute(select(FeatureAssignment.feature,FeatureAssignment.enabled)
+                .where(FeatureAssignment.subject==subject,FeatureAssignment.feature.in_(names))).all())
+        result={}
+        for name in names:
+            feature=self.definitions[name]
+            if feature.eligible(principal) is not True:result[name]=False
+            elif name in assignments:result[name]=assignments[name]
+            else:result[name]=self.rollout.bucket(name,subject)<feature.basis_points
+        return result
+
+    def active(self,name,subject,principal):
+        return self.snapshot(subject,principal,names=(name,))[name]
