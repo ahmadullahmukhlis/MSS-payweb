@@ -12,6 +12,7 @@ def _nonfinite(value):raise ValueError("Nonfinite JSON")
 class StructuredProvider(OpenAICompatible):
     def generate(self,messages,schema,*,max_tokens=1024,max_bytes=65536):
         if not isinstance(schema,type) or not issubclass(schema,BaseModel):raise TypeError("Pydantic output schema required")
+        if schema.model_config.get("extra")!="forbid":raise ValueError("Output model must forbid extra fields")
         if type(max_tokens) is not int or not 1<=max_tokens<=8192 or type(max_bytes) is not int or not 1<=max_bytes<=262144:raise ValueError("Invalid output limits")
         if not isinstance(messages,list) or not 1<=len(messages)<=64 or any(not isinstance(m,dict) or set(m)!={"role","content"} or m["role"] not in ("system","user","assistant") or not isinstance(m["content"],str) for m in messages):raise ValueError("Invalid messages")
         if sum(len(m["content"].encode()) for m in messages)>65536:raise ValueError("Input too large")
@@ -25,5 +26,5 @@ class StructuredProvider(OpenAICompatible):
         raw=message.get("content")
         if message.get("refusal") or not isinstance(raw,str) or len(raw.encode())>max_bytes:raise ValueError("Structured output unavailable")
         value=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite)
-        try:return schema.model_validate(value,strict=True,extra="forbid")
+        try:return schema.model_validate(value,strict=True)
         except ValidationError:raise ValueError("Structured output failed validation") from None
