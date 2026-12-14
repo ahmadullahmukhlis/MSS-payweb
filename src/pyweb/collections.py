@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from itertools import chain, islice
 from functools import reduce
-from statistics import mean
+from statistics import mean, median
 
 
 def data_get(value,key,default=None):
@@ -61,6 +61,35 @@ class Collection:
         return next((item for item in self if callback is None or callback(item)),default)
     def last(self,callback=None,default=None):
         return next((item for item in reversed(self._items) if callback is None or callback(item)),default)
+    def first_or_fail(self, callback=None):
+        missing = object()
+        value = self.first(callback, default=missing)
+        if value is missing:
+            raise LookupError('No matching collection item')
+        return value
+
+    def sole(self, callback=None):
+        matches = (item for item in self if callback is None or callback(item))
+        missing = object()
+        first = next(matches, missing)
+        if first is missing:
+            raise LookupError('No matching collection item')
+        if next(matches, missing) is not missing:
+            raise ValueError('Multiple matching collection items')
+        return first
+
+    def sliding(self, size, step=1):
+        size = _count(size, positive=True)
+        step = _count(step, positive=True)
+        return Collection(Collection(self._items[i:i + size])
+                          for i in range(0, len(self) - size + 1, step))
+
+    def median(self, key=None):
+        return median(map(_selector(key), self)) if self._items else None
+
+    def zip(self, *sources, strict=False):
+        return Collection(zip(self, *sources, strict=strict))
+
     def contains(self,value):return value in self._items
     def every(self,callback):return all(map(callback,self))
     def some(self,callback):return any(map(callback,self))
@@ -117,5 +146,21 @@ class LazyCollection:
                 if not batch:return
                 yield Collection(batch)
         return LazyCollection(batches())
+    def first_or_fail(self, callback=None):
+        for item in self:
+            if callback is None or callback(item):
+                return item
+        raise LookupError('No matching collection item')
+
+    def sole(self, callback=None):
+        matches = (item for item in self if callback is None or callback(item))
+        missing = object()
+        first = next(matches, missing)
+        if first is missing:
+            raise LookupError('No matching collection item')
+        if next(matches, missing) is not missing:
+            raise ValueError('Multiple matching collection items')
+        return first
+
     def collect(self):return Collection(self)
     def all(self):return list(self)
