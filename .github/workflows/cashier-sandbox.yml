@@ -1,0 +1,23 @@
+name: Stripe sandbox read-only contracts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q --tb=short tests/test_cashier_sandbox.py
+        env:
+          PYWEB_STRIPE_SANDBOX_CHECK: '1'
+          PYWEB_STRIPE_TEST_SECRET: ${{ secrets.PYWEB_STRIPE_TEST_SECRET }}
+          PYWEB_STRIPE_TEST_CUSTOMER: ${{ secrets.PYWEB_STRIPE_TEST_CUSTOMER }}
+          PYWEB_STRIPE_TEST_PAYMENT: ${{ secrets.PYWEB_STRIPE_TEST_PAYMENT }}
+          PYWEB_STRIPE_TEST_SETUP: ${{ secrets.PYWEB_STRIPE_TEST_SETUP }}
