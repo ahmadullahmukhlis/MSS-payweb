@@ -1,0 +1,2 @@
+# Personal token management
+Mount personal_token_router with the configured PersonalTokens service, authenticated web guard and a recent-authentication dependency such as RecentConfirmation.require(). Both dependencies must enforce session CSRF on unsafe requests. Issuance returns a raw token only once with no-store headers; listing never exposes the credential. Mutations require recent authentication and service policy. Install the personal token schema before mounting.
