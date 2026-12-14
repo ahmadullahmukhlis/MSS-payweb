@@ -42,6 +42,8 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
     def revoke(session,uid):
         session.execute(delete(Token).where(Token.user_id==uid))
         session.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
+        from .account_token_revocation import revoke_personal_tokens
+        revoke_personal_tokens(session,uid)
     def confirm(session,uid,data):
         user=session.get(User,uid)
         try:valid=auth.hasher.verify(user.password_hash if user else auth.dummy,data.password)

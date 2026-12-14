@@ -1,0 +1,2 @@
+# Account security revocation
+Password recovery and Fortify credential/session revocation now also remove the affected user's standalone personal tokens when that optional table is installed. Deletion is in the same database transaction as the existing session/token revocation. Missing optional schema is a no-op; database failures propagate rather than silently preserving credentials. This change does not cancel an already authorized in-flight operation. Test full password-reset and MFA flows before production deployment.

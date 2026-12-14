@@ -47,6 +47,8 @@ class Accounts:
             uid=self.consume(s,raw,'reset-password'); s.get(User,uid).password_hash=PasswordHasher().hash(password)
             s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='reset-password'))
             s.execute(delete(Token).where(Token.user_id==uid)); s.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
+            from .account_token_revocation import revoke_personal_tokens
+            revoke_personal_tokens(s,uid)
     @staticmethod
     def new_secret(): return base64.b32encode(secrets.token_bytes(20)).decode()
     @staticmethod
