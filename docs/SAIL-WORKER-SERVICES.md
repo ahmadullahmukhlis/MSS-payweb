@@ -1,0 +1,2 @@
+# Local worker overlay
+Generate compose.workers.json using sail_workers.write in an initialized development application. It reuses the generated app service build, environment and dependencies without publishing worker ports. Add the overlay with a second Compose -f argument and review the application worker/scheduler entrypoints before starting. Do not run workers against production databases. This is a development configuration generator, not a production autoscaler.
