@@ -41,7 +41,8 @@ class Container:
                 return self._instances[key]
             if key not in self._bindings:
                 raise KeyError(key)
-            factory, lifetime = self._bindings[key]
+            binding = self._bindings[key]
+            factory, lifetime = binding
             stack = self._resolving.get()
             if any(k == key for k, _ in stack):
                 raise RuntimeError(f'Circular dependency: {key!r}')
@@ -52,14 +53,16 @@ class Container:
                 if scope is None:
                     raise RuntimeError('Scoped dependency requires an active scope')
                 if key in scope:
-                    return scope[key]
+                    cached_binding, cached_value = scope[key]
+                    if cached_binding is binding:
+                        return cached_value
             token = self._resolving.set(stack + ((key, lifetime),))
             try:
                 value = factory(self)
                 if lifetime == 'singleton':
                     self._instances[key] = value
                 elif lifetime == 'scoped':
-                    scope[key] = value
+                    scope[key] = (binding, value)
                 return value
             finally:
                 self._resolving.reset(token)
