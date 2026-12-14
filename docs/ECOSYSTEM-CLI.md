@@ -1,0 +1,3 @@
+# Ecosystem CLI
+
+Run python -m pyweb.ecosystem_cli echo:install assets to install the browser client; project:install /trusted/parent name --frontend angular for explicit scaffolding; wayfinder:generate routes.ts orders.show to export named routes from a trusted project; and schema:install passport to install an explicitly selected optional schema. Existing output files are not overwritten. Schema setup is intended for controlled local setup; ensure required parent tables exist and use versioned reviewed migrations for production changes. The schema command imports the current trusted project. Optional Paddle schema installation will be wired after its separate implementation is merged.
