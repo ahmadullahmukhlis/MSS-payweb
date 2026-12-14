@@ -1,0 +1,3 @@
+# Extend Cashier Stripe with authorized invoice lifecycle transitions
+
+InvoiceBilling extends the existing authorized StripeBilling adapter with finalize, void and mark_uncollectible transitions. Provider ownership is checked before writes, idempotency keys are scoped, and already-target-state requests return the current summary. Finalization explicitly disables automatic advancement; use existing pay_invoice or recovery workflows afterward. The narrow transition policy intentionally excludes exceptional Stripe state transitions. Real sandbox and webhook reconciliation testing remains required.
