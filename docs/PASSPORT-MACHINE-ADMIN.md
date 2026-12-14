@@ -1,0 +1,2 @@
+# Machine client administration
+Instantiate MachineClientAdmin(credentials, policy) and expose only through trusted operator services. Inventory returns active count and latest expiration, not raw tokens or digests. revoke_all deletes the selected client's existing grants, including expired grants. It does not disable new issuance: remove or rotate the client secret across issuers before revocation when responding to compromise. In-flight requests and concurrent issuance require separate operational controls. The policy checks actor, client ID and action.
