@@ -1,0 +1,2 @@
+# Conditional prompt forms
+Collect named answers from trusted Question definitions, using earlier answers to conditionally skip questions. Validate each answer and explicitly confirm before returning settings. A declined form returns None and the function performs no external changes. Password collection is intentionally excluded from the resulting settings dictionary; use the existing secure password prompt separately.
