@@ -1,0 +1,2 @@
+# Queue backlog by job name
+Call `job_backlog(queue, actor, ['mail'], authorize)` with trusted registered names and an explicit operator policy. Pending includes delayed work; due includes pending jobs whose availability is at or before the report time. Running leases, waiting chain steps, and failed jobs are counted separately. Only aggregate fields are selected. This is a snapshot, not a queue execution or delivery guarantee.
