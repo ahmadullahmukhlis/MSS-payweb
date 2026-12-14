@@ -1,0 +1,2 @@
+# Safe route parameters
+Generated route builders validate strings and finite numeric values before URL encoding. Empty values, dot segments, slash/backslash and control characters are rejected rather than letting browser path normalization reinterpret a route. This intentionally supports single path segments, not arbitrary catch-all paths. Server-side routing and authorization remain necessary. Regenerate previous route maps to receive the validation.
