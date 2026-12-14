@@ -1,0 +1,2 @@
+# Pulse metrics
+Mount pulse_router with a trusted authenticated operator dependency and policy. Bounded time buckets report request counts, server error counts and average duration, with empty buckets explicitly zero-filled. The current bucket is incomplete; the separate summary uses a rolling window. Data is retained diagnostic metadata, not a complete traffic census. Verify aggregate SQL on supported databases before release.
