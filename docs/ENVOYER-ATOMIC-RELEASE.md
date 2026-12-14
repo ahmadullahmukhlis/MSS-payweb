@@ -1,0 +1,3 @@
+# Local release activation
+
+Prepare immutable release directories under a dedicated deployment root/release(s) layout (the actual directory must be named releases). Releases.activate(name, check=...) runs an explicit preactivation check and atomically replaces the current symlink, serialized by a POSIX file lock. Save the returned previous release name for explicit rollback. Releases.rollback uses the same checks. Restrict write permissions to the deployment account; this is not a security boundary against other writers to the same directory. Worker restart, health validation after switching, backward-compatible migrations, secret sharing, remote orchestration and retention are operator responsibilities. Symlink activation alone does not guarantee zero downtime.
