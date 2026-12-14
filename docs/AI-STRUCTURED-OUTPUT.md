@@ -1,0 +1,2 @@
+# Structured AI output
+StructuredProvider.generate sends an explicit JSON schema to compatible Chat Completions providers and validates the completed response with Pydantic. Use schemas supported by the chosen provider, normally with required fields and forbidden extra properties. Duplicate JSON keys, nonfinite constants, incomplete and refused responses fail closed. Model output is untrusted even when it satisfies the schema; independently authorize side effects. Provider-specific compatibility, token billing and live tests remain separate.
