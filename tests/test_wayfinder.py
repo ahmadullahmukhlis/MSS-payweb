@@ -13,7 +13,7 @@ def test_named_route_generation():
     output = generate_typescript(app, names=['orders.show', 'orders.store'])
     assert '["orders.show"]' in output
     assert '"order_id": string | number' in output
-    assert 'encodeURIComponent(String(params["order_id"]))' in output
+    assert 'pathParameter(params["order_id"])' in output
     assert 'method: "POST" = "POST"' in output
     assert generate_typescript(app, names=['orders.store', 'orders.show']) == output
     with pytest.raises(ValueError):
