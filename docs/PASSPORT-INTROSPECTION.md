@@ -1,0 +1,2 @@
+# Machine introspection
+Mount introspection_router beside MachineCredentials.router. The introspection endpoint accepts form-encoded token and existing HTTP Basic client authentication; tokens belonging to another client return inactive. The operator-only revoke_client helper removes that client's machine grants without touching user sessions. Rotate credentials separately. No public token inspection or user OAuth introspection is added. Use TLS and shared rate limits.
