@@ -1,0 +1,3 @@
+# Add Homestead-inspired local virtual machine development workflow
+
+Create VM(box, box_version) using a reviewed Vagrant box and exact version. Write the Vagrantfile to a dedicated empty development directory, then call run(directory, 'up') and 'ssh'. The forwarded application port binds only to loopback; host project directory sharing is disabled by default to avoid exposing credentials. Install Python and copy only reviewed project files into the guest, then run the framework there. Vagrant and VirtualBox are external prerequisites; no hypervisor installation, automatic OS provisioning or live VM test is included.
