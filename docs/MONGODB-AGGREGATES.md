@@ -1,0 +1,2 @@
+# Document aggregates
+Use count, aggregate and distinct with an existing Query. Every pipeline begins with its tenant-scoped predicate. Numerical aggregation excludes nonnumeric fields; distinct is bounded and unordered, including null for missing fields. Configure appropriate indexes and MongoDB operation limits in production. Raw pipelines are not accepted. Real MongoDB integration verification remains required.
