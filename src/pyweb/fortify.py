@@ -1,4 +1,5 @@
 """Fortify-inspired account workflows with application-owned mail delivery."""
+import hashlib, logging
 from fastapi import APIRouter,Depends,HTTPException,Request,Response
 from pydantic import BaseModel,Field,ConfigDict
 from sqlalchemy import delete,select
@@ -25,10 +26,14 @@ class Change(Confirm):
     new_password:str=Field(min_length=12,max_length=256)
     password_confirmation:str=Field(min_length=12,max_length=256)
 
-def fortify_router(auth,deliver,*,limiter):
+def fortify_router(auth,deliver,*,limiter,account_limiter=None):
     """deliver(email,purpose,token) must securely enqueue mail, never log tokens."""
     router=APIRouter(prefix="/account",tags=["account"])
     db=auth.db
+    account_limiter=limiter if account_limiter is None else account_limiter
+    def allowed_reset(email):
+        key=hashlib.sha256(email.casefold().encode()).hexdigest()
+        return account_limiter.allow('account:reset:'+key) is True
     def limited(request:Request):
         if not limiter.allow("account:"+ (request.client.host if request.client else "unknown")):
             raise HTTPException(429,"Too many attempts")
@@ -47,13 +52,16 @@ def fortify_router(auth,deliver,*,limiter):
     @router.post("/password/forgot",status_code=202,dependencies=[Depends(limited)])
     def forgot(data:Email,response:Response):
         no_cache(response)
+        accepted={"message":"If eligible, instructions will be sent"}
+        if not allowed_reset(data.email): return accepted
         with db.transaction() as session:
             user=session.scalar(select(User).where(User.email==data.email.casefold()))
             identity=(user.id,user.email) if user else None
         if identity:
             token=auth.accounts.issue(identity[0],"reset-password",900)
-            deliver(identity[1],"reset-password",token)
-        return {"message":"If eligible, instructions will be sent"}
+            try: deliver(identity[1],"reset-password",token)
+            except Exception: logging.getLogger(__name__).warning('Password recovery delivery failed')
+        return accepted
     @router.post("/password/reset",dependencies=[Depends(limited)])
     def reset(data:Reset,response:Response):
         no_cache(response)
