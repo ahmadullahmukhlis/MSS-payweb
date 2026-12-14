@@ -1,0 +1,2 @@
+# Authorized search hydration
+Use search_models to recover authoritative ORM records from ranked search candidates. It applies an explicit current database scope and soft-delete predicate before projecting records, preserving ranking but excluding stale or forbidden hits. Pages may contain fewer results than requested; do not expose raw search counts as authorized counts. Index separation remains necessary because search engines receive indexed data.
