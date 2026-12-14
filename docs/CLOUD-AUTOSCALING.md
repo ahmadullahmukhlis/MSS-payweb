@@ -1,0 +1,2 @@
+# Workload autoscaling
+Use cloud_scaling.manifests to extend the existing private workload with CPU-based HPA and a PodDisruptionBudget. Requires a working resource metrics API and appropriate cluster capacity. The deployment omits a fixed replica count when HPA is selected; initial rollout may briefly have one replica. Review migration behavior if switching an existing deployment to HPA. PDBs cover voluntary disruptions only. This is a manifest generator, not a managed hosting service.
