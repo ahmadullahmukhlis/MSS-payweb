@@ -1,0 +1,35 @@
+name: Companion distribution validation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11','3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install build twine
+      - run: python -m build --outdir dist
+      - name: Build companion distributions
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for config in packages/*/pyproject.toml; do
+            python -m build "${config%/pyproject.toml}" --outdir "$PWD/dist"
+          done
+      - run: python -m twine check dist/*
+      - name: Verify installed wheels in clean environment
+        run: |
+          python -m venv /tmp/pyweb-wheel-check
+          /tmp/pyweb-wheel-check/bin/python -m pip install --find-links "$PWD/dist" dist/*.whl
+          /tmp/pyweb-wheel-check/bin/python scripts/check_companion_wheels.py
+          /tmp/pyweb-wheel-check/bin/python -m pip check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-wheels-${{ matrix.python }}
+          path: dist/*

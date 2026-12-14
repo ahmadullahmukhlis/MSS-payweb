@@ -1,0 +1,2 @@
+# Distribution validation
+The companion workflow discovers packages/*/pyproject.toml, builds wheels and sdists plus the core, checks metadata and installs all wheels in an isolated virtual environment. The smoke script checks version consistency and public imports; pip check validates dependencies. On a branch without companions the core-only check is intentional. Merging companion PRs enables their automatic validation. No upload to PyPI occurs. A trusted publishing configuration and successful builds are still required.
