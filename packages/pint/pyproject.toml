@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "mss-pyweb-pint"
+version = "0.4.0a3"
+description = "Python formatting, linting, presets and changed-file quality checks"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["mss-pyweb==0.4.0a3","ruff>=0.11,<1"]
+[tool.setuptools.packages.find]
+where = ["src"]
