@@ -9,3 +9,6 @@ from pyweb.telescope_retention import prune_batch
 from pyweb.telescope_trace_summary import trace_summary
 from pyweb.telescope_request_detail import request_detail
 __all__ += ["request_slo","prune_batch","trace_summary","request_detail"]
+from pyweb.telescope_reports_api import reports_router
+from pyweb.telescope_query_budget import query_budget
+__all__ += ["reports_router","query_budget"]
