@@ -1,5 +1,6 @@
 """Request-independent, JSON-based translation with explicit locale fallback."""
 import json
+from decimal import Decimal
 import re
 from pathlib import Path
 from threading import RLock
@@ -47,3 +48,39 @@ class Translator:
         candidates = dict.fromkeys((locale, locale.split('-')[0], self.fallback))
         message = next((catalog[key] for language in candidates if key in (catalog := self.catalog(language))), key)
         return _PARAMETER.sub(lambda match: str(parameters.get(match.group(1), match.group(0))), message)
+
+    def choice(self, key, count, *, locale=None, rule=None, **parameters):
+        """Resolve flat catalog plural keys using a locale-aware category rule.
+
+        A custom rule receives (Decimal count, normalized locale) and returns
+        a CLDR category name. The default deliberately supports English only.
+        """
+        if isinstance(count, bool) or not isinstance(count, (int, float, Decimal)):
+            raise TypeError('Expected a numeric count')
+        number = Decimal(str(count))
+        if not number.is_finite():
+            raise ValueError('Expected a finite count')
+        locale = self._locale(locale or self.fallback)
+        candidates = dict.fromkeys((locale, locale.split('-')[0], self.fallback))
+        categories = {'zero', 'one', 'two', 'few', 'many', 'other'}
+        parameters['count'] = count
+        for language in candidates:
+            catalog = self.catalog(language)
+            if not any(f'{key}.{category}' in catalog for category in categories):
+                continue
+            if rule is None:
+                if language.split('-')[0] != 'en':
+                    raise ValueError('Provide a plural rule for non-English catalogs')
+                category = 'one' if abs(number) == 1 and number.as_tuple().exponent >= 0 else 'other'
+            else:
+                category = rule(number, language)
+            if category not in categories:
+                raise ValueError('Invalid plural category')
+            message = catalog.get(f'{key}.{category}', catalog.get(f'{key}.other'))
+            if message is None:
+                raise ValueError('Plural catalog requires the selected category or other')
+            return _PARAMETER.sub(
+                lambda match: str(parameters.get(match.group(1), match.group(0))),
+                message,
+            )
+        return self.get(key, locale=locale, **parameters)
