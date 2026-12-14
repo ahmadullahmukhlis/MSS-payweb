@@ -43,6 +43,16 @@ class CachedPlans:
     def invalidate(self,principal,customer,subscription):
         self.plans.billing._permit(principal,customer,"subscription_entitlements:invalidate")
         identifier(subscription,"sub")
-        with self.db.transaction() as s:
-            row=s.get(Snapshot,(customer,subscription),with_for_update=True)
-            if row is not None:row.capabilities="[]";row.observed=max(row.observed,int(self.clock()*1000000));row.expires=0
+        stamp=int(self.clock()*1000000)
+        for attempt in range(2):
+            try:
+                with self.db.transaction() as s:
+                    row=s.get(Snapshot,(customer,subscription),with_for_update=True)
+                    if row is None:
+                        s.add(Snapshot(customer=customer,subscription=subscription,capabilities="[]",observed=stamp,expires=0))
+                        s.flush()
+                    elif row.observed<=stamp:
+                        row.capabilities="[]";row.observed=stamp;row.expires=0
+                return
+            except IntegrityError:
+                if attempt:raise

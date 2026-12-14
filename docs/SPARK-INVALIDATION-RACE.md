@@ -1,0 +1,2 @@
+# Entitlement invalidation ordering
+Invalidating a missing snapshot now records an empty tombstone. An older in-flight refresh cannot overwrite that tombstone. Concurrent first inserts retry once after an integrity conflict; a newer observation remains authoritative. Retain tombstones until the maximum in-flight provider request time has passed. Verify concurrent behavior on the production database and synchronize clocks between workers.
