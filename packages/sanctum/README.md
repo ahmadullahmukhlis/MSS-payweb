@@ -1,0 +1,2 @@
+# MSS PyWeb Sanctum
+Separately installable companion distribution exposing scoped token delegation, standalone personal tokens and stateful authentication. Build using python -m build packages/sanctum. Install alongside the matching mss-pyweb core wheel. These APIs reuse the core implementations and do not duplicate security code. This package has not been published to PyPI. Explicit application policies and database migrations remain required.
