@@ -1,0 +1,2 @@
+# Request service-level objectives
+`request_slo(db, route='/orders/{id}', minutes=60, latency_ms=500, target_basis_points=9900)` summarizes retained samples for an exact route template. A sample fails once if 5xx, incomplete, or above latency threshold; 4xx alone is not counted as server failure. A no-sample result is unknown, not healthy. Counts are SQL aggregates, not raw payloads. Protect reports with an operator policy; sampling and retention prevent these figures from representing guaranteed production availability.
