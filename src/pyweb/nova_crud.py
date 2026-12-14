@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from fastapi import APIRouter,Depends,HTTPException,Response
 from pydantic import BaseModel,ValidationError
+from sqlalchemy import select
 from .nova_actions import RecordActions
 from .nova_resources import AdminResources
 @dataclass(frozen=True)
@@ -34,6 +35,13 @@ class CRUD:
             else:
                 _,row=self.records._record(s,user,name,identity,operation,lock=True)
                 mutation.handler(s,user,row,value);s.flush()
+            if operation=="delete":
+                # Verify by primary key rather than the user's scope: changing
+                # ownership must not masquerade as deletion.
+                remaining=s.scalar(select(resource.model).where(resource.pk==identity)
+                    .execution_options(populate_existing=True))
+                if remaining is not None and getattr(remaining,"deleted_at",None) is None:
+                    raise HTTPException(409,"Record was not deleted")
             if operation!="delete":
                 # Recheck the output scope after writes, rolling back unauthorized changes.
                 _,row=self.records._record(s,user,name,identity,operation)
