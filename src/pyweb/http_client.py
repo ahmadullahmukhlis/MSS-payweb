@@ -1,5 +1,7 @@
 """Fluent HTTP client for trusted service origins, backed by HTTPX."""
 from .watcher_hooks import observed, run_scheduled
+from .http_response_stream_budget import bounded_chunks
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import math
 import time
@@ -105,6 +107,34 @@ class ServiceHttp:
                 response.close()
             time.sleep(opts.delay)
         raise AssertionError('Unreachable')
+
+    @contextmanager
+    def stream(self, path, *, params=None, max_bytes=8 * 1024 * 1024):
+        """Yield (response, raw-chunk iterator) with a strict wire-byte budget.
+
+        This GET-only API never retries or follows redirects. Non-identity
+        encodings are rejected to prevent hidden decompression expansion.
+        """
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError('Invalid stream byte budget')
+        url = self.base + _path(path)
+        opts = self._options
+        headers = httpx.Headers(opts.headers)
+        headers['Accept-Encoding'] = 'identity'
+        with self.client.stream('GET', url, params=params, headers=headers,
+                                timeout=opts.timeout, auth=opts.auth,
+                                follow_redirects=False) as response:
+            encoding = response.headers.get('content-encoding', 'identity')
+            if encoding.strip().lower() != 'identity':
+                raise ValueError('Unsupported stream content encoding')
+            length = response.headers.get('content-length')
+            if length is not None:
+                if not length.isascii() or not length.isdecimal() or len(length) > 20:
+                    raise ValueError('Invalid stream content length')
+                if int(length) > max_bytes:
+                    raise ValueError('Stream byte budget exceeded')
+
+            yield response, bounded_chunks(response.iter_raw(), max_bytes=max_bytes)
 
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
     def post(self,path,**kwargs):return self.request('POST',path,**kwargs)
