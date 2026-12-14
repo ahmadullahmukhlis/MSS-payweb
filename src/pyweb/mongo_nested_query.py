@@ -25,5 +25,8 @@ def query_nested(store,filters,*,allowed,after=None,limit=20):
         identity=row["_id"]
         if not isinstance(identity,str) or not identity.startswith(store.tenant+":"):
             raise ValueError("Invalid stored identity")
-        data.append({"id":_key(identity.split(":",1)[1]),"version":row["version"],"document":store._data(row["document"])})
+        version=row.get("version")
+        if type(version) is not int or not 0<=version<2**53:
+            raise ValueError("Invalid stored version")
+        data.append({"id":_key(identity.split(":",1)[1]),"version":version,"document":store._data(row["document"])})
     return {"data":data,"next_after":data[-1]["id"] if len(rows)>limit else None}
