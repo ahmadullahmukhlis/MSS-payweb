@@ -1,0 +1,3 @@
+# Queue alert notifications
+
+Install AlertState with the queue history and job tables. Register a notification handler and invoke publish from a scheduled operator task. Alerts and recoveries enqueue only when the stored state changes; insufficient samples do not clear an existing alert. Database state and enqueue are transactional. Run one scheduler per namespace or use your existing distributed scheduler lock; row-lock behavior varies by database. External notification delivery remains at-least-once and must deduplicate by namespace/code/observed_at. No payload data or exception strings are delivered.
