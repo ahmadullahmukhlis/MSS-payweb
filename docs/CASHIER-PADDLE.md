@@ -1,0 +1,3 @@
+# Add Paddle Billing checkout, subscription and webhook adapter
+
+PaddleBilling defaults to sandbox. Pass trusted server-side API credentials and a catalog of price IDs. checkout creates an automatic transaction for a server-resolved customer, subscription checks ownership, and change supports pause, cancel and immediate resume. Do not accept customer identifiers directly from untrusted clients. Verify webhooks using the original bytes, endpoint-specific secret and Paddle-Signature header before processing; use durable event-ID deduplication and ordering in your application. This adapter does not yet provide durable subscription state, invoice/refund services or live provider verification. Do not blindly retry transaction creation.
