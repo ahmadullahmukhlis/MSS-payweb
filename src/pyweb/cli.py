@@ -41,12 +41,19 @@ def generate(kind,name):
     return target
 
 def main(argv=None):
+    # Delegate this namespace before application discovery or argparse processing.
+    values=list(sys.argv[1:] if argv is None else argv)
+    if values and values[0]=="ecosystem":
+        from .ecosystem_cli import main as ecosystem
+        return ecosystem(values[1:])
+    argv=values
     from .console import Console, generate_command, command_inventory
     console=Console()
     parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
     parser.add_argument('--version',action='version',version=__version__)
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    sub.add_parser('ecosystem',help='Install ecosystem assets, schemas and generated routes')
     sub.add_parser('new:interactive',help='Create a project using interactive prompts')
     p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
