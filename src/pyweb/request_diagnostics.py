@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from starlette.concurrency import run_in_threadpool
 from .database import Model
 from .watcher_hooks import muted
+from .log_context import ensure_request_id
 
 METHODS = ('GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS','TRACE','CONNECT')
 
@@ -93,7 +94,7 @@ class RequestDiagnosticsMiddleware:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http' or any(scope['path']==p or scope['path'].startswith(p+'/') for p in self.exclude) or secrets.randbelow(100)>=self.diagnostics.sample_percent:
             return await self.app(scope,receive,send)
-        request_id=secrets.token_hex(16)
+        request_id=ensure_request_id(scope)
         if self.diagnostics.watchers is not None:
             async with self.diagnostics.watchers.capture_async(request_id):
                 return await self._recorded(scope,receive,send,request_id)
