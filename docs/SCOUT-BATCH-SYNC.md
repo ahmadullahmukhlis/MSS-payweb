@@ -1,0 +1,2 @@
+# Transactional search dispatch
+Use enqueue_batch(sync, session, ids) inside the same transaction as the business mutation. It validates up to 500 distinct positive integer identities and enqueues one existing SearchSync job per identity. Each job independently reloads the authoritative row and applies the configured index scope. Write the business change before dispatch on SQLite; pysqlite legacy transaction mode can release a savepoint before an outer write transaction starts. Jobs remain at-least-once and provider verification is required.
