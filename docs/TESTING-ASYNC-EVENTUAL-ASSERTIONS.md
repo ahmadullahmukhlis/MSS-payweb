@@ -1,0 +1,3 @@
+# Asynchronous eventual assertions
+
+Use `await eventually_async(assertion, timeout=2, interval=.05)` for an async assertion that checks an eventually consistent service, queue, or event. Only AssertionError is retried; all other errors and caller cancellation propagate. The deadline bounds the whole operation, including an awaited attempt, provided the assertion cooperates with cancellation. On deadline expiry the most recent assertion failure is raised, or TimeoutError if none has occurred. Use a side-effect-free assertion and do not catch cancellation inside it. The existing synchronous helper remains unchanged.
