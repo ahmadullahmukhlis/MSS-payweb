@@ -1,0 +1,24 @@
+"""Local bounded embedding cache with explicit provider/model namespace."""
+import hashlib,math,threading
+from collections import OrderedDict
+class EmbeddingCache:
+    def __init__(self,provider,*,namespace,dimensions,max_entries=256):
+        if not callable(getattr(provider,"embed",None)) or not isinstance(namespace,str) or not 1<=len(namespace)<=128:raise ValueError("Trusted provider namespace required")
+        if type(dimensions) is not int or not 1<=dimensions<=4096 or type(max_entries) is not int or not 1<=max_entries<=4096:raise ValueError("Invalid cache budget")
+        self.provider,self.namespace,self.dimensions,self.max_entries=provider,namespace,dimensions,max_entries
+        self._data=OrderedDict();self._lock=threading.Lock()
+    def embed(self,text):
+        if not isinstance(text,str) or not text.strip() or len(text.encode())>65536:raise ValueError("Invalid input")
+        key=hashlib.sha256((self.namespace+"\0"+text).encode()).digest()
+        with self._lock:
+            if key in self._data:
+                self._data.move_to_end(key);return list(self._data[key])
+        value=self.provider.embed(text)
+        if not isinstance(value,(list,tuple)) or len(value)!=self.dimensions or any(type(v) not in (int,float) or not math.isfinite(v) for v in value):raise ValueError("Invalid embedding")
+        result=tuple(float(v) for v in value)
+        with self._lock:
+            self._data[key]=result;self._data.move_to_end(key)
+            while len(self._data)>self.max_entries:self._data.popitem(last=False)
+        return list(result)
+    def clear(self):
+        with self._lock:self._data.clear()
