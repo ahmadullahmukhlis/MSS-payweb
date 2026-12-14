@@ -1,0 +1,3 @@
+# Add opt-in MCP stdio server integration using official Python SDK
+
+Install the official supported v1 SDK with pip install 'mcp>=1,<2'. Register explicit trusted callables with typed arguments as Tool, Resource or Prompt, then call run_stdio(create_server(...)). This integrates the SDK protocol implementation rather than hand-writing JSON-RPC. Local stdio assumes a trusted process identity; tools must enforce their own resource authorization and avoid unsafe writes. Network authentication, remote clients and protocol conformance tests remain separate work. SDK-dependent tests skip when the optional SDK is absent.
