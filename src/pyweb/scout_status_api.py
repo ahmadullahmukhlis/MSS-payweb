@@ -2,6 +2,7 @@
 from fastapi import APIRouter,Depends,HTTPException,Response
 from .scout import MeiliEngine
 from .scout_health import index_health
+from .scout_search_errors import search_result
 
 def status_router(engine,current_user,authorize):
     if not isinstance(engine,MeiliEngine) or not callable(current_user) or not callable(authorize):
@@ -11,18 +12,14 @@ def status_router(engine,current_user,authorize):
     @router.get("/health")
     def health(response:Response,user=Depends(current_user)):
         response.headers.update(headers)
-        try:return index_health(engine,user,lambda u,i:authorize(u,"health",i,None))
-        except PermissionError:raise HTTPException(403,"Access denied",headers=headers) from None
-        except ValueError:raise HTTPException(502,"Invalid provider response",headers=headers) from None
+        return search_result(lambda:index_health(engine,user,lambda u,i:authorize(u,"health",i,None)),headers=headers)
     @router.get("/tasks/{uid}")
     def task(uid:int,response:Response,user=Depends(current_user)):
         response.headers.update(headers)
         if not 0<=uid<2**63:raise HTTPException(422,"Invalid task",headers=headers)
         if user is None or authorize(user,"task",engine.index,uid) is not True:
             raise HTTPException(403,"Access denied",headers=headers)
-        try:state=engine.task(uid)
-        except PermissionError:raise HTTPException(403,"Access denied",headers=headers) from None
-        except ValueError:raise HTTPException(502,"Invalid provider response",headers=headers) from None
+        state=search_result(lambda:engine.task(uid),headers=headers)
         if state not in ("enqueued","processing","succeeded","failed","canceled"):
             raise HTTPException(502,"Invalid provider response",headers=headers)
         return {"task":uid,"status":state}
