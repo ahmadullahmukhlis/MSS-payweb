@@ -1,0 +1,2 @@
+# Ecosystem installation catalog
+The ecosystem CLI now installs Livewire transport and DOM bindings together, Precognition browser assets separately, and explicitly selected personal-token, Paddle, Horizon, Spark and presence schemas. Asset installation never overwrites existing files. Schema installation is intended for development or reviewed opt-in setup; prefer tracked migrations in production and verify existing dependencies. No provider is activated or external service called by installation alone.
