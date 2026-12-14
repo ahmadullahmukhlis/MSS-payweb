@@ -1,0 +1,3 @@
+# REST resource partial updates
+
+Resource registration now recognizes an optional `partial_update` controller action for HTTP PATCH. PUT continues to call `update`; PATCH never implicitly aliases the replacement action. The named route suffix is `.partial_update`. Use `only=['show', 'update', 'partial_update']` to select actions explicitly. Existing five-action controllers continue registering the original routes; default registration includes PATCH only when the controller implements it. Nested resources support the same action and retain the parent path parameter. Applications must enforce authorization and patch-specific validation in their controller.

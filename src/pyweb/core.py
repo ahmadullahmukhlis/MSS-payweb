@@ -21,8 +21,8 @@ class Router(APIRouter):
         name = name or path.strip('/').replace('/', '.')
         actions = {'index': ('GET', ''), 'store': ('POST', ''),
                    'show': ('GET', '/{id}'), 'update': ('PUT', '/{id}'),
-                   'destroy': ('DELETE', '/{id}')}
-        selected = tuple(actions) if only is None else tuple(only)
+                   'destroy': ('DELETE', '/{id}'), 'partial_update': ('PATCH', '/{id}')}
+        selected = tuple(action for action in actions if action != 'partial_update' or callable(getattr(controller, action, None))) if only is None else tuple(only)
         if len(set(selected)) != len(selected) or any(action not in actions for action in selected):
             raise ValueError('Unknown or duplicate resource action')
         endpoints = [(action, getattr(controller, action, None)) for action in selected]
