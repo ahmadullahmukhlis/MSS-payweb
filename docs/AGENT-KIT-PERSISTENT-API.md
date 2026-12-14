@@ -1,0 +1,3 @@
+# Add authenticated persistent Agent Kit application API
+
+Mount agent_kit_router with the existing Auth, AgentRegistry, AgentRuns and an explicit rate/admission policy. It creates an owner-scoped persistent run, invokes typed authorized tools and exposes the saved result only to its owner. Uses existing AgentRun schema; ensure migrations install that table. Responses are non-cacheable. Execution is synchronous; a process crash may leave a running record. Do not store sensitive answers without an application retention policy. Browser starter UI, asynchronous workers and recovery are not yet included.

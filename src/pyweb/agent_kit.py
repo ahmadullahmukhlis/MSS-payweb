@@ -1,0 +1,45 @@
+"""Owner-scoped agent runs built on the existing typed agent registry."""
+from fastapi import APIRouter, Depends, HTTPException, Response, Path
+from pydantic import BaseModel, ConfigDict, Field
+
+class Question(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=2000)
+
+SAFE = {"Cache-Control": "no-store"}
+
+def agent_kit_router(auth, registry, runs, admit):
+    if not callable(admit):
+        raise TypeError("Admission policy required")
+    router = APIRouter(prefix="/agent-kit")
+
+    @router.post("/runs", status_code=201)
+    def run(data: Question, response: Response, user=Depends(auth.current_user)):
+        if admit(user) is not True:
+            raise HTTPException(429, "Agent admission denied", headers=SAFE)
+        owner = str(user["id"])
+        identity = runs.start(owner)
+        if not runs.claim(owner, identity):
+            raise HTTPException(409, "Run unavailable", headers=SAFE)
+        try:
+            answer = registry.run(user, data.question)
+            if not isinstance(answer, str) or len(answer.encode("utf-8")) > 12000:
+                raise ValueError("Invalid answer")
+            if not runs.finish(owner, identity, {"answer": answer}):
+                raise RuntimeError("Run completion unavailable")
+        except Exception:
+            runs.finish(owner, identity, {"error": "Agent unavailable"}, failed=True)
+            raise HTTPException(502, "Agent unavailable", headers=SAFE) from None
+        response.headers.update(SAFE)
+        return {"id": identity, "state": "completed"}
+
+    @router.get("/runs/{identity}")
+    def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
+               user=Depends(auth.current_user)):
+        result = runs.get(str(user["id"]), identity)
+        if result is None:
+            raise HTTPException(404, "Run not found", headers=SAFE)
+        response.headers.update(SAFE)
+        return {"id": identity, **result}
+
+    return router
