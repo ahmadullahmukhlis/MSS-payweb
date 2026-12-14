@@ -1,0 +1,44 @@
+export async function authenticateExisting(kind, stripe, readState) {
+  if (!["payment", "setup"].includes(kind)) throw new Error("Invalid confirmation kind");
+  const before = await readState();
+  if (before.status !== "requires_action") return before.status;
+  if (typeof before.client_secret !== "string") throw new Error("Confirmation unavailable");
+  // The customer explicitly initiated this operation; the existing card is already attached.
+  const result = kind === "payment"
+    ? await stripe.confirmCardPayment(before.client_secret)
+    : await stripe.confirmCardSetup(before.client_secret);
+  // Never trust a client-side success response to fulfill an order.
+  const after = await readState();
+  if (result.error && after.status === "requires_action") throw new Error("Authentication incomplete");
+  return after.status;
+}
+function boot() {
+  const main = document.getElementById("confirmation");
+  if (!main) return;
+  const button = document.getElementById("confirm"), status = document.getElementById("status");
+  const endpoint = location.pathname.replace(/\/$/, "") + "/state";
+  const read = async () => {
+    const result = await fetch(endpoint, {credentials:"same-origin",cache:"no-store",redirect:"error",
+      headers:{"Accept":"application/json"}});
+    if (!result.ok) throw new Error("Confirmation unavailable");
+    return result.json();
+  };
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      if (typeof globalThis.Stripe !== "function") throw new Error("Stripe unavailable");
+      const state = await authenticateExisting(main.dataset.kind, globalThis.Stripe(main.dataset.key), read);
+      status.textContent = state === "succeeded" ? "Authentication completed. Your payment status has been verified."
+        : state === "processing" ? "Payment is processing. Check your account later."
+        : "Current status: " + state;
+      button.disabled = state !== "requires_action";
+    } catch {
+      status.textContent = "Authentication could not be completed. Please try again.";
+      button.disabled = false;
+    }
+  });
+}
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded",boot);
+  else boot();
+}
