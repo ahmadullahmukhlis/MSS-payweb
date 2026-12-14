@@ -75,3 +75,14 @@ def test_integrated_exports_resolve_to_core():
         assert name in companion.__all__
         assert getattr(companion,name) is getattr(importlib.import_module('pyweb.'+module),name)
     assert len(companion.__all__)==len(set(companion.__all__))
+
+
+def test_management_public_api():
+    import importlib
+    spec=importlib.util.spec_from_file_location("companion_management",Path(__file__).resolve().parents[1]/"packages/pennant/src/mss_pyweb_pennant/__init__.py")
+    companion=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(companion)
+    for module,source,public in [["pennant_admin_api","admin_router","admin_router"],["pennant_explain_api","explanation_router","explanation_router"],["pennant_explain","explain_feature","explain_feature"]]:
+        assert public in companion.__all__
+        assert getattr(companion,public) is getattr(importlib.import_module("pyweb."+module),source)
+    assert len(companion.__all__)==len(set(companion.__all__))
