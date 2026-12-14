@@ -39,11 +39,13 @@ class Documents:
 
     def create(self,values,*,identity=None):
         identity=secrets.token_hex(16) if identity is None else _key(identity)
-        self.collection.insert_one({**self._scope(identity),"version":0,**_fields(values,self.fields)})
+        document={**self._scope(identity),"version":0,**_fields(values,self.fields)}
+        self.collection.insert_one(document)
         return identity
 
     def get(self,identity):
-        return self._public(self.collection.find_one(self._scope(identity),self.projection))
+        scope=self._scope(identity)
+        return self._public(self.collection.find_one(scope,self.projection))
 
     def update(self,identity,version,values):
         if type(version) is not int or not 0<=version<2**53-1:
