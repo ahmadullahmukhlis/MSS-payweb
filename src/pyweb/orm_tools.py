@@ -18,8 +18,8 @@ def column(model, name):
     return getattr(model, name)
 
 
-def sync_call(fn, *args):
-    result = fn(*args)
+def sync_call(fn, *args, **kwargs):
+    result = fn(*args, **kwargs)
     if pyinspect.isawaitable(result):
         if pyinspect.iscoroutine(result): result.close()
         raise TypeError('Expected synchronous callback')

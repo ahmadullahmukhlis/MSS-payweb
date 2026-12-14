@@ -1,6 +1,6 @@
 """Explicit, scoped query selection helpers."""
 from datetime import date, datetime, timedelta
-from sqlalchemy import select, func, inspect, and_, or_, not_
+from sqlalchemy import select, func, inspect, and_, or_, not_, tuple_
 from .database import Query
 from .orm_tools import column, predicate, sync_call
 
@@ -79,12 +79,18 @@ def doesnt_exist(query):
 
 def find_many(query, identities):
     mapper = inspect(query.model)
-    if len(mapper.primary_key) != 1:
-        raise ValueError("Expected single primary key")
     if not isinstance(identities, (list, tuple)) or len(identities) > 500:
         raise ValueError("Expected up to 500 identities")
-    key = mapper.get_property_by_column(mapper.primary_key[0]).key
-    return query.where_in(key, identities).get()
+    keys = [mapper.get_property_by_column(pk).key for pk in mapper.primary_key]
+    if len(keys) == 1:
+        return query.where_in(keys[0], identities).get()
+    if len(identities) * len(keys) > 500:
+        raise ValueError("Composite identity parameter budget exceeded")
+    if any(not isinstance(identity, (list, tuple)) or len(identity) != len(keys)
+           or any(value is None for value in identity) for identity in identities):
+        raise ValueError("Invalid composite identity")
+    attrs = [column(query.model, key) for key in keys]
+    return query.filter(tuple_(*attrs).in_([tuple(identity) for identity in identities])).get()
 
 
 def simple_page(query, page=1, per_page=20):
