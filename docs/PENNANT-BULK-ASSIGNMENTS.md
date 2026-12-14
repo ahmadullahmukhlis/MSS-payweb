@@ -1,0 +1,2 @@
+# Bulk overrides
+`change_assignments(features, actor, [(name, subject, True), (other, subject, None)], authorize)` validates a maximum of 100 unique keys, then applies all changes in one transaction. None removes an override; False persists a disabled override. Authorize each change using a trusted policy. A denial or database error rolls back the entire batch. Concurrent inserts may require retry by the caller; this function does not promise exactly-once audit delivery.
