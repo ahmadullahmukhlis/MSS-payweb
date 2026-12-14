@@ -39,7 +39,13 @@ class CachedPlans:
             row=s.get(Snapshot,(customer,subscription))
             if row is None or row.expires<=int(self.clock()*1000000):return frozenset()
             current=frozenset().union(*self.plans.plans.values())
-            return frozenset(json.loads(row.capabilities))&current
+            try:
+                values=json.loads(row.capabilities)
+            except (TypeError,ValueError,RecursionError):
+                return frozenset()
+            if not isinstance(values,list) or len(values)>10000 or any(not isinstance(v,str) for v in values):
+                return frozenset()
+            return frozenset(values)&current
     def invalidate(self,principal,customer,subscription):
         self.plans.billing._permit(principal,customer,"subscription_entitlements:invalidate")
         identifier(subscription,"sub")
