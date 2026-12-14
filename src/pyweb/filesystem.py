@@ -23,12 +23,14 @@ class Storage:
                 raise ValueError('Symbolic links are not supported')
         return current
 
-    def put(self, name, data):
+    def put(self, name, data, *, overwrite=True):
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError('Expected bytes')
-        self.put_stream(name, (data,))
+        self.put_stream(name, (data,), overwrite=overwrite)
 
-    def put_stream(self, name, chunks, *, max_bytes=None):
+    def put_stream(self, name, chunks, *, max_bytes=None, overwrite=True):
+        if type(overwrite) is not bool:
+            raise ValueError('Expected boolean overwrite policy')
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
             raise ValueError('Invalid byte limit')
         destination = self.path(name)
@@ -47,7 +49,12 @@ class Storage:
                     stream.write(chunk)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, destination)
+            if overwrite:
+                os.replace(temporary, destination)
+            else:
+                # Publish a fully written file only if the destination is absent.
+                # Linking within the same directory is atomic; no exists/rename race.
+                os.link(temporary, destination)
         finally:
             Path(temporary).unlink(missing_ok=True)
         return total
@@ -68,9 +75,10 @@ class Storage:
         info = path.stat()
         return {'size': info.st_size, 'modified_at': info.st_mtime}
 
-    def copy(self, source, destination):
+    def copy(self, source, destination, *, overwrite=True):
         with self.open_read(source) as stream:
-            return self.put_stream(destination, iter(lambda: stream.read(65536), b''))
+            return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
+                                   overwrite=overwrite)
 
     def move(self, source, destination):
         source = self.path(source)
