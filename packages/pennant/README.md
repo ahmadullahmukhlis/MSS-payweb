@@ -27,3 +27,7 @@ to enforce resource authorization independently. Existing persistent assignment
 overrides are shared across rollout namespaces; namespace changes affect
 bucketing only. The companion is a preview, not a claim of complete Laravel
 Pennant compatibility.
+
+## Integrated runtime APIs
+
+Import `snapshot_router`, `change_assignments`, `require_features`, `assignment_page` directly from this companion. Existing authentication, data scope and policy requirements apply; consult the corresponding core service docs.
