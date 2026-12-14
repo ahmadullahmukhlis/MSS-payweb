@@ -14,6 +14,9 @@ from jinja2 import Environment, select_autoescape
 SAFE={'Vary':'X-Inertia','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
 KEY=re.compile(r'[A-Za-z_][A-Za-z0-9_-]{0,79}\Z')
 RESERVED={'__proto__','constructor','prototype'}
+CONTROL_HEADERS=('x-inertia','x-inertia-version','x-inertia-partial-component',
+                 'x-inertia-partial-data','x-inertia-partial-except','x-inertia-reset',
+                 'x-inertia-except-once-props','x-inertia-infinite-scroll-merge-intent')
 
 
 def key(value):
@@ -88,6 +91,11 @@ class Inertia:
         if type(clear_history) is not bool or (encrypt_history is not None and type(encrypt_history) is not bool):raise ValueError('Invalid history setting')
         try:url=local_url(request.url.path+('?' + request.url.query if request.url.query else ''))
         except ValueError:return Response(status_code=400,headers=SAFE)
+        # Reject ambiguous protocol metadata before evaluating any prop loaders.
+        for header in CONTROL_HEADERS:
+            values=request.headers.getlist(header)
+            if len(values)>1 or any(len(value)>8192 or any(ord(c)<32 or ord(c)==127 for c in value) for value in values):
+                return Response(status_code=400,headers=SAFE)
         inertia=request.headers.get('X-Inertia')=='true'
         if inertia and request.method=='GET' and request.headers.get('X-Inertia-Version') not in (None,self.version):return self.location(request,url)
         partial=inertia and request.headers.get('X-Inertia-Partial-Component')==component
