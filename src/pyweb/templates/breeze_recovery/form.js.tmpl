@@ -1,0 +1,25 @@
+"use strict";
+const form=document.querySelector("#account-form"), status=document.querySelector("#status");
+form.addEventListener("submit",async event=>{
+  event.preventDefault();
+  const data=Object.fromEntries(new FormData(form));
+  const button=form.querySelector("button");
+  if ("password_confirmation" in data && data.password!==data.password_confirmation) {
+    status.textContent="Passwords do not match."; return;
+  }
+  if(form.dataset.kind==="register") delete data.password_confirmation;
+  button.disabled=true;
+  try {
+    const result=await fetch(form.dataset.target,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
+      headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify(data)});
+    if(!result.ok) throw new Error("Request failed");
+    // Never persist or display the bearer token returned by the existing register endpoint.
+    await result.body?.cancel();
+    status.textContent=form.dataset.kind==="forgot"?"If eligible, instructions will be sent.":"Request completed. You may sign in.";
+    form.reset();
+  } catch {status.textContent="Request failed. Check your information and try again.";}
+  finally {
+    for(const input of form.querySelectorAll('input[type="password"]')) input.value="";
+    button.disabled=false;
+  }
+});

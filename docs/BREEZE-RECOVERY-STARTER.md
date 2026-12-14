@@ -1,0 +1,3 @@
+# Account recovery starter
+
+Mount recovery_router alongside breeze_router, Auth.router and fortify_router (with a configured mail delivery callback). The API prefix must match the mounted authentication routes. Browser pages provide registration, reset request, manual one-use reset token entry and email verification. Credentials are not stored in browser persistence, and token values are not placed in URLs. Registration does not automatically log in or send verification email; wire that workflow according to application policy. The server remains authoritative for validation and rate limits. Browser end-to-end and email delivery verification remain required.
