@@ -1,0 +1,3 @@
+# Linux service configuration
+
+Site renders an unprivileged systemd service and Caddy reverse-proxy site. Review both outputs, provision a dedicated OS user, install the application virtual environment and protect its environment file. Run pyweb release checks before activation. Caddy manages HTTPS when DNS and network access are configured. The generator deliberately does not SSH, install packages, modify /etc, open firewalls or restart services. Validate the generated configuration with systemd-analyze verify and caddy validate on the target machine. Cloud provisioning and remote fleet management remain out of scope.
