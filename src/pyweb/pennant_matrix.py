@@ -1,0 +1,36 @@
+"""Evaluate a bounded feature-by-subject matrix with explicit target policies."""
+from .pennant import Features
+from .persistent_feature_assignments import Assignments,FeatureAssignment
+from sqlalchemy import select
+
+def feature_matrix(features,actor,subjects,names,*,resolve_subject,authorize):
+    if not isinstance(features,Features) or not callable(resolve_subject) or not callable(authorize):
+        raise TypeError("Feature catalog and trusted resolvers required")
+    if not isinstance(subjects,(list,tuple)) or not 1<=len(subjects)<=50 or not isinstance(names,(list,tuple)) or not 1<=len(names)<=20:
+        raise ValueError("Invalid matrix dimensions")
+    for name in names:
+        for subject in subjects:Assignments.validate(name,subject)
+        if name not in features.definitions:raise ValueError("Unknown feature")
+    if len(set(subjects))!=len(subjects) or len(set(names))!=len(names):
+        raise ValueError("Duplicate matrix key")
+    if actor is None or any(authorize(actor,n,s) is not True for s in subjects for n in names):
+        raise PermissionError("Matrix denied")
+    principals={}
+    for subject in subjects:
+        principal=resolve_subject(actor,subject)
+        if principal is None:raise PermissionError("Subject unavailable")
+        principals[subject]=principal
+    with features.db.transaction() as s:
+        overrides={(f,sub):enabled for f,sub,enabled in s.execute(select(
+            FeatureAssignment.feature,FeatureAssignment.subject,FeatureAssignment.enabled).where(
+            FeatureAssignment.feature.in_(names),FeatureAssignment.subject.in_(subjects)))}
+    result={}
+    for subject in subjects:
+        values={}
+        for name in names:
+            definition=features.definitions[name]
+            if definition.eligible(principals[subject]) is not True:values[name]=False
+            elif (name,subject) in overrides:values[name]=overrides[(name,subject)]
+            else:values[name]=features.rollout.bucket(name,subject)<definition.basis_points
+        result[subject]=values
+    return result
