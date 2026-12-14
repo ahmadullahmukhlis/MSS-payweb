@@ -1,0 +1,2 @@
+# Navigation head metadata
+Use NavigationHead with a request-scoped PageHead callback. Full HTML retains escaped metadata; Inertia JSON and partial reloads include the reserved pageHead prop. The packaged navigation.mjs template exports applyPageHead, which uses DOM text/property assignments, never innerHTML. Integrate it with your frontend's successful navigation callback. Module preloads remain full-page only. Validate browser behavior in the selected frontend starter.
