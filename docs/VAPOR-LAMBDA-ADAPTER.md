@@ -1,0 +1,3 @@
+# AWS Lambda integration
+
+Install a reviewed Mangum release and package the application for the selected Linux Lambda architecture. Create lambda_entry.py containing `from main import app`, `from pyweb.vapor import handler as adapt`, and `handler = adapt(app)`. LambdaConfig('Demo', timeout=15).manifest() returns a SAM-compatible Python mapping; serialize to JSON. No public gateway or function URL is created by default. Configure IAM, authentication, network, external database, secrets and gateway explicitly. Run migrations separately; do not rely on local persistent storage or background workers. Lifespan is disabled by default for applications without per-invocation initialization requirements. Deployment and real AWS invocation tests remain necessary.
