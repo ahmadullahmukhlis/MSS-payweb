@@ -1,5 +1,6 @@
 """Explicit scoped ORM import into Scout's existing Meilisearch engine."""
 import time
+import math
 from sqlalchemy import select,inspect
 from .scout import MeiliEngine,_key
 from .database import Model
@@ -29,13 +30,28 @@ class ModelImport:
         task=self.engine.index_documents(documents) if documents else None
         return {"count":len(documents),"next_after":cursor,"task":task}
 def wait_task(engine,uid,*,timeout=30,interval=.25,clock=time.monotonic,sleep=time.sleep):
-    if type(timeout) not in (int,float) or not 0<timeout<=120 or type(interval) not in (int,float) or not .05<=interval<=5:raise ValueError("Invalid wait")
-    end=clock()+timeout
+    if type(timeout) not in (int,float) or not 0<timeout<=120 or type(interval) not in (int,float) or not .05<=interval<=5:
+        raise ValueError("Invalid wait")
+    if type(uid) is not int or not 0<=uid<2**63:
+        raise ValueError("Invalid task identifier")
+    if not callable(clock) or not callable(sleep):
+        raise TypeError("Clock and sleeper must be callable")
+    started=clock()
+    if type(started) not in (int,float) or not math.isfinite(started):
+        raise ValueError("Invalid clock")
+    end=started+timeout
+    # Bound attempts even if an injected clock fails to advance.
+    max_polls=math.ceil(timeout/interval)+2
+    polls=0
     while True:
+        polls+=1
         state=engine.task(uid)
         if state=="succeeded":return
         if state in ("failed","canceled"):raise RuntimeError("Index task unsuccessful")
         if state not in ("enqueued","processing"):raise ValueError("Unknown task status")
-        remaining=end-clock()
-        if remaining<=0:raise TimeoutError("Index task pending")
+        now=clock()
+        if type(now) not in (int,float) or not math.isfinite(now) or now<started:
+            raise ValueError("Invalid clock")
+        remaining=end-now
+        if remaining<=0 or polls>=max_polls:raise TimeoutError("Index task pending")
         sleep(min(remaining,interval))
