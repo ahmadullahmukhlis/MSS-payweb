@@ -1,0 +1,3 @@
+# Add isolated OAuth machine client credentials and scoped bearer access
+
+Experimental client-credentials flow at /oauth/machine/token, independent of user authorization-code grants. Register MachineClient with a SHA-256 digest of a randomly generated high-entropy secret and explicit scopes. Install MachineGrant via your migration/schema workflow, mount service.router, and protect endpoints with Depends(service.require('read')). Use TLS, a shared limiter, and regularly prune expired grants. Revocation checks client ownership; machine tokens never identify users. No refresh tokens, discovery, or standards certification.
