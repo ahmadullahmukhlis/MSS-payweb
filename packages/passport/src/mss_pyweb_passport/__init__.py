@@ -4,3 +4,6 @@ from pyweb.passport_machine import MachineClient,MachineCredentials
 from pyweb.passport_connections import Connections,connections_router
 from pyweb.passport_introspection import introspection_router
 __all__=["OAuthServer","PublicClient","ConfidentialClient","MachineClient","MachineCredentials","Connections","connections_router","introspection_router"]
+from pyweb.passport_machine_admin import MachineClientAdmin
+from pyweb.passport_machine_scope import require_machine_clients
+__all__ += ["MachineClientAdmin","require_machine_clients"]
