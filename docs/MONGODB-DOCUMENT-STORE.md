@@ -1,0 +1,3 @@
+# MongoDB document integration
+
+Install a reviewed PyMongo 4.x driver, create a MongoClient and pass a trusted collection to Documents. Resolve tenant identity on the server; never accept it from arbitrary requests. The repository implements scalar document creation, read, version-checked updates and deletion, keyset pagination and explicit projections. Composite string IDs separate tenants in a shared collection. Call ensure_indexes during setup. No cross-store transactions, relations, nested document queries or SQLAlchemy model compatibility are claimed. Tests use optional mongomock; validate against a real replica set before production.

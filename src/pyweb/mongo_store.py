@@ -1,0 +1,67 @@
+"""Optional PyMongo document repository with explicit projections and tenant scopes."""
+import json
+import re
+import secrets
+from copy import deepcopy
+
+def _key(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",value):
+        raise ValueError("Invalid document identity")
+    return value
+
+def _fields(values,allowed):
+    if not isinstance(values,dict) or not values or not values.keys()<=allowed:
+        raise ValueError("Unexpected document fields")
+    if any(type(v) not in (str,int,float,bool,type(None)) for v in values.values()):
+        raise ValueError("Only JSON scalar field values supported")
+    if len(json.dumps(values,allow_nan=False).encode())>65536:
+        raise ValueError("Document too large")
+    return deepcopy(values)
+
+class Documents:
+    def __init__(self,collection,tenant,*,fields):
+        self.collection,self.tenant=collection,_key(tenant)
+        self.fields=frozenset(fields)
+        if not self.fields or len(self.fields)>64 or any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}",f) or f in {"tenant","version","id"} for f in self.fields):
+            raise ValueError("Invalid field catalog")
+        self.projection={"_id":1,"version":1,**{f:1 for f in self.fields}}
+
+    def ensure_indexes(self):
+        self.collection.create_index([("tenant",1),("_id",1)])
+
+    def _scope(self,identity):
+        return {"tenant":self.tenant,"_id":self.tenant+":"+_key(identity)}
+
+    def _public(self,row):
+        if row is None: return None
+        return {"id":row["_id"].split(":",1)[1],"version":row["version"],
+                **{f:row[f] for f in self.fields if f in row}}
+
+    def create(self,values,*,identity=None):
+        identity=secrets.token_hex(16) if identity is None else _key(identity)
+        document={**self._scope(identity),"version":0,**_fields(values,self.fields)}
+        self.collection.insert_one(document)
+        return identity
+
+    def get(self,identity):
+        scope=self._scope(identity)
+        return self._public(self.collection.find_one(scope,self.projection))
+
+    def update(self,identity,version,values):
+        if type(version) is not int or not 0<=version<2**53-1:
+            raise ValueError("Invalid document version")
+        result=self.collection.update_one({**self._scope(identity),"version":version},
+            {"$set":_fields(values,self.fields),"$inc":{"version":1}})
+        return result.matched_count==1
+
+    def remove(self,identity,version):
+        if type(version) is not int or not 0<=version<2**53-1: raise ValueError("Invalid version")
+        return self.collection.delete_one({**self._scope(identity),"version":version}).deleted_count==1
+
+    def page(self,*,after=None,limit=20):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError("Invalid page size")
+        query={"tenant":self.tenant}
+        if after is not None: query["_id"]={"$gt":self._scope(after)["_id"]}
+        rows=list(self.collection.find(query,self.projection).sort("_id",1).limit(limit+1))
+        items=[self._public(row) for row in rows[:limit]]
+        return {"data":items,"next_after":items[-1]["id"] if len(rows)>limit else None}
