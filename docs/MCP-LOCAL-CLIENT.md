@@ -1,0 +1,3 @@
+# MCP client
+
+Use local_client with an absolute trusted executable, explicit argument list and tool-name allowlist. The official MCP SDK v1 manages subprocess transport, initialization and session teardown. Calls enforce argument and returned-result limits and a per-request SDK timeout. Inventory returns the allowlisted tools from the first page only. The SDK may inherit a baseline environment; this is not a sandbox, a process memory limit or a way to run untrusted MCP servers. Review tool capabilities and enforce application-specific authorization before calling. Remote HTTP authentication and resources/prompts clients remain separate.
