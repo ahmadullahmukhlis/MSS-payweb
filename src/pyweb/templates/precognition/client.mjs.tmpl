@@ -1,0 +1,33 @@
+export class Preview {
+  constructor(path,{headers=()=>({}),request=globalThis.fetch,delay=250}={}) {
+    if(typeof path!=="string" || !/^\/[A-Za-z0-9/_-]+$/.test(path) || path.startsWith("//")) throw Error("Invalid path");
+    if(!Number.isInteger(delay)||delay<0||delay>5000) throw Error("Invalid delay");
+    this.path=path;this.headers=headers;this.request=request;this.delay=delay;this.serial=0;this.controller=null;
+  }
+  cancel(){this.serial++;this.controller?.abort();}
+  async validate(data,fields){
+    if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length||fields.some(k=>typeof k!=="string"||!/^([A-Za-z_][A-Za-z0-9_]{0,79})$/.test(k)))throw Error("Invalid fields");
+    const body=JSON.stringify(data);
+    if(typeof body!=="string"||new TextEncoder().encode(body).length>32768)throw Error("Invalid data");
+    this.cancel();const serial=this.serial;const controller=new AbortController();this.controller=controller;
+    await new Promise(resolve=>setTimeout(resolve,this.delay));
+    if(serial!==this.serial)return null;
+    try {
+      const res=await this.request(this.path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",signal:controller.signal,
+      headers:{...this.headers(),"Content-Type":"application/json","Accept":"application/json","Precognition":"true","Precognition-Validate-Only":fields.join(",")},body});
+      if(serial!==this.serial)return null;
+      if(res.status===204&&res.headers.get("Precognition-Success")==="true")return {errors:{}};
+      if(res.status!==422)throw Error("Validation unavailable");
+      const result=await res.json();
+      if(serial!==this.serial)return null;
+      if(!result.errors||typeof result.errors!=="object"||Array.isArray(result.errors))throw Error("Invalid validation response");
+      const errors=Object.create(null);
+      for(const [key,value] of Object.entries(result.errors)){
+        if(!fields.includes(key)&&!fields.some(f=>key.startsWith(f+".")))continue;
+        if(!Array.isArray(value)||value.some(v=>typeof v!=="string"))throw Error("Invalid errors");
+        errors[key]=value;
+      }
+      return {errors};
+    }catch(error){if(serial!==this.serial||controller.signal.aborted)return null;throw error;}
+  }
+}
