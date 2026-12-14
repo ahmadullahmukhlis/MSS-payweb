@@ -21,6 +21,7 @@ class OpenAICompatible:
             raise ValueError('Invalid provider URL')
         if not isinstance(api_key, str) or not api_key or any(c.isspace() or ord(c) < 32 or ord(c) > 126 for c in api_key):
             raise ValueError('Invalid provider credential')
+        self._owned_client=client is None
         self.model=model; self.embedding_model=embedding_model; self.key=api_key; self.client=client if client is not None else httpx.Client(timeout=30,follow_redirects=False)
     def _post(self,path,data):
         r=self.client.post(self.base+path,json=data,headers={'Authorization':'Bearer '+self.key},follow_redirects=False); r.raise_for_status(); return r.json()
@@ -28,7 +29,10 @@ class OpenAICompatible:
     def embed(self,text):
         if not self.embedding_model: raise ValueError('Configure an embedding model')
         return self._post('/embeddings',{'model':self.embedding_model,'input':text})['data'][0]['embedding']
-    def close(self): self.client.close()
+    def close(self):
+        if self._owned_client:self.client.close()
+    def __enter__(self):return self
+    def __exit__(self,*exc):self.close()
 
 class VectorIndex:
     def __init__(self,dimensions):
