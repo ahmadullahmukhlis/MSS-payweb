@@ -1,0 +1,2 @@
+# Concurrent deadlines
+Use await concurrent(named_async_factories, workers=4, timeout=10) to execute bounded tasks in isolated contexts. A shared deadline cancels unfinished tasks and waits for cooperative cleanup; TaskFailures exposes successful partial results and per-task failures to trusted callers. Do not pass request-owned database sessions into callbacks. Python cancellation cannot interrupt blocking code or guarantee wall-clock termination when a coroutine suppresses cancellation. External mutations are not automatically rolled back.
