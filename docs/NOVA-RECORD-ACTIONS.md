@@ -1,0 +1,3 @@
+# Administrative record actions
+
+Extend AdminResources with RecordActions and a registry of explicit (resource, action) definitions. Each action specifies a Pydantic input schema, row policy and trusted transactional callback. Mount action_router beside the read-only inventory. Resource policies separately authorize view and action:name; the tenant row scope is applied before retrieving the row. Callbacks must enforce business invariants and should not perform irreversible external side effects inside the transaction. SQL row-lock behavior depends on the database; SQLite does not provide SELECT FOR UPDATE row locks. This is not automatic arbitrary CRUD, mass assignment or a complete administration UI.
