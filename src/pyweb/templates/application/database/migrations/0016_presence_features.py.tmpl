@@ -1,0 +1,18 @@
+"""Persistent presence and feature assignments."""
+import sqlalchemy as sa
+
+def upgrade(op):
+    op.create_table("pyweb_presence_members",
+        sa.Column("channel",sa.String(160),primary_key=True),
+        sa.Column("connection",sa.String(64),primary_key=True),
+        sa.Column("subject",sa.String(160),nullable=False),
+        sa.Column("expires",sa.Integer(),nullable=False))
+    op.create_index("ix_pyweb_presence_members_expires","pyweb_presence_members",["expires"])
+    op.create_table("pyweb_feature_assignments",
+        sa.Column("feature",sa.String(100),primary_key=True),
+        sa.Column("subject",sa.String(160),primary_key=True),
+        sa.Column("enabled",sa.Boolean(),nullable=False))
+
+def downgrade(op):
+    op.drop_table("pyweb_feature_assignments")
+    op.drop_table("pyweb_presence_members")

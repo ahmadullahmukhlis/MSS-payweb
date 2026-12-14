@@ -1,0 +1,2 @@
+# Presence and feature migrations
+New applications receive migration 0016 for shared membership leases and persistent feature assignments. Existing applications must compare against any manually installed tables before copying or running it. Downgrade destroys membership and feature assignment data. No existing production database was modified. Use the standard migration lock and verify the database engine in CI.
