@@ -32,7 +32,9 @@ class NestedDocuments:
     def get(self,identity):
         row=self.collection.find_one(self._scope(identity),{"version":1,"document":1})
         if row is None:return None
-        return {"id":identity,"version":row["version"],"document":self._data(row["document"])}
+        version=row.get("version")
+        if type(version) is not int or not 0<=version<2**53:raise ValueError("Invalid stored version")
+        return {"id":identity,"version":version,"document":self._data(row["document"])}
     def replace(self,identity,version,value):
         if type(version) is not int or not 0<=version<2**53-1:raise ValueError("Invalid version")
         return self.collection.update_one({**self._scope(identity),"version":version},{"$set":{"document":self._data(value)},"$inc":{"version":1}}).matched_count==1
