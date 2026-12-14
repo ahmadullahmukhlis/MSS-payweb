@@ -66,7 +66,8 @@ def operator_router(auth,queue,metrics,operator_ids,*,diagnostics=None):
     def workers(user=Depends(operator)):
         if not queue.supervision_enabled:return {'enabled':False,'workers':[]}
         from .queue_supervision import WorkerRegistry
-        return {'enabled':True,'workers':WorkerRegistry(queue.db).listing()}
+        registry=WorkerRegistry(queue.db)
+        return {'enabled':True,'workers':registry.listing(),'summary':registry.summary()}
 
     @router.post('/workers/{worker}/pause')
     @router.post('/workers/{worker}/resume')
