@@ -1,6 +1,7 @@
 """Expose hydrated search results under a trusted application policy."""
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from .scout_hydration import search_models
+from .scout_search_errors import search_result
 from .scout import MeiliEngine
 from .database import Model
 
@@ -20,7 +21,6 @@ def search_router(db,engine,model,current_user,*,scope,project,authorize):
         if not q.strip() or len(q.encode())>1024:
             raise HTTPException(422,"Invalid search query",headers=headers)
         response.headers.update(headers)
-        try:items=search_models(db,engine,model,user,q,scope=scope,project=project,limit=limit,offset=offset)
-        except PermissionError:raise HTTPException(403,"Search denied",headers=headers) from None
+        items=search_result(lambda:search_models(db,engine,model,user,q,scope=scope,project=project,limit=limit,offset=offset),headers=headers)
         return {"items":items,"limit":limit,"offset":offset}
     return router
