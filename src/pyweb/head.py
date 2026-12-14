@@ -27,6 +27,8 @@ class Head:
     open_graph: dict = field(default_factory=dict)
     alternate: dict = field(default_factory=dict)
     structured_data: list = field(default_factory=list)
+    preload: list = field(default_factory=list)
+    preconnect: list = field(default_factory=list)
 
     def render(self):
         tags = []
@@ -50,6 +52,25 @@ class Head:
             if not re.fullmatch(r"[A-Za-z0-9-]{1,35}", lang):
                 raise ValueError("Invalid alternate language")
             tags.append(f'<link rel="alternate" hreflang="{lang}" href="{_text(_url(value))}">')
+        if not isinstance(self.preload,list) or len(self.preload)>32 or not isinstance(self.preconnect,list) or len(self.preconnect)>16:
+            raise ValueError("Invalid resource hint budget")
+        seen=set()
+        for item in self.preload:
+            if not isinstance(item,tuple) or len(item)!=2:raise ValueError("Expected preload URL and resource type")
+            url,kind=item
+            if kind not in ("script","style","font","image","fetch"):raise ValueError("Invalid preload type")
+            url=_url(url)
+            if (url,kind) in seen:raise ValueError("Duplicate preload")
+            seen.add((url,kind))
+            cross=' crossorigin="anonymous"' if kind in ("font","fetch") else ''
+            tags.append(f'<link rel="preload" href="{_text(url)}" as="{kind}"{cross}>')
+        seen=set()
+        for url in self.preconnect:
+            url=_url(url)
+            parsed=urlsplit(url)
+            if parsed.path not in ("","/") or parsed.query or parsed.fragment or url in seen:raise ValueError("Expected unique preconnect origin")
+            seen.add(url)
+            tags.append(f'<link rel="preconnect" href="{_text(url)}" crossorigin="anonymous">')
         for value in self.structured_data:
             if not isinstance(value, dict):
                 raise TypeError("JSON-LD requires an object")
