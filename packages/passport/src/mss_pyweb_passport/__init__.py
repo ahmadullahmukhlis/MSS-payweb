@@ -7,3 +7,6 @@ __all__=["OAuthServer","PublicClient","ConfidentialClient","MachineClient","Mach
 from pyweb.passport_machine_admin import MachineClientAdmin
 from pyweb.passport_machine_scope import require_machine_clients
 __all__ += ["MachineClientAdmin","require_machine_clients"]
+from pyweb.passport_machine_admin_api import admin_router as machine_admin_router
+from pyweb.passport_machine_retention import prune_machine_tokens
+__all__ += ["machine_admin_router","prune_machine_tokens"]
