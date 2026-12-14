@@ -1,0 +1,3 @@
+# Account-scoped password confirmation limits
+
+The password-confirmation dependency now counts attempts by authenticated account, before running the password hash verification. The default shares the Auth instance's limiter under a separate key namespace. An explicit limiter implementing allow(key) can be passed to share a dedicated policy across routes and workers, for example SharedRateLimiter with an appropriate SQL namespace and migrated schema. Attempts include successful confirmations. Limit exhaustion returns 429; limiter errors fail closed with 503 and no internal details. Error responses are non-cacheable. This does not replace login throttling, distributed deployment controls, or MFA.
