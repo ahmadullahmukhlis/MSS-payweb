@@ -1,7 +1,7 @@
 """Cooperative SQL-backed worker supervision, independent of job leases."""
 import re
 import time
-from sqlalchemy import Boolean, BigInteger, String, select, update, delete, or_, and_, case
+from sqlalchemy import Boolean, BigInteger, String, select, update, delete, or_, and_, case, func
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 
@@ -76,6 +76,19 @@ class WorkerRegistry:
             return [{'id':r.id, 'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,
                      'pause_requested':r.paused, 'started':r.started, 'last_seen':r.seen,
                      'expires':r.expires} for r in rows]
+
+    def summary(self):
+        """Aggregate all workers, independent of the operator listing page size."""
+        now = int(time.time())
+        state = case((and_(Worker.state != 'stopped', Worker.expires <= now), 'stale'),
+                     else_=Worker.state)
+        with self.db.transaction() as s:
+            rows = s.execute(select(state.label('state'), func.count())
+                             .group_by(state)).all()
+        counts = {name: 0 for name in ('idle', 'busy', 'paused', 'stale', 'stopped')}
+        counts.update(dict(rows))
+        return {'total': sum(counts.values()), 'states': counts,
+                'active': counts['idle'] + counts['busy'] + counts['paused']}
 
     def prune(self, days=7):
         if type(days) is not int or not 1<=days<=365:
