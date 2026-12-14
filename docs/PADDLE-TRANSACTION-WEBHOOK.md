@@ -1,0 +1,2 @@
+# Paddle transaction endpoint
+Mount payment_router(Payments(db, endpoint_secret)) after applying the projection and inbox migrations. Configure a dedicated transaction-event destination and its signing secret in Paddle. The endpoint bounds the raw body before signature validation, processes the existing monotonic projection, and acknowledges exact duplicate events. Database errors are not swallowed. This is separate from the subscription webhook; deploy one environment/account per configured projection database. Sandbox delivery and replay testing are still required.
