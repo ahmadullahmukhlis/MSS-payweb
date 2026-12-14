@@ -1,0 +1,44 @@
+"""Trusted Jinja components with explicit named slots and escaped attributes."""
+import re
+from collections.abc import Mapping
+from jinja2 import Environment,StrictUndefined,select_autoescape
+from markupsafe import Markup,escape
+
+NAME=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+ATTR=re.compile(r"(?:class|id|title|role|aria-[a-z0-9-]+|data-[a-z0-9-]+)")
+
+def attributes(values):
+    if not isinstance(values,Mapping) or len(values)>32: raise ValueError("Invalid attribute bag")
+    result=[]
+    for key,value in sorted(values.items()):
+        if not isinstance(key,str) or not ATTR.fullmatch(key): raise ValueError("Unsupported attribute")
+        if not isinstance(value,str) or len(value)>2048: raise ValueError("Invalid attribute value")
+        result.append(f'{key}="{escape(value)}"')
+    return Markup(" ".join(result))
+
+class Components:
+    def __init__(self):
+        self.env=Environment(autoescape=select_autoescape(default=True),undefined=StrictUndefined)
+        self.templates={}
+        self.env.globals["attributes"]=attributes
+
+    def register(self,name,template,*,props=(),slots=()):
+        if not isinstance(name,str) or not NAME.fullmatch(name) or name in self.templates: raise ValueError("Invalid component name")
+        props,slots=frozenset(props),frozenset(slots)
+        if len(props)+len(slots)>64 or any(not isinstance(n,str) or not NAME.fullmatch(n) or n in {"slots","attrs"} for n in props|slots) or props&slots:
+            raise ValueError("Invalid component interface")
+        if not isinstance(template,str) or len(template.encode())>65536: raise ValueError("Invalid template")
+        self.templates[name]=(self.env.from_string(template),props,slots)
+
+    def render(self,name,*,props=None,slots=None,attrs=None):
+        template,allowed_props,allowed_slots=self.templates[name]
+        props={} if props is None else dict(props)
+        slots={} if slots is None else dict(slots)
+        if not props.keys()<=allowed_props or not slots.keys()<=allowed_slots:
+            raise ValueError("Unknown component argument")
+        if any(not isinstance(value,str) or len(value)>65536 for value in slots.values()):
+            raise ValueError("Invalid slot content")
+        # Plain slot strings remain escaped; only explicitly trusted Markup renders as HTML.
+        result=template.render(**props,slots=slots,attrs=attributes({} if attrs is None else attrs))
+        if len(result.encode())>1048576: raise ValueError("Component output too large")
+        return Markup(result)
