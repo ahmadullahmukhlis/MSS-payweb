@@ -28,7 +28,9 @@ def verify(root=None):
         if distribution.version!=core:raise ValueError("Incompatible companion version: "+name)
         module=importlib.import_module(name.replace("-","_"))
         exports=getattr(module,"__all__",None)
-        if not isinstance(exports,list) or not exports or not all(isinstance(s,str) and hasattr(module,s) for s in exports):
+        if (not isinstance(exports,list) or not exports or
+                not all(isinstance(s,str) and s.isidentifier() and not s.startswith("_") and hasattr(module,s) for s in exports) or
+                len(set(exports))!=len(exports)):
             raise ValueError("Invalid companion import contract: "+name)
         checked.add(name)
     if root is not None:
