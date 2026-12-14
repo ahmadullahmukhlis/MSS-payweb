@@ -1,0 +1,3 @@
+# Add tenant-isolated Meilisearch indexing and search adapter
+
+MeiliEngine provides bounded document replacement, deletion, search and task polling. Configure one trusted index and scoped API key per tenant or authorization boundary; resolve the index on the server, never from raw user input. The explicit field allowlist prevents arbitrary index projection. Index writes are asynchronous: a task UID is not success. Use the database as the source of truth and reauthorize returned IDs before displaying private records. ORM event synchronization, other search engines and real service integration tests remain open.

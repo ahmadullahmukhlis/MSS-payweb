@@ -1,0 +1,76 @@
+"""Meilisearch engine with one trusted index per security boundary."""
+import json
+import re
+from .http_client import ServiceHttp
+
+def _key(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", value):
+        raise ValueError("Invalid search identifier")
+    return value
+
+class MeiliEngine:
+    def __init__(self, base_url, token, index, *, fields, client=None):
+        self.index = _key(index)
+        self.fields = frozenset(fields)
+        if not self.fields or "id" not in self.fields or len(self.fields) > 64:
+            raise ValueError("Explicit fields including id required")
+        for field in self.fields:
+            _key(field)
+        self.transport = ServiceHttp(base_url, client=client)
+        self.http = self.transport.with_token(token)
+
+    def close(self):
+        self.transport.close()
+
+    def _call(self, method, path, **kwargs):
+        response = self.http.request(method, path, **kwargs)
+        response.raise_for_status()
+        result = response.json()
+        if not isinstance(result, dict):
+            raise ValueError("Invalid search response")
+        return result
+
+    def index_documents(self, documents):
+        if not isinstance(documents, (list, tuple)) or not 1 <= len(documents) <= 500:
+            raise ValueError("Invalid index batch")
+        items = []
+        for document in documents:
+            if not isinstance(document, dict) or "id" not in document or set(document) - self.fields:
+                raise ValueError("Unexpected document fields")
+            _key(document["id"])
+            items.append(document)
+        if len({row["id"] for row in items}) != len(items):
+            raise ValueError("Duplicate document identifiers")
+        if len(json.dumps(items, allow_nan=False).encode()) > 1048576:
+            raise ValueError("Index batch too large")
+        return self._task(self._call("POST", f"/indexes/{self.index}/documents",
+                                    params={"primaryKey": "id"}, json=items))
+
+    def delete(self, identity):
+        return self._task(self._call("DELETE", f"/indexes/{self.index}/documents/{_key(identity)}"))
+
+    def _task(self, result):
+        task = result.get("taskUid")
+        if type(task) is not int or task < 0:
+            raise ValueError("Invalid task identifier")
+        return task
+
+    def search(self, term, *, limit=20, offset=0):
+        if not isinstance(term, str) or not term.strip() or len(term.encode()) > 1024:
+            raise ValueError("Invalid search query")
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
+            raise ValueError("Invalid pagination")
+        result = self._call("POST", f"/indexes/{self.index}/search", json={"q": term,
+            "limit": limit, "offset": offset, "attributesToRetrieve": sorted(self.fields)})
+        hits = result.get("hits")
+        if not isinstance(hits, list) or len(hits) > limit or any(not isinstance(row, dict) for row in hits):
+            raise ValueError("Invalid search results")
+        return [{field: row[field] for field in self.fields if field in row} for row in hits]
+
+    def task(self, uid):
+        if type(uid) is not int or uid < 0:
+            raise ValueError("Invalid task identifier")
+        result = self._call("GET", f"/tasks/{uid}")
+        if result.get("indexUid") != self.index:
+            raise PermissionError("Task belongs to another index")
+        return result.get("status")
