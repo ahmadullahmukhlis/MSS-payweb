@@ -35,6 +35,16 @@ createInertiaApp({resolve:name=>{if(!Object.hasOwn(pages,name))throw Error('Unkn
     if kind!='react':
         from .inertia_frontends import alternative
         files=alternative(kind)
+    from importlib.resources import files as resources
+    metadata=resources("pyweb").joinpath("templates","inertia_head","navigation.mjs.tmpl").read_text(encoding="utf-8")
+    files["src/page-head.mjs"]=metadata
+    entry="src/app.jsx" if kind=="react" else "src/app.js"
+    files[entry]='import {applyPageHead} from "./page-head.mjs";\n'+files[entry]
+    files[entry]=files[entry].replace("createInertiaApp({", "router.on('navigate',event=>{if(event.detail.page.props.pageHead)applyPageHead(event.detail.page)});\ncreateInertiaApp({")
+    if kind=="vue":
+        files[entry]=files[entry].replace("{createInertiaApp}", "{createInertiaApp,router}")
+    if kind=="svelte":
+        files[entry]=files[entry].replace("{createInertiaApp}", "{createInertiaApp,router}")
     for name,contents in files.items():
         p=target/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(contents,encoding='utf-8')
     return target
@@ -53,7 +63,10 @@ def mount_inertia(app,root='public/inertia'):
             digest.update(asset.relative_to(p).as_posix().encode()+b'\0')
             digest.update(hashlib.sha256(asset.read_bytes()).digest())
     version=digest.hexdigest()[:20]
-    inertia=Inertia('/inertia-assets/app.js',version=version)
+    from .inertia_navigation_head import NavigationHead
+    from .inertia_head import PageHead
+    inertia=NavigationHead('/inertia-assets/app.js',version=version,
+        head=lambda request,component:PageHead(title="About PyWeb" if component=="About" else "Welcome to PyWeb",description="PyWeb Inertia demonstration"))
     app.mount('/inertia-assets',StaticFiles(directory=p),name='inertia-assets')
     @app.get('/inertia',include_in_schema=False)
     def home(request:Request,page:int=Query(1,ge=1,le=3)):
