@@ -1,0 +1,3 @@
+# Bridge Redis broadcasts to authorized browser WebSocket sessions
+
+Mount redis_websocket_router with an application-owned redis.asyncio.Redis client, existing Auth service, an explicit channel authorization callback, and allowed origins. Publish via RedisBroadcast using the same namespace. Browser connections use existing session cookies and are reauthorized during delivery; clients cannot publish. Redis Pub/Sub is ephemeral, not replayable, and connection limits are per process. Close the async client in application shutdown. Full Redis/WebSocket integration and reconnect tests remain required.
