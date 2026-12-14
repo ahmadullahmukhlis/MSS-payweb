@@ -22,7 +22,7 @@ def install_schema(db,name):
     return install_tables(db,schemas(name))
 
 def export_routes(app,output,names):
-    from .wayfinder import generate_typescript
+    from .wayfinder_query import generate as generate_typescript
     target=Path(output)
     if target.suffix!=".ts":raise ValueError("Expected TypeScript output")
     source=generate_typescript(app,names=names)
