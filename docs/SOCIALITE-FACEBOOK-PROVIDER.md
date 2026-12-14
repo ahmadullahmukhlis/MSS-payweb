@@ -1,0 +1,3 @@
+# Implement Facebook code exchange with application-owned mailbox verification
+
+FacebookLogin requires a pinned Graph API version and an application-owned verify_email(subject,email) policy. The callback must check independently verified mailbox ownership tied to the Facebook subject, not merely trust the profile's verified flag or return True for arbitrary inputs. This deliberately fails closed without a trusted verification/linking workflow. The adapter uses appsecret_proof and fixed Graph API endpoints. A complete self-service mailbox proof UI and live Meta app review are outstanding. Reference: https://developers.facebook.com/docs/graph-api/reference/user/.
