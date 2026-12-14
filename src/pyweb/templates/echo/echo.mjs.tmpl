@@ -1,0 +1,66 @@
+// Same-origin, read-only client for PyWeb's durable broadcast websocket.
+export class Echo {
+  constructor({socketFactory = url => new WebSocket(url), origin = globalThis.location?.origin,
+               schedule = (fn, ms) => setTimeout(fn, ms), cancel = id => clearTimeout(id),
+               onError = () => {}} = {}) {
+    this.origin = new URL(origin);
+    if (!["http:", "https:"].includes(this.origin.protocol)) throw new Error("Invalid origin");
+    this.factory = socketFactory; this.schedule = schedule; this.cancel = cancel;
+    this.onError = onError; this.channels = new Map();
+  }
+  channel(name, listener, {after = 0} = {}) {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_.:-]{1,160}$/.test(name) ||
+        typeof listener !== "function" || !Number.isSafeInteger(after) || after < 0)
+      throw new Error("Invalid subscription");
+    if (this.channels.has(name)) throw new Error("Channel already subscribed");
+    const state = {after, listener, retry: 0, socket: null, timer: null, closed: false};
+    this.channels.set(name, state);
+    const stop = () => {
+      state.closed = true;
+      if (state.timer !== null) this.cancel(state.timer);
+      state.socket?.close();
+      this.channels.delete(name);
+    };
+    const connect = () => {
+      if (state.closed) return;
+      const url = new URL("/broadcast/ws/" + encodeURIComponent(name), this.origin);
+      url.protocol = this.origin.protocol === "https:" ? "wss:" : "ws:";
+      url.searchParams.set("after", String(state.after));
+      let ws;
+      try { ws = this.factory(url.toString()); } catch (error) { stop(); this.onError(error); return; }
+      state.socket = ws;
+      ws.onmessage = ({data}) => {
+        if (state.closed || state.socket !== ws) return;
+        try {
+          if (typeof data !== "string" || data.length > 7000000) throw new Error("Invalid frame");
+          const batch = JSON.parse(data).events;
+          if (!Array.isArray(batch) || batch.length > 100) throw new Error("Invalid events");
+          for (const event of batch) {
+            if (!event || !Number.isSafeInteger(event.id) || event.id < 1 ||
+                !Object.hasOwn(event, "payload")) throw new Error("Invalid event");
+            if (event.id <= state.after) continue;
+            state.listener(event.payload, event.id);
+            state.after = event.id;
+            if (state.closed) return;
+          }
+          state.retry = 0;
+        } catch (error) { stop(); this.onError(error); }
+      };
+      ws.onclose = ({code}) => {
+        if (state.closed || state.socket !== ws) return;
+        if (code === 1008 || state.retry >= 8) { stop(); this.onError(new Error("Subscription closed")); return; }
+        state.timer = this.schedule(connect, Math.min(30000, 500 * 2 ** state.retry++));
+      };
+    };
+    connect();
+    return {leave: stop, cursor: () => state.after};
+  }
+  disconnect() {
+    for (const [name, state] of this.channels) {
+      state.closed = true;
+      if (state.timer !== null) this.cancel(state.timer);
+      state.socket?.close();
+      this.channels.delete(name);
+    }
+  }
+}
