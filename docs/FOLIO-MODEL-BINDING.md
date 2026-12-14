@@ -1,0 +1,2 @@
+# Page parameter binding
+Use bound_pages with the existing page authorization callback and an explicit page-name/parameter resolver map. Resolvers run only after page authorization and must apply the current principal's resource scope. Return None for unavailable resources. Bindings are exposed in the trusted template's bound mapping. positive_id validates canonical integer identifiers. No automatic unscoped ORM lookup is performed.
