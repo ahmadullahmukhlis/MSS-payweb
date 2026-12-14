@@ -1,10 +1,11 @@
 """Explicit one-use flash messages bound to authenticated browser sessions."""
+from collections.abc import Mapping
 import hmac
 import json
 import re
 import time
 from fastapi import HTTPException
-from sqlalchemy import ForeignKey,String,Text,update,delete
+from sqlalchemy import ForeignKey,String,Text,update,delete,select
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 from .security import BrowserSession,digest
@@ -87,3 +88,52 @@ class SessionFlash:
             if predicate(value) is not True:return default
             s.delete(row)
             return value
+
+
+    def put_many(self, request, values):
+        """Write a bounded group of flash entries in one transaction."""
+        if not isinstance(values, Mapping) or not 1 <= len(values) <= 32:
+            raise ValueError('Expected 1 to 32 flash entries')
+        encoded = {}
+        total = 0
+        for name, value in values.items():
+            self._key('', name)
+            data = json.dumps(value, ensure_ascii=False, allow_nan=False,
+                              separators=(',', ':'))
+            size = len(data.encode('utf-8'))
+            total += size
+            if size > 8192 or total > 32768:
+                raise ValueError('Flash value budget exceeded')
+            encoded[name] = data
+        with self.sessions.db.transaction() as s:
+            sid = self._session(s, request, write=True)
+            for name, data in encoded.items():
+                key = self._key(sid, name)
+                row = s.get(FlashEntry, key)
+                if row is None:
+                    s.add(FlashEntry(key=key, session_id=sid, value=data))
+                else:
+                    row.value = data
+
+    def pull_many(self, request, names):
+        """Consume present keys atomically; missing keys are omitted."""
+        if request.method != 'GET':
+            raise HTTPException(405, 'Batch flash reads require GET')
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 32:
+            raise ValueError('Expected 1 to 32 flash keys')
+        for name in names:
+            self._key('', name)
+        if len(set(names)) != len(names):
+            raise ValueError('Duplicate flash key')
+        with self.sessions.db.transaction() as s:
+            sid = self._session(s, request)
+            keys = {name: self._key(sid, name) for name in names}
+            rows = {row.key: row for row in s.scalars(select(FlashEntry).where(
+                FlashEntry.session_id == sid, FlashEntry.key.in_(keys.values())))}
+            result = {}
+            for name, key in keys.items():
+                row = rows.get(key)
+                if row is not None:
+                    result[name] = json.loads(row.value)
+                    s.delete(row)
+            return result
