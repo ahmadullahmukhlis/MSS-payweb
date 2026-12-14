@@ -1,0 +1,2 @@
+# Administration browser
+Mount dashboard_router with a trusted authenticated user dependency, an operator policy, and AdminResources. Resource lists, record pagination and detail pages reuse existing row and column authorization. Templates escape displayed values and omit secret fields according to Resource configuration. The HTML interface is read-only; write operations use separately registered and authorized CRUD/action APIs. Mount at the application root or adapt navigation links to your prefix. Browser session integration and interactive CRUD forms are separate.
