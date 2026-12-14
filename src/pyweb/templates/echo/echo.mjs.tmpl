@@ -8,12 +8,13 @@ export class Echo {
     this.factory = socketFactory; this.schedule = schedule; this.cancel = cancel;
     this.onError = onError; this.channels = new Map();
   }
-  channel(name, listener, {after = 0} = {}) {
+  channel(name, listener, {after = 0, transport = 'durable', onGap = () => {}} = {}) {
     if (typeof name !== "string" || !/^[A-Za-z0-9_.:-]{1,160}$/.test(name) ||
         typeof listener !== "function" || !Number.isSafeInteger(after) || after < 0)
       throw new Error("Invalid subscription");
+    if (!["durable", "redis"].includes(transport) || typeof onGap !== "function" || (transport === "redis" && after !== 0)) throw new Error("Invalid transport options");
     if (this.channels.has(name)) throw new Error("Channel already subscribed");
-    const state = {after, listener, retry: 0, socket: null, timer: null, closed: false};
+    const state = {after, listener, retry: 0, socket: null, timer: null, closed: false, seen: new Set()};
     this.channels.set(name, state);
     const stop = () => {
       if (state.closed) return;
@@ -24,9 +25,9 @@ export class Echo {
     };
     const connect = () => {
       if (state.closed) return;
-      const url = new URL("/broadcast/ws/" + encodeURIComponent(name), this.origin);
+      const url = new URL((transport === "redis" ? "/broadcast/redis/" : "/broadcast/ws/") + encodeURIComponent(name), this.origin);
       url.protocol = this.origin.protocol === "https:" ? "wss:" : "ws:";
-      url.searchParams.set("after", String(state.after));
+      if (transport === "durable") url.searchParams.set("after", String(state.after));
       let ws;
       try { ws = this.factory(url.toString()); } catch (error) { stop(); this.onError(error); return; }
       state.socket = ws;
@@ -34,7 +35,18 @@ export class Echo {
         if (state.closed || state.socket !== ws) return;
         try {
           if (typeof data !== "string" || data.length > 7000000) throw new Error("Invalid frame");
-          const batch = JSON.parse(data).events;
+          const parsed = JSON.parse(data);
+          if (transport === "redis") {
+            if (!parsed || typeof parsed.id !== "string" || !/^[a-f0-9]{32}$/.test(parsed.id) || !Object.hasOwn(parsed,"payload")) throw new Error("Invalid Redis event");
+            if (!state.seen.has(parsed.id)) {
+              state.listener(parsed.payload, parsed.id);
+              state.seen.add(parsed.id);
+              if (state.seen.size > 256) state.seen.delete(state.seen.values().next().value);
+            }
+            state.retry = 0;
+            return;
+          }
+          const batch = parsed.events;
           if (!Array.isArray(batch) || batch.length > 100) throw new Error("Invalid events");
           for (const event of batch) {
             if (!event || !Number.isSafeInteger(event.id) || event.id < 1 ||
@@ -50,11 +62,15 @@ export class Echo {
       ws.onclose = ({code}) => {
         if (state.closed || state.socket !== ws) return;
         if (code === 1008 || state.retry >= 8) { stop(); this.onError(new Error("Subscription closed")); return; }
+        if (transport === "redis") {
+          try { onGap(); } catch (error) { stop(); this.onError(error); return; }
+          if (state.closed) return;
+        }
         state.timer = this.schedule(connect, Math.min(30000, 500 * 2 ** state.retry++));
       };
     };
     connect();
-    return {leave: stop, cursor: () => state.after};
+    return {leave: stop, cursor: () => transport === "durable" ? state.after : null};
   }
   disconnect() {
     for (const [name, state] of this.channels) {
