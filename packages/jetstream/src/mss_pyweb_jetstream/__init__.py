@@ -3,3 +3,6 @@ from pyweb.teams import Teams
 from pyweb.jetstream import ActiveTeams, active_team_router
 from pyweb.jetstream_permissions import TeamPermissions
 __all__ = ["Teams","ActiveTeams","active_team_router","TeamPermissions"]
+from pyweb.jetstream_member_pages import member_page
+from pyweb.jetstream_invite_inventory import pending_invites
+__all__ += ["member_page","pending_invites"]
