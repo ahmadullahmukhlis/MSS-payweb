@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Account sign in</title></head><body>
+<main data-api="{{ api_prefix }}"><h1>Account sign in</h1>
+<form id="login"><label>Email <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="256"></label>
+<label>Verification code (if enabled) <input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+<button>Sign in</button></form><p id="status" role="status"></p><section id="account" hidden><h2>Dashboard</h2><p id="identity"></p><button id="logout">Sign out</button></section></main>
+<script src="/breeze/session.js" defer></script></body></html>
