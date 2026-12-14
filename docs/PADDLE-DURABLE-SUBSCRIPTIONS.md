@@ -1,0 +1,3 @@
+# Paddle subscription projection
+
+Install PaddleSubscription and InboxEvent through a reviewed migration or explicit schema installation. Mount webhook_router(PaddleSubscriptions(db, endpoint_secret_bytes)). The raw signed body is checked before transactional inbox deduplication and subscription state projection. Occurrence timestamps preserve microseconds; older events cannot regress state, and conflicting equal timestamps require provider reconciliation. Use separate databases or provider accounts with noncolliding subscription IDs for different billing environments. Resolve customer identity server-side before using page. No entitlement grant, invoice generation or real provider verification is implied.
