@@ -1,0 +1,2 @@
+# Client events
+Mount the router with a trusted authenticated dependency, shared rate limiter, unique subject resolver and explicit event definitions. Use narrowly scoped typed payload schemas and channel membership checks. Events use a server-generated sender and client- prefix; do not treat them as authoritative business actions. Browser mutations require CSRF. Both durable and Redis buses expose publish; choose retention and privacy policy accordingly.
