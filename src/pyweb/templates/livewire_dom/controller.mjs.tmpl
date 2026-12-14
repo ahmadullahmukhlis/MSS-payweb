@@ -1,0 +1,53 @@
+import {Component} from './livewire.mjs';
+const NAME=/^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+export function bindings(form,allowed) {
+  const result=Object.create(null);
+  for(const el of form.querySelectorAll('[data-live-model]')){
+    const key=el.dataset.liveModel;
+    if(!NAME.test(key)||!allowed.has(key)||Object.hasOwn(result,key))throw Error('Invalid binding');
+    if(el.disabled)continue;
+    if(el.type==='checkbox')result[key]=el.checked;
+    else if(el.dataset.liveType==='integer'){
+      if(!/^-?\d+$/.test(el.value)||!Number.isSafeInteger(Number(el.value)))throw Error('Invalid integer');
+      result[key]=Number(el.value);
+    }else result[key]=el.value;
+  }
+  return result;
+}
+export function attach(root,name,{fields=[],actions=[],headers,request,onError=()=>{}}={}){
+  const allowed=new Set(fields), commands=new Set(actions);
+  if([...allowed,...commands].some(k=>typeof k!=='string'||!NAME.test(k)))throw Error('Invalid component configuration');
+  const client=new Component(name,{headers,request});
+  let closed=false;
+  function render(view){
+    if(closed)return;
+    // Only trusted application-rendered component markup may be supplied.
+    const t=root.ownerDocument.createElement('template');t.innerHTML=view.html;
+    if(t.content.querySelector('script,iframe,object,embed,base'))throw Error('Unsupported component HTML');
+    for(const el of t.content.querySelectorAll('*')){
+      for(const attr of [...el.attributes]){
+        if(/^on/i.test(attr.name)||attr.name==='srcdoc')throw Error('Unsupported attribute');
+      }
+    }
+    const active=root.ownerDocument.activeElement;
+    const key=root.contains(active)?active.getAttribute('data-live-key'):null;
+    root.replaceChildren(t.content);
+    if(key)for(const el of root.querySelectorAll('[data-live-key]'))if(el.getAttribute('data-live-key')===key){el.focus();break;}
+    for(const event of view.events)root.dispatchEvent(new CustomEvent('live:'+event));
+  }
+  async function submit(event){
+    const form=event.target;
+    if(!form.matches('form[data-live-action]')||!root.contains(form))return;
+    event.preventDefault();
+    if(closed||client.busy)return;
+    try{
+      const action=form.dataset.liveAction;
+      if(!commands.has(action))throw Error('Unknown action');
+      render(await client.action(action,bindings(form,allowed),{}));
+    }catch(error){onError(error);}
+  }
+  root.addEventListener('submit',submit);
+  return {async mount(){render(await client.mount());},
+    async close(){if(client.busy)throw Error('Component busy');closed=true;root.removeEventListener('submit',submit);if(client.state)await client.unmount();},
+    client};
+}
