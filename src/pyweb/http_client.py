@@ -1,5 +1,6 @@
 """Fluent HTTP client for trusted service origins, backed by HTTPX."""
 from .watcher_hooks import observed, run_scheduled
+from .http_response_stream_budget import bounded_chunks
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import math
@@ -133,15 +134,7 @@ class ServiceHttp:
                 if int(length) > max_bytes:
                     raise ValueError('Stream byte budget exceeded')
 
-            def chunks():
-                total = 0
-                for chunk in response.iter_raw():
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError('Stream byte budget exceeded')
-                    yield chunk
-
-            yield response, chunks()
+            yield response, bounded_chunks(response.iter_raw(), max_bytes=max_bytes)
 
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
     def post(self,path,**kwargs):return self.request('POST',path,**kwargs)
