@@ -28,6 +28,7 @@ export function withQuery(route: Route, query: Query = {}): Route {
 }
 export type FormRoute = { action: string; method: 'get' | 'post' };
 export function form(route: Route): FormRoute {
+  if (!route.url.startsWith("/") || route.url.startsWith("//") || route.url.includes(String.fromCharCode(92)) || /[\\x00-\\x20]/.test(route.url)) throw new Error("Invalid form action");
   if (route.method === 'GET') return {action: route.url, method: 'get'};
   if (route.method === 'POST') return {action: route.url, method: 'post'};
   throw new Error('Native forms support GET and POST only; use a fetch adapter for other methods');
