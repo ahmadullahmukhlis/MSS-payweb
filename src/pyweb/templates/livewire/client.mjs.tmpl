@@ -1,0 +1,41 @@
+export class Component {
+  constructor(name, {headers = () => ({}), request = globalThis.fetch} = {}) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name)) throw Error("Invalid component");
+    this.path = "/live-components/" + name;
+    this.headers = headers; this.request = request; this.state = null; this.busy = false;
+  }
+  async send(path, body) {
+    const response = await this.request(path, {method:"POST", credentials:"same-origin", redirect:"error",
+      cache:"no-store", headers:{...this.headers(),"Content-Type":"application/json","Accept":"application/json"},
+      body:JSON.stringify(body)});
+    if (!response.ok) throw Object.assign(Error("Component request failed"),{status:response.status});
+    return response.status === 204 ? null : response.json();
+  }
+  accept(next, prior = null) {
+    if (!next || !/^[a-f0-9]{32}$/.test(next.instance) || !Number.isSafeInteger(next.version) ||
+        next.version < 0 || typeof next.html !== "string" || !Array.isArray(next.events) ||
+        next.events.some(x => typeof x !== "string") || (prior && (next.instance !== prior.instance || next.version !== prior.version+1)))
+      throw Error("Invalid component response");
+    this.state = {instance:next.instance,version:next.version};
+    return next;
+  }
+  async mount() {
+    if (this.busy || this.state) throw Error("Component already mounted or busy");
+    this.busy = true;
+    try { return this.accept(await this.send(this.path+"/mount",{})); }
+    finally { this.busy = false; }
+  }
+  async action(action, patch={}, data={}) {
+    if (this.busy || !this.state || !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(action)) throw Error("Invalid action");
+    this.busy = true; const prior = this.state;
+    try { return this.accept(await this.send(this.path+"/"+prior.instance,{version:prior.version,action,patch,data}),prior); }
+    catch (error) { if (error.status === 409 || error.status === 404 || !error.status) this.state = null; throw error; }
+    finally { this.busy = false; }
+  }
+  async unmount() {
+    if (this.busy || !this.state) throw Error("Component unavailable");
+    this.busy = true;
+    try { await this.send(this.path+"/"+this.state.instance+"/unmount",{version:this.state.version});this.state=null; }
+    finally { this.busy=false; }
+  }
+}
