@@ -1,0 +1,2 @@
+# Starter head integration
+New React, Vue and Svelte Inertia starter projects receive the shared page-head module and a successful-navigation hook. The demo mounts NavigationHead with request-specific metadata, so full HTML and subsequent visits expose consistent titles and descriptions. Existing generated projects must regenerate or copy the integration manually. Verify npm builds and browser navigation in CI.
