@@ -1,0 +1,2 @@
+# Telescope dashboard
+Mount with Watchers and an explicitly authenticated operator dependency. The policy authorizes dashboard, entries, and trace separately. The inventory is bounded and metadata-only; no query strings, request bodies, secrets or logs are exposed. Aggregate metrics describe retained samples rather than every request. This is an operator dashboard, not a full Laravel Telescope SPA.
