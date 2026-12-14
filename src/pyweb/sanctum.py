@@ -3,7 +3,7 @@ import json
 import re
 import secrets
 import time
-from sqlalchemy import String, Text, BigInteger, ForeignKey, select, delete
+from sqlalchemy import String, Text, BigInteger, ForeignKey, select, delete, or_
 from sqlalchemy.orm import Mapped, mapped_column
 from fastapi import HTTPException, Request
 from .auth import Token, User
@@ -17,7 +17,7 @@ class ScopedToken(Model):
     parent: Mapped[str] = mapped_column(ForeignKey("auth_tokens.digest", ondelete="CASCADE"), index=True)
     abilities: Mapped[str] = mapped_column(Text)
     expires: Mapped[int] = mapped_column(BigInteger, index=True)
-    __hidden__ = ("parent", "abilities")
+    __hidden__ = ("digest", "parent", "abilities")
 
 def _ability(name):
     if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{0,79}", name):
@@ -57,6 +57,31 @@ class ScopedTokens:
             return session.execute(delete(ScopedToken).where(ScopedToken.id == identity,
                 ScopedToken.parent.in_(select(Token.digest).where(Token.user_id == owner)))).rowcount == 1
 
+    def listing(self, owner, *, after="", limit=20):
+        if type(owner) is not int or owner <= 0 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid token listing")
+        if after and (not isinstance(after, str) or not re.fullmatch(r"[a-f0-9]{32}", after)):
+            raise ValueError("Invalid cursor")
+        now = int(time.time())
+        with self.db.transaction() as session:
+            rows = session.execute(select(ScopedToken, Token)
+                .join(Token, ScopedToken.parent == Token.digest)
+                .where(Token.user_id == owner, ScopedToken.id > after,
+                       ScopedToken.expires > now, Token.expires > now)
+                .order_by(ScopedToken.id).limit(limit + 1)).all()
+            data = [{"id": scoped.id, "abilities": sorted(set(json.loads(scoped.abilities)) & self.allowed),
+                     "expires": min(scoped.expires, parent.expires)}
+                    for scoped, parent in rows[:limit]]
+        return {"data": data, "next_after": data[-1]["id"] if len(rows) > limit else None}
+
+    def prune(self):
+        now = int(time.time())
+        with self.db.transaction() as session:
+            return session.execute(delete(ScopedToken).where(or_(
+                ScopedToken.expires <= now,
+                ~ScopedToken.parent.in_(select(Token.digest).where(Token.expires > now))
+            ))).rowcount
+
     def require(self, *required):
         needs = frozenset(_ability(name) for name in required)
         if not needs or not needs <= self.allowed:
@@ -75,7 +100,7 @@ class ScopedTokens:
                 if result is None:
                     raise HTTPException(401,"Invalid scoped token", headers={"WWW-Authenticate":"Bearer"})
                 scoped, parent, user = result
-                if not needs <= set(json.loads(scoped.abilities)):
+                if not needs <= (set(json.loads(scoped.abilities)) & self.allowed):
                     raise HTTPException(403,"Missing token ability")
                 return {"id":user.id, "email":user.email}
         return dependency
