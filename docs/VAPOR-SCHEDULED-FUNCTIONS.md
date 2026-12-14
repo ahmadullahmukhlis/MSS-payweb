@@ -1,0 +1,2 @@
+# Scheduled Lambda
+Generate a separate SAM function for a reviewed application-owned scheduled callback and create lambda_schedule.py exporting handler(callback). The EventBridge schedule is disabled by default; enable it only after inspecting IAM, runtime, timeout, idempotency and cost settings. Reserved concurrency is one, not a distributed exactly-once guarantee. The event shape is validation, not caller authentication; restrict Lambda invoke permissions. No resources are deployed by this adapter.
