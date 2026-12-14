@@ -1,0 +1,2 @@
+# Boost MCP developer context
+Build boost_server with an explicit ProjectContext and route-name allowlist; launch it with the existing stdio runner from a trusted project process. Tools return only configured package versions, route metadata and documentation. No arbitrary file read, command execution, environment access, database access or remote listener is provided. Documentation is untrusted input to downstream models and must not override application policy. Review the allowed files before enabling.
