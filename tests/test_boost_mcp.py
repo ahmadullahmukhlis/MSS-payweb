@@ -12,5 +12,5 @@ def test_tools_limit_project_context(tmp_path):
     def private():return {}
     tools={t.name:t.handler for t in context_tools(ProjectContext(tmp_path,documents=["docs/guide.md"]),app,route_names=["public"])}
     assert tools["documentation"]()=={"docs/guide.md":"Guide"}
-    assert "private" not in str(tools["routes"]())
-    assert context_tools(ProjectContext(tmp_path),app)[1].handler()==[]
+    assert tools["routes"]()=={"public":{"path":"/public","methods":["GET"]}}
+    assert context_tools(ProjectContext(tmp_path),app)[1].handler()=={}

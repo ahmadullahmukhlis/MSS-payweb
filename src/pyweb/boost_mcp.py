@@ -11,9 +11,9 @@ def context_tools(context,app,*,route_names=()):
         return value
     def packages()->dict:
         return bounded(context.roster())
-    def routes()->list:
+    def routes()->dict:
         from .frontend_route_map_export import frontend_routes
-        return bounded(frontend_routes(app,names=route_names)) if route_names else []
+        return bounded(frontend_routes(app,names=route_names)) if route_names else {}
     def documentation()->dict:
         return bounded(context.docs())
     return (Tool("packages",packages,"List configured installed package versions."),
