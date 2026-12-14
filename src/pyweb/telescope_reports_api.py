@@ -1,0 +1,32 @@
+"""Opt-in diagnostic report endpoints using exact resource authorization."""
+from fastapi import APIRouter,Depends,HTTPException,Query,Response
+from .telescope_query_budget import query_budget
+from .telescope_slo import request_slo
+from .telescope_trace_summary import trace_summary
+from .telescope_request_detail import request_detail
+
+def reports_router(db,current_user,authorize):
+    if not callable(current_user) or not callable(authorize):raise TypeError("Explicit policies required")
+    router=APIRouter(prefix="/telescope/reports")
+    headers={"Cache-Control":"private, no-store"}
+    def permit(u,a,k):
+        return u is not None and authorize(u,a,k) is True
+    def run(response,fn):
+        response.headers.update(headers)
+        try:return fn()
+        except PermissionError:raise HTTPException(403,"Report denied",headers=headers) from None
+        except ValueError:raise HTTPException(422,"Invalid report",headers=headers) from None
+    @router.get("/query-budget")
+    def queries(response:Response,route:str=Query(min_length=1,max_length=255),threshold:int=Query(20,ge=0,le=1000000),minutes:int=Query(60,ge=1,le=1440),user=Depends(current_user)):
+        return run(response,lambda:query_budget(db,user,route,lambda u,r:permit(u,"query_budget",r),threshold=threshold,minutes=minutes))
+    @router.get("/slo")
+    def slo(response:Response,route:str=Query(min_length=1,max_length=255),minutes:int=Query(60,ge=1,le=1440),latency_ms:int=Query(500,ge=1,le=3600000),target_basis_points:int=Query(9900,ge=1,le=10000),user=Depends(current_user)):
+        if not permit(user,"slo",route):raise HTTPException(403,"Report denied",headers=headers)
+        return run(response,lambda:request_slo(db,route=route,minutes=minutes,latency_ms=latency_ms,target_basis_points=target_basis_points))
+    @router.get("/traces/{correlation}/summary")
+    def summary(correlation:str,response:Response,user=Depends(current_user)):
+        return run(response,lambda:trace_summary(db,user,correlation,lambda u,c:permit(u,"trace_summary",c)))
+    @router.get("/traces/{correlation}/request")
+    def detail(correlation:str,response:Response,after:int=Query(0,ge=0,lt=2**63),limit:int=Query(100,ge=1,le=500),user=Depends(current_user)):
+        return run(response,lambda:request_detail(db,user,correlation,lambda u,c:permit(u,"request_detail",c),after=after,limit=limit))
+    return router
