@@ -1,0 +1,2 @@
+# Presence lifecycle
+Mount presence_router with a server-resolved unique subject identifier, authenticated dependency, and existing Presence channel policy. Browser mutations must use CSRF-protected sessions; bearer authentication is also possible. Join returns a connection ID, heartbeat renews membership, and leave removes only the caller's subject. Expired memberships disappear from inventory; prune periodically. The service does not emit join/leave WebSocket events, and member lists are bounded by the underlying Presence service.
