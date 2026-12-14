@@ -12,6 +12,39 @@ class CommandResult:
     stdout:str
     stderr:str
 
+    def assert_exit_code(self, expected):
+        if type(expected) is not int or not 0 <= expected <= 255:
+            raise ValueError("Invalid expected exit code")
+        if self.code != expected:
+            raise AssertionError(f"Expected exit code {expected}, got {self.code}")
+        return self
+
+    def assert_success(self):
+        return self.assert_exit_code(0)
+
+    def assert_failure(self):
+        if self.code == 0:
+            raise AssertionError("Expected a nonzero exit code")
+        return self
+
+    def assert_output(self, expected, *, exact=False, stderr=False):
+        if not isinstance(expected, str) or type(exact) is not bool or type(stderr) is not bool:
+            raise TypeError("Invalid output assertion")
+        actual = self.stderr if stderr else self.stdout
+        if (actual != expected if exact else expected not in actual):
+            raise AssertionError("Command output did not match expectation")
+        return self
+
+    def assert_no_output(self, *, stderr=False):
+        return self.assert_output("", exact=True, stderr=stderr)
+
+    def assert_missing_output(self, unexpected, *, stderr=False):
+        if not isinstance(unexpected, str) or not unexpected or type(stderr) is not bool:
+            raise TypeError("Invalid output assertion")
+        if unexpected in (self.stderr if stderr else self.stdout):
+            raise AssertionError("Command output contained unexpected text")
+        return self
+
 class Command:
     name=""
     description=""
