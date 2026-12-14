@@ -1,0 +1,2 @@
+# Queue and scheduler services
+Generate separate systemd units using the existing validated Site configuration. Review service identity, database and queue configuration, signal handling, job timeouts and scheduling locks before installation. Run a single scheduler unless a distributed lock is configured. This generator performs no remote installation or privileged actions. Verify with systemd-analyze and an actual Linux deployment.
