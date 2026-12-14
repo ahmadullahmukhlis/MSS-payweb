@@ -1,0 +1,3 @@
+# Conditional feature override changes
+
+Use `compare_assignment` to update or reset an existing explicit override only if its stored boolean matches the expected value. Missing assignments and conflicting expected values return false. The policy must authorize the actor, feature, subject and requested value. The SQL predicate protects against read/write races but does not detect intervening changes that restore the same boolean (ABA); use a versioned model if that stronger guarantee is required. This service does not change the existing shared assignment namespace layout. Real concurrency verification remains required.
