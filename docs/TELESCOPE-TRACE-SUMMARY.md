@@ -1,0 +1,2 @@
+# Trace summaries
+`trace_summary(db, actor, correlation, authorize)` aggregates the existing watcher entries for one server-generated correlation ID. Authorize the exact trace before reading. Counts represent metadata events, not necessarily distinct requests. Summed durations may overlap and must not be interpreted as wall-clock latency. No raw request data or credentials are returned. Mount behind authenticated operator policies only.
