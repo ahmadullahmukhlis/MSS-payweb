@@ -1,0 +1,1328 @@
+{
+  "schema_version": 1,
+  "target": "Laravel 13.x functional equivalents in Python",
+  "baseline_ref": "dev",
+  "baseline_commit": "de14fd61b023dead3bed3ae9521e64fa9c43b3e5",
+  "as_of": "2026-12-14",
+  "scope_note": "Initial maintainer acceptance checklist, not an exhaustive upstream API inventory. The status is conservative and not a claim of passing tests. Commercial hosted products, third-party libraries, and PHP syntax/source compatibility are not implied. Expand this inventory as each upstream topic is audited.",
+  "references": [
+    "https://laravel.com/php/docs/13.x",
+    "https://laravel.com/php/docs/13.x/socialite",
+    "https://laravel.com/php/docs/13.x/converse",
+    "https://github.com/laravel/socialite"
+  ],
+  "items": [
+    {
+      "id": "cashier.stripe-checkout",
+      "group": "cashier",
+      "kind": "package",
+      "criterion": "Stripe checkout, customer and subscription lifecycle with ownership and idempotency",
+      "status": "implemented-unverified",
+      "evidence": "src/pyweb/billing_advanced.py and existing Cashier package"
+    },
+    {
+      "id": "cashier.stripe-refunds",
+      "group": "cashier",
+      "kind": "package",
+      "criterion": "Refund creation, inventory and detail with cross-customer denial",
+      "status": "submitted-unverified",
+      "evidence": "PR #833 plus billing_advanced.py"
+    },
+    {
+      "id": "cashier.paddle",
+      "group": "cashier",
+      "kind": "package",
+      "criterion": "Paddle checkout, subscription changes and signed webhook reconciliation",
+      "status": "implemented-unverified",
+      "evidence": "PR #576; live provider acceptance needed"
+    },
+    {
+      "id": "cashier.metering",
+      "group": "cashier",
+      "kind": "package",
+      "criterion": "Usage-based billing and invoice reconciliation across provider retry and webhook ordering",
+      "status": "implemented-unverified",
+      "evidence": "PR #635; provider acceptance needed"
+    },
+    {
+      "id": "passport.authorization-code",
+      "group": "passport",
+      "kind": "package",
+      "criterion": "Authorization code, consent, PKCE, refresh rotation and revocation interoperability",
+      "status": "implemented-unverified",
+      "evidence": "Existing OAuth source and Passport distribution"
+    },
+    {
+      "id": "passport.client-credentials",
+      "group": "passport",
+      "kind": "package",
+      "criterion": "Machine credentials, scope enforcement, client revocation and inventory",
+      "status": "submitted-unverified",
+      "evidence": "PR #839 plus passport_machine.py"
+    },
+    {
+      "id": "passport.grant-matrix",
+      "group": "passport",
+      "kind": "package",
+      "criterion": "Audit supported and deliberately unsupported OAuth grant types, signing keys and client administration",
+      "status": "unassessed",
+      "evidence": "Compare Laravel Passport documentation against core behavior"
+    },
+    {
+      "id": "sanctum.personal-tokens",
+      "group": "sanctum",
+      "kind": "package",
+      "criterion": "Issue, restrict, rotate, revoke and expire personal tokens with owner isolation",
+      "status": "submitted-unverified",
+      "evidence": "PRs #832 and #840 plus personal_tokens.py"
+    },
+    {
+      "id": "sanctum.spa-auth",
+      "group": "sanctum",
+      "kind": "package",
+      "criterion": "Stateful SPA sessions, CSRF and configured trusted frontend origins",
+      "status": "implemented-unverified",
+      "evidence": "Existing session and guard implementation; browser interoperability required"
+    },
+    {
+      "id": "sanctum.abilities",
+      "group": "sanctum",
+      "kind": "package",
+      "criterion": "Verify token abilities, revocation and authentication precedence for all guard types",
+      "status": "unassessed",
+      "evidence": "Review API contracts and denial cases"
+    },
+    {
+      "id": "horizon.worker-control",
+      "group": "horizon",
+      "kind": "package",
+      "criterion": "Worker supervision, pause/resume, stale worker reporting and selected-worker authorization",
+      "status": "submitted-unverified",
+      "evidence": "PR #834 plus queue_supervision.py"
+    },
+    {
+      "id": "horizon.failed-jobs",
+      "group": "horizon",
+      "kind": "package",
+      "criterion": "Atomic standalone retry, grouped job retry and callback state consistency",
+      "status": "submitted-unverified",
+      "evidence": "PR #835; grouped jobs require separate acceptance"
+    },
+    {
+      "id": "horizon.dashboard-metrics",
+      "group": "horizon",
+      "kind": "package",
+      "criterion": "Queue throughput, wait time, runtime, tags and alerting with real multi-worker operation",
+      "status": "unassessed",
+      "evidence": "Existing dashboard/report code; compare all Horizon metrics"
+    },
+    {
+      "id": "horizon.redis-workers",
+      "group": "horizon",
+      "kind": "package",
+      "criterion": "Real Redis queue-worker backend, deployment and balancing compatibility",
+      "status": "unassessed",
+      "evidence": "Do not infer a queue backend from Redis cache support"
+    },
+    {
+      "id": "telescope.watchers",
+      "group": "telescope",
+      "kind": "package",
+      "criterion": "Request, SQL, cache, log, mail, queue and exception watcher coverage",
+      "status": "implemented-unverified",
+      "evidence": "request_diagnostics.py and watcher hooks"
+    },
+    {
+      "id": "telescope.privacy",
+      "group": "telescope",
+      "kind": "package",
+      "criterion": "Redaction, sampling, authorization, bounded pruning and tenant isolation",
+      "status": "implemented-unverified",
+      "evidence": "Existing reporting/retention services"
+    },
+    {
+      "id": "telescope.dashboard",
+      "group": "telescope",
+      "kind": "package",
+      "criterion": "Watcher filtering, trace navigation and protected dashboard behavior",
+      "status": "unassessed",
+      "evidence": "Browser and watcher matrix acceptance required"
+    },
+    {
+      "id": "scout.search",
+      "group": "scout",
+      "kind": "package",
+      "criterion": "Search engine hydration, filtering, pagination and authoritative row authorization",
+      "status": "implemented-unverified",
+      "evidence": "Scout engine and hydration modules"
+    },
+    {
+      "id": "scout.sync",
+      "group": "scout",
+      "kind": "package",
+      "criterion": "Create/update/delete indexing, retry, import checkpoints and task completion",
+      "status": "submitted-unverified",
+      "evidence": "PRs #798 and #806"
+    },
+    {
+      "id": "scout.drivers",
+      "group": "scout",
+      "kind": "package",
+      "criterion": "Compare database, collection and external search engine driver contracts",
+      "status": "unassessed",
+      "evidence": "Full driver comparison required"
+    },
+    {
+      "id": "reverb.broadcast",
+      "group": "reverb",
+      "kind": "package",
+      "criterion": "Authenticated channels, event delivery and presence semantics",
+      "status": "implemented-unverified",
+      "evidence": "redis_broadcast.py, shared presence and policy services"
+    },
+    {
+      "id": "reverb.websocket",
+      "group": "reverb",
+      "kind": "package",
+      "criterion": "Browser client interoperability, reconnect and authorization revocation",
+      "status": "submitted-unverified",
+      "evidence": "PR #803 plus prior browser bridge"
+    },
+    {
+      "id": "reverb.scale",
+      "group": "reverb",
+      "kind": "package",
+      "criterion": "Multi-process delivery, disconnect cleanup and backpressure under load",
+      "status": "unassessed",
+      "evidence": "Live Redis/browser integration needed"
+    },
+    {
+      "id": "livewire.lifecycle",
+      "group": "livewire",
+      "kind": "package",
+      "criterion": "Component mount, hydrate, update, render and destroy lifecycle compatibility",
+      "status": "unassessed",
+      "evidence": "Compare current reactive component implementation against documented lifecycle"
+    },
+    {
+      "id": "livewire.forms",
+      "group": "livewire",
+      "kind": "package",
+      "criterion": "Validation, property synchronization, events, uploads and pagination",
+      "status": "unassessed",
+      "evidence": "End-to-end browser scenarios required"
+    },
+    {
+      "id": "livewire.transport",
+      "group": "livewire",
+      "kind": "package",
+      "criterion": "Versioned browser transport, state integrity and concurrent response ordering",
+      "status": "implemented-unverified",
+      "evidence": "PR #665; live browser acceptance needed"
+    },
+    {
+      "id": "pennant.flags",
+      "group": "pennant",
+      "kind": "package",
+      "criterion": "Feature definitions, deterministic rollout, eligibility and overrides",
+      "status": "implemented-unverified",
+      "evidence": "Existing Features and assignment storage"
+    },
+    {
+      "id": "pennant.matrix",
+      "group": "pennant",
+      "kind": "package",
+      "criterion": "Multi-subject evaluation, conditional update and override inventory",
+      "status": "submitted-unverified",
+      "evidence": "PRs #805 and #809"
+    },
+    {
+      "id": "pennant.storage",
+      "group": "pennant",
+      "kind": "package",
+      "criterion": "Driver behavior, namespace isolation, lifecycle events and batch evaluation",
+      "status": "unassessed",
+      "evidence": "Namespace semantics require review"
+    },
+    {
+      "id": "nova.resources",
+      "group": "nova",
+      "kind": "package",
+      "criterion": "Scoped resources, validation, CRUD, filters and bulk actions",
+      "status": "submitted-unverified",
+      "evidence": "PR #799 and existing Nova modules"
+    },
+    {
+      "id": "nova.export",
+      "group": "nova",
+      "kind": "package",
+      "criterion": "Scoped export, formula-safe CSV and pagination",
+      "status": "submitted-unverified",
+      "evidence": "PR #807"
+    },
+    {
+      "id": "nova.ui",
+      "group": "nova",
+      "kind": "package",
+      "criterion": "Relationships, lenses, metrics, dashboards and complete administrative browser workflows",
+      "status": "unassessed",
+      "evidence": "Commercial package functional comparison; independent implementation"
+    },
+    {
+      "id": "jetstream.teams",
+      "group": "jetstream",
+      "kind": "package",
+      "criterion": "Team ownership, members, invitation lifecycle and active team selection",
+      "status": "submitted-unverified",
+      "evidence": "PRs #800 and #804 plus existing teams"
+    },
+    {
+      "id": "jetstream.security",
+      "group": "jetstream",
+      "kind": "package",
+      "criterion": "Session management, MFA, profile/account management and API token settings",
+      "status": "unassessed",
+      "evidence": "Verify browser account workflows"
+    },
+    {
+      "id": "jetstream.starter",
+      "group": "jetstream",
+      "kind": "package",
+      "criterion": "Complete team-enabled application starter and browser acceptance",
+      "status": "unassessed",
+      "evidence": "Verify generated starter rather than API presence"
+    },
+    {
+      "id": "spark.plans",
+      "group": "spark",
+      "kind": "package",
+      "criterion": "Subscription-plan catalog and provider-verified entitlement decisions",
+      "status": "implemented-unverified",
+      "evidence": "spark_entitlements.py"
+    },
+    {
+      "id": "spark.billing-portal",
+      "group": "spark",
+      "kind": "package",
+      "criterion": "Self-service billing portal, plan changes, payment methods and invoices",
+      "status": "unassessed",
+      "evidence": "Compare Spark workflows"
+    },
+    {
+      "id": "spark.lifecycle",
+      "group": "spark",
+      "kind": "package",
+      "criterion": "Trials, cancellations, renewal reconciliation and entitlement invalidation",
+      "status": "implemented-unverified",
+      "evidence": "Existing snapshots and lifecycle services; live verification required"
+    },
+    {
+      "id": "boost.context",
+      "group": "boost",
+      "kind": "package",
+      "criterion": "Allowlisted package, route and documentation context",
+      "status": "implemented-unverified",
+      "evidence": "Existing Boost distribution"
+    },
+    {
+      "id": "boost.tools",
+      "group": "boost",
+      "kind": "package",
+      "criterion": "Developer tools and framework metadata support",
+      "status": "unassessed",
+      "evidence": "Compare documented Boost tools and resource semantics"
+    },
+    {
+      "id": "boost.agents",
+      "group": "boost",
+      "kind": "package",
+      "criterion": "Agent-assisted workflow and editor/CLI integration acceptance",
+      "status": "unassessed",
+      "evidence": "Review setup and live MCP client operation"
+    },
+    {
+      "id": "mongodb.documents",
+      "group": "mongodb",
+      "kind": "package",
+      "criterion": "Tenant-scoped CRUD and optimistic concurrency",
+      "status": "submitted-unverified",
+      "evidence": "PRs #801 and #808 plus mongo_store.py"
+    },
+    {
+      "id": "mongodb.query",
+      "group": "mongodb",
+      "kind": "package",
+      "criterion": "Aggregates, nested queries, projection and indexes",
+      "status": "implemented-unverified",
+      "evidence": "Existing MongoDB companion"
+    },
+    {
+      "id": "mongodb.integration",
+      "group": "mongodb",
+      "kind": "package",
+      "criterion": "Real MongoDB integration, relationship behavior and transactions",
+      "status": "unassessed",
+      "evidence": "Live database and documented driver comparison"
+    },
+    {
+      "id": "dusk.browser",
+      "group": "dusk",
+      "kind": "package",
+      "criterion": "Browser sessions, navigation, selectors, forms and waits",
+      "status": "implemented-unverified",
+      "evidence": "src/pyweb/dusk.py and dusk_interactions.py"
+    },
+    {
+      "id": "dusk.artifacts",
+      "group": "dusk",
+      "kind": "package",
+      "criterion": "Private screenshots and sanitized failure artifacts",
+      "status": "implemented-unverified",
+      "evidence": "PR #647"
+    },
+    {
+      "id": "dusk.distribution",
+      "group": "dusk",
+      "kind": "package",
+      "criterion": "Installed browser companion and Chromium acceptance",
+      "status": "submitted-unverified",
+      "evidence": "PR #815"
+    },
+    {
+      "id": "envoy.tasks",
+      "group": "envoy",
+      "kind": "package",
+      "criterion": "Trusted SSH task execution, dry run and strict host verification",
+      "status": "implemented-unverified",
+      "evidence": "PR #578"
+    },
+    {
+      "id": "envoy.orchestration",
+      "group": "envoy",
+      "kind": "package",
+      "criterion": "Host groups, conditional task sequences, output and failure/rollback semantics",
+      "status": "unassessed",
+      "evidence": "Compare deployment task orchestration"
+    },
+    {
+      "id": "envoy.distribution",
+      "group": "envoy",
+      "kind": "package",
+      "criterion": "Installed wheel and real SSH sandbox test",
+      "status": "submitted-unverified",
+      "evidence": "PR #816"
+    },
+    {
+      "id": "fortify.auth",
+      "group": "fortify",
+      "kind": "package",
+      "criterion": "Registration, login, reset, verification and recent authentication",
+      "status": "implemented-unverified",
+      "evidence": "fortify.py, fortify_recent.py"
+    },
+    {
+      "id": "fortify.mfa",
+      "group": "fortify",
+      "kind": "package",
+      "criterion": "MFA enrollment, recovery, session revocation and account verification throttling",
+      "status": "submitted-unverified",
+      "evidence": "PR #850 plus accounts.py"
+    },
+    {
+      "id": "fortify.profile",
+      "group": "fortify",
+      "kind": "package",
+      "criterion": "Secure profile/email changes, verified new mailbox and revocation of stale verification actions",
+      "status": "unassessed",
+      "evidence": "End-to-end account change requirements need audit"
+    },
+    {
+      "id": "folio.routes",
+      "group": "folio",
+      "kind": "package",
+      "criterion": "File route discovery, dynamic parameters and collision protection",
+      "status": "implemented-unverified",
+      "evidence": "page_routes.py"
+    },
+    {
+      "id": "folio.middleware",
+      "group": "folio",
+      "kind": "package",
+      "criterion": "Per-page policies and authorization",
+      "status": "implemented-unverified",
+      "evidence": "folio_policies.py"
+    },
+    {
+      "id": "folio.navigation",
+      "group": "folio",
+      "kind": "package",
+      "criterion": "Named routes, model binding conventions and browser scenarios",
+      "status": "unassessed",
+      "evidence": "Compare documented route features; package PR #812"
+    },
+    {
+      "id": "head.metadata",
+      "group": "head",
+      "kind": "package",
+      "criterion": "Escaped titles, canonical, Open Graph, alternate language and JSON-LD",
+      "status": "implemented-unverified",
+      "evidence": "head.py"
+    },
+    {
+      "id": "head.hints",
+      "group": "head",
+      "kind": "package",
+      "criterion": "Preload and preconnect metadata",
+      "status": "submitted-unverified",
+      "evidence": "PR #852"
+    },
+    {
+      "id": "head.integration",
+      "group": "head",
+      "kind": "package",
+      "criterion": "Request defaults and Inertia/browser navigation metadata interoperability",
+      "status": "unassessed",
+      "evidence": "Verify installed distribution PR #822"
+    },
+    {
+      "id": "homestead.vm",
+      "group": "homestead",
+      "kind": "package",
+      "criterion": "Pinned Vagrant VM configuration with local port forwarding",
+      "status": "implemented-unverified",
+      "evidence": "homestead.py"
+    },
+    {
+      "id": "homestead.provision",
+      "group": "homestead",
+      "kind": "package",
+      "criterion": "Guest provisioning, database services and multi-project configuration",
+      "status": "unassessed",
+      "evidence": "Compare legacy Homestead development workflow"
+    },
+    {
+      "id": "homestead.distribution",
+      "group": "homestead",
+      "kind": "package",
+      "criterion": "Installed distribution and actual VM smoke test",
+      "status": "submitted-unverified",
+      "evidence": "PR #823"
+    },
+    {
+      "id": "mix.build",
+      "group": "mix",
+      "kind": "package",
+      "criterion": "Trusted build scripts and content-versioned asset URLs",
+      "status": "submitted-unverified",
+      "evidence": "PR #828"
+    },
+    {
+      "id": "mix.transform",
+      "group": "mix",
+      "kind": "package",
+      "criterion": "Asset preprocessors, bundling, watch and hot reload integration",
+      "status": "unassessed",
+      "evidence": "Do not equate npm wrapper with the Webpack API"
+    },
+    {
+      "id": "mix.runtime",
+      "group": "mix",
+      "kind": "package",
+      "criterion": "Real npm build and versioned asset deployment acceptance",
+      "status": "unassessed",
+      "evidence": "Verify the submitted package against generated apps"
+    },
+    {
+      "id": "octane.server",
+      "group": "octane",
+      "kind": "package",
+      "criterion": "Bounded multi-worker production server configuration",
+      "status": "implemented-unverified",
+      "evidence": "octane_server.py"
+    },
+    {
+      "id": "octane.lifecycle",
+      "group": "octane",
+      "kind": "package",
+      "criterion": "Long-lived application state isolation, worker restart and leak protection",
+      "status": "unassessed",
+      "evidence": "Compare long-lived worker lifecycle under load"
+    },
+    {
+      "id": "octane.distribution",
+      "group": "octane",
+      "kind": "package",
+      "criterion": "Installed wheel and worker load/termination acceptance",
+      "status": "submitted-unverified",
+      "evidence": "PR #819"
+    },
+    {
+      "id": "pint.quality",
+      "group": "pint",
+      "kind": "package",
+      "criterion": "Formatting, linting, presets and changed-file checks",
+      "status": "implemented-unverified",
+      "evidence": "quality.py, quality_presets.py, quality_changed.py"
+    },
+    {
+      "id": "pint.config",
+      "group": "pint",
+      "kind": "package",
+      "criterion": "Project-level ignore/configuration semantics and deterministic CI output",
+      "status": "unassessed",
+      "evidence": "Compare Python-equivalent quality workflow"
+    },
+    {
+      "id": "pint.distribution",
+      "group": "pint",
+      "kind": "package",
+      "criterion": "Installed Ruff companion and real formatter acceptance",
+      "status": "submitted-unverified",
+      "evidence": "PR #820"
+    },
+    {
+      "id": "precognition.preview",
+      "group": "precognition",
+      "kind": "package",
+      "criterion": "Authorized flat and nested validation previews",
+      "status": "implemented-unverified",
+      "evidence": "precognition.py and precognition_nested.py"
+    },
+    {
+      "id": "precognition.client",
+      "group": "precognition",
+      "kind": "package",
+      "criterion": "Browser debounce, cancellation and stale-response protection",
+      "status": "implemented-unverified",
+      "evidence": "Existing browser transport"
+    },
+    {
+      "id": "precognition.advanced",
+      "group": "precognition",
+      "kind": "package",
+      "criterion": "Nested field granularity, files, cross-field dependencies and full form parity",
+      "status": "unassessed",
+      "evidence": "Compare final submission and preview behavior"
+    },
+    {
+      "id": "prompts.input",
+      "group": "prompts",
+      "kind": "package",
+      "criterion": "Text, confirmation, password, select and multiselect",
+      "status": "implemented-unverified",
+      "evidence": "prompts.py"
+    },
+    {
+      "id": "prompts.search",
+      "group": "prompts",
+      "kind": "package",
+      "criterion": "Searchable options and progress reporting",
+      "status": "implemented-unverified",
+      "evidence": "prompt_workflows.py"
+    },
+    {
+      "id": "prompts.terminal",
+      "group": "prompts",
+      "kind": "package",
+      "criterion": "Terminal interaction, accessibility, cancellation and noninteractive behavior matrix",
+      "status": "unassessed",
+      "evidence": "Compare documented terminal widgets"
+    },
+    {
+      "id": "pulse.requests",
+      "group": "pulse",
+      "kind": "package",
+      "criterion": "Historical sampled request analytics and time-series reporting",
+      "status": "implemented-unverified",
+      "evidence": "pulse.py and pulse_series.py"
+    },
+    {
+      "id": "pulse.latency",
+      "group": "pulse",
+      "kind": "package",
+      "criterion": "Route-scoped latency distribution",
+      "status": "submitted-unverified",
+      "evidence": "PR #838"
+    },
+    {
+      "id": "pulse.recorders",
+      "group": "pulse",
+      "kind": "package",
+      "criterion": "Queue, cache, database, server and application health recorders with dashboard",
+      "status": "unassessed",
+      "evidence": "Compare documented Pulse cards and recorders"
+    },
+    {
+      "id": "sail.compose",
+      "group": "sail",
+      "kind": "package",
+      "criterion": "Generated Docker Compose development configuration",
+      "status": "implemented-unverified",
+      "evidence": "docker_dev.py"
+    },
+    {
+      "id": "sail.services",
+      "group": "sail",
+      "kind": "package",
+      "criterion": "Database, Redis, frontend, mail, worker and scheduler integration",
+      "status": "implemented-unverified",
+      "evidence": "sail_workers.py and existing Compose generator"
+    },
+    {
+      "id": "sail.acceptance",
+      "group": "sail",
+      "kind": "package",
+      "criterion": "Real container builds and startup across supported configurations",
+      "status": "unassessed",
+      "evidence": "Distribution PR #821; Docker smoke verification"
+    },
+    {
+      "id": "socialite.google",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Google OIDC login with signature, audience and nonce checks",
+      "status": "implemented-unverified",
+      "evidence": "social.py"
+    },
+    {
+      "id": "socialite.github",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "GitHub login with confirmed primary email",
+      "status": "implemented-unverified",
+      "evidence": "social.py"
+    },
+    {
+      "id": "socialite.gitlab",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "GitLab login and combined provider integration",
+      "status": "submitted-unverified",
+      "evidence": "PR #831"
+    },
+    {
+      "id": "socialite.discord",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Discord verified-email login",
+      "status": "implemented-unverified",
+      "evidence": "social_discord.py (additional provider)"
+    },
+    {
+      "id": "socialite.linkedin",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "LinkedIn OpenID user profile",
+      "status": "submitted-unverified",
+      "evidence": "PR #844"
+    },
+    {
+      "id": "socialite.bitbucket",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Bitbucket confirmed primary email",
+      "status": "submitted-unverified",
+      "evidence": "PR #845"
+    },
+    {
+      "id": "socialite.x",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "X OAuth 2.0 PKCE and confirmed_email",
+      "status": "submitted-unverified",
+      "evidence": "PR #853"
+    },
+    {
+      "id": "socialite.facebook",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Facebook code exchange and independent email proof",
+      "status": "submitted-unverified",
+      "evidence": "PR #854; self-service proof still required"
+    },
+    {
+      "id": "socialite.slack-oidc",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Slack signed ID token and nonce",
+      "status": "submitted-unverified",
+      "evidence": "PR #855"
+    },
+    {
+      "id": "socialite.slack-legacy",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Legacy Slack identity provider behavior and migration compatibility",
+      "status": "unassessed",
+      "evidence": "Compare legacy Slack Socialite driver"
+    },
+    {
+      "id": "socialite.catalog",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "One supported provider registry and documented installation for all drivers",
+      "status": "unassessed",
+      "evidence": "Current subclasses are not yet one combined catalog"
+    },
+    {
+      "id": "socialite.linking",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Fresh-authenticated link/unlink flow without implicit email account takeover",
+      "status": "unassessed",
+      "evidence": "Account linking and independent mailbox proof need acceptance"
+    },
+    {
+      "id": "socialite.twitch",
+      "group": "socialite",
+      "kind": "package",
+      "criterion": "Audit Twitch driver if included in the selected upstream Socialite package version",
+      "status": "unassessed",
+      "evidence": "Upstream Socialite README also lists Twitch; pin comparison version"
+    },
+    {
+      "id": "valet.proxy",
+      "group": "valet",
+      "kind": "package",
+      "criterion": "Loopback local reverse proxy and domain configuration",
+      "status": "implemented-unverified",
+      "evidence": "valet.py"
+    },
+    {
+      "id": "valet.lifecycle",
+      "group": "valet",
+      "kind": "package",
+      "criterion": "Local site lifecycle, HTTPS trust setup, routing and platform handling",
+      "status": "unassessed",
+      "evidence": "Compare Valet local workflow"
+    },
+    {
+      "id": "valet.distribution",
+      "group": "valet",
+      "kind": "package",
+      "criterion": "Installed distribution and live Caddy acceptance",
+      "status": "submitted-unverified",
+      "evidence": "PR #824"
+    },
+    {
+      "id": "ai.text",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Provider-compatible completion and structured JSON",
+      "status": "implemented-unverified",
+      "evidence": "ai.py and ai_structured.py"
+    },
+    {
+      "id": "ai.stream",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Bounded text streaming and token usage",
+      "status": "submitted-unverified",
+      "evidence": "PRs #842 and #848"
+    },
+    {
+      "id": "ai.embeddings",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Embedding providers, cache, storage and similarity search",
+      "status": "submitted-unverified",
+      "evidence": "PR #843 and existing vector/RAG code"
+    },
+    {
+      "id": "ai.media",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Speech, transcription and image generation",
+      "status": "submitted-unverified",
+      "evidence": "PRs #847 and #849"
+    },
+    {
+      "id": "ai.drivers",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Additional AI providers, native multimodal inputs, tools and provider-specific options",
+      "status": "unassessed",
+      "evidence": "Compare current AI SDK provider matrix"
+    },
+    {
+      "id": "ai.testing",
+      "group": "ai",
+      "kind": "package",
+      "criterion": "Provider fakes, test assertions, error handling, usage and live billing verification",
+      "status": "unassessed",
+      "evidence": "Acceptance suite required"
+    },
+    {
+      "id": "converse.telegram",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "Telegram authenticated message intake and reply dispatch",
+      "status": "implemented-unverified",
+      "evidence": "converse.py; distribution PR #826"
+    },
+    {
+      "id": "converse.slack",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "Slack chat event intake and reply driver",
+      "status": "unassessed",
+      "evidence": "Compare Laravel Converse Slack driver"
+    },
+    {
+      "id": "converse.github",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "GitHub message/issue event driver",
+      "status": "unassessed",
+      "evidence": "Compare Laravel Converse GitHub driver"
+    },
+    {
+      "id": "converse.teams",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "Microsoft Teams event and reply driver",
+      "status": "unassessed",
+      "evidence": "Compare Laravel Converse Teams driver"
+    },
+    {
+      "id": "converse.web",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "Web chat session transport and authorized conversation history",
+      "status": "unassessed",
+      "evidence": "Compare Laravel Converse web driver"
+    },
+    {
+      "id": "converse.contract",
+      "group": "converse",
+      "kind": "package",
+      "criterion": "Unified driver API, deduplication and cross-channel conversation semantics",
+      "status": "unassessed",
+      "evidence": "Review multi-driver acceptance"
+    },
+    {
+      "id": "mcp.stdio",
+      "group": "mcp",
+      "kind": "package",
+      "criterion": "MCP tool, resource and prompt registration over stdio",
+      "status": "implemented-unverified",
+      "evidence": "mcp_server.py"
+    },
+    {
+      "id": "mcp.remote",
+      "group": "mcp",
+      "kind": "package",
+      "criterion": "Authenticated remote transport and deployment",
+      "status": "unassessed",
+      "evidence": "Local-only implementation is not remote parity"
+    },
+    {
+      "id": "mcp.client",
+      "group": "mcp",
+      "kind": "package",
+      "criterion": "Installed distribution, protocol capability and interoperable client tests",
+      "status": "submitted-unverified",
+      "evidence": "PR #811"
+    },
+    {
+      "id": "agent-kit.runs",
+      "group": "agent-kit",
+      "kind": "package",
+      "criterion": "Authenticated, owner-scoped run lifecycle and inventory",
+      "status": "submitted-unverified",
+      "evidence": "PRs #830 and #836"
+    },
+    {
+      "id": "agent-kit.async",
+      "group": "agent-kit",
+      "kind": "package",
+      "criterion": "Queued agent execution and admission revalidation",
+      "status": "submitted-unverified",
+      "evidence": "PR #841"
+    },
+    {
+      "id": "agent-kit.recovery",
+      "group": "agent-kit",
+      "kind": "package",
+      "criterion": "Crash reconciliation, durable execution and side-effect-safe recovery",
+      "status": "unassessed",
+      "evidence": "Queued execution explicitly leaves crashed running records for reconciliation"
+    },
+    {
+      "id": "agent-kit.starter",
+      "group": "agent-kit",
+      "kind": "package",
+      "criterion": "Complete generated agent application with browser UI, streaming and conversations",
+      "status": "unassessed",
+      "evidence": "Distribution PR #827 is not a full application starter"
+    },
+    {
+      "id": "core-installation.scaffold",
+      "group": "core-installation",
+      "kind": "core",
+      "criterion": "Create, install and upgrade generated projects reproducibly",
+      "status": "implemented-unverified",
+      "evidence": "README and scaffold.py"
+    },
+    {
+      "id": "core-installation.release",
+      "group": "core-installation",
+      "kind": "core",
+      "criterion": "Build, install, publish and upgrade reviewed core and companion wheels",
+      "status": "unassessed",
+      "evidence": "Package CI and release verification required"
+    },
+    {
+      "id": "core-architecture.container",
+      "group": "core-architecture",
+      "kind": "core",
+      "criterion": "Dependency binding, scoped lifecycle, provider ordering and discovery",
+      "status": "unassessed",
+      "evidence": "Review current container/provider contracts"
+    },
+    {
+      "id": "core-architecture.facades",
+      "group": "core-architecture",
+      "kind": "core",
+      "criterion": "Consistent facade/service contracts and isolated application lifecycle",
+      "status": "unassessed",
+      "evidence": "Compare request lifecycle and architecture chapters"
+    },
+    {
+      "id": "core-http.routing",
+      "group": "core-http",
+      "kind": "core",
+      "criterion": "Named/resource routes, binding, middleware order and route caching",
+      "status": "unassessed",
+      "evidence": "Review current router and generated application"
+    },
+    {
+      "id": "core-http.request-response",
+      "group": "core-http",
+      "kind": "core",
+      "criterion": "Request parsing, cookies, redirects, streaming, downloads and exception mapping",
+      "status": "unassessed",
+      "evidence": "Behavior and security tests across supported transports"
+    },
+    {
+      "id": "core-http.csrf-session",
+      "group": "core-http",
+      "kind": "core",
+      "criterion": "Session drivers, CSRF, trusted proxies, secure cookies and cross-origin policy",
+      "status": "unassessed",
+      "evidence": "Integrated authentication and deployment tests"
+    },
+    {
+      "id": "core-views.templates",
+      "group": "core-views",
+      "kind": "core",
+      "criterion": "Templates, layout inheritance, components, escaping and view helpers",
+      "status": "unassessed",
+      "evidence": "Functional equivalent rather than Blade syntax"
+    },
+    {
+      "id": "core-views.inertia",
+      "group": "core-views",
+      "kind": "core",
+      "criterion": "Inertia navigation, validation errors, SSR, deferred/merged props and client interoperability",
+      "status": "unassessed",
+      "evidence": "Existing Inertia implementation; protocol-level browser suite required"
+    },
+    {
+      "id": "core-views.starters",
+      "group": "core-views",
+      "kind": "core",
+      "criterion": "Supported React, Vue, Svelte, Angular, Next and Nuxt generated app flows",
+      "status": "unassessed",
+      "evidence": "Real npm builds and browser authentication tests"
+    },
+    {
+      "id": "core-validation.rules",
+      "group": "core-validation",
+      "kind": "core",
+      "criterion": "Nested validation, conditional rules, database constraints, localization and errors",
+      "status": "unassessed",
+      "evidence": "Compare complete validation rule catalog"
+    },
+    {
+      "id": "core-validation.requests",
+      "group": "core-validation",
+      "kind": "core",
+      "criterion": "Request authorization and validation across API and browser submission",
+      "status": "unassessed",
+      "evidence": "Review shared schemas and validation response contract"
+    },
+    {
+      "id": "core-security.authentication",
+      "group": "core-security",
+      "kind": "core",
+      "criterion": "Guards, password hashing, sessions, verification and recovery",
+      "status": "unassessed",
+      "evidence": "End-to-end security acceptance needed"
+    },
+    {
+      "id": "core-security.authorization",
+      "group": "core-security",
+      "kind": "core",
+      "criterion": "Resource policies, role permissions and denied operation tests",
+      "status": "unassessed",
+      "evidence": "Review service policy boundaries"
+    },
+    {
+      "id": "core-security.cryptography",
+      "group": "core-security",
+      "kind": "core",
+      "criterion": "Encryption, key rotation, signed URLs and distributed rate limiting",
+      "status": "unassessed",
+      "evidence": "Independent review and external integration tests"
+    },
+    {
+      "id": "core-db.query",
+      "group": "core-db",
+      "kind": "core",
+      "criterion": "Query-builder expressions, joins, aggregations and bound parameters",
+      "status": "unassessed",
+      "evidence": "Compare Laravel query builder with SQLAlchemy facade"
+    },
+    {
+      "id": "core-db.transactions",
+      "group": "core-db",
+      "kind": "core",
+      "criterion": "Transactions, savepoints, locks, deadlock behavior and retries",
+      "status": "unassessed",
+      "evidence": "Test PostgreSQL/MySQL/SQLite separately"
+    },
+    {
+      "id": "core-db.migrations",
+      "group": "core-db",
+      "kind": "core",
+      "criterion": "Migration creation, rollback, concurrent locking and schema evolution",
+      "status": "unassessed",
+      "evidence": "Test real supported engines"
+    },
+    {
+      "id": "core-db.seeding",
+      "group": "core-db",
+      "kind": "core",
+      "criterion": "Factories, seeders, deterministic test fixtures and database resets",
+      "status": "unassessed",
+      "evidence": "Audit CLI and database testing behavior"
+    },
+    {
+      "id": "core-orm.relationships",
+      "group": "core-orm",
+      "kind": "core",
+      "criterion": "One-to-one, one-to-many, many-to-many, polymorphic and through relations",
+      "status": "unassessed",
+      "evidence": "Test framework behavior, not merely SQLAlchemy support"
+    },
+    {
+      "id": "core-orm.models",
+      "group": "core-orm",
+      "kind": "core",
+      "criterion": "Casts, accessors, mutators, mass assignment, scopes and soft deletes",
+      "status": "unassessed",
+      "evidence": "Feature-by-feature Eloquent comparison"
+    },
+    {
+      "id": "core-orm.events",
+      "group": "core-orm",
+      "kind": "core",
+      "criterion": "Model lifecycle events, observers and transaction-aware dispatch",
+      "status": "unassessed",
+      "evidence": "Verify all mutation paths"
+    },
+    {
+      "id": "core-orm.resources",
+      "group": "core-orm",
+      "kind": "core",
+      "criterion": "Model serialization, hidden fields, API resources and pagination",
+      "status": "unassessed",
+      "evidence": "Compare response semantics"
+    },
+    {
+      "id": "core-queue.jobs",
+      "group": "core-queue",
+      "kind": "core",
+      "criterion": "Job dispatch, retries, failures, delayed work and worker recovery",
+      "status": "unassessed",
+      "evidence": "Exercise SQL queue and supported external backends"
+    },
+    {
+      "id": "core-queue.groups",
+      "group": "core-queue",
+      "kind": "core",
+      "criterion": "Batches, chains, dependency ordering, cancellation and callbacks",
+      "status": "unassessed",
+      "evidence": "Transactional lifecycle and concurrency tests"
+    },
+    {
+      "id": "core-queue.drivers",
+      "group": "core-queue",
+      "kind": "core",
+      "criterion": "Audit queue drivers, middleware, uniqueness, encryption and transaction dispatch",
+      "status": "unassessed",
+      "evidence": "External driver acceptance"
+    },
+    {
+      "id": "core-cache.drivers",
+      "group": "core-cache",
+      "kind": "core",
+      "criterion": "Cache drivers, TTL, serialization and atomic operations",
+      "status": "unassessed",
+      "evidence": "Test Redis and other advertised drivers"
+    },
+    {
+      "id": "core-cache.locks",
+      "group": "core-cache",
+      "kind": "core",
+      "criterion": "Distributed locks, ownership, expiry, tags and invalidation",
+      "status": "unassessed",
+      "evidence": "Concurrent integration tests"
+    },
+    {
+      "id": "core-events.dispatch",
+      "group": "core-events",
+      "kind": "core",
+      "criterion": "Sync/async listeners, subscribers and durable transactional outbox",
+      "status": "unassessed",
+      "evidence": "Review failure and retry semantics"
+    },
+    {
+      "id": "core-events.broadcast",
+      "group": "core-events",
+      "kind": "core",
+      "criterion": "Private/presence channels, authorization, client transport and reconnect",
+      "status": "unassessed",
+      "evidence": "Cross-reference Reverb acceptance"
+    },
+    {
+      "id": "core-scheduler.calendar",
+      "group": "core-scheduler",
+      "kind": "core",
+      "criterion": "Cron, time zones, overlap handling, maintenance and schedule discovery",
+      "status": "unassessed",
+      "evidence": "Deterministic scheduling tests"
+    },
+    {
+      "id": "core-scheduler.distributed",
+      "group": "core-scheduler",
+      "kind": "core",
+      "criterion": "Multi-worker scheduling locks, durable claims and failure callbacks",
+      "status": "unassessed",
+      "evidence": "Real concurrency acceptance"
+    },
+    {
+      "id": "core-storage.files",
+      "group": "core-storage",
+      "kind": "core",
+      "criterion": "Local and object storage, uploads, streaming and visibility",
+      "status": "unassessed",
+      "evidence": "Run local and real S3-compatible service tests"
+    },
+    {
+      "id": "core-storage.security",
+      "group": "core-storage",
+      "kind": "core",
+      "criterion": "Signed access, path traversal prevention, private files and temporary URLs",
+      "status": "unassessed",
+      "evidence": "Storage policy/security tests"
+    },
+    {
+      "id": "core-messaging.mail",
+      "group": "core-messaging",
+      "kind": "core",
+      "criterion": "Mail rendering, attachments, transport configuration, queues and testing fakes",
+      "status": "unassessed",
+      "evidence": "SMTP and provider integration"
+    },
+    {
+      "id": "core-messaging.notifications",
+      "group": "core-messaging",
+      "kind": "core",
+      "criterion": "Multiple channels, routing, retries, delivery preferences and testing",
+      "status": "unassessed",
+      "evidence": "Live and simulated delivery acceptance"
+    },
+    {
+      "id": "core-http-client.requests",
+      "group": "core-http-client",
+      "kind": "core",
+      "criterion": "HTTP verbs, headers, authentication, retries and bounded streaming",
+      "status": "unassessed",
+      "evidence": "Review ServiceHttp behavior and error contract"
+    },
+    {
+      "id": "core-http-client.testing",
+      "group": "core-http-client",
+      "kind": "core",
+      "criterion": "HTTP fakes, assertions and request concurrency",
+      "status": "unassessed",
+      "evidence": "Compare testing and pooling APIs"
+    },
+    {
+      "id": "core-console.cli",
+      "group": "core-console",
+      "kind": "core",
+      "criterion": "Commands, generators, options, exit codes and interactive installer",
+      "status": "unassessed",
+      "evidence": "Compare Artisan workflow using Python-native CLI"
+    },
+    {
+      "id": "core-console.processes",
+      "group": "core-console",
+      "kind": "core",
+      "criterion": "Trusted subprocesses, timeouts, output, cancellation and concurrency",
+      "status": "unassessed",
+      "evidence": "Compare process and concurrency functionality"
+    },
+    {
+      "id": "core-utilities.collections",
+      "group": "core-utilities",
+      "kind": "core",
+      "criterion": "Collection, lazy collection, pagination and string/helper behavior",
+      "status": "unassessed",
+      "evidence": "Compare documented functional semantics"
+    },
+    {
+      "id": "core-utilities.context",
+      "group": "core-utilities",
+      "kind": "core",
+      "criterion": "Request/task context propagation, structured logging and localization",
+      "status": "unassessed",
+      "evidence": "Compare concurrent request/job behavior"
+    },
+    {
+      "id": "core-utilities.images",
+      "group": "core-utilities",
+      "kind": "core",
+      "criterion": "Image handling, validation, conversion and resource budgets",
+      "status": "unassessed",
+      "evidence": "Compare image capabilities and safe decoding"
+    },
+    {
+      "id": "core-testing.suite",
+      "group": "core-testing",
+      "kind": "core",
+      "criterion": "HTTP, console, model, database, mock and browser testing workflows",
+      "status": "unassessed",
+      "evidence": "Run full framework matrix"
+    },
+    {
+      "id": "core-testing.external",
+      "group": "core-testing",
+      "kind": "core",
+      "criterion": "Database, Redis, vector, billing, frontend and installed-wheel integration",
+      "status": "unassessed",
+      "evidence": "Passing CI evidence required"
+    },
+    {
+      "id": "core-testing.security-performance",
+      "group": "core-testing",
+      "kind": "core",
+      "criterion": "Independent security review and reproducible load benchmarks",
+      "status": "unassessed",
+      "evidence": "Do not infer from source or mergeability"
+    }
+  ]
+}
