@@ -12,7 +12,8 @@ def test_socialite_companion_contract():
     companion=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(companion)
     expected=["SocialConfig","SocialLogin","SocialAttempt","SocialIdentity","DiscordSocialLogin"]
+    expected += ["GitLabLogin","LinkedInLogin","BitbucketLogin","XLogin","FacebookLogin","SlackLogin","Socialite","identity_router","linked_providers","prune_social_attempts"]
     assert companion.__all__==expected and len(expected)==len(set(expected))
-    for mod,names in [["social",["SocialConfig","SocialLogin","SocialAttempt","SocialIdentity"]],["social_discord",["DiscordSocialLogin"]]]:
+    for mod,names in [["social",["SocialConfig","SocialLogin","SocialAttempt","SocialIdentity"]],["social_discord",["DiscordSocialLogin"]]]+[["social_gitlab",["GitLabLogin"]],["social_linkedin",["LinkedInLogin"]],["social_bitbucket",["BitbucketLogin"]],["social_x",["XLogin"]],["social_facebook",["FacebookLogin"]],["social_slack",["SlackLogin"]],["social_registry",["Socialite"]],["social_identity_inventory",["identity_router","linked_providers"]],["social_retention",["prune_social_attempts"]]]:
         core=importlib.import_module("pyweb."+mod)
         for symbol in names:assert getattr(companion,symbol) is getattr(core,symbol)
