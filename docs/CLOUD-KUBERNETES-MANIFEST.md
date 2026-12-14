@@ -1,0 +1,3 @@
+# Container workload deployment
+
+Workload renders a Kubernetes Deployment and internal ClusterIP Service for a reviewed, digest-pinned application image. The image must run as non-root, listen on port 8000, support a read-only root filesystem and mount the framework's liveness/readiness endpoints. Provide an external database and application secrets through a separately managed Secret; do not commit secret values. Configure ingress/TLS, network policies, storage, autoscaling, migrations and resource limits for the actual workload. No cloud account, cluster or hosting service is created. Validate with server-side dry run and integration tests before applying.
