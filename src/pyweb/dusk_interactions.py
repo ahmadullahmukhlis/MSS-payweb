@@ -1,0 +1,24 @@
+"""Fluent browser interaction and assertion extensions."""
+from .dusk import Browser
+class InteractiveBrowser(Browser):
+    def check(self,selector):self.page.locator(selector).check();return self
+    def uncheck(self,selector):self.page.locator(selector).uncheck();return self
+    def press(self,selector,key):self.page.locator(selector).press(key);return self
+    def hover(self,selector):self.page.locator(selector).hover();return self
+    def assert_checked(self,selector):self.expect(self.page.locator(selector)).to_be_checked();return self
+    def assert_hidden(self,selector):self.expect(self.page.locator(selector)).to_be_hidden();return self
+    def assert_count(self,selector,count):
+        if type(count) is not int or count<0:raise ValueError("Invalid count")
+        self.expect(self.page.locator(selector)).to_have_count(count);return self
+    def assert_attribute(self,selector,name,value):self.expect(self.page.locator(selector)).to_have_attribute(name,value);return self
+    def wait_for(self,selector,*,state="visible",timeout=10000):
+        if state not in ("attached","detached","visible","hidden") or type(timeout) is not int or not 100<=timeout<=120000:raise ValueError("Invalid wait")
+        self.page.locator(selector).wait_for(state=state,timeout=timeout);return self
+    def within(self,selector,callback):
+        if not callable(callback):raise TypeError("Callback required")
+        callback(Scope(self.page.locator(selector),self.expect));return self
+class Scope:
+    def __init__(self,root,expect):self.root,self.expect=root,expect
+    def click(self,selector):self.root.locator(selector).click();return self
+    def fill(self,selector,text):self.root.locator(selector).fill(text);return self
+    def assert_text(self,selector,text):self.expect(self.root.locator(selector)).to_have_text(text);return self
