@@ -1,0 +1,2 @@
+# Livewire provider
+Pass LivewireProvider(components, current_user) to Application's providers list. It registers the existing service in the container and mounts the authenticated component and release endpoints. Use a CSRF-protected web guard or appropriate scoped bearer authentication, and explicit component authorization. The existing component migration must be applied. No public or unauthenticated routes are added implicitly.
