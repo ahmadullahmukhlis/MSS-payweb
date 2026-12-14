@@ -1,0 +1,3 @@
+# Implement bounded text-to-speech and audio transcription adapters
+
+Use trusted provider/model settings and obtain consent to transmit audio or text. Speech returns bounded binary bytes and transcription accepts bounded bytes, not arbitrary server file paths. This is an opt-in compatible adapter, not live provider certification or a voice-cloning service. Label synthetic speech where required. API reference: https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create and https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create.
