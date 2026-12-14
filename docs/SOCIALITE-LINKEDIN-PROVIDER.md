@@ -1,0 +1,3 @@
+# Add LinkedIn OAuth login with verified email userinfo
+
+Use LinkedInLogin with the linkedin-openid provider name and exact registered callback. Configure the Sign In with LinkedIn using OpenID Connect product. The adapter uses authenticated UserInfo obtained through the server-side code exchange and requires email_verified=true; that does not certify someone's real-world identity. No ID-token based authentication is offered. Live confidential-client PKCE and provider setup must be verified. Reference: https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2.
