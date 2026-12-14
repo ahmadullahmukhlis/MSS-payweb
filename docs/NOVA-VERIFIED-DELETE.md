@@ -1,0 +1,2 @@
+# Verified administrative deletion
+Delete callbacks must remove the original primary-key row or set its deleted_at marker. A callback that merely changes ownership or does nothing now returns 409 and rolls back. The verification read is internal and never returns unscoped data. Callbacks must not change primary keys, commit independently, or perform irreversible external operations. Custom nonstandard deletion markers require an explicit integration; production concurrency verification remains required.
