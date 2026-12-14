@@ -80,11 +80,15 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
     @router.post("/email/send",status_code=202,dependencies=[Depends(limited)])
     def send_verification(response:Response,user=Depends(auth.current_user)):
         no_cache(response)
+        if account_limiter.allow("account:verify-email:"+str(user["id"])) is not True:
+            return {"message":"If eligible, instructions will be sent"}
         with db.transaction() as session:
             state=session.get(AccountState,user["id"])
             eligible=not state or not state.verified
         if eligible:
-            deliver(user["email"],"verify-email",auth.accounts.issue(user["id"],"verify-email",900))
+            token=auth.accounts.issue(user["id"],"verify-email",900)
+            try:deliver(user["email"],"verify-email",token)
+            except Exception:logging.getLogger(__name__).warning("Verification delivery failed")
         return {"message":"If eligible, instructions will be sent"}
     @router.post("/email/verify",dependencies=[Depends(limited)])
     def verify(data:Action,response:Response):
