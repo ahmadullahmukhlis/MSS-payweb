@@ -26,7 +26,14 @@ def presence_router(service,current_user,subject_for,*,ttl=60):
         return {"connection":conn,"expires_in":ttl}
     @router.put("/{channel}")
     def heartbeat(channel:str,data:Connection,response:Response,user=Depends(current_user)):
-        touch(user,channel,data.connection);response.headers["Cache-Control"]="no-store"
+        sub=subject(user,channel)
+        try:
+            renewed=service.renew(user,channel,data.connection,sub,ttl=ttl)
+        except PermissionError:
+            raise HTTPException(403,"Presence denied") from None
+        if not renewed:
+            raise HTTPException(403,"Presence denied",headers={"Cache-Control":"no-store"})
+        response.headers["Cache-Control"]="no-store"
         return {"expires_in":ttl}
     @router.delete("/{channel}",status_code=204)
     def leave(channel:str,data:Connection,user=Depends(current_user)):
