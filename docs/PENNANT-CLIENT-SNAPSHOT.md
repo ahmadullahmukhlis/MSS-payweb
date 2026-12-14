@@ -1,0 +1,2 @@
+# Client feature snapshots
+Mount `snapshot_router(features, authenticated_context, exposed=['reports'])` in your API. The resolver must authenticate the caller and produce a server-derived FeatureContext. Only explicitly exposed flags are returned, with private no-store caching. Never rely on client flags for server resource authorization; use require_feature and resource policies. The endpoint accepts no client-selected identity or feature list.
