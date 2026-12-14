@@ -10,3 +10,6 @@ from pyweb.scout_search_api import search_router
 from pyweb.scout_delete_batch import delete_documents
 from pyweb.scout_settings import configure_index
 __all__ += ["SearchSync","enqueue_batch","import_checkpoint","search_router","delete_documents","configure_index"]
+from pyweb.scout_status_api import status_router
+from pyweb.scout_health import index_health
+__all__ += ["status_router","index_health"]
