@@ -27,7 +27,18 @@ class Search:
         return self.model.query(session).filter(or_(*(getattr(self.model,f).icontains(text,autoescape=True) for f in self.fields)))
 
 class RolePolicy:
-    def __init__(self,permissions): self.permissions={role:frozenset(values) for role,values in permissions.items()}
+    def __init__(self,permissions):
+        from collections.abc import Mapping
+        if not isinstance(permissions,Mapping):raise TypeError("Expected role mapping")
+        result={}
+        for role,values in permissions.items():
+            if not isinstance(role,str) or not role.strip() or isinstance(values,(str,bytes)):
+                raise ValueError("Invalid role permissions")
+            abilities=frozenset(values)
+            if any(not isinstance(ability,str) or not ability.strip() for ability in abilities):
+                raise ValueError("Invalid ability name")
+            result[role]=abilities
+        self.permissions=result
     def abilities(self,roles):
         """Return the union of permissions granted by selected roles."""
         if isinstance(roles,(str,bytes)):raise TypeError("Expected role iterable")
