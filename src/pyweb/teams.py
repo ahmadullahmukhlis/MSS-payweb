@@ -62,9 +62,12 @@ class Teams:
             t=self._team(s,tid,uid)
             return [{"user_id":t.owner_id,"role":"owner"}]+[{"user_id":m.user_id,"role":m.role} for m in s.scalars(select(TeamMember).where(TeamMember.team_id==tid).order_by(TeamMember.user_id))]
     def invite(self,tid,uid,email,role="member",ttl=86400):
-        if not isinstance(email,str) or not 3<=len(email)<=254 or "@" not in email:raise ValueError("Invalid email")
+        if not isinstance(email,str):raise ValueError("Invalid email")
+        import re
+        email=email.strip().casefold()
+        if not 3<=len(email)<=254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email) or any(ord(c)<32 or ord(c)==127 for c in email):raise ValueError("Invalid email")
         if type(ttl) is not int or not 60<=ttl<=604800:raise ValueError("Invalid invitation lifetime")
-        role=self._role(role);email=email.strip().casefold();raw=secrets.token_urlsafe(32)
+        role=self._role(role);raw=secrets.token_urlsafe(32)
         with self.db.transaction() as s:
             self._team(s,tid,uid,owner=True,write=True)
             s.execute(delete(TeamInvite).where(TeamInvite.team_id==tid,TeamInvite.email==email))
