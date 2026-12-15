@@ -37,6 +37,13 @@ class EmbeddingCache:
         with self._lock:
             return {"hits":self._hits,"misses":self._misses,"entries":len(self._data),"capacity":self.max_entries}
 
+    def reset_stats(self):
+        """Return the preceding interval counters and reset them under the same lock."""
+        with self._lock:
+            previous={"hits":self._hits,"misses":self._misses,"entries":len(self._data),"capacity":self.max_entries}
+            self._hits=self._misses=0
+            return previous
+
     def prune_expired(self,*,limit=256):
         """Remove expired cached entries, without calling the provider."""
         if type(limit) is not int or not 1<=limit<=4096:raise ValueError("Invalid prune limit")
