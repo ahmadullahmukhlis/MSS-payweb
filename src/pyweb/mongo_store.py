@@ -72,6 +72,10 @@ class Documents:
         if type(version) is not int or not 0<=version<2**53-1: raise ValueError("Invalid version")
         return self.collection.delete_one({**self._scope(identity),"version":version}).deleted_count==1
 
+    def exists(self,identity):
+        """Check existence without retrieving user document fields."""
+        return self.collection.find_one(self._scope(identity),{"_id":1}) is not None
+
     def count(self):
         """Count documents within the repository's configured tenant."""
         return self.collection.count_documents({"tenant":self.tenant})
