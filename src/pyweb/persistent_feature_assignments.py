@@ -40,10 +40,12 @@ class Assignments:
         with self.db.transaction() as s:
             row=s.get(FeatureAssignment,(feature,subject))
             return default if row is None else row.enabled
-    def page(self,subject,*,after=None,limit=100):
+    def page(self,subject,*,after=None,limit=100,enabled=None):
+        if enabled is not None and type(enabled) is not bool:raise ValueError('Invalid assignment state')
         self.validate("validation",subject)
         if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page size")
         stmt=select(FeatureAssignment.feature,FeatureAssignment.enabled).where(FeatureAssignment.subject==subject)
+        if enabled is not None:stmt=stmt.where(FeatureAssignment.enabled==enabled)
         if after is not None:
             self.validate(after,subject)
             stmt=stmt.where(FeatureAssignment.feature>after)
