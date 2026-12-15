@@ -30,8 +30,10 @@ class AdminResources:
         if not 1<=len(self.resources)<=100 or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name) or not isinstance(resource,Resource) for name,resource in self.resources.items()):
             raise ValueError("Invalid resource registry")
     def list_resources(self,user):
+        if user is None:raise HTTPException(401,'Authentication required')
         return [{"name":name,"fields":list(resource.fields)} for name,resource in sorted(self.resources.items()) if resource.authorize(user,"list") is True]
     def page(self,user,name,*,after=0,limit=20):
+        if user is None:raise HTTPException(401,'Authentication required')
         resource=self.resources.get(name)
         if resource is None or resource.authorize(user,"list") is not True:raise HTTPException(404,"Resource unavailable")
         if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
