@@ -162,6 +162,13 @@ class RedisCache:
         """Check key existence without decoding its stored value."""
         return bool(self.client.exists(self.prefix+key))
 
+    def ttl(self,key):
+        """Return remaining seconds, None if absent, or infinity if persistent."""
+        value=self.client.pttl(self.prefix+key)
+        if value==-2:return None
+        if value==-1:return float("inf")
+        return value/1000
+
     def touch(self,key,ttl=60):
         """Renew a live Redis key without reading or replacing its value."""
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
