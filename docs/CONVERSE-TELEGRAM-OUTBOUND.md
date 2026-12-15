@@ -1,0 +1,3 @@
+# Implement bounded Telegram private-chat outbound transport
+
+Pass TelegramSender as the send callback to agent_reply_handler. Configure a trusted bot credential and a private-chat allowlist or equivalent current authorization policy. The adapter sends plain text without parse_mode and disables link previews; response identity and size are validated. The Bot API places the token in the request URL, so redact HTTP client logs, traces and proxy access logs. Raised delivery errors omit provider request details. No automatic HTTP retry or exactly-once guarantee is provided; queue redelivery can repeat a reply. Reference: https://core.telegram.org/bots/api#sendmessage.
