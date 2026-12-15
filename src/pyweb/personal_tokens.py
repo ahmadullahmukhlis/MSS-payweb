@@ -53,8 +53,13 @@ class PersonalTokens:
                 result=s.execute(select(PersonalToken,User).join(User,PersonalToken.owner==User.id).where(PersonalToken.digest==digest(match[1]),PersonalToken.expires>now)).first()
                 if result is None:raise HTTPException(401,"Invalid token")
                 token,user=result;principal={"id":user.id,"email":user.email}
-                if not wanted<=set(json.loads(token.abilities))&self.allowed or self.authorize(principal,"use",wanted) is not True:raise HTTPException(403,"Ability denied")
-                s.execute(update(PersonalToken).where(PersonalToken.id==token.id,PersonalToken.expires>now).values(last_used=now))
+                try:values=json.loads(token.abilities)
+                except (ValueError,TypeError,RecursionError):raise HTTPException(403,"Ability denied") from None
+                if not isinstance(values,list) or any(not isinstance(v,str) for v in values):
+                    raise HTTPException(403,"Ability denied")
+                if not wanted<=set(values)&self.allowed or self.authorize(principal,"use",wanted) is not True:raise HTTPException(403,"Ability denied")
+                changed=s.execute(update(PersonalToken).where(PersonalToken.id==token.id,PersonalToken.digest==digest(match[1]),PersonalToken.expires>int(time.time()),PersonalToken.abilities==token.abilities).values(last_used=now)).rowcount
+                if changed!=1:raise HTTPException(401,"Invalid token")
                 return principal
         return dependency
     def prune(self):
