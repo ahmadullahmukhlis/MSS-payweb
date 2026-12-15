@@ -1,18 +1,21 @@
 """Project-local maintenance marker, checked by every HTTP request."""
 from pathlib import Path
-import json,os,tempfile
+import json,os,tempfile,time
 from starlette.responses import JSONResponse,Response
 
 class Maintenance:
     def __init__(self,root="."):
         self.path=Path(root).resolve()/"storage/framework/maintenance.json"
-    def down(self,retry_after=60):
+    def down(self,retry_after=60,*,duration=None):
         if type(retry_after) is not int or not 1<=retry_after<=86400:raise ValueError("Invalid Retry-After")
+        if duration is not None and (type(duration) is not int or not 1<=duration<=604800):raise ValueError("Invalid maintenance duration")
+        data={"retry_after":retry_after}
+        if duration is not None:data["expires_at"]=int(time.time())+duration
         self.path.parent.mkdir(parents=True,exist_ok=True)
         fd,name=tempfile.mkstemp(dir=self.path.parent)
         try:
             with os.fdopen(fd,"w") as stream:
-                json.dump({"retry_after":retry_after},stream)
+                json.dump(data,stream)
                 stream.flush();os.fsync(stream.fileno())
             os.replace(name,self.path)
         finally:
@@ -23,6 +26,10 @@ class Maintenance:
             data=json.loads(self.path.read_text(encoding="utf-8"))
             value=data["retry_after"]
             if type(value) is not int or not 1<=value<=86400:raise ValueError
+            if "expires_at" in data:
+                expiry=data["expires_at"]
+                if type(expiry) is not int or not 0<=expiry<2**63:raise ValueError
+                if time.time()>=expiry:return {"active":False}
             return {"active":True,"retry_after":value}
         except FileNotFoundError:return {"active":False}
         except (OSError,ValueError,KeyError,TypeError):return {"active":True,"retry_after":60}
