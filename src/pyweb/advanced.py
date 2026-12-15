@@ -34,7 +34,13 @@ class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send): self.channels[name]=send
     @observed('notification','send')
-    def send(self,channels,recipient,message): return {name:self.channels[name](recipient,message) for name in channels}
+    def send(self,channels,recipient,message):
+        from itertools import islice
+        if isinstance(channels,(str,bytes)):raise ValueError("Expected channel selection")
+        names=tuple(islice(channels,65))
+        if not 1<=len(names)<=64 or any(not isinstance(name,str) or name not in self.channels or not callable(self.channels[name]) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid notification channel selection")
+        return {name:self.channels[name](recipient,message) for name in names}
 
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
