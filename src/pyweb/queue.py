@@ -101,6 +101,8 @@ class Queue:
         from .queue_callbacks import status
         return status(self.db,group)
     def group_status(self,group):
+        if not isinstance(group,str) or not re.fullmatch(r"[a-f0-9]{32}",group):
+            raise ValueError("Invalid job group ID")
         from .queue_callbacks import members
         with self.db.transaction() as s:
             counts=dict(s.execute(select(Job.state,func.count()).where(Job.group_id==group,members()).group_by(Job.state)).all())
