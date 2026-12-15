@@ -42,7 +42,9 @@ class RolePolicy:
         if isinstance(abilities,(str,bytes)):raise TypeError("Expected ability iterable")
         return bool(self.abilities(roles).intersection(abilities))
 
-    def allows(self,roles,ability): return any(ability in self.permissions.get(role,()) for role in roles)
+    def allows(self,roles,ability):
+        """Require a role iterable, never interpret a role string as characters."""
+        return ability in self.abilities(roles)
 
 class Notifications:
     def __init__(self): self.channels={}
