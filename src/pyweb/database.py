@@ -200,14 +200,20 @@ class Query:
         return where_year(self,column,year)
     def where_month(self,column,month):
         """Filter by calendar month using the database dialect's date extraction."""
-        from sqlalchemy import extract
+        from sqlalchemy import extract,Date
+        from .orm_tools import column as mapped_column
+        attr=mapped_column(self.model,column)
+        if not isinstance(attr.type,(Date,DateTime)):raise TypeError("Expected date or datetime column")
         if type(month) is not int or not 1<=month<=12:raise ValueError("Invalid calendar month")
-        return self.filter(extract("month",getattr(self.model,column))==month)
+        return self.filter(extract("month",attr)==month)
     def where_day(self,column,day):
         """Filter by day of month, retaining existing query predicates."""
-        from sqlalchemy import extract
+        from sqlalchemy import extract,Date
+        from .orm_tools import column as mapped_column
+        attr=mapped_column(self.model,column)
+        if not isinstance(attr.type,(Date,DateTime)):raise TypeError("Expected date or datetime column")
         if type(day) is not int or not 1<=day<=31:raise ValueError("Invalid calendar day")
-        return self.filter(extract("day",getattr(self.model,column))==day)
+        return self.filter(extract("day",attr)==day)
     def latest(self,column='created_at'):
         from .query_selection import latest
         return latest(self,column)
