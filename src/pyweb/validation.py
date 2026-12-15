@@ -149,6 +149,15 @@ class Validator:
             raise ValidationError(errors)
         return result
 
+    def passes(self,data):
+        """Return True when validation succeeds, without retaining request state."""
+        try:self.validate(data)
+        except ValidationError:return False
+        return True
+
+    def fails(self,data):
+        return not self.passes(data)
+
     def validate_http(self, data):
         try:
             return self.validate(data)
