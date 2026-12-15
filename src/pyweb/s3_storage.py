@@ -86,6 +86,10 @@ class S3Storage:
         finally:
             body.close()
 
+    def get_text(self,name,*,max_bytes=1024*1024):
+        """Read bounded S3 object bytes and decode strict UTF-8."""
+        return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
+
     def iter_chunks(self,name,*,chunk_size=65536):
         """Yield bounded chunks and close the remote response when finished."""
         if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
