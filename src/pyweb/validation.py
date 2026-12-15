@@ -155,6 +155,13 @@ class Validator:
             raise ValidationError(errors)
         return result
 
+    def errors_for(self,data):
+        """Return validation errors without retaining request data or error state."""
+        try:self.validate(data)
+        except ValidationError as exc:
+            return {field:list(messages) for field,messages in exc.errors.items()}
+        return {}
+
     def passes(self,data):
         """Return True when validation succeeds, without retaining request state."""
         try:self.validate(data)
