@@ -182,8 +182,12 @@ class ServiceHttp:
                 if key in result:raise ValueError("Duplicate JSON field")
                 result[key]=value
             return result
+        def finite_float(value):
+            number=float(value)
+            if not math.isfinite(number):raise ValueError("Nonfinite JSON number")
+            return number
         return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),
-                          parse_constant=invalid_constant,object_pairs_hook=unique_pairs)
+                          parse_constant=invalid_constant,object_pairs_hook=unique_pairs,parse_float=finite_float)
 
     def get_text(self,path,*,params=None,max_bytes=8*1024*1024):
         """Decode a successful bounded response as strict UTF-8 text."""
