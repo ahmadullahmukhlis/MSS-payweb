@@ -68,6 +68,15 @@ class Documents:
             {"$set":_fields(values,self.fields),"$inc":{"version":1}})
         return result.matched_count==1
 
+    def unset(self,identity,version,fields):
+        """Remove explicitly permitted fields using optimistic version control."""
+        if type(version) is not int or not 0<=version<2**53-1:raise ValueError("Invalid document version")
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(f,str) or f not in self.fields for f in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid field selection")
+        result=self.collection.update_one({**self._scope(identity),"version":version},
+            {"$unset":{f:"" for f in fields},"$inc":{"version":1}})
+        return result.matched_count==1
+
     def remove(self,identity,version):
         if type(version) is not int or not 0<=version<2**53-1: raise ValueError("Invalid version")
         return self.collection.delete_one({**self._scope(identity),"version":version}).deleted_count==1
