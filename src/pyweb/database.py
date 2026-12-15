@@ -184,6 +184,10 @@ class Query:
     def aggregate(self,column,operation):
         from .query_extensions import aggregate
         return aggregate(self,column,operation)
+    def count_distinct_rows(self,names):
+        from .query_extensions import count_distinct_rows
+        return count_distinct_rows(self,names)
+
     def aggregate_or(self,column,operation,default):
         from .query_extensions import aggregate_or
         return aggregate_or(self,column,operation,default)
