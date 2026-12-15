@@ -81,6 +81,13 @@ class Metrics:
             row=self.values.setdefault(key,[0,0.]); row[0]+=1; row[1]+=seconds
     def snapshot(self):
         with self.lock: return [{'route':k[0],'method':k[1],'status':k[2],'count':v[0],'duration_seconds':v[1]} for k,v in self.values.items()]
+    def drain(self):
+        """Return and reset the current local interval atomically."""
+        with self.lock:
+            rows=[{'route':k[0],'method':k[1],'status':k[2],'count':v[0],'duration_seconds':v[1]} for k,v in self.values.items()]
+            self.values.clear()
+            return rows
+
     def attach(self,app):
         @app.middleware('http')
         async def measure(request,call_next):
