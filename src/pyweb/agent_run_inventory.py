@@ -1,6 +1,6 @@
 """Bounded owner-scoped agent run management without exposing prompts or outputs."""
 import re
-from sqlalchemy import select,delete
+from sqlalchemy import select,delete,func
 from .persistent_agent_runs import AgentRuns,AgentRun
 
 def run_page(runs,owner,*,after=None,limit=50,state=None,updated_since=None):
@@ -35,3 +35,11 @@ def prune_terminal_runs(runs,owner,*,before,limit=100):
         if not ids:return {"removed":0,"more":False}
         removed=s.execute(delete(AgentRun).where(*conditions,AgentRun.id.in_(ids[:limit]))).rowcount
         return {"removed":removed,"more":len(ids)>limit}
+
+
+def run_counts(runs,owner):
+    """Return counts by state, never loading output or another owner's rows."""
+    if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:
+        raise ValueError("Invalid owner")
+    with runs.db.transaction() as s:
+        return dict(s.execute(select(AgentRun.state,func.count()).where(AgentRun.owner==owner).group_by(AgentRun.state)).all())
