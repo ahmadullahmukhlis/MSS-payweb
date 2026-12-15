@@ -119,6 +119,14 @@ class Queue:
         stmt=select(Job.state,func.count()).group_by(Job.state)
         if name is not None:stmt=stmt.where(Job.name==name)
         with self.db.transaction() as s:return dict(s.execute(stmt).all())
+    def ready_count(self,*,name=None):
+        """Count pending registered jobs that are available for claiming."""
+        if name is not None and (not isinstance(name,str) or name not in self.handlers):raise ValueError("Unknown job")
+        names=tuple(self.handlers) if name is None else (name,)
+        if not names:return 0
+        stmt=select(func.count()).select_from(Job).where(Job.name.in_(names),Job.state=="pending",Job.available<=int(time.time()))
+        with self.db.transaction() as s:return s.scalar(stmt)
+
     def cancel(self,id):
         """Cancel an unclaimed standalone job without interfering with group callbacks."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
