@@ -28,3 +28,35 @@ def test_run_creation_and_owner_boundary(tmp_path):
             assert client.post('/agent-kit/runs', headers={'X-Account':'3'}, json={'question':'hello'}).status_code == 429
     finally:
         db.engine.dispose()
+
+
+def test_run_management_preserves_owner_and_lifecycle(tmp_path):
+    db=Database("sqlite:///"+str(tmp_path/"management.db"))
+    AgentRun.__table__.create(db.engine)
+    runs=AgentRuns(db)
+    class Auth:
+        def current_user(self,x_account:int=Header()):
+            return {"id":x_account}
+    app=FastAPI()
+    app.include_router(agent_kit_router(Auth(),object(),runs,lambda user:True))
+    try:
+        pending=runs.start("1")
+        foreign=runs.start("2")
+        active=runs.start("1")
+        assert runs.claim("1",active)
+        with TestClient(app) as client:
+            h={"X-Account":"1"}
+            result=client.get("/agent-kit/runs",headers=h,params={"state":"pending"})
+            assert result.status_code==200
+            assert result.headers["cache-control"]=="no-store"
+            assert [r["id"] for r in result.json()["runs"]]==[pending]
+            assert client.post(f"/agent-kit/runs/{foreign}/cancel",headers=h).status_code==404
+            assert client.delete(f"/agent-kit/runs/{foreign}",headers=h).status_code==404
+            assert client.delete(f"/agent-kit/runs/{pending}",headers=h).status_code==409
+            assert client.post(f"/agent-kit/runs/{active}/cancel",headers=h).status_code==409
+            assert client.post(f"/agent-kit/runs/{pending}/cancel",headers=h).json()["state"]=="failed"
+            assert not runs.claim("1",pending)
+            assert client.delete(f"/agent-kit/runs/{pending}",headers=h).status_code==204
+            assert client.get(f"/agent-kit/runs/{pending}",headers=h).status_code==404
+            assert runs.get("2",foreign)["state"]=="pending"
+    finally:db.engine.dispose()
