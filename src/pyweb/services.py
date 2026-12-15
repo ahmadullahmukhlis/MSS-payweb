@@ -20,6 +20,21 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def get_many(self,keys,default=None):
+        """Return selected cache values using one expiry snapshot."""
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        with self._lock:
+            now=time.monotonic()
+            result={}
+            for key in keys:
+                entry=self._data.get(key)
+                if entry is not None and entry[1]>now:result[key]=entry[0]
+                else:
+                    self._data.pop(key,None)
+                    result[key]=default
+            return result
+
     def add(self,key,value,ttl=60):
         """Store only if no unexpired value exists."""
         import math
