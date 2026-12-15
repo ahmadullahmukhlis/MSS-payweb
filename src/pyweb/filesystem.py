@@ -85,6 +85,16 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def iter_chunks(self,name,*,chunk_size=65536):
+        """Yield file bytes in bounded chunks; close the stream on iterator close."""
+        if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
+            raise ValueError("Invalid storage chunk size")
+        with self.open_read(name) as stream:
+            while True:
+                chunk=stream.read(chunk_size)
+                if not chunk:return
+                yield chunk
+
     def open_read(self, name):
         return self.path(name).open('rb')
 
