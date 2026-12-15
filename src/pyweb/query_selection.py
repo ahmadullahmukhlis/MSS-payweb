@@ -46,8 +46,10 @@ def where_date(query, name, day):
     from sqlalchemy import Date, DateTime
     attr = column(query.model, name)
     if isinstance(attr.type, DateTime):
-        return query.filter(attr >= datetime.combine(day, datetime.min.time()),
-                            attr < datetime.combine(day + timedelta(days=1), datetime.min.time()))
+        start=datetime.combine(day,datetime.min.time())
+        if day==date.max:
+            return query.filter(attr>=start,attr<=datetime.max)
+        return query.filter(attr>=start,attr<datetime.combine(day+timedelta(days=1),datetime.min.time()))
     if isinstance(attr.type, Date):
         return query.filter(attr == day)
     raise TypeError("Expected date or datetime column")
