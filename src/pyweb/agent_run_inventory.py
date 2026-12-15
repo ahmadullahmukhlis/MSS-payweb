@@ -44,9 +44,15 @@ def prune_terminal_runs(runs,owner,*,before,limit=100,state=None):
         return {"removed":removed,"more":len(ids)>limit}
 
 
-def run_counts(runs,owner):
+def run_counts(runs,owner,*,updated_since=None,updated_before=None):
     """Return counts by state, never loading output or another owner's rows."""
     if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:
         raise ValueError("Invalid owner")
+    for cutoff in (updated_since,updated_before):
+        if cutoff is not None and (type(cutoff) is not int or not 0<=cutoff<2**63):raise ValueError("Invalid updated cutoff")
+    if updated_since is not None and updated_before is not None and updated_since>=updated_before:raise ValueError("Invalid updated window")
+    stmt=select(AgentRun.state,func.count()).where(AgentRun.owner==owner)
+    if updated_since is not None:stmt=stmt.where(AgentRun.updated>=updated_since)
+    if updated_before is not None:stmt=stmt.where(AgentRun.updated<updated_before)
     with runs.db.transaction() as s:
-        return dict(s.execute(select(AgentRun.state,func.count()).where(AgentRun.owner==owner).group_by(AgentRun.state)).all())
+        return dict(s.execute(stmt.group_by(AgentRun.state)).all())
