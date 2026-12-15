@@ -48,10 +48,23 @@ class Flags:
 
 class Search:
     """Database substring search with explicit allowlisted fields, not a ranked full-text engine."""
-    def __init__(self,model,fields): self.model=model; self.fields=tuple(fields)
+    def __init__(self,model,fields):
+        from .orm_tools import column
+        if isinstance(fields,(str,bytes)):raise ValueError("Expected search field sequence")
+        from itertools import islice
+        names=tuple(islice(fields,65))
+        if not 1<=len(names)<=64 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid search field selection")
+        self.model=model
+        self.fields=names
+        self._columns=tuple(column(model,name) for name in names)
+        if any(not isinstance(attr.type,(String,Text)) for attr in self._columns):
+            raise TypeError("Search requires text columns")
+
     def query(self,session,text):
-        if not self.fields or not text.strip(): raise ValueError('Search requires fields and a term')
-        return self.model.query(session).filter(or_(*(getattr(self.model,f).icontains(text,autoescape=True) for f in self.fields)))
+        if not isinstance(text,str) or not 1<=len(text)<=4096 or not text.strip():
+            raise ValueError("Search requires a bounded nonempty term")
+        return self.model.query(session).filter(or_(*(attr.icontains(text,autoescape=True) for attr in self._columns)))
 
 class RolePolicy:
     def __init__(self,permissions):
