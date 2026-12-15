@@ -1,6 +1,7 @@
 import hashlib
 import json
 from sqlalchemy import String,Text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 
@@ -20,7 +21,14 @@ def consume(session,source,event_id,payload,handler):
     if existing:
         if existing.digest!=digest:raise ValueError("Event content changed")
         return False
-    session.add(InboxEvent(key=key,digest=digest,source=source))
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(InboxEvent(key=key,digest=digest,source=source))
+            session.flush()
+    except IntegrityError:
+        existing=session.get(InboxEvent,key,populate_existing=True)
+        if existing is None:raise
+        if existing.digest!=digest:raise ValueError("Event content changed") from None
+        return False
     handler(session,payload)
     return True
