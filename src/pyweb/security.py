@@ -33,7 +33,7 @@ class Encryption:
 
     def encrypt_json(self,value):
         """Encrypt JSON-compatible application data using the configured key ring."""
-        return self.encrypt(json.dumps(value,allow_nan=False,separators=(",",":")).encode("utf-8"))
+        return self.encrypt(json.dumps(value,allow_nan=False,separators=(",",":"),ensure_ascii=False).encode("utf-8"))
 
     def decrypt_json(self,token,ttl=None):
         def unique_pairs(pairs):
