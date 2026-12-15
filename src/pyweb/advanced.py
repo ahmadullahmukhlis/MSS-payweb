@@ -87,6 +87,15 @@ class Factory:
         if type(count) is not int or not 1<=count<=500:raise ValueError("Invalid factory batch size")
         return [self.make(**overrides) for _ in range(count)]
 
+    def make_sequence(self,states):
+        """Create unsaved models using a bounded list of per-item overrides."""
+        from collections.abc import Mapping
+        if not isinstance(states,(list,tuple)) or not 1<=len(states)<=500:
+            raise ValueError("Invalid factory sequence")
+        if any(not isinstance(state,Mapping) or any(not isinstance(k,str) for k in state) for state in states):
+            raise TypeError("Expected mapping states")
+        return [self.make(**dict(state)) for state in states]
+
     def create_many(self,session,count,**overrides):
         objects=self.make_many(count,**overrides)
         session.add_all(objects)
