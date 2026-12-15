@@ -32,10 +32,10 @@ class Router(APIRouter):
         """Register a GET redirect to a fixed application-local path."""
         from starlette.responses import RedirectResponse
         from urllib.parse import unquote
-        if not isinstance(destination,str) or not destination.startswith("/") or destination.startswith("//") or any(c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\\\" for c in destination):
+        if not isinstance(destination,str) or not destination.startswith("/") or destination.startswith("//") or any(c.isspace() or ord(c)<32 or ord(c)==127 or c==chr(92) for c in destination):
             raise ValueError("Invalid local redirect destination")
         decoded=unquote(destination)
-        if decoded.startswith("//") or any(ord(c)<32 or ord(c)==127 or c=="\\\\" for c in decoded):
+        if decoded.startswith("//") or any(ord(c)<32 or ord(c)==127 or c==chr(92) for c in decoded):
             raise ValueError("Invalid local redirect destination")
         if type(status_code) is not int or status_code not in (301,302,303,307,308):
             raise ValueError("Invalid redirect status")
