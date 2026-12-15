@@ -26,6 +26,12 @@ class MeiliEngine:
     def close(self):
         self.transport.close()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*exc):
+        self.close()
+
     def _call(self, method, path, **kwargs):
         response = self.http.request(method, path, **kwargs)
         response.raise_for_status()
