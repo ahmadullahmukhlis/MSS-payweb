@@ -426,6 +426,11 @@ class LazyCollection:
             if group:yield Collection(group)
         return LazyCollection(generate())
 
+    def reduce(self,callback,initial):
+        """Fold remaining items without creating an intermediate collection."""
+        if not callable(callback):raise TypeError("Expected reduction callback")
+        return reduce(callback,self,initial)
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
