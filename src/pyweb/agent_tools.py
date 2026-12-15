@@ -91,6 +91,10 @@ class Agent:
         if _size(self.catalog)>max_context_bytes//2:
             raise ValueError('Tool catalog exceeds context budget')
 
+    def catalog_headroom(self):
+        """Return the context byte ceiling minus serialized catalog bytes, excluding other messages."""
+        return max(0,self.max_context_bytes-self.catalog_bytes())
+
     def catalog_bytes(self):
         """Measure the serialized tool catalog using the context budget's encoding."""
         return _size(self.catalog)
