@@ -1,4 +1,4 @@
-from sqlalchemy import String,Boolean,delete
+from sqlalchemy import String,Boolean,delete,select
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 
@@ -40,6 +40,19 @@ class Assignments:
         with self.db.transaction() as s:
             row=s.get(FeatureAssignment,(feature,subject))
             return default if row is None else row.enabled
+    def get_many(self,subject,features):
+        """Return only stored overrides for a bounded subject selection."""
+        if not isinstance(features,(list,tuple)) or len(features)>100:
+            raise ValueError("Invalid feature selection")
+        self.validate("validation",subject)
+        for feature in features:self.validate(feature,subject)
+        if len(set(features))!=len(features):raise ValueError("Duplicate features")
+        if not features:return {}
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(FeatureAssignment.feature,FeatureAssignment.enabled).where(
+                FeatureAssignment.subject==subject,FeatureAssignment.feature.in_(features))).all())
+        return {feature:rows[feature] for feature in features if feature in rows}
+
     def remove_many(self,subject,features):
         """Remove explicit overrides for one subject without modifying others."""
         if not isinstance(features,(list,tuple)) or not 1<=len(features)<=100:
