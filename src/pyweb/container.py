@@ -120,6 +120,11 @@ class Container:
             finally:
                 self._resolving.reset(token)
 
+    def keys(self):
+        """Snapshot explicit instance and factory registrations without resolving them."""
+        with self._lock:
+            return tuple(dict.fromkeys((*self._bindings,*self._instances)))
+
     def resolve_many(self,keys):
         """Resolve a bounded explicit selection in one container context."""
         if not isinstance(keys,(tuple,list)) or len(keys)>100:
