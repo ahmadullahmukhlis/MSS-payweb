@@ -84,6 +84,11 @@ class Translator:
         with self._lock:
             self._cache.clear()
 
+    def cached_locales(self):
+        """Return an immutable snapshot of the currently cached locale names."""
+        with self._lock:
+            return tuple(sorted(self._cache))
+
     def available_locales(self):
         """List normalized catalog filenames without reading their contents."""
         locales=set()
