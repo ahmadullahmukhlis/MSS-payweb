@@ -91,7 +91,20 @@ class Signer:
         try:
             raw,mac=token.rsplit('.',1)
             if not hmac.compare_digest(hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest(),mac): raise ValueError
-            value,expires=json.loads(base64.urlsafe_b64decode(raw))
+            def pairs(items):
+                result={}
+                for key,item in items:
+                    if key in result:raise ValueError("Duplicate signed JSON key")
+                    result[key]=item
+                return result
+            def constant(value):raise ValueError("Nonfinite signed JSON value")
+            def number(value):
+                import math
+                result=float(value)
+                if not math.isfinite(result):raise ValueError("Nonfinite signed JSON value")
+                return result
+            value,expires=json.loads(base64.urlsafe_b64decode(raw),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+            json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
             if type(expires) is not int or expires<=time.time(): raise ValueError
             return value
         except (ValueError,TypeError,UnicodeError): raise ValueError('Invalid or expired signature') from None
