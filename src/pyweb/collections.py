@@ -280,6 +280,17 @@ class Collection:
         yes=[];no=[]
         for item in self:(yes if callback(item) else no).append(item)
         return Collection(yes),Collection(no)
+    def reduce_spread(self,callback,*initial):
+        """Reduce items into a fixed number of accumulator values."""
+        if not initial:raise ValueError("Expected at least one accumulator")
+        state=tuple(initial)
+        for item in self:
+            result=callback(*state,item)
+            if not isinstance(result,(list,tuple)) or len(result)!=len(state):
+                raise ValueError("Reduction must preserve accumulator arity")
+            state=tuple(result)
+        return state
+
     def reduce(self,callback,initial):return reduce(callback,self,initial)
     def join(self,separator="",final_separator=None,*,key=None):
         """Join selected strings with an optional final conjunction."""
