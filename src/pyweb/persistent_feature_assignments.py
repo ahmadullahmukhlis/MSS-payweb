@@ -40,6 +40,18 @@ class Assignments:
         with self.db.transaction() as s:
             row=s.get(FeatureAssignment,(feature,subject))
             return default if row is None else row.enabled
+    def page(self,subject,*,after=None,limit=100):
+        self.validate("validation",subject)
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page size")
+        stmt=select(FeatureAssignment.feature,FeatureAssignment.enabled).where(FeatureAssignment.subject==subject)
+        if after is not None:
+            self.validate(after,subject)
+            stmt=stmt.where(FeatureAssignment.feature>after)
+        with self.db.transaction() as s:
+            rows=s.execute(stmt.order_by(FeatureAssignment.feature).limit(limit+1)).all()
+        data=[{"feature":name,"enabled":enabled} for name,enabled in rows[:limit]]
+        return {"data":data,"next_after":data[-1]["feature"] if len(rows)>limit else None}
+
     def get_many(self,subject,features):
         """Return only stored overrides for a bounded subject selection."""
         if not isinstance(features,(list,tuple)) or len(features)>100:
