@@ -86,6 +86,19 @@ class S3Storage:
         finally:
             body.close()
 
+    def iter_chunks(self,name,*,chunk_size=65536):
+        """Yield bounded chunks and close the remote response when finished."""
+        if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
+            raise ValueError("Invalid storage chunk size")
+        body=self.open_read(name)
+        try:
+            while True:
+                chunk=body.read(chunk_size)
+                if not chunk:return
+                yield chunk
+        finally:
+            body.close()
+
     def checksum(self,name):
         """Hash object content without storing the complete object in memory."""
         import hashlib
