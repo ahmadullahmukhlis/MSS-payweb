@@ -105,6 +105,11 @@ class DatabaseCache:
         with self.db.transaction() as session:
             return session.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>now).values(expires=now+ttl)).rowcount==1
 
+    def clear(self):
+        """Remove all entries in this cache namespace, not other namespaces."""
+        with self.db.transaction() as session:
+            return session.execute(delete(CacheEntry).where(CacheEntry.key.startswith(self.namespace+":",autoescape=True))).rowcount
+
     def prune_namespace(self,*,limit=500):
         """Prune expired rows in this namespace with a bounded selection."""
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
