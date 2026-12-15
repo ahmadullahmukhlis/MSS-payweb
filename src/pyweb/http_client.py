@@ -94,6 +94,13 @@ class ServiceHttp:
         if media_type.startswith("*/") and media_type!="*/*":raise ValueError("Invalid media type")
         return self.with_headers({"Accept":media_type})
 
+    def as_content_type(self,media_type):
+        """Set a validated request Content-Type on a fluent client variant."""
+        import re
+        if not isinstance(media_type,str) or len(media_type)>255 or not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+",media_type):
+            raise ValueError("Invalid content type")
+        return self.with_headers({"Content-Type":media_type})
+
     def accept_text(self):
         """Request plain text without changing the original client options."""
         return self.with_headers({"Accept":"text/plain"})
