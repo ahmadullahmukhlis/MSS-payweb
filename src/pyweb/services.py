@@ -20,6 +20,23 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def add(self,key,value,ttl=60):
+        """Store only if no unexpired value exists."""
+        import math
+        if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):raise ValueError("Invalid TTL")
+        with self._lock:
+            now=time.monotonic()
+            old=self._data.get(key)
+            if old is not None and old[1]>now:return False
+            self._data[key]=(value,now+ttl)
+            return True
+
+    def pull(self,key,default=None):
+        """Read and remove a value in the same critical section."""
+        with self._lock:
+            entry=self._data.pop(key,None)
+            return entry[0] if entry is not None and entry[1]>time.monotonic() else default
+
     @observed('cache','forget')
     def forget(self,key):
         with self._lock: self._data.pop(key,None)
