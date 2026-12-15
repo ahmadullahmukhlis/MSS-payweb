@@ -31,6 +31,20 @@ class Cache:
             self._data[key]=(value,now+ttl)
             return True
 
+    def increment(self,key,amount=1,*,ttl=60):
+        """Increment an integer counter without extending an existing lifetime."""
+        import math
+        if type(amount) is not int or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):
+            raise ValueError("Invalid counter options")
+        with self._lock:
+            now=time.monotonic()
+            entry=self._data.get(key)
+            current,expires=entry if entry is not None and entry[1]>now else (0,now+ttl)
+            if type(current) is not int:raise TypeError("Expected integer cache value")
+            result=current+amount
+            self._data[key]=(result,expires)
+            return result
+
     def pull(self,key,default=None):
         """Read and remove a value in the same critical section."""
         with self._lock:
