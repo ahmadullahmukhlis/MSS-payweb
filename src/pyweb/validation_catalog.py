@@ -105,10 +105,15 @@ def _json_object(value):
     try:return isinstance(_strict_json(value),dict)
     except (ValueError,RecursionError):return False
 
+def _json_array(value):
+    try:return isinstance(_strict_json(value),list)
+    except (ValueError,RecursionError):return False
+
 RULES={
     'boolean_strict': (False, lambda v,d,p: type(v) is bool),
     'alpha_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z]+',v))),
     'alpha_num_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9]+',v))),
+    'json_array': (False, lambda v,d,p: _json_array(v)),
     'json_object': (False, lambda v,d,p: _json_object(v)),
     'decimal_places': (True, lambda v,d,p: _decimal_places(v,p)),
     'cidr': (False, lambda v,d,p: _cidr(v)),
