@@ -24,6 +24,20 @@ class Signer:
         if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
         raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':'),allow_nan=False).encode()).decode()
         return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
+    def sign_for(self,purpose,value,ttl=300):
+        """Sign a value for an explicit application purpose."""
+        if not isinstance(purpose,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",purpose):
+            raise ValueError("Invalid signing purpose")
+        return self.sign({"purpose":purpose,"value":value},ttl=ttl)
+
+    def verify_for(self,purpose,token):
+        if not isinstance(purpose,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",purpose):
+            raise ValueError("Invalid signing purpose")
+        payload=self.verify(token)
+        if not isinstance(payload,dict) or set(payload)!={"purpose","value"} or payload["purpose"]!=purpose:
+            raise ValueError("Invalid signed purpose")
+        return payload["value"]
+
     def verify(self,token):
         if not isinstance(token,str):raise ValueError('Invalid or expired signature')
         try:
