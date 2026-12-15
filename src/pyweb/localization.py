@@ -33,7 +33,13 @@ class Translator:
                 if not path.is_file():
                     data = {}
                 else:
-                    data = json.loads(path.read_text(encoding='utf-8'))
+                    def unique_pairs(pairs):
+                        result={}
+                        for key,value in pairs:
+                            if key in result:raise ValueError("Duplicate translation key")
+                            result[key]=value
+                        return result
+                    data = json.loads(path.read_text(encoding='utf-8'),object_pairs_hook=unique_pairs)
                     if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
                         raise ValueError('Translation catalog must map keys to strings')
                 self._cache[locale] = MappingProxyType(data)
