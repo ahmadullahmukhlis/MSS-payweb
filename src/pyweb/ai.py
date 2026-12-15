@@ -77,6 +77,14 @@ class VectorIndex:
     def remove(self,key):
         """Remove a stored vector; report whether it existed."""
         return self.items.pop(key,None) is not None
+    def count(self):
+        """Return the number of indexed records."""
+        return len(self.items)
+
+    def contains(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=180:raise ValueError("Invalid record key")
+        return key in self.items
+
     def clear(self):
         """Remove all stored vectors and return the removed count."""
         count=len(self.items)
