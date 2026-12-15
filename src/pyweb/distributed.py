@@ -66,6 +66,13 @@ class DatabaseCache:
         with self.db.transaction() as s:
             row=s.get(CacheEntry,self._key(key))
             return json.loads(row.value) if row and row.expires>time.time() else default
+    def has(self,key):
+        """Check for an unexpired entry without reading its JSON value."""
+        now=time.time()
+        with self.db.transaction() as session:
+            stmt=select(CacheEntry.key).where(CacheEntry.key==self._key(key),CacheEntry.expires>now)
+            return session.scalar(select(stmt.exists())) is True
+
     def get_many(self,keys,default=None):
         """Read selected live cache entries in one database query."""
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
