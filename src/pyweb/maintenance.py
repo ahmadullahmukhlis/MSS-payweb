@@ -29,7 +29,10 @@ class Maintenance:
             if "expires_at" in data:
                 expiry=data["expires_at"]
                 if type(expiry) is not int or not 0<=expiry<2**63:raise ValueError
-                if time.time()>=expiry:return {"active":False}
+                remaining=expiry-time.time()
+                if remaining<=0:return {"active":False}
+                import math
+                value=min(value,max(1,math.ceil(remaining)))
             return {"active":True,"retry_after":value}
         except FileNotFoundError:return {"active":False}
         except (OSError,ValueError,KeyError,TypeError):return {"active":True,"retry_after":60}
