@@ -55,10 +55,12 @@ def distinct_values(query, name):
 
 
 def aggregate(query, name, operation):
-    if operation not in ("sum", "avg", "min", "max"):
+    if operation not in ("sum", "avg", "min", "max", "count", "count_distinct"):
         raise ValueError("Unsupported aggregate")
     attr = column(query.model, name)
     rows = query._select().with_only_columns(attr.label("metric")).subquery()
+    if operation=="count_distinct":
+        return query.session.scalar(select(func.count(rows.c.metric.distinct())))
     return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
 
 
