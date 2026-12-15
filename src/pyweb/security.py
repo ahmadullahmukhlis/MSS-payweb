@@ -99,5 +99,13 @@ class Sessions:
                 BrowserSession.expires<=cutoff)).rowcount
             return {"removed":removed,"more":len(ids)>limit}
 
+    def prune_user(self,user_id):
+        """Delete only expired browser sessions belonging to a trusted account identity."""
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:
+            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,
+                BrowserSession.expires<=int(time.time()))).rowcount
+
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
