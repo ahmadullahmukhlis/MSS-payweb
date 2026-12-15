@@ -82,6 +82,12 @@ class MeiliEngine:
         return task
 
     def search(self, term, *, limit=20, offset=0, fields=None):
+        return self._search_page(term,limit=limit,offset=offset,fields=fields)["hits"]
+
+    def search_page(self,term,*,limit=20,offset=0,fields=None):
+        return self._search_page(term,limit=limit,offset=offset,fields=fields,metadata=True)
+
+    def _search_page(self, term, *, limit=20, offset=0, fields=None, metadata=False):
         if not isinstance(term, str) or not term.strip() or len(term.encode()) > 1024:
             raise ValueError("Invalid search query")
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
@@ -96,7 +102,11 @@ class MeiliEngine:
         hits = result.get("hits")
         if not isinstance(hits, list) or len(hits) > limit or any(not isinstance(row, dict) for row in hits):
             raise ValueError("Invalid search results")
-        return [{field: row[field] for field in selected if field in row} for row in hits]
+        projected=[{field:row[field] for field in selected if field in row} for row in hits]
+        if not metadata:return {"hits":projected}
+        total=result.get("estimatedTotalHits")
+        if type(total) is not int or total<0:raise ValueError("Invalid search total")
+        return {"hits":projected,"limit":limit,"offset":offset,"estimated_total":total}
 
     def task(self, uid):
         if type(uid) is not int or uid < 0:
