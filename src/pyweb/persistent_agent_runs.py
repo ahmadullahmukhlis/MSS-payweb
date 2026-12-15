@@ -31,6 +31,18 @@ class AgentRuns:
             return s.execute(update(AgentRun).where(AgentRun.owner==owner,AgentRun.id==identity,AgentRun.state=="running")
                 .values(updated=int(time.time()))).rowcount==1
 
+    def fail_stale(self,owner,identity,*,before):
+        """Mark a stale running job failed without reclaiming its execution."""
+        import re
+        if not isinstance(owner,str) or not 1<=len(owner)<=160 or not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):
+            raise ValueError("Invalid run")
+        now=int(time.time())
+        if type(before) is not int or not 0<=before<=now:raise ValueError("Invalid stale cutoff")
+        with self.db.transaction() as s:
+            return s.execute(update(AgentRun).where(AgentRun.owner==owner,AgentRun.id==identity,
+                AgentRun.state=="running",AgentRun.updated<before)
+                .values(state="failed",output='{"error":"Agent execution timed out"}',updated=now)).rowcount==1
+
     def finish(self,owner,identity,output,*,failed=False):
         if type(failed) is not bool:raise ValueError("Invalid outcome")
         try:raw=json.dumps(output,allow_nan=False)
