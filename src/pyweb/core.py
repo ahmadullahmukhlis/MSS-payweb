@@ -28,6 +28,22 @@ class Router(APIRouter):
         """Register all supported standard methods for a single endpoint."""
         return self.match(["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"],path,handler,**kwargs)
 
+    def redirect(self,path,destination,*,status_code=307,name=None):
+        """Register a GET redirect to a fixed application-local path."""
+        from starlette.responses import RedirectResponse
+        from urllib.parse import unquote
+        if not isinstance(destination,str) or not destination.startswith("/") or destination.startswith("//") or any(c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\\\" for c in destination):
+            raise ValueError("Invalid local redirect destination")
+        decoded=unquote(destination)
+        if decoded.startswith("//") or any(ord(c)<32 or ord(c)==127 or c=="\\\\" for c in decoded):
+            raise ValueError("Invalid local redirect destination")
+        if type(status_code) is not int or status_code not in (301,302,303,307,308):
+            raise ValueError("Invalid redirect status")
+        def endpoint():
+            return RedirectResponse(destination,status_code=status_code)
+        self.get(path,endpoint,name=name,include_in_schema=False)
+        return self
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
