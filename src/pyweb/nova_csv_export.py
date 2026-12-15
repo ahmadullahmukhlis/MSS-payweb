@@ -1,11 +1,13 @@
 """Export one bounded administrative resource page as safe CSV."""
-import csv,io
+import csv,io,math
 from datetime import date,datetime
 from decimal import Decimal
 from .nova_resources import AdminResources
 def _cell(value):
     if value is None:return ""
     if isinstance(value,(date,datetime)):value=value.isoformat()
+    if isinstance(value,float) and not math.isfinite(value):raise ValueError("Non-finite export number")
+    if isinstance(value,Decimal) and not value.is_finite():raise ValueError("Non-finite export number")
     if isinstance(value,(int,float,bool,Decimal)):return str(value)
     if not isinstance(value,str):raise ValueError("Unsupported export field type")
     if len(value)>32768:raise ValueError("Export field too large")
