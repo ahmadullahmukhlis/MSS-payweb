@@ -22,14 +22,15 @@ class Signer:
         self.key=key
     def sign(self,value,ttl=300):
         if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
-        raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':')).encode()).decode()
+        raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':'),allow_nan=False).encode()).decode()
         return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
     def verify(self,token):
+        if not isinstance(token,str):raise ValueError('Invalid or expired signature')
         try:
             raw,mac=token.rsplit('.',1)
             if not hmac.compare_digest(hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest(),mac): raise ValueError
             value,expires=json.loads(base64.urlsafe_b64decode(raw))
-            if expires<=time.time(): raise ValueError
+            if type(expires) is not int or expires<=time.time(): raise ValueError
             return value
         except (ValueError,TypeError,UnicodeError): raise ValueError('Invalid or expired signature') from None
 
