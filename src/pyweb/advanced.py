@@ -24,6 +24,12 @@ class Flags:
             rows=dict(session.execute(select(Flag.name,Flag.enabled).where(Flag.name.in_(names))).all())
         return {name:bool(rows.get(name,False)) for name in names}
 
+    def forget(self,name):
+        """Remove one flag so subsequent reads use the disabled default."""
+        if not isinstance(name,str) or not 1<=len(name)<=150:raise ValueError("Invalid flag name")
+        with self.db.transaction() as session:
+            return session.execute(delete(Flag).where(Flag.name==name)).rowcount==1
+
     def active(self,name):
         with self.db.transaction() as s:
             flag=s.get(Flag,name); return bool(flag and flag.enabled)
