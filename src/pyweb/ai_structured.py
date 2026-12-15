@@ -1,5 +1,6 @@
 """Opt-in strict JSON-schema output for compatible chat providers."""
 import json
+import math
 from pydantic import BaseModel,ValidationError
 from .ai import OpenAICompatible
 def _unique(pairs):
@@ -9,6 +10,10 @@ def _unique(pairs):
         result[key]=value
     return result
 def _nonfinite(value):raise ValueError("Nonfinite JSON")
+def _finite_float(value):
+    number=float(value)
+    if not math.isfinite(number):raise ValueError("Nonfinite JSON")
+    return number
 class StructuredProvider(OpenAICompatible):
     def generate(self,messages,schema,*,max_tokens=1024,max_bytes=65536):
         if not isinstance(schema,type) or not issubclass(schema,BaseModel):raise TypeError("Pydantic output schema required")
@@ -27,7 +32,7 @@ class StructuredProvider(OpenAICompatible):
         if not isinstance(message,dict):raise ValueError("Invalid provider message")
         raw=message.get("content")
         if message.get("refusal") or not isinstance(raw,str) or len(raw.encode())>max_bytes:raise ValueError("Structured output unavailable")
-        try:value=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite)
+        try:value=json.loads(raw,object_pairs_hook=_unique,parse_constant=_nonfinite,parse_float=_finite_float)
         except RecursionError:raise ValueError("Structured output nesting exceeds limit") from None
         try:return schema.model_validate(value,strict=True)
         except ValidationError:raise ValueError("Structured output failed validation") from None
