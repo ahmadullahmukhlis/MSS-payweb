@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .agent_run_inventory import run_page, delete_run
+from .agent_run_inventory import run_page, delete_run, run_counts
 from .agent_run_cancel import cancel_pending_run
 from typing import Literal
 
@@ -80,6 +80,11 @@ def agent_kit_router(auth, registry, runs, admit):
                 raise HTTPException(404,"Run not found",headers=SAFE)
             raise HTTPException(409,"Run is not terminal",headers=SAFE)
         return Response(status_code=204,headers=SAFE)
+
+    @router.get("/runs/summary")
+    def summary(response:Response,user=Depends(auth.current_user)):
+        response.headers.update(SAFE)
+        return {"counts":run_counts(runs,owner_for(user))}
 
     @router.get("/runs/{identity}")
     def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
