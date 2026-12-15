@@ -124,6 +124,22 @@ class S3Storage:
         """Read bounded S3 object bytes and decode strict UTF-8."""
         return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
 
+    def get_json(self,name,*,max_bytes=1024*1024):
+        """Decode bounded JSON objects or arrays without accepting ambiguous values."""
+        import json,math
+        def pairs(items):
+            result={}
+            for key,value in items:
+                if key in result:raise ValueError("Duplicate JSON field")
+                result[key]=value
+            return result
+        def constant(value):raise ValueError("Nonfinite JSON value")
+        def number(value):
+            result=float(value)
+            if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
+            return result
+        return json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+
     def iter_chunks(self,name,*,chunk_size=65536):
         """Yield bounded chunks and close the remote response when finished."""
         if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
