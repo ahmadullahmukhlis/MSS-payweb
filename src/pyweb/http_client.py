@@ -121,6 +121,13 @@ class ServiceHttp:
             raise ValueError('Invalid bearer token')
         return self.with_headers({'Authorization':'Bearer '+token})._clone(auth=None)
 
+    def if_none_match(self,etag):
+        """Attach one entity tag or wildcard for conditional requests."""
+        import re
+        if not isinstance(etag,str) or len(etag)>512 or not re.fullmatch(r'(?:\*|(?:W/)?"[!#-~]*")',etag):
+            raise ValueError("Invalid entity tag")
+        return self.with_headers({"If-None-Match":etag})
+
     def with_request_id(self,request_id):
         """Attach an explicit correlation identifier to a client variant."""
         import re
