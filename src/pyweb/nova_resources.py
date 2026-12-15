@@ -47,6 +47,21 @@ class AdminResources:
         return {"data":[{"id":row[0],"fields":dict(zip(resource.fields,row[1:]))} for row in rows[:limit]],
                 "next_after":rows[limit-1][0] if len(rows)>limit else None}
 
+    def detail(self,user,name,identity):
+        if user is None:raise HTTPException(401,"Authentication required")
+        resource=self.resources.get(name)
+        if resource is None or resource.authorize(user,"list") is not True or resource.authorize(user,"view") is not True:
+            raise HTTPException(404,"Resource unavailable")
+        if type(identity) is not int or not 1<=identity<2**63:raise ValueError("Invalid resource identity")
+        scope=resource.scope(user)
+        if scope is None or type(scope) is bool:raise HTTPException(403,"Row scope required")
+        stmt=select(resource.pk,*[getattr(resource.model,f) for f in resource.fields]).where(scope,resource.pk==identity)
+        if hasattr(resource.model,"deleted_at"):stmt=stmt.where(resource.model.deleted_at.is_(None))
+        with self.db.transaction() as s:
+            row=s.execute(stmt).first()
+        if row is None:raise HTTPException(404,"Resource unavailable")
+        return {"id":row[0],"fields":dict(zip(resource.fields,row[1:]))}
+
 def admin_router(service,current_user):
     router=APIRouter(prefix="/admin/resources")
     @router.get("")
@@ -57,4 +72,9 @@ def admin_router(service,current_user):
     def listing(name:str,response:Response,after:int=Query(0,ge=0,lt=2**63),limit:int=Query(20,ge=1,le=100),user=Depends(current_user)):
         response.headers["Cache-Control"]="no-store"
         return service.page(user,name,after=after,limit=limit)
+    @router.get("/{name}/{identity}")
+    def detail(name:str,identity:int,response:Response,user=Depends(current_user)):
+        response.headers["Cache-Control"]="no-store"
+        if not 1<=identity<2**63:raise HTTPException(422,"Invalid resource identity")
+        return service.detail(user,name,identity)
     return router
