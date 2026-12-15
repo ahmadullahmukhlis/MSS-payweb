@@ -14,6 +14,8 @@ class Question(BaseModel):
     @classmethod
     def nonblank(cls,value):
         if not value.strip():raise ValueError('Question must not be blank')
+        try: value.encode("utf-8")
+        except UnicodeEncodeError:raise ValueError("Question must be valid UTF-8") from None
         return value
 
 SAFE = {"Cache-Control": "no-store"}
