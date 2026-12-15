@@ -21,3 +21,17 @@ def delete_run(runs,owner,identity):
     with runs.db.transaction() as s:
         return s.execute(delete(AgentRun).where(AgentRun.owner==owner,AgentRun.id==identity,
             AgentRun.state.in_(("completed","failed")))).rowcount==1
+
+
+def prune_terminal_runs(runs,owner,*,before,limit=100):
+    """Remove old completed/failed runs for one trusted owner."""
+    if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:
+        raise ValueError("Invalid owner")
+    if type(before) is not int or not 0<=before<2**63 or type(limit) is not int or not 1<=limit<=500:
+        raise ValueError("Invalid retention budget")
+    conditions=(AgentRun.owner==owner,AgentRun.state.in_(("completed","failed")),AgentRun.updated<before)
+    with runs.db.transaction() as s:
+        ids=list(s.scalars(select(AgentRun.id).where(*conditions).order_by(AgentRun.id).limit(limit+1)))
+        if not ids:return {"removed":0,"more":False}
+        removed=s.execute(delete(AgentRun).where(*conditions,AgentRun.id.in_(ids[:limit]))).rowcount
+        return {"removed":removed,"more":len(ids)>limit}
