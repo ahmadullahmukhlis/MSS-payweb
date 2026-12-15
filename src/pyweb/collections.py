@@ -125,6 +125,10 @@ class Collection:
             raise ValueError('Multiple matching collection items')
         return first
 
+    def sole_value(self,key,callback=None):
+        """Project a selected field only when exactly one item matches."""
+        return _selector(key)(self.sole(callback))
+
     def sliding(self, size, step=1):
         size = _count(size, positive=True)
         step = _count(step, positive=True)
