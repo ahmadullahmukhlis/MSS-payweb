@@ -1,14 +1,20 @@
 """Owner-scoped agent runs built on the existing typed agent registry."""
 from fastapi import APIRouter, Depends, HTTPException, Response, Path, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .agent_run_inventory import run_page, delete_run
 from .agent_run_cancel import cancel_pending_run
 from typing import Literal
 
 class Question(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     question: str = Field(min_length=1, max_length=2000)
+
+    @field_validator('question')
+    @classmethod
+    def nonblank(cls,value):
+        if not value.strip():raise ValueError('Question must not be blank')
+        return value
 
 SAFE = {"Cache-Control": "no-store"}
 
