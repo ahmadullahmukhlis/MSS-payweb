@@ -32,7 +32,10 @@ def _path(path):
         c.isspace() or ord(c)<32 or c in '\\?#' for c in path):
         raise ValueError('Expected a relative service path beginning with /')
     for part in path.split('/'):
-        decoded=unquote(part)
+        import re
+        if re.search(r"%(?![0-9a-fA-F]{2})",part):raise ValueError("Invalid service path encoding")
+        try:decoded=unquote(part,errors="strict")
+        except UnicodeError:raise ValueError("Invalid service path encoding") from None
         if decoded in ('.','..') or any(c in '/\\\\?#%' or ord(c)<32 or ord(c)==127 for c in decoded):
             raise ValueError('Invalid service path')
     if any(part in ('.','..') for part in path.split('/')):
