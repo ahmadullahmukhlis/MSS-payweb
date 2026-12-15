@@ -184,6 +184,10 @@ class Query:
     def aggregate(self,column,operation):
         from .query_extensions import aggregate
         return aggregate(self,column,operation)
+    def aggregate_or(self,column,operation,default):
+        from .query_extensions import aggregate_or
+        return aggregate_or(self,column,operation,default)
+
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
         return bulk_update(self,values,allowed=allowed)
