@@ -15,7 +15,7 @@ class Router(APIRouter):
     def patch(self,path,handler=None,**kwargs): return self._method('PATCH',path,handler,**kwargs)
     def delete(self,path,handler=None,**kwargs): return self._method('DELETE',path,handler,**kwargs)
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
-    def resource(self, path, controller, *, name=None, only=None):
+    def resource(self, path, controller, *, name=None, only=None, except_actions=None):
         """Register explicit REST actions and stable route names from a controller instance."""
         if not path.startswith('/') or path == '/' or '{' in path or '}' in path:
             raise ValueError('Resource path must be a static, non-root path')
@@ -25,6 +25,12 @@ class Router(APIRouter):
                    'show': ('GET', '/{id}'), 'update': ('PUT', '/{id}'),
                    'destroy': ('DELETE', '/{id}'), 'partial_update': ('PATCH', '/{id}')}
         selected = tuple(action for action in actions if action != 'partial_update' or callable(getattr(controller, action, None))) if only is None else tuple(only)
+        if except_actions is not None:
+            if only is not None:
+                raise ValueError('Select only or except_actions, not both')
+            if not isinstance(except_actions,(list,tuple)) or any(not isinstance(action,str) or action not in actions for action in except_actions) or len(set(except_actions))!=len(except_actions):
+                raise ValueError('Unknown or duplicate excluded action')
+            selected=tuple(action for action in selected if action not in except_actions)
         if len(set(selected)) != len(selected) or any(action not in actions for action in selected):
             raise ValueError('Unknown or duplicate resource action')
         endpoints = [(action, getattr(controller, action, None)) for action in selected]
