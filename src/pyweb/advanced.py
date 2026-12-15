@@ -96,6 +96,13 @@ class Factory:
             raise TypeError("Expected mapping states")
         return [self.make(**dict(state)) for state in states]
 
+    def create_sequence(self,session,states):
+        """Persist a validated sequence in the caller's transaction."""
+        objects=self.make_sequence(states)
+        session.add_all(objects)
+        session.flush()
+        return objects
+
     def create_many(self,session,count,**overrides):
         objects=self.make_many(count,**overrides)
         session.add_all(objects)
