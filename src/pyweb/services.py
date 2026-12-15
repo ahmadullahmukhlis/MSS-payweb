@@ -20,6 +20,20 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def touch(self,key,ttl=60):
+        """Renew a live entry's expiration without changing its value."""
+        import math
+        if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):
+            raise ValueError("Invalid TTL")
+        with self._lock:
+            now=time.monotonic()
+            entry=self._data.get(key)
+            if entry is None or entry[1]<=now:
+                self._data.pop(key,None)
+                return False
+            self._data[key]=(entry[0],now+ttl)
+            return True
+
     def prune(self,*,limit=500):
         """Remove up to limit expired entries under one lock."""
         if type(limit) is not int or not 1<=limit<=10000:
