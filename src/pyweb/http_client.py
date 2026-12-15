@@ -16,6 +16,10 @@ def _origin(url):
     if not isinstance(url,str) or any(c.isspace() or ord(c)<32 or c=='\\' for c in url):
         raise ValueError('Invalid service URL')
     parsed=urlsplit(url)
+    try:port=parsed.port
+    except ValueError:raise ValueError("Invalid service port") from None
+    if port is not None and not 1<=port<=65535:raise ValueError("Invalid service port")
+    if any(ord(c)==127 for c in url):raise ValueError("Invalid service URL")
     if (not parsed.hostname or parsed.username is not None or parsed.password is not None
         or parsed.query or parsed.fragment or not (parsed.scheme=='https' or
         (parsed.scheme=='http' and parsed.hostname in ('localhost','127.0.0.1','::1')))):
