@@ -107,6 +107,10 @@ def _presence_rules(specs):
 class Validator:
     def __init__(self, schema, *, reject_unknown=False, stop_on_first=True):
         if type(stop_on_first) is not bool:raise ValueError('Invalid validation error mode')
+        if type(reject_unknown) is not bool:raise ValueError("Invalid unknown-field policy")
+        if not isinstance(schema,Mapping):raise TypeError("Expected validation schema mapping")
+        if any(not isinstance(field,str) or not field or field=="_payload" for field in schema):
+            raise ValueError("Invalid validation field name")
         self.stop_on_first=stop_on_first
         self.fields = {}
         self.reject_unknown = reject_unknown
