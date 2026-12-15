@@ -32,6 +32,13 @@ class EmbeddingCache:
             while len(self._data)>self.max_entries:
                 evicted,_=self._data.popitem(last=False);self._expires.pop(evicted,None)
         return list(result)
+    def contains(self,text):
+        """Check whether an unexpired embedding exists without changing cache metrics."""
+        if not isinstance(text,str) or not text.strip() or len(text.encode())>65536:raise ValueError("Invalid input")
+        key=hashlib.sha256((self.namespace+"\0"+text).encode()).digest()
+        with self._lock:
+            return key in self._data and (self.ttl_seconds is None or time.monotonic()<self._expires[key])
+
     def stats(self):
         """Process-local counters; misses count lookup attempts, including provider failures."""
         with self._lock:
