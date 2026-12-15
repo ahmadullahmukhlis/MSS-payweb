@@ -1,6 +1,6 @@
 """Persistent exact cosine search and bounded, explicit agent tool invocation."""
 import json, math
-from sqlalchemy import String, Text, select, delete
+from sqlalchemy import String, Text, select, delete, func
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 from .ai import VectorIndex
@@ -48,6 +48,15 @@ class PersistentVectorIndex(VectorIndex):
                 score=max(-1.,min(1.,sum(a*b for a,b in zip(v,w))))
                 if min_score is None or score>=min_score:hits.append({'id':row.key,'text':row.text,'score':score})
             return sorted(hits,key=lambda x:(-x['score'],x['id']))[:limit]
+    def count(self):
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(VectorRecord).where(VectorRecord.collection==self.collection))
+
+    def contains(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=180:raise ValueError("Invalid record key")
+        with self.db.transaction() as s:
+            return bool(s.scalar(select(VectorRecord.key).where(VectorRecord.collection==self.collection,VectorRecord.key==key)))
+
     def clear(self):
         with self.db.transaction() as s:
             return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection)).rowcount
