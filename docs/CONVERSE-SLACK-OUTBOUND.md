@@ -1,0 +1,3 @@
+# Implement Slack direct-message outbound transport with explicit channel policy
+
+Pass SlackSender as the send callback to slack_reply_handler. Configure one reviewed bot token and workspace and provide an explicit policy for the workspace, DM channel and event. The transport validates the returned channel/message timestamp, disables automatic markup and link previews, and does not follow redirects or retry. It does not guarantee exactly-once replies: a queue retry after a lost response can post again. Add application-owned delivery deduplication/reconciliation before production. Keep credentials outside source code and logs. Reference: https://docs.slack.dev/reference/methods/chat.postMessage/.
