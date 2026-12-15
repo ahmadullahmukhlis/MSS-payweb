@@ -15,6 +15,9 @@ class Feature:
 
 class Features:
     def __init__(self,db,definitions,*,namespace="default"):
+        from collections.abc import Mapping
+        if not isinstance(definitions,Mapping):
+            raise TypeError("Expected a mapping of feature names to definitions")
         self.db=db;self.definitions=dict(definitions)
         if not 1<=len(self.definitions)<=100:raise ValueError("Invalid feature catalog")
         for name,feature in self.definitions.items():
