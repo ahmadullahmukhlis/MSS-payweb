@@ -105,6 +105,20 @@ class VectorIndex:
 class RAG:
     def __init__(self,provider,index): self.provider=provider; self.index=index
     def add(self,key,text): self.index.put(key,self.provider.embed(text),text)
+    def add_many(self,references):
+        """Validate references before embedding and publish only after all embeddings succeed."""
+        if not isinstance(references,(list,tuple)) or not 1<=len(references)<=100:
+            raise ValueError("Invalid reference batch")
+        seen=set()
+        for item in references:
+            if not isinstance(item,(list,tuple)) or len(item)!=2:
+                raise ValueError("Invalid reference")
+            key,text=item
+            if not isinstance(key,str) or not 1<=len(key)<=180 or key in seen or not isinstance(text,str) or not text.strip() or len(text.encode("utf-8"))>65536:
+                raise ValueError("Invalid reference")
+            seen.add(key)
+        return self.index.put_many([(key,self.provider.embed(text),text) for key,text in references])
+
     def remove(self,key):
         """Remove an indexed reference without calling the embedding provider."""
         return self.index.remove(key)
