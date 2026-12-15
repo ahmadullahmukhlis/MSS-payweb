@@ -1,6 +1,6 @@
 """Additional strict, declarative validation rules."""
 import re,json,ipaddress,uuid,math
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal,InvalidOperation
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -65,7 +65,15 @@ def _uuid_version(value,version):
     identifier=uuid.UUID(value)
     return identifier.version==int(version) and identifier.variant==uuid.RFC_4122
 
+def _aware_datetime(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})",value):
+        return False
+    if value[-1]!="Z" and (int(value[-5:-3])>23 or int(value[-2:])>59):return False
+    try:return datetime.fromisoformat(value.replace("Z","+00:00")).utcoffset() is not None
+    except ValueError:return False
+
 RULES={
+    'datetime_tz': (False, lambda v,d,p: _aware_datetime(v)),
     'uuid_version': (True, lambda v,d,p: _uuid_version(v,p)),
     'timezone': (False, lambda v,d,p: _timezone(v)),
     'accepted': (False, lambda v,d,p: v in ('yes','on','1','true') if isinstance(v,str) else v is True or type(v) is int and v==1),
