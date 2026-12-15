@@ -1,0 +1,3 @@
+# Agent Kit terminal-run retention
+
+Use prune_terminal_runs from trusted scheduled maintenance with an explicit owner-specific policy and a caller-chosen cutoff. Only completed or failed runs strictly older than the cutoff are deleted, in bounded batches. State, owner and cutoff are rechecked in the delete statement. No live work is interrupted. The return value contains a count and a continuation hint, not prompt or output data. Queue payloads, provider logs and backups require independent retention policies. Reconcile abandoned runs only after independent confirmation that the worker has stopped or been fenced. These maintenance functions are not automatically mounted as public routes.
