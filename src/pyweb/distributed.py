@@ -27,6 +27,8 @@ class Broadcast(Model):
 
 class DatabaseCache:
     def __init__(self, db, namespace='default'):
+        if not isinstance(namespace,str) or not 1<=len(namespace)<=128 or ":" in namespace or any(ord(c)<32 or ord(c)==127 for c in namespace):
+            raise ValueError("Invalid cache namespace")
         self.db, self.namespace = db, namespace
     def _key(self, key):
         key = self.namespace + ':' + key
