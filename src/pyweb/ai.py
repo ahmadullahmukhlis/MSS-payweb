@@ -50,6 +50,14 @@ class VectorIndex:
         if not norm or not math.isfinite(norm): raise ValueError('Invalid vector norm')
         return [x/norm for x in vector]
     def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
+    def remove(self,key):
+        """Remove a stored vector; report whether it existed."""
+        return self.items.pop(key,None) is not None
+    def clear(self):
+        """Remove all stored vectors and return the removed count."""
+        count=len(self.items)
+        self.items.clear()
+        return count
     def search(self,vector,limit=5):
         if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid limit')
         v=self.normalize(vector); return heapq.nlargest(limit, ({'id':key,'text':text,'score':sum(a*b for a,b in zip(v,w))} for key,(w,text) in self.items.items()), key=lambda x:x['score'])
