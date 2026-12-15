@@ -198,6 +198,16 @@ class Query:
     def where_year(self,column,year):
         from .query_selection import where_year
         return where_year(self,column,year)
+    def where_month(self,column,month):
+        """Filter by calendar month using the database dialect's date extraction."""
+        from sqlalchemy import extract
+        if type(month) is not int or not 1<=month<=12:raise ValueError("Invalid calendar month")
+        return self.filter(extract("month",getattr(self.model,column))==month)
+    def where_day(self,column,day):
+        """Filter by day of month, retaining existing query predicates."""
+        from sqlalchemy import extract
+        if type(day) is not int or not 1<=day<=31:raise ValueError("Invalid calendar day")
+        return self.filter(extract("day",getattr(self.model,column))==day)
     def latest(self,column='created_at'):
         from .query_selection import latest
         return latest(self,column)
