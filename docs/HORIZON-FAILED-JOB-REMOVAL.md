@@ -1,0 +1,3 @@
+# Failed job removal
+
+Use forget_failed_jobs from trusted operator maintenance with an explicit authorization policy for every selected job ID and handler name. All requested jobs must be failed and standalone. The selection and conditional deletion share one transaction; a conflicting state change rolls back the operation. At most 100 jobs can be selected. Group members are excluded to preserve dependency and callback semantics. The operation deletes job rows, not external side effects, attempt history or logs. Use only after reviewing retention and audit requirements. Concurrent database integration tests and CI remain required.
