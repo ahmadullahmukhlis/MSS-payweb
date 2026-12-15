@@ -53,6 +53,11 @@ class Translator:
             if path.name==locale+".json":locales.add(locale)
         return sorted(locales)
 
+    def extra_keys(self,locale,*,reference=None):
+        """Report keys in the selected catalog absent from the reference catalog."""
+        reference=self.fallback if reference is None else reference
+        return sorted(self.catalog(locale).keys()-self.catalog(reference).keys())
+
     def missing_keys(self,locale,*,reference=None):
         """Report exact-catalog omissions against a reference locale."""
         reference=self.fallback if reference is None else reference
