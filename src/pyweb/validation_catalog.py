@@ -173,6 +173,10 @@ RULES={
     'before_or_equal': (True, lambda v,d,p: _date(v) and v<=p),
     'after_or_equal': (True, lambda v,d,p: _date(v) and v>=p),
     'date_equals': (True, lambda v,d,p: _date(v) and v==p),
+    'before_field': (True, lambda v,d,p: _date(v) and _date(d.get(p)) and v<d[p]),
+    'after_field': (True, lambda v,d,p: _date(v) and _date(d.get(p)) and v>d[p]),
+    'after_or_equal_field': (True, lambda v,d,p: _date(v) and _date(d.get(p)) and v>=d[p]),
+    'before_or_equal_field': (True, lambda v,d,p: _date(v) and _date(d.get(p)) and v<=d[p]),
 }
 
 def compile_extra(spec):
