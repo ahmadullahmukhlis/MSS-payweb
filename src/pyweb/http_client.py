@@ -99,6 +99,13 @@ class ServiceHttp:
             raise ValueError('Invalid bearer token')
         return self.with_headers({'Authorization':'Bearer '+token})._clone(auth=None)
 
+    def with_idempotency_key(self,key):
+        """Attach an explicit visible-ASCII operation key to a client variant."""
+        import re
+        if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,255}",key):
+            raise ValueError("Invalid idempotency key")
+        return self.with_headers({"Idempotency-Key":key})
+
     def with_basic_auth(self,username,password):
         if not isinstance(username,str) or not isinstance(password,str):
             raise TypeError('Expected credentials')
