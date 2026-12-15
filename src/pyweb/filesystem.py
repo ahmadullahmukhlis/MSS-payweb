@@ -183,6 +183,10 @@ class Storage:
                     result.append(path.relative_to(self.root).as_posix())
         return sorted(result)
 
+    def directory_exists(self,name):
+        """Check whether a validated storage path refers to a directory."""
+        return self.path(name).is_dir()
+
     def make_directory(self,name,*,parents=True):
         if type(parents) is not bool:raise ValueError("Invalid parents policy")
         path=self.path(name)
