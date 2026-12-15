@@ -57,6 +57,15 @@ class Queue:
         def insert(s): return Job.create(s,name=name,payload=raw,available=int(time.time())+delay).id
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
+    def dispatch_at(self,name,when,payload=None,*,session=None):
+        """Schedule a job for an aware datetime using the existing delay budget."""
+        from datetime import datetime
+        import math
+        if not isinstance(when,datetime) or when.utcoffset() is None:
+            raise ValueError("Expected timezone-aware datetime")
+        delay=max(0,math.ceil(when.timestamp()-int(time.time())))
+        return self.dispatch(name,payload,delay,session=session)
+
     def _group(self,jobs,*,chain,session=None,on_success=None,on_failure=None,on_finally=None):
         from .queue_callbacks import add_callbacks
         handlers={'success':on_success,'failure':on_failure,'finally':on_finally}
