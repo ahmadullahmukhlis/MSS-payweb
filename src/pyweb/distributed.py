@@ -101,12 +101,13 @@ class BroadcastBus:
     """Durable polling transport, not Redis pub/sub. Application must authorize channels."""
     def __init__(self,db): self.db=db
     def publish(self,channel,payload):
-        if not channel or len(channel)>160: raise ValueError('Invalid channel')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
         data=json.dumps(payload,allow_nan=False)
         if len(data.encode())>65536: raise ValueError('Payload too large')
         with self.db.transaction() as s: return Broadcast.create(s,channel=channel,payload=data,created=int(time.time())).id
     def poll(self,channel,after=0,limit=100):
-        if after<0 or not 1<=limit<=100: raise ValueError('Invalid cursor')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid cursor')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after).order_by(Broadcast.id).limit(limit))
             return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
@@ -120,7 +121,7 @@ def broadcast_router(bus,current_user,authorize):
     router=APIRouter(prefix='/broadcast',tags=['broadcast'])
     @router.get('/{channel}')
     def poll(channel:str,after:int=Query(0,ge=0),limit:int=Query(100,ge=1,le=100),user=Depends(current_user)):
-        if len(channel)>160 or not authorize(user,channel): raise HTTPException(403,'Forbidden channel')
+        if len(channel)>160 or authorize(user,channel) is not True: raise HTTPException(403,'Forbidden channel')
         return bus.poll(channel,after,limit)
     return router
 
