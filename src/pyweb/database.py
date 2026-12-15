@@ -149,6 +149,16 @@ class Query:
     def where_like(self,column,pattern,*,insensitive=False):
         from .query_extensions import where_like
         return where_like(self,column,pattern,insensitive=insensitive)
+    def where_starts_with(self,name,value):
+        from .orm_tools import column
+        if not isinstance(value,str):raise TypeError("Expected string prefix")
+        return self.filter(column(self.model,name).startswith(value,autoescape=True))
+
+    def where_ends_with(self,name,value):
+        from .orm_tools import column
+        if not isinstance(value,str):raise TypeError("Expected string suffix")
+        return self.filter(column(self.model,name).endswith(value,autoescape=True))
+
     def offset(self,amount):
         from .query_extensions import offset
         return offset(self,amount)
