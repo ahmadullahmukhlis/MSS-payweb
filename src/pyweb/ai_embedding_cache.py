@@ -30,6 +30,21 @@ class EmbeddingCache:
             while len(self._data)>self.max_entries:
                 evicted,_=self._data.popitem(last=False);self._expires.pop(evicted,None)
         return list(result)
+    def prune_expired(self,*,limit=256):
+        """Remove expired cached entries, without calling the provider."""
+        if type(limit) is not int or not 1<=limit<=4096:raise ValueError("Invalid prune limit")
+        with self._lock:
+            now=time.monotonic()
+            expired=[]
+            for key,deadline in self._expires.items():
+                if deadline<=now:
+                    expired.append(key)
+                    if len(expired)==limit:break
+            for key in expired:
+                self._data.pop(key,None)
+                self._expires.pop(key,None)
+            return len(expired)
+
     def clear(self):
         with self._lock:
             self._generation+=1
