@@ -77,7 +77,7 @@ class MeiliEngine:
 
     def _task(self, result):
         task = result.get("taskUid")
-        if type(task) is not int or task < 0:
+        if type(task) is not int or not 0<=task<2**63:
             raise ValueError("Invalid task identifier")
         return task
 
@@ -109,7 +109,7 @@ class MeiliEngine:
         return {"hits":projected,"limit":limit,"offset":offset,"estimated_total":total}
 
     def task(self, uid):
-        if type(uid) is not int or uid < 0:
+        if type(uid) is not int or not 0<=uid<2**63:
             raise ValueError("Invalid task identifier")
         result = self._call("GET", f"/tasks/{uid}")
         returned_uid=result.get("uid")
