@@ -8,6 +8,8 @@ class Router(APIRouter):
         decorator = self.api_route(path, methods=[method], **kwargs)
         return decorator(handler) if handler is not None else decorator
     def get(self,path,handler=None,**kwargs): return self._method('GET',path,handler,**kwargs)
+    def head(self,path,handler=None,**kwargs): return self._method('HEAD',path,handler,**kwargs)
+    def options(self,path,handler=None,**kwargs): return self._method('OPTIONS',path,handler,**kwargs)
     def post(self,path,handler=None,**kwargs): return self._method('POST',path,handler,**kwargs)
     def put(self,path,handler=None,**kwargs): return self._method('PUT',path,handler,**kwargs)
     def patch(self,path,handler=None,**kwargs): return self._method('PATCH',path,handler,**kwargs)
