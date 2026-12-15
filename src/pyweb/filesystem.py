@@ -103,13 +103,14 @@ class Storage:
         destination.parent.mkdir(parents=True, exist_ok=True)
         os.replace(source, destination)
 
-    def files(self, directory=None):
+    def files(self, directory=None,*,recursive=True):
+        if type(recursive) is not bool:raise ValueError("Invalid recursion policy")
         root = self.root if directory is None else self.path(directory)
         if not root.is_dir():
             raise NotADirectoryError(root)
         result = []
         for parent, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = [name for name in dirs if not (Path(parent) / name).is_symlink()]
+            dirs[:] = [name for name in dirs if not (Path(parent) / name).is_symlink()] if recursive else []
             for name in files:
                 path = Path(parent) / name
                 if not name.startswith('.pyweb-upload-') and not path.is_symlink() and path.is_file():
