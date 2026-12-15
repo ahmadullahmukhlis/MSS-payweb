@@ -101,6 +101,13 @@ class ServiceHttp:
             raise ValueError("Invalid content type")
         return self.with_headers({"Content-Type":media_type})
 
+    def accept_language(self,language):
+        """Select one language tag without modifying the parent client."""
+        import re
+        if not isinstance(language,str) or len(language)>128 or not re.fullmatch(r"(?:[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*|\*)",language):
+            raise ValueError("Invalid language tag")
+        return self.with_headers({"Accept-Language":language})
+
     def accept_text(self):
         """Request plain text without changing the original client options."""
         return self.with_headers({"Accept":"text/plain"})
