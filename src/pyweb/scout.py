@@ -1,6 +1,7 @@
 """Meilisearch engine with one trusted index per security boundary."""
 import json
 import re
+import time
 from .http_client import ServiceHttp
 
 def _key(value):
@@ -88,3 +89,16 @@ class MeiliEngine:
         if status not in ("enqueued","processing","succeeded","failed","canceled"):
             raise ValueError("Invalid search task status")
         return status
+
+
+    def wait_task(self,uid,*,timeout=10,interval=.2):
+        """Poll the configured index task until it terminates or the poll budget expires."""
+        if type(timeout) not in (int,float) or not 0<timeout<=60 or type(interval) not in (int,float) or not .01<=interval<=5:
+            raise ValueError("Invalid task polling budget")
+        deadline=time.monotonic()+timeout
+        while True:
+            status=self.task(uid)
+            if status in ("succeeded","failed","canceled"):return status
+            remaining=deadline-time.monotonic()
+            if remaining<=0:raise TimeoutError("Search task still pending")
+            time.sleep(min(interval,remaining))
