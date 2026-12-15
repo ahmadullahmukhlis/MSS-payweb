@@ -23,6 +23,7 @@ class CRUD:
         for key,value in self.mutations.items():
             if not isinstance(key,tuple) or len(key)!=2 or key[0] not in resources.resources or key[1] not in ("create","update","delete") or not isinstance(value,Mutation):raise ValueError("Invalid mutation registry")
     def execute(self,user,name,operation,data,identity=None):
+        if user is None:raise HTTPException(401,"Authentication required")
         resource=self.resources.resources.get(name)
         mutation=self.mutations.get((name,operation))
         if resource is None or mutation is None or resource.authorize(user,operation) is not True:raise HTTPException(404,"Operation unavailable")
