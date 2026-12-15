@@ -219,6 +219,15 @@ class Query:
         attr=column(self.model,name)
         return self.filter(attr.icontains(value,autoescape=True) if insensitive else attr.contains(value,autoescape=True))
 
+    def where_not_contains(self,name,value,*,insensitive=False):
+        """Exclude rows containing a literal substring, retaining SQL null semantics."""
+        from .orm_tools import column
+        if not isinstance(value,str) or type(insensitive) is not bool:
+            raise ValueError("Invalid substring filter")
+        attr=column(self.model,name)
+        predicate=attr.icontains(value,autoescape=True) if insensitive else attr.contains(value,autoescape=True)
+        return self.filter(~predicate)
+
     def where_ends_with(self,name,value):
         from .orm_tools import column
         if not isinstance(value,str):raise TypeError("Expected string suffix")
