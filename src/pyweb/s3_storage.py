@@ -154,6 +154,10 @@ class S3Storage:
         return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
                 'content_type': info.get('ContentType'), 'etag': info.get('ETag')}
 
+    def size(self,name):
+        """Return the object byte length without downloading it."""
+        return self.metadata(name)["size"]
+
     def exists(self, name):
         from botocore.exceptions import ClientError
         try:
