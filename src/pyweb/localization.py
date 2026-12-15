@@ -53,6 +53,13 @@ class Translator:
             if path.name==locale+".json":locales.add(locale)
         return sorted(locales)
 
+    def missing_keys(self,locale,*,reference=None):
+        """Report exact-catalog omissions against a reference locale."""
+        reference=self.fallback if reference is None else reference
+        expected=self.catalog(reference)
+        actual=self.catalog(locale)
+        return sorted(expected.keys()-actual.keys())
+
     def forget(self,locale):
         """Invalidate only the selected cached locale."""
         locale=self._locale(locale)
