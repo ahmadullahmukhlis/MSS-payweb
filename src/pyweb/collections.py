@@ -49,6 +49,15 @@ class Collection:
     def all(self):return list(self._items)
     def count(self):return len(self)
     def is_empty(self):return not self._items
+    def tap(self,callback):
+        callback(self)
+        return self
+
+    def each(self,callback):
+        for item in self:
+            if callback(item) is False:break
+        return self
+
     def map(self,callback):return Collection(map(callback,self))
     def filter(self,callback=bool):return Collection(filter(callback,self))
     def reject(self,callback):return self.filter(lambda value:not callback(value))
@@ -255,6 +264,14 @@ class LazyCollection:
     """Single-pass, lazy stream; each source is consumed only once."""
     def __init__(self,items):self._iterator=iter(items)
     def __iter__(self):return self._iterator
+    def tap_each(self,callback):
+        """Observe items as downstream consumers request them."""
+        def observe():
+            for item in self:
+                callback(item)
+                yield item
+        return LazyCollection(observe())
+
     def map(self,callback):return LazyCollection(map(callback,self))
     def filter(self,callback=bool):return LazyCollection(filter(callback,self))
     def reject(self,callback):return self.filter(lambda value:not callback(value))
