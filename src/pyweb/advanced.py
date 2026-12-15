@@ -50,6 +50,11 @@ class Notifications:
         if not isinstance(name,str) or not 1<=len(name)<=128 or not callable(send):
             raise ValueError("Invalid notification channel")
         self.channels[name]=send
+    def unregister(self,name):
+        if not isinstance(name,str) or not 1<=len(name)<=128:
+            raise ValueError("Invalid notification channel")
+        return self.channels.pop(name,None) is not None
+
     @observed('notification','send')
     def send(self,channels,recipient,message):
         from itertools import islice
