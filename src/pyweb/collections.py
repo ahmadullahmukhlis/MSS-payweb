@@ -281,6 +281,15 @@ class Collection:
         for item in self:(yes if callback(item) else no).append(item)
         return Collection(yes),Collection(no)
     def reduce(self,callback,initial):return reduce(callback,self,initial)
+    def join(self,separator="",final_separator=None,*,key=None):
+        """Join selected strings with an optional final conjunction."""
+        if not isinstance(separator,str) or (final_separator is not None and not isinstance(final_separator,str)):
+            raise TypeError("Expected string separators")
+        values=list(map(_selector(key),self))
+        if any(not isinstance(value,str) for value in values):raise TypeError("Expected string values")
+        if final_separator is None or len(values)<2:return separator.join(values)
+        return separator.join(values[:-1])+final_separator+values[-1]
+
     def implode(self,separator="",*,key=None):
         """Join selected string values without silently coercing nulls or objects."""
         if not isinstance(separator,str):raise TypeError("Expected string separator")
