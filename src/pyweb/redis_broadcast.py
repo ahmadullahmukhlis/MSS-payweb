@@ -27,6 +27,20 @@ def _invalid_constant(value):
     raise ValueError('Invalid JSON constant')
 
 
+def _unique_pairs(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError('Duplicate JSON key')
+        result[key]=value
+    return result
+
+
+def _finite_float(value):
+    result=float(value)
+    if not math.isfinite(result):raise ValueError('Invalid JSON number')
+    return result
+
+
 class RedisSubscription:
     def __init__(self,pubsub,key):
         self._pubsub=pubsub
@@ -48,7 +62,7 @@ class RedisSubscription:
         try:
             if len(data if isinstance(data,bytes) else data.encode('utf-8'))>MAX_BYTES:
                 return None
-            event=json.loads(data,parse_constant=_invalid_constant)
+            event=json.loads(data,parse_constant=_invalid_constant,parse_float=_finite_float,object_pairs_hook=_unique_pairs)
             if (not isinstance(event,dict) or set(event)!={'id','payload'} or
                 not isinstance(event['id'],str) or not re.fullmatch(r'[a-f0-9]{32}',event['id'])):
                 return None
