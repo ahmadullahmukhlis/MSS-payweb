@@ -42,5 +42,9 @@ class Features:
             else:result[name]=self.rollout.bucket(name,subject)<feature.basis_points
         return result
 
+    def active_names(self,subject,principal,*,names=None):
+        """Return enabled feature names in catalog or requested order."""
+        return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
+
     def active(self,name,subject,principal):
         return self.snapshot(subject,principal,names=(name,))[name]
