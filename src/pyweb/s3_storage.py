@@ -193,6 +193,12 @@ class S3Storage:
         return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
                 'content_type': info.get('ContentType'), 'etag': info.get('ETag')}
 
+    def content_type(self,name):
+        """Return the stored media type using an object metadata request."""
+        response=self.client.head_object(Bucket=self.bucket,Key=self.key(name))
+        value=response.get("ContentType")
+        return value if isinstance(value,str) and value else None
+
     def size(self,name):
         """Return the object byte length without downloading it."""
         return self.metadata(name)["size"]
