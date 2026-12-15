@@ -37,7 +37,7 @@ def _path(path):
 
 
 def _seconds(value,*,low=.01,high=120):
-    if type(value) not in (int,float) or not math.isfinite(value) or not low<=value<=high:
+    if type(value) not in (int,float) or not low<=value<=high or not math.isfinite(value):
         raise ValueError('Invalid duration')
     return value
 
