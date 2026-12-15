@@ -171,6 +171,18 @@ class Query:
         stmt=self._select().with_only_columns(mapped_column(self.model,column))
         return list(self.session.scalars(stmt))
 
+    def pluck_map(self,value_column,key_column):
+        """Project two mapped columns to a dictionary, without loading models."""
+        from .orm_tools import column
+        value=column(self.model,value_column)
+        key=column(self.model,key_column)
+        stmt=self._select().with_only_columns(key,value)
+        result={}
+        for identity,selected in self.session.execute(stmt):
+            if identity in result:raise ValueError("Duplicate projection key")
+            result[identity]=selected
+        return result
+
     def where_not_in(self,column,values):
         from .query_extensions import where_not_in
         return where_not_in(self,column,values)
