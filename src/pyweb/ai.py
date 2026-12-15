@@ -85,6 +85,10 @@ class VectorIndex:
 class RAG:
     def __init__(self,provider,index): self.provider=provider; self.index=index
     def add(self,key,text): self.index.put(key,self.provider.embed(text),text)
+    def remove(self,key):
+        """Remove an indexed reference without calling the embedding provider."""
+        return self.index.remove(key)
+
     def answer(self,question,limit=3,*,min_score=None):
         options={} if min_score is None else {"min_score":min_score}
         hits=self.index.search(self.provider.embed(question),limit,**options)
