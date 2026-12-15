@@ -11,7 +11,10 @@ def _key(value):
 class MeiliEngine:
     def __init__(self, base_url, token, index, *, fields, client=None):
         self.index = _key(index)
+        if not isinstance(fields,(list,tuple,set,frozenset)) or any(not isinstance(f,str) for f in fields):
+            raise ValueError("Invalid search field catalog")
         self.fields = frozenset(fields)
+        if len(self.fields)!=len(fields):raise ValueError("Duplicate search fields")
         if not self.fields or "id" not in self.fields or len(self.fields) > 64:
             raise ValueError("Explicit fields including id required")
         for field in self.fields:
