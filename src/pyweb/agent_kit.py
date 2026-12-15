@@ -22,12 +22,17 @@ def agent_kit_router(auth, registry, runs, admit):
     if not callable(admit):
         raise TypeError("Admission policy required")
     router = APIRouter(prefix="/agent-kit")
+    def owner_for(user):
+        uid=user.get("id") if isinstance(user,dict) else None
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise HTTPException(401,"Authentication required",headers=SAFE)
+        return str(uid)
 
     @router.post("/runs", status_code=201)
     def run(data: Question, response: Response, user=Depends(auth.current_user)):
+        owner=owner_for(user)
         if admit(user) is not True:
             raise HTTPException(429, "Agent admission denied", headers=SAFE)
-        owner = str(user["id"])
         identity = runs.start(owner)
         if not runs.claim(owner, identity):
             raise HTTPException(409, "Run unavailable", headers=SAFE)
@@ -49,12 +54,12 @@ def agent_kit_router(auth, registry, runs, admit):
                 state: Literal["pending","running","completed","failed"] | None = None,
                 user=Depends(auth.current_user)):
         response.headers.update(SAFE)
-        return run_page(runs,str(user["id"]),after=after,limit=limit,state=state)
+        return run_page(runs,owner_for(user),after=after,limit=limit,state=state)
 
     @router.post("/runs/{identity}/cancel")
     def cancel(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
                user=Depends(auth.current_user)):
-        owner=str(user["id"])
+        owner=owner_for(user)
         if not cancel_pending_run(runs,owner,identity):
             if runs.get(owner,identity) is None:
                 raise HTTPException(404,"Run not found",headers=SAFE)
@@ -65,7 +70,7 @@ def agent_kit_router(auth, registry, runs, admit):
     @router.delete("/runs/{identity}",status_code=204)
     def remove(identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
                user=Depends(auth.current_user)):
-        owner=str(user["id"])
+        owner=owner_for(user)
         if not delete_run(runs,owner,identity):
             if runs.get(owner,identity) is None:
                 raise HTTPException(404,"Run not found",headers=SAFE)
@@ -75,7 +80,7 @@ def agent_kit_router(auth, registry, runs, admit):
     @router.get("/runs/{identity}")
     def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
                user=Depends(auth.current_user)):
-        result = runs.get(str(user["id"]), identity)
+        result = runs.get(owner_for(user), identity)
         if result is None:
             raise HTTPException(404, "Run not found", headers=SAFE)
         response.headers.update(SAFE)
