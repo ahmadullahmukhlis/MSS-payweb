@@ -149,6 +149,25 @@ class S3Storage:
             names.append(name)
         return {'files': names, 'next_cursor': result.get('NextContinuationToken') if result.get('IsTruncated') else None}
 
+    def directories_page(self,directory=None,*,limit=100,cursor=None):
+        if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid page size")
+        prefix=self.prefix if directory is None else self.key(directory)+"/"
+        params={"Bucket":self.bucket,"Prefix":prefix,"Delimiter":"/","MaxKeys":limit}
+        if cursor is not None:
+            if not isinstance(cursor,str) or not cursor or len(cursor)>8192:raise ValueError("Invalid cursor")
+            params["ContinuationToken"]=cursor
+        result=self.client.list_objects_v2(**params)
+        names=[]
+        for item in result.get("CommonPrefixes",[]):
+            key=item["Prefix"]
+            if not isinstance(key,str) or not key.startswith(prefix) or not key.endswith("/"):continue
+            name=key[len(self.prefix):-1]
+            try:_key(name)
+            except ValueError:continue
+            if "/" in key[len(prefix):-1] or key==prefix:continue
+            names.append(name)
+        return {"directories":names,"next_cursor":result.get("NextContinuationToken") if result.get("IsTruncated") else None}
+
     def temporary_upload_url(self,name,*,expires=300,content_type=None):
         """Presign a PUT for one validated object key."""
         if type(expires) is not int or not 1<=expires<=3600:
