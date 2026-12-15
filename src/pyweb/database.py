@@ -243,6 +243,13 @@ class Query:
     def value(self,column):
         from .query_extensions import value
         return value(self,column)
+    def value_or_fail(self,name):
+        """Return a mapped value from the first matching row or raise if absent."""
+        from .orm_tools import column
+        attr=column(self.model,name)
+        row=self.first_or_fail()
+        return getattr(row,attr.key)
+
     def sole_value(self,name):
         """Return one column value only if the scoped query has exactly one row."""
         from .orm_tools import column
