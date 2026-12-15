@@ -74,6 +74,13 @@ class Storage:
             for chunk in iter(lambda:stream.read(65536),b""):result.update(chunk)
         return result.hexdigest()
 
+    def matches_checksum(self,name,expected):
+        """Verify a SHA-256 hex digest using streamed file hashing."""
+        import hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
+            raise ValueError("Invalid SHA-256 checksum")
+        return hmac.compare_digest(self.checksum(name),expected.lower())
+
     def get_bounded(self,name,*,max_bytes):
         if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2:raise ValueError("Invalid byte budget")
         with self.open_read(name) as stream:
