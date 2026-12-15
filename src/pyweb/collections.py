@@ -57,6 +57,21 @@ class Collection:
     def where(self,key,value):
         missing=object()
         return self.filter(lambda item:data_get(item,key,missing)==value)
+    def where_in(self,key,values):
+        """Select items whose present field matches a value with the same type."""
+        choices=tuple(values);missing=object()
+        def matches(item):
+            value=data_get(item,key,missing)
+            return value is not missing and any(type(value) is type(candidate) and value==candidate for candidate in choices)
+        return self.filter(matches)
+
+    def where_not_in(self,key,values):
+        choices=tuple(values);missing=object()
+        def matches(item):
+            value=data_get(item,key,missing)
+            return value is not missing and not any(type(value) is type(candidate) and value==candidate for candidate in choices)
+        return self.filter(matches)
+
     def first(self,callback=None,default=None):
         return next((item for item in self if callback is None or callback(item)),default)
     def last(self,callback=None,default=None):
