@@ -90,6 +90,21 @@ class Collection:
     def zip(self, *sources, strict=False):
         return Collection(zip(self, *sources, strict=strict))
 
+    def map_spread(self,callback):
+        """Invoke a callback with each sequence item's positional elements."""
+        if not callable(callback):raise TypeError("Expected callback")
+        def apply(item):
+            if not isinstance(item,(list,tuple)):raise TypeError("Expected sequence item")
+            return callback(*item)
+        return self.map(apply)
+
+    def pad(self,size,value=None):
+        """Pad to an absolute size, on the left for negative sizes."""
+        if type(size) is not int:raise ValueError("Invalid pad size")
+        missing=max(0,abs(size)-len(self))
+        padding=(value,)*missing
+        return Collection(padding+self._items if size<0 else self._items+padding)
+
     def contains(self,value):return value in self._items
     def every(self,callback):return all(map(callback,self))
     def some(self,callback):return any(map(callback,self))
