@@ -129,6 +129,8 @@ class Sessions:
             with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
     def revoke_user(self,user_id,*,except_token=None):
+        if except_token is not None and (not isinstance(except_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",except_token)):
+            raise ValueError("Invalid session exception token")
         """Trusted account-management operation; authorization belongs to the caller."""
         if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
         conditions=[BrowserSession.user_id==user_id]
