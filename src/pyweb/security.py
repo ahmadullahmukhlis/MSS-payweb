@@ -23,6 +23,7 @@ class Signer:
     def sign(self,value,ttl=300):
         if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
         raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':'),allow_nan=False).encode()).decode()
+        if len(raw)+65>1048576:raise ValueError('Signed value exceeds token budget')
         return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
     def sign_for(self,purpose,value,ttl=300):
         """Sign a value for an explicit application purpose."""
@@ -39,7 +40,8 @@ class Signer:
         return payload["value"]
 
     def verify(self,token):
-        if not isinstance(token,str):raise ValueError('Invalid or expired signature')
+        if not isinstance(token,str) or len(token)>1048576 or not re.fullmatch(r"[A-Za-z0-9_=-]+\.[0-9a-f]{64}",token):
+            raise ValueError('Invalid or expired signature')
         try:
             raw,mac=token.rsplit('.',1)
             if not hmac.compare_digest(hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest(),mac): raise ValueError
