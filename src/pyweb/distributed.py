@@ -97,6 +97,14 @@ class DatabaseCache:
         with self.db.transaction() as session:
             return session.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified))).rowcount
 
+    def touch(self,key,ttl=60):
+        """Renew a live shared cache entry without changing its contents."""
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        qualified=self._key(key)
+        now=int(time.time())
+        with self.db.transaction() as session:
+            return session.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>now).values(expires=now+ttl)).rowcount==1
+
     def prune_namespace(self,*,limit=500):
         """Prune expired rows in this namespace with a bounded selection."""
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
