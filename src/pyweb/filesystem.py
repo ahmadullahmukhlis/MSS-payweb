@@ -122,6 +122,10 @@ class Storage:
         path=self.path(name)
         path.mkdir(parents=parents,exist_ok=True)
 
+    def remove_directory(self,name):
+        """Remove an empty directory without recursively deleting files."""
+        self.path(name).rmdir()
+
     def directories(self,directory=None,*,recursive=False):
         """List real directories relative to the storage root."""
         if type(recursive) is not bool:raise ValueError("Invalid recursion policy")
