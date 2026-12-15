@@ -46,6 +46,14 @@ class Container:
             del self._instances[key]
             return True
 
+    def forget_scoped(self,key):
+        """Evict one cached dependency in the current scope only."""
+        with self._lock:
+            scope=self._scope.get()
+            if scope is None or key not in scope:return False
+            del scope[key]
+            return True
+
     def unbind(self,key):
         """Remove a factory and instance, invalidating current-scope cached values."""
         with self._lock:
