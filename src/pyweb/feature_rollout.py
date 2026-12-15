@@ -17,6 +17,15 @@ class FeatureRollout:
         data = json.dumps([self.namespace, feature, subject], ensure_ascii=True, separators=(",", ":")).encode()
         return int.from_bytes(hashlib.sha256(data).digest()[:8], "big") % 10000
 
+    def buckets(self,feature,subjects):
+        """Inspect deterministic buckets for a bounded set of distinct subjects."""
+        if not isinstance(subjects,(list,tuple)) or len(subjects)>500:
+            raise ValueError("Invalid subject selection")
+        Assignments.validate(feature,"validation")
+        for subject in subjects:Assignments.validate(feature,subject)
+        if len(set(subjects))!=len(subjects):raise ValueError("Duplicate subjects")
+        return {subject:self.bucket(feature,subject) for subject in subjects}
+
     def enabled(self, feature, subject, *, basis_points, eligible=True):
         if type(basis_points) is not int or not 0 <= basis_points <= 10000:
             raise ValueError("Expected 0 to 10000 basis points")
