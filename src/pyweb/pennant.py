@@ -51,6 +51,14 @@ class Features:
             else:result[name]={"enabled":self.rollout.bucket(name,subject)<feature.basis_points,"reason":"rollout"}
         return result
 
+    def partition(self,subject,principal,*,names=None):
+        """Group feature names by decision without repeating eligibility checks."""
+        snapshot=self.snapshot(subject,principal,names=names)
+        result={"enabled":[],"disabled":[]}
+        for name,enabled in snapshot.items():
+            result["enabled" if enabled else "disabled"].append(name)
+        return result
+
     def active_names(self,subject,principal,*,names=None):
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
