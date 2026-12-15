@@ -53,6 +53,16 @@ class Translator:
             if path.name==locale+".json":locales.add(locale)
         return sorted(locales)
 
+    def coverage(self,locale,*,reference=None):
+        """Return exact-catalog key coverage against an explicit reference."""
+        reference=self.fallback if reference is None else reference
+        expected=self.catalog(reference)
+        actual=self.catalog(locale)
+        common=expected.keys() & actual.keys()
+        return {"expected":len(expected),"translated":len(common),
+                "missing":sorted(expected.keys()-actual.keys()),
+                "extra":sorted(actual.keys()-expected.keys())}
+
     def parameter_mismatches(self,locale,*,reference=None):
         """Report missing and additional placeholders in shared translation keys."""
         reference=self.fallback if reference is None else reference
