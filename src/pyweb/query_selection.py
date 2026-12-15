@@ -104,6 +104,8 @@ def simple_page(query, page=1, per_page=20):
         raise ValueError("Simple pagination requires explicit ordering")
     if query.statement._limit_clause is not None or query.statement._offset_clause is not None:
         raise ValueError("Expected unpaginated query")
-    rows = query.offset((page - 1) * per_page).limit(per_page + 1).get()
+    offset=(page-1)*per_page
+    if offset>=2**63:raise ValueError("Pagination offset exceeds database range")
+    rows = query.offset(offset).limit(per_page + 1).get()
     return {"data": rows[:per_page], "page": page, "per_page": per_page,
             "has_more": len(rows) > per_page}
