@@ -20,6 +20,16 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def has(self,key):
+        """Determine whether a live key exists, including cached None."""
+        with self._lock:
+            entry=self._data.get(key)
+            if entry is None:return False
+            if entry[1]<=time.monotonic():
+                self._data.pop(key,None)
+                return False
+            return True
+
     def touch(self,key,ttl=60):
         """Renew a live entry's expiration without changing its value."""
         import math
