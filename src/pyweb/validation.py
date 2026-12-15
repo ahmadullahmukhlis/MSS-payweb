@@ -80,6 +80,14 @@ def _presence_rules(specs):
                 raise ValueError('Invalid required_without rule')
             conditions.append(lambda data, fields=fields:
                               any(_empty(data.get(field)) for field in fields))
+        elif isinstance(spec,str) and spec.partition(":")[0] in ("required_with","required_with_all"):
+            name,sep,param=spec.partition(":")
+            fields=tuple(param.split(","))
+            if not sep or not all(fields) or len(set(fields))!=len(fields):
+                raise ValueError("Invalid conditional presence rule")
+            combine=all if name=="required_with_all" else any
+            conditions.append(lambda data,fields=fields,combine=combine:
+                              combine(not _empty(data.get(field)) for field in fields))
         else:
             ordinary.append(spec)
     return conditions, ordinary
