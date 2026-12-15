@@ -38,7 +38,7 @@ class AdminResources:
         if resource is None or resource.authorize(user,"list") is not True:raise HTTPException(404,"Resource unavailable")
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
         predicate=resource.scope(user)
-        if predicate is None:raise HTTPException(403,"Row scope required")
+        if predicate is None or type(predicate) is bool:raise HTTPException(403,"Row scope required")
         columns=[getattr(resource.model,f) for f in resource.fields]
         stmt=select(resource.pk,*columns).where(predicate,resource.pk>after)
         if hasattr(resource.model,"deleted_at"):stmt=stmt.where(resource.model.deleted_at.is_(None))
