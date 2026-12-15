@@ -61,6 +61,20 @@ class Documents:
         scope=self._scope(identity)
         return self._public(self.collection.find_one(scope,self.projection))
 
+    def get_many(self,identities):
+        """Fetch a bounded batch of distinct identities in caller order."""
+        if not isinstance(identities,(list,tuple)) or len(identities)>100:raise ValueError("Invalid identity batch")
+        keys=[_key(identity) for identity in identities]
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate identities")
+        if not keys:return []
+        rows=self.collection.find({"tenant":self.tenant,"_id":{"$in":[self.tenant+":"+key for key in keys]}},self.projection)
+        result={}
+        for row in rows:
+            item=self._public(row)
+            if item["id"] not in keys or item["id"] in result:raise ValueError("Invalid returned identity")
+            result[item["id"]]=item
+        return [result[key] for key in keys if key in result]
+
     def update(self,identity,version,values):
         if type(version) is not int or not 0<=version<2**53-1:
             raise ValueError("Invalid document version")
