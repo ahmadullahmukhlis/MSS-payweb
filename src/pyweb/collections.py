@@ -95,6 +95,12 @@ class Collection:
     def some(self,callback):return any(map(callback,self))
     def take(self,n):return Collection(self._items[:_count(n)])
     def skip(self,n):return Collection(self._items[_count(n):])
+    def take_while(self,callback):
+        from itertools import takewhile
+        return Collection(takewhile(callback,self))
+    def skip_while(self,callback):
+        from itertools import dropwhile
+        return Collection(dropwhile(callback,self))
     def chunk(self,size):
         size=_count(size,positive=True)
         return Collection(Collection(self._items[i:i+size]) for i in range(0,len(self),size))
@@ -188,6 +194,12 @@ class LazyCollection:
     def reject(self,callback):return self.filter(lambda value:not callback(value))
     def take(self,n):return LazyCollection(islice(self,_count(n)))
     def skip(self,n):return LazyCollection(islice(self,_count(n),None))
+    def take_while(self,callback):
+        from itertools import takewhile
+        return LazyCollection(takewhile(callback,self))
+    def skip_while(self,callback):
+        from itertools import dropwhile
+        return LazyCollection(dropwhile(callback,self))
     def chunk(self,size):
         size=_count(size,positive=True)
         def batches():
