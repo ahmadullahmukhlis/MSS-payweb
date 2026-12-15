@@ -100,6 +100,22 @@ class Storage:
         if len(text)>max_bytes:raise ValueError("Storage byte limit exceeded")
         return self.put_stream(name,(text.encode("utf-8"),),max_bytes=max_bytes,overwrite=overwrite)
 
+    def get_json(self,name,*,max_bytes=1024*1024):
+        """Read bounded UTF-8 JSON and reject ambiguous or nonfinite values."""
+        import json,math
+        def pairs(items):
+            result={}
+            for key,value in items:
+                if key in result:raise ValueError("Duplicate JSON field")
+                result[key]=value
+            return result
+        def constant(value):raise ValueError("Nonfinite JSON value")
+        def number(value):
+            result=float(value)
+            if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
+            return result
+        return json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+
     def get_text(self,name,*,max_bytes=1024*1024):
         """Read a bounded local file as strict UTF-8."""
         return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
