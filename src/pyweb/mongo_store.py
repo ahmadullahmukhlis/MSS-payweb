@@ -68,6 +68,13 @@ class Documents:
             {"$set":_fields(values,self.fields),"$inc":{"version":1}})
         return result.matched_count==1
 
+    def replace(self,identity,version,values):
+        """Replace all application fields while preserving tenant identity and version fencing."""
+        if type(version) is not int or not 0<=version<2**53-1:raise ValueError("Invalid document version")
+        scope=self._scope(identity)
+        document={**scope,"version":version+1,**_fields(values,self.fields)}
+        return self.collection.replace_one({**scope,"version":version},document).matched_count==1
+
     def unset(self,identity,version,fields):
         """Remove explicitly permitted fields using optimistic version control."""
         if type(version) is not int or not 0<=version<2**53-1:raise ValueError("Invalid document version")
