@@ -86,7 +86,20 @@ def _decimal_places(value,parameter):
     if match is None:return False
     return lower<=len(match.group(1) or '')<=upper
 
+def _json_object(value):
+    if not isinstance(value,str) or len(value.encode("utf-8"))>1048576:return False
+    def pairs(items):
+        result={}
+        for key,item in items:
+            if key in result:raise ValueError("Duplicate JSON key")
+            result[key]=item
+        return result
+    def constant(value):raise ValueError("Non-finite JSON constant")
+    try:return isinstance(json.loads(value,object_pairs_hook=pairs,parse_constant=constant),dict)
+    except (ValueError,RecursionError):return False
+
 RULES={
+    'json_object': (False, lambda v,d,p: _json_object(v)),
     'decimal_places': (True, lambda v,d,p: _decimal_places(v,p)),
     'cidr': (False, lambda v,d,p: _cidr(v)),
     'datetime_tz': (False, lambda v,d,p: _aware_datetime(v)),
