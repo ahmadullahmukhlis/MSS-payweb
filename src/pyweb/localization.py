@@ -56,6 +56,21 @@ class Translator:
                 if previous is not None:self._cache[locale]=previous
                 raise
 
+    def reload_many(self,locales):
+        """Reload selected catalogs together, restoring all cached entries on error."""
+        if not isinstance(locales,(list,tuple)) or len(locales)>64:
+            raise ValueError("Invalid locale selection")
+        names=[self._locale(locale) for locale in locales]
+        if len(set(names))!=len(names):raise ValueError("Duplicate locale selection")
+        with self._lock:
+            previous=dict(self._cache)
+            try:
+                return {name:self.reload(name) for name in names}
+            except Exception:
+                self._cache.clear()
+                self._cache.update(previous)
+                raise
+
     def clear(self):
         with self._lock:
             self._cache.clear()
