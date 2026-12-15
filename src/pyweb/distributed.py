@@ -150,7 +150,8 @@ class DistributedScheduler:
     """At most one claim per time slot; missed slots are not replayed. Jobs must be idempotent."""
     def __init__(self, db): self.leases=Leases(db); self.jobs={}
     def every(self, name, seconds, callback):
-        if seconds<1 or not name or len(name)>180 or name in self.jobs: raise ValueError('Invalid schedule')
+        if type(seconds) is not int or not 1<=seconds<=43200 or not isinstance(name,str) or not name.strip() or len(name)>180 or name in self.jobs or not callable(callback):
+            raise ValueError('Invalid schedule')
         self.jobs[name]=(seconds,callback)
     def forget(self,name):
         if not isinstance(name,str) or not name:raise ValueError("Invalid schedule name")
