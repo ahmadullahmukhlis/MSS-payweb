@@ -99,6 +99,7 @@ def _json_object(value):
     except (ValueError,RecursionError):return False
 
 RULES={
+    'boolean_strict': (False, lambda v,d,p: type(v) is bool),
     'alpha_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z]+',v))),
     'alpha_num_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9]+',v))),
     'json_object': (False, lambda v,d,p: _json_object(v)),
