@@ -48,7 +48,7 @@ class AgentTool:
             data=self.schema.model_validate(arguments,strict=True)
         except ValidationError:
             raise ValueError('Invalid tool arguments') from None
-        if not self.authorize(context,data):
+        if self.authorize(context,data) is not True:
             raise PermissionError('Tool invocation forbidden')
         return self.handler(data)
 
