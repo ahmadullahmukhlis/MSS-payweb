@@ -52,6 +52,10 @@ class Notifications:
         if not isinstance(name,str) or not 1<=len(name)<=128 or not name.strip() or any(ord(c)<32 or ord(c)==127 for c in name) or not callable(send):
             raise ValueError("Invalid notification channel")
         self.channels[name]=send
+    def available_channels(self):
+        """Return a stable snapshot of registered channel names."""
+        return tuple(self.channels)
+
     def unregister(self,name):
         if not isinstance(name,str) or not 1<=len(name)<=128:
             raise ValueError("Invalid notification channel")
