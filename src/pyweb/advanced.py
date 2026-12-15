@@ -92,9 +92,17 @@ class Metrics:
 class AsyncEvents:
     def __init__(self): self.listeners={}
     def listen(self,event,callback): self.listeners.setdefault(event,[]).append(callback)
+    def forget(self,event,callback=None):
+        if callback is None:return len(self.listeners.pop(event,()))
+        current=self.listeners.get(event,[])
+        remaining=[fn for fn in current if fn is not callback]
+        if remaining:self.listeners[event]=remaining
+        else:self.listeners.pop(event,None)
+        return len(current)-len(remaining)
+
     async def dispatch(self,event,payload=None):
         results=[]
-        for fn in self.listeners.get(event,[]):
+        for fn in tuple(self.listeners.get(event,())):
             if inspect.iscoroutinefunction(fn): results.append(await fn(payload))
             else: results.append(await asyncio.to_thread(fn,payload))
         return results
