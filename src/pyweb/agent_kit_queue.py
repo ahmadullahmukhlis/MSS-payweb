@@ -9,7 +9,7 @@ def enqueue_run(runs,queue,job_name,user,question,admit):
     if not isinstance(runs,AgentRuns) or not isinstance(queue,Queue) or runs.db is not queue.db:
         raise TypeError("Agent runs and queue must share one database")
     uid=user.get("id") if isinstance(user,dict) else None
-    if type(uid) is not int or uid<=0 or admit(user) is not True:
+    if type(uid) is not int or not 1<=uid<2**63 or admit(user) is not True:
         raise PermissionError("Agent admission denied")
     if not isinstance(question,str) or not 1<=len(question)<=2000 or not question.strip():
         raise ValueError("Invalid question")
@@ -26,11 +26,11 @@ def agent_job(runs,registry,resolve_principal,admit):
     def handle(payload):
         if not isinstance(payload,dict) or set(payload)!={"owner","id","question"}:raise ValueError("Invalid run job")
         owner,identity,question=payload["owner"],payload["id"],payload["question"]
-        if not isinstance(owner,str) or not re.fullmatch(r"[1-9][0-9]{0,18}",owner) or not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity) or not isinstance(question,str) or not 1<=len(question)<=2000:raise ValueError("Invalid run job")
+        if not isinstance(owner,str) or not re.fullmatch(r"[1-9][0-9]{0,18}",owner) or not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity) or int(owner)>=2**63 or not isinstance(question,str) or not 1<=len(question)<=2000 or not question.strip():raise ValueError("Invalid run job")
         if not runs.claim(owner,identity):return
         try:
             principal=resolve_principal(int(owner))
-            if not isinstance(principal,dict) or str(principal.get("id"))!=owner or admit(principal) is not True:raise PermissionError("Admission denied")
+            if not isinstance(principal,dict) or type(principal.get("id")) is not int or str(principal.get("id"))!=owner or admit(principal) is not True:raise PermissionError("Admission denied")
             answer=registry.run(principal,question)
             if not isinstance(answer,str) or len(answer.encode("utf-8"))>12000:raise ValueError("Invalid answer")
             if not runs.finish(owner,identity,{"answer":answer}):raise RuntimeError("Run completion unavailable")
