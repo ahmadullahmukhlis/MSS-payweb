@@ -59,7 +59,7 @@ class Signer:
         self.key=key
     def sign(self,value,ttl=300):
         if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
-        raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':'),allow_nan=False).encode()).decode()
+        raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':'),allow_nan=False,ensure_ascii=False).encode("utf-8")).decode()
         if len(raw)+65>1048576:raise ValueError('Signed value exceeds token budget')
         return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
     def sign_for(self,purpose,value,ttl=300):
