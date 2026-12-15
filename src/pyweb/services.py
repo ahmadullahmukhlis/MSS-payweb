@@ -239,6 +239,18 @@ class Gate:
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
 class RateLimiter:
     def __init__(self,limit,seconds,max_keys=10000): self.limit=limit; self.seconds=seconds; self.max_keys=max_keys; self.hits={}; self.lock=threading.Lock()
+    def remaining(self,key):
+        """Return available permits without recording a request."""
+        with self.lock:
+            now=time.monotonic()
+            queue=self.hits.get(key)
+            if queue is None:
+                if len(self.hits)>=self.max_keys and all(q and q[-1]>now-self.seconds for q in self.hits.values()):
+                    return 0
+                return max(0,self.limit)
+            while queue and queue[0]<=now-self.seconds:queue.popleft()
+            return max(0,self.limit-len(queue))
+
     def allow(self,key):
         with self.lock:
             now=time.monotonic()
