@@ -29,6 +29,23 @@ def reorder(query, name, *, descending=False):
         attr.desc() if descending else attr.asc()))
 
 
+def reorder_many(query,ordering):
+    """Replace existing ordering with an explicit list of mapped column directions."""
+    if not isinstance(ordering,(list,tuple)) or not 1<=len(ordering)<=16:
+        raise ValueError("Invalid ordering")
+    expressions=[];seen=set()
+    for item in ordering:
+        if not isinstance(item,(list,tuple)) or len(item)!=2:
+            raise ValueError("Invalid ordering item")
+        name,descending=item
+        if not isinstance(name,str) or type(descending) is not bool or name in seen:
+            raise ValueError("Invalid ordering column or direction")
+        seen.add(name)
+        attr=column(query.model,name)
+        expressions.append(attr.desc() if descending else attr.asc())
+    return query._new(query.statement.order_by(None).order_by(*expressions))
+
+
 def first_or_fail(query):
     result = query.first()
     if result is None:
