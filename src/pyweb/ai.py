@@ -62,6 +62,18 @@ class VectorIndex:
         if not norm or not math.isfinite(norm): raise ValueError('Invalid vector norm')
         return [x/norm for x in vector]
     def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
+    def put_many(self,items):
+        """Validate every vector before updating the local index."""
+        if not isinstance(items,(list,tuple)) or not 1<=len(items)<=500:raise ValueError('Invalid vector batch')
+        pending={}
+        for item in items:
+            if not isinstance(item,(tuple,list)) or len(item)!=3:raise ValueError('Invalid vector item')
+            key,vector,text=item
+            if not isinstance(key,str) or not key or key in pending or not isinstance(text,str):raise ValueError('Invalid vector item')
+            pending[key]=(self.normalize(vector),text)
+        self.items.update(pending)
+        return len(pending)
+
     def remove(self,key):
         """Remove a stored vector; report whether it existed."""
         return self.items.pop(key,None) is not None
