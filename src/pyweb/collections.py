@@ -241,6 +241,10 @@ class LazyCollection:
     def map(self,callback):return LazyCollection(map(callback,self))
     def filter(self,callback=bool):return LazyCollection(filter(callback,self))
     def reject(self,callback):return self.filter(lambda value:not callback(value))
+    def flat_map(self,callback):
+        return LazyCollection(chain.from_iterable(map(callback,self)))
+    def pluck(self,key):
+        return self.map(_selector(key))
     def take(self,n):return LazyCollection(islice(self,_count(n)))
     def skip(self,n):return LazyCollection(islice(self,_count(n),None))
     def take_while(self,callback):
