@@ -310,6 +310,18 @@ class LazyCollection:
         if type(strict) is not bool:raise ValueError("Invalid strict zip policy")
         return LazyCollection(zip(self,*sources,strict=strict))
 
+    def unique(self,key=None):
+        """Yield the first item for each hashable selected value."""
+        select=_selector(key)
+        def generate():
+            seen=set()
+            for item in self:
+                marker=select(item)
+                if marker not in seen:
+                    seen.add(marker)
+                    yield item
+        return LazyCollection(generate())
+
     def tap_each(self,callback):
         """Observe items as downstream consumers request them."""
         def observe():
