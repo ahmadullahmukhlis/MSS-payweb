@@ -137,6 +137,11 @@ class RedisCache:
         raw=self.client.getdel(self.prefix+key)
         return default if raw is None else json.loads(raw)
 
+    def touch(self,key,ttl=60):
+        """Renew a live Redis key without reading or replacing its value."""
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        return bool(self.client.expire(self.prefix+key,ttl))
+
     def put_many(self,values,ttl=60):
         """Preflight all values, then publish using a Redis transaction."""
         if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values):
