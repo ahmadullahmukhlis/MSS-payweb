@@ -15,7 +15,7 @@ def filtered_page(service,user,name,filters,*,allowed,after=0,limit=20):
     if not isinstance(filters,dict) or len(filters)>16 or not set(filters)<=set(allowed):
         raise ValueError("Invalid filters")
     scope=resource.scope(user)
-    if scope is None:raise HTTPException(403,"Row scope required")
+    if scope is None or type(scope) is bool:raise HTTPException(403,"Row scope required")
     columns=[getattr(resource.model,f) for f in resource.fields]
     stmt=select(resource.pk,*columns).where(scope,resource.pk>after)
     if hasattr(resource.model,"deleted_at"):stmt=stmt.where(resource.model.deleted_at.is_(None))
