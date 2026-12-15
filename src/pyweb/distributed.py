@@ -64,6 +64,17 @@ class DatabaseCache:
         with self.db.transaction() as s:
             row=s.get(CacheEntry,self._key(key))
             return json.loads(row.value) if row and row.expires>time.time() else default
+    def get_many(self,keys,default=None):
+        """Read selected live cache entries in one database query."""
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        qualified={key:self._key(key) for key in keys}
+        if not qualified:return {}
+        cutoff=int(time.time())
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(CacheEntry.key,CacheEntry.value).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>cutoff)).all())
+        return {key:json.loads(rows[full]) if full in rows else default for key,full in qualified.items()}
+
     def pull(self,key,default=None):
         """Read and delete an active entry with one SQL DELETE RETURNING."""
         now=int(time.time())
