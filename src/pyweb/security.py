@@ -48,8 +48,10 @@ class Encryption:
             number=float(value)
             if not math.isfinite(number):raise ValueError("Nonfinite encrypted JSON value")
             return number
-        return json.loads(self.decrypt(token,ttl=ttl),object_pairs_hook=unique_pairs,
-                          parse_constant=invalid_constant,parse_float=finite_float)
+        value=json.loads(self.decrypt(token,ttl=ttl),object_pairs_hook=unique_pairs,
+                         parse_constant=invalid_constant,parse_float=finite_float)
+        json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
+        return value
 
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
