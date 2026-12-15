@@ -30,7 +30,7 @@ def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None):
     if end_minute is not None and (type(end_minute) is not int or not 0<=end_minute<=now):
         raise ValueError("Invalid history end minute")
     end=now if end_minute is None else end_minute
-    start=end-minutes+1
+    start=max(0,end-minutes+1)
     valid=QueueAttempt.minute.between(start,end)
     if worker is not None:valid=valid & (QueueAttempt.worker==worker)
     if outcome is not None:valid=valid & (QueueAttempt.outcome==outcome)
@@ -51,7 +51,7 @@ def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None):
         count=point['done']+point['failed']+point['retried']
         total+=count;runtime+=point['runtime_ms']
         point['average_runtime_ms']=round(point.pop('runtime_ms')/count,2) if count else None
-    return {'enabled':True,'minutes':minutes,'attempts':total,
+    return {'enabled':True,'minutes':end-start+1,'attempts':total,
         'average_runtime_ms':round(runtime/total,2) if total else None,
         'points':list(points.values()),'workers':[{'id':row.worker,'attempts':row.attempts,
         'last_recorded_minute':row.latest*60} for row in workers]}
