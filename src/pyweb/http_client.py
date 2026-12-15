@@ -172,6 +172,12 @@ class ServiceHttp:
             response.raise_for_status()
             return b"".join(chunks)
 
+    def get_json(self,path,*,params=None,max_bytes=8*1024*1024):
+        """Decode a successful bounded response as strict JSON."""
+        import json
+        def invalid_constant(value):raise ValueError("Nonfinite JSON constant")
+        return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),parse_constant=invalid_constant)
+
     def head(self,path,**kwargs):return self.request('HEAD',path,**kwargs)
     def options(self,path,**kwargs):return self.request('OPTIONS',path,**kwargs)
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
