@@ -85,6 +85,15 @@ class Query:
             raise ValueError("Invalid primary key identity")
         return self.filter(*(column==value for column,value in zip(columns,values,strict=True)))
 
+    def where_key_not(self,identity):
+        """Exclude a single mapped identity, including composite primary keys."""
+        from sqlalchemy import and_
+        columns=tuple(inspect(self.model).primary_key)
+        values=identity if isinstance(identity,tuple) else (identity,)
+        if len(values)!=len(columns) or any(value is None for value in values):
+            raise ValueError("Invalid primary key identity")
+        return self.filter(~and_(*(column==value for column,value in zip(columns,values,strict=True))))
+
     def where(self,column,value): return self.filter(getattr(self.model,column)==value)
     def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
     def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
