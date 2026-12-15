@@ -10,8 +10,10 @@ class Settings:
     database_url: str = 'sqlite:///database/app.sqlite3'
     cors_origins: tuple[str,...] = ()
     @classmethod
-    def load(cls):
-        load_dotenv(dotenv_path=".env")
+    def load(cls, *, env_file=".env"):
+        """Load an explicitly selected dotenv file without overriding process variables."""
+        if env_file is not None:
+            load_dotenv(dotenv_path=env_file,override=False)
         return cls(os.getenv('APP_NAME','PyWeb'), os.getenv('APP_ENV','local'),
                    os.getenv('APP_DEBUG','false').lower() == 'true',
                    os.getenv('DATABASE_URL','sqlite:///database/app.sqlite3'),
