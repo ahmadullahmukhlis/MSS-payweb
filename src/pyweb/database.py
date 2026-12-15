@@ -165,6 +165,10 @@ class Query:
     def reorder(self,column,*,descending=False):
         from .query_extensions import reorder
         return reorder(self,column,descending=descending)
+    def reorder_many(self,ordering):
+        from .query_extensions import reorder_many
+        return reorder_many(self,ordering)
+
     def first_or_fail(self):
         from .query_extensions import first_or_fail
         return first_or_fail(self)
