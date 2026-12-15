@@ -40,6 +40,16 @@ class Assignments:
         with self.db.transaction() as s:
             row=s.get(FeatureAssignment,(feature,subject))
             return default if row is None else row.enabled
+    def remove_many(self,subject,features):
+        """Remove explicit overrides for one subject without modifying others."""
+        if not isinstance(features,(list,tuple)) or not 1<=len(features)<=100:
+            raise ValueError("Invalid feature selection")
+        for feature in features:self.validate(feature,subject)
+        if len(set(features))!=len(features):raise ValueError("Duplicate features")
+        with self.db.transaction() as s:
+            return s.execute(delete(FeatureAssignment).where(FeatureAssignment.subject==subject,
+                FeatureAssignment.feature.in_(features))).rowcount
+
     def remove(self,feature,subject):
         self.validate(feature,subject)
         with self.db.transaction() as s:
