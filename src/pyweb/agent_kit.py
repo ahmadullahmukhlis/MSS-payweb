@@ -54,9 +54,11 @@ def agent_kit_router(auth, registry, runs, admit):
     def listing(response: Response, after: str | None = Query(None, pattern=r"^[a-f0-9]{32}$"),
                 limit: int = Query(50, ge=1, le=100),
                 state: Literal["pending","running","completed","failed"] | None = None,
+                updated_since: int | None = Query(None,ge=0,lt=2**63),
                 user=Depends(auth.current_user)):
         response.headers.update(SAFE)
-        return run_page(runs,owner_for(user),after=after,limit=limit,state=state)
+        filters={} if updated_since is None else {"updated_since":updated_since}
+        return run_page(runs,owner_for(user),after=after,limit=limit,state=state,**filters)
 
     @router.post("/runs/{identity}/cancel")
     def cancel(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
