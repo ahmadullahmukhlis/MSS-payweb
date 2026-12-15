@@ -91,9 +91,10 @@ class Documents:
         if filters is not None:
             query.update(_fields(filters,self.fields))
         return self.collection.count_documents(query)
-    def page(self,*,after=None,limit=20):
+    def page(self,*,after=None,limit=20,filters=None):
         if type(limit) is not int or not 1<=limit<=100: raise ValueError("Invalid page size")
         query={"tenant":self.tenant}
+        if filters is not None:query.update(_fields(filters,self.fields))
         if after is not None: query["_id"]={"$gt":self._scope(after)["_id"]}
         rows=list(self.collection.find(query,self.projection).sort("_id",1).limit(limit+1))
         items=[self._public(row) for row in rows[:limit]]
