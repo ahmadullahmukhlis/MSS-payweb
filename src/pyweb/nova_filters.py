@@ -20,7 +20,7 @@ def filtered_page(service,user,name,filters,*,allowed,after=0,limit=20):
     stmt=select(resource.pk,*columns).where(scope,resource.pk>after)
     if hasattr(resource.model,"deleted_at"):stmt=stmt.where(resource.model.deleted_at.is_(None))
     for field,value in filters.items():
-        if type(value) is not allowed[field] or (isinstance(value,str) and len(value)>256):
+        if type(value) is not allowed[field] or (isinstance(value,str) and len(value)>256) or (type(value) is int and not -(2**63)<=value<2**63):
             raise ValueError("Invalid filter value")
         stmt=stmt.where(getattr(resource.model,field)==value)
     with service.db.transaction() as s:rows=s.execute(stmt.order_by(resource.pk).limit(limit+1)).all()
