@@ -18,9 +18,10 @@ def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
 class Signer:
     def __init__(self,key):
-        if len(key)<32: raise ValueError('Signing key must contain at least 32 bytes')
+        if not isinstance(key,bytes) or len(key)<32: raise ValueError('Signing key must contain at least 32 bytes')
         self.key=key
     def sign(self,value,ttl=300):
+        if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
         raw=base64.urlsafe_b64encode(json.dumps([value,int(time.time())+ttl],separators=(',',':')).encode()).decode()
         return raw+'.'+hmac.new(self.key,raw.encode(),hashlib.sha256).hexdigest()
     def verify(self,token):
