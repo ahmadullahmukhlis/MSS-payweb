@@ -3,6 +3,7 @@ import re,json,ipaddress,uuid,math
 from datetime import date
 from decimal import Decimal,InvalidOperation
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 def _uuid(v):
     if not isinstance(v,str):return False
@@ -52,7 +53,15 @@ def _choices(p):
     if not all(values):raise ValueError('Empty choice')
     return values
 
+def _timezone(value):
+    if not isinstance(value,str) or not 1<=len(value)<=128 or not re.fullmatch(r"[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*",value):
+        return False
+    if any(part in (".","..") for part in value.split("/")):return False
+    try:ZoneInfo(value);return True
+    except (ZoneInfoNotFoundError,ValueError):return False
+
 RULES={
+    'timezone': (False, lambda v,d,p: _timezone(v)),
     'accepted': (False, lambda v,d,p: v in ('yes','on','1','true') if isinstance(v,str) else v is True or type(v) is int and v==1),
     'declined': (False, lambda v,d,p: v in ('no','off','0','false') if isinstance(v,str) else v is False or type(v) is int and v==0),
     'ascii': (False, lambda v,d,p: isinstance(v,str) and v.isascii()),
