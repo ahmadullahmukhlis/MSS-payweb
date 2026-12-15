@@ -123,6 +123,13 @@ class RAG:
         """Remove an indexed reference without calling the embedding provider."""
         return self.index.remove(key)
 
+    def count(self):
+        """Return indexed reference count without embedding requests."""
+        return self.index.count()
+
+    def contains(self,key):
+        return self.index.contains(key)
+
     def answer(self,question,limit=3,*,min_score=None):
         options={} if min_score is None else {"min_score":min_score}
         hits=self.index.search(self.provider.embed(question),limit,**options)
