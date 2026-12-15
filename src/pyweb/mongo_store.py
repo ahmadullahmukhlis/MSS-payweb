@@ -126,11 +126,12 @@ class Documents:
         if filters is not None:
             query.update(_fields(filters,self.fields))
         return self.collection.count_documents(query)
-    def page(self,*,after=None,limit=20,filters=None):
+    def page(self,*,after=None,limit=20,filters=None,descending=False):
+        if type(descending) is not bool:raise ValueError("Invalid sort direction")
         if type(limit) is not int or not 1<=limit<=100: raise ValueError("Invalid page size")
         query={"tenant":self.tenant}
         if filters is not None:query.update(_fields(filters,self.fields))
-        if after is not None: query["_id"]={"$gt":self._scope(after)["_id"]}
-        rows=list(self.collection.find(query,self.projection).sort("_id",1).limit(limit+1))
+        if after is not None: query["_id"]={"$lt" if descending else "$gt":self._scope(after)["_id"]}
+        rows=list(self.collection.find(query,self.projection).sort("_id",-1 if descending else 1).limit(limit+1))
         items=[self._public(row) for row in rows[:limit]]
         return {"data":items,"next_after":items[-1]["id"] if len(rows)>limit else None}
