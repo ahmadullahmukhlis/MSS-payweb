@@ -165,6 +165,13 @@ class S3Storage:
         finally:
             body.close()
 
+    def matches_checksum(self,name,expected):
+        """Verify the SHA-256 of downloaded object data."""
+        import hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
+            raise ValueError("Invalid SHA-256 checksum")
+        return hmac.compare_digest(self.checksum(name),expected.lower())
+
     def metadata(self, name):
         info = self.client.head_object(Bucket=self.bucket, Key=self.key(name))
         return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
