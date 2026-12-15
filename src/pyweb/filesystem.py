@@ -85,6 +85,10 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def get_text(self,name,*,max_bytes=1024*1024):
+        """Read a bounded local file as strict UTF-8."""
+        return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
+
     def read_tail(self,name,length):
         """Read up to length bytes from the end of a local file."""
         if type(length) is not int or not 0<=length<=16*1024*1024:
