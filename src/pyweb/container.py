@@ -23,6 +23,13 @@ class Container:
             self._bindings[key] = (factory, 'singleton' if singleton else 'scoped' if scoped else 'transient')
             self._instances.pop(key, None)
 
+    def bind_if(self,key,factory,*,singleton=False,scoped=False):
+        """Register a default factory only when the key is not already bound."""
+        with self._lock:
+            if self.bound(key):return False
+            self.bind(key,factory,singleton=singleton,scoped=scoped)
+            return True
+
     def instance(self, key, value):
         with self._lock:
             self._instances[key] = value
