@@ -112,6 +112,9 @@ class MeiliEngine:
         if type(uid) is not int or uid < 0:
             raise ValueError("Invalid task identifier")
         result = self._call("GET", f"/tasks/{uid}")
+        returned_uid=result.get("uid")
+        if returned_uid is not None and (type(returned_uid) is not int or returned_uid!=uid):
+            raise ValueError("Invalid returned task identity")
         if result.get("indexUid") != self.index:
             raise PermissionError("Task belongs to another index")
         status=result.get("status")
