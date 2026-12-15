@@ -15,6 +15,15 @@ class Flags:
     def __init__(self,db): self.db=db
     def set(self,name,enabled):
         with self.db.transaction() as s: s.merge(Flag(name=name,enabled=int(bool(enabled))))
+    def snapshot(self,names):
+        """Read selected flags in one query; missing flags are disabled."""
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(name,str) or not 1<=len(name)<=150 for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid flag selection")
+        if not names:return {}
+        with self.db.transaction() as session:
+            rows=dict(session.execute(select(Flag.name,Flag.enabled).where(Flag.name.in_(names))).all())
+        return {name:bool(rows.get(name,False)) for name in names}
+
     def active(self,name):
         with self.db.transaction() as s:
             flag=s.get(Flag,name); return bool(flag and flag.enabled)
