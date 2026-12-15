@@ -74,6 +74,10 @@ class ServiceHttp:
         updated.update(supplied)
         return self._clone(headers=tuple(updated.multi_items()))
 
+    def accept_json(self):
+        """Request JSON responses without changing the original client options."""
+        return self.with_headers({"Accept":"application/json"})
+
     def with_token(self,token):
         if not isinstance(token,str) or not token or len(token)>8192 or any(c.isspace() or ord(c)<32 for c in token):
             raise ValueError('Invalid bearer token')
