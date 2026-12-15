@@ -111,6 +111,10 @@ class ServiceHttp:
         return self._clone(headers=tuple(headers.multi_items()),auth=None)
 
     def timeout(self,seconds):return self._clone(timeout=_seconds(seconds))
+    def without_retry(self):
+        """Disable configured retries without mutating the original client."""
+        return self._clone(attempts=1)
+
     def retry(self,attempts=3,delay=.2):
         if type(attempts) is not int or not 1<=attempts<=5:
             raise ValueError('Invalid retry attempts')
