@@ -38,6 +38,18 @@ class Container:
             del self._instances[key]
             return True
 
+    def unbind(self,key):
+        """Remove a factory and instance, invalidating current-scope cached values."""
+        with self._lock:
+            if any(k==key for k,_ in self._resolving.get()):
+                raise RuntimeError("Cannot remove an actively resolving dependency")
+            existed=key in self._bindings or key in self._instances
+            self._bindings.pop(key,None)
+            self._instances.pop(key,None)
+            scope=self._scope.get()
+            if scope is not None:scope.pop(key,None)
+            return existed
+
     @contextmanager
     def scope(self):
         token = self._scope.set({})
