@@ -73,4 +73,7 @@ class MeiliEngine:
         result = self._call("GET", f"/tasks/{uid}")
         if result.get("indexUid") != self.index:
             raise PermissionError("Task belongs to another index")
-        return result.get("status")
+        status=result.get("status")
+        if status not in ("enqueued","processing","succeeded","failed","canceled"):
+            raise ValueError("Invalid search task status")
+        return status
