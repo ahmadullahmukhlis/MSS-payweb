@@ -60,10 +60,15 @@ class Queue:
         handlers={'success':on_success,'failure':on_failure,'finally':on_finally}
         if any(name is not None and (not isinstance(name,str) or name not in self.handlers) for name in handlers.values()):
             raise ValueError('Unknown group callback job')
-        items=[]
+        items=[];total_bytes=0
         for name,payload in jobs:
-            if name not in self.handlers: raise ValueError('Unknown job')
-            items.append((name,json.dumps(payload,allow_nan=False)))
+            if not isinstance(name,str) or name not in self.handlers: raise ValueError('Unknown job')
+            try: raw=json.dumps(payload,allow_nan=False)
+            except (TypeError,ValueError,RecursionError) as exc: raise ValueError('Invalid job payload') from exc
+            size=len(raw.encode('utf-8'))
+            total_bytes+=size
+            if size>1048576 or total_bytes>16777216:raise ValueError('Group payload budget exceeded')
+            items.append((name,raw))
             if len(items)>1000: raise ValueError('At most 1000 jobs per group')
         if not items: raise ValueError('Empty job group')
         group=secrets.token_hex(16)
