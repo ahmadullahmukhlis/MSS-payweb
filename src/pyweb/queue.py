@@ -193,6 +193,16 @@ class Queue:
             return s.execute(update(Job).where(Job.id==id,Job.state=="pending",Job.group_id.is_(None))
                 .values(available=int(time.time())+delay)).rowcount==1
 
+    def reschedule_many(self,ids,delay):
+        """Reschedule selected unclaimed standalone jobs in one update."""
+        if not isinstance(ids,(tuple,list)) or len(ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid job selection")
+        if type(delay) is not int or not 0<=delay<=365*86400:raise ValueError("Invalid job delay")
+        if not ids:return 0
+        with self.db.transaction() as session:
+            return session.execute(update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
+                available=int(time.time())+delay)).rowcount
+
     def reschedule_at(self,id,when):
         """Move an unclaimed standalone job to an aware datetime."""
         from datetime import datetime
