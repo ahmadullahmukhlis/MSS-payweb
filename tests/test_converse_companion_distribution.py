@@ -12,7 +12,8 @@ def test_converse_companion_contract():
     companion=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(companion)
     expected=["telegram_router","agent_reply_handler","slack_router","slack_reply_handler"]
+    expected += ["SlackSender","SlackDeliveryError","TelegramSender","TelegramDeliveryError"]
     assert companion.__all__==expected and len(expected)==len(set(expected))
-    for mod,names in [["converse",["telegram_router","agent_reply_handler"]],["converse_slack",["slack_router","slack_reply_handler"]]]:
+    for mod,names in [["converse",["telegram_router","agent_reply_handler"]],["converse_slack",["slack_router","slack_reply_handler"]],["converse_slack_sender",["SlackSender","SlackDeliveryError"]],["converse_telegram_sender",["TelegramSender","TelegramDeliveryError"]]]:
         core=importlib.import_module("pyweb."+mod)
         for symbol in names:assert getattr(companion,symbol) is getattr(core,symbol)
