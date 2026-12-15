@@ -72,6 +72,8 @@ RULES={
     'url': (False, lambda v,d,p: _url(v)),
     'list': (False, lambda v,d,p: isinstance(v,list)),
     'distinct': (False, lambda v,d,p: isinstance(v,list) and all(x not in v[:i] for i,x in enumerate(v))),
+    'missing_with': (True, lambda v,d,p: not any(k in d for k in _choices(p))),
+    'prohibits': (True, lambda v,d,p: v is None or v=="" or v==[] or v=={} or all(k not in d or d[k] is None or d[k]=="" or d[k]==[] or d[k]=={} for k in _choices(p))),
     'filled': (False, lambda v,d,p: v is not None and (not isinstance(v,(str,list,dict)) or bool(v.strip() if isinstance(v,str) else v))),
     'starts_with': (True, lambda v,d,p: isinstance(v,str) and v.startswith(tuple(_choices(p)))),
     'ends_with': (True, lambda v,d,p: isinstance(v,str) and v.endswith(tuple(_choices(p)))),
@@ -103,7 +105,7 @@ def compile_extra(spec):
     if name not in RULES:return None
     takes_parameter,check=RULES[name]
     if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
-    if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in'):_choices(param)
+    if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits'):_choices(param)
     if name in ('digits','min_digits','max_digits','size'):_positive(param)
     if name in ('digits_between','between'):_bounds(param)
     if name=='multiple_of':_step(param)
