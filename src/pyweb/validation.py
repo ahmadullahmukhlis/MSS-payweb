@@ -74,6 +74,11 @@ def _presence_rules(specs):
             field, choices = parts[0], frozenset(parts[1:])
             conditions.append(lambda data, field=field, choices=choices:
                               isinstance(data.get(field), str) and data[field] in choices)
+        elif isinstance(spec,str) and spec.startswith("required_without_all:"):
+            fields=tuple(spec[len("required_without_all:"):].split(","))
+            if not all(fields) or len(set(fields))!=len(fields):
+                raise ValueError("Invalid required_without_all rule")
+            conditions.append(lambda data,fields=fields:all(_empty(data.get(field)) for field in fields))
         elif isinstance(spec, str) and spec.startswith('required_without:'):
             fields = tuple(spec[len('required_without:'):].split(','))
             if not all(fields):
