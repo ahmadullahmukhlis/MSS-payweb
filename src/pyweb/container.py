@@ -31,6 +31,14 @@ class Container:
         with self._lock:
             return key in self._bindings or key in self._instances
 
+    def resolved(self,key):
+        """Whether a reusable instance has been resolved in this context."""
+        with self._lock:
+            if key in self._instances:return True
+            scope=self._scope.get()
+            if scope is None or key not in scope or key not in self._bindings:return False
+            return scope[key][0] is self._bindings[key]
+
     def forget_instance(self,key):
         """Evict a cached instance while retaining its registered factory."""
         with self._lock:
