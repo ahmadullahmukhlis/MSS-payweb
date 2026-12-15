@@ -1,0 +1,7 @@
+# Slack direct-message driver
+
+Mount slack_router with a single configured Slack application ID, workspace ID, strong signing secret, registered queue handler and a trusted resolver for (team, user, direct-message channel). Subscribe to message.im and use the signed URL verification challenge. Raw body signatures and the five-minute timestamp window are checked before parsing. Bot messages, shared channels and non-direct messages are ignored. The inbox records the event ID transactionally with the job. Repeated deliveries of the same normalized event do not enqueue again; concurrent insertion races may require a provider retry. The reply handler checks the same workspace and re-resolves the principal at delivery time.
+
+Provide a trusted send adapter that uses the correct workspace's bot credential, posts plain text without automatic mentions, and deduplicates replies using the event ID. Do not place signing secrets or bot credentials in job payloads. Configure network timeouts and avoid expensive principal resolution during ingress. This driver has no built-in outbound Slack HTTP client and does not claim exactly-once delivery, Slack Connect, group conversations or full Converse parity. Live Slack app configuration and CI testing are pending.
+
+References: https://docs.slack.dev/authentication/verifying-requests-from-slack/ ; https://docs.slack.dev/apis/events-api/ ; https://docs.slack.dev/reference/events/message.im
