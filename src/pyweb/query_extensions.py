@@ -81,6 +81,12 @@ def aggregate(query, name, operation):
     return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
 
 
+def aggregate_or(query,name,operation,default):
+    """Use the supplied fallback only when SQL aggregation returns NULL."""
+    result=aggregate(query,name,operation)
+    return default if result is None else result
+
+
 def _mutation_predicate(query):
     mapper = inspect(query.model)
     if mapper.persist_selectable is not mapper.local_table:
