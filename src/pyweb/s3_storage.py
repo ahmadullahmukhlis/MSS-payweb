@@ -86,6 +86,13 @@ class S3Storage:
         finally:
             body.close()
 
+    def put_json(self,name,value,*,max_bytes=1024*1024):
+        """Serialize UTF-8 JSON through the bounded S3 upload pipeline."""
+        import json
+        encoder=json.JSONEncoder(ensure_ascii=False,allow_nan=False,separators=(",",":"))
+        chunks=(part.encode("utf-8") for part in encoder.iterencode(value))
+        return self.put_stream(name,chunks,max_bytes=max_bytes,content_type="application/json")
+
     def put_text(self,name,text,*,max_bytes=1024*1024,content_type="text/plain"):
         """Upload UTF-8 text through the bounded streaming upload path."""
         if not isinstance(text,str):raise TypeError("Expected text")
