@@ -58,9 +58,17 @@ class VectorIndex:
         count=len(self.items)
         self.items.clear()
         return count
-    def search(self,vector,limit=5):
+    def search(self,vector,limit=5,*,min_score=None):
         if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid limit')
-        v=self.normalize(vector); return heapq.nlargest(limit, ({'id':key,'text':text,'score':sum(a*b for a,b in zip(v,w))} for key,(w,text) in self.items.items()), key=lambda x:x['score'])
+        if min_score is not None and (type(min_score) not in (int,float) or not -1<=min_score<=1):
+            raise ValueError("Invalid similarity threshold")
+        v=self.normalize(vector)
+        def candidates():
+            for key,(w,text) in self.items.items():
+                score=max(-1.0,min(1.0,sum(a*b for a,b in zip(v,w))))
+                if min_score is None or score>=min_score:
+                    yield {'id':key,'text':text,'score':score}
+        return heapq.nlargest(limit,candidates(),key=lambda x:x['score'])
 
 class RAG:
     def __init__(self,provider,index): self.provider=provider; self.index=index
