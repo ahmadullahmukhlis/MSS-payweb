@@ -176,6 +176,16 @@ class Translator:
             for name in reversed(candidates):result.update(self.catalog(name))
             return result
 
+    def get_strict(self,key,*,locale=None,**parameters):
+        """Require an existing translation and every declared placeholder."""
+        with self._lock:
+            language=self.source_locale(key,locale=locale)
+            if language is None:raise KeyError(key)
+            message=self.catalog(language)[key]
+            missing=set(_PARAMETER.findall(message))-parameters.keys()
+            if missing:raise ValueError("Missing translation parameters: "+", ".join(sorted(missing)))
+            return _PARAMETER.sub(lambda match:str(parameters[match.group(1)]),message)
+
     def get_exact(self,key,*,locale=None,**parameters):
         """Resolve only the specified catalog; return the key when absent."""
         language=self._locale(self.fallback if locale is None else locale)
