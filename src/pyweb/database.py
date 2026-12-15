@@ -214,6 +214,19 @@ class Query:
         if not isinstance(attr.type,(Date,DateTime)):raise TypeError("Expected date or datetime column")
         if type(day) is not int or not 1<=day<=31:raise ValueError("Invalid calendar day")
         return self.filter(extract("day",attr)==day)
+    def where_time(self,column,value):
+        """Match a naive wall-clock time on a mapped datetime or time column."""
+        from datetime import time
+        from sqlalchemy import Time,cast
+        from .orm_tools import column as mapped_column
+        attr=mapped_column(self.model,column)
+        if not isinstance(value,time) or value.tzinfo is not None:raise ValueError("Expected naive time")
+        if isinstance(attr.type,Time):return self.filter(attr==value)
+        if not isinstance(attr.type,DateTime):raise TypeError("Expected temporal column")
+        # Extract components rather than casting: SQLite does not implement CAST AS TIME.
+        from sqlalchemy import extract
+        if value.microsecond:raise ValueError("Datetime time matching supports whole seconds")
+        return self.filter(extract("hour",attr)==value.hour,extract("minute",attr)==value.minute,extract("second",attr)==value.second)
     def latest(self,column='created_at'):
         from .query_selection import latest
         return latest(self,column)
