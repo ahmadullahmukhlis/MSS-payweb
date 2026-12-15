@@ -13,9 +13,24 @@ def _ip(v):
     if not isinstance(v,str):return None
     try:return ipaddress.ip_address(v).version
     except ValueError:return None
+def _strict_json(value):
+    if not isinstance(value,str) or len(value)>1048576 or len(value.encode("utf-8"))>1048576:
+        raise ValueError("Invalid JSON input budget")
+    def pairs(items):
+        result={}
+        for key,item in items:
+            if key in result:raise ValueError("Duplicate JSON key")
+            result[key]=item
+        return result
+    def constant(value):raise ValueError("Nonfinite JSON value")
+    def number(value):
+        result=float(value)
+        if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
+        return result
+    return json.loads(value,object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+
 def _json(v):
-    if not isinstance(v,str):return False
-    try:json.loads(v,parse_constant=lambda x:(_ for _ in ()).throw(ValueError()));return True
+    try:_strict_json(v);return True
     except (ValueError,RecursionError):return False
 def _date(v):
     if not isinstance(v,str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}',v):return False
@@ -87,15 +102,7 @@ def _decimal_places(value,parameter):
     return lower<=len(match.group(1) or '')<=upper
 
 def _json_object(value):
-    if not isinstance(value,str) or len(value.encode("utf-8"))>1048576:return False
-    def pairs(items):
-        result={}
-        for key,item in items:
-            if key in result:raise ValueError("Duplicate JSON key")
-            result[key]=item
-        return result
-    def constant(value):raise ValueError("Non-finite JSON constant")
-    try:return isinstance(json.loads(value,object_pairs_hook=pairs,parse_constant=constant),dict)
+    try:return isinstance(_strict_json(value),dict)
     except (ValueError,RecursionError):return False
 
 RULES={
