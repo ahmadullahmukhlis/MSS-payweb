@@ -7,6 +7,7 @@ def reset_subject(features,actor,subject,names,authorize):
     if not isinstance(features,Features) or not callable(authorize):raise TypeError("Feature catalog and policy required")
     if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100:raise ValueError("Invalid feature selection")
     for name in names:
+        if not isinstance(name,str):raise ValueError("Invalid feature name")
         Assignments.validate(name,subject)
         if name not in features.definitions:raise ValueError("Unknown feature")
     if len(set(names))!=len(names):raise ValueError("Duplicate feature")
