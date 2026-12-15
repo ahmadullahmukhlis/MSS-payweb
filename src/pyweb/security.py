@@ -84,6 +84,8 @@ class Sessions:
     def current(self,request:Request):
         raw=request.cookies.get(self.cookie)
         if not raw: raise HTTPException(401,'Session required')
+        if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
+            raise HTTPException(401,'Invalid session')
         with self.db.transaction() as s:
             row=s.get(BrowserSession,digest(raw))
             if not row or row.expires<=time.time(): raise HTTPException(401,'Invalid session')
