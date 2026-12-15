@@ -12,7 +12,8 @@ def test_ai_companion_contract():
     companion=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(companion)
     expected=["Provider","OpenAICompatible","VectorIndex","RAG","StructuredProvider"]
+    expected += ["stream_text","CompletionResult","complete_with_usage","speech","transcribe","generate_png","CachedEmbeddings","EmbeddingCache","complete_with_fallback"]
     assert companion.__all__==expected and len(expected)==len(set(expected))
-    for mod,names in [["ai",["Provider","OpenAICompatible","VectorIndex","RAG"]],["ai_structured",["StructuredProvider"]]]:
+    for mod,names in [["ai",["Provider","OpenAICompatible","VectorIndex","RAG"]],["ai_structured",["StructuredProvider"]]]+[["ai_stream",["stream_text"]],["ai_usage",["CompletionResult","complete_with_usage"]],["ai_audio",["speech","transcribe"]],["ai_image_generation",["generate_png"]],["ai_embedding_cache_adapter",["CachedEmbeddings"]],["ai_embedding_cache",["EmbeddingCache"]],["ai_failover",["complete_with_fallback"]]]:
         core=importlib.import_module("pyweb."+mod)
         for symbol in names:assert getattr(companion,symbol) is getattr(core,symbol)
