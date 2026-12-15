@@ -32,6 +32,8 @@ class DatabaseCache:
             raise ValueError("Invalid cache namespace")
         self.db, self.namespace = db, namespace
     def _key(self, key):
+        if not isinstance(key,str) or not key or any(ord(c)<32 or ord(c)==127 for c in key):
+            raise ValueError("Invalid cache key")
         key = self.namespace + ':' + key
         if len(key)>255: raise ValueError('Cache key too long')
         return key
