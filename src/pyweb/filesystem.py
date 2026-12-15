@@ -187,13 +187,17 @@ class Storage:
                 raise ValueError("Storage checksum mismatch")
         return self.put_stream(destination,chunks(),max_bytes=max_bytes,overwrite=overwrite)
 
-    def move(self, source, destination):
+    def move(self, source, destination, *, overwrite=True):
+        if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
         source = self.path(source)
         destination = self.path(destination)
         if not source.is_file():
             raise FileNotFoundError(source)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(source, destination)
+        if overwrite:os.replace(source,destination)
+        else:
+            os.link(source,destination)
+            source.unlink()
 
     def files(self, directory=None,*,recursive=True):
         if type(recursive) is not bool:raise ValueError("Invalid recursion policy")
