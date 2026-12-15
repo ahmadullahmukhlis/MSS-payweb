@@ -14,6 +14,14 @@ class Encryption:
     def decrypt(self,token,ttl=None): return self.engine.decrypt(token.encode(),ttl=ttl)
     def rotate(self,token): return self.engine.rotate(token.encode()).decode()
 
+    def is_valid(self,token,ttl=None):
+        """Check authentication and optional age without exposing plaintext."""
+        from cryptography.fernet import InvalidToken
+        if not isinstance(token,str):return False
+        try:self.decrypt(token,ttl=ttl)
+        except (InvalidToken,ValueError,TypeError):return False
+        return True
+
     def encrypt_text(self,value):
         """Encrypt a Unicode string encoded as UTF-8."""
         if not isinstance(value,str):raise TypeError("Expected text")
