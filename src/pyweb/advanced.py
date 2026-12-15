@@ -58,6 +58,18 @@ class Notifications:
 
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
+    def state(self,values):
+        """Return a derived factory with additional static or callable defaults."""
+        from collections.abc import Mapping
+        if not callable(values) and not isinstance(values,Mapping):raise TypeError("Expected mapping or state callback")
+        if not callable(values):values=dict(values)
+        def defaults():
+            base=dict(self.defaults())
+            extra=values(dict(base)) if callable(values) else values
+            if not isinstance(extra,Mapping):raise TypeError("Expected state mapping")
+            return {**base,**extra}
+        return Factory(self.model,defaults)
+
     def make(self,**overrides): return self.model(**{**self.defaults(),**overrides})
     def create(self,session,**overrides): obj=self.make(**overrides); session.add(obj); session.flush(); return obj
 
