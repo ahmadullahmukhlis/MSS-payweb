@@ -411,6 +411,21 @@ class LazyCollection:
         """Consume through the first matching item using Python equality."""
         return any(item==value for item in self)
 
+    def chunk_while(self,callback,*,max_size=10000):
+        """Group adjacent items while a predicate accepts the next item."""
+        if not callable(callback):raise TypeError("Expected chunk predicate")
+        if type(max_size) is not int or not 1<=max_size<=100000:
+            raise ValueError("Invalid maximum chunk size")
+        def generate():
+            group=[]
+            for item in self:
+                if group and (len(group)>=max_size or not callback(item,group[-1])):
+                    yield Collection(group)
+                    group=[]
+                group.append(item)
+            if group:yield Collection(group)
+        return LazyCollection(generate())
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
