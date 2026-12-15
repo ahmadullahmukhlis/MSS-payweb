@@ -15,6 +15,16 @@ class Flags:
     def __init__(self,db): self.db=db
     def set(self,name,enabled):
         with self.db.transaction() as s: s.merge(Flag(name=name,enabled=int(bool(enabled))))
+    def set_many(self,values):
+        """Persist validated boolean feature flags within one transaction."""
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(name,str) or not 1<=len(name)<=150 or not name.strip() or type(enabled) is not bool for name,enabled in values.items()):
+            raise ValueError("Invalid feature flag batch")
+        if not values:return 0
+        with self.db.transaction() as session:
+            for name,enabled in values.items():
+                session.merge(Flag(name=name,enabled=int(enabled)))
+        return len(values)
+
     def snapshot(self,names):
         """Read selected flags in one query; missing flags are disabled."""
         if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(name,str) or not 1<=len(name)<=150 for name in names) or len(set(names))!=len(names):
