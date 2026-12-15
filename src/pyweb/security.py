@@ -14,6 +14,13 @@ class Encryption:
     def decrypt(self,token,ttl=None): return self.engine.decrypt(token.encode(),ttl=ttl)
     def rotate(self,token): return self.engine.rotate(token.encode()).decode()
 
+    def encrypt_json(self,value):
+        """Encrypt JSON-compatible application data using the configured key ring."""
+        return self.encrypt(json.dumps(value,allow_nan=False,separators=(",",":")).encode("utf-8"))
+
+    def decrypt_json(self,token,ttl=None):
+        return json.loads(self.decrypt(token,ttl=ttl))
+
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
 class Signer:
