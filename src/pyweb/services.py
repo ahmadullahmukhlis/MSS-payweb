@@ -117,7 +117,7 @@ class Events:
 class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback): self._rules[ability]=callback
-    def allows(self,ability,user,*args): return bool(ability in self._rules and self._rules[ability](user,*args))
+    def allows(self,ability,user,*args): return ability in self._rules and self._rules[ability](user,*args) is True
     def authorize(self,ability,user,*args):
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
 class RateLimiter:
