@@ -99,7 +99,9 @@ def _presence_rules(specs):
 
 
 class Validator:
-    def __init__(self, schema, *, reject_unknown=False):
+    def __init__(self, schema, *, reject_unknown=False, stop_on_first=True):
+        if type(stop_on_first) is not bool:raise ValueError('Invalid validation error mode')
+        self.stop_on_first=stop_on_first
         self.fields = {}
         self.reject_unknown = reject_unknown
         self.presence = {}
@@ -140,7 +142,7 @@ class Validator:
             for rule in rules:
                 if not rule.check(value, data):
                     errors.setdefault(field, []).append(rule.message)
-                    break
+                    if self.stop_on_first:break
             if field not in errors:
                 result[field] = value
         if errors:
