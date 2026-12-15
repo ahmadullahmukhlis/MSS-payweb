@@ -20,6 +20,18 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def put_many(self,values,ttl=60):
+        """Publish a bounded mapping under a single lock and expiry."""
+        import math
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values):
+            raise ValueError("Invalid cache batch")
+        if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):
+            raise ValueError("Invalid TTL")
+        with self._lock:
+            expires=time.monotonic()+ttl
+            self._data.update({key:(value,expires) for key,value in values.items()})
+        return len(values)
+
     def get_many(self,keys,default=None):
         """Return selected cache values using one expiry snapshot."""
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or len(set(keys))!=len(keys):
