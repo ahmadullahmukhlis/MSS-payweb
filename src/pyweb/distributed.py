@@ -43,6 +43,22 @@ class DatabaseCache:
         except IntegrityError:
             with self.db.transaction() as s:
                 s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data))
+    def add(self,key,value,ttl=60):
+        """Insert only when the shared entry is absent or expired."""
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        key=self._key(key)
+        now=int(time.time())
+        data={"value":json.dumps(value,allow_nan=False),"expires":now+ttl}
+        try:
+            with self.db.transaction() as s:
+                if s.execute(update(CacheEntry).where(CacheEntry.key==key,CacheEntry.expires<=now).values(**data)).rowcount:return True
+                if s.get(CacheEntry,key) is not None:return False
+                s.add(CacheEntry(key=key,**data))
+                s.flush()
+            return True
+        except IntegrityError:
+            return False
+
     @observed('cache','get')
     def get(self,key,default=None):
         with self.db.transaction() as s:
