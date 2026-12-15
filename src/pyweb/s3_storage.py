@@ -126,11 +126,13 @@ class S3Storage:
             deleted.append(requested[item["Key"]])
         return {"deleted":deleted,"errors":errors}
 
-    def list_page(self, directory=None, *, limit=100, cursor=None):
+    def list_page(self, directory=None, *, limit=100, cursor=None,recursive=True):
+        if type(recursive) is not bool:raise ValueError('Invalid recursion policy')
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError('Invalid page size')
         prefix = self.prefix if directory is None else self.key(directory) + '/'
         params = {'Bucket': self.bucket, 'Prefix': prefix, 'MaxKeys': limit}
+        if not recursive:params['Delimiter']='/'
         if cursor is not None:
             if not isinstance(cursor, str) or not cursor or len(cursor) > 8192:
                 raise ValueError('Invalid cursor')
@@ -141,6 +143,7 @@ class S3Storage:
             key = item['Key']
             if not key.startswith(prefix) or key.endswith('/'):
                 continue
+            if not recursive and '/' in key[len(prefix):]:continue
             name = key[len(self.prefix):]
             try:
                 _key(name)
