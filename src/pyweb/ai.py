@@ -1,5 +1,6 @@
 """Explicit opt-in AI providers and a local in-memory vector index."""
 import math
+import heapq
 from dataclasses import dataclass
 from typing import Protocol
 import httpx
@@ -51,7 +52,7 @@ class VectorIndex:
     def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
     def search(self,vector,limit=5):
         if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid limit')
-        v=self.normalize(vector); return sorted([{'id':key,'text':text,'score':sum(a*b for a,b in zip(v,w))} for key,(w,text) in self.items.items()],key=lambda x:-x['score'])[:limit]
+        v=self.normalize(vector); return heapq.nlargest(limit, ({'id':key,'text':text,'score':sum(a*b for a,b in zip(v,w))} for key,(w,text) in self.items.items()), key=lambda x:x['score'])
 
 class RAG:
     def __init__(self,provider,index): self.provider=provider; self.index=index
