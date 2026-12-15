@@ -60,6 +60,21 @@ class S3Storage:
         finally:
             body.close()
 
+    def get_bounded(self,name,*,max_bytes):
+        if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2:raise ValueError("Invalid byte budget")
+        body=self.open_read(name)
+        chunks=[];total=0
+        try:
+            while True:
+                chunk=body.read(min(65536,max_bytes-total+1))
+                if not chunk:break
+                total+=len(chunk)
+                if total>max_bytes:raise ValueError("Storage byte limit exceeded")
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            body.close()
+
     def metadata(self, name):
         info = self.client.head_object(Bucket=self.bucket, Key=self.key(name))
         return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
