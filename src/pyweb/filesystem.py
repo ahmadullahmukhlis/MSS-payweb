@@ -117,6 +117,18 @@ class Storage:
                     result.append(path.relative_to(self.root).as_posix())
         return sorted(result)
 
+    def directories(self,directory=None,*,recursive=False):
+        """List real directories relative to the storage root."""
+        if type(recursive) is not bool:raise ValueError("Invalid recursion policy")
+        root=self.root if directory is None else self.path(directory)
+        if not root.is_dir():raise NotADirectoryError(root)
+        result=[]
+        for parent,dirs,_ in os.walk(root,followlinks=False):
+            dirs[:]=[name for name in dirs if not (Path(parent)/name).is_symlink()]
+            result.extend((Path(parent)/name).relative_to(self.root).as_posix() for name in dirs)
+            if not recursive:break
+        return sorted(result)
+
     def delete_many(self,names):
         """Preflight all paths before deleting any file."""
         if not isinstance(names,(list,tuple)) or not 1<=len(names)<=500:
