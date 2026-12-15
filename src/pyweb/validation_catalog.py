@@ -60,7 +60,13 @@ def _timezone(value):
     try:ZoneInfo(value);return True
     except (ZoneInfoNotFoundError,ValueError):return False
 
+def _uuid_version(value,version):
+    if not _uuid(value):return False
+    identifier=uuid.UUID(value)
+    return identifier.version==int(version) and identifier.variant==uuid.RFC_4122
+
 RULES={
+    'uuid_version': (True, lambda v,d,p: _uuid_version(v,p)),
     'timezone': (False, lambda v,d,p: _timezone(v)),
     'accepted': (False, lambda v,d,p: v in ('yes','on','1','true') if isinstance(v,str) else v is True or type(v) is int and v==1),
     'declined': (False, lambda v,d,p: v in ('no','off','0','false') if isinstance(v,str) else v is False or type(v) is int and v==0),
@@ -120,6 +126,7 @@ def compile_extra(spec):
     if name in ('digits','min_digits','max_digits','size'):_positive(param)
     if name in ('digits_between','between'):_bounds(param)
     if name=='multiple_of':_step(param)
+    if name=='uuid_version' and param not in ('1','3','4','5','6','7','8'):raise ValueError('Invalid UUID version')
     if name in ('before','after','before_or_equal','after_or_equal','date_equals') and not _date(param):raise ValueError('Invalid date bound')
     from .validation import Rule
     def validate(value,data):
