@@ -407,5 +407,15 @@ class LazyCollection:
             raise ValueError('Multiple matching collection items')
         return first
 
+    def scan(self,callback,initial):
+        """Yield each intermediate accumulator without materializing the source."""
+        if not callable(callback):raise TypeError("Expected reduction callback")
+        def generate():
+            state=initial
+            for item in self:
+                state=callback(state,item)
+                yield state
+        return LazyCollection(generate())
+
     def collect(self):return Collection(self)
     def all(self):return list(self)
