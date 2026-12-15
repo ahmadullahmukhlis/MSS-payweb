@@ -77,6 +77,14 @@ class Query:
         from .orm_tools import global_predicates
         stmt=self.statement.where(*global_predicates(self.model,self.session))
         return stmt.where(self.model.deleted_at.is_(None)) if issubclass(self.model,SoftDeletes) and not self.include_deleted else stmt
+    def where_key(self,identity):
+        """Filter using mapped primary-key columns, including composite keys."""
+        columns=tuple(inspect(self.model).primary_key)
+        values=identity if isinstance(identity,tuple) else (identity,)
+        if len(values)!=len(columns) or any(value is None for value in values):
+            raise ValueError("Invalid primary key identity")
+        return self.filter(*(column==value for column,value in zip(columns,values,strict=True)))
+
     def where(self,column,value): return self.filter(getattr(self.model,column)==value)
     def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
     def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
