@@ -23,7 +23,10 @@ class Maintenance:
     def up(self):self.path.unlink(missing_ok=True)
     def status(self):
         try:
-            data=json.loads(self.path.read_text(encoding="utf-8"))
+            with self.path.open("rb") as stream:
+                raw=stream.read(4097)
+            if len(raw)>4096:raise ValueError("Maintenance marker too large")
+            data=json.loads(raw.decode("utf-8"))
             value=data["retry_after"]
             if type(value) is not int or not 1<=value<=86400:raise ValueError
             if "expires_at" in data:
