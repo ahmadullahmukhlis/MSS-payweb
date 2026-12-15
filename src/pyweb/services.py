@@ -205,6 +205,18 @@ class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback): self._rules[ability]=callback
     def allows(self,ability,user,*args): return ability in self._rules and self._rules[ability](user,*args) is True
+    def allows_all(self,abilities,user,*args):
+        """Authorize only when every explicitly selected ability is granted."""
+        if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
+            raise ValueError("Invalid ability selection")
+        return all(self.allows(ability,user,*args) for ability in abilities)
+
+    def allows_any(self,abilities,user,*args):
+        """Authorize when at least one explicitly selected ability is granted."""
+        if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
+            raise ValueError("Invalid ability selection")
+        return any(self.allows(ability,user,*args) for ability in abilities)
+
     def authorize(self,ability,user,*args):
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
 class RateLimiter:
