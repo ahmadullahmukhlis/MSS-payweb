@@ -22,6 +22,9 @@ class Features:
         self.rollout=FeatureRollout(db,namespace=namespace)
 
     def snapshot(self,subject,principal,*,names=None):
+        return {name:decision['enabled'] for name,decision in self.decisions(subject,principal,names=names).items()}
+
+    def decisions(self,subject,principal,*,names=None):
         if names is None:names=tuple(self.definitions)
         else:
             if isinstance(names,(str,bytes)):raise ValueError("Invalid feature selection")
@@ -37,9 +40,9 @@ class Features:
         result={}
         for name in names:
             feature=self.definitions[name]
-            if feature.eligible(principal) is not True:result[name]=False
-            elif name in assignments:result[name]=assignments[name]
-            else:result[name]=self.rollout.bucket(name,subject)<feature.basis_points
+            if feature.eligible(principal) is not True:result[name]={"enabled":False,"reason":"ineligible"}
+            elif name in assignments:result[name]={"enabled":assignments[name],"reason":"assignment"}
+            else:result[name]={"enabled":self.rollout.bucket(name,subject)<feature.basis_points,"reason":"rollout"}
         return result
 
     def active_names(self,subject,principal,*,names=None):
