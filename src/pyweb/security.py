@@ -82,7 +82,7 @@ class Sessions:
     def create(self,session,user_id,response,previous=None):
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid user identity")
-        if previous:
+        if isinstance(previous,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',previous):
             session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
         raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
         session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+self.ttl))
