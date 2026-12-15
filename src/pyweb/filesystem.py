@@ -85,6 +85,15 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def read_tail(self,name,length):
+        """Read up to length bytes from the end of a local file."""
+        if type(length) is not int or not 0<=length<=16*1024*1024:
+            raise ValueError("Invalid tail length")
+        with self.open_read(name) as stream:
+            size=stream.seek(0,os.SEEK_END)
+            stream.seek(max(0,size-length))
+            return stream.read(length)
+
     def iter_chunks(self,name,*,chunk_size=65536):
         """Yield file bytes in bounded chunks; close the stream on iterator close."""
         if type(chunk_size) is not int or not 1<=chunk_size<=1024*1024:
