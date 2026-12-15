@@ -99,6 +99,13 @@ class ServiceHttp:
             raise ValueError('Invalid bearer token')
         return self.with_headers({'Authorization':'Bearer '+token})._clone(auth=None)
 
+    def with_request_id(self,request_id):
+        """Attach an explicit correlation identifier to a client variant."""
+        import re
+        if not isinstance(request_id,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",request_id):
+            raise ValueError("Invalid request identifier")
+        return self.with_headers({"X-Request-ID":request_id})
+
     def with_idempotency_key(self,key):
         """Attach an explicit visible-ASCII operation key to a client variant."""
         import re
