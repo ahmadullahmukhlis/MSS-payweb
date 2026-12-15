@@ -144,6 +144,14 @@ class Queue:
         stmt=select(func.count()).select_from(Job).where(Job.name.in_(names),Job.state=="pending",Job.available>int(time.time()))
         with self.db.transaction() as s:return s.scalar(stmt)
 
+    def status(self,id):
+        """Return operational metadata for one job, excluding payload and secrets."""
+        if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
+        fields=(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id,Job.chain_step)
+        with self.db.transaction() as session:
+            row=session.execute(select(*fields).where(Job.id==id)).mappings().first()
+            return None if row is None else dict(row)
+
     def cancel(self,id):
         """Cancel an unclaimed standalone job without interfering with group callbacks."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
