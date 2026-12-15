@@ -1,18 +1,22 @@
 """Local bounded embedding cache with explicit provider/model namespace."""
-import hashlib,math,threading
+import hashlib,math,threading,time
 from collections import OrderedDict
 class EmbeddingCache:
-    def __init__(self,provider,*,namespace,dimensions,max_entries=256):
+    def __init__(self,provider,*,namespace,dimensions,max_entries=256,ttl_seconds=None):
         if not callable(getattr(provider,"embed",None)) or not isinstance(namespace,str) or not 1<=len(namespace)<=128:raise ValueError("Trusted provider namespace required")
         if type(dimensions) is not int or not 1<=dimensions<=4096 or type(max_entries) is not int or not 1<=max_entries<=4096:raise ValueError("Invalid cache budget")
+        if ttl_seconds is not None and (type(ttl_seconds) not in (int,float) or not 0<ttl_seconds<=86400):raise ValueError("Invalid cache TTL")
+        self.ttl_seconds=ttl_seconds
         self.provider,self.namespace,self.dimensions,self.max_entries=provider,namespace,dimensions,max_entries
-        self._data=OrderedDict();self._lock=threading.Lock();self._generation=0
+        self._data=OrderedDict();self._lock=threading.Lock();self._generation=0;self._expires={}
     def embed(self,text):
         if not isinstance(text,str) or not text.strip() or len(text.encode())>65536:raise ValueError("Invalid input")
         key=hashlib.sha256((self.namespace+"\0"+text).encode()).digest()
         with self._lock:
             if key in self._data:
-                self._data.move_to_end(key);return list(self._data[key])
+                if self.ttl_seconds is None or time.monotonic()<self._expires[key]:
+                    self._data.move_to_end(key);return list(self._data[key])
+                del self._data[key];self._expires.pop(key,None)
             generation=self._generation
         value=self.provider.embed(text)
         try:
@@ -22,9 +26,11 @@ class EmbeddingCache:
         with self._lock:
             if generation!=self._generation:return list(result)
             self._data[key]=result;self._data.move_to_end(key)
-            while len(self._data)>self.max_entries:self._data.popitem(last=False)
+            if self.ttl_seconds is not None:self._expires[key]=time.monotonic()+self.ttl_seconds
+            while len(self._data)>self.max_entries:
+                evicted,_=self._data.popitem(last=False);self._expires.pop(evicted,None)
         return list(result)
     def clear(self):
         with self._lock:
             self._generation+=1
-            self._data.clear()
+            self._data.clear();self._expires.clear()
