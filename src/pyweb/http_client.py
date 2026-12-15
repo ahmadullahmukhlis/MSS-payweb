@@ -176,7 +176,14 @@ class ServiceHttp:
         """Decode a successful bounded response as strict JSON."""
         import json
         def invalid_constant(value):raise ValueError("Nonfinite JSON constant")
-        return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),parse_constant=invalid_constant)
+        def unique_pairs(pairs):
+            result={}
+            for key,value in pairs:
+                if key in result:raise ValueError("Duplicate JSON field")
+                result[key]=value
+            return result
+        return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),
+                          parse_constant=invalid_constant,object_pairs_hook=unique_pairs)
 
     def head(self,path,**kwargs):return self.request('HEAD',path,**kwargs)
     def options(self,path,**kwargs):return self.request('OPTIONS',path,**kwargs)
