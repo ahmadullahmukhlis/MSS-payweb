@@ -62,6 +62,21 @@ class Storage:
     def get(self, name):
         return self.path(name).read_bytes()
 
+    def checksum(self,name):
+        """Compute a SHA-256 checksum without loading the whole file."""
+        import hashlib
+        result=hashlib.sha256()
+        with self.open_read(name) as stream:
+            for chunk in iter(lambda:stream.read(65536),b""):result.update(chunk)
+        return result.hexdigest()
+
+    def get_bounded(self,name,*,max_bytes):
+        if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2:raise ValueError("Invalid byte budget")
+        with self.open_read(name) as stream:
+            data=stream.read(max_bytes+1)
+        if len(data)>max_bytes:raise ValueError("Storage byte limit exceeded")
+        return data
+
     def open_read(self, name):
         return self.path(name).open('rb')
 
