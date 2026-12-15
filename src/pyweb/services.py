@@ -52,6 +52,14 @@ class RedisCache:
     @observed('cache','get',also_redis=True)
     def get(self,key,default=None):
         raw=self.client.get(self.prefix+key); return json.loads(raw) if raw is not None else default
+    def add(self,key,value,ttl=60):
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),ex=ttl,nx=True))
+
+    def pull(self,key,default=None):
+        raw=self.client.getdel(self.prefix+key)
+        return default if raw is None else json.loads(raw)
+
     @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
