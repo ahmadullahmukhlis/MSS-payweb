@@ -20,4 +20,4 @@ class Settings:
         return cls(os.getenv('APP_NAME','PyWeb'), os.getenv('APP_ENV','local'),
                    raw_debug in ("true","1"),
                    os.getenv('DATABASE_URL','sqlite:///database/app.sqlite3'),
-                   tuple(s.strip() for s in os.getenv('CORS_ORIGINS','').split(',') if s.strip()))
+                   tuple(dict.fromkeys(s.strip() for s in os.getenv('CORS_ORIGINS','').split(',') if s.strip())))
