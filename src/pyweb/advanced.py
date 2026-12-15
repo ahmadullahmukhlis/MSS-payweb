@@ -41,6 +41,16 @@ class Factory:
     def make(self,**overrides): return self.model(**{**self.defaults(),**overrides})
     def create(self,session,**overrides): obj=self.make(**overrides); session.add(obj); session.flush(); return obj
 
+    def make_many(self,count,**overrides):
+        if type(count) is not int or not 1<=count<=500:raise ValueError("Invalid factory batch size")
+        return [self.make(**overrides) for _ in range(count)]
+
+    def create_many(self,session,count,**overrides):
+        objects=self.make_many(count,**overrides)
+        session.add_all(objects)
+        session.flush()
+        return objects
+
 class Metrics:
     """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
     def __init__(self,max_routes=1000): self.values={}; self.max_routes=max_routes; self.lock=threading.Lock()
