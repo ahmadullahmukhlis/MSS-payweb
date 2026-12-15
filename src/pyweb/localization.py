@@ -139,6 +139,12 @@ class Translator:
         message = next((catalog[key] for language in candidates if key in (catalog := self.catalog(language))), key)
         return _PARAMETER.sub(lambda match: str(parameters.get(match.group(1), match.group(0))), message)
 
+    def get_exact(self,key,*,locale=None,**parameters):
+        """Resolve only the specified catalog; return the key when absent."""
+        language=self._locale(self.fallback if locale is None else locale)
+        message=self.catalog(language).get(key,key)
+        return _PARAMETER.sub(lambda match:str(parameters.get(match.group(1),match.group(0))),message)
+
     def get_many(self,keys,*,locale=None,**parameters):
         """Resolve a bounded set of translation keys in caller order."""
         if not isinstance(keys,(list,tuple)) or len(keys)>256 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
