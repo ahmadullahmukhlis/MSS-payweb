@@ -63,6 +63,7 @@ def settle_locked(session, group):
 
 def reconcile(db, limit=100):
     """Find actionable groups, then recheck under a write lock before promotion."""
+    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid reconciliation limit")
     callback = aliased(Job)
     member = aliased(Job)
 
