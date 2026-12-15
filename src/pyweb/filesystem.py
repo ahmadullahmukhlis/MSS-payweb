@@ -28,6 +28,10 @@ class Storage:
             raise TypeError('Expected bytes')
         self.put_stream(name, (data,), overwrite=overwrite)
 
+    def create_empty(self,name,*,overwrite=False):
+        """Create an empty file using atomic storage publication."""
+        return self.put(name,b"",overwrite=overwrite)
+
     def put_stream(self, name, chunks, *, max_bytes=None, overwrite=True):
         if type(overwrite) is not bool:
             raise ValueError('Expected boolean overwrite policy')
