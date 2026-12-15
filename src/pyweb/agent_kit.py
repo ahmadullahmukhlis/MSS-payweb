@@ -55,9 +55,14 @@ def agent_kit_router(auth, registry, runs, admit):
                 limit: int = Query(50, ge=1, le=100),
                 state: Literal["pending","running","completed","failed"] | None = None,
                 updated_since: int | None = Query(None,ge=0,lt=2**63),
+                updated_before: int | None = Query(None,ge=0,lt=2**63),
                 user=Depends(auth.current_user)):
         response.headers.update(SAFE)
         filters={} if updated_since is None else {"updated_since":updated_since}
+        if updated_before is not None:
+            if updated_since is not None and updated_since>=updated_before:
+                raise HTTPException(422,"Invalid updated window",headers=SAFE)
+            filters["updated_before"]=updated_before
         return run_page(runs,owner_for(user),after=after,limit=limit,state=state,**filters)
 
     @router.post("/runs/{identity}/cancel")
