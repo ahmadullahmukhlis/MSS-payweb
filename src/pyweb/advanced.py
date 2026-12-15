@@ -42,6 +42,14 @@ class Flags:
         with self.db.transaction() as session:
             return session.execute(delete(Flag).where(Flag.name==name)).rowcount==1
 
+    def forget_many(self,names):
+        """Remove selected flags in one transaction."""
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(name,str) or not 1<=len(name)<=150 or not name.strip() for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid flag selection")
+        if not names:return 0
+        with self.db.transaction() as session:
+            return session.execute(delete(Flag).where(Flag.name.in_(names))).rowcount
+
     def active(self,name):
         with self.db.transaction() as s:
             flag=s.get(Flag,name); return bool(flag and flag.enabled)
