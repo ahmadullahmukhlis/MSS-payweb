@@ -125,7 +125,7 @@ class DatabaseCache:
         if not isinstance(self.namespace,str) or not self.namespace or ":" in self.namespace:
             raise ValueError("Expected an unambiguous namespace")
         cutoff=int(time.time())
-        scope=CacheEntry.key.startswith(self.namespace+":",autoescape=True)
+        scope=func.substr(CacheEntry.key,1,len(self.namespace+":"))==self.namespace+":"
         with self.db.transaction() as s:
             keys=list(s.scalars(select(CacheEntry.key).where(scope,CacheEntry.expires<=cutoff).order_by(CacheEntry.key).limit(limit+1)))
             if not keys:return {"removed":0,"more":False}
