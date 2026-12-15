@@ -86,6 +86,22 @@ class S3Storage:
         finally:
             body.close()
 
+    def put_verified(self,name,chunks,expected,*,max_bytes,content_type=None):
+        """Verify a streamed digest before the existing upload pipeline publishes."""
+        import hashlib,hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
+            raise ValueError("Invalid SHA-256 checksum")
+        digest=hashlib.sha256()
+        def verified():
+            for chunk in chunks:
+                if not isinstance(chunk,(bytes,bytearray,memoryview)):raise TypeError("Expected bytes")
+                chunk=bytes(chunk)
+                digest.update(chunk)
+                yield chunk
+            if not hmac.compare_digest(digest.hexdigest(),expected.lower()):
+                raise ValueError("Storage checksum mismatch")
+        return self.put_stream(name,verified(),max_bytes=max_bytes,content_type=content_type)
+
     def put_json(self,name,value,*,max_bytes=1024*1024):
         """Serialize UTF-8 JSON through the bounded S3 upload pipeline."""
         import json
