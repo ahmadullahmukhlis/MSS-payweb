@@ -60,6 +60,15 @@ class Signer:
             raise ValueError("Invalid signing purpose")
         return self.sign({"purpose":purpose,"value":value},ttl=ttl)
 
+    def is_valid(self,token,*,purpose=None):
+        """Check a signed token without exposing its decoded value."""
+        try:
+            if purpose is None:self.verify(token)
+            else:self.verify_for(purpose,token)
+        except (ValueError,TypeError,RecursionError):
+            return False
+        return True
+
     def verify_for(self,purpose,token):
         if not isinstance(purpose,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",purpose):
             raise ValueError("Invalid signing purpose")
