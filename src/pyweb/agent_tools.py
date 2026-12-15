@@ -91,6 +91,10 @@ class Agent:
         if _size(self.catalog)>max_context_bytes//2:
             raise ValueError('Tool catalog exceeds context budget')
 
+    def tool_schemas(self):
+        """Return an independent snapshot of the validated advertised catalog."""
+        return json.loads(self.catalog)
+
     def run(self,question,*,context=None):
         if not isinstance(question,str) or not question.strip() or _size(question)>min(8000,self.max_context_bytes//2):
             raise ValueError('Invalid agent question')
