@@ -124,6 +124,23 @@ class Collection:
     def zip(self, *sources, strict=False):
         return Collection(zip(self, *sources, strict=strict))
 
+    def cross_join(self,*sources,max_items=10000):
+        """Return ordered Cartesian tuples with an explicit output budget."""
+        from itertools import product
+        if type(max_items) is not int or not 1<=max_items<=100000:raise ValueError("Invalid product budget")
+        if len(sources)>16:raise ValueError("Too many product sources")
+        pools=[self._items]
+        for source in sources:
+            pool=tuple(islice(source,max_items+1))
+            if len(pool)>max_items:raise ValueError("Product budget exceeded")
+            pools.append(pool)
+        if any(not pool for pool in pools):return Collection()
+        total=1
+        for pool in pools:
+            total*=len(pool)
+            if total>max_items:raise ValueError("Product budget exceeded")
+        return Collection(product(*pools))
+
     def map_spread(self,callback):
         """Invoke a callback with each sequence item's positional elements."""
         if not callable(callback):raise TypeError("Expected callback")
