@@ -34,8 +34,17 @@ class Documents:
 
     def _public(self,row):
         if row is None: return None
-        return {"id":row["_id"].split(":",1)[1],"version":row["version"],
-                **{f:row[f] for f in self.fields if f in row}}
+        if not isinstance(row,dict):raise ValueError("Invalid stored document")
+        identity,version=row.get("_id"),row.get("version")
+        prefix=self.tenant+":"
+        if not isinstance(identity,str) or not identity.startswith(prefix):
+            raise ValueError("Invalid stored identity")
+        identity=_key(identity[len(prefix):])
+        if type(version) is not int or not 0<=version<2**53:
+            raise ValueError("Invalid stored version")
+        values={f:row[f] for f in self.fields if f in row}
+        if values:values=_fields(values,self.fields)
+        return {"id":identity,"version":version,**values}
 
     def create(self,values,*,identity=None):
         identity=secrets.token_hex(16) if identity is None else _key(identity)
