@@ -65,7 +65,10 @@ class Sessions:
             raise ValueError("Invalid session cookie name")
         self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie
     def create(self,session,user_id,response,previous=None):
-        if previous: session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous)))
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid user identity")
+        if previous:
+            session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
         raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
         session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+self.ttl))
         response.set_cookie(self.cookie,raw,max_age=self.ttl,httponly=True,secure=self.secure,samesite='strict',path='/')
