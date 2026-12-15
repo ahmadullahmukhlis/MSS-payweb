@@ -128,6 +128,13 @@ class ServiceHttp:
             raise ValueError("Invalid entity tag")
         return self.with_headers({"If-None-Match":etag})
 
+    def if_match(self,etag):
+        """Set a strong entity tag or wildcard as an update precondition."""
+        import re
+        if not isinstance(etag,str) or len(etag)>512 or not re.fullmatch(r'(?:\*|"[!#-~]*")',etag):
+            raise ValueError("Invalid strong entity tag")
+        return self.with_headers({"If-Match":etag})
+
     def with_request_id(self,request_id):
         """Attach an explicit correlation identifier to a client variant."""
         import re
