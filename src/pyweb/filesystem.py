@@ -85,6 +85,14 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True):
+        """Write strict UTF-8 JSON atomically under the storage byte budget."""
+        import json
+        if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
+        encoder=json.JSONEncoder(ensure_ascii=False,allow_nan=False,separators=(",",":"))
+        chunks=(part.encode("utf-8") for part in encoder.iterencode(value))
+        return self.put_stream(name,chunks,max_bytes=max_bytes,overwrite=overwrite)
+
     def put_text(self,name,text,*,max_bytes=1024*1024,overwrite=True):
         """Write UTF-8 text using atomic bounded storage publication."""
         if not isinstance(text,str):raise TypeError("Expected text")
