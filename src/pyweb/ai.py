@@ -26,10 +26,22 @@ class OpenAICompatible:
         self.model=model; self.embedding_model=embedding_model; self.key=api_key; self.client=client if client is not None else httpx.Client(timeout=30,follow_redirects=False)
     def _post(self,path,data):
         r=self.client.post(self.base+path,json=data,headers={'Authorization':'Bearer '+self.key},follow_redirects=False); r.raise_for_status(); return r.json()
-    def complete(self,messages): return self._post('/chat/completions',{'model':self.model,'messages':messages})['choices'][0]['message']['content']
+    def complete(self,messages):
+        result=self._post('/chat/completions',{'model':self.model,'messages':messages})
+        try:content=result['choices'][0]['message']['content']
+        except (TypeError,KeyError,IndexError):raise ValueError("Invalid completion response") from None
+        if not isinstance(content,str):raise ValueError("Invalid completion response")
+        return content
     def embed(self,text):
         if not self.embedding_model: raise ValueError('Configure an embedding model')
-        return self._post('/embeddings',{'model':self.embedding_model,'input':text})['data'][0]['embedding']
+        result=self._post('/embeddings',{'model':self.embedding_model,'input':text})
+        try:vector=result['data'][0]['embedding']
+        except (TypeError,KeyError,IndexError):raise ValueError("Invalid embedding response") from None
+        if not isinstance(vector,list) or not 1<=len(vector)<=65536:raise ValueError("Invalid embedding response")
+        try:
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in vector):raise ValueError("Invalid embedding response")
+        except OverflowError:raise ValueError("Invalid embedding response") from None
+        return vector
     def close(self):
         if self._owned_client:self.client.close()
     def __enter__(self):return self
