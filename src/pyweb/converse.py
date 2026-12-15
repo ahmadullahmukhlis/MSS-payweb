@@ -62,11 +62,16 @@ def telegram_router(queue, *, secret, bot_name, job_name, resolve_principal):
 def agent_reply_handler(registry, resolve_principal, send):
     """Recheck authorization at delivery time; send must be a trusted adapter."""
     def handle(payload):
-        principal = resolve_principal(payload["chat_id"])
+        if not isinstance(payload,dict) or set(payload)!={"chat_id","text","update_id"}:
+            raise ValueError("Invalid reply payload")
+        chat,text,event=payload["chat_id"],payload["text"],payload["update_id"]
+        if type(chat) is not int or chat<=0 or type(event) is not int or event<0 or not isinstance(text,str) or not text.strip() or len(text.encode("utf-8"))>4000:
+            raise ValueError("Invalid reply payload")
+        principal = resolve_principal(chat)
         if principal is None:
             return
-        answer = registry.run(principal, payload["text"])
-        if not isinstance(answer, str) or not 1 <= len(answer) <= 4096:
+        answer = registry.run(principal, text)
+        if not isinstance(answer, str) or not answer.strip() or len(answer.encode("utf-8")) > 4096:
             raise ValueError("Reply exceeds messaging limits")
-        send(payload["chat_id"], answer)
+        send(chat, answer)
     return handle
