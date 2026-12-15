@@ -87,5 +87,17 @@ class Sessions:
             return s.scalar(select(func.count()).select_from(BrowserSession).where(
                 BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
 
+    def prune_batch(self,*,limit=500):
+        """Remove a bounded batch of expired sessions without exposing session secrets."""
+        if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
+        cutoff=int(time.time())
+        with self.db.transaction() as s:
+            ids=list(s.scalars(select(BrowserSession.digest).where(BrowserSession.expires<=cutoff)
+                .order_by(BrowserSession.digest).limit(limit+1)))
+            if not ids:return {"removed":0,"more":False}
+            removed=s.execute(delete(BrowserSession).where(BrowserSession.digest.in_(ids[:limit]),
+                BrowserSession.expires<=cutoff)).rowcount
+            return {"removed":removed,"more":len(ids)>limit}
+
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
