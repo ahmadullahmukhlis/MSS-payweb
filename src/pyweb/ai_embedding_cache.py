@@ -8,15 +8,17 @@ class EmbeddingCache:
         if ttl_seconds is not None and (type(ttl_seconds) not in (int,float) or not 0<ttl_seconds<=86400):raise ValueError("Invalid cache TTL")
         self.ttl_seconds=ttl_seconds
         self.provider,self.namespace,self.dimensions,self.max_entries=provider,namespace,dimensions,max_entries
-        self._data=OrderedDict();self._lock=threading.Lock();self._generation=0;self._expires={}
+        self._data=OrderedDict();self._lock=threading.Lock();self._generation=0;self._expires={};self._hits=0;self._misses=0
     def embed(self,text):
         if not isinstance(text,str) or not text.strip() or len(text.encode())>65536:raise ValueError("Invalid input")
         key=hashlib.sha256((self.namespace+"\0"+text).encode()).digest()
         with self._lock:
             if key in self._data:
                 if self.ttl_seconds is None or time.monotonic()<self._expires[key]:
+                    self._hits+=1
                     self._data.move_to_end(key);return list(self._data[key])
                 del self._data[key];self._expires.pop(key,None)
+            self._misses+=1
             generation=self._generation
         value=self.provider.embed(text)
         try:
@@ -30,6 +32,11 @@ class EmbeddingCache:
             while len(self._data)>self.max_entries:
                 evicted,_=self._data.popitem(last=False);self._expires.pop(evicted,None)
         return list(result)
+    def stats(self):
+        """Process-local counters; misses count lookup attempts, including provider failures."""
+        with self._lock:
+            return {"hits":self._hits,"misses":self._misses,"entries":len(self._data),"capacity":self.max_entries}
+
     def prune_expired(self,*,limit=256):
         """Remove expired cached entries, without calling the provider."""
         if type(limit) is not int or not 1<=limit<=4096:raise ValueError("Invalid prune limit")
