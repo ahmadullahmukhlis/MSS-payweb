@@ -67,6 +67,15 @@ class Leases:
                 s.add(Lease(key=key,owner=owner,expires=now+ttl))
             return owner
         except IntegrityError: return None
+    def renew(self,key,owner,ttl):
+        """Extend an active lease only when its current owner still holds it."""
+        if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(owner,str) or not owner or type(ttl) is not int or not 1<=ttl<=86400:
+            raise ValueError("Invalid lease renewal")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return s.execute(update(Lease).where(Lease.key==key,Lease.owner==owner,Lease.expires>now)
+                .values(expires=now+ttl)).rowcount==1
+
     def release(self,key,owner):
         with self.db.transaction() as s: return bool(s.execute(delete(Lease).where(Lease.key==key,Lease.owner==owner)).rowcount)
     def prune(self):
