@@ -74,6 +74,15 @@ class ServiceHttp:
         updated.update(supplied)
         return self._clone(headers=tuple(updated.multi_items()))
 
+    def without_headers(self,*names):
+        """Remove selected fluent headers without mutating the original options."""
+        if any(not isinstance(name,str) or not name for name in names):
+            raise ValueError("Invalid header selection")
+        headers=httpx.Headers(self._options.headers)
+        for name in names:
+            if name in headers:del headers[name]
+        return self._clone(headers=tuple(headers.multi_items()))
+
     def accept_json(self):
         """Request JSON responses without changing the original client options."""
         return self.with_headers({"Accept":"application/json"})
