@@ -54,3 +54,15 @@ def prune(db,days=30):
     cutoff=int(time.time())//60-days*1440
     with db.transaction() as session:
         return session.execute(delete(QueueAttempt).where(QueueAttempt.minute<cutoff)).rowcount
+
+
+def prune_batch(db,*,days=30,limit=500):
+    """Delete one bounded batch of expired attempt telemetry."""
+    if type(days) is not int or not 1<=days<=365 or type(limit) is not int or not 1<=limit<=500:
+        raise ValueError("Invalid retention budget")
+    cutoff=int(time.time())//60-days*1440
+    with db.transaction() as session:
+        ids=list(session.scalars(select(QueueAttempt.id).where(QueueAttempt.minute<cutoff).order_by(QueueAttempt.id).limit(limit+1)))
+        if not ids:return {"removed":0,"more":False}
+        count=session.execute(delete(QueueAttempt).where(QueueAttempt.id.in_(ids[:limit]),QueueAttempt.minute<cutoff)).rowcount
+        return {"removed":count,"more":len(ids)>limit}
