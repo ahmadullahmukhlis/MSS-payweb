@@ -43,6 +43,16 @@ class Translator:
         with self._lock:
             self._cache.clear()
 
+    def available_locales(self):
+        """List normalized catalog filenames without reading their contents."""
+        locales=set()
+        for path in self.directory.glob("*.json"):
+            if not path.is_file() or path.resolve().parent!=self.directory:continue
+            try:locale=self._locale(path.stem)
+            except ValueError:continue
+            if path.name==locale+".json":locales.add(locale)
+        return sorted(locales)
+
     def forget(self,locale):
         """Invalidate only the selected cached locale."""
         locale=self._locale(locale)
