@@ -36,16 +36,21 @@ class OpenAICompatible:
 
 class VectorIndex:
     def __init__(self,dimensions):
-        if dimensions<1: raise ValueError('Invalid dimensions')
+        if type(dimensions) is not int or not 1<=dimensions<=65536: raise ValueError('Invalid dimensions')
         self.dimensions=dimensions; self.items={}
     def normalize(self,vector):
-        if len(vector)!=self.dimensions or any(not math.isfinite(x) for x in vector): raise ValueError('Invalid vector')
-        norm=math.hypot(*vector)
+        if not isinstance(vector,(list,tuple)) or len(vector)!=self.dimensions:
+            raise ValueError('Invalid vector')
+        try:
+            if any(type(x) not in (int,float) or not math.isfinite(x) for x in vector):
+                raise ValueError('Invalid vector')
+            norm=math.hypot(*vector)
+        except OverflowError: raise ValueError('Invalid vector') from None
         if not norm or not math.isfinite(norm): raise ValueError('Invalid vector norm')
         return [x/norm for x in vector]
     def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
     def search(self,vector,limit=5):
-        if limit<1: raise ValueError('Invalid limit')
+        if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid limit')
         v=self.normalize(vector); return sorted([{'id':key,'text':text,'score':sum(a*b for a,b in zip(v,w))} for key,(w,text) in self.items.items()],key=lambda x:-x['score'])[:limit]
 
 class RAG:
