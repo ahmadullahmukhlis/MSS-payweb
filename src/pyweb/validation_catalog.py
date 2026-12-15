@@ -143,6 +143,7 @@ RULES={
     'required_array_keys': (True, lambda v,d,p: isinstance(v,dict) and set(_choices(p))<=v.keys()),
     'allowed_array_keys': (True, lambda v,d,p: isinstance(v,dict) and v.keys()<=set(_choices(p))),
     'contains': (True, lambda v,d,p: isinstance(v,list) and all(item in v for item in _choices(p))),
+    'doesnt_contain': (True, lambda v,d,p: isinstance(v,list) and all(item not in v for item in _choices(p))),
     'list': (False, lambda v,d,p: isinstance(v,list)),
     'distinct': (False, lambda v,d,p: isinstance(v,list) and all(x not in v[:i] for i,x in enumerate(v))),
     'missing_with': (True, lambda v,d,p: not any(k in d for k in _choices(p))),
@@ -178,7 +179,7 @@ def compile_extra(spec):
     if name not in RULES:return None
     takes_parameter,check=RULES[name]
     if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
-    if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits','required_array_keys','allowed_array_keys','contains'):_choices(param)
+    if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits','required_array_keys','allowed_array_keys','contains','doesnt_contain'):_choices(param)
     if name in ('digits','min_digits','max_digits','size'):_positive(param)
     if name in ('digits_between','between','decimal_places'):_bounds(param)
     if name=='multiple_of':_step(param)
