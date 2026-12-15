@@ -19,7 +19,15 @@ class Encryption:
         return self.encrypt(json.dumps(value,allow_nan=False,separators=(",",":")).encode("utf-8"))
 
     def decrypt_json(self,token,ttl=None):
-        return json.loads(self.decrypt(token,ttl=ttl))
+        def unique_pairs(pairs):
+            result={}
+            for key,value in pairs:
+                if key in result:raise ValueError("Duplicate encrypted JSON field")
+                result[key]=value
+            return result
+        def invalid_constant(value):raise ValueError("Nonfinite encrypted JSON value")
+        return json.loads(self.decrypt(token,ttl=ttl),object_pairs_hook=unique_pairs,
+                          parse_constant=invalid_constant)
 
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
