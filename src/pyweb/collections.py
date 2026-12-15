@@ -170,6 +170,14 @@ class Collection:
     def some(self,callback):return any(map(callback,self))
     def take(self,n):return Collection(self._items[:_count(n)])
     def skip(self,n):return Collection(self._items[_count(n):])
+
+    def slice(self,offset,length=None):
+        """Select a positional range, accepting negative starting offsets."""
+        if type(offset) is not int or (length is not None and (type(length) is not int or length<0)):
+            raise ValueError("Invalid slice")
+        start=min(len(self),offset) if offset>=0 else max(0,len(self)+offset)
+        end=None if length is None else start+length
+        return Collection(self._items[start:end])
     def take_while(self,callback):
         from itertools import takewhile
         return Collection(takewhile(callback,self))
