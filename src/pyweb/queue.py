@@ -126,6 +126,14 @@ class Queue:
             return s.execute(update(Job).where(Job.id==id,Job.state=='pending',Job.group_id.is_(None))
                 .values(state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount==1
 
+    def reschedule(self,id,delay):
+        """Reschedule an unclaimed standalone job without resetting its attempts."""
+        if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
+        if type(delay) is not int or not 0<=delay<=365*86400:raise ValueError("Invalid job delay")
+        with self.db.transaction() as s:
+            return s.execute(update(Job).where(Job.id==id,Job.state=="pending",Job.group_id.is_(None))
+                .values(available=int(time.time())+delay)).rowcount==1
+
     def retry(self,id):
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
         from .queue_callbacks import lock_group,settle_locked
