@@ -52,6 +52,14 @@ class MeiliEngine:
     def delete(self, identity):
         return self._task(self._call("DELETE", f"/indexes/{self.index}/documents/{_key(identity)}"))
 
+    def delete_documents(self,identities):
+        """Submit a bounded delete batch to the configured index."""
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=500:
+            raise ValueError("Invalid delete batch")
+        ids=[_key(identity) for identity in identities]
+        if len(set(ids))!=len(ids):raise ValueError("Duplicate document identifiers")
+        return self._task(self._call("POST",f"/indexes/{self.index}/documents/delete-batch",json=ids))
+
     def _task(self, result):
         task = result.get("taskUid")
         if type(task) is not int or task < 0:
