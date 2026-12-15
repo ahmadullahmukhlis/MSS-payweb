@@ -24,7 +24,8 @@ class AgentRuns:
         return self._transition(owner,identity,"pending","running",None)
     def finish(self,owner,identity,output,*,failed=False):
         if type(failed) is not bool:raise ValueError("Invalid outcome")
-        raw=json.dumps(output,allow_nan=False)
+        try:raw=json.dumps(output,allow_nan=False)
+        except (TypeError,ValueError,RecursionError):raise ValueError("Invalid agent output") from None
         if len(raw.encode())>65536:raise ValueError("Output too large")
         return self._transition(owner,identity,"running","failed" if failed else "completed",raw)
     def _transition(self,owner,identity,expected,target,output):
