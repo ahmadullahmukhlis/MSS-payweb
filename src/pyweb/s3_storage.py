@@ -27,10 +27,22 @@ class S3Storage:
     def key(self, name):
         return _key(self.prefix + _key(name))
 
-    def put(self, name, data):
+    def put(self, name, data, *, content_type=None):
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError('Expected bytes')
-        self.client.put_object(Bucket=self.bucket, Key=self.key(name), Body=bytes(data))
+        params={'Bucket':self.bucket,'Key':self.key(name),'Body':bytes(data)}
+        if content_type is not None:
+            import re
+            if not isinstance(content_type,str) or len(content_type)>255 or not re.fullmatch(r"[A-Za-z0-9!#    def put(self, name, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('Expected bytes')
+        self.client.put_object(Bucket=self.bucket, Key=self.key(name), Body=bytes(data))^_.+-]+/[A-Za-z0-9!#    def put(self, name, data):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError('Expected bytes')
+        self.client.put_object(Bucket=self.bucket, Key=self.key(name), Body=bytes(data))^_.+-]+",content_type):
+                raise ValueError("Invalid content type")
+            params['ContentType']=content_type
+        self.client.put_object(**params)
 
     def put_stream(self, name, chunks, *, max_bytes):
         if type(max_bytes) is not int or max_bytes < 0:
