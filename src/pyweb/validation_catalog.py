@@ -72,7 +72,15 @@ def _aware_datetime(value):
     try:return datetime.fromisoformat(value.replace("Z","+00:00")).utcoffset() is not None
     except ValueError:return False
 
+def _cidr(value):
+    if not isinstance(value,str) or len(value)>128 or "/" not in value or "%" in value:return False
+    address,prefix=value.rsplit("/",1)
+    if not re.fullmatch(r"[0-9]{1,3}",prefix):return False
+    try:ipaddress.ip_network(value,strict=True);return True
+    except ValueError:return False
+
 RULES={
+    'cidr': (False, lambda v,d,p: _cidr(v)),
     'datetime_tz': (False, lambda v,d,p: _aware_datetime(v)),
     'uuid_version': (True, lambda v,d,p: _uuid_version(v,p)),
     'timezone': (False, lambda v,d,p: _timezone(v)),
