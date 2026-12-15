@@ -75,17 +75,22 @@ class MeiliEngine:
             raise ValueError("Invalid task identifier")
         return task
 
-    def search(self, term, *, limit=20, offset=0):
+    def search(self, term, *, limit=20, offset=0, fields=None):
         if not isinstance(term, str) or not term.strip() or len(term.encode()) > 1024:
             raise ValueError("Invalid search query")
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
             raise ValueError("Invalid pagination")
+        selected=self.fields
+        if fields is not None:
+            if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(field,str) or field not in self.fields for field in fields) or len(set(fields))!=len(fields) or "id" not in fields:
+                raise ValueError("Invalid search field selection")
+            selected=frozenset(fields)
         result = self._call("POST", f"/indexes/{self.index}/search", json={"q": term,
-            "limit": limit, "offset": offset, "attributesToRetrieve": sorted(self.fields)})
+            "limit": limit, "offset": offset, "attributesToRetrieve": sorted(selected)})
         hits = result.get("hits")
         if not isinstance(hits, list) or len(hits) > limit or any(not isinstance(row, dict) for row in hits):
             raise ValueError("Invalid search results")
-        return [{field: row[field] for field in self.fields if field in row} for row in hits]
+        return [{field: row[field] for field in selected if field in row} for row in hits]
 
     def task(self, uid):
         if type(uid) is not int or uid < 0:
