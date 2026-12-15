@@ -23,6 +23,7 @@ class RecordActions:
             raise ValueError("Invalid action registry")
 
     def _record(self,s,user,name,identity,operation,*,lock=False):
+        if user is None:raise HTTPException(401,'Authentication required')
         resource=self.resources.resources.get(name)
         if resource is None or resource.authorize(user,operation) is not True:
             raise HTTPException(404,"Resource unavailable")
@@ -37,11 +38,13 @@ class RecordActions:
         return resource,row
 
     def detail(self,user,name,identity):
+        if user is None:raise HTTPException(401,'Authentication required')
         with self.resources.db.transaction() as s:
             resource,row=self._record(s,user,name,identity,"view")
             return {"id":identity,"fields":{field:getattr(row,field) for field in resource.fields}}
 
     def execute(self,user,name,identity,action,data):
+        if user is None:raise HTTPException(401,'Authentication required')
         definition=self.actions.get((name,action))
         if definition is None:raise HTTPException(404,"Action unavailable")
         if not isinstance(data,dict) or set(data)-definition.schema.model_fields.keys():
