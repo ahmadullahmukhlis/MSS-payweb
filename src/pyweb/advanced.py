@@ -49,7 +49,7 @@ class RolePolicy:
 class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send):
-        if not isinstance(name,str) or not 1<=len(name)<=128 or not callable(send):
+        if not isinstance(name,str) or not 1<=len(name)<=128 or not name.strip() or any(ord(c)<32 or ord(c)==127 for c in name) or not callable(send):
             raise ValueError("Invalid notification channel")
         self.channels[name]=send
     def unregister(self,name):
