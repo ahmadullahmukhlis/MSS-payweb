@@ -44,7 +44,11 @@ class S3Storage:
             params['ContentType']=content_type
         self.client.put_object(**params)
 
-    def put_stream(self, name, chunks, *, max_bytes):
+    def put_stream(self, name, chunks, *, max_bytes, content_type=None):
+        if content_type is not None:
+            import re
+            if not isinstance(content_type,str) or len(content_type)>255 or not re.fullmatch(r'[A-Za-z0-9!#    def put_stream(self, name, chunks, *, max_bytes):^_.+-]+/[A-Za-z0-9!#    def put_stream(self, name, chunks, *, max_bytes):^_.+-]+',content_type):
+                raise ValueError('Invalid content type')
         if type(max_bytes) is not int or max_bytes < 0:
             raise ValueError('Invalid byte limit')
         key = self.key(name)
@@ -59,7 +63,8 @@ class S3Storage:
                     raise ValueError('Storage byte limit exceeded')
                 stream.write(chunk)
             stream.seek(0)
-            self.client.upload_fileobj(stream, self.bucket, key)
+            options={} if content_type is None else {'ExtraArgs':{'ContentType':content_type}}
+            self.client.upload_fileobj(stream, self.bucket, key, **options)
         return total
 
     def open_read(self, name):
