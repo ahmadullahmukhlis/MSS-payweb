@@ -72,6 +72,25 @@ class Collection:
             return value is not missing and not any(type(value) is type(candidate) and value==candidate for candidate in choices)
         return self.filter(matches)
 
+    def only_fields(self,keys):
+        """Project each mapping to explicitly requested existing keys."""
+        if not isinstance(keys,(list,tuple)) or any(not isinstance(key,str) for key in keys):
+            raise ValueError("Expected field names")
+        selected=tuple(dict.fromkeys(keys))
+        def project(item):
+            if not isinstance(item,Mapping):raise TypeError("Expected mapping item")
+            return {key:item[key] for key in selected if key in item}
+        return self.map(project)
+
+    def except_fields(self,keys):
+        if not isinstance(keys,(list,tuple)) or any(not isinstance(key,str) for key in keys):
+            raise ValueError("Expected field names")
+        excluded=set(keys)
+        def project(item):
+            if not isinstance(item,Mapping):raise TypeError("Expected mapping item")
+            return {key:value for key,value in item.items() if key not in excluded}
+        return self.map(project)
+
     def first(self,callback=None,default=None):
         return next((item for item in self if callback is None or callback(item)),default)
     def last(self,callback=None,default=None):
