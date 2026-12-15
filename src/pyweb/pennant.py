@@ -65,5 +65,9 @@ class Features:
         if not snapshot:raise ValueError("Expected at least one feature")
         return any(snapshot.values())
 
+    def decision(self,name,subject,principal):
+        """Return one feature decision using the same eligibility and override policy."""
+        return self.decisions(subject,principal,names=(name,))[name]
+
     def active(self,name,subject,principal):
         return self.snapshot(subject,principal,names=(name,))[name]
