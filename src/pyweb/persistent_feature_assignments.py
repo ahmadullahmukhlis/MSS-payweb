@@ -13,6 +13,10 @@ class Assignments:
     @staticmethod
     def validate(feature,subject):
         if not isinstance(feature,str) or not 1<=len(feature)<=100 or not isinstance(subject,str) or not 1<=len(subject)<=160:raise ValueError("Invalid assignment identity")
+        for value in (feature,subject):
+            if "\x00" in value:raise ValueError("Invalid assignment identity")
+            try:value.encode("utf-8")
+            except UnicodeEncodeError:raise ValueError("Invalid assignment identity") from None
     def set(self,feature,subject,enabled):
         self.validate(feature,subject)
         if type(enabled) is not bool:raise ValueError("Expected boolean")
