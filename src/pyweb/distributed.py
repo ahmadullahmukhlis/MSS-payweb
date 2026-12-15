@@ -143,6 +143,10 @@ class DistributedScheduler:
     def every(self, name, seconds, callback):
         if seconds<1 or not name or len(name)>180 or name in self.jobs: raise ValueError('Invalid schedule')
         self.jobs[name]=(seconds,callback)
+    def forget(self,name):
+        if not isinstance(name,str) or not name:raise ValueError("Invalid schedule name")
+        return self.jobs.pop(name,None) is not None
+
     def tick(self,now=None):
         now=int(time.time()) if now is None else int(now); ran=[]
         for name,(seconds,callback) in self.jobs.items():
