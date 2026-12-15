@@ -79,7 +79,15 @@ def _cidr(value):
     try:ipaddress.ip_network(value,strict=True);return True
     except ValueError:return False
 
+def _decimal_places(value,parameter):
+    if not isinstance(value,str) or len(value)>256:return False
+    lower,upper=_bounds(parameter)
+    match=re.fullmatch(r'[+-]?[0-9]+(?:\.([0-9]+))?',value)
+    if match is None:return False
+    return lower<=len(match.group(1) or '')<=upper
+
 RULES={
+    'decimal_places': (True, lambda v,d,p: _decimal_places(v,p)),
     'cidr': (False, lambda v,d,p: _cidr(v)),
     'datetime_tz': (False, lambda v,d,p: _aware_datetime(v)),
     'uuid_version': (True, lambda v,d,p: _uuid_version(v,p)),
@@ -140,7 +148,7 @@ def compile_extra(spec):
     if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
     if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits','required_array_keys','allowed_array_keys'):_choices(param)
     if name in ('digits','min_digits','max_digits','size'):_positive(param)
-    if name in ('digits_between','between'):_bounds(param)
+    if name in ('digits_between','between','decimal_places'):_bounds(param)
     if name=='multiple_of':_step(param)
     if name=='uuid_version' and param not in ('1','3','4','5','6','7','8'):raise ValueError('Invalid UUID version')
     if name in ('before','after','before_or_equal','after_or_equal','date_equals') and not _date(param):raise ValueError('Invalid date bound')
