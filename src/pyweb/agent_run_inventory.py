@@ -3,19 +3,21 @@ import re
 from sqlalchemy import select,delete,func
 from .persistent_agent_runs import AgentRuns,AgentRun
 
-def run_page(runs,owner,*,after=None,limit=50,state=None,updated_since=None,updated_before=None):
+def run_page(runs,owner,*,after=None,limit=50,state=None,updated_since=None,updated_before=None,descending=False):
     if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:raise ValueError("Invalid owner")
     if type(limit) is not int or not 1<=limit<=100 or (after is not None and (not isinstance(after,str) or not re.fullmatch(r"[a-f0-9]{32}",after))):raise ValueError("Invalid page")
     if state not in (None,"pending","running","completed","failed"):raise ValueError("Invalid state")
     if updated_since is not None and (type(updated_since) is not int or not 0<=updated_since<2**63):raise ValueError('Invalid updated cutoff')
     if updated_before is not None and (type(updated_before) is not int or not 0<=updated_before<2**63):raise ValueError("Invalid updated cutoff")
     if updated_since is not None and updated_before is not None and updated_since>=updated_before:raise ValueError("Invalid updated window")
+    if type(descending) is not bool:raise ValueError("Invalid sort direction")
     stmt=select(AgentRun.id,AgentRun.state,AgentRun.updated).where(AgentRun.owner==owner)
     if state is not None:stmt=stmt.where(AgentRun.state==state)
     if updated_since is not None:stmt=stmt.where(AgentRun.updated>=updated_since)
     if updated_before is not None:stmt=stmt.where(AgentRun.updated<updated_before)
-    if after is not None:stmt=stmt.where(AgentRun.id>after)
-    with runs.db.transaction() as s:rows=s.execute(stmt.order_by(AgentRun.id).limit(limit+1)).all()
+    if after is not None:stmt=stmt.where(AgentRun.id<after if descending else AgentRun.id>after)
+    ordering=AgentRun.id.desc() if descending else AgentRun.id.asc()
+    with runs.db.transaction() as s:rows=s.execute(stmt.order_by(ordering).limit(limit+1)).all()
     return {"runs":[{"id":i,"state":v,"updated":t} for i,v,t in rows[:limit]],"next_after":rows[limit-1][0] if len(rows)>limit else None}
 
 def delete_run(runs,owner,identity):
