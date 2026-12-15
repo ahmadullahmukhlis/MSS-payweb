@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import math
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 import httpx
 
 RETRY_METHODS=frozenset(('GET','HEAD','OPTIONS'))
@@ -31,6 +31,10 @@ def _path(path):
     if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or any(
         c.isspace() or ord(c)<32 or c in '\\?#' for c in path):
         raise ValueError('Expected a relative service path beginning with /')
+    for part in path.split('/'):
+        decoded=unquote(part)
+        if decoded in ('.','..') or any(c in '/\\\\?#%' or ord(c)<32 or ord(c)==127 for c in decoded):
+            raise ValueError('Invalid service path')
     if any(part in ('.','..') for part in path.split('/')):
         raise ValueError('Invalid service path')
     return path
