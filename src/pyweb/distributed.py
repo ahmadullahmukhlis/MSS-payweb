@@ -116,6 +116,13 @@ class Leases:
                 s.add(Lease(key=key,owner=owner,expires=now+ttl))
             return owner
         except IntegrityError: return None
+    def owns(self,key,owner):
+        """Inspect a lease without extending its lifetime."""
+        if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(owner,str) or not 1<=len(owner)<=64:
+            raise ValueError("Invalid lease identity")
+        with self.db.transaction() as s:
+            return s.scalar(select(Lease.key).where(Lease.key==key,Lease.owner==owner,Lease.expires>int(time.time()))) is not None
+
     def renew(self,key,owner,ttl):
         """Extend an active lease only when its current owner still holds it."""
         if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(owner,str) or not owner or type(ttl) is not int or not 1<=ttl<=86400:
