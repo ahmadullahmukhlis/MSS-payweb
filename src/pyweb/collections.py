@@ -122,6 +122,19 @@ class Collection:
         excluded={select(item) for item in items}
         return self.filter(lambda item:select(item) not in excluded)
 
+    def intersect(self,items,*,key=None):
+        select=_selector(key)
+        included={select(item) for item in items}
+        return self.filter(lambda item:select(item) in included)
+
+    def duplicates(self,key=None):
+        select=_selector(key);seen=set();result=[]
+        for item in self:
+            marker=select(item)
+            if marker in seen:result.append(item)
+            else:seen.add(marker)
+        return Collection(result)
+
     def group_by(self,key):
         select=_selector(key);groups={}
         for item in self:groups.setdefault(select(item),[]).append(item)
