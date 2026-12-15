@@ -89,9 +89,15 @@ def agent_kit_router(auth, registry, runs, admit):
         return Response(status_code=204,headers=SAFE)
 
     @router.get("/runs/summary")
-    def summary(response:Response,include_empty:bool=False,user=Depends(auth.current_user)):
+    def summary(response:Response,include_empty:bool=False,updated_since:int|None=Query(None,ge=0,lt=2**63),updated_before:int|None=Query(None,ge=0,lt=2**63),user=Depends(auth.current_user)):
         response.headers.update(SAFE)
-        counts=run_counts(runs,owner_for(user))
+        owner=owner_for(user)
+        if updated_since is not None and updated_before is not None and updated_since>=updated_before:
+            raise HTTPException(422,"Invalid updated window",headers=SAFE)
+        filters={}
+        if updated_since is not None:filters["updated_since"]=updated_since
+        if updated_before is not None:filters["updated_before"]=updated_before
+        counts=run_counts(runs,owner,**filters)
         if include_empty:
             counts={state:counts.get(state,0) for state in ("pending","running","completed","failed")}
         return {"counts":counts}
