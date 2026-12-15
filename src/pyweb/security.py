@@ -26,8 +26,13 @@ class Encryption:
                 result[key]=value
             return result
         def invalid_constant(value):raise ValueError("Nonfinite encrypted JSON value")
+        def finite_float(value):
+            import math
+            number=float(value)
+            if not math.isfinite(number):raise ValueError("Nonfinite encrypted JSON value")
+            return number
         return json.loads(self.decrypt(token,ttl=ttl),object_pairs_hook=unique_pairs,
-                          parse_constant=invalid_constant)
+                          parse_constant=invalid_constant,parse_float=finite_float)
 
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
