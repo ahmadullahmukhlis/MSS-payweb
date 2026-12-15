@@ -81,6 +81,16 @@ def aggregate(query, name, operation):
     return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
 
 
+def count_distinct_rows(query,names):
+    """Count distinct selected column tuples inside the existing query scope."""
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid distinct columns")
+    attrs=[column(query.model,name).label(f"metric_{i}") for i,name in enumerate(names)]
+    scoped=query._select().with_only_columns(*attrs,maintain_column_froms=True).subquery()
+    distinct=select(*scoped.c).distinct().subquery()
+    return query.session.scalar(select(func.count()).select_from(distinct))
+
+
 def aggregate_or(query,name,operation,default):
     """Use the supplied fallback only when SQL aggregation returns NULL."""
     result=aggregate(query,name,operation)
