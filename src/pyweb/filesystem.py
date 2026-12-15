@@ -172,6 +172,21 @@ class Storage:
             return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
                                    overwrite=overwrite,max_bytes=max_bytes)
 
+    def copy_verified(self,source,destination,expected,*,max_bytes=None,overwrite=False):
+        """Publish a copy only when its streamed SHA-256 matches."""
+        import hashlib,hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):
+            raise ValueError("Invalid SHA-256 checksum")
+        digest=hashlib.sha256()
+        def chunks():
+            with self.open_read(source) as stream:
+                for chunk in iter(lambda:stream.read(65536),b""):
+                    digest.update(chunk)
+                    yield chunk
+            if not hmac.compare_digest(digest.hexdigest(),expected.lower()):
+                raise ValueError("Storage checksum mismatch")
+        return self.put_stream(destination,chunks(),max_bytes=max_bytes,overwrite=overwrite)
+
     def move(self, source, destination):
         source = self.path(source)
         destination = self.path(destination)
