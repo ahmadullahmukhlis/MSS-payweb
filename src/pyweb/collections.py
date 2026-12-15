@@ -278,6 +278,11 @@ class LazyCollection:
     """Single-pass, lazy stream; each source is consumed only once."""
     def __init__(self,items):self._iterator=iter(items)
     def __iter__(self):return self._iterator
+    def enumerate(self,start=0):
+        """Pair each streamed value with its index."""
+        if type(start) is not int:raise ValueError("Invalid starting index")
+        return LazyCollection(enumerate(self,start))
+
     def tap_each(self,callback):
         """Observe items as downstream consumers request them."""
         def observe():
