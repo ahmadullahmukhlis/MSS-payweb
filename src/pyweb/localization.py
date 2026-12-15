@@ -19,7 +19,7 @@ class Translator:
 
     @staticmethod
     def _locale(locale):
-        if not isinstance(locale, str) or not _LOCALE.fullmatch(locale):
+        if not isinstance(locale, str) or len(locale)>128 or not _LOCALE.fullmatch(locale):
             raise ValueError('Invalid locale')
         return locale.replace('_', '-').lower()
 
