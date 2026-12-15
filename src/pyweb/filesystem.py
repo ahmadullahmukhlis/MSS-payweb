@@ -116,5 +116,18 @@ class Storage:
                     result.append(path.relative_to(self.root).as_posix())
         return sorted(result)
 
+    def delete_many(self,names):
+        """Preflight all paths before deleting any file."""
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=500:
+            raise ValueError("Invalid file selection")
+        paths=[self.path(name) for name in names]
+        if len(set(paths))!=len(paths) or any(path.is_dir() for path in paths):
+            raise ValueError("Invalid file selection")
+        removed=0
+        for path in paths:
+            try:path.unlink();removed+=1
+            except FileNotFoundError:pass
+        return removed
+
     def delete(self, name):
         self.path(name).unlink(missing_ok=True)
