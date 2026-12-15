@@ -120,6 +120,7 @@ class Queue:
         if name is not None:stmt=stmt.where(Job.name==name)
         with self.db.transaction() as s:return dict(s.execute(stmt).all())
     def retry(self,id):
+        if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
         from .queue_callbacks import lock_group,settle_locked
         with self.db.transaction() as s:
             row=s.execute(select(Job.group_id,Job.chain_step).where(Job.id==id,Job.state=='failed')).first()
