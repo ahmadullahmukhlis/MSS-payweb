@@ -115,6 +115,10 @@ class Translator:
         if language is None:return []
         return sorted(set(_PARAMETER.findall(self.catalog(language)[key])))
 
+    def missing_parameters(self,key,*,locale=None,**parameters):
+        """Return required placeholder names absent from the provided values."""
+        return sorted(set(self.parameters(key,locale=locale))-parameters.keys())
+
     def parameter_mismatches(self,locale,*,reference=None):
         """Report missing and additional placeholders in shared translation keys."""
         reference=self.fallback if reference is None else reference
