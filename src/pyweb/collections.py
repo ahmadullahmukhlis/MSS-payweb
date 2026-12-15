@@ -384,6 +384,13 @@ class LazyCollection:
                 if not batch:return
                 yield Collection(batch)
         return LazyCollection(batches())
+    def first(self,callback=None,default=None):
+        """Consume only until the first matching item."""
+        if callback is not None and not callable(callback):raise TypeError("Expected predicate")
+        for item in self:
+            if callback is None or callback(item):return item
+        return default
+
     def first_or_fail(self, callback=None):
         for item in self:
             if callback is None or callback(item):
