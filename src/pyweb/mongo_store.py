@@ -57,6 +57,20 @@ class Documents:
         self.collection.insert_one(document)
         return identity
 
+    def create_many(self,documents):
+        """Validate an entire batch before inserting generated tenant-scoped identities."""
+        if not isinstance(documents,(list,tuple)) or not 1<=len(documents)<=100:
+            raise ValueError("Invalid document batch")
+        rows=[];identities=[]
+        for values in documents:
+            identity=secrets.token_hex(16)
+            identities.append(identity)
+            rows.append({**self._scope(identity),"version":0,**_fields(values,self.fields)})
+        if len(json.dumps(rows,allow_nan=False).encode())>1048576:
+            raise ValueError("Document batch too large")
+        self.collection.insert_many(rows,ordered=True)
+        return identities
+
     def get(self,identity):
         scope=self._scope(identity)
         return self._public(self.collection.find_one(scope,self.projection))
