@@ -19,7 +19,9 @@ def record(session,worker,outcome,started):
         runtime_ms=max(0,int((time.monotonic()-started)*1000))))
 
 
-def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None):
+def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None,worker_limit=50):
+    if type(worker_limit) is not int or not 1<=worker_limit<=100:
+        raise ValueError('Worker summary limit must be 1 to 100')
     if type(minutes) is not int or not 1<=minutes<=1440:
         raise ValueError('History window must be 1 to 1440 minutes')
     if worker is not None:
@@ -45,7 +47,7 @@ def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None):
             points[minute]['runtime_ms']+=int(runtime)
         workers=session.execute(select(QueueAttempt.worker,func.count().label('attempts'),
             func.max(QueueAttempt.minute).label('latest')).where(valid).group_by(QueueAttempt.worker)
-            .order_by(func.max(QueueAttempt.minute).desc(),QueueAttempt.worker).limit(50)).all()
+            .order_by(func.max(QueueAttempt.minute).desc(),QueueAttempt.worker).limit(worker_limit)).all()
     total=runtime=0
     for point in points.values():
         count=point['done']+point['failed']+point['retried']
