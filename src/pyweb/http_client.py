@@ -92,6 +92,12 @@ class ServiceHttp:
         if 'authorization' in headers:del headers['authorization']
         return self._clone(headers=tuple(headers.multi_items()),auth=httpx.BasicAuth(username,password))
 
+    def without_auth(self):
+        """Remove fluent authorization configuration from a borrowed client variant."""
+        headers=httpx.Headers(self._options.headers)
+        if "authorization" in headers:del headers["authorization"]
+        return self._clone(headers=tuple(headers.multi_items()),auth=None)
+
     def timeout(self,seconds):return self._clone(timeout=_seconds(seconds))
     def retry(self,attempts=3,delay=.2):
         if type(attempts) is not int or not 1<=attempts<=5:
