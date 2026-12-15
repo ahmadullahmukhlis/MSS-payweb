@@ -56,7 +56,7 @@ class AgentTool:
 
 class Agent:
     """Provider-neutral JSON protocol. Register only trusted, read-only tools."""
-    def __init__(self,provider,tools=None,max_steps=4,*,max_context_bytes=65536,max_tool_bytes=12000,require_typed=False):
+    def __init__(self,provider,tools=None,max_steps=4,*,max_context_bytes=65536,max_tool_bytes=12000,require_typed=False,max_answer_bytes=50000):
         if type(require_typed) is not bool:
             raise TypeError('Expected boolean typed-tool requirement')
         if type(max_steps) is not int or not 1<=max_steps<=10:
@@ -65,6 +65,9 @@ class Agent:
             raise ValueError('Invalid context budget')
         if type(max_tool_bytes) is not int or not 128<=max_tool_bytes<=32768:
             raise ValueError('Invalid tool output budget')
+        if type(max_answer_bytes) is not int or not 1<=max_answer_bytes<=50000:
+            raise ValueError('Invalid answer budget')
+        self.max_answer_bytes=max_answer_bytes
         self.provider,self.tools,self.max_steps=provider,dict(tools or {}),max_steps
         self.max_context_bytes,self.max_tool_bytes=max_context_bytes,max_tool_bytes
         if len(self.tools)>32:
@@ -102,6 +105,8 @@ class Agent:
             if not isinstance(result,dict):
                 raise ValueError('Invalid model output')
             if set(result)=={'answer'} and isinstance(result['answer'],str):
+                if _size(result['answer'])>self.max_answer_bytes:
+                    raise ValueError('Agent answer budget exceeded')
                 return result['answer']
             if (set(result)!={'tool','arguments'} or not isinstance(result['tool'],str)
                 or result['tool'] not in self.tools or not isinstance(result['arguments'],dict)):
