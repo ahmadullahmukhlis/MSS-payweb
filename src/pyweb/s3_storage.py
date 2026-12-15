@@ -75,6 +75,18 @@ class S3Storage:
         finally:
             body.close()
 
+    def checksum(self,name):
+        """Hash object content without storing the complete object in memory."""
+        import hashlib
+        digest=hashlib.sha256()
+        body=self.open_read(name)
+        try:
+            for chunk in iter(lambda:body.read(65536),b""):
+                digest.update(chunk)
+            return digest.hexdigest()
+        finally:
+            body.close()
+
     def metadata(self, name):
         info = self.client.head_object(Bucket=self.bucket, Key=self.key(name))
         return {'size': info['ContentLength'], 'modified_at': info.get('LastModified'),
