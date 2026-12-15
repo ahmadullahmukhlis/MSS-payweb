@@ -24,6 +24,10 @@ class Router(APIRouter):
         decorator=self.api_route(path,methods=normalized,**kwargs)
         return decorator(handler) if handler is not None else decorator
 
+    def any(self,path,handler=None,**kwargs):
+        """Register all supported standard methods for a single endpoint."""
+        return self.match(["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"],path,handler,**kwargs)
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None):
         """Register explicit REST actions and stable route names from a controller instance."""
