@@ -46,5 +46,15 @@ class Features:
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
 
+    def all_active(self,subject,principal,*,names):
+        snapshot=self.snapshot(subject,principal,names=names)
+        if not snapshot:raise ValueError("Expected at least one feature")
+        return all(snapshot.values())
+
+    def any_active(self,subject,principal,*,names):
+        snapshot=self.snapshot(subject,principal,names=names)
+        if not snapshot:raise ValueError("Expected at least one feature")
+        return any(snapshot.values())
+
     def active(self,name,subject,principal):
         return self.snapshot(subject,principal,names=(name,))[name]
