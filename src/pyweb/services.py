@@ -89,6 +89,14 @@ class RedisCache:
         raw=self.client.getdel(self.prefix+key)
         return default if raw is None else json.loads(raw)
 
+    def get_many(self,keys,default=None):
+        """Read selected keys in one Redis MGET operation."""
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        if not keys:return {}
+        values=self.client.mget([self.prefix+key for key in keys])
+        return {key:default if value is None else json.loads(value) for key,value in zip(keys,values,strict=True)}
+
     @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
