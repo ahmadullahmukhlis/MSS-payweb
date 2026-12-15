@@ -23,7 +23,10 @@ def _fields(values,allowed):
 class Documents:
     def __init__(self,collection,tenant,*,fields):
         self.collection,self.tenant=collection,_key(tenant)
+        if not isinstance(fields,(list,tuple,set,frozenset)) or any(not isinstance(f,str) for f in fields):
+            raise ValueError("Invalid field catalog")
         self.fields=frozenset(fields)
+        if len(self.fields)!=len(fields):raise ValueError("Duplicate field catalog entries")
         if not self.fields or len(self.fields)>64 or any(not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}",f) or f in {"tenant","version","id"} for f in self.fields):
             raise ValueError("Invalid field catalog")
         self.projection={"_id":1,"version":1,**{f:1 for f in self.fields}}
