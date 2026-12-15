@@ -60,7 +60,10 @@ class SocialLogin:
         def start(provider:str):
             conf=self.config(provider); state=secrets.token_urlsafe(32); browser=secrets.token_urlsafe(32); verifier=secrets.token_urlsafe(64); nonce=secrets.token_urlsafe(32)
             with self.db.transaction() as s:
-                s.execute(delete(SocialAttempt).where(SocialAttempt.expires<=int(time.time())))
+                cutoff=int(time.time())
+                expired=list(s.scalars(select(SocialAttempt.state_digest).where(SocialAttempt.expires<=cutoff).order_by(SocialAttempt.state_digest).limit(100)))
+                if expired:
+                    s.execute(delete(SocialAttempt).where(SocialAttempt.state_digest.in_(expired),SocialAttempt.expires<=cutoff))
                 s.add(SocialAttempt(state_digest=digest(state),browser_digest=digest(browser),provider=provider,verifier=verifier,nonce=nonce,expires=int(time.time())+600))
             params={'client_id':conf.client_id,'redirect_uri':conf.callback,'response_type':'code','scope':self.endpoints[provider][2],'state':state,'code_challenge':base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode(),'code_challenge_method':'S256'}
             if provider in self.non_pkce_providers:
@@ -74,14 +77,15 @@ class SocialLogin:
         def callback(provider:str,request:Request,response:Response,state:str='',code:str='',error:str=''):
             conf=self.config(provider)
             if error or not code or len(code)>4096: raise HTTPException(400,'Authorization not completed')
-            if len(state)>128: raise HTTPException(400,'Invalid OAuth state')
+            if not re.fullmatch(r'[A-Za-z0-9_-]{43}',state): raise HTTPException(400,'Invalid OAuth state')
             browser=request.cookies.get('pyweb_social_flow','')
+            if not re.fullmatch(r'[A-Za-z0-9_-]{43}',browser):raise HTTPException(400,'Invalid OAuth state')
             with self.db.transaction() as s:
                 attempt=s.get(SocialAttempt,digest(state))
                 if not attempt or attempt.provider!=provider or attempt.expires<=time.time() or not hmac.compare_digest(attempt.browser_digest,digest(browser)):
                     raise HTTPException(400,'Invalid OAuth state')
                 verifier,nonce=attempt.verifier,attempt.nonce
-                if s.execute(delete(SocialAttempt).where(SocialAttempt.state_digest==attempt.state_digest)).rowcount!=1: raise HTTPException(400,'Invalid OAuth state')
+                if s.execute(delete(SocialAttempt).where(SocialAttempt.state_digest==attempt.state_digest,SocialAttempt.expires>int(time.time()))).rowcount!=1: raise HTTPException(400,'Invalid OAuth state')
             try:
                 subject,email=self.profile(provider,conf,code,verifier,nonce)
                 with self.db.transaction() as s:
