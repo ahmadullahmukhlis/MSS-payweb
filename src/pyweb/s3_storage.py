@@ -109,6 +109,23 @@ class S3Storage:
     def delete(self, name):
         self.client.delete_object(Bucket=self.bucket, Key=self.key(name))
 
+    def delete_many(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=1000:
+            raise ValueError("Invalid object selection")
+        keys=[self.key(name) for name in names]
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate object selection")
+        result=self.client.delete_objects(Bucket=self.bucket,Delete={"Objects":[{"Key":key} for key in keys],"Quiet":False})
+        requested=dict(zip(keys,names))
+        errors=[]
+        for item in result.get("Errors",[]):
+            if item.get("Key") not in requested:raise ValueError("Unexpected deletion result")
+            errors.append({"name":requested[item["Key"]],"code":str(item.get("Code","Unknown"))})
+        deleted=[]
+        for item in result.get("Deleted",[]):
+            if item.get("Key") not in requested:raise ValueError("Unexpected deletion result")
+            deleted.append(requested[item["Key"]])
+        return {"deleted":deleted,"errors":errors}
+
     def list_page(self, directory=None, *, limit=100, cursor=None):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError('Invalid page size')
