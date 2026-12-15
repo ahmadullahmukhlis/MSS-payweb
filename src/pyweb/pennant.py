@@ -22,8 +22,12 @@ class Features:
         self.rollout=FeatureRollout(db,namespace=namespace)
 
     def snapshot(self,subject,principal,*,names=None):
-        names=tuple(self.definitions) if names is None else tuple(names)
-        if len(names)>100 or len(set(names))!=len(names) or any(name not in self.definitions for name in names):
+        if names is None:names=tuple(self.definitions)
+        else:
+            if isinstance(names,(str,bytes)):raise ValueError("Invalid feature selection")
+            from itertools import islice
+            names=tuple(islice(names,101))
+        if len(names)>100 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names) or any(name not in self.definitions for name in names):
             raise ValueError("Invalid feature selection")
         for name in names:Assignments.validate(name,subject)
         if not names:return {}
