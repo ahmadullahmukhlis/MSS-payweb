@@ -157,6 +157,15 @@ class Translator:
         message = next((catalog[key] for language in candidates if key in (catalog := self.catalog(language))), key)
         return _PARAMETER.sub(lambda match: str(parameters.get(match.group(1), match.group(0))), message)
 
+    def effective_catalog(self,locale=None):
+        """Return a merged independent snapshot using normal fallback order."""
+        language=self._locale(self.fallback if locale is None else locale)
+        candidates=tuple(dict.fromkeys((language,language.split("-")[0],self.fallback)))
+        with self._lock:
+            result={}
+            for name in reversed(candidates):result.update(self.catalog(name))
+            return result
+
     def get_exact(self,key,*,locale=None,**parameters):
         """Resolve only the specified catalog; return the key when absent."""
         language=self._locale(self.fallback if locale is None else locale)
