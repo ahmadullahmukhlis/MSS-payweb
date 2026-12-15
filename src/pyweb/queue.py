@@ -114,8 +114,11 @@ class Queue:
                 state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount
             settle_locked(s,group)
             return count
-    def stats(self):
-        with self.db.transaction() as s: return dict(s.execute(select(Job.state,func.count()).group_by(Job.state)).all())
+    def stats(self,*,name=None):
+        if name is not None and (not isinstance(name,str) or name not in self.handlers):raise ValueError('Unknown job')
+        stmt=select(Job.state,func.count()).group_by(Job.state)
+        if name is not None:stmt=stmt.where(Job.name==name)
+        with self.db.transaction() as s:return dict(s.execute(stmt).all())
     def retry(self,id):
         from .queue_callbacks import lock_group,settle_locked
         with self.db.transaction() as s:
