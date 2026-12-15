@@ -18,7 +18,7 @@ def slack_router(queue, *, signing_secret, app_id, team_id, job_name, resolve_pr
         raise ValueError("Registered handler and trusted resolver required")
     if not isinstance(signing_secret,str) or not re.fullmatch(r"[!-~]{32,256}",signing_secret):
         raise ValueError("Slack signing secret required")
-    if not _id(app_id,"A") or not _id(team_id,"T") or not callable(clock):
+    if not _id(app_id,"A") or not _id(team_id,"T") or len("slack:"+app_id+":"+team_id)>100 or not callable(clock):
         raise ValueError("Explicit application and workspace required")
     router=APIRouter()
 
