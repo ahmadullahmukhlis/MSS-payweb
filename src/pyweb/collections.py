@@ -288,6 +288,13 @@ class Collection:
         return separator.join(values)
 
     def sum(self,key=None):return sum(map(_selector(key),self))
+    def mode(self,key=None):
+        """Return all most frequent hashable values in first-seen order."""
+        counts=self.count_by(key)
+        if not counts:return Collection()
+        highest=max(counts.values())
+        return Collection(value for value,count in counts.items() if count==highest)
+
     def average(self,key=None):return mean(map(_selector(key),self)) if self._items else None
     def min(self,key=None,default=None):return min(map(_selector(key),self),default=default)
     def max(self,key=None,default=None):return max(map(_selector(key),self),default=default)
