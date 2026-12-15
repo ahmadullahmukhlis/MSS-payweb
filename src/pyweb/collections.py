@@ -108,6 +108,20 @@ class Collection:
             if marker not in seen:
                 seen.add(marker);result.append(item)
         return Collection(result)
+    def count_by(self,key=None):
+        """Count hashable selected values in first-seen order."""
+        select=_selector(key);counts={}
+        for item in self:
+            marker=select(item)
+            counts[marker]=counts.get(marker,0)+1
+        return counts
+
+    def diff(self,items,*,key=None):
+        """Keep items whose selected value is absent from the comparison iterable."""
+        select=_selector(key)
+        excluded={select(item) for item in items}
+        return self.filter(lambda item:select(item) not in excluded)
+
     def group_by(self,key):
         select=_selector(key);groups={}
         for item in self:groups.setdefault(select(item),[]).append(item)
