@@ -2,8 +2,8 @@
   "schema_version": 1,
   "target": "Laravel 13.x functional equivalents in Python",
   "baseline_ref": "dev",
-  "baseline_commit": "de14fd61b023dead3bed3ae9521e64fa9c43b3e5",
-  "as_of": "2026-12-14",
+  "baseline_commit": "89c0d13f7f89486a4ec9d04b9f8a48849792031f",
+  "as_of": "2026-12-15",
   "scope_note": "Initial maintainer acceptance checklist, not an exhaustive upstream API inventory. The status is conservative and not a claim of passing tests. Commercial hosted products, third-party libraries, and PHP syntax/source compatibility are not implied. Expand this inventory as each upstream topic is audited.",
   "references": [
     "https://laravel.com/php/docs/13.x",
@@ -25,8 +25,8 @@
       "group": "cashier",
       "kind": "package",
       "criterion": "Refund creation, inventory and detail with cross-customer denial",
-      "status": "submitted-unverified",
-      "evidence": "PR #833 plus billing_advanced.py"
+      "status": "implemented-unverified",
+      "evidence": "PR #833 plus billing_advanced.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "cashier.paddle",
@@ -57,8 +57,8 @@
       "group": "passport",
       "kind": "package",
       "criterion": "Machine credentials, scope enforcement, client revocation and inventory",
-      "status": "submitted-unverified",
-      "evidence": "PR #839 plus passport_machine.py"
+      "status": "implemented-unverified",
+      "evidence": "PR #839 plus passport_machine.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "passport.grant-matrix",
@@ -73,8 +73,8 @@
       "group": "sanctum",
       "kind": "package",
       "criterion": "Issue, restrict, rotate, revoke and expire personal tokens with owner isolation",
-      "status": "submitted-unverified",
-      "evidence": "PRs #832 and #840 plus personal_tokens.py"
+      "status": "implemented-unverified",
+      "evidence": "PRs #832 and #840 plus personal_tokens.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "sanctum.spa-auth",
@@ -97,16 +97,16 @@
       "group": "horizon",
       "kind": "package",
       "criterion": "Worker supervision, pause/resume, stale worker reporting and selected-worker authorization",
-      "status": "submitted-unverified",
-      "evidence": "PR #834 plus queue_supervision.py"
+      "status": "implemented-unverified",
+      "evidence": "PR #834 plus queue_supervision.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "horizon.failed-jobs",
       "group": "horizon",
       "kind": "package",
       "criterion": "Atomic standalone retry, grouped job retry and callback state consistency",
-      "status": "submitted-unverified",
-      "evidence": "PR #835; grouped jobs require separate acceptance"
+      "status": "implemented-unverified",
+      "evidence": "PR #835; grouped jobs require separate acceptance; merged into dev, acceptance not yet verified."
     },
     {
       "id": "horizon.dashboard-metrics",
@@ -161,8 +161,8 @@
       "group": "scout",
       "kind": "package",
       "criterion": "Create/update/delete indexing, retry, import checkpoints and task completion",
-      "status": "submitted-unverified",
-      "evidence": "PRs #798 and #806"
+      "status": "implemented-unverified",
+      "evidence": "PRs #798 and #806; merged into dev, acceptance not yet verified."
     },
     {
       "id": "scout.drivers",
@@ -185,8 +185,8 @@
       "group": "reverb",
       "kind": "package",
       "criterion": "Browser client interoperability, reconnect and authorization revocation",
-      "status": "submitted-unverified",
-      "evidence": "PR #803 plus prior browser bridge"
+      "status": "implemented-unverified",
+      "evidence": "PR #803 plus prior browser bridge; merged into dev, acceptance not yet verified."
     },
     {
       "id": "reverb.scale",
@@ -233,8 +233,8 @@
       "group": "pennant",
       "kind": "package",
       "criterion": "Multi-subject evaluation, conditional update and override inventory",
-      "status": "submitted-unverified",
-      "evidence": "PRs #805 and #809"
+      "status": "implemented-unverified",
+      "evidence": "PRs #805 and #809; merged into dev, acceptance not yet verified."
     },
     {
       "id": "pennant.storage",
@@ -249,16 +249,16 @@
       "group": "nova",
       "kind": "package",
       "criterion": "Scoped resources, validation, CRUD, filters and bulk actions",
-      "status": "submitted-unverified",
-      "evidence": "PR #799 and existing Nova modules"
+      "status": "implemented-unverified",
+      "evidence": "PR #799 and existing Nova modules; merged into dev, acceptance not yet verified."
     },
     {
       "id": "nova.export",
       "group": "nova",
       "kind": "package",
       "criterion": "Scoped export, formula-safe CSV and pagination",
-      "status": "submitted-unverified",
-      "evidence": "PR #807"
+      "status": "implemented-unverified",
+      "evidence": "PR #807; merged into dev, acceptance not yet verified."
     },
     {
       "id": "nova.ui",
@@ -273,8 +273,8 @@
       "group": "jetstream",
       "kind": "package",
       "criterion": "Team ownership, members, invitation lifecycle and active team selection",
-      "status": "submitted-unverified",
-      "evidence": "PRs #800 and #804 plus existing teams"
+      "status": "implemented-unverified",
+      "evidence": "PRs #800 and #804 plus existing teams; merged into dev, acceptance not yet verified."
     },
     {
       "id": "jetstream.security",
@@ -345,8 +345,8 @@
       "group": "mongodb",
       "kind": "package",
       "criterion": "Tenant-scoped CRUD and optimistic concurrency",
-      "status": "submitted-unverified",
-      "evidence": "PRs #801 and #808 plus mongo_store.py"
+      "status": "implemented-unverified",
+      "evidence": "PRs #801 and #808 plus mongo_store.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "mongodb.query",
@@ -385,8 +385,8 @@
       "group": "dusk",
       "kind": "package",
       "criterion": "Installed browser companion and Chromium acceptance",
-      "status": "submitted-unverified",
-      "evidence": "PR #815"
+      "status": "implemented-unverified",
+      "evidence": "PR #815; merged into dev, acceptance not yet verified."
     },
     {
       "id": "envoy.tasks",
@@ -409,8 +409,8 @@
       "group": "envoy",
       "kind": "package",
       "criterion": "Installed wheel and real SSH sandbox test",
-      "status": "submitted-unverified",
-      "evidence": "PR #816"
+      "status": "implemented-unverified",
+      "evidence": "PR #816; merged into dev, acceptance not yet verified."
     },
     {
       "id": "fortify.auth",
@@ -425,8 +425,8 @@
       "group": "fortify",
       "kind": "package",
       "criterion": "MFA enrollment, recovery, session revocation and account verification throttling",
-      "status": "submitted-unverified",
-      "evidence": "PR #850 plus accounts.py"
+      "status": "implemented-unverified",
+      "evidence": "PR #850 plus accounts.py; merged into dev, acceptance not yet verified."
     },
     {
       "id": "fortify.profile",
@@ -473,8 +473,8 @@
       "group": "head",
       "kind": "package",
       "criterion": "Preload and preconnect metadata",
-      "status": "submitted-unverified",
-      "evidence": "PR #852"
+      "status": "implemented-unverified",
+      "evidence": "PR #852; merged into dev, acceptance not yet verified."
     },
     {
       "id": "head.integration",
@@ -505,16 +505,16 @@
       "group": "homestead",
       "kind": "package",
       "criterion": "Installed distribution and actual VM smoke test",
-      "status": "submitted-unverified",
-      "evidence": "PR #823"
+      "status": "implemented-unverified",
+      "evidence": "PR #823; merged into dev, acceptance not yet verified."
     },
     {
       "id": "mix.build",
       "group": "mix",
       "kind": "package",
       "criterion": "Trusted build scripts and content-versioned asset URLs",
-      "status": "submitted-unverified",
-      "evidence": "PR #828"
+      "status": "implemented-unverified",
+      "evidence": "PR #828; merged into dev, acceptance not yet verified."
     },
     {
       "id": "mix.transform",
@@ -553,8 +553,8 @@
       "group": "octane",
       "kind": "package",
       "criterion": "Installed wheel and worker load/termination acceptance",
-      "status": "submitted-unverified",
-      "evidence": "PR #819"
+      "status": "implemented-unverified",
+      "evidence": "PR #819; merged into dev, acceptance not yet verified."
     },
     {
       "id": "pint.quality",
@@ -577,8 +577,8 @@
       "group": "pint",
       "kind": "package",
       "criterion": "Installed Ruff companion and real formatter acceptance",
-      "status": "submitted-unverified",
-      "evidence": "PR #820"
+      "status": "implemented-unverified",
+      "evidence": "PR #820; merged into dev, acceptance not yet verified."
     },
     {
       "id": "precognition.preview",
@@ -641,8 +641,8 @@
       "group": "pulse",
       "kind": "package",
       "criterion": "Route-scoped latency distribution",
-      "status": "submitted-unverified",
-      "evidence": "PR #838"
+      "status": "implemented-unverified",
+      "evidence": "PR #838; merged into dev, acceptance not yet verified."
     },
     {
       "id": "pulse.recorders",
@@ -697,8 +697,8 @@
       "group": "socialite",
       "kind": "package",
       "criterion": "GitLab login and combined provider integration",
-      "status": "submitted-unverified",
-      "evidence": "PR #831"
+      "status": "implemented-unverified",
+      "evidence": "PR #831; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.discord",
@@ -713,40 +713,40 @@
       "group": "socialite",
       "kind": "package",
       "criterion": "LinkedIn OpenID user profile",
-      "status": "submitted-unverified",
-      "evidence": "PR #844"
+      "status": "implemented-unverified",
+      "evidence": "PR #844; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.bitbucket",
       "group": "socialite",
       "kind": "package",
       "criterion": "Bitbucket confirmed primary email",
-      "status": "submitted-unverified",
-      "evidence": "PR #845"
+      "status": "implemented-unverified",
+      "evidence": "PR #845; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.x",
       "group": "socialite",
       "kind": "package",
       "criterion": "X OAuth 2.0 PKCE and confirmed_email",
-      "status": "submitted-unverified",
-      "evidence": "PR #853"
+      "status": "implemented-unverified",
+      "evidence": "PR #853; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.facebook",
       "group": "socialite",
       "kind": "package",
       "criterion": "Facebook code exchange and independent email proof",
-      "status": "submitted-unverified",
-      "evidence": "PR #854; self-service proof still required"
+      "status": "implemented-unverified",
+      "evidence": "PR #854; self-service proof still required; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.slack-oidc",
       "group": "socialite",
       "kind": "package",
       "criterion": "Slack signed ID token and nonce",
-      "status": "submitted-unverified",
-      "evidence": "PR #855"
+      "status": "implemented-unverified",
+      "evidence": "PR #855; merged into dev, acceptance not yet verified."
     },
     {
       "id": "socialite.slack-legacy",
@@ -761,8 +761,8 @@
       "group": "socialite",
       "kind": "package",
       "criterion": "One supported provider registry and documented installation for all drivers",
-      "status": "unassessed",
-      "evidence": "Current subclasses are not yet one combined catalog"
+      "status": "implemented-unverified",
+      "evidence": "PR #857 merged: unified nine-provider registry and explicit configuration; legacy Slack, Twitch and live provider testing still require assessment."
     },
     {
       "id": "socialite.linking",
@@ -801,8 +801,8 @@
       "group": "valet",
       "kind": "package",
       "criterion": "Installed distribution and live Caddy acceptance",
-      "status": "submitted-unverified",
-      "evidence": "PR #824"
+      "status": "implemented-unverified",
+      "evidence": "PR #824; merged into dev, acceptance not yet verified."
     },
     {
       "id": "ai.text",
@@ -817,24 +817,24 @@
       "group": "ai",
       "kind": "package",
       "criterion": "Bounded text streaming and token usage",
-      "status": "submitted-unverified",
-      "evidence": "PRs #842 and #848"
+      "status": "implemented-unverified",
+      "evidence": "PRs #842 and #848; merged into dev, acceptance not yet verified."
     },
     {
       "id": "ai.embeddings",
       "group": "ai",
       "kind": "package",
       "criterion": "Embedding providers, cache, storage and similarity search",
-      "status": "submitted-unverified",
-      "evidence": "PR #843 and existing vector/RAG code"
+      "status": "implemented-unverified",
+      "evidence": "PR #843 and existing vector/RAG code; merged into dev, acceptance not yet verified."
     },
     {
       "id": "ai.media",
       "group": "ai",
       "kind": "package",
       "criterion": "Speech, transcription and image generation",
-      "status": "submitted-unverified",
-      "evidence": "PRs #847 and #849"
+      "status": "implemented-unverified",
+      "evidence": "PRs #847 and #849; merged into dev, acceptance not yet verified."
     },
     {
       "id": "ai.drivers",
@@ -849,8 +849,8 @@
       "group": "ai",
       "kind": "package",
       "criterion": "Provider fakes, test assertions, error handling, usage and live billing verification",
-      "status": "unassessed",
-      "evidence": "Acceptance suite required"
+      "status": "submitted-unverified",
+      "evidence": "PR #861 adds deterministic text and embedding provider fakes; media/streaming fakes, broader provider matrix and live billing checks remain unresolved."
     },
     {
       "id": "converse.telegram",
@@ -921,32 +921,32 @@
       "group": "mcp",
       "kind": "package",
       "criterion": "Installed distribution, protocol capability and interoperable client tests",
-      "status": "submitted-unverified",
-      "evidence": "PR #811"
+      "status": "implemented-unverified",
+      "evidence": "PR #811; merged into dev, acceptance not yet verified."
     },
     {
       "id": "agent-kit.runs",
       "group": "agent-kit",
       "kind": "package",
       "criterion": "Authenticated, owner-scoped run lifecycle and inventory",
-      "status": "submitted-unverified",
-      "evidence": "PRs #830 and #836"
+      "status": "implemented-unverified",
+      "evidence": "PRs #830 and #836; merged into dev, acceptance not yet verified. Management endpoint PR #860 awaits review."
     },
     {
       "id": "agent-kit.async",
       "group": "agent-kit",
       "kind": "package",
       "criterion": "Queued agent execution and admission revalidation",
-      "status": "submitted-unverified",
-      "evidence": "PR #841"
+      "status": "implemented-unverified",
+      "evidence": "PR #841; merged into dev, acceptance not yet verified."
     },
     {
       "id": "agent-kit.recovery",
       "group": "agent-kit",
       "kind": "package",
       "criterion": "Crash reconciliation, durable execution and side-effect-safe recovery",
-      "status": "unassessed",
-      "evidence": "Queued execution explicitly leaves crashed running records for reconciliation"
+      "status": "submitted-unverified",
+      "evidence": "PR #862 adds explicit abandoned-run reconciliation after independently confirmed worker fencing; automatic crash recovery and tool idempotency remain unresolved."
     },
     {
       "id": "agent-kit.starter",
