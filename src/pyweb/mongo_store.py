@@ -14,6 +14,8 @@ def _fields(values,allowed):
         raise ValueError("Unexpected document fields")
     if any(type(v) not in (str,int,float,bool,type(None)) for v in values.values()):
         raise ValueError("Only JSON scalar field values supported")
+    if any(type(v) is int and not -(2**63)<=v<2**63 for v in values.values()):
+        raise ValueError("Integer outside BSON range")
     if len(json.dumps(values,allow_nan=False).encode())>65536:
         raise ValueError("Document too large")
     return deepcopy(values)
