@@ -120,6 +120,13 @@ class RedisCache:
         values=self.client.mget([self.prefix+key for key in keys])
         return {key:default if value is None else json.loads(value) for key,value in zip(keys,values,strict=True)}
 
+    def forget_many(self,keys):
+        """Delete selected cache keys in one Redis operation."""
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        if not keys:return 0
+        return self.client.delete(*(self.prefix+key for key in keys))
+
     @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
