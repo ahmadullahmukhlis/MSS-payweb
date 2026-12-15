@@ -20,6 +20,17 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def prune(self,*,limit=500):
+        """Remove up to limit expired entries under one lock."""
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid cache prune limit")
+        with self._lock:
+            now=time.monotonic()
+            from itertools import islice
+            keys=list(islice((key for key,entry in self._data.items() if entry[1]<=now),limit))
+            for key in keys:del self._data[key]
+            return len(keys)
+
     def forget_many(self,keys):
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid cache key selection")
