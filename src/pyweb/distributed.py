@@ -86,6 +86,15 @@ class DatabaseCache:
     @observed('cache','forget')
     def forget(self,key):
         with self.db.transaction() as s: s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key)))
+    def forget_many(self,keys):
+        """Delete a bounded selection in one namespace-scoped transaction."""
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        qualified=[self._key(key) for key in keys]
+        if not qualified:return 0
+        with self.db.transaction() as session:
+            return session.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified))).rowcount
+
     def prune_namespace(self,*,limit=500):
         """Prune expired rows in this namespace with a bounded selection."""
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
