@@ -71,6 +71,9 @@ class Agent:
         if max_tool_calls is not None and (type(max_tool_calls) is not int or not 0<=max_tool_calls<=max_steps):
             raise ValueError('Invalid tool call budget')
         self.max_tool_calls=max_steps if max_tool_calls is None else max_tool_calls
+        from collections.abc import Mapping
+        if tools is not None and not isinstance(tools,Mapping):
+            raise TypeError("Expected a mapping of tool names to handlers")
         self.provider,self.tools,self.max_steps=provider,dict(tools or {}),max_steps
         self.max_context_bytes,self.max_tool_bytes=max_context_bytes,max_tool_bytes
         if len(self.tools)>32:
