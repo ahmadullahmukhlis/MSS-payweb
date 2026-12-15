@@ -123,7 +123,9 @@ class AsyncEvents:
         results=[]
         for fn in tuple(self.listeners.get(event,())):
             if inspect.iscoroutinefunction(fn): results.append(await fn(payload))
-            else: results.append(await asyncio.to_thread(fn,payload))
+            else:
+                result=await asyncio.to_thread(fn,payload)
+                results.append(await result if inspect.isawaitable(result) else result)
         return results
 
 def discover_providers(*,allowlist):
