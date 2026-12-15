@@ -181,6 +181,15 @@ class Queue:
             return s.execute(update(Job).where(Job.id==id,Job.state=="pending",Job.group_id.is_(None))
                 .values(available=int(time.time())+delay)).rowcount==1
 
+    def reschedule_at(self,id,when):
+        """Move an unclaimed standalone job to an aware datetime."""
+        from datetime import datetime
+        import math
+        if not isinstance(when,datetime) or when.utcoffset() is None:
+            raise ValueError("Expected timezone-aware datetime")
+        delay=max(0,math.ceil(when.timestamp()-int(time.time())))
+        return self.reschedule(id,delay)
+
     def retry(self,id):
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
         from .queue_callbacks import lock_group,settle_locked
