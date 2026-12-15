@@ -189,7 +189,7 @@ class S3Storage:
         params={"Bucket":self.bucket,"Key":self.key(name)}
         if content_type is not None:
             import re
-            if not isinstance(content_type,str) or not re.fullmatch(r"[A-Za-z0-9!#    def temporary_url(self, name, *, expires=300):^_.+-]+/[A-Za-z0-9!#    def temporary_url(self, name, *, expires=300):^_.+-]+",content_type):
+            if not isinstance(content_type,str) or len(content_type)>255 or not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+",content_type):
                 raise ValueError("Invalid content type")
             params["ContentType"]=content_type
         return self.client.generate_presigned_url("put_object",Params=params,ExpiresIn=expires,HttpMethod="PUT")
