@@ -152,6 +152,10 @@ class Storage:
         info = path.stat()
         return {'size': info.st_size, 'modified_at': info.st_mtime}
 
+    def size(self,name):
+        """Return the stored file's byte size without reading its contents."""
+        return self.metadata(name)["size"]
+
     def copy(self, source, destination, *, overwrite=True, max_bytes=None):
         with self.open_read(source) as stream:
             return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
