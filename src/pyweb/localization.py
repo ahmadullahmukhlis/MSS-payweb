@@ -68,6 +68,12 @@ class Translator:
                 "missing":sorted(expected.keys()-actual.keys()),
                 "extra":sorted(actual.keys()-expected.keys())}
 
+    def parameters(self,key,*,locale=None):
+        """Return distinct placeholders in the resolved translation."""
+        language=self.source_locale(key,locale=locale)
+        if language is None:return []
+        return sorted(set(_PARAMETER.findall(self.catalog(language)[key])))
+
     def parameter_mismatches(self,locale,*,reference=None):
         """Report missing and additional placeholders in shared translation keys."""
         reference=self.fallback if reference is None else reference
