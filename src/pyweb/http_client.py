@@ -140,6 +140,8 @@ class ServiceHttp:
 
             yield response, bounded_chunks(response.iter_raw(), max_bytes=max_bytes)
 
+    def head(self,path,**kwargs):return self.request('HEAD',path,**kwargs)
+    def options(self,path,**kwargs):return self.request('OPTIONS',path,**kwargs)
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
     def post(self,path,**kwargs):return self.request('POST',path,**kwargs)
     def put(self,path,**kwargs):return self.request('PUT',path,**kwargs)
