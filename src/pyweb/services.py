@@ -79,7 +79,18 @@ class RedisCache:
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
     def listen(self,event,listener): self._listeners[event].append(listener)
-    def dispatch(self,event,payload=None): return [fn(payload) for fn in self._listeners[event]]
+    def forget(self,event,listener=None):
+        """Remove an event's listeners or one exact callable registration."""
+        if listener is None:return len(self._listeners.pop(event,()))
+        current=self._listeners.get(event,[])
+        remaining=[fn for fn in current if fn is not listener]
+        removed=len(current)-len(remaining)
+        if remaining:self._listeners[event]=remaining
+        else:self._listeners.pop(event,None)
+        return removed
+
+    def dispatch(self,event,payload=None):
+        return [fn(payload) for fn in tuple(self._listeners.get(event,()))]
 class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback): self._rules[ability]=callback
