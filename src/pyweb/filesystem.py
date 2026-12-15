@@ -125,7 +125,9 @@ class Storage:
             result=float(value)
             if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
             return result
-        return json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+        value=json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+        json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
+        return value
 
     def get_text(self,name,*,max_bytes=1024*1024):
         """Read a bounded local file as strict UTF-8."""
