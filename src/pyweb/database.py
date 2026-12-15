@@ -229,6 +229,13 @@ class Query:
     def value(self,column):
         from .query_extensions import value
         return value(self,column)
+    def sole_value(self,name):
+        """Return one column value only if the scoped query has exactly one row."""
+        from .orm_tools import column
+        attr=column(self.model,name)
+        row=self.sole()
+        return getattr(row,attr.key)
+
     def distinct_values(self,column):
         from .query_extensions import distinct_values
         return distinct_values(self,column)
