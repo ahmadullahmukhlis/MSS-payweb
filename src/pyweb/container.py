@@ -141,6 +141,11 @@ class Container:
         with self._lock:
             return tuple(dict.fromkeys((*self._bindings,*self._instances)))
 
+    def catalog(self):
+        """Snapshot dependency keys and configured lifetimes without resolution."""
+        with self._lock:
+            return {key:self.lifetime(key) for key in self.keys()}
+
     def resolve_many(self,keys):
         """Resolve a bounded explicit selection in one container context."""
         if not isinstance(keys,(tuple,list)) or len(keys)>100:
