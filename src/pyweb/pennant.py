@@ -46,6 +46,10 @@ class Features:
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
 
+    def inactive_names(self,subject,principal,*,names=None):
+        """Return disabled feature names in catalog or selection order."""
+        return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if not enabled]
+
     def all_active(self,subject,principal,*,names):
         snapshot=self.snapshot(subject,principal,names=names)
         if not snapshot:raise ValueError("Expected at least one feature")
