@@ -39,7 +39,10 @@ class Translator:
                             if key in result:raise ValueError("Duplicate translation key")
                             result[key]=value
                         return result
-                    data = json.loads(path.read_text(encoding='utf-8'),object_pairs_hook=unique_pairs)
+                    with path.open("rb") as stream:
+                        raw=stream.read(4*1024*1024+1)
+                    if len(raw)>4*1024*1024:raise ValueError("Translation catalog exceeds byte budget")
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
                     if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
                         raise ValueError('Translation catalog must map keys to strings')
                 self._cache[locale] = MappingProxyType(data)
