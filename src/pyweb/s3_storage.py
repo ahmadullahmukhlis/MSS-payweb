@@ -132,6 +132,18 @@ class S3Storage:
             names.append(name)
         return {'files': names, 'next_cursor': result.get('NextContinuationToken') if result.get('IsTruncated') else None}
 
+    def temporary_upload_url(self,name,*,expires=300,content_type=None):
+        """Presign a PUT for one validated object key."""
+        if type(expires) is not int or not 1<=expires<=3600:
+            raise ValueError("Expiry must be between 1 and 3600 seconds")
+        params={"Bucket":self.bucket,"Key":self.key(name)}
+        if content_type is not None:
+            import re
+            if not isinstance(content_type,str) or not re.fullmatch(r"[A-Za-z0-9!#    def temporary_url(self, name, *, expires=300):^_.+-]+/[A-Za-z0-9!#    def temporary_url(self, name, *, expires=300):^_.+-]+",content_type):
+                raise ValueError("Invalid content type")
+            params["ContentType"]=content_type
+        return self.client.generate_presigned_url("put_object",Params=params,ExpiresIn=expires,HttpMethod="PUT")
+
     def temporary_url(self, name, *, expires=300):
         if type(expires) is not int or not 1 <= expires <= 3600:
             raise ValueError('Expiry must be between 1 and 3600 seconds')
