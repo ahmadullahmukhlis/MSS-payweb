@@ -176,6 +176,15 @@ class Queue:
             return s.execute(update(Job).where(Job.id==id,Job.state=='pending',Job.group_id.is_(None))
                 .values(state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount==1
 
+    def cancel_many(self,ids):
+        """Cancel selected unclaimed standalone jobs in one transaction."""
+        if not isinstance(ids,(tuple,list)) or len(ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid job selection")
+        if not ids:return 0
+        with self.db.transaction() as session:
+            return session.execute(update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
+                state="cancelled",error=None,lease_token=None,lease_until=None)).rowcount
+
     def reschedule(self,id,delay):
         """Reschedule an unclaimed standalone job without resetting its attempts."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
