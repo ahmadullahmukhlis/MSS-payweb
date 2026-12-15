@@ -36,7 +36,7 @@ class AdminResources:
         if user is None:raise HTTPException(401,'Authentication required')
         resource=self.resources.get(name)
         if resource is None or resource.authorize(user,"list") is not True:raise HTTPException(404,"Resource unavailable")
-        if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
         predicate=resource.scope(user)
         if predicate is None:raise HTTPException(403,"Row scope required")
         columns=[getattr(resource.model,f) for f in resource.fields]
@@ -54,7 +54,7 @@ def admin_router(service,current_user):
         response.headers["Cache-Control"]="no-store"
         return service.list_resources(user)
     @router.get("/{name}")
-    def listing(name:str,response:Response,after:int=Query(0,ge=0),limit:int=Query(20,ge=1,le=100),user=Depends(current_user)):
+    def listing(name:str,response:Response,after:int=Query(0,ge=0,lt=2**63),limit:int=Query(20,ge=1,le=100),user=Depends(current_user)):
         response.headers["Cache-Control"]="no-store"
         return service.page(user,name,after=after,limit=limit)
     return router
