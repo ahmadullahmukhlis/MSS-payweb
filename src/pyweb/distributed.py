@@ -1,3 +1,4 @@
+from sqlalchemy import func
 """Shared database services. Deploy on a shared PostgreSQL database in production."""
 from .watcher_hooks import observed, run_scheduled
 import json, time, secrets
@@ -115,7 +116,8 @@ class DatabaseCache:
     def clear(self):
         """Remove all entries in this cache namespace, not other namespaces."""
         with self.db.transaction() as session:
-            return session.execute(delete(CacheEntry).where(CacheEntry.key.startswith(self.namespace+":",autoescape=True))).rowcount
+            prefix=self.namespace+":"
+            return session.execute(delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix)).rowcount
 
     def prune_namespace(self,*,limit=500):
         """Prune expired rows in this namespace with a bounded selection."""
