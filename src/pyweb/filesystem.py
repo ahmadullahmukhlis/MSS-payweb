@@ -85,6 +85,13 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def put_text(self,name,text,*,max_bytes=1024*1024,overwrite=True):
+        """Write UTF-8 text using atomic bounded storage publication."""
+        if not isinstance(text,str):raise TypeError("Expected text")
+        if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
+        if len(text)>max_bytes:raise ValueError("Storage byte limit exceeded")
+        return self.put_stream(name,(text.encode("utf-8"),),max_bytes=max_bytes,overwrite=overwrite)
+
     def get_text(self,name,*,max_bytes=1024*1024):
         """Read a bounded local file as strict UTF-8."""
         return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
