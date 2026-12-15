@@ -18,7 +18,7 @@ def where_like(query, name, pattern, *, insensitive=False):
 
 
 def offset(query, amount):
-    if type(amount) is not int or amount < 0:
+    if type(amount) is not int or not 0 <= amount < 2**63:
         raise ValueError("Expected nonnegative integer offset")
     return query._new(query.statement.offset(amount))
 
