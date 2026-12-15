@@ -100,6 +100,26 @@ class S3Storage:
         if len(text)>max_bytes:raise ValueError("Storage byte limit exceeded")
         return self.put_stream(name,(text.encode("utf-8"),),max_bytes=max_bytes,content_type=content_type)
 
+    def read_range(self,name,offset,length):
+        """Read at most length bytes using an inclusive S3 Range header."""
+        if type(offset) is not int or type(length) is not int or not 0<=offset<2**63 or not 0<=length<=16*1024*1024 or offset+length>2**63:
+            raise ValueError("Invalid byte range")
+        key=self.key(name)
+        if length==0:return b""
+        response=self.client.get_object(Bucket=self.bucket,Key=key,Range=f"bytes={offset}-{offset+length-1}")
+        body=response["Body"]
+        try:
+            import re
+            match=re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)",response.get("ContentRange",""))
+            if match is None or int(match[1])!=offset or not offset<=int(match[2])<offset+length:
+                raise ValueError("Unexpected object content range")
+            expected=int(match[2])-offset+1
+            data=body.read(expected+1)
+            if len(data)!=expected:raise ValueError("Unexpected object range length")
+            return data
+        finally:
+            body.close()
+
     def get_text(self,name,*,max_bytes=1024*1024):
         """Read bounded S3 object bytes and decode strict UTF-8."""
         return self.get_bounded(name,max_bytes=max_bytes).decode("utf-8",errors="strict")
