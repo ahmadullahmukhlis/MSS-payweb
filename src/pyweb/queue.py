@@ -34,7 +34,7 @@ class Queue:
         if type(history) is not bool or type(supervision) is not bool: raise ValueError('Expected boolean queue settings')
         self.supervision_enabled=supervision; self._supervisor=None
         self.history_enabled=history; self.worker_id=secrets.token_hex(16)
-        if type(max_attempts) is not int or type(lease_seconds) is not int or max_attempts<1 or lease_seconds<1: raise ValueError('Invalid queue settings')
+        if type(max_attempts) is not int or type(lease_seconds) is not int or not 1<=max_attempts<=2**31-1 or not 1<=lease_seconds<=2**31-1: raise ValueError('Invalid queue settings')
         self.db=db; self.handlers={}; self.context_handlers=set(); self.max_attempts=max_attempts; self.lease_seconds=lease_seconds
     def register(self,name,handler,*,with_context=False):
         if not isinstance(name,str) or not name.strip() or len(name)>200 or any(ord(c)<32 or ord(c)==127 for c in name) or not callable(handler) or type(with_context) is not bool:
