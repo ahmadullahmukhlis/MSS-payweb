@@ -44,6 +44,17 @@ class Cache:
             self._data[key]=(entry[0],now+ttl)
             return True
 
+    def ttl(self,key):
+        """Return remaining seconds, or None for a missing or expired key."""
+        with self._lock:
+            entry=self._data.get(key)
+            if entry is None:return None
+            remaining=entry[1]-time.monotonic()
+            if remaining<=0:
+                self._data.pop(key,None)
+                return None
+            return remaining
+
     def prune(self,*,limit=500):
         """Remove up to limit expired entries under one lock."""
         if type(limit) is not int or not 1<=limit<=10000:
