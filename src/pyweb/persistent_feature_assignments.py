@@ -22,6 +22,18 @@ class Assignments:
         if type(enabled) is not bool:raise ValueError("Expected boolean")
         with self.db.transaction() as s:
             s.merge(FeatureAssignment(feature=feature,subject=subject,enabled=enabled))
+    def set_many(self,subject,assignments):
+        """Validate the entire feature assignment batch before persistence."""
+        if not isinstance(assignments,dict) or not 1<=len(assignments)<=100:
+            raise ValueError("Invalid assignment batch")
+        for feature,enabled in assignments.items():
+            self.validate(feature,subject)
+            if type(enabled) is not bool:raise ValueError("Expected boolean")
+        with self.db.transaction() as s:
+            for feature,enabled in assignments.items():
+                s.merge(FeatureAssignment(feature=feature,subject=subject,enabled=enabled))
+        return len(assignments)
+
     def enabled(self,feature,subject,*,default=False):
         self.validate(feature,subject)
         if type(default) is not bool:raise ValueError("Expected boolean default")
