@@ -89,9 +89,12 @@ def agent_kit_router(auth, registry, runs, admit):
         return Response(status_code=204,headers=SAFE)
 
     @router.get("/runs/summary")
-    def summary(response:Response,user=Depends(auth.current_user)):
+    def summary(response:Response,include_empty:bool=False,user=Depends(auth.current_user)):
         response.headers.update(SAFE)
-        return {"counts":run_counts(runs,owner_for(user))}
+        counts=run_counts(runs,owner_for(user))
+        if include_empty:
+            counts={state:counts.get(state,0) for state in ("pending","running","completed","failed")}
+        return {"counts":counts}
 
     @router.get("/runs/{identity}")
     def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
