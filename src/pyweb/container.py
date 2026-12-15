@@ -34,6 +34,13 @@ class Container:
         with self._lock:
             self._instances[key] = value
 
+    def instance_if(self,key,value):
+        """Register a prebuilt default instance only when no binding exists."""
+        with self._lock:
+            if self.bound(key):return False
+            self.instance(key,value)
+            return True
+
     def bound(self,key):
         with self._lock:
             return key in self._bindings or key in self._instances
