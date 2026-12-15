@@ -120,11 +120,15 @@ class Documents:
         """Check existence without retrieving user document fields."""
         return self.collection.find_one(self._scope(identity),{"_id":1}) is not None
 
-    def count(self,*,filters=None):
+    def count(self,*,filters=None,present_fields=None):
         """Count documents within the tenant using optional scalar equality filters."""
         query={"tenant":self.tenant}
         if filters is not None:
             query.update(_fields(filters,self.fields))
+        if present_fields is not None:
+            if not isinstance(present_fields,(list,tuple)) or not 1<=len(present_fields)<=64 or any(not isinstance(f,str) or f not in self.fields for f in present_fields) or len(set(present_fields))!=len(present_fields):
+                raise ValueError("Invalid field selection")
+            query={"$and":[query,{f:{"$exists":True} for f in present_fields}]}
         return self.collection.count_documents(query)
     def page(self,*,after=None,limit=20,filters=None,descending=False):
         if type(descending) is not bool:raise ValueError("Invalid sort direction")
