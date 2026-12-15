@@ -39,6 +39,18 @@ class EmbeddingCache:
         with self._lock:
             return key in self._data and (self.ttl_seconds is None or time.monotonic()<self._expires[key])
 
+    def resize(self,capacity):
+        """Change capacity under lock and evict the oldest entries first."""
+        if type(capacity) is not int or not 1<=capacity<=4096:raise ValueError("Invalid cache capacity")
+        with self._lock:
+            self.max_entries=capacity
+            removed=0
+            while len(self._data)>capacity:
+                key,_=self._data.popitem(last=False)
+                self._expires.pop(key,None)
+                removed+=1
+            return removed
+
     def stats(self):
         """Process-local counters; misses count lookup attempts, including provider failures."""
         with self._lock:
