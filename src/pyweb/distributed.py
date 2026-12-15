@@ -106,7 +106,8 @@ class DatabaseCache:
 class Leases:
     def __init__(self, db): self.db=db
     def acquire(self,key,ttl):
-        if ttl<1 or len(key)>255: raise ValueError('Invalid lease')
+        if not isinstance(key,str) or not 1<=len(key)<=255 or type(ttl) is not int or not 1<=ttl<=86400:
+            raise ValueError('Invalid lease')
         owner=secrets.token_hex(24); now=int(time.time())
         try:
             with self.db.transaction() as s:
