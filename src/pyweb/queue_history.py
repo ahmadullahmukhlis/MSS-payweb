@@ -19,14 +19,17 @@ def record(session,worker,outcome,started):
         runtime_ms=max(0,int((time.monotonic()-started)*1000))))
 
 
-def history(db,minutes=60,*,worker=None,outcome=None):
+def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None):
     if type(minutes) is not int or not 1<=minutes<=1440:
         raise ValueError('History window must be 1 to 1440 minutes')
     if worker is not None:
         import re
         if not isinstance(worker,str) or not re.fullmatch(r"[a-f0-9]{32}",worker):raise ValueError("Invalid worker identity")
     if outcome is not None and outcome not in ("done","failed","retried"):raise ValueError("Invalid outcome")
-    end=int(time.time())//60
+    now=int(time.time())//60
+    if end_minute is not None and (type(end_minute) is not int or not 0<=end_minute<=now):
+        raise ValueError("Invalid history end minute")
+    end=now if end_minute is None else end_minute
     start=end-minutes+1
     valid=QueueAttempt.minute.between(start,end)
     if worker is not None:valid=valid & (QueueAttempt.worker==worker)
