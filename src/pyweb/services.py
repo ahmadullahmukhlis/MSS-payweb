@@ -147,6 +147,10 @@ class RedisCache:
         raw=self.client.getdel(self.prefix+key)
         return default if raw is None else json.loads(raw)
 
+    def has(self,key):
+        """Check key existence without decoding its stored value."""
+        return bool(self.client.exists(self.prefix+key))
+
     def touch(self,key,ttl=60):
         """Renew a live Redis key without reading or replacing its value."""
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
