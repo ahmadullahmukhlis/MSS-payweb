@@ -93,6 +93,9 @@ RULES={
     'lte': (True, lambda v,d,p: _number(v) is not None and _number(d.get(p)) is not None and _number(v)<=_number(d[p])),
     'before': (True, lambda v,d,p: _date(v) and _date(p) and v<p),
     'after': (True, lambda v,d,p: _date(v) and _date(p) and v>p),
+    'before_or_equal': (True, lambda v,d,p: _date(v) and v<=p),
+    'after_or_equal': (True, lambda v,d,p: _date(v) and v>=p),
+    'date_equals': (True, lambda v,d,p: _date(v) and v==p),
 }
 
 def compile_extra(spec):
@@ -104,7 +107,7 @@ def compile_extra(spec):
     if name in ('digits','min_digits','max_digits','size'):_positive(param)
     if name in ('digits_between','between'):_bounds(param)
     if name=='multiple_of':_step(param)
-    if name in ('before','after') and not _date(param):raise ValueError('Invalid date bound')
+    if name in ('before','after','before_or_equal','after_or_equal','date_equals') and not _date(param):raise ValueError('Invalid date bound')
     from .validation import Rule
     def validate(value,data):
         try:return bool(check(value,data,param))
