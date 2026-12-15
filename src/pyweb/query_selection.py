@@ -56,13 +56,15 @@ def where_date(query, name, day):
 
 
 def where_year(query, name, year):
-    if type(year) is not int or not 1 <= year <= 9998:
+    if type(year) is not int or not 1 <= year <= 9999:
         raise ValueError("Invalid year")
     from sqlalchemy import Date, DateTime
     attr = column(query.model, name)
     if isinstance(attr.type, DateTime):
+        if year==9999:return query.filter(attr>=datetime(year,1,1),attr<=datetime.max)
         return query.filter(attr >= datetime(year, 1, 1), attr < datetime(year + 1, 1, 1))
     if isinstance(attr.type, Date):
+        if year==9999:return query.filter(attr>=date(year,1,1),attr<=date.max)
         return query.filter(attr >= date(year, 1, 1), attr < date(year + 1, 1, 1))
     raise TypeError("Expected date or datetime column")
 
