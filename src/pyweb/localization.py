@@ -45,6 +45,12 @@ class Translator:
                     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
                     if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
                         raise ValueError('Translation catalog must map keys to strings')
+                    try:
+                        for key,value in data.items():
+                            key.encode("utf-8")
+                            value.encode("utf-8")
+                    except UnicodeEncodeError:
+                        raise ValueError("Invalid Unicode in translation catalog") from None
                 self._cache[locale] = MappingProxyType(data)
             return self._cache[locale]
 
