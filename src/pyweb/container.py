@@ -120,6 +120,13 @@ class Container:
             finally:
                 self._resolving.reset(token)
 
+    def lifetime(self,key):
+        """Return registered lifetime without invoking a factory."""
+        with self._lock:
+            if key in self._bindings:return self._bindings[key][1]
+            if key in self._instances:return "instance"
+            raise KeyError(key)
+
     def keys(self):
         """Snapshot explicit instance and factory registrations without resolving them."""
         with self._lock:
