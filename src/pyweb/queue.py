@@ -47,8 +47,12 @@ class Queue:
         if renewed and self._supervisor is not None: self._supervisor.touch(self.worker_id)
         return renewed
     def dispatch(self,name,payload=None,delay=0,*,session=None):
-        if name not in self.handlers: raise ValueError('Unknown job')
-        def insert(s): return Job.create(s,name=name,payload=json.dumps(payload),available=int(time.time())+delay).id
+        if not isinstance(name,str) or name not in self.handlers: raise ValueError('Unknown job')
+        if type(delay) is not int or not 0<=delay<=365*86400: raise ValueError('Invalid job delay')
+        try: raw=json.dumps(payload,allow_nan=False)
+        except (TypeError,ValueError,RecursionError) as exc: raise ValueError('Invalid job payload') from exc
+        if len(raw.encode('utf-8'))>1048576: raise ValueError('Job payload too large')
+        def insert(s): return Job.create(s,name=name,payload=raw,available=int(time.time())+delay).id
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
     def _group(self,jobs,*,chain,session=None,on_success=None,on_failure=None,on_finally=None):
