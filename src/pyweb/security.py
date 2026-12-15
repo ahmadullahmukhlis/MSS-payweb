@@ -1,7 +1,7 @@
 """Application secrets, signed values and server-side browser sessions."""
 import base64, hashlib, hmac, json, secrets, time, re
 from cryptography.fernet import Fernet, MultiFernet
-from sqlalchemy import String, Integer, ForeignKey, delete
+from sqlalchemy import String, Integer, ForeignKey, delete, select, func
 from sqlalchemy.orm import Mapped, mapped_column
 from fastapi import HTTPException, Request, Response
 from .database import Model
@@ -79,6 +79,13 @@ class Sessions:
             conditions.append(BrowserSession.digest!=digest(except_token))
         with self.db.transaction() as s:
             return s.execute(delete(BrowserSession).where(*conditions)).rowcount
+
+    def active_count(self,user_id):
+        """Count unexpired sessions for a trusted account identity."""
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(BrowserSession).where(
+                BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
 
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
