@@ -64,6 +64,14 @@ class DatabaseCache:
         with self.db.transaction() as s:
             row=s.get(CacheEntry,self._key(key))
             return json.loads(row.value) if row and row.expires>time.time() else default
+    def pull(self,key,default=None):
+        """Read and delete an active entry with one SQL DELETE RETURNING."""
+        now=int(time.time())
+        with self.db.transaction() as s:
+            row=s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key),
+                CacheEntry.expires>now).returning(CacheEntry.value)).first()
+            return default if row is None else json.loads(row[0])
+
     @observed('cache','forget')
     def forget(self,key):
         with self.db.transaction() as s: s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key)))
