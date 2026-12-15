@@ -112,6 +112,19 @@ class RedisCache:
         raw=self.client.getdel(self.prefix+key)
         return default if raw is None else json.loads(raw)
 
+    def put_many(self,values,ttl=60):
+        """Preflight all values, then publish using a Redis transaction."""
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values):
+            raise ValueError("Invalid cache batch")
+        if type(ttl) is not int or not 1<=ttl<=31536000:
+            raise ValueError("Invalid TTL")
+        encoded={self.prefix+key:json.dumps(value,allow_nan=False) for key,value in values.items()}
+        if not encoded:return 0
+        with self.client.pipeline(transaction=True) as pipe:
+            for key,value in encoded.items():pipe.set(key,value,ex=ttl)
+            pipe.execute()
+        return len(encoded)
+
     def get_many(self,keys,default=None):
         """Read selected keys in one Redis MGET operation."""
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
