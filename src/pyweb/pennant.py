@@ -1,5 +1,6 @@
 """Application feature definitions using persistent assignments and deterministic rollout."""
 from dataclasses import dataclass
+from types import MappingProxyType
 from .feature_rollout import FeatureRollout
 from .persistent_feature_assignments import FeatureAssignment,Assignments
 from sqlalchemy import select
@@ -19,6 +20,7 @@ class Features:
         for name,feature in self.definitions.items():
             Assignments.validate(name,"validation")
             if not isinstance(feature,Feature):raise TypeError("Expected Feature")
+        self.definitions=MappingProxyType(self.definitions)
         self.rollout=FeatureRollout(db,namespace=namespace)
 
     def snapshot(self,subject,principal,*,names=None):
