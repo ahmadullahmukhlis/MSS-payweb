@@ -9,7 +9,7 @@ def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset
     if len(keys)!=1 or keys[0].type.python_type is not int:raise ValueError("Integer primary key required")
     pk=getattr(model,inspect(model).get_property_by_column(keys[0]).key)
     predicate=scope(principal)
-    if predicate is None:raise PermissionError("Scope required")
+    if predicate is None or type(predicate) is bool:raise PermissionError("Scope required")
     hits=engine.search(term,limit=limit,offset=offset)
     if not isinstance(hits,list) or len(hits)>limit:raise ValueError('Invalid search hit inventory')
     ids=[];seen=set()
