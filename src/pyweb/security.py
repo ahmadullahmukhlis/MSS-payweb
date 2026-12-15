@@ -14,6 +14,15 @@ class Encryption:
     def decrypt(self,token,ttl=None): return self.engine.decrypt(token.encode(),ttl=ttl)
     def rotate(self,token): return self.engine.rotate(token.encode()).decode()
 
+    def encrypt_text(self,value):
+        """Encrypt a Unicode string encoded as UTF-8."""
+        if not isinstance(value,str):raise TypeError("Expected text")
+        return self.encrypt(value.encode("utf-8"))
+
+    def decrypt_text(self,token,ttl=None):
+        """Decrypt text with the configured key ring and optional lifetime."""
+        return self.decrypt(token,ttl=ttl).decode("utf-8",errors="strict")
+
     def encrypt_json(self,value):
         """Encrypt JSON-compatible application data using the configured key ring."""
         return self.encrypt(json.dumps(value,allow_nan=False,separators=(",",":")).encode("utf-8"))
