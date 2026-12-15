@@ -111,9 +111,11 @@ class Validator:
         self.fields = {}
         self.reject_unknown = reject_unknown
         self.presence = {}
+        self.bail_fields=set()
         for field, specs in schema.items():
             specs = specs.split('|') if isinstance(specs, str) else tuple(specs)
             conditions, ordinary = _presence_rules(specs)
+            if 'bail' in ordinary:self.bail_fields.add(field)
             required = 'required' in ordinary
             nullable = 'nullable' in ordinary
             present = 'present' in ordinary
@@ -121,7 +123,7 @@ class Validator:
             if sometimes and (conditions or present):
                 raise ValueError('sometimes conflicts with conditional presence rules')
             self.presence[field] = (present, conditions)
-            self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present')))
+            self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present', 'bail')))
 
     def validate(self, data):
         if not isinstance(data, Mapping):
@@ -148,7 +150,7 @@ class Validator:
             for rule in rules:
                 if not rule.check(value, data):
                     errors.setdefault(field, []).append(rule.message)
-                    if self.stop_on_first:break
+                    if self.stop_on_first or field in self.bail_fields:break
             if field not in errors:
                 result[field] = value
         if errors:
