@@ -86,6 +86,14 @@ class ServiceHttp:
             if name in headers:del headers[name]
         return self._clone(headers=tuple(headers.multi_items()))
 
+    def accept(self,media_type):
+        """Select one explicit media type on a borrowed client variant."""
+        import re
+        if not isinstance(media_type,str) or len(media_type)>255 or not re.fullmatch(r"(?:[A-Za-z0-9!#$&^_.+-]+|\*)/(?:[A-Za-z0-9!#$&^_.+-]+|\*)",media_type):
+            raise ValueError("Invalid media type")
+        if media_type.startswith("*/") and media_type!="*/*":raise ValueError("Invalid media type")
+        return self.with_headers({"Accept":media_type})
+
     def accept_text(self):
         """Request plain text without changing the original client options."""
         return self.with_headers({"Accept":"text/plain"})
