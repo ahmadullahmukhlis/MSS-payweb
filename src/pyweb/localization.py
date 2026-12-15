@@ -53,6 +53,11 @@ class Translator:
             if path.name==locale+".json":locales.add(locale)
         return sorted(locales)
 
+    def keys(self,locale,*,prefix=None):
+        """Return sorted exact-catalog keys with optional literal prefix matching."""
+        if prefix is not None and not isinstance(prefix,str):raise ValueError("Invalid translation prefix")
+        return sorted(key for key in self.catalog(locale) if prefix is None or key.startswith(prefix))
+
     def coverage(self,locale,*,reference=None):
         """Return exact-catalog key coverage against an explicit reference."""
         reference=self.fallback if reference is None else reference
