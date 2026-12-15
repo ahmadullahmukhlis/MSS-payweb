@@ -259,6 +259,12 @@ class Collection:
         for item in self:(yes if callback(item) else no).append(item)
         return Collection(yes),Collection(no)
     def reduce(self,callback,initial):return reduce(callback,self,initial)
+    def implode(self,separator="",*,key=None):
+        """Join selected string values without silently coercing nulls or objects."""
+        if not isinstance(separator,str):raise TypeError("Expected string separator")
+        values=map(_selector(key),self)
+        return separator.join(values)
+
     def sum(self,key=None):return sum(map(_selector(key),self))
     def average(self,key=None):return mean(map(_selector(key),self)) if self._items else None
     def min(self,key=None,default=None):return min(map(_selector(key),self),default=default)
