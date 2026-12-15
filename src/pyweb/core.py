@@ -29,15 +29,19 @@ class Router(APIRouter):
         return self.match(["GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"],path,handler,**kwargs)
 
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
-    def resource(self, path, controller, *, name=None, only=None, except_actions=None):
+    def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
         if not path.startswith('/') or path == '/' or '{' in path or '}' in path:
             raise ValueError('Resource path must be a static, non-root path')
         path = path.rstrip('/')
         name = name or path.strip('/').replace('/', '.')
+        import re
+        if not isinstance(parameter,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}",parameter):
+            raise ValueError("Invalid resource identifier parameter")
+        suffix="/{"+parameter+"}"
         actions = {'index': ('GET', ''), 'store': ('POST', ''),
-                   'show': ('GET', '/{id}'), 'update': ('PUT', '/{id}'),
-                   'destroy': ('DELETE', '/{id}'), 'partial_update': ('PATCH', '/{id}')}
+                   'show': ('GET', suffix), 'update': ('PUT', suffix),
+                   'destroy': ('DELETE', suffix), 'partial_update': ('PATCH', suffix)}
         selected = tuple(action for action in actions if action != 'partial_update' or callable(getattr(controller, action, None))) if only is None else tuple(only)
         if except_actions is not None:
             if only is not None:
