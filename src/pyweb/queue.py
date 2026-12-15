@@ -172,6 +172,16 @@ class Queue:
             row=session.execute(select(*fields).where(Job.id==id)).mappings().first()
             return None if row is None else dict(row)
 
+    def status_many(self,ids):
+        """Return metadata for selected job IDs without exposing payloads."""
+        if not isinstance(ids,(tuple,list)) or len(ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid job selection")
+        if not ids:return {}
+        fields=(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id,Job.chain_step)
+        with self.db.transaction() as session:
+            rows={row["id"]:dict(row) for row in session.execute(select(*fields).where(Job.id.in_(ids))).mappings()}
+        return {id:rows.get(id) for id in ids}
+
     def cancel(self,id):
         """Cancel an unclaimed standalone job without interfering with group callbacks."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
