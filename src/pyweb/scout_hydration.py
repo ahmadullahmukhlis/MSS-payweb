@@ -4,7 +4,7 @@ from .database import Model
 from .scout import MeiliEngine
 def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
     if not isinstance(engine,MeiliEngine) or not isinstance(model,type) or not issubclass(model,Model) or not callable(scope) or not callable(project):raise TypeError("Explicit model scope and projection required")
-    if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<2**31:raise ValueError('Invalid search page')
+    if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:raise ValueError('Invalid search page')
     keys=inspect(model).primary_key
     if len(keys)!=1 or keys[0].type.python_type is not int:raise ValueError("Integer primary key required")
     pk=getattr(model,inspect(model).get_property_by_column(keys[0]).key)
