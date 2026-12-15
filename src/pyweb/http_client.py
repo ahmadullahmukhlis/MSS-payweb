@@ -163,6 +163,12 @@ class ServiceHttp:
 
             yield response, bounded_chunks(response.iter_raw(), max_bytes=max_bytes)
 
+    def get_bytes(self,path,*,params=None,max_bytes=8*1024*1024):
+        """Download a successful response with the existing wire-byte budget."""
+        with self.stream(path,params=params,max_bytes=max_bytes) as (response,chunks):
+            response.raise_for_status()
+            return b"".join(chunks)
+
     def head(self,path,**kwargs):return self.request('HEAD',path,**kwargs)
     def options(self,path,**kwargs):return self.request('OPTIONS',path,**kwargs)
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
