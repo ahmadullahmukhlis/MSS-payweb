@@ -28,6 +28,20 @@ class Search:
 
 class RolePolicy:
     def __init__(self,permissions): self.permissions={role:frozenset(values) for role,values in permissions.items()}
+    def abilities(self,roles):
+        """Return the union of permissions granted by selected roles."""
+        if isinstance(roles,(str,bytes)):raise TypeError("Expected role iterable")
+        return frozenset(ability for role in roles for ability in self.permissions.get(role,()))
+
+    def allows_all(self,roles,abilities):
+        if isinstance(abilities,(str,bytes)):raise TypeError("Expected ability iterable")
+        required=frozenset(abilities)
+        return bool(required) and required<=self.abilities(roles)
+
+    def allows_any(self,roles,abilities):
+        if isinstance(abilities,(str,bytes)):raise TypeError("Expected ability iterable")
+        return bool(self.abilities(roles).intersection(abilities))
+
     def allows(self,roles,ability): return any(ability in self.permissions.get(role,()) for role in roles)
 
 class Notifications:
