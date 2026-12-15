@@ -85,6 +85,20 @@ class Query:
             raise ValueError("Invalid primary key identity")
         return self.filter(*(column==value for column,value in zip(columns,values,strict=True)))
 
+    def where_keys(self,identities):
+        """Filter by a bounded list of single or composite primary keys."""
+        from sqlalchemy import and_,or_,false
+        if not isinstance(identities,(list,tuple)) or len(identities)>500:
+            raise ValueError("Invalid primary key selection")
+        columns=tuple(inspect(self.model).primary_key)
+        predicates=[]
+        for identity in identities:
+            values=identity if isinstance(identity,tuple) else (identity,)
+            if len(values)!=len(columns) or any(value is None for value in values):
+                raise ValueError("Invalid primary key identity")
+            predicates.append(and_(*(column==value for column,value in zip(columns,values,strict=True))))
+        return self.filter(or_(*predicates) if predicates else false())
+
     def where_key_not(self,identity):
         """Exclude a single mapped identity, including composite primary keys."""
         from sqlalchemy import and_
