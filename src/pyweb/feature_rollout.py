@@ -6,6 +6,9 @@ class FeatureRollout:
     def __init__(self, db, *, namespace="default"):
         if not isinstance(namespace, str) or not 1 <= len(namespace) <= 128:
             raise ValueError("Invalid rollout namespace")
+        if "\x00" in namespace:raise ValueError("Invalid rollout namespace")
+        try:namespace.encode("utf-8")
+        except UnicodeEncodeError:raise ValueError("Invalid rollout namespace") from None
         self.db, self.namespace = db, namespace
 
     def bucket(self, feature, subject):
