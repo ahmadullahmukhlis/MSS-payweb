@@ -72,6 +72,8 @@ class Accounts:
             if s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.mfa_secret.is_(None)).values(mfa_secret=self.encryption.encrypt(secret.encode()),last_step=step)).rowcount!=1: raise ValueError('MFA already enabled')
             codes=RecoveryCodes.replace(s,user_id)
             s.execute(delete(Token).where(Token.user_id==user_id)); s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id))
+            from .account_token_revocation import revoke_personal_tokens
+            revoke_personal_tokens(s,user_id)
             return codes
     def check_mfa(self,s,user_id,code,recovery_code=None):
         row=s.get(AccountState,user_id)
