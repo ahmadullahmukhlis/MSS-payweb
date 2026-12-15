@@ -2,6 +2,7 @@
 import json
 import re
 from dataclasses import dataclass
+from types import MappingProxyType
 from pydantic import BaseModel, ValidationError
 
 
@@ -79,6 +80,7 @@ class Agent:
                 catalog[name]={'description':'Legacy read-only callable'}
             else:
                 raise TypeError('Invalid tool')
+        self.tools=MappingProxyType(self.tools)
         self.catalog=_json(catalog)
         if _size(self.catalog)>max_context_bytes//2:
             raise ValueError('Tool catalog exceeds context budget')
