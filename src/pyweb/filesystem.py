@@ -90,10 +90,10 @@ class Storage:
         info = path.stat()
         return {'size': info.st_size, 'modified_at': info.st_mtime}
 
-    def copy(self, source, destination, *, overwrite=True):
+    def copy(self, source, destination, *, overwrite=True, max_bytes=None):
         with self.open_read(source) as stream:
             return self.put_stream(destination, iter(lambda: stream.read(65536), b''),
-                                   overwrite=overwrite)
+                                   overwrite=overwrite,max_bytes=max_bytes)
 
     def move(self, source, destination):
         source = self.path(source)
