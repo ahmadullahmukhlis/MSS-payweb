@@ -46,7 +46,10 @@ class RolePolicy:
 
 class Notifications:
     def __init__(self): self.channels={}
-    def register(self,name,send): self.channels[name]=send
+    def register(self,name,send):
+        if not isinstance(name,str) or not 1<=len(name)<=128 or not callable(send):
+            raise ValueError("Invalid notification channel")
+        self.channels[name]=send
     @observed('notification','send')
     def send(self,channels,recipient,message):
         from itertools import islice
