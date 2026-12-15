@@ -98,6 +98,29 @@ class Collection:
     def chunk(self,size):
         size=_count(size,positive=True)
         return Collection(Collection(self._items[i:i+size]) for i in range(0,len(self),size))
+    def chunk_while(self,callback):
+        """Group consecutive items while callback(item, current_chunk) accepts them."""
+        if not callable(callback):raise TypeError("Expected callback")
+        groups=[];current=[]
+        for item in self:
+            if current and not callback(item,Collection(current)):
+                groups.append(Collection(current));current=[]
+            current.append(item)
+        if current:groups.append(Collection(current))
+        return Collection(groups)
+
+    def split(self,groups):
+        """Split into up to groups balanced, ordered, nonempty chunks."""
+        groups=_count(groups,positive=True)
+        if not self._items:return Collection()
+        groups=min(groups,len(self))
+        size,extra=divmod(len(self),groups)
+        result=[];start=0
+        for i in range(groups):
+            end=start+size+(i<extra)
+            result.append(Collection(self._items[start:end]));start=end
+        return Collection(result)
+
     def concat(self,items):return Collection(chain(self,items))
     def reverse(self):return Collection(reversed(self._items))
     def sort_by(self,key=None,*,descending=False):return Collection(sorted(self,key=_selector(key),reverse=descending))
