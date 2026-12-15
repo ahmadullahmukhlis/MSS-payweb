@@ -28,6 +28,17 @@ def delete_run(runs,owner,identity):
             AgentRun.state.in_(("completed","failed")))).rowcount==1
 
 
+def delete_terminal_runs(runs,owner,identities):
+    """Delete explicitly selected terminal runs for one trusted owner."""
+    if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:
+        raise ValueError("Invalid owner")
+    if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i) for i in identities) or len(set(identities))!=len(identities):
+        raise ValueError("Invalid run selection")
+    with runs.db.transaction() as s:
+        return s.execute(delete(AgentRun).where(AgentRun.owner==owner,AgentRun.id.in_(identities),
+            AgentRun.state.in_(("completed","failed")))).rowcount
+
+
 def prune_terminal_runs(runs,owner,*,before,limit=100,state=None):
     """Remove old completed/failed runs for one trusted owner."""
     if not isinstance(runs,AgentRuns) or not isinstance(owner,str) or not 1<=len(owner)<=160:
