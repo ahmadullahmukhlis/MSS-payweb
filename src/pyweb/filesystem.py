@@ -77,6 +77,14 @@ class Storage:
         if len(data)>max_bytes:raise ValueError("Storage byte limit exceeded")
         return data
 
+    def read_range(self,name,offset,length):
+        """Read at most length bytes from an explicit nonnegative offset."""
+        if type(offset) is not int or not 0<=offset<2**63 or type(length) is not int or not 0<=length<=16*1024*1024:
+            raise ValueError("Invalid read range")
+        with self.open_read(name) as stream:
+            stream.seek(offset)
+            return stream.read(length)
+
     def open_read(self, name):
         return self.path(name).open('rb')
 
