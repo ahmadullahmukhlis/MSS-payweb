@@ -100,6 +100,11 @@ class Translator:
         candidates=dict.fromkeys((locale,locale.split("-")[0],self.fallback)) if fallback else (locale,)
         return any(key in self.catalog(language) for language in candidates)
 
+    def source_locale(self,key,*,locale=None):
+        """Return the catalog supplying a key, or None when unresolved."""
+        locale=self._locale(locale or self.fallback)
+        return next((language for language in dict.fromkeys((locale,locale.split("-")[0],self.fallback)) if key in self.catalog(language)),None)
+
     def get(self, key, *, locale=None, **parameters):
         locale = self._locale(locale or self.fallback)
         candidates = dict.fromkeys((locale, locale.split('-')[0], self.fallback))
