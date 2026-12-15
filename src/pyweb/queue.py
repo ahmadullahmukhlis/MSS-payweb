@@ -144,6 +144,20 @@ class Queue:
         stmt=select(func.count()).select_from(Job).where(Job.name.in_(names),Job.state=="pending",Job.available>int(time.time()))
         with self.db.transaction() as s:return s.scalar(stmt)
 
+    def status_page(self,*,after=0,limit=100,state=None):
+        """Return a bounded metadata page in ascending job ID order."""
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid job page")
+        if state is not None and (not isinstance(state,str) or state not in ("pending","waiting","running","done","failed","cancelled")):
+            raise ValueError("Invalid job state")
+        fields=(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id,Job.chain_step)
+        stmt=select(*fields).where(Job.id>after).order_by(Job.id).limit(limit+1)
+        if state is not None:stmt=stmt.where(Job.state==state)
+        with self.db.transaction() as session:
+            rows=[dict(row) for row in session.execute(stmt).mappings().all()]
+        page=rows[:limit]
+        return {"items":page,"next_cursor":page[-1]["id"] if len(rows)>limit else None}
+
     def status(self,id):
         """Return operational metadata for one job, excluding payload and secrets."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
