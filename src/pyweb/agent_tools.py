@@ -115,10 +115,12 @@ class Agent:
             if _size(_json(messages))>self.max_context_bytes:
                 raise ValueError('Agent context budget exceeded')
             raw=self.provider.complete(messages)
-            if not isinstance(raw,str) or _size(raw)>50000:
-                raise ValueError('Invalid model output')
             try:
+                if not isinstance(raw,str) or _size(raw)>50000:
+                    raise ValueError('Invalid model output')
                 result=json.loads(raw,object_pairs_hook=_pairs,parse_constant=_constant)
+                # JSON escapes can introduce invalid surrogate code points.
+                _size(_json(result))
             except (ValueError,RecursionError):
                 raise ValueError('Invalid model output') from None
             if not isinstance(result,dict):
