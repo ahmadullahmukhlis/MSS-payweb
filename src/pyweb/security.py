@@ -94,7 +94,7 @@ class Sessions:
             return row.user_id
     def revoke(self,request,response):
         raw=request.cookies.get(self.cookie)
-        if raw:
+        if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
             with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
     def revoke_user(self,user_id,*,except_token=None):
