@@ -14,6 +14,16 @@ class Router(APIRouter):
     def put(self,path,handler=None,**kwargs): return self._method('PUT',path,handler,**kwargs)
     def patch(self,path,handler=None,**kwargs): return self._method('PATCH',path,handler,**kwargs)
     def delete(self,path,handler=None,**kwargs): return self._method('DELETE',path,handler,**kwargs)
+    def match(self,methods,path,handler=None,**kwargs):
+        """Register one endpoint for an explicit set of HTTP methods."""
+        supported={"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"}
+        if not isinstance(methods,(list,tuple)) or not methods or any(not isinstance(m,str) or m.upper() not in supported for m in methods):
+            raise ValueError("Invalid HTTP methods")
+        normalized=[m.upper() for m in methods]
+        if len(set(normalized))!=len(normalized):raise ValueError("Duplicate HTTP methods")
+        decorator=self.api_route(path,methods=normalized,**kwargs)
+        return decorator(handler) if handler is not None else decorator
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None):
         """Register explicit REST actions and stable route names from a controller instance."""
