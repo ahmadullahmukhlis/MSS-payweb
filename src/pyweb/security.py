@@ -69,5 +69,16 @@ class Sessions:
         if raw:
             with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
+    def revoke_user(self,user_id,*,except_token=None):
+        """Trusted account-management operation; authorization belongs to the caller."""
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
+        conditions=[BrowserSession.user_id==user_id]
+        if except_token is not None:
+            if not isinstance(except_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",except_token):
+                raise ValueError("Invalid preserved session token")
+            conditions.append(BrowserSession.digest!=digest(except_token))
+        with self.db.transaction() as s:
+            return s.execute(delete(BrowserSession).where(*conditions)).rowcount
+
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
