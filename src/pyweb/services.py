@@ -20,6 +20,17 @@ class Cache:
             value=self._data.get(key)
             if value and value[1]>time.monotonic(): return value[0]
             self._data.pop(key,None); return default
+    def forget_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid cache key selection")
+        with self._lock:
+            now=time.monotonic()
+            removed=0
+            for key in keys:
+                entry=self._data.pop(key,None)
+                if entry is not None and entry[1]>now:removed+=1
+            return removed
+
     def put_many(self,values,ttl=60):
         """Publish a bounded mapping under a single lock and expiry."""
         import math
