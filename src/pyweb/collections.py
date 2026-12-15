@@ -305,6 +305,11 @@ class LazyCollection:
         if type(start) is not int:raise ValueError("Invalid starting index")
         return LazyCollection(enumerate(self,start))
 
+    def zip(self,*sources,strict=False):
+        """Pair source items lazily, stopping at the shortest unless strict."""
+        if type(strict) is not bool:raise ValueError("Invalid strict zip policy")
+        return LazyCollection(zip(self,*sources,strict=strict))
+
     def tap_each(self,callback):
         """Observe items as downstream consumers request them."""
         def observe():
