@@ -50,6 +50,14 @@ class MeiliEngine:
         return self._task(self._call("POST", f"/indexes/{self.index}/documents",
                                     params={"primaryKey": "id"}, json=items))
 
+    def get_document(self,identity):
+        """Retrieve only configured document fields from the configured index."""
+        identity=_key(identity)
+        row=self._call("GET",f"/indexes/{self.index}/documents/{identity}",
+                       params={"fields":",".join(sorted(self.fields))})
+        if row.get("id")!=identity:raise ValueError("Invalid search result identity")
+        return {field:row[field] for field in self.fields if field in row}
+
     def delete(self, identity):
         return self._task(self._call("DELETE", f"/indexes/{self.index}/documents/{_key(identity)}"))
 
