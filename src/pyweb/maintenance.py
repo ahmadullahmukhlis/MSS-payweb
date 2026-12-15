@@ -1,7 +1,7 @@
 """Project-local maintenance marker, checked by every HTTP request."""
 from pathlib import Path
 import json,os,tempfile
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse,Response
 
 class Maintenance:
     def __init__(self,root="."):
@@ -37,6 +37,8 @@ class MaintenanceMiddleware:
                 if scope["type"]=="websocket":
                     await send({"type":"websocket.close","code":1013})
                 else:
-                    await JSONResponse({"detail":"Service temporarily unavailable"},status_code=503,headers={"Retry-After":str(state["retry_after"]),"Cache-Control":"no-store"})(scope,receive,send)
+                    headers={"Retry-After":str(state["retry_after"]),"Cache-Control":"no-store"}
+                    response=Response(status_code=503,headers=headers) if scope.get("method")=="HEAD" else JSONResponse({"detail":"Service temporarily unavailable"},status_code=503,headers=headers)
+                    await response(scope,receive,send)
                 return
         await self.app(scope,receive,send)
