@@ -53,6 +53,19 @@ class Translator:
             if path.name==locale+".json":locales.add(locale)
         return sorted(locales)
 
+    def parameter_mismatches(self,locale,*,reference=None):
+        """Report missing and additional placeholders in shared translation keys."""
+        reference=self.fallback if reference is None else reference
+        expected=self.catalog(reference)
+        actual=self.catalog(locale)
+        mismatches={}
+        for key in sorted(expected.keys() & actual.keys()):
+            required=set(_PARAMETER.findall(expected[key]))
+            supplied=set(_PARAMETER.findall(actual[key]))
+            if required!=supplied:
+                mismatches[key]={"missing":sorted(required-supplied),"extra":sorted(supplied-required)}
+        return mismatches
+
     def extra_keys(self,locale,*,reference=None):
         """Report keys in the selected catalog absent from the reference catalog."""
         reference=self.fallback if reference is None else reference
