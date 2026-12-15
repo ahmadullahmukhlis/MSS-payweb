@@ -68,6 +68,15 @@ class Container:
             del scope[key]
             return True
 
+    def clear_scope(self):
+        """Evict all cached dependencies from the current scope only."""
+        with self._lock:
+            scope=self._scope.get()
+            if scope is None:raise RuntimeError("No active dependency scope")
+            count=len(scope)
+            scope.clear()
+            return count
+
     def unbind(self,key):
         """Remove a factory and instance, invalidating current-scope cached values."""
         with self._lock:
