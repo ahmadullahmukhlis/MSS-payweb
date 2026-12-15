@@ -221,7 +221,11 @@ class Database:
         self.engine=create_engine(url,pool_pre_ping=True,**options)
         if self.engine.dialect.name=='sqlite':
             @event.listens_for(self.engine,'connect')
-            def foreign_keys(conn,_): conn.execute('PRAGMA foreign_keys=ON')
+            def foreign_keys(conn,_):
+                conn.isolation_level=None
+                conn.execute('PRAGMA foreign_keys=ON')
+            @event.listens_for(self.engine,'begin')
+            def sqlite_begin(connection): connection.exec_driver_sql('BEGIN')
         self.Session=sessionmaker(bind=self.engine,expire_on_commit=False)
     @contextmanager
     def transaction(self):
