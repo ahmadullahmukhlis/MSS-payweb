@@ -45,6 +45,17 @@ class Translator:
                 self._cache[locale] = MappingProxyType(data)
             return self._cache[locale]
 
+    def reload(self,locale):
+        """Reload a catalog, preserving the previous cached snapshot on error."""
+        locale=self._locale(locale)
+        with self._lock:
+            previous=self._cache.pop(locale,None)
+            try:
+                return self.catalog(locale)
+            except Exception:
+                if previous is not None:self._cache[locale]=previous
+                raise
+
     def clear(self):
         with self._lock:
             self._cache.clear()
