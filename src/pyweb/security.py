@@ -1,5 +1,5 @@
 """Application secrets, signed values and server-side browser sessions."""
-import base64, hashlib, hmac, json, secrets, time
+import base64, hashlib, hmac, json, secrets, time, re
 from cryptography.fernet import Fernet, MultiFernet
 from sqlalchemy import String, Integer, ForeignKey, delete
 from sqlalchemy.orm import Mapped, mapped_column
@@ -43,6 +43,10 @@ class BrowserSession(Model):
 
 class Sessions:
     def __init__(self,db,*,secure=True,ttl=3600,cookie='pyweb_session'):
+        if type(secure) is not bool or type(ttl) is not int or not 1<=ttl<=365*86400:
+            raise ValueError("Invalid session settings")
+        if not isinstance(cookie,str) or not re.fullmatch(r"[A-Za-z0-9_!#$%&'*+.^`|~-]{1,128}",cookie):
+            raise ValueError("Invalid session cookie name")
         self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie
     def create(self,session,user_id,response,previous=None):
         if previous: session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous)))
