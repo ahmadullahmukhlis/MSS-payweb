@@ -23,6 +23,10 @@ class Features:
         self.definitions=MappingProxyType(self.definitions)
         self.rollout=FeatureRollout(db,namespace=namespace)
 
+    def catalog(self):
+        """Return public configuration metadata without invoking eligibility callbacks."""
+        return {name:{"basis_points":feature.basis_points} for name,feature in self.definitions.items()}
+
     def snapshot(self,subject,principal,*,names=None):
         return {name:decision['enabled'] for name,decision in self.decisions(subject,principal,names=names).items()}
 
