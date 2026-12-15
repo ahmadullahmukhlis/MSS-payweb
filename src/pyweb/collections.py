@@ -251,6 +251,15 @@ class Collection:
         select=_selector(key);groups={}
         for item in self:groups.setdefault(select(item),[]).append(item)
         return {key:Collection(items) for key,items in groups.items()}
+    def map_with_keys(self,callback):
+        """Combine mappings returned by a callback in source order."""
+        result={}
+        for item in self:
+            values=callback(item)
+            if not isinstance(values,Mapping):raise TypeError("Expected mapping result")
+            result.update(values)
+        return result
+
     def key_by(self,key):
         select=_selector(key)
         return {select(item):item for item in self}
