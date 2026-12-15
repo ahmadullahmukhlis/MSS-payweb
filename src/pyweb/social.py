@@ -1,6 +1,6 @@
 """Opt-in OAuth client for Google OIDC and GitHub. Not an OAuth authorization server."""
-import base64, hashlib, hmac, secrets, time
-from dataclasses import dataclass
+import base64, hashlib, hmac, secrets, time, re
+from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlsplit
 import httpx
 import jwt
@@ -33,7 +33,7 @@ class SocialIdentity(Model):
 @dataclass(frozen=True)
 class SocialConfig:
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)
     callback: str
     def __post_init__(self):
         url=urlsplit(self.callback)
@@ -105,26 +105,42 @@ class SocialLogin:
         if provider not in self.providers: raise HTTPException(404,'Social provider not enabled')
         return self.providers[provider]
     def profile(self,provider,conf,code,verifier,nonce):
-        r=self.http.post(self.endpoints[provider][1],data={'client_id':conf.client_id,'client_secret':conf.client_secret,'code':code,'code_verifier':verifier,'redirect_uri':conf.callback,'grant_type':'authorization_code'},headers={'Accept':'application/json'}); r.raise_for_status(); tokens=r.json()
+        r=self.http.post(self.endpoints[provider][1],data={'client_id':conf.client_id,'client_secret':conf.client_secret,'code':code,'code_verifier':verifier,'redirect_uri':conf.callback,'grant_type':'authorization_code'},headers={'Accept':'application/json'},follow_redirects=False); r.raise_for_status(); tokens=r.json()
+        if not isinstance(tokens,dict):raise ValueError('Invalid token response')
         if provider=='google':
             claims=self.google_claims(tokens['id_token'],conf,nonce)
             subject,email=claims['sub'],claims['email']
             if claims.get('email_verified') is not True: raise ValueError('Unverified email')
-        else:
-            headers={'Authorization':'Bearer '+tokens['access_token'],'Accept':'application/vnd.github+json'}
-            profile=self.http.get('https://api.github.com/user',headers=headers); profile.raise_for_status()
-            emails=self.http.get('https://api.github.com/user/emails',headers=headers); emails.raise_for_status()
-            ident=profile.json()['id']
+        elif provider=='github':
+            access=tokens.get('access_token')
+            if not isinstance(access,str) or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,4096}={0,2}',access):
+                raise ValueError('Invalid access token')
+            if 'token_type' in tokens and str(tokens['token_type']).lower()!='bearer':
+                raise ValueError('Invalid token type')
+            headers={'Authorization':'Bearer '+access,'Accept':'application/vnd.github+json'}
+            profile=self.http.get('https://api.github.com/user',headers=headers,follow_redirects=False); profile.raise_for_status()
+            emails=self.http.get('https://api.github.com/user/emails',headers=headers,params={'per_page':100},follow_redirects=False); emails.raise_for_status()
+            row,addresses=profile.json(),emails.json()
+            if not isinstance(row,dict) or not isinstance(addresses,list) or len(addresses)>100 or emails.links.get('next'):
+                raise ValueError('Incomplete provider profile')
+            ident=row.get('id')
             if type(ident) is not int or ident<=0: raise ValueError('Invalid subject')
-            subject=str(ident); email=next((e['email'] for e in emails.json() if e.get('verified') is True and e.get('primary') is True),None)
+            primary=[e.get('email') for e in addresses if isinstance(e,dict) and e.get('verified') is True and e.get('primary') is True]
+            if len(primary)!=1:raise ValueError('Verified primary email required')
+            subject,email=str(ident),primary[0]
+        else:raise ValueError('Unknown provider')
         if not isinstance(subject,str) or not 1<=len(subject)<=255 or not isinstance(email,str) or not 3<=len(email)<=254 or '@' not in email or any(c.isspace() for c in email): raise ValueError('Invalid profile')
         return subject,email.casefold()
     def google_claims(self,token,conf,nonce):
         header=jwt.get_unverified_header(token)
         if header.get('alg')!='RS256' or not header.get('kid'): raise ValueError('Invalid token header')
-        keys=self.http.get('https://www.googleapis.com/oauth2/v3/certs'); keys.raise_for_status()
-        key=next((k for k in keys.json()['keys'] if k.get('kid')==header['kid'] and k.get('kty')=='RSA' and k.get('alg','RS256')=='RS256' and k.get('use','sig')=='sig'),None)
-        if key is None: raise ValueError('Unknown signing key')
+        keys=self.http.get('https://www.googleapis.com/oauth2/v3/certs',follow_redirects=False); keys.raise_for_status()
+        document=keys.json()
+        if not isinstance(document,dict) or not isinstance(document.get('keys'),list) or len(document['keys'])>64:
+            raise ValueError('Invalid signing keys')
+        matches=[k for k in document['keys'] if isinstance(k,dict) and k.get('kid')==header['kid'] and k.get('kty')=='RSA' and k.get('alg','RS256')=='RS256' and k.get('use','sig')=='sig']
+        if len(matches)!=1:raise ValueError('Unknown signing key')
+        key=matches[0]
         claims=jwt.decode(token,jwt.PyJWK.from_dict(key,algorithm='RS256').key,algorithms=['RS256'],audience=conf.client_id,issuer=['https://accounts.google.com','accounts.google.com'],options={'require':['exp','iat','iss','aud','sub','nonce']})
         if not isinstance(claims['nonce'],str) or not hmac.compare_digest(claims['nonce'],nonce): raise ValueError('Invalid nonce')
         if (isinstance(claims['aud'],list) and len(claims['aud'])>1 or 'azp' in claims) and claims.get('azp')!=conf.client_id: raise ValueError('Invalid authorized party')
