@@ -27,6 +27,17 @@ class Container:
         with self._lock:
             self._instances[key] = value
 
+    def bound(self,key):
+        with self._lock:
+            return key in self._bindings or key in self._instances
+
+    def forget_instance(self,key):
+        """Evict a cached instance while retaining its registered factory."""
+        with self._lock:
+            if key not in self._instances:return False
+            del self._instances[key]
+            return True
+
     @contextmanager
     def scope(self):
         token = self._scope.set({})
