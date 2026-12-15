@@ -61,6 +61,12 @@ class Translator:
         message = next((catalog[key] for language in candidates if key in (catalog := self.catalog(language))), key)
         return _PARAMETER.sub(lambda match: str(parameters.get(match.group(1), match.group(0))), message)
 
+    def get_many(self,keys,*,locale=None,**parameters):
+        """Resolve a bounded set of translation keys in caller order."""
+        if not isinstance(keys,(list,tuple)) or len(keys)>256 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid translation keys")
+        return {key:self.get(key,locale=locale,**parameters) for key in keys}
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 
