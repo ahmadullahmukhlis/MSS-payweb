@@ -27,7 +27,10 @@ def _strict_json(value):
         result=float(value)
         if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
         return result
-    return json.loads(value,object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+    parsed=json.loads(value,object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+    # Encoding every decoded string also checks JSON-escaped surrogates.
+    json.dumps(parsed,ensure_ascii=False,allow_nan=False).encode("utf-8")
+    return parsed
 
 def _json(v):
     try:_strict_json(v);return True
