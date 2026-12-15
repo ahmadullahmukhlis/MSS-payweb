@@ -1,6 +1,10 @@
 """Owner-scoped agent runs built on the existing typed agent registry."""
-from fastapi import APIRouter, Depends, HTTPException, Response, Path
+from fastapi import APIRouter, Depends, HTTPException, Response, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
+
+from .agent_run_inventory import run_page, delete_run
+from .agent_run_cancel import cancel_pending_run
+from typing import Literal
 
 class Question(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -32,6 +36,35 @@ def agent_kit_router(auth, registry, runs, admit):
             raise HTTPException(502, "Agent unavailable", headers=SAFE) from None
         response.headers.update(SAFE)
         return {"id": identity, "state": "completed"}
+
+    @router.get("/runs")
+    def listing(response: Response, after: str | None = Query(None, pattern=r"^[a-f0-9]{32}$"),
+                limit: int = Query(50, ge=1, le=100),
+                state: Literal["pending","running","completed","failed"] | None = None,
+                user=Depends(auth.current_user)):
+        response.headers.update(SAFE)
+        return run_page(runs,str(user["id"]),after=after,limit=limit,state=state)
+
+    @router.post("/runs/{identity}/cancel")
+    def cancel(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
+               user=Depends(auth.current_user)):
+        owner=str(user["id"])
+        if not cancel_pending_run(runs,owner,identity):
+            if runs.get(owner,identity) is None:
+                raise HTTPException(404,"Run not found",headers=SAFE)
+            raise HTTPException(409,"Run is not pending",headers=SAFE)
+        response.headers.update(SAFE)
+        return {"id":identity,"state":"failed"}
+
+    @router.delete("/runs/{identity}",status_code=204)
+    def remove(identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
+               user=Depends(auth.current_user)):
+        owner=str(user["id"])
+        if not delete_run(runs,owner,identity):
+            if runs.get(owner,identity) is None:
+                raise HTTPException(404,"Run not found",headers=SAFE)
+            raise HTTPException(409,"Run is not terminal",headers=SAFE)
+        return Response(status_code=204,headers=SAFE)
 
     @router.get("/runs/{identity}")
     def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),

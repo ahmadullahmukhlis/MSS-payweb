@@ -1,0 +1,3 @@
+# Agent Kit run management
+
+The existing authenticated agent_kit_router now exposes GET /agent-kit/runs (bounded cursor pagination and optional state filter), POST /agent-kit/runs/{identity}/cancel (pending only), and DELETE /agent-kit/runs/{identity} (terminal only). The caller's authenticated account determines ownership. Foreign/missing runs return 404; incompatible states return 409. Lists omit prompts and output. Cancellation is recorded as failed with the existing cancellation message. It does not interrupt running tools. Use bearer authentication or an explicitly CSRF-protected authentication dependency. Regression tests are included; execution and production verification remain required.
