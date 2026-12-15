@@ -117,6 +117,11 @@ class Storage:
                     result.append(path.relative_to(self.root).as_posix())
         return sorted(result)
 
+    def make_directory(self,name,*,parents=True):
+        if type(parents) is not bool:raise ValueError("Invalid parents policy")
+        path=self.path(name)
+        path.mkdir(parents=parents,exist_ok=True)
+
     def directories(self,directory=None,*,recursive=False):
         """List real directories relative to the storage root."""
         if type(recursive) is not bool:raise ValueError("Invalid recursion policy")
