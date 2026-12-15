@@ -85,9 +85,12 @@ class Documents:
         """Check existence without retrieving user document fields."""
         return self.collection.find_one(self._scope(identity),{"_id":1}) is not None
 
-    def count(self):
-        """Count documents within the repository's configured tenant."""
-        return self.collection.count_documents({"tenant":self.tenant})
+    def count(self,*,filters=None):
+        """Count documents within the tenant using optional scalar equality filters."""
+        query={"tenant":self.tenant}
+        if filters is not None:
+            query.update(_fields(filters,self.fields))
+        return self.collection.count_documents(query)
     def page(self,*,after=None,limit=20):
         if type(limit) is not int or not 1<=limit<=100: raise ValueError("Invalid page size")
         query={"tenant":self.tenant}
