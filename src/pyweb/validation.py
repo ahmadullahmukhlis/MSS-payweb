@@ -112,10 +112,14 @@ class Validator:
         self.reject_unknown = reject_unknown
         self.presence = {}
         self.bail_fields=set()
+        self.missing_fields=set()
         for field, specs in schema.items():
             specs = specs.split('|') if isinstance(specs, str) else tuple(specs)
             conditions, ordinary = _presence_rules(specs)
             if 'bail' in ordinary:self.bail_fields.add(field)
+            if 'missing' in ordinary:
+                if len(ordinary)!=1 or conditions:raise ValueError("missing cannot be combined with other rules")
+                self.missing_fields.add(field)
             required = 'required' in ordinary
             nullable = 'nullable' in ordinary
             present = 'present' in ordinary
@@ -123,7 +127,7 @@ class Validator:
             if sometimes and (conditions or present):
                 raise ValueError('sometimes conflicts with conditional presence rules')
             self.presence[field] = (present, conditions)
-            self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present', 'bail')))
+            self.fields[field] = (required, nullable, sometimes, tuple(_compile(s) for s in ordinary if s not in ('required', 'nullable', 'sometimes', 'present', 'bail', 'missing')))
 
     def validate(self, data):
         if not isinstance(data, Mapping):
@@ -132,6 +136,9 @@ class Validator:
         if self.reject_unknown and any(key not in self.fields for key in data):
             errors['_payload'] = ['Unknown fields are not allowed.']
         for field, (required, nullable, sometimes, rules) in self.fields.items():
+            if field in self.missing_fields:
+                if field in data:errors[field]=["Field must be missing."]
+                continue
             present, conditions = self.presence[field]
             required = required or any(condition(data) for condition in conditions)
             if field not in data:
