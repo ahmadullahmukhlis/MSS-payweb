@@ -33,9 +33,9 @@ def where_none(query, *expressions):
 
 def where_column(query, left, comparison, right):
     import operator
-    operations = {"=": operator.eq, "!=": operator.ne, ">": operator.gt,
+    operations = {"=": operator.eq, "==":operator.eq, "!=": operator.ne, "<>":operator.ne, ">": operator.gt,
                   ">=": operator.ge, "<": operator.lt, "<=": operator.le}
-    if comparison not in operations:
+    if not isinstance(comparison,str) or comparison not in operations:
         raise ValueError("Invalid comparison")
     return query.filter(operations[comparison](column(query.model, left), column(query.model, right)))
 
