@@ -119,6 +119,13 @@ class Queue:
         stmt=select(Job.state,func.count()).group_by(Job.state)
         if name is not None:stmt=stmt.where(Job.name==name)
         with self.db.transaction() as s:return dict(s.execute(stmt).all())
+    def cancel(self,id):
+        """Cancel an unclaimed standalone job without interfering with group callbacks."""
+        if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
+        with self.db.transaction() as s:
+            return s.execute(update(Job).where(Job.id==id,Job.state=='pending',Job.group_id.is_(None))
+                .values(state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount==1
+
     def retry(self,id):
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
         from .queue_callbacks import lock_group,settle_locked
