@@ -15,7 +15,9 @@ class EmbeddingCache:
                 self._data.move_to_end(key);return list(self._data[key])
             generation=self._generation
         value=self.provider.embed(text)
-        if not isinstance(value,(list,tuple)) or len(value)!=self.dimensions or any(type(v) not in (int,float) or not math.isfinite(v) for v in value):raise ValueError("Invalid embedding")
+        try:
+            if not isinstance(value,(list,tuple)) or len(value)!=self.dimensions or any(type(v) not in (int,float) or not math.isfinite(v) for v in value):raise ValueError("Invalid embedding")
+        except OverflowError:raise ValueError("Invalid embedding") from None
         result=tuple(float(v) for v in value)
         with self._lock:
             if generation!=self._generation:return list(result)
