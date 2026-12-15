@@ -72,6 +72,9 @@ class Documents:
         if type(version) is not int or not 0<=version<2**53-1: raise ValueError("Invalid version")
         return self.collection.delete_one({**self._scope(identity),"version":version}).deleted_count==1
 
+    def count(self):
+        """Count documents within the repository's configured tenant."""
+        return self.collection.count_documents({"tenant":self.tenant})
     def page(self,*,after=None,limit=20):
         if type(limit) is not int or not 1<=limit<=100: raise ValueError("Invalid page size")
         query={"tenant":self.tenant}
