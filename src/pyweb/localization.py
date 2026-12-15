@@ -116,9 +116,10 @@ class Translator:
 
     def parameters(self,key,*,locale=None):
         """Return distinct placeholders in the resolved translation."""
-        language=self.source_locale(key,locale=locale)
-        if language is None:return []
-        return sorted(set(_PARAMETER.findall(self.catalog(language)[key])))
+        with self._lock:
+            language=self.source_locale(key,locale=locale)
+            if language is None:return []
+            return sorted(set(_PARAMETER.findall(self.catalog(language)[key])))
 
     def missing_parameters(self,key,*,locale=None,**parameters):
         """Return required placeholder names absent from the provided values."""
