@@ -185,6 +185,10 @@ class ServiceHttp:
         return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),
                           parse_constant=invalid_constant,object_pairs_hook=unique_pairs)
 
+    def get_text(self,path,*,params=None,max_bytes=8*1024*1024):
+        """Decode a successful bounded response as strict UTF-8 text."""
+        return self.get_bytes(path,params=params,max_bytes=max_bytes).decode("utf-8",errors="strict")
+
     def head(self,path,**kwargs):return self.request('HEAD',path,**kwargs)
     def options(self,path,**kwargs):return self.request('OPTIONS',path,**kwargs)
     def get(self,path,**kwargs):return self.request('GET',path,**kwargs)
