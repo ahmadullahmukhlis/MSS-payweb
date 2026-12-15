@@ -107,6 +107,15 @@ class DatabaseCache:
         with self.db.transaction() as session:
             return session.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified))).rowcount
 
+    def ttl(self,key):
+        """Return remaining seconds without loading the cached payload."""
+        qualified=self._key(key)
+        with self.db.transaction() as session:
+            expires=session.scalar(select(CacheEntry.expires).where(CacheEntry.key==qualified))
+        if expires is None:return None
+        remaining=expires-time.time()
+        return remaining if remaining>0 else None
+
     def touch(self,key,ttl=60):
         """Renew a live shared cache entry without changing its contents."""
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
