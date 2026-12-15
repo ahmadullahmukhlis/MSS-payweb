@@ -22,6 +22,15 @@ class AgentRuns:
         return identity
     def claim(self,owner,identity):
         return self._transition(owner,identity,"pending","running",None)
+    def heartbeat(self,owner,identity):
+        """Refresh a running job's timestamp without altering its output."""
+        import re
+        if not isinstance(owner,str) or not 1<=len(owner)<=160 or not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):
+            raise ValueError("Invalid run")
+        with self.db.transaction() as s:
+            return s.execute(update(AgentRun).where(AgentRun.owner==owner,AgentRun.id==identity,AgentRun.state=="running")
+                .values(updated=int(time.time()))).rowcount==1
+
     def finish(self,owner,identity,output,*,failed=False):
         if type(failed) is not bool:raise ValueError("Invalid outcome")
         try:raw=json.dumps(output,allow_nan=False)
