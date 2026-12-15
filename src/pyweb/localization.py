@@ -43,6 +43,18 @@ class Translator:
         with self._lock:
             self._cache.clear()
 
+    def forget(self,locale):
+        """Invalidate only the selected cached locale."""
+        locale=self._locale(locale)
+        with self._lock:
+            return self._cache.pop(locale,None) is not None
+
+    def has(self,key,*,locale=None,fallback=True):
+        if type(fallback) is not bool:raise ValueError("Expected boolean fallback")
+        locale=self._locale(locale or self.fallback)
+        candidates=dict.fromkeys((locale,locale.split("-")[0],self.fallback)) if fallback else (locale,)
+        return any(key in self.catalog(language) for language in candidates)
+
     def get(self, key, *, locale=None, **parameters):
         locale = self._locale(locale or self.fallback)
         candidates = dict.fromkeys((locale, locale.split('-')[0], self.fallback))
