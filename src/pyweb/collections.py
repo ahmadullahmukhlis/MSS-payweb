@@ -49,6 +49,10 @@ class Collection:
     def all(self):return list(self._items)
     def count(self):return len(self)
     def is_empty(self):return not self._items
+    def pipe(self,callback):
+        """Return the callback result, passing this collection as its argument."""
+        return callback(self)
+
     def tap(self,callback):
         callback(self)
         return self
