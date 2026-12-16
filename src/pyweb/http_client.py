@@ -117,7 +117,8 @@ class ServiceHttp:
         return self.with_headers({"Accept":"application/json"})
 
     def with_token(self,token):
-        if not isinstance(token,str) or not token or len(token)>8192 or any(c.isspace() or ord(c)<32 for c in token):
+        import re
+        if not isinstance(token,str) or not 1<=len(token)<=8192 or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*",token):
             raise ValueError('Invalid bearer token')
         return self.with_headers({'Authorization':'Bearer '+token})._clone(auth=None)
 
