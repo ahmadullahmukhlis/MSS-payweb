@@ -109,7 +109,7 @@ class Signer:
             json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
             if type(expires) is not int or expires<=time.time(): raise ValueError
             return value
-        except (ValueError,TypeError,UnicodeError): raise ValueError('Invalid or expired signature') from None
+        except (ValueError,TypeError,UnicodeError,RecursionError): raise ValueError('Invalid or expired signature') from None
 
 class BrowserSession(Model):
     __tablename__='browser_sessions'
