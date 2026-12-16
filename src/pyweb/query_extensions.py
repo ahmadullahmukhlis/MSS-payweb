@@ -13,6 +13,8 @@ def where_not_between(query, name, lower, upper):
 
 
 def where_like(query, name, pattern, *, insensitive=False):
+    if not isinstance(pattern,str) or type(insensitive) is not bool:
+        raise ValueError("Invalid LIKE pattern or case policy")
     attr = column(query.model, name)
     return query.filter(attr.ilike(pattern) if insensitive else attr.like(pattern))
 
