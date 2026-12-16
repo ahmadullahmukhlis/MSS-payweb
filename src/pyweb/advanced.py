@@ -176,6 +176,9 @@ class Metrics:
     """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
     def __init__(self,max_routes=1000): self.values={}; self.max_routes=max_routes; self.lock=threading.Lock()
     def record(self,route,method,status,seconds):
+        import math
+        if type(seconds) not in (int,float) or not 0<=seconds<=1e12 or not math.isfinite(seconds):
+            raise ValueError("Invalid metric duration")
         with self.lock:
             key=(route,method,status)
             if key not in self.values and len(self.values)>=self.max_routes: key=('<other>','*',0)
