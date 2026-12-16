@@ -228,7 +228,7 @@ class BroadcastBus:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after).order_by(Broadcast.id).limit(limit))
             return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
     def prune(self, retention_seconds=86400):
-        if retention_seconds<1: raise ValueError('Invalid retention')
+        if type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.created<int(time.time())-retention_seconds)).rowcount
 
 def broadcast_router(bus,current_user,authorize):
