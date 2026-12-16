@@ -472,6 +472,32 @@ class LazyCollection:
         try:return mean(map(_selector(key),self))
         except StatisticsError:return None
 
+    def min(self,key=None,default=None):
+        return min(map(_selector(key),self),default=default)
+
+    def max(self,key=None,default=None):
+        return max(map(_selector(key),self),default=default)
+
+    def last(self,callback=None,default=None):
+        if callback is not None and not callable(callback):raise TypeError("Expected predicate")
+        result=default
+        for item in self:
+            if callback is None or callback(item):result=item
+        return result
+
+    def map_spread(self,callback):
+        if not callable(callback):raise TypeError("Expected callback")
+        return LazyCollection(callback(*item) for item in self)
+
+    def intersperse(self,separator):
+        def generate():
+            first=True
+            for item in self:
+                if not first:yield separator
+                first=False
+                yield item
+        return LazyCollection(generate())
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
