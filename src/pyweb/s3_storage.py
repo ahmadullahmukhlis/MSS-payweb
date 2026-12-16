@@ -154,7 +154,9 @@ class S3Storage:
             result=float(value)
             if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
             return result
-        return json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+        value=json.loads(self.get_text(name,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
+        json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
+        return value
 
     def iter_chunks(self,name,*,chunk_size=65536):
         """Yield bounded chunks and close the remote response when finished."""
