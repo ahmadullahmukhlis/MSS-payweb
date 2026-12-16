@@ -122,6 +122,10 @@ class Agent:
             if _size(_json(messages))>self.max_context_bytes:
                 raise ValueError('Agent context budget exceeded')
             raw=self.provider.complete(messages)
+            from inspect import isawaitable,iscoroutine
+            if isawaitable(raw):
+                if iscoroutine(raw):raw.close()
+                raise TypeError("Agent provider must return synchronous results")
             try:
                 if not isinstance(raw,str) or _size(raw)>50000:
                     raise ValueError('Invalid model output')
