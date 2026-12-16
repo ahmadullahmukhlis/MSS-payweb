@@ -20,6 +20,8 @@ class Container:
         if not callable(factory):
             raise TypeError('Factory must be callable')
         with self._lock:
+            if any(k==key for k,_ in self._resolving.get()):
+                raise RuntimeError("Cannot rebind an actively resolving dependency")
             self._bindings[key] = (factory, 'singleton' if singleton else 'scoped' if scoped else 'transient')
             self._instances.pop(key, None)
 
