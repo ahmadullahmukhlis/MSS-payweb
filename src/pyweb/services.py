@@ -13,6 +13,9 @@ class Cache:
     def __init__(self): self._data={}; self._lock=threading.RLock()
     @observed('cache','put')
     def put(self,key,value,ttl=60):
+        import math
+        if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):
+            raise ValueError("Invalid TTL")
         with self._lock: self._data[key]=(value,time.monotonic()+ttl)
     @observed('cache','get')
     def get(self,key,default=None):
