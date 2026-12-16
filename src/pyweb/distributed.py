@@ -167,6 +167,16 @@ class Leases:
         with self.db.transaction() as s:
             return s.scalar(select(Lease.key).where(Lease.key==key,Lease.owner==owner,Lease.expires>int(time.time()))) is not None
 
+    def ttl(self,key,owner):
+        """Inspect an owner's live lease without renewing it."""
+        if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(owner,str) or not 1<=len(owner)<=64:
+            raise ValueError("Invalid lease identity")
+        with self.db.transaction() as session:
+            expires=session.scalar(select(Lease.expires).where(Lease.key==key,Lease.owner==owner))
+        if expires is None:return None
+        remaining=expires-time.time()
+        return remaining if remaining>0 else None
+
     def renew(self,key,owner,ttl):
         """Extend an active lease only when its current owner still holds it."""
         if not isinstance(key,str) or not 1<=len(key)<=255 or not isinstance(owner,str) or not owner or type(ttl) is not int or not 1<=ttl<=86400:
