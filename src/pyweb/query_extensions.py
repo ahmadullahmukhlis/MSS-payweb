@@ -57,7 +57,11 @@ def first_or_fail(query):
 
 
 def sole(query):
-    rows = query.limit(2).get()
+    existing=query.statement._limit_clause
+    if existing is not None and hasattr(existing,"value") and type(existing.value) is int:
+        rows=query.limit(min(2,existing.value)).get()
+    else:
+        rows=query.limit(2).get()
     if len(rows) != 1:
         raise LookupError("Expected exactly one model")
     return rows[0]
