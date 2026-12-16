@@ -42,6 +42,15 @@ class Queue:
         self.handlers[name]=handler
         if with_context: self.context_handlers.add(name)
         else: self.context_handlers.discard(name)
+    def unregister(self,name):
+        """Remove a handler from this worker without deleting queued jobs."""
+        if not isinstance(name,str) or not name.strip() or len(name)>200 or any(ord(c)<32 or ord(c)==127 for c in name):
+            raise ValueError("Invalid job name")
+        if name not in self.handlers:return False
+        del self.handlers[name]
+        self.context_handlers.discard(name)
+        return True
+
     def _renew(self,id,token):
         with self.db.transaction() as s:
             now=int(time.time())
