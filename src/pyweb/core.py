@@ -71,6 +71,8 @@ class Router(APIRouter):
         actions = {'index': ('GET', ''), 'store': ('POST', ''),
                    'show': ('GET', suffix), 'update': ('PUT', suffix),
                    'destroy': ('DELETE', suffix), 'partial_update': ('PATCH', suffix)}
+        if only is not None and (not isinstance(only,(list,tuple)) or any(not isinstance(action,str) for action in only)):
+            raise ValueError("Invalid resource action selection")
         selected = tuple(action for action in actions if action != 'partial_update' or callable(getattr(controller, action, None))) if only is None else tuple(only)
         if except_actions is not None:
             if only is not None:
