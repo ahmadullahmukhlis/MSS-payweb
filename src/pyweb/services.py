@@ -252,6 +252,37 @@ class RedisCache:
         if not keys:return 0
         return self.client.delete(*(self.prefix+key for key in keys))
 
+    def _selection(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
+        return tuple(keys)
+
+    def replace(self,key,value):
+        if not isinstance(key,str) or not key:raise ValueError("Invalid key")
+        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),xx=True,keepttl=True))
+
+    def put_forever(self,key,value):
+        if not isinstance(key,str) or not key:raise ValueError("Invalid key")
+        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False)))
+
+    def persist(self,key):
+        if not isinstance(key,str) or not key:raise ValueError("Invalid key")
+        return bool(self.client.persist(self.prefix+key))
+
+    def has_many(self,keys):
+        keys=self._selection(keys)
+        if not keys:return {}
+        with self.client.pipeline(transaction=True) as pipe:
+            for key in keys:pipe.exists(self.prefix+key)
+            return dict(zip(keys,map(bool,pipe.execute()),strict=True))
+
+    def touch_many(self,keys,ttl=60):
+        keys=self._selection(keys)
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        if not keys:return 0
+        with self.client.pipeline(transaction=True) as pipe:
+            for key in keys:pipe.expire(self.prefix+key,ttl)
+            return sum(bool(result) for result in pipe.execute())
+
     @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
