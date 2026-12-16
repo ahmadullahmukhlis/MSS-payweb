@@ -151,6 +151,7 @@ class Sessions:
         if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
             with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
+        response.headers['Cache-Control']='no-store'
     def revoke_user(self,user_id,*,except_token=None):
         if except_token is not None and (not isinstance(except_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",except_token)):
             raise ValueError("Invalid session exception token")
