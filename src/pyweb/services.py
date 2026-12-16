@@ -275,7 +275,9 @@ class RateLimiter:
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
-        if seconds<=0: raise ValueError('Interval must be positive')
+        import math
+        if type(seconds) not in (int,float) or not 0<seconds<=31536000 or not math.isfinite(seconds) or not callable(callback):
+            raise ValueError("Invalid schedule interval or callback")
         self.jobs.append([seconds,callback,0]); return callback
     def tick(self,now=None):
         now=time.monotonic() if now is None else now
