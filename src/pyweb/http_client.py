@@ -244,8 +244,10 @@ class ServiceHttp:
             number=float(value)
             if not math.isfinite(number):raise ValueError("Nonfinite JSON number")
             return number
-        return json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),
-                          parse_constant=invalid_constant,object_pairs_hook=unique_pairs,parse_float=finite_float)
+        value=json.loads(self.get_bytes(path,params=params,max_bytes=max_bytes),
+                         parse_constant=invalid_constant,object_pairs_hook=unique_pairs,parse_float=finite_float)
+        json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
+        return value
 
     def get_text(self,path,*,params=None,max_bytes=8*1024*1024):
         """Decode a successful bounded response as strict UTF-8 text."""
