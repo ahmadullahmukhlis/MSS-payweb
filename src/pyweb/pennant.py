@@ -68,6 +68,11 @@ class Features:
             result["enabled" if enabled else "disabled"].append(name)
         return result
 
+    def names_by_reason(self,subject,principal,reason,*,names=None):
+        """Return selected feature names matching a known decision reason."""
+        if reason not in ("ineligible","assignment","rollout"):raise ValueError("Invalid feature decision reason")
+        return [name for name,decision in self.decisions(subject,principal,names=names).items() if decision["reason"]==reason]
+
     def active_names(self,subject,principal,*,names=None):
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
