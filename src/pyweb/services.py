@@ -144,6 +144,50 @@ class Cache:
     @observed('cache','clear')
     def clear(self):
         with self._lock: self._data.clear()
+    def replace(self,key,value):
+        """Replace a live value without extending expiration."""
+        with self._lock:
+            if not self.has(key):return False
+            self._data[key]=(value,self._data[key][1])
+            return True
+
+    def remember(self,key,callback,ttl=60):
+        """Compute a missing entry under the local cache lock."""
+        import math
+        from inspect import isawaitable,iscoroutine
+        if not callable(callback) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):raise ValueError("Invalid cache loader")
+        with self._lock:
+            if self.has(key):return self._data[key][0]
+            value=callback()
+            if isawaitable(value):
+                if iscoroutine(value):value.close()
+                raise TypeError("Expected synchronous cache loader")
+            self.put(key,value,ttl)
+            return value
+
+    def decrement(self,key,amount=1,*,ttl=60):
+        if type(amount) is not int or amount<0:raise ValueError("Invalid decrement")
+        return self.increment(key,-amount,ttl=ttl)
+
+    def has_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
+        with self._lock:return {key:self.has(key) for key in keys}
+
+    def touch_many(self,keys,ttl=60):
+        import math
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
+        if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):raise ValueError("Invalid TTL")
+        with self._lock:
+            now=time.monotonic()
+            count=0
+            for key in keys:
+                entry=self._data.get(key)
+                if entry is not None and entry[1]>now:
+                    self._data[key]=(entry[0],now+ttl)
+                    count+=1
+                else:self._data.pop(key,None)
+            return count
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
