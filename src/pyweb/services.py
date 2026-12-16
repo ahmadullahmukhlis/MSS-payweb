@@ -146,7 +146,10 @@ class RedisCache:
         import redis
         self.client=redis.Redis.from_url(url,decode_responses=True); self.prefix=prefix
     @observed('cache','put',also_redis=True)
-    def put(self,key,value,ttl=60): self.client.set(self.prefix+key,json.dumps(value),ex=ttl)
+    def put(self,key,value,ttl=60):
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        if not isinstance(key,str) or not key:raise ValueError("Invalid cache key")
+        self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),ex=ttl)
     @observed('cache','get',also_redis=True)
     def get(self,key,default=None):
         raw=self.client.get(self.prefix+key); return json.loads(raw) if raw is not None else default
