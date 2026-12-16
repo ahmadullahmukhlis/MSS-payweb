@@ -168,7 +168,10 @@ class Container:
 
     def autowire(self, cls, *, singleton=False, scoped=False):
         """Register a class using explicitly registered constructor annotations."""
+        if not isinstance(cls,type):raise TypeError("Expected class")
         params = signature(cls).parameters
+        if any(param.kind==Parameter.POSITIONAL_ONLY for param in params.values()):
+            raise TypeError("Cannot autowire positional-only parameters")
         hints = get_type_hints(cls.__init__)
 
         def factory(container):
