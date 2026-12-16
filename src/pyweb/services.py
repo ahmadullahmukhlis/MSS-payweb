@@ -245,6 +245,11 @@ class Gate:
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
 class RateLimiter:
     def __init__(self,limit,seconds,max_keys=10000): self.limit=limit; self.seconds=seconds; self.max_keys=max_keys; self.hits={}; self.lock=threading.Lock()
+    def clear(self,key):
+        """Remove a trusted caller's rate-limit history for one key."""
+        with self.lock:
+            return self.hits.pop(key,None) is not None
+
     def remaining(self,key):
         """Return available permits without recording a request."""
         with self.lock:
