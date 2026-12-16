@@ -58,6 +58,28 @@ class Router(APIRouter):
         self.get(path,endpoint,name=name,include_in_schema=False)
         return self
 
+    def route_catalog(self):
+        """Snapshot HTTP route metadata without exposing handlers."""
+        return [{"name":route.name,"path":route.path,"methods":tuple(sorted(route.methods or ()))} for route in self.routes if getattr(route,"methods",None) is not None]
+
+    def has_named_route(self,name):
+        return isinstance(name,str) and any(row["name"]==name for row in self.route_catalog())
+
+    def route_methods(self,path):
+        if not isinstance(path,str):raise TypeError("Expected route path")
+        return tuple(sorted({method for row in self.route_catalog() if row["path"]==path for method in row["methods"]}))
+
+    def routes_for_method(self,method):
+        if not isinstance(method,str) or method.upper() not in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"):raise ValueError("Invalid HTTP method")
+        return tuple(row for row in self.route_catalog() if method.upper() in row["methods"])
+
+    def no_content(self,path,*,name=None,method="GET"):
+        """Register a fixed empty 204 endpoint."""
+        from starlette.responses import Response
+        def endpoint():return Response(status_code=204)
+        self.match([method],path,endpoint,name=name,status_code=204,response_class=Response)
+        return self
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
