@@ -252,7 +252,8 @@ class SharedRateLimiter:
     Boundary bursts are possible; apply edge/proxy limits as well.
     """
     def __init__(self,db,limit=10,seconds=60,namespace='auth'):
-        if not 1<=limit<=100000 or not 1<=seconds<=86400: raise ValueError('Invalid rate limit')
+        if type(limit) is not int or type(seconds) is not int or not 1<=limit<=100000 or not 1<=seconds<=86400: raise ValueError('Invalid rate limit')
+        if not isinstance(namespace,str) or not 1<=len(namespace)<=128 or any(ord(c)<32 or ord(c)==127 for c in namespace):raise ValueError("Invalid rate-limit namespace")
         self.db,self.limit,self.seconds,self.namespace=db,limit,seconds,namespace
     def allow(self,key):
         import hashlib
