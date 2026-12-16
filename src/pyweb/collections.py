@@ -324,6 +324,27 @@ class Collection:
     def max(self,key=None,default=None):return max(map(_selector(key),self),default=default)
 
 
+    def intersperse(self,separator):
+        def generate():
+            for index,item in enumerate(self):
+                if index:yield separator
+                yield item
+        return Collection(generate())
+
+    def prepend(self,*items):
+        return Collection(chain(items,self))
+
+    def append(self,*items):
+        return Collection(chain(self,items))
+
+    def take_last(self,n):
+        n=_count(n)
+        return Collection(self._items[-n:] if n else ())
+
+    def skip_last(self,n):
+        n=_count(n)
+        return Collection(self._items[:-n] if n else self._items)
+
 def collect(items=()):return Collection(items)
 
 
