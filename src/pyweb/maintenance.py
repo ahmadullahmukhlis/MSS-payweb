@@ -26,7 +26,14 @@ class Maintenance:
             with self.path.open("rb") as stream:
                 raw=stream.read(4097)
             if len(raw)>4096:raise ValueError("Maintenance marker too large")
-            data=json.loads(raw.decode("utf-8"))
+            def unique_pairs(items):
+                result={}
+                for key,value in items:
+                    if key in result:raise ValueError("Duplicate maintenance marker field")
+                    result[key]=value
+                return result
+            data=json.loads(raw.decode("utf-8"),object_pairs_hook=unique_pairs)
+            if not isinstance(data,dict) or not set(data)<={"retry_after","expires_at"}:raise ValueError("Invalid maintenance marker")
             value=data["retry_after"]
             if type(value) is not int or not 1<=value<=86400:raise ValueError
             if "expires_at" in data:
