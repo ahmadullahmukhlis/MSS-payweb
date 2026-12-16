@@ -45,7 +45,7 @@ class Maintenance:
                 value=min(value,max(1,math.ceil(remaining)))
             return {"active":True,"retry_after":value}
         except FileNotFoundError:return {"active":False}
-        except (OSError,ValueError,KeyError,TypeError):return {"active":True,"retry_after":60}
+        except (OSError,ValueError,KeyError,TypeError,RecursionError):return {"active":True,"retry_after":60}
 
 class MaintenanceMiddleware:
     def __init__(self,app,maintenance):
