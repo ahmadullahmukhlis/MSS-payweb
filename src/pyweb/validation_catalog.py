@@ -113,6 +113,11 @@ def _json_array(value):
     except (ValueError,RecursionError):return False
 
 RULES={
+    'sha512_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{128}',v))),
+    'ascii_identifier': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',v))),
+    'country_code_syntax': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Z]{2}',v))),
+    'currency_code_syntax': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Z]{3}',v))),
+    'e164_syntax': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'\+[1-9][0-9]{1,14}',v))),
     'port': (False, lambda v,d,p: type(v) is int and 1<=v<=65535),
     'mac_address': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}',v))),
     'sha256_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{64}',v))),
