@@ -44,6 +44,19 @@ class Router(APIRouter):
         self.get(path,endpoint,name=name,include_in_schema=False)
         return self
 
+    def view(self,path,views,template,*,name=None,context=None):
+        """Register a GET route rendering a fixed trusted template."""
+        from collections.abc import Mapping
+        if not isinstance(template,str) or not template or not callable(getattr(views,"render",None)):
+            raise ValueError("Invalid view route")
+        if context is not None and (not isinstance(context,Mapping) or any(not isinstance(key,str) for key in context)):
+            raise ValueError("Invalid view context")
+        data=dict(context or {})
+        def endpoint():
+            return views.render(template,**data)
+        self.get(path,endpoint,name=name,include_in_schema=False)
+        return self
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
