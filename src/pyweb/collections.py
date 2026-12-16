@@ -431,6 +431,19 @@ class LazyCollection:
         if not callable(callback):raise TypeError("Expected reduction callback")
         return reduce(callback,self,initial)
 
+    def sliding(self,size,step=1):
+        """Yield complete windows from a single-pass iterator."""
+        from collections import deque
+        if type(size) is not int or not 1<=size<=100000 or type(step) is not int or not 1<=step<=100000:
+            raise ValueError("Invalid sliding window")
+        def generate():
+            window=deque(maxlen=size)
+            for index,item in enumerate(self):
+                window.append(item)
+                if len(window)==size and (index-size+1)%step==0:
+                    yield Collection(window)
+        return LazyCollection(generate())
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
