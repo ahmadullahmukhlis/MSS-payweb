@@ -235,6 +235,38 @@ class Translator:
                 if categories:return categories
             return ()
 
+    def _selected_locales(self,locales):
+        if not isinstance(locales,(list,tuple)) or len(locales)>64:raise ValueError("Invalid locale selection")
+        names=tuple(self._locale(locale) for locale in locales)
+        if len(set(names))!=len(names):raise ValueError("Duplicate locale selection")
+        return names
+
+    def is_cached(self,locale):
+        with self._lock:return self._locale(locale) in self._cache
+
+    def preload(self,locales):
+        names=self._selected_locales(locales)
+        with self._lock:
+            previous=dict(self._cache)
+            try:return {name:len(self.catalog(name)) for name in names}
+            except Exception:
+                self._cache.clear()
+                self._cache.update(previous)
+                raise
+
+    def forget_many(self,locales):
+        names=self._selected_locales(locales)
+        with self._lock:return sum(self._cache.pop(name,None) is not None for name in names)
+
+    def catalog_counts(self,locales):
+        names=self._selected_locales(locales)
+        with self._lock:return {name:len(self.catalog(name)) for name in names}
+
+    def has_locale(self,locale):
+        name=self._locale(locale)
+        path=(self.directory/(name+".json")).resolve()
+        return path.parent==self.directory and path.is_file()
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 
