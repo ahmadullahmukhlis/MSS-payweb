@@ -208,6 +208,12 @@ class QueryMonitor:
         try:yield profile
         finally:self.current.reset(token)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*exc):
+        self.close()
+
     def close(self):
         for name,fn in self.listeners:
             if event.contains(self.db.engine,name,fn):event.remove(self.db.engine,name,fn)
