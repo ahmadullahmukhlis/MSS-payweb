@@ -462,6 +462,10 @@ class LazyCollection:
         """Append another iterable without eagerly consuming either source."""
         return LazyCollection(chain(self,items))
 
+    def sum(self,key=None):
+        """Sum remaining selected values without creating an eager collection."""
+        return sum(map(_selector(key),self))
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
