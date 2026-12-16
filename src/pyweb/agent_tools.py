@@ -56,7 +56,11 @@ class AgentTool:
             raise TypeError("Tool authorization must be synchronous")
         if decision is not True:
             raise PermissionError('Tool invocation forbidden')
-        return self.handler(data)
+        result=self.handler(data)
+        if isawaitable(result):
+            if iscoroutine(result):result.close()
+            raise TypeError("Agent tools must return synchronous results")
+        return result
 
 
 class Agent:
