@@ -49,7 +49,12 @@ class AgentTool:
             data=self.schema.model_validate(arguments,strict=True)
         except ValidationError:
             raise ValueError('Invalid tool arguments') from None
-        if self.authorize(context,data) is not True:
+        decision=self.authorize(context,data)
+        from inspect import isawaitable,iscoroutine
+        if isawaitable(decision):
+            if iscoroutine(decision):decision.close()
+            raise TypeError("Tool authorization must be synchronous")
+        if decision is not True:
             raise PermissionError('Tool invocation forbidden')
         return self.handler(data)
 
