@@ -133,7 +133,7 @@ RULES={
     'uppercase': (False, lambda v,d,p: isinstance(v,str) and v==v.upper()),
     'hex_color': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})',v))),
     'uuid': (False, lambda v,d,p: _uuid(v)),
-    'ulid': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-7][0-9A-HJKMNP-TV-Z]{25}',v,re.I))),
+    'ulid': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-7][0-9A-HJKMNP-TV-Z]{25}',v,re.I|re.ASCII))),
     'ip': (False, lambda v,d,p: _ip(v) is not None),
     'ipv4': (False, lambda v,d,p: _ip(v)==4),
     'ipv6': (False, lambda v,d,p: _ip(v)==6),
