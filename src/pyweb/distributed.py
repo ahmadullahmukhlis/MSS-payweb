@@ -218,7 +218,7 @@ class BroadcastBus:
     def __init__(self,db): self.db=db
     def publish(self,channel,payload):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
-        data=json.dumps(payload,allow_nan=False)
+        data=json.dumps(payload,allow_nan=False,ensure_ascii=False)
         if len(data.encode())>65536: raise ValueError('Payload too large')
         with self.db.transaction() as s: return Broadcast.create(s,channel=channel,payload=data,created=int(time.time())).id
     def poll(self,channel,after=0,limit=100):
