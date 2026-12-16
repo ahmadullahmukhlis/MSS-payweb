@@ -34,6 +34,8 @@ class Container:
 
     def instance(self, key, value):
         with self._lock:
+            if any(k==key for k,_ in self._resolving.get()):
+                raise RuntimeError("Cannot replace an actively resolving dependency")
             self._instances[key] = value
 
     def instance_if(self,key,value):
