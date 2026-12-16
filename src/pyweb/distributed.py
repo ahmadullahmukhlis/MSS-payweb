@@ -259,6 +259,12 @@ class SharedRateLimiter:
         import hashlib
         return hashlib.sha256(json.dumps([self.namespace,self.seconds,slot,key],separators=(',',':')).encode()).hexdigest()
 
+    def retry_after(self):
+        """Seconds until the current fixed window ends."""
+        import math
+        now=time.time()
+        return max(1,math.ceil((int(now)//self.seconds+1)*self.seconds-now))
+
     def remaining(self,key):
         """Inspect the current fixed window without consuming permits."""
         slot=int(time.time())//self.seconds
