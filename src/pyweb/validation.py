@@ -42,7 +42,9 @@ def _compile(spec):
             return size is not None and (size >= bound if name == 'min' else size <= bound)
         return Rule(check, f'Must satisfy {name}:{bound}.')
     if sep and name == 'in' and param:
-        choices = frozenset(param.split(','))
+        values=param.split(',')
+        if not all(values) or len(set(values))!=len(values):raise ValueError("Invalid enumeration options")
+        choices = frozenset(values)
         return Rule(lambda v, _: isinstance(v, str) and v in choices, 'Invalid selection.')
     if sep and name == 'same' and param:
         return Rule(lambda v, data: param in data and type(v) is type(data[param]) and v == data[param], 'Values must match.')
