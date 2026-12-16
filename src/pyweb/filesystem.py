@@ -153,7 +153,9 @@ class Storage:
                 yield chunk
 
     def open_read(self, name):
-        return self.path(name).open('rb')
+        path=self.path(name)
+        if not path.is_file():raise FileNotFoundError(name)
+        return path.open('rb')
 
     def exists(self, name):
         return self.path(name).is_file()
