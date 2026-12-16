@@ -137,6 +137,34 @@ class ServiceHttp:
             raise ValueError("Expected timezone-aware datetime")
         return self.with_headers({"If-Modified-Since":format_datetime(when.astimezone(timezone.utc),usegmt=True)})
 
+    def if_unmodified_since(self,when):
+        from datetime import datetime,timezone
+        from email.utils import format_datetime
+        if not isinstance(when,datetime) or when.utcoffset() is None:raise ValueError("Expected aware datetime")
+        return self.with_headers({"If-Unmodified-Since":format_datetime(when.astimezone(timezone.utc),usegmt=True)})
+
+    def with_byte_range(self,start,end=None):
+        if type(start) is not int or not 0<=start<2**63 or (end is not None and (type(end) is not int or not start<=end<2**63)):
+            raise ValueError("Invalid byte range")
+        return self.with_headers({"Range":f"bytes={start}-{'' if end is None else end}"})
+
+    def with_user_agent(self,value):
+        if not isinstance(value,str) or not 1<=len(value)<=512 or not value.isascii() or any(ord(c)<32 or ord(c)==127 for c in value):
+            raise ValueError("Invalid user agent")
+        return self.with_headers({"User-Agent":value})
+
+    def with_content_language(self,language):
+        import re
+        if not isinstance(language,str) or len(language)>128 or not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*",language):
+            raise ValueError("Invalid content language")
+        return self.with_headers({"Content-Language":language})
+
+    def accept_charset(self,charset):
+        import re
+        if not isinstance(charset,str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}",charset):
+            raise ValueError("Invalid character set")
+        return self.with_headers({"Accept-Charset":charset})
+
     def if_match(self,etag):
         """Set a strong entity tag or wildcard as an update precondition."""
         import re
