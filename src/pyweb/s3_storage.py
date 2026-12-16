@@ -215,6 +215,35 @@ class S3Storage:
                 return False
             raise
 
+    def _selected_names(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(name,str) for name in names):raise ValueError("Invalid object selection")
+        keys=[self.key(name) for name in names]
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate object selection")
+        return tuple(names)
+
+    def exists_many(self,names):
+        return {name:self.exists(name) for name in self._selected_names(names)}
+
+    def metadata_many(self,names):
+        return {name:self.metadata(name) for name in self._selected_names(names)}
+
+    def checksum_many(self,names):
+        return {name:self.checksum(name) for name in self._selected_names(names)}
+
+    def get_many(self,names,*,max_bytes):
+        if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:raise ValueError("Invalid total byte budget")
+        result={}
+        for name in self._selected_names(names):
+            value=self.get_bounded(name,max_bytes=max_bytes)
+            result[name]=value
+            max_bytes-=len(value)
+        return result
+
+    def temporary_urls(self,names,*,expires=300):
+        names=self._selected_names(names)
+        if type(expires) is not int or not 1<=expires<=3600:raise ValueError("Invalid expiry")
+        return {name:self.temporary_url(name,expires=expires) for name in names}
+
     def copy(self, source, destination):
         self.client.copy_object(Bucket=self.bucket, Key=self.key(destination),
                                 CopySource={'Bucket': self.bucket, 'Key': self.key(source)})
