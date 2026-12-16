@@ -89,9 +89,10 @@ class Queue:
         items=[];total_bytes=0
         for name,payload in jobs:
             if not isinstance(name,str) or name not in self.handlers: raise ValueError('Unknown job')
-            try: raw=json.dumps(payload,allow_nan=False)
+            try:
+                raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+                size=len(raw.encode("utf-8"))
             except (TypeError,ValueError,RecursionError) as exc: raise ValueError('Invalid job payload') from exc
-            size=len(raw.encode('utf-8'))
             total_bytes+=size
             if size>1048576 or total_bytes>16777216:raise ValueError('Group payload budget exceeded')
             items.append((name,raw))
