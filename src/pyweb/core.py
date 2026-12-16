@@ -60,7 +60,7 @@ class Router(APIRouter):
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
-        if not path.startswith('/') or path == '/' or '{' in path or '}' in path:
+        if not isinstance(path,str) or not path.startswith('/') or path == '/' or any(c in path for c in ("{","}","//","?","#",chr(92))) or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in path) or any(part in (".","..") for part in path.split("/")):
             raise ValueError('Resource path must be a static, non-root path')
         path = path.rstrip('/')
         name = name or path.strip('/').replace('/', '.')
