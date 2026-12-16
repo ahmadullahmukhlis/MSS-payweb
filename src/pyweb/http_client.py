@@ -182,6 +182,21 @@ class ServiceHttp:
     def with_prefer_minimal(self):
         return self.with_headers({"Prefer":"return=minimal"})
 
+    def accept_problem_json(self):
+        return self.accept("application/problem+json")
+
+    def accept_xml(self):
+        return self.accept("application/xml")
+
+    def accept_csv(self):
+        return self.accept("text/csv")
+
+    def as_json(self):
+        return self.as_content_type("application/json")
+
+    def as_form(self):
+        return self.as_content_type("application/x-www-form-urlencoded")
+
     def if_match(self,etag):
         """Set a strong entity tag or wildcard as an update precondition."""
         import re
