@@ -15,6 +15,8 @@ class Container:
         self._resolving = ContextVar('pyweb_resolving', default=())
 
     def bind(self, key, factory, *, singleton=False, scoped=False):
+        if type(singleton) is not bool or type(scoped) is not bool:
+            raise ValueError("Expected boolean lifetime flags")
         if singleton and scoped:
             raise ValueError('A binding cannot be both singleton and scoped')
         if not callable(factory):
