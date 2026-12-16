@@ -14,7 +14,7 @@ class Storage:
         if not isinstance(raw, str) or '\\' in raw or '\x00' in raw:
             raise ValueError('Invalid storage path')
         relative = Path(raw)
-        if relative.is_absolute() or not relative.parts or '..' in relative.parts:
+        if relative.is_absolute() or not relative.parts or '..' in relative.parts or any(part.startswith(".pyweb-upload-") for part in relative.parts):
             raise ValueError('Invalid storage path')
         current = self.root
         for part in relative.parts:
