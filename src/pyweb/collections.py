@@ -519,6 +519,26 @@ class LazyCollection:
                 yield item
         return LazyCollection(generate())
 
+    def where(self,key,value):
+        select=_selector(key)
+        return self.filter(lambda item:select(item)==value)
+
+    def where_in(self,key,values):
+        select=_selector(key)
+        choices=tuple(values)
+        return self.filter(lambda item:select(item) in choices)
+
+    def where_not_in(self,key,values):
+        select=_selector(key)
+        choices=tuple(values)
+        return self.filter(lambda item:select(item) not in choices)
+
+    def prepend(self,*items):
+        return LazyCollection(chain(items,self))
+
+    def append(self,*items):
+        return LazyCollection(chain(self,items))
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
