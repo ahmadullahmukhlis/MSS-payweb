@@ -80,6 +80,37 @@ class Router(APIRouter):
         self.match([method],path,endpoint,name=name,status_code=204,response_class=Response)
         return self
 
+    def routes_for_name(self,name):
+        if not isinstance(name,str):raise TypeError("Expected route name")
+        return tuple(row for row in self.route_catalog() if row["name"]==name)
+
+    def routes_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix.startswith("/"):raise ValueError("Invalid route prefix")
+        prefix=prefix.rstrip("/")
+        return tuple(row for row in self.route_catalog() if row["path"]==prefix or row["path"].startswith(prefix+"/"))
+
+    def duplicate_route_names(self):
+        from collections import Counter
+        counts=Counter(row["name"] for row in self.route_catalog())
+        return tuple(name for name,count in counts.items() if count>1)
+
+    def text_response(self,path,text,*,name=None):
+        from starlette.responses import PlainTextResponse
+        if not isinstance(text,str):raise TypeError("Expected text")
+        def endpoint():return PlainTextResponse(text)
+        self.get(path,endpoint,name=name,response_class=PlainTextResponse)
+        return self
+
+    def json_response(self,path,value,*,name=None):
+        import json
+        from starlette.responses import JSONResponse
+        encoded=json.dumps(value,allow_nan=False,ensure_ascii=False).encode("utf-8")
+        if len(encoded)>1024*1024:raise ValueError("Static response exceeds budget")
+        snapshot=json.loads(encoded)
+        def endpoint():return JSONResponse(snapshot)
+        self.get(path,endpoint,name=name,response_class=JSONResponse)
+        return self
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
