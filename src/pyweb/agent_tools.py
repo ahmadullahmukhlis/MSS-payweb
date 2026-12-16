@@ -138,6 +138,10 @@ class Agent:
             tool_calls+=1
             tool=self.tools[result['tool']]
             output=tool.invoke(result['arguments'],context) if isinstance(tool,AgentTool) else tool(**result['arguments'])
+            from inspect import isawaitable,iscoroutine
+            if isawaitable(output):
+                if iscoroutine(output):output.close()
+                raise TypeError("Agent tools must return synchronous results")
             try:
                 # Legacy callable results historically allowed string conversion.
                 encoded=_json(output) if isinstance(tool,AgentTool) else json.dumps(output,default=str,ensure_ascii=False,allow_nan=False)
