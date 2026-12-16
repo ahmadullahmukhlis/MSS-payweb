@@ -24,6 +24,7 @@ def offset(query, amount):
 
 
 def reorder(query, name, *, descending=False):
+    if type(descending) is not bool:raise ValueError("Invalid ordering direction")
     attr = column(query.model, name)
     return query._new(query.statement.order_by(None).order_by(
         attr.desc() if descending else attr.asc()))
