@@ -74,6 +74,8 @@ class Agent:
         from collections.abc import Mapping
         if tools is not None and not isinstance(tools,Mapping):
             raise TypeError("Expected a mapping of tool names to handlers")
+        if not callable(getattr(provider,"complete",None)):
+            raise TypeError("Expected provider with complete(messages)")
         self.provider,self.tools,self.max_steps=provider,dict(tools or {}),max_steps
         self.max_context_bytes,self.max_tool_bytes=max_context_bytes,max_tool_bytes
         if len(self.tools)>32:
