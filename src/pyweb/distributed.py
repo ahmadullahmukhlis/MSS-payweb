@@ -162,6 +162,35 @@ class DatabaseCache:
         with self.db.transaction() as s:
             return s.scalar(select(func.count()).select_from(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix,CacheEntry.expires>time.time()))
 
+    def expired_count(self):
+        prefix=self.namespace+":"
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix,CacheEntry.expires<=time.time()))
+
+    def _keys_page(self,*,expired,after=None,limit=100):
+        if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid cache page size")
+        prefix=self.namespace+":"
+        now=time.time()
+        expiry=CacheEntry.expires<=now if expired else CacheEntry.expires>now
+        stmt=select(CacheEntry.key).where(func.substr(CacheEntry.key,1,len(prefix))==prefix,expiry)
+        if after is not None:stmt=stmt.where(CacheEntry.key>self._key(after))
+        with self.db.transaction() as s:
+            rows=list(s.scalars(stmt.order_by(CacheEntry.key).limit(limit+1)))
+        keys=[key[len(prefix):] for key in rows[:limit]]
+        return {"keys":keys,"next_cursor":keys[-1] if len(rows)>limit else None}
+
+    def active_keys_page(self,*,after=None,limit=100):
+        return self._keys_page(expired=False,after=after,limit=limit)
+
+    def expired_keys_page(self,*,after=None,limit=100):
+        return self._keys_page(expired=True,after=after,limit=limit)
+
+    def missing_keys(self,keys):
+        return [key for key,present in self.has_many(keys).items() if not present]
+
+    def present_keys(self,keys):
+        return [key for key,present in self.has_many(keys).items() if present]
+
     def clear(self):
         """Remove all entries in this cache namespace, not other namespaces."""
         with self.db.transaction() as session:
