@@ -73,6 +73,26 @@ class Features:
         if reason not in ("ineligible","assignment","rollout"):raise ValueError("Invalid feature decision reason")
         return [name for name,decision in self.decisions(subject,principal,names=names).items() if decision["reason"]==reason]
 
+    def names(self):
+        return tuple(self.definitions)
+
+    def rollout_basis_points(self,name):
+        return self.definitions[name].basis_points
+
+    def count_by_decision(self,subject,principal,*,names=None):
+        result={"enabled":0,"disabled":0}
+        for enabled in self.snapshot(subject,principal,names=names).values():
+            result["enabled" if enabled else "disabled"]+=1
+        return result
+
+    def count_by_reason(self,subject,principal,*,names=None):
+        result={"ineligible":0,"assignment":0,"rollout":0}
+        for decision in self.decisions(subject,principal,names=names).values():result[decision["reason"]]+=1
+        return result
+
+    def require_active(self,name,subject,principal):
+        if not self.active(name,subject,principal):raise PermissionError("Feature not active")
+
     def active_names(self,subject,principal,*,names=None):
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
