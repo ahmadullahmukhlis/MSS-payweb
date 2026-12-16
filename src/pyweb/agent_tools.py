@@ -117,6 +117,22 @@ class Agent:
         """Return an independent snapshot of the validated advertised catalog."""
         return json.loads(self.catalog)
 
+    def tool_names(self):
+        return tuple(self.tools)
+
+    def has_tool(self,name):
+        return isinstance(name,str) and name in self.tools
+
+    def tool_schema(self,name):
+        return self.tool_schemas()[name]
+
+    def typed_tool_names(self):
+        return tuple(name for name,tool in self.tools.items() if isinstance(tool,AgentTool))
+
+    def budgets(self):
+        return {"steps":self.max_steps,"tool_calls":self.max_tool_calls,"context_bytes":self.max_context_bytes,
+                "tool_bytes":self.max_tool_bytes,"answer_bytes":self.max_answer_bytes}
+
     def run(self,question,*,context=None):
         if not isinstance(question,str) or not question.strip() or _size(question)>min(8000,self.max_context_bytes//2):
             raise ValueError('Invalid agent question')
