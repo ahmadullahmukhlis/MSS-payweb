@@ -144,7 +144,13 @@ class Factory:
             return {**base,**extra}
         return Factory(self.model,defaults)
 
-    def make(self,**overrides): return self.model(**{**self.defaults(),**overrides})
+    def make(self,**overrides):
+        from collections.abc import Mapping
+        from .orm_tools import sync_call
+        defaults=sync_call(self.defaults)
+        if not isinstance(defaults,Mapping) or any(not isinstance(key,str) for key in defaults):
+            raise TypeError("Expected factory defaults mapping")
+        return self.model(**{**defaults,**overrides})
     def create(self,session,**overrides): obj=self.make(**overrides); session.add(obj); session.flush(); return obj
 
     def make_many(self,count,**overrides):
