@@ -165,6 +165,23 @@ class ServiceHttp:
             raise ValueError("Invalid character set")
         return self.with_headers({"Accept-Charset":charset})
 
+    def with_cache_max_age(self,seconds):
+        if type(seconds) is not int or not 0<=seconds<=31536000:raise ValueError("Invalid cache age")
+        return self.with_headers({"Cache-Control":f"max-age={seconds}"})
+
+    def no_cache(self):
+        return self.with_headers({"Cache-Control":"no-cache"})
+
+    def no_store(self):
+        return self.with_headers({"Cache-Control":"no-store"})
+
+    def with_suffix_range(self,length):
+        if type(length) is not int or not 1<=length<2**63:raise ValueError("Invalid suffix range")
+        return self.with_headers({"Range":f"bytes=-{length}"})
+
+    def with_prefer_minimal(self):
+        return self.with_headers({"Prefer":"return=minimal"})
+
     def if_match(self,etag):
         """Set a strong entity tag or wildcard as an update precondition."""
         import re
