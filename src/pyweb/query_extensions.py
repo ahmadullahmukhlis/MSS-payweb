@@ -68,8 +68,10 @@ def sole(query):
 
 
 def value(query, name):
-    stmt = query._select().with_only_columns(column(query.model, name)).limit(1)
-    return query.session.execute(stmt).scalar()
+    stmt = query._select().with_only_columns(column(query.model, name))
+    limit=stmt._limit_clause
+    if limit is not None and getattr(limit,"value",None)==0:return None
+    return query.session.execute(stmt.limit(1)).scalar()
 
 
 def distinct_values(query, name):
