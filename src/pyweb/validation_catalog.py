@@ -147,6 +147,7 @@ RULES={
     'doesnt_contain': (True, lambda v,d,p: isinstance(v,list) and all(item not in v for item in _choices(p))),
     'list': (False, lambda v,d,p: isinstance(v,list)),
     'distinct': (False, lambda v,d,p: isinstance(v,list) and all(x not in v[:i] for i,x in enumerate(v))),
+    'distinct_strict': (False, lambda v,d,p: isinstance(v,list) and all(not any(type(x) is type(y) and x==y for y in v[:i]) for i,x in enumerate(v))),
     'missing_with': (True, lambda v,d,p: not any(k in d for k in _choices(p))),
     'prohibits': (True, lambda v,d,p: v is None or v=="" or v==[] or v=={} or all(k not in d or d[k] is None or d[k]=="" or d[k]==[] or d[k]=={} for k in _choices(p))),
     'filled': (False, lambda v,d,p: v is not None and (not isinstance(v,(str,list,dict)) or bool(v.strip() if isinstance(v,str) else v))),
