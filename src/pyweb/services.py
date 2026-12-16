@@ -212,7 +212,11 @@ class RedisCache:
     def forget(self,key): self.client.delete(self.prefix+key)
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
-    def listen(self,event,listener): self._listeners[event].append(listener)
+    def listen(self,event,listener):
+        from inspect import iscoroutinefunction
+        if not isinstance(event,str) or not event.strip() or not callable(listener) or iscoroutinefunction(listener):
+            raise ValueError("Expected event name and synchronous listener")
+        self._listeners[event].append(listener)
     def forget(self,event,listener=None):
         """Remove an event's listeners or one exact callable registration."""
         if listener is None:return len(self._listeners.pop(event,()))
