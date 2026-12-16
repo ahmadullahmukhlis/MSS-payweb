@@ -205,6 +205,35 @@ class Sessions:
         with self.db.transaction() as s:
             return list(s.scalars(select(BrowserSession.expires).where(BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())).order_by(BrowserSession.expires).limit(limit)))
 
+    def _user_selection(self,user_ids):
+        if not isinstance(user_ids,(list,tuple)) or len(user_ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in user_ids) or len(set(user_ids))!=len(user_ids):raise ValueError("Invalid account selection")
+        return tuple(user_ids)
+
+    def expired_counts(self,user_ids):
+        ids=self._user_selection(user_ids)
+        if not ids:return {}
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(BrowserSession.user_id,func.count()).where(BrowserSession.user_id.in_(ids),BrowserSession.expires<=int(time.time())).group_by(BrowserSession.user_id)).all())
+        return {id:counts.get(id,0) for id in ids}
+
+    def revoke_users(self,user_ids):
+        """Trusted administrator only; revoke selected accounts' sessions."""
+        ids=self._user_selection(user_ids)
+        if not ids:return 0
+        with self.db.transaction() as s:return s.execute(delete(BrowserSession).where(BrowserSession.user_id.in_(ids))).rowcount
+
+    def prune_users(self,user_ids):
+        ids=self._user_selection(user_ids)
+        if not ids:return 0
+        with self.db.transaction() as s:return s.execute(delete(BrowserSession).where(BrowserSession.user_id.in_(ids),BrowserSession.expires<=int(time.time()))).rowcount
+
+    def has_active(self,user_id):
+        return self.active_count(user_id)>0
+
+    def earliest_active_expiry(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:return s.scalar(select(func.min(BrowserSession.expires)).where(BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
+
     def prune_batch(self,*,limit=500):
         """Remove a bounded batch of expired sessions without exposing session secrets."""
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
