@@ -466,6 +466,12 @@ class LazyCollection:
         """Sum remaining selected values without creating an eager collection."""
         return sum(map(_selector(key),self))
 
+    def average(self,key=None):
+        """Return the arithmetic mean of a finite stream, or None if empty."""
+        from statistics import StatisticsError,mean
+        try:return mean(map(_selector(key),self))
+        except StatisticsError:return None
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
