@@ -192,6 +192,46 @@ class Storage:
                 raise ValueError("Storage checksum mismatch")
         return self.put_stream(destination,chunks(),max_bytes=max_bytes,overwrite=overwrite)
 
+    def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False):
+        import hashlib,hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected):raise ValueError("Invalid SHA-256")
+        digest=hashlib.sha256()
+        def verified():
+            for chunk in chunks:
+                if not isinstance(chunk,(bytes,bytearray,memoryview)):raise TypeError("Expected byte chunks")
+                chunk=bytes(chunk)
+                digest.update(chunk)
+                yield chunk
+            if not hmac.compare_digest(digest.hexdigest(),expected.lower()):raise ValueError("Storage checksum mismatch")
+        return self.put_stream(name,verified(),max_bytes=max_bytes,overwrite=overwrite)
+
+    def _selected_paths(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(name,str) for name in names):raise ValueError("Invalid file selection")
+        paths=[self.path(name) for name in names]
+        if len(set(paths))!=len(paths):raise ValueError("Duplicate storage paths")
+        return paths
+
+    def exists_many(self,names):
+        return {name:path.is_file() for name,path in zip(names,self._selected_paths(names))}
+
+    def metadata_many(self,names):
+        self._selected_paths(names)
+        return {name:self.metadata(name) for name in names}
+
+    def checksum_many(self,names):
+        self._selected_paths(names)
+        return {name:self.checksum(name) for name in names}
+
+    def get_many(self,names,*,max_bytes):
+        if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:raise ValueError("Invalid total byte budget")
+        self._selected_paths(names)
+        result={}
+        for name in names:
+            data=self.get_bounded(name,max_bytes=max_bytes)
+            result[name]=data
+            max_bytes-=len(data)
+        return result
+
     def move(self, source, destination, *, overwrite=True):
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
         source = self.path(source)
