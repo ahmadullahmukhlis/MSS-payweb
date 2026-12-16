@@ -270,6 +270,31 @@ class Query:
         rank=case((attr.is_(None),0 if nulls_first else 1),else_=1 if nulls_first else 0)
         return self._new(self.statement.order_by(rank.asc(),attr.desc() if descending else attr.asc()))
 
+    def _selected_columns(self,names):
+        from .orm_tools import column
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=32 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid column selection")
+        return tuple(column(self.model,name) for name in names)
+
+    def where_null_all(self,names):
+        return self.filter(*(attr.is_(None) for attr in self._selected_columns(names)))
+
+    def where_null_any(self,names):
+        from sqlalchemy import or_
+        return self.filter(or_(*(attr.is_(None) for attr in self._selected_columns(names))))
+
+    def where_not_null_all(self,names):
+        return self.filter(*(attr.is_not(None) for attr in self._selected_columns(names)))
+
+    def pluck_tuples(self,names):
+        attrs=self._selected_columns(names)
+        stmt=self._select().with_only_columns(*attrs,maintain_column_froms=True)
+        return [tuple(row) for row in self.session.execute(stmt)]
+
+    def distinct_rows(self,names):
+        attrs=self._selected_columns(names)
+        scoped=self._select().with_only_columns(*(attr.label(name) for attr,name in zip(attrs,names)),maintain_column_froms=True).subquery()
+        return [dict(row) for row in self.session.execute(select(*scoped.c).distinct()).mappings()]
+
     def offset(self,amount):
         from .query_extensions import offset
         return offset(self,amount)
