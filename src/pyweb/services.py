@@ -227,7 +227,10 @@ class Events:
         return [fn(payload) for fn in tuple(self._listeners.get(event,()))]
 class Gate:
     def __init__(self): self._rules={}
-    def define(self,ability,callback): self._rules[ability]=callback
+    def define(self,ability,callback):
+        if not isinstance(ability,str) or not 1<=len(ability)<=150 or not ability.strip() or any(ord(c)<32 or ord(c)==127 for c in ability) or not callable(callback):
+            raise ValueError("Invalid gate registration")
+        self._rules[ability]=callback
     def allows(self,ability,user,*args): return ability in self._rules and self._rules[ability](user,*args) is True
     def allows_all(self,abilities,user,*args):
         """Authorize only when every explicitly selected ability is granted."""
