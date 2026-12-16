@@ -240,6 +240,36 @@ class Query:
         if not isinstance(value,str):raise TypeError("Expected string suffix")
         return self.filter(column(self.model,name).endswith(value,autoescape=True))
 
+    def where_not_starts_with(self,name,value):
+        from .orm_tools import column
+        if not isinstance(value,str):raise TypeError("Expected string prefix")
+        return self.filter(~column(self.model,name).startswith(value,autoescape=True))
+
+    def where_not_ends_with(self,name,value):
+        from .orm_tools import column
+        if not isinstance(value,str):raise TypeError("Expected string suffix")
+        return self.filter(~column(self.model,name).endswith(value,autoescape=True))
+
+    def where_not_equal(self,name,value):
+        from .orm_tools import column
+        attr=column(self.model,name)
+        return self.filter(attr.is_not(None) if value is None else attr!=value)
+
+    def pluck_rows(self,names):
+        from .orm_tools import column
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=32 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
+        attrs=[column(self.model,name).label(name) for name in names]
+        stmt=self._select().with_only_columns(*attrs,maintain_column_froms=True)
+        return [dict(row) for row in self.session.execute(stmt).mappings()]
+
+    def order_by_nulls(self,name,*,descending=False,nulls_first=False):
+        from .orm_tools import column
+        from sqlalchemy import case
+        if type(descending) is not bool or type(nulls_first) is not bool:raise ValueError("Invalid ordering policy")
+        attr=column(self.model,name)
+        rank=case((attr.is_(None),0 if nulls_first else 1),else_=1 if nulls_first else 0)
+        return self._new(self.statement.order_by(rank.asc(),attr.desc() if descending else attr.asc()))
+
     def offset(self,amount):
         from .query_extensions import offset
         return offset(self,amount)
