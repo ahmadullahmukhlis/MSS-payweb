@@ -161,7 +161,11 @@ class Query:
         if type(n) is not int or not 0<=n<2**63: raise ValueError('Invalid limit')
         return self._new(self.statement.limit(n))
     def get(self): return list(self.session.scalars(self._select()).unique())
-    def first(self): return self.session.scalars(self._select().limit(1)).first()
+    def first(self):
+        stmt=self._select()
+        limit=stmt._limit_clause
+        if limit is not None and getattr(limit,"value",None)==0:return None
+        return self.session.scalars(stmt.limit(1)).first()
     def count(self): return self.session.scalar(select(func.count()).select_from(self._select().order_by(None).subquery()))
     def exists(self): return self.session.scalar(select(self._select().exists()))
     def paginate(self,page=1,per_page=20):
