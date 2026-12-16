@@ -202,7 +202,8 @@ class Translator:
         """Resolve a bounded set of translation keys in caller order."""
         if not isinstance(keys,(list,tuple)) or len(keys)>256 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid translation keys")
-        return {key:self.get(key,locale=locale,**parameters) for key in keys}
+        with self._lock:
+            return {key:self.get(key,locale=locale,**parameters) for key in keys}
 
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
