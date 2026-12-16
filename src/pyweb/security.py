@@ -144,7 +144,9 @@ class Sessions:
             row=s.get(BrowserSession,digest(raw))
             if not row or row.expires<=time.time(): raise HTTPException(401,'Invalid session')
             if request.method not in ('GET','HEAD','OPTIONS'):
-                if not hmac.compare_digest(row.csrf,digest(request.headers.get('X-CSRF-Token',''))): raise HTTPException(403,'Invalid CSRF token')
+                csrf=request.headers.get('X-CSRF-Token','')
+                if not isinstance(csrf,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',csrf) or not hmac.compare_digest(row.csrf,digest(csrf)):
+                    raise HTTPException(403,'Invalid CSRF token')
             return row.user_id
     def revoke(self,request,response):
         raw=request.cookies.get(self.cookie)
