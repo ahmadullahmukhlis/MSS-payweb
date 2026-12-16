@@ -128,6 +128,14 @@ class ServiceHttp:
             raise ValueError("Invalid entity tag")
         return self.with_headers({"If-None-Match":etag})
 
+    def if_modified_since(self,when):
+        """Attach a timezone-aware HTTP date for cache revalidation."""
+        from datetime import datetime,timezone
+        from email.utils import format_datetime
+        if not isinstance(when,datetime) or when.utcoffset() is None:
+            raise ValueError("Expected timezone-aware datetime")
+        return self.with_headers({"If-Modified-Since":format_datetime(when.astimezone(timezone.utc),usegmt=True)})
+
     def if_match(self,etag):
         """Set a strong entity tag or wildcard as an update precondition."""
         import re
