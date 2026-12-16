@@ -444,6 +444,16 @@ class LazyCollection:
                     yield Collection(window)
         return LazyCollection(generate())
 
+    def every(self,callback):
+        """Test all remaining items, stopping at the first failure."""
+        if not callable(callback):raise TypeError("Expected predicate")
+        return all(callback(item) for item in self)
+
+    def some(self,callback):
+        """Test whether any remaining item satisfies a predicate."""
+        if not callable(callback):raise TypeError("Expected predicate")
+        return any(callback(item) for item in self)
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
