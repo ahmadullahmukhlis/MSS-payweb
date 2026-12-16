@@ -52,6 +52,7 @@ class Router(APIRouter):
         if context is not None and (not isinstance(context,Mapping) or any(not isinstance(key,str) for key in context)):
             raise ValueError("Invalid view context")
         data=dict(context or {})
+        if "name" in data:raise ValueError("View context cannot contain reserved render argument name")
         def endpoint():
             return views.render(template,**data)
         self.get(path,endpoint,name=name,include_in_schema=False)
