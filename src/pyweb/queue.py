@@ -164,7 +164,7 @@ class Queue:
         stmt=select(func.count()).select_from(Job).where(Job.name.in_(names),Job.state=="pending",Job.available>int(time.time()))
         with self.db.transaction() as s:return s.scalar(stmt)
 
-    def status_page(self,*,after=0,limit=100,state=None,name=None,group=None,standalone=False):
+    def status_page(self,*,after=0,limit=100,state=None,name=None,group=None,standalone=False,grouped=False,registered_only=False,available_before=None,available_after=None,min_attempts=None):
         """Return a bounded metadata page in ascending job ID order."""
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
             raise ValueError("Invalid job page")
@@ -175,6 +175,18 @@ class Queue:
         if state is not None:stmt=stmt.where(Job.state==state)
         if type(standalone) is not bool or (standalone and group is not None):raise ValueError("Invalid standalone filter")
         if standalone:stmt=stmt.where(Job.group_id.is_(None))
+        if type(grouped) is not bool or (grouped and standalone):raise ValueError("Invalid grouped filter")
+        if grouped:stmt=stmt.where(Job.group_id.is_not(None))
+        if type(registered_only) is not bool:raise ValueError("Invalid registered filter")
+        if registered_only:stmt=stmt.where(Job.name.in_(tuple(self.handlers)))
+        for value in (available_before,available_after):
+            if value is not None and (type(value) is not int or not 0<=value<2**63):raise ValueError("Invalid availability filter")
+        if available_before is not None and available_after is not None and available_after>available_before:raise ValueError("Invalid availability range")
+        if available_before is not None:stmt=stmt.where(Job.available<=available_before)
+        if available_after is not None:stmt=stmt.where(Job.available>=available_after)
+        if min_attempts is not None:
+            if type(min_attempts) is not int or not 0<=min_attempts<2**31:raise ValueError("Invalid attempt filter")
+            stmt=stmt.where(Job.attempts>=min_attempts)
         if group is not None:
             if not isinstance(group,str) or not re.fullmatch(r"[a-f0-9]{32}",group):raise ValueError("Invalid job group ID")
             stmt=stmt.where(Job.group_id==group)
