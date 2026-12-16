@@ -302,6 +302,38 @@ class Events:
         else:self._listeners.pop(event,None)
         return removed
 
+    def event_names(self):
+        return tuple(name for name,callbacks in self._listeners.items() if callbacks)
+
+    def listener_count(self,event):
+        return len(self._listeners.get(event,()))
+
+    def has_listeners(self,event):
+        return self.listener_count(event)>0
+
+    def listen_once(self,event,listener):
+        from inspect import iscoroutinefunction
+        from threading import Lock
+        if not callable(listener) or iscoroutinefunction(listener):raise ValueError("Expected synchronous listener")
+        lock=Lock()
+        fired=False
+        def wrapper(payload):
+            nonlocal fired
+            with lock:
+                if fired:return None
+                fired=True
+                self.forget(event,wrapper)
+            return listener(payload)
+        self.listen(event,wrapper)
+        return wrapper
+
+    def dispatch_until(self,event,payload=None):
+        """Stop at the first non-None result."""
+        for fn in tuple(self._listeners.get(event,())):
+            result=fn(payload)
+            if result is not None:return result
+        return None
+
     def dispatch(self,event,payload=None):
         return [fn(payload) for fn in tuple(self._listeners.get(event,()))]
 class Gate:
