@@ -255,10 +255,20 @@ class SharedRateLimiter:
         if type(limit) is not int or type(seconds) is not int or not 1<=limit<=100000 or not 1<=seconds<=86400: raise ValueError('Invalid rate limit')
         if not isinstance(namespace,str) or not 1<=len(namespace)<=128 or any(ord(c)<32 or ord(c)==127 for c in namespace):raise ValueError("Invalid rate-limit namespace")
         self.db,self.limit,self.seconds,self.namespace=db,limit,seconds,namespace
-    def allow(self,key):
+    def _identifier(self,key,slot):
         import hashlib
+        return hashlib.sha256(json.dumps([self.namespace,self.seconds,slot,key],separators=(',',':')).encode()).hexdigest()
+
+    def remaining(self,key):
+        """Inspect the current fixed window without consuming permits."""
+        slot=int(time.time())//self.seconds
+        with self.db.transaction() as session:
+            row=session.get(RateWindow,self._identifier(key,slot))
+            return self.limit if row is None else max(0,self.limit-row.hits)
+
+    def allow(self,key):
         now=int(time.time()); slot=now//self.seconds
-        identifier=hashlib.sha256(json.dumps([self.namespace,self.seconds,slot,key],separators=(',',':')).encode()).hexdigest()
+        identifier=self._identifier(key,slot)
         def increment(s):
             return s.execute(update(RateWindow).where(RateWindow.key==identifier,RateWindow.hits<self.limit).values(hits=RateWindow.hits+1)).rowcount==1
         try:
