@@ -113,6 +113,11 @@ def _json_array(value):
     except (ValueError,RecursionError):return False
 
 RULES={
+    'nonnegative': (False, lambda v,d,p: _number(v) is not None and _number(v)>=0),
+    'positive': (False, lambda v,d,p: _number(v) is not None and _number(v)>0),
+    'negative': (False, lambda v,d,p: _number(v) is not None and _number(v)<0),
+    'hexadecimal': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-9a-fA-F]+',v))),
+    'slug_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*',v))),
     'boolean_strict': (False, lambda v,d,p: type(v) is bool),
     'alpha_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z]+',v))),
     'alpha_num_ascii': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9]+',v))),
