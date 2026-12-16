@@ -263,7 +263,9 @@ class Queue:
         from .queue_callbacks import reconcile
         reconcile(self.db)
         now=int(time.time()); token=secrets.token_hex(32)
-        eligible=or_(and_(Job.state=='pending',Job.available<=now),and_(Job.state=='running',Job.lease_until<=now))
+        names=tuple(self.handlers)
+        if not names:return False
+        eligible=and_(Job.name.in_(names),or_(and_(Job.state=='pending',Job.available<=now),and_(Job.state=='running',Job.lease_until<=now)))
         with self.db.transaction() as s:
             s.execute(update(Job).where(eligible,Job.attempts>=self.max_attempts).values(state='failed',error='AttemptLimit',lease_until=None,lease_token=None))
             job=s.scalars(select(Job).where(eligible,Job.attempts<self.max_attempts).order_by(Job.id).limit(1)).first()
