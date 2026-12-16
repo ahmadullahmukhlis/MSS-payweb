@@ -127,7 +127,8 @@ class Notifications:
         names=tuple(islice(channels,65))
         if not 1<=len(names)<=64 or any(not isinstance(name,str) or name not in self.channels or not callable(self.channels[name]) for name in names) or len(set(names))!=len(names):
             raise ValueError("Invalid notification channel selection")
-        return {name:self.channels[name](recipient,message) for name in names}
+        handlers=tuple((name,self.channels[name]) for name in names)
+        return {name:handler(recipient,message) for name,handler in handlers}
 
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
