@@ -111,6 +111,8 @@ class Queue:
     def chain(self,jobs,*,session=None,on_success=None,on_failure=None,on_finally=None):
         return self._group(jobs,chain=True,session=session,on_success=on_success,on_failure=on_failure,on_finally=on_finally)
     def group_callbacks(self,group):
+        if not isinstance(group,str) or not re.fullmatch(r"[a-f0-9]{32}",group):
+            raise ValueError("Invalid job group ID")
         from .queue_callbacks import status
         return status(self.db,group)
     def group_status(self,group):
