@@ -71,7 +71,7 @@ def _presence_rules(specs):
     for spec in specs:
         if isinstance(spec, str) and spec.startswith('required_if:'):
             parts = spec[len('required_if:'):].split(',')
-            if len(parts) < 2 or not parts[0] or not all(parts[1:]):
+            if len(parts) < 2 or not parts[0] or not all(parts[1:]) or len(set(parts[1:]))!=len(parts[1:]):
                 raise ValueError('Invalid required_if rule')
             field, choices = parts[0], frozenset(parts[1:])
             conditions.append(lambda data, field=field, choices=choices:
