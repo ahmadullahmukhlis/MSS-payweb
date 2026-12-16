@@ -232,6 +232,25 @@ class Storage:
             max_bytes-=len(data)
         return result
 
+    def total_size(self,names):
+        return sum(self.size(name) for name in self._selected_names_for_stats(names))
+
+    def _selected_names_for_stats(self,names):
+        self._selected_paths(names)
+        return tuple(names)
+
+    def missing_files(self,names):
+        return [name for name,exists in self.exists_many(names).items() if not exists]
+
+    def existing_files(self,names):
+        return [name for name,exists in self.exists_many(names).items() if exists]
+
+    def get_text_many(self,names,*,max_bytes):
+        return {name:value.decode("utf-8") for name,value in self.get_many(names,max_bytes=max_bytes).items()}
+
+    def read_head(self,name,length):
+        return self.read_range(name,0,length)
+
     def move(self, source, destination, *, overwrite=True):
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
         source = self.path(source)
