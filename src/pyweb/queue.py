@@ -232,6 +232,42 @@ class Queue:
             return session.execute(update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
                 state="cancelled",error=None,lease_token=None,lease_until=None)).rowcount
 
+    def state_count(self,state,*,name=None):
+        if state not in ("pending","waiting","running","done","failed","cancelled"):raise ValueError("Invalid job state")
+        if name is not None and (not isinstance(name,str) or not name.strip() or len(name)>200):raise ValueError("Invalid job name")
+        stmt=select(func.count()).select_from(Job).where(Job.state==state)
+        if name is not None:stmt=stmt.where(Job.name==name)
+        with self.db.transaction() as s:return s.scalar(stmt)
+
+    def next_available(self,*,name=None):
+        if name is not None and name not in self.handlers:raise ValueError("Unknown job")
+        names=tuple(self.handlers) if name is None else (name,)
+        if not names:return None
+        with self.db.transaction() as s:
+            return s.scalar(select(func.min(Job.available)).where(Job.state=="pending",Job.name.in_(names)))
+
+    def retry_many_standalone(self,ids):
+        ids=self._administrative_ids(ids)
+        if not ids:return 0
+        with self.db.transaction() as s:
+            return s.execute(update(Job).where(Job.id.in_(ids),Job.state=="failed",Job.group_id.is_(None)).values(state="pending",attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None)).rowcount
+
+    def _administrative_ids(self,ids):
+        if not isinstance(ids,(list,tuple)) or len(ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid job selection")
+        return tuple(ids)
+
+    def delete_finished(self,ids):
+        """Delete only completed or cancelled standalone jobs; preserve group history."""
+        from sqlalchemy import delete
+        ids=self._administrative_ids(ids)
+        if not ids:return 0
+        with self.db.transaction() as s:
+            return s.execute(delete(Job).where(Job.id.in_(ids),Job.state.in_(("done","cancelled")),Job.group_id.is_(None))).rowcount
+
+    def expired_lease_count(self):
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(Job).where(Job.state=="running",Job.lease_until<=int(time.time())))
+
     def reschedule(self,id,delay):
         """Reschedule an unclaimed standalone job without resetting its attempts."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
