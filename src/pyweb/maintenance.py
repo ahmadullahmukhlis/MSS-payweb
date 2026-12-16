@@ -21,6 +21,10 @@ class Maintenance:
         finally:
             Path(name).unlink(missing_ok=True)
     def up(self):self.path.unlink(missing_ok=True)
+    def is_down(self):
+        """Return the effective maintenance state, including expiry."""
+        return self.status()["active"]
+
     def status(self):
         try:
             with self.path.open("rb") as stream:
