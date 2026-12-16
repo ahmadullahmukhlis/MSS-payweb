@@ -244,6 +244,23 @@ class S3Storage:
         if type(expires) is not int or not 1<=expires<=3600:raise ValueError("Invalid expiry")
         return {name:self.temporary_url(name,expires=expires) for name in names}
 
+    def total_size(self,names):
+        return sum(self.size(name) for name in self._selected_names(names))
+
+    def missing_files(self,names):
+        return [name for name,exists in self.exists_many(names).items() if not exists]
+
+    def existing_files(self,names):
+        return [name for name,exists in self.exists_many(names).items() if exists]
+
+    def get_text_many(self,names,*,max_bytes):
+        return {name:value.decode("utf-8") for name,value in self.get_many(names,max_bytes=max_bytes).items()}
+
+    def temporary_upload_urls(self,names,*,expires=300,content_type=None):
+        names=self._selected_names(names)
+        if type(expires) is not int or not 1<=expires<=3600:raise ValueError("Invalid expiry")
+        return {name:self.temporary_upload_url(name,expires=expires,content_type=content_type) for name in names}
+
     def copy(self, source, destination):
         self.client.copy_object(Bucket=self.bucket, Key=self.key(destination),
                                 CopySource={'Bucket': self.bucket, 'Key': self.key(source)})
