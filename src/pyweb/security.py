@@ -174,6 +174,37 @@ class Sessions:
             return s.scalar(select(func.count()).select_from(BrowserSession).where(
                 BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
 
+    def expired_count(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires<=int(time.time())))
+
+    def active_counts(self,user_ids):
+        if not isinstance(user_ids,(tuple,list)) or len(user_ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in user_ids) or len(set(user_ids))!=len(user_ids):raise ValueError("Invalid user selection")
+        if not user_ids:return {}
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(BrowserSession.user_id,func.count()).where(BrowserSession.user_id.in_(user_ids),BrowserSession.expires>int(time.time())).group_by(BrowserSession.user_id)).all())
+        return {id:counts.get(id,0) for id in user_ids}
+
+    def revoke_token(self,user_id,token):
+        """Trusted account management: revoke a known token only for its owner."""
+        if type(user_id) is not int or not 1<=user_id<2**63 or not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):raise ValueError("Invalid session identity")
+        with self.db.transaction() as s:
+            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest==digest(token))).rowcount==1
+
+    def remaining(self,user_id,token):
+        """Return the remaining lifetime of an owner-scoped token without exposing secrets."""
+        if type(user_id) is not int or not 1<=user_id<2**63 or not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):raise ValueError("Invalid session identity")
+        with self.db.transaction() as s:
+            expiry=s.scalar(select(BrowserSession.expires).where(BrowserSession.user_id==user_id,BrowserSession.digest==digest(token)))
+        return max(0,expiry-int(time.time())) if expiry is not None else None
+
+    def active_expirations(self,user_id,*,limit=100):
+        """Return bounded expiry metadata, never session identifiers or CSRF values."""
+        if type(user_id) is not int or not 1<=user_id<2**63 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid session selection")
+        with self.db.transaction() as s:
+            return list(s.scalars(select(BrowserSession.expires).where(BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())).order_by(BrowserSession.expires).limit(limit)))
+
     def prune_batch(self,*,limit=500):
         """Remove a bounded batch of expired sessions without exposing session secrets."""
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid prune limit")
