@@ -168,6 +168,14 @@ class Validator:
             raise ValidationError(errors)
         return result
 
+    def field_names(self):
+        """Return declared input field names in schema order."""
+        return tuple(self.fields)
+
+    def required_fields(self):
+        """Return unconditionally required fields (excluding sometimes rules)."""
+        return tuple(field for field,(required,_,sometimes,_) in self.fields.items() if required and not sometimes)
+
     def errors_for(self,data):
         """Return validation errors without retaining request data or error state."""
         try:self.validate(data)
