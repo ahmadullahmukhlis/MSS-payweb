@@ -113,6 +113,11 @@ def _json_array(value):
     except (ValueError,RecursionError):return False
 
 RULES={
+    'port': (False, lambda v,d,p: type(v) is int and 1<=v<=65535),
+    'mac_address': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}',v))),
+    'sha256_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{64}',v))),
+    'base64url_unpadded': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9_-]+',v)) and len(v)%4!=1),
+    'dns_label': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',v))),
     'nonnegative': (False, lambda v,d,p: _number(v) is not None and _number(v)>=0),
     'positive': (False, lambda v,d,p: _number(v) is not None and _number(v)>0),
     'negative': (False, lambda v,d,p: _number(v) is not None and _number(v)<0),
