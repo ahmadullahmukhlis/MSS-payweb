@@ -26,6 +26,11 @@ class Features:
         self.definitions=MappingProxyType(self.definitions)
         self.rollout=FeatureRollout(db,namespace=namespace)
 
+    def defined(self,name):
+        """Return whether a feature is registered without evaluating it."""
+        if not isinstance(name,str):raise TypeError("Expected feature name")
+        return name in self.definitions
+
     def catalog(self):
         """Return public configuration metadata without invoking eligibility callbacks."""
         return {name:{"basis_points":feature.basis_points} for name,feature in self.definitions.items()}
