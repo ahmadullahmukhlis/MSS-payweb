@@ -231,7 +231,14 @@ class Gate:
         if not isinstance(ability,str) or not 1<=len(ability)<=150 or not ability.strip() or any(ord(c)<32 or ord(c)==127 for c in ability) or not callable(callback):
             raise ValueError("Invalid gate registration")
         self._rules[ability]=callback
-    def allows(self,ability,user,*args): return ability in self._rules and self._rules[ability](user,*args) is True
+    def allows(self,ability,user,*args):
+        if ability not in self._rules:return False
+        from inspect import isawaitable,iscoroutine
+        decision=self._rules[ability](user,*args)
+        if isawaitable(decision):
+            if iscoroutine(decision):decision.close()
+            raise TypeError("Gate callbacks must be synchronous")
+        return decision is True
     def allows_all(self,abilities,user,*args):
         """Authorize only when every explicitly selected ability is granted."""
         if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
