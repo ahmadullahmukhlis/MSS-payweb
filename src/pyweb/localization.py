@@ -206,6 +206,35 @@ class Translator:
         with self._lock:
             return {key:self.get(key,locale=locale,**parameters) for key in keys}
 
+    def _selected_keys(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>256 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid translation selection")
+        return tuple(keys)
+
+    def has_many(self,keys,*,locale=None,fallback=True):
+        keys=self._selected_keys(keys)
+        if type(fallback) is not bool:raise ValueError("Invalid fallback policy")
+        with self._lock:return {key:self.has(key,locale=locale,fallback=fallback) for key in keys}
+
+    def source_locales(self,keys,*,locale=None):
+        with self._lock:return {key:self.source_locale(key,locale=locale) for key in self._selected_keys(keys)}
+
+    def get_many_exact(self,keys,*,locale=None,**parameters):
+        with self._lock:return {key:self.get_exact(key,locale=locale,**parameters) for key in self._selected_keys(keys)}
+
+    def get_many_strict(self,keys,*,locale=None,**parameters):
+        with self._lock:return {key:self.get_strict(key,locale=locale,**parameters) for key in self._selected_keys(keys)}
+
+    def plural_categories(self,key,*,locale=None):
+        if not isinstance(key,str) or not key:raise ValueError("Invalid plural key")
+        language=self._locale(self.fallback if locale is None else locale)
+        with self._lock:
+            for candidate in dict.fromkeys((language,language.split("-")[0],self.fallback)):
+                catalog=self.catalog(candidate)
+                categories=tuple(c for c in ("zero","one","two","few","many","other") if f"{key}.{c}" in catalog)
+                if categories:return categories
+            return ()
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 
