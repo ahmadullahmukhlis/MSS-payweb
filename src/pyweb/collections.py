@@ -454,6 +454,10 @@ class LazyCollection:
         if not callable(callback):raise TypeError("Expected predicate")
         return any(callback(item) for item in self)
 
+    def count(self):
+        """Count remaining elements without materializing them."""
+        return sum(1 for _ in self)
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
