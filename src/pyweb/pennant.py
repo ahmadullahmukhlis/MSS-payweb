@@ -93,6 +93,23 @@ class Features:
     def require_active(self,name,subject,principal):
         if not self.active(name,subject,principal):raise PermissionError("Feature not active")
 
+    def defined_all(self,names):
+        if not isinstance(names,(list,tuple)) or not names or len(names)>100:raise ValueError("Invalid feature selection")
+        return all(self.defined(name) for name in names)
+
+    def undefined_names(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(name,str) for name in names):raise ValueError("Invalid feature selection")
+        return [name for name in names if not self.defined(name)]
+
+    def none_active(self,subject,principal,*,names):
+        return not self.any_active(subject,principal,names=names)
+
+    def require_all_active(self,subject,principal,*,names):
+        if not self.all_active(subject,principal,names=names):raise PermissionError("Required feature inactive")
+
+    def require_any_active(self,subject,principal,*,names):
+        if not self.any_active(subject,principal,names=names):raise PermissionError("Required features inactive")
+
     def active_names(self,subject,principal,*,names=None):
         """Return enabled feature names in catalog or requested order."""
         return [name for name,enabled in self.snapshot(subject,principal,names=names).items() if enabled]
