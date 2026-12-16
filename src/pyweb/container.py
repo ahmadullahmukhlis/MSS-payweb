@@ -161,6 +161,27 @@ class Container:
     def resolved_keys(self):
         with self._lock:return tuple(key for key in self.keys() if self.resolved(key))
 
+    def _selected_keys(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100:raise ValueError("Invalid dependency selection")
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate dependency selection")
+        return tuple(keys)
+
+    def bound_any(self,keys):
+        with self._lock:return any(self.bound(key) for key in self._selected_keys(keys))
+
+    def missing_keys(self,keys):
+        with self._lock:return tuple(key for key in self._selected_keys(keys) if not self.bound(key))
+
+    def lifetimes(self,keys):
+        with self._lock:return {key:self.lifetime(key) for key in self._selected_keys(keys)}
+
+    def unresolved_keys(self):
+        with self._lock:return tuple(key for key in self.keys() if not self.resolved(key))
+
+    def keys_by_lifetime(self,lifetime):
+        if lifetime not in ("instance","transient","singleton","scoped"):raise ValueError("Invalid lifetime")
+        with self._lock:return tuple(key for key in self.keys() if self.lifetime(key)==lifetime)
+
     def lifetime(self,key):
         """Return registered lifetime without invoking a factory."""
         with self._lock:
