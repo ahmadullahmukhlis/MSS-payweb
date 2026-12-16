@@ -64,9 +64,11 @@ class Queue:
     def dispatch(self,name,payload=None,delay=0,*,session=None):
         if not isinstance(name,str) or name not in self.handlers: raise ValueError('Unknown job')
         if type(delay) is not int or not 0<=delay<=365*86400: raise ValueError('Invalid job delay')
-        try: raw=json.dumps(payload,allow_nan=False)
+        try:
+            raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+            size=len(raw.encode("utf-8"))
         except (TypeError,ValueError,RecursionError) as exc: raise ValueError('Invalid job payload') from exc
-        if len(raw.encode('utf-8'))>1048576: raise ValueError('Job payload too large')
+        if size>1048576: raise ValueError('Job payload too large')
         def insert(s): return Job.create(s,name=name,payload=raw,available=int(time.time())+delay).id
         if session is not None: return insert(session)
         with self.db.transaction() as s: return insert(s)
