@@ -139,6 +139,10 @@ class Container:
             finally:
                 self._resolving.reset(token)
 
+    def in_scope(self):
+        """Report whether the current context has an active dependency scope."""
+        return self._scope.get() is not None
+
     def lifetime(self,key):
         """Return registered lifetime without invoking a factory."""
         with self._lock:
