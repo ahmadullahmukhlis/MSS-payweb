@@ -161,7 +161,12 @@ class Validator:
                 result[field] = None
                 continue
             for rule in rules:
-                if not rule.check(value, data):
+                outcome=rule.check(value,data)
+                from inspect import isawaitable,iscoroutine
+                if isawaitable(outcome):
+                    if iscoroutine(outcome):outcome.close()
+                    raise TypeError("Validation callbacks must be synchronous")
+                if not outcome:
                     errors.setdefault(field, []).append(rule.message)
                     if self.stop_on_first or field in self.bail_fields:break
             if field not in errors:
