@@ -124,6 +124,44 @@ class DatabaseCache:
         with self.db.transaction() as session:
             return session.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>now).values(expires=now+ttl)).rowcount==1
 
+    def _selection(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
+        return {key:self._key(key) for key in keys}
+
+    def replace(self,key,value):
+        qualified=self._key(key)
+        raw=json.dumps(value,allow_nan=False)
+        with self.db.transaction() as s:
+            return s.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>int(time.time())).values(value=raw)).rowcount==1
+
+    def has_many(self,keys):
+        qualified=self._selection(keys)
+        if not qualified:return {}
+        with self.db.transaction() as s:
+            live=set(s.scalars(select(CacheEntry.key).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time()))))
+        return {key:full in live for key,full in qualified.items()}
+
+    def ttl_many(self,keys):
+        qualified=self._selection(keys)
+        if not qualified:return {}
+        now=time.time()
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(CacheEntry.key,CacheEntry.expires).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>now)).all())
+        return {key:rows[full]-now if full in rows else None for key,full in qualified.items()}
+
+    def touch_many(self,keys,ttl=60):
+        qualified=self._selection(keys)
+        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        if not qualified:return 0
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return s.execute(update(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>now).values(expires=now+ttl)).rowcount
+
+    def active_count(self):
+        prefix=self.namespace+":"
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix,CacheEntry.expires>time.time()))
+
     def clear(self):
         """Remove all entries in this cache namespace, not other namespaces."""
         with self.db.transaction() as session:
