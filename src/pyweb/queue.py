@@ -146,7 +146,7 @@ class Queue:
         stmt=select(func.count()).select_from(Job).where(Job.name.in_(names),Job.state=="pending",Job.available>int(time.time()))
         with self.db.transaction() as s:return s.scalar(stmt)
 
-    def status_page(self,*,after=0,limit=100,state=None,name=None,group=None):
+    def status_page(self,*,after=0,limit=100,state=None,name=None,group=None,standalone=False):
         """Return a bounded metadata page in ascending job ID order."""
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
             raise ValueError("Invalid job page")
@@ -155,6 +155,8 @@ class Queue:
         fields=(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id,Job.chain_step)
         stmt=select(*fields).where(Job.id>after).order_by(Job.id).limit(limit+1)
         if state is not None:stmt=stmt.where(Job.state==state)
+        if type(standalone) is not bool or (standalone and group is not None):raise ValueError("Invalid standalone filter")
+        if standalone:stmt=stmt.where(Job.group_id.is_(None))
         if group is not None:
             if not isinstance(group,str) or not re.fullmatch(r"[a-f0-9]{32}",group):raise ValueError("Invalid job group ID")
             stmt=stmt.where(Job.group_id==group)
