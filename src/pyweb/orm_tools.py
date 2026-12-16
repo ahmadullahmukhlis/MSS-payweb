@@ -156,7 +156,12 @@ class ReadRouting:
     @contextmanager
     def read(self,*,replica=0,consistent=False):
         if type(consistent) is not bool or type(replica) is not int or replica<0:raise ValueError('Invalid read routing')
-        if consistent or not self.replicas:db=self.primary
+        if consistent:
+            if replica!=0:raise ValueError("Consistent reads cannot select a replica")
+            db=self.primary
+        elif not self.replicas:
+            if replica!=0:raise ValueError("Unknown replica")
+            db=self.primary
         elif replica>=len(self.replicas):raise ValueError('Unknown replica')
         else:db=self.replicas[replica]
         with db.Session() as session:
