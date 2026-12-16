@@ -143,6 +143,24 @@ class Container:
         """Report whether the current context has an active dependency scope."""
         return self._scope.get() is not None
 
+    def singleton(self,key,factory):
+        self.bind(key,factory,singleton=True)
+
+    def scoped(self,key,factory):
+        self.bind(key,factory,scoped=True)
+
+    def alias(self,alias,target):
+        with self._lock:
+            if alias==target or not self.bound(target) or self.bound(alias):raise ValueError("Invalid dependency alias")
+            self.bind(alias,lambda container:container.resolve(target))
+
+    def bound_all(self,keys):
+        if not isinstance(keys,(list,tuple)) or not keys or len(keys)>100:raise ValueError("Invalid dependency selection")
+        with self._lock:return all(self.bound(key) for key in keys)
+
+    def resolved_keys(self):
+        with self._lock:return tuple(key for key in self.keys() if self.resolved(key))
+
     def lifetime(self,key):
         """Return registered lifetime without invoking a factory."""
         with self._lock:
