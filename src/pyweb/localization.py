@@ -128,8 +128,9 @@ class Translator:
     def parameter_mismatches(self,locale,*,reference=None):
         """Report missing and additional placeholders in shared translation keys."""
         reference=self.fallback if reference is None else reference
-        expected=self.catalog(reference)
-        actual=self.catalog(locale)
+        with self._lock:
+            expected=self.catalog(reference)
+            actual=self.catalog(locale)
         mismatches={}
         for key in sorted(expected.keys() & actual.keys()):
             required=set(_PARAMETER.findall(expected[key]))
