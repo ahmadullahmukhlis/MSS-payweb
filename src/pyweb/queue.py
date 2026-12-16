@@ -42,6 +42,10 @@ class Queue:
         self.handlers[name]=handler
         if with_context: self.context_handlers.add(name)
         else: self.context_handlers.discard(name)
+    def handler_catalog(self):
+        """Snapshot local handler names and context requirements."""
+        return {name:{"with_context":name in self.context_handlers} for name in self.handlers}
+
     def unregister(self,name):
         """Remove a handler from this worker without deleting queued jobs."""
         if not isinstance(name,str) or not name.strip() or len(name)>200 or any(ord(c)<32 or ord(c)==127 for c in name):
