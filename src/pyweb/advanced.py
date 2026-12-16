@@ -226,7 +226,34 @@ class Metrics:
 
 class AsyncEvents:
     def __init__(self): self.listeners={}
-    def listen(self,event,callback): self.listeners.setdefault(event,[]).append(callback)
+    def listen(self,event,callback):
+        if not isinstance(event,str) or not event.strip() or not callable(callback):raise ValueError("Expected event name and callback")
+        self.listeners.setdefault(event,[]).append(callback)
+
+    def event_names(self):
+        return tuple(name for name,callbacks in self.listeners.items() if callbacks)
+
+    def listener_count(self,event):
+        return len(self.listeners.get(event,()))
+
+    def has_listeners(self,event):
+        return self.listener_count(event)>0
+
+    def listen_once(self,event,callback):
+        """Remove a one-shot listener before invoking it, even when it raises."""
+        if not callable(callback):raise ValueError("Expected callback")
+        fired=False
+        async def wrapper(payload):
+            nonlocal fired
+            if fired:return None
+            fired=True
+            self.forget(event,wrapper)
+            if inspect.iscoroutinefunction(callback):return await callback(payload)
+            result=await asyncio.to_thread(callback,payload)
+            return await result if inspect.isawaitable(result) else result
+        self.listen(event,wrapper)
+        return wrapper
+
     def forget(self,event,callback=None):
         if callback is None:return len(self.listeners.pop(event,()))
         current=self.listeners.get(event,[])
