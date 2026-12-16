@@ -267,6 +267,26 @@ class Translator:
         path=(self.directory/(name+".json")).resolve()
         return path.parent==self.directory and path.is_file()
 
+    def missing_many(self,keys,*,locale=None,fallback=True):
+        return [key for key,exists in self.has_many(keys,locale=locale,fallback=fallback).items() if not exists]
+
+    def present_many(self,keys,*,locale=None,fallback=True):
+        return [key for key,exists in self.has_many(keys,locale=locale,fallback=fallback).items() if exists]
+
+    def parameters_many(self,keys,*,locale=None):
+        with self._lock:return {key:self.parameters(key,locale=locale) for key in self._selected_keys(keys)}
+
+    def fallback_keys(self,keys,*,locale=None):
+        language=self._locale(self.fallback if locale is None else locale)
+        return [key for key,source in self.source_locales(keys,locale=language).items() if source is not None and source!=language]
+
+    def shared_keys(self,locales):
+        names=self._selected_locales(locales)
+        if not names:return []
+        with self._lock:
+            catalogs=[set(self.catalog(name)) for name in names]
+            return sorted(set.intersection(*catalogs))
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 
