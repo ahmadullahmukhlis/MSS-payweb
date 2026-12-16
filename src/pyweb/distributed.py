@@ -204,7 +204,8 @@ class DistributedScheduler:
 
     def tick(self,now=None):
         now=int(time.time()) if now is None else int(now); ran=[]
-        for name,(seconds,callback) in self.jobs.items():
+        for name,(seconds,callback) in tuple(self.jobs.items()):
+            if self.jobs.get(name)!=(seconds,callback):continue
             slot=now//seconds
             if self.leases.acquire(f'schedule:{name}:{slot}',max(60,seconds*2)):
                 run_scheduled(self,callback); ran.append(name)
