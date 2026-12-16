@@ -458,6 +458,10 @@ class LazyCollection:
         """Count remaining elements without materializing them."""
         return sum(1 for _ in self)
 
+    def concat(self,items):
+        """Append another iterable without eagerly consuming either source."""
+        return LazyCollection(chain(self,items))
+
     def scan(self,callback,initial):
         """Yield each intermediate accumulator without materializing the source."""
         if not callable(callback):raise TypeError("Expected reduction callback")
