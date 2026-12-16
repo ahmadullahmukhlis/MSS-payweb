@@ -64,7 +64,8 @@ class Storage:
         return total
 
     def get(self, name):
-        return self.path(name).read_bytes()
+        with self.open_read(name) as stream:
+            return stream.read()
 
     def checksum(self,name):
         """Compute a SHA-256 checksum without loading the whole file."""
