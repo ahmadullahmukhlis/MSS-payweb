@@ -123,6 +123,10 @@ class Container:
             token = self._resolving.set(stack + ((key, lifetime),))
             try:
                 value = factory(self)
+                from inspect import isawaitable,iscoroutine
+                if isawaitable(value):
+                    if iscoroutine(value):value.close()
+                    raise TypeError("Dependency factories must be synchronous")
                 if lifetime == 'singleton':
                     self._instances[key] = value
                 elif lifetime == 'scoped':
