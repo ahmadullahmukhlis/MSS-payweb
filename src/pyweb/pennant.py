@@ -49,7 +49,8 @@ class Features:
         result={}
         for name in names:
             feature=self.definitions[name]
-            if feature.eligible(principal) is not True:result[name]={"enabled":False,"reason":"ineligible"}
+            from .orm_tools import sync_call
+            if sync_call(feature.eligible,principal) is not True:result[name]={"enabled":False,"reason":"ineligible"}
             elif name in assignments:result[name]={"enabled":assignments[name],"reason":"assignment"}
             else:result[name]={"enabled":self.rollout.bucket(name,subject)<feature.basis_points,"reason":"rollout"}
         return result
