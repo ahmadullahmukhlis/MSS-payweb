@@ -105,6 +105,23 @@ class RolePolicy:
         """Require a role iterable, never interpret a role string as characters."""
         return ability in self.abilities(roles)
 
+    def roles(self):
+        return tuple(self.permissions)
+
+    def known_role(self,role):
+        return isinstance(role,str) and role in self.permissions
+
+    def roles_for(self,ability):
+        if not isinstance(ability,str) or not ability:raise ValueError("Invalid ability")
+        return tuple(role for role,abilities in self.permissions.items() if ability in abilities)
+
+    def missing_abilities(self,roles,required):
+        if isinstance(required,(str,bytes)):raise TypeError("Expected ability iterable")
+        return frozenset(required)-self.abilities(roles)
+
+    def authorize(self,roles,ability):
+        if not self.allows(roles,ability):raise PermissionError("Role permission denied")
+
 class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send):
