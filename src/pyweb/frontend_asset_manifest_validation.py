@@ -17,3 +17,48 @@ def validate_manifest(manifest,entries):
             for imported in row.get(field,[]):visit(imported)
     for entry in entries:visit(entry)
     return sorted(visited)
+
+def entry_names(manifest):
+    if not isinstance(manifest,dict) or any(not isinstance(k,str) for k in manifest):raise ValueError("Invalid manifest")
+    return tuple(sorted(manifest))
+
+def dependency_names(manifest,entry):
+    return tuple(name for name in validate_manifest(manifest,[entry]) if name!=entry)
+
+def static_dependencies(manifest,entry):
+    validate_manifest(manifest,[entry])
+    visited=set();pending=[entry]
+    while pending:
+        name=pending.pop()
+        if name in visited:continue
+        visited.add(name);pending.extend(manifest[name].get("imports",[]))
+    return tuple(sorted(visited-{entry}))
+
+def entry_file(manifest,entry):
+    validate_manifest(manifest,[entry])
+    return manifest[entry]["file"]
+
+def asset_inventory(manifest,entries):
+    result=set()
+    for name in validate_manifest(manifest,entries):
+        row=manifest[name]
+        result.add(row["file"])
+        result.update(row.get("css",[]));result.update(row.get("assets",[]))
+    return tuple(sorted(result))
+
+def stylesheet_files(manifest,entry,*,include_dynamic=False):
+    names=validate_manifest(manifest,[entry]) if include_dynamic else (entry,*static_dependencies(manifest,entry))
+    return tuple(sorted({path for n in names for path in manifest[n].get("css",[])}))
+
+def preload_files(manifest,entry):
+    return tuple(dict.fromkeys(manifest[name]["file"] for name in static_dependencies(manifest,entry)))
+
+def dynamic_files(manifest,entry):
+    dynamic=set(dependency_names(manifest,entry))-set(static_dependencies(manifest,entry))
+    return tuple(sorted({manifest[name]["file"] for name in dynamic}))
+
+def asset_report(manifest,entry):
+    return {"entry":entry_file(manifest,entry),"preload":preload_files(manifest,entry),"stylesheets":stylesheet_files(manifest,entry),"dynamic":dynamic_files(manifest,entry)}
+
+def unreachable_entries(manifest,entries):
+    return tuple(sorted(set(entry_names(manifest))-set(validate_manifest(manifest,entries))))
