@@ -23,3 +23,39 @@ class ScopePolicy:
         return " ".join(sorted(approved))
     def permits(self,granted,required):
         return self.parse(required)<=self.parse(granted)<=self.allowed
+
+    def allowed_scopes(self):
+        return tuple(sorted(self.allowed))
+
+    def default_scopes(self):
+        return tuple(sorted(self.defaults))
+
+    def denied_scopes(self,values):
+        return tuple(sorted(self.parse(values)-self.allowed))
+
+    def missing_scopes(self,granted,required):
+        granted=self.request(granted);required=self.request(required)
+        return tuple(sorted(required-granted))
+
+    def restrict(self,allowed):
+        allowed=self.request(allowed)
+        return ScopePolicy(allowed,defaults=self.defaults & allowed)
+
+    def scope_string(self,values=None):
+        return " ".join(sorted(self.request(values)))
+
+    def consent_report(self,requested,approved):
+        request=self.request(requested)
+        granted=self.parse(self.consent(request,approved))
+        return {"requested":tuple(sorted(request)),"granted":tuple(sorted(granted)),"declined":tuple(sorted(request-granted))}
+
+    def require_scopes(self,granted,required):
+        if not self.permits(granted,required):raise PermissionError("Insufficient scope")
+        return True
+
+    def narrow_grant(self,granted,desired):
+        return self.consent(self.request(granted),desired)
+
+    def scope_change(self,previous,current):
+        previous=self.request(previous);current=self.request(current)
+        return {"added":tuple(sorted(current-previous)),"removed":tuple(sorted(previous-current)),"retained":tuple(sorted(previous & current))}
