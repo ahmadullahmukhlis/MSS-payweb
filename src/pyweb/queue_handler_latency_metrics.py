@@ -13,3 +13,47 @@ def instrument(handler,record,*,name,clock=monotonic):
             try:record({"handler":name,"outcome":outcome,"seconds":max(0,clock()-start)})
             except Exception:pass
     return run
+
+def validate_samples(samples):
+    import math
+    if not isinstance(samples,(tuple,list)) or len(samples)>10000:raise ValueError("Invalid samples")
+    for row in samples:
+        if not isinstance(row,dict) or not isinstance(row.get("handler"),str) or not row["handler"] or row.get("outcome") not in ("completed","failed") or type(row.get("seconds")) not in (int,float) or not math.isfinite(row["seconds"]) or row["seconds"]<0:raise ValueError("Invalid handler sample")
+    return samples
+
+def handler_names(samples):
+    return tuple(sorted({r["handler"] for r in validate_samples(samples)}))
+
+def handler_samples(samples,name):
+    return tuple(r for r in validate_samples(samples) if r["handler"]==name)
+
+def outcome_counts(samples):
+    from collections import Counter
+    return dict(Counter(r["outcome"] for r in validate_samples(samples)))
+
+def mean_latency(samples):
+    from statistics import mean
+    samples=validate_samples(samples)
+    return mean(r["seconds"] for r in samples) if samples else None
+
+def percentile_latency(samples,percentile):
+    import math
+    if type(percentile) not in (int,float) or not 0<percentile<=100:raise ValueError("Invalid percentile")
+    values=sorted(r["seconds"] for r in validate_samples(samples))
+    return values[math.ceil(len(values)*percentile/100)-1] if values else None
+
+def failure_ratio(samples):
+    counts=outcome_counts(samples)
+    return counts.get("failed",0)/len(samples) if samples else None
+
+def slow_handlers(samples,threshold):
+    import math
+    if type(threshold) not in (int,float) or not math.isfinite(threshold) or threshold<0:raise ValueError("Invalid latency threshold")
+    return tuple(sorted({r["handler"] for r in validate_samples(samples) if r["seconds"]>=threshold}))
+
+def latency_report(samples):
+    return {"count":len(validate_samples(samples)),"mean":mean_latency(samples),"p95":percentile_latency(samples,95),"failure_ratio":failure_ratio(samples),"outcomes":outcome_counts(samples)}
+
+def per_handler_report(samples):
+    return {name:latency_report(handler_samples(samples,name)) for name in handler_names(samples)}
+
