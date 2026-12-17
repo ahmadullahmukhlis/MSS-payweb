@@ -17,3 +17,39 @@ class EventRecorder:
         if len(matches)!=count:raise AssertionError("Unexpected event count")
         return matches
     def reset(self):self.records.clear()
+
+    def snapshot(self):
+        return tuple(deepcopy(self.records))
+
+    def event_names(self):
+        return tuple(dict.fromkeys(name for name,_ in self.records))
+
+    def counts(self):
+        from collections import Counter
+        return dict(Counter(name for name,_ in self.records))
+
+    def payloads(self,name):
+        return tuple(deepcopy(p) for n,p in self.records if n==name)
+
+    def assert_not_emitted(self,name):
+        return self.assert_emitted(name,count=0)
+
+    def assert_sequence(self,names):
+        if tuple(name for name,_ in self.records)!=tuple(names):raise AssertionError("Unexpected event sequence")
+        return self.snapshot()
+
+    def assert_payload(self,name,expected):
+        if not any(p==expected for p in self.payloads(name)):raise AssertionError("Expected payload not emitted")
+        return True
+
+    def checkpoint(self):
+        return len(self.records)
+
+    def since(self,checkpoint):
+        if type(checkpoint) is not int or not 0<=checkpoint<=len(self.records):raise ValueError("Invalid checkpoint")
+        return tuple(deepcopy(self.records[checkpoint:]))
+
+    def drain(self):
+        rows=self.snapshot();self.reset()
+        return rows
+
