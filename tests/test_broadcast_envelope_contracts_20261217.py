@@ -12,7 +12,7 @@ def test_prepare_publication():
     assert m.prepare_publication("c","a",1)==("c",{"event":"a","data":1})
 
 def test_envelope_size():
-    assert m.envelope_size("a",1)==21
+    assert m.envelope_size("a",1)==22
 
 def test_decode_envelope():
     with pytest.raises(ValueError):m.decode_envelope(b'{"event":"a","data":1,"data":2}')
