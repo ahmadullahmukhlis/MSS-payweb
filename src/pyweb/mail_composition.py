@@ -48,3 +48,55 @@ class Mail:
         self.message_id()
         return smtp.send_message(self.message,to_addrs=recipients)
     def preview(self):return {'subject':str(self.message['Subject']),'recipients':len(self.recipients()),'attachments':sum(1 for _ in self.message.iter_attachments())}
+
+
+    def clear_recipients(self):
+        for header in ("To","Cc","Bcc"):
+            if header in self.message:del self.message[header]
+        self._bcc=[]
+        return self
+
+    def envelope(self):
+        return {"sender":self.message["From"].addresses[0].addr_spec,"recipients":self.recipients()}
+
+    def attachment_names(self):
+        return tuple(part.get_filename() for part in self.message.iter_attachments())
+
+    def attachment_size(self):
+        return sum(len(part.get_payload(decode=True) or b"") for part in self.message.iter_attachments())
+
+    def enforce_attachment_budget(self,maximum):
+        if type(maximum) is not int or maximum<0:raise ValueError("Invalid attachment budget")
+        if self.attachment_size()>maximum:raise ValueError("Attachment budget exceeded")
+        return self
+
+    def plain_body(self):
+        part=self.message.get_body(preferencelist=("plain",))
+        return part.get_content() if part else None
+
+    def html_body(self):
+        part=self.message.get_body(preferencelist=("html",))
+        return part.get_content() if part else None
+
+    def unsubscribe(self,url):
+        from urllib.parse import urlsplit
+        if not isinstance(url,str) or any(c.isspace() or ord(c)<32 or c in "<>\\" for c in url):raise ValueError("Invalid unsubscribe URL")
+        parsed=urlsplit(url)
+        if parsed.scheme!="https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:raise ValueError("Expected HTTPS unsubscribe URL")
+        value="<"+url+">"
+        if "List-Unsubscribe" in self.message:self.message.replace_header("List-Unsubscribe",value)
+        else:self.message["List-Unsubscribe"]=value
+        return self
+
+    def one_click_unsubscribe(self,url):
+        self.unsubscribe(url)
+        header="List-Unsubscribe-Post"
+        if header in self.message:self.message.replace_header(header,"List-Unsubscribe=One-Click")
+        else:self.message[header]="List-Unsubscribe=One-Click"
+        return self
+
+    def in_reply_to(self,message_id):
+        if not isinstance(message_id,str) or not re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>",message_id):raise ValueError("Invalid message ID")
+        if "In-Reply-To" in self.message:self.message.replace_header("In-Reply-To",message_id)
+        else:self.message["In-Reply-To"]=message_id
+        return self
