@@ -19,3 +19,37 @@ class RecordingCache:
         return self.cache.forget(key)
     def assert_operation(self,operation,key,*,count=1):
         if self.operations.count((operation,key))!=count:raise AssertionError("Unexpected cache operation count")
+
+    def trace(self):
+        return tuple(self.operations)
+
+    def matching(self,operation=None,key=None):
+        return tuple((op,k) for op,k in self.operations if (operation is None or op==operation) and (key is None or k==key))
+
+    def counts(self):
+        from collections import Counter
+        return dict(Counter(op for op,key in self.operations))
+
+    def keys(self,operation=None):
+        return tuple(dict.fromkeys(key for op,key in self.matching(operation)))
+
+    def assert_sequence(self,*expected):
+        if self.trace()!=expected:raise AssertionError("Unexpected cache sequence")
+
+    def assert_no_operation(self,operation,key):
+        self.assert_operation(operation,key,count=0)
+
+    def assert_only(self,*operations):
+        if any(op not in operations for op,k in self.operations):raise AssertionError("Unexpected cache operation")
+
+    def checkpoint(self):
+        return len(self.operations)
+
+    def since(self,checkpoint):
+        if type(checkpoint) is not int or not 0<=checkpoint<=len(self.operations):raise ValueError("Invalid checkpoint")
+        return tuple(self.operations[checkpoint:])
+
+    def drain(self):
+        result=self.trace()
+        self.operations.clear()
+        return result
