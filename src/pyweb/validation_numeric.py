@@ -25,3 +25,42 @@ def in_interval(value,lower,upper):
 def decimal_places(value,maximum):
     if type(maximum) is not int or maximum<0:raise ValueError("Invalid precision")
     return max(0,-number(value).as_tuple().exponent)<=maximum
+
+def nonzero(value):return number(value)!=0
+
+def nonpositive(value):return number(value)<=0
+
+def at_least(value,bound):return number(value)>=number(bound)
+
+def at_most(value,bound):return number(value)<=number(bound)
+
+def exclusive_interval(value,lower,upper):
+    a,b=number(lower),number(upper)
+    if a>=b:raise ValueError("Invalid interval")
+    return a<number(value)<b
+
+def within_tolerance(value,reference,tolerance):
+    from fractions import Fraction
+    t=Fraction(number(tolerance))
+    if t<0:raise ValueError("Invalid tolerance")
+    return abs(Fraction(number(value))-Fraction(number(reference)))<=t
+
+def step_from(value,origin,step):
+    from fractions import Fraction
+    s=Fraction(number(step))
+    if s<=0:raise ValueError("Invalid step")
+    return ((Fraction(number(value))-Fraction(number(origin)))/s).denominator==1
+
+def significant_digits(value,maximum):
+    if type(maximum) is not int or maximum<1:raise ValueError("Invalid precision")
+    digits=number(value).as_tuple().digits
+    return len(digits)<=maximum
+
+def integer_between(value,lower,upper):
+    if type(lower) is not int or type(upper) is not int or lower>upper:raise ValueError("Invalid integer bounds")
+    d=number(value)
+    return d==d.to_integral_value() and lower<=d<=upper
+
+def exact_scale(value,places):
+    if type(places) is not int or places<0:raise ValueError("Invalid scale")
+    return max(0,-number(value).as_tuple().exponent)==places
