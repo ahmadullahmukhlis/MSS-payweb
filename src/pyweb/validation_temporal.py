@@ -27,3 +27,34 @@ def max_span(start,end,days):
 def within_seconds(v,reference,seconds):
     if type(seconds) is not int or seconds<0:raise ValueError("Invalid tolerance")
     return abs((_instant(v)-_instant(reference)).total_seconds())<=seconds
+
+def on_or_before(value,bound):return _date(value)<=_date(bound)
+
+def on_or_after(value,bound):return _date(value)>=_date(bound)
+
+def date_exclusive(value,start,end):
+    a,b=_date(start),_date(end)
+    if a>=b:raise ValueError("Invalid interval")
+    return a<_date(value)<b
+
+def day_distance(start,end):return (_date(end)-_date(start)).days
+
+def elapsed_seconds(start,end):
+    return (_instant(end).astimezone(timezone.utc)-_instant(start).astimezone(timezone.utc)).total_seconds()
+
+def instant_on_or_before(value,bound):return elapsed_seconds(value,bound)>=0
+
+def instant_on_or_after(value,bound):return elapsed_seconds(bound,value)>=0
+
+def minimum_span(start,end,days):
+    if type(days) is not int or days<0:raise ValueError("Invalid span")
+    return day_distance(start,end)>=days
+
+def duration_between(start,end,minimum,maximum):
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum:raise ValueError("Invalid duration")
+    return minimum<=elapsed_seconds(start,end)<=maximum
+
+def maximum_age(birth,today,years):
+    if type(years) is not int or years<0:raise ValueError("Invalid age")
+    b,t=_date(birth),_date(today)
+    return b<=t and not minimum_age(b,t,years+1)
