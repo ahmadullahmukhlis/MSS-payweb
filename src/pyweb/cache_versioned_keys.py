@@ -11,3 +11,46 @@ class VersionedCache:
     def get(self,key,default=None): return self.cache.get(self.key(key),default)
     def put(self,key,value,ttl=60): return self.cache.put(self.key(key),value,ttl)
     def forget(self,key): return self.cache.forget(self.key(key))
+
+    def with_version(self,version):
+        return VersionedCache(self.cache,self.namespace,version)
+
+    def with_namespace(self,namespace):
+        return VersionedCache(self.cache,namespace,self.version)
+
+    def keys(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>1000 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+        return {key:self.key(key) for key in keys}
+
+    def get_many(self,keys,default=None):
+        return {name:self.cache.get(key,default) for name,key in self.keys(keys).items()}
+
+    def put_many(self,values,ttl=60):
+        if not isinstance(values,dict) or type(ttl) is not int or ttl<1:raise ValueError("Invalid batch")
+        keys=self.keys(list(values))
+        return {name:self.cache.put(key,values[name],ttl) for name,key in keys.items()}
+
+    def forget_many(self,keys):
+        return {name:self.cache.forget(key) for name,key in self.keys(keys).items()}
+
+    def contains(self,key):
+        marker=object()
+        return self.get(key,marker) is not marker
+
+    def missing(self,keys):
+        marker=object()
+        return tuple(name for name,value in self.get_many(keys,marker).items() if value is marker)
+
+    def get_previous(self,key,previous,default=None):
+        marker=object()
+        value=self.get(key,marker)
+        return self.with_version(previous).get(key,default) if value is marker else value
+
+    def promote_previous(self,key,previous,*,ttl=60):
+        marker=object()
+        value=self.get(key,marker)
+        if value is not marker:return False
+        value=self.with_version(previous).get(key,marker)
+        if value is marker:return False
+        self.put(key,value,ttl)
+        return True
