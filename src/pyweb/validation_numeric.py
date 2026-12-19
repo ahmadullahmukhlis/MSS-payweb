@@ -10,12 +10,17 @@ def negative(value):return number(value)<0
 def nonnegative(value):return number(value)>=0
 def integral(value):
     d=number(value);return d==d.to_integral_value()
-def even(value):return integral(value) and number(value)%2==0
-def odd(value):return integral(value) and number(value)%2!=0
-def multiple_of(value,step):
-    d=number(step)
-    if d<=0:raise ValueError("Invalid step")
-    return number(value)%d==0
+def _divisible(value,step):
+    a=number(value);b=number(step)
+    if b<=0:raise ValueError("Invalid step")
+    # Bound exact integer conversion before constructing ratios.
+    if any(len(d.as_tuple().digits)>10000 or abs(d.as_tuple().exponent)>10000 for d in (a,b)):
+        raise ValueError("Exact number exceeds divisibility budget")
+    an,ad=a.as_integer_ratio();bn,bd=b.as_integer_ratio()
+    return (an*bd)%(bn*ad)==0
+def even(value):return integral(value) and _divisible(value,2)
+def odd(value):return integral(value) and not _divisible(value,2)
+def multiple_of(value,step):return _divisible(value,step)
 def greater_than(value,bound):return number(value)>number(bound)
 def less_than(value,bound):return number(value)<number(bound)
 def in_interval(value,lower,upper):
