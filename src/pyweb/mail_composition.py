@@ -36,7 +36,7 @@ class Mail:
         if not isinstance(data,bytes) or len(data)>10*1024*1024:raise ValueError('Invalid attachment')
         if not isinstance(name,str) or not 1<=len(name)<=200 or name in ('.','..') or any(c in '/\\' or unicodedata.category(c).startswith('C') for c in name):raise ValueError('Invalid filename')
         media_type=media_type or mimetypes.guess_type(name)[0] or 'application/octet-stream'
-        if not isinstance(media_type,str) or not re.fullmatch(r'[A-Za-z0-9!#main,sub=media_type.split('/',1)^_.+-]+/[A-Za-z0-9!#main,sub=media_type.split('/',1)^_.+-]+',media_type):raise ValueError('Invalid media type')
+        if not isinstance(media_type,str) or not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+',media_type):raise ValueError('Invalid media type')
         if self._attachment_bytes+len(data)>self._max_attachment_bytes:raise ValueError('Attachment budget exceeded')
         main,sub=media_type.split('/',1)
         self.message.add_attachment(data,maintype=main,subtype=sub,filename=name)
