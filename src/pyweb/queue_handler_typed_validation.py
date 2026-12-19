@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 
-def validated_handler(schema,handler,*,strict=False,with_context=False):
-    if not isinstance(schema,type) or not issubclass(schema,BaseModel) or not callable(handler) or type(strict) is not bool or type(with_context) is not bool:
+def validated_handler(schema,handler,*,strict=None,with_context=False):
+    if not isinstance(schema,type) or not issubclass(schema,BaseModel) or not callable(handler) or (strict is not None and type(strict) is not bool) or type(with_context) is not bool:
         raise TypeError("Invalid handler configuration")
     if with_context:
         def run(payload,context):
