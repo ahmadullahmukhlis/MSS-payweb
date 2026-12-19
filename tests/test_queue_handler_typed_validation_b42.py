@@ -36,3 +36,12 @@ def test_invalid_schema():
 
 def test_invalid_mode():
     with pytest.raises(TypeError): validated_handler(Payload,lambda p:p,strict=1)
+
+
+def test_schema_strict_default():
+    from pydantic import ConfigDict
+    class StrictPayload(BaseModel):
+        model_config=ConfigDict(strict=True)
+        quantity:int
+    with pytest.raises(ValidationError):
+        validated_handler(StrictPayload,lambda p:p)({'quantity':'2'})
