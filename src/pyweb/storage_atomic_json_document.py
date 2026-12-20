@@ -40,3 +40,48 @@ class JsonDocuments:
         result=json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs,parse_constant=_constant,parse_float=_float)
         _validate(result)
         return result
+
+
+    def get_strict(self,name):
+        return self.get(name)
+
+    def put_object(self,name,value):
+        if not isinstance(value,dict):raise ValueError("Expected object")
+        return self.put(name,value)
+
+    def get_object(self,name):
+        value=self.get_strict(name)
+        if not isinstance(value,dict):raise ValueError("Expected object")
+        return value
+
+    def put_array(self,name,value):
+        if not isinstance(value,list):raise ValueError("Expected array")
+        return self.put(name,value)
+
+    def get_array(self,name):
+        value=self.get_strict(name)
+        if not isinstance(value,list):raise ValueError("Expected array")
+        return value
+
+    def select_fields(self,name,fields):
+        if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid field selection")
+        value=self.get_object(name)
+        return {key:value[key] for key in fields if key in value}
+
+    def require_fields(self,name,fields):
+        value=self.select_fields(name,fields)
+        if len(value)!=len(fields):raise ValueError("Missing document fields")
+        return value
+
+    def copy_document(self,source,destination):
+        return self.put(destination,self.get_strict(source))
+
+    def document_digest(self,name):
+        from .json_serialization import json_digest
+        return json_digest(self.get_strict(name))
+
+    def document_matches(self,name,value):
+        import hmac
+        from .json_serialization import json_digest
+        return hmac.compare_digest(self.document_digest(name),json_digest(value))
