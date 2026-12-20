@@ -14,3 +14,17 @@ class ConsumerCheckpoint:
     def includes(self, offset):
         if type(offset) is not int or offset<1: raise ValueError("Invalid event offset")
         return offset<=self.offset
+
+    def acknowledge(self,offset):
+        if type(offset) is not int or offset<1:raise ValueError("Invalid event offset")
+        if offset<=self.offset:return self
+        if offset!=self.offset+1:raise ValueError("Event offset gap")
+        return self.advance(offset)
+
+    def as_dict(self):
+        return {"consumer":self.consumer,"offset":self.offset}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={"consumer","offset"}:raise ValueError("Invalid checkpoint document")
+        return cls(**value)
