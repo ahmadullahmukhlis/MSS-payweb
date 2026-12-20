@@ -77,3 +77,8 @@ if os.getenv('PYWEB_PASSKEY_RP_ID'):
     from pyweb.passkey_routes import passkey_router
     passkeys=Passkeys(db,os.environ['PYWEB_PASSKEY_RP_ID'],os.environ['PYWEB_PASSKEY_ORIGIN'])
     app.include_router(passkey_router(auth,passkeys),prefix='/api')
+
+# Only explicitly configured generated resources are mounted; no public CRUD by default.
+from routes.generated_config import configurations as generated_configurations
+from pyweb.generated_routes import mount_generated_routes
+mount_generated_routes(app, configurations=generated_configurations(db, auth))
