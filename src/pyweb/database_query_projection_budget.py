@@ -36,10 +36,13 @@ def project_pairs(query,key,value,*,max_rows=1000):
     if key==value:raise ValueError("Distinct columns required")
     return [(row[key],row[value]) for row in bounded_projection(query,[key,value],max_rows=max_rows)]
 
-def project_mapping(query,key,value,*,max_rows=1000):
+def project_mapping(query,key,value,*,max_rows=1000,duplicates='error'):
+    if duplicates not in ('error','first','last'):raise ValueError('Invalid duplicate policy')
     result={}
     for k,v in project_pairs(query,key,value,max_rows=max_rows):
-        if k in result:raise ValueError("Duplicate projection key")
+        if k in result:
+            if duplicates=="error":raise ValueError("Duplicate projection key")
+            if duplicates=="first":continue
         result[k]=v
     return result
 
