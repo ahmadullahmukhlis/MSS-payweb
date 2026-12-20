@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta,timezone
 @dataclass(frozen=True)
 class WorkerHeartbeat:
     worker_id: str
@@ -10,8 +10,13 @@ class WorkerHeartbeat:
             raise ValueError("Invalid heartbeat")
     def age(self,now):
         if now.utcoffset() is None: raise ValueError("Timezone required")
-        return max(timedelta(0),now-self.last_seen)
+        return max(timedelta(0),now.astimezone(timezone.utc)-self.last_seen.astimezone(timezone.utc))
     def is_alive(self,now):
         return self.age(now)<self.ttl
     def expires_at(self):
-        return self.last_seen+self.ttl
+        return self.last_seen.astimezone(timezone.utc)+self.ttl
+
+
+    def renew(self,now):
+        if not isinstance(now,datetime) or now.utcoffset() is None or now.astimezone(timezone.utc)<self.last_seen.astimezone(timezone.utc):raise ValueError("Invalid renewal instant")
+        return WorkerHeartbeat(self.worker_id,now,self.ttl)
