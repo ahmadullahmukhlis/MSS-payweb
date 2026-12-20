@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "mss-pyweb-testing"
+version = "0.4.0a3"
+description = "Application test helpers and outbound request contract scopes"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["mss-pyweb==0.4.0a3"]
+[tool.setuptools.packages.find]
+where = ["src"]

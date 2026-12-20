@@ -48,3 +48,57 @@ def inclusive_tax_minor(value,percent):
 def format_minor(value,currency,places=2):
     if not isinstance(currency,str) or len(currency)!=3 or not currency.isascii() or not currency.isalpha():raise ValueError("Invalid currency code")
     return f"{currency.upper()} {from_minor(value,places):.{places}f}"
+
+
+@dataclass(frozen=True)
+class Money:
+    minor: int
+    currency: str
+    places: int=2
+
+    def __post_init__(self):
+        _int(self.minor)
+        if type(self.places) is not int or not 0<=self.places<=8:raise ValueError("Invalid scale")
+        if not isinstance(self.currency,str) or len(self.currency)!=3 or not self.currency.isascii() or not self.currency.isalpha():raise ValueError("Invalid currency")
+        object.__setattr__(self,"currency",self.currency.upper())
+
+    @classmethod
+    def parse(cls,value,currency,places=2):
+        return cls(to_minor(value,places),currency,places)
+
+    def amount(self):
+        return from_minor(self.minor,self.places)
+
+    def _compatible(self,other):
+        if not isinstance(other,Money) or (self.currency,self.places)!=(other.currency,other.places):
+            raise ValueError("Incompatible monetary units")
+
+    def plus(self,other):
+        self._compatible(other)
+        return Money(self.minor+other.minor,self.currency,self.places)
+
+    def minus(self,other):
+        self._compatible(other)
+        return Money(self.minor-other.minor,self.currency,self.places)
+
+    def negate(self):
+        return Money(-self.minor,self.currency,self.places)
+
+    def compare(self,other):
+        self._compatible(other)
+        return (self.minor>other.minor)-(self.minor<other.minor)
+
+    def allocate(self,weights):
+        return tuple(Money(v,self.currency,self.places) for v in allocate_minor(self.minor,weights))
+
+    def rescale(self,places):
+        return Money.parse(self.amount(),self.currency,places)
+
+    def as_dict(self):
+        return {"minor":self.minor,"currency":self.currency,"places":self.places}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={"minor","currency","places"}:
+            raise ValueError("Invalid money document")
+        return cls(**value)
