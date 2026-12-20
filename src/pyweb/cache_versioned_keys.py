@@ -32,7 +32,12 @@ class VersionedCache:
         return {key:self.key(key) for key in keys}
 
     def get_many(self,keys,default=None):
-        return {name:self.cache.get(key,default) for name,key in self.keys(keys).items()}
+        """Read distinct logical keys using this version namespace."""
+        if isinstance(keys,(str,bytes)):raise ValueError("Expected key collection")
+        raw=tuple(islice(keys,501))
+        if len(raw)>500:raise ValueError("Too many keys")
+        prepared={key:self.key(key) for key in raw}
+        return {key:self.cache.get(physical,default) for key,physical in prepared.items()}
 
     def put_many(self,values,ttl=60):
         if not isinstance(values,dict) or type(ttl) is not int or not 1<=ttl<=2**31-1:raise ValueError("Invalid batch")
