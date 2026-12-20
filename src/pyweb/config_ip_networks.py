@@ -1,7 +1,10 @@
 from ipaddress import ip_network, ip_address
 
 def parse_networks(values):
-    if isinstance(values,str): raise TypeError("Expected collection")
+    if isinstance(values,(str,bytes)): raise TypeError("Expected collection")
+    from itertools import islice
+    values=tuple(islice(values,1025))
+    if len(values)>1024:raise ValueError('Too many networks')
     result=[]
     for value in values:
         if not isinstance(value,str) or len(value)>128: raise ValueError("Invalid network")
