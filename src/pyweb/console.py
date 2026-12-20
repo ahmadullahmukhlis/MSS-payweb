@@ -60,6 +60,12 @@ class Command:
         print(message)
     def error(self,message):
         print(message,file=sys.stderr)
+    def progress(self,total,*,label='Progress',stream=None,width=24):
+        from .cli_progress import Progress
+        return Progress(total,label=label,stream=stream,width=width)
+    def status(self,label,*,stream=None,color_mode=None):
+        from .cli_progress import status
+        return status(label,stream=stream,color_mode=color_mode)
 
 class Console:
     def __init__(self):
