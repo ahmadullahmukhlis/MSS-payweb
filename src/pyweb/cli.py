@@ -104,6 +104,7 @@ def main(argv=None):
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
+    p=sub.choices['list'];p.add_argument('--search',help='Search command names and descriptions');p.add_argument('--namespace',help='Filter by command namespace')
     p=sub.choices['route:list'];p.add_argument('--json',action='store_true');p.add_argument('--method');p.add_argument('--path')
     p=sub.choices['migrate:status'];p.add_argument('--json',action='store_true');p.add_argument('--pending',action='store_true')
     p=sub.choices['about'];p.add_argument('--json',action='store_true',help='Output application information as JSON');p.add_argument('--only',choices=['environment','application','dependencies'],help='Show a single information section')
@@ -139,7 +140,7 @@ def main(argv=None):
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
     p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name');p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
-    p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace')
+    p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace');p.add_argument('--search',help='Search command names and descriptions')
     p=sub.add_parser('help',help='Show help for a command');p.add_argument('name')
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
@@ -182,9 +183,12 @@ def main(argv=None):
             show_generated([generate_command(args.name)],as_json=args.json,color_mode=color_mode)
         elif cmd=='commands:list':
             import json
-            print(json.dumps(command_inventory(sub,args.namespace)))
+            from .cli_command_search import find_commands
+            print(json.dumps(find_commands(command_inventory(sub),query=args.search,namespace=args.namespace)))
         elif cmd=='help':
-            if args.name not in sub.choices:raise ValueError('Unknown command')
+            if args.name not in sub.choices:
+                from .cli_command_search import unknown_command
+                raise ValueError(unknown_command(args.name,sub.choices))
             sub.choices[args.name].print_help()
         elif cmd=='shell':
             import code
@@ -269,7 +273,11 @@ def main(argv=None):
             from .cli_generated_output import show_generated
             if created is None: created=[generate(cmd[5:],args.name)]
             show_generated(created,as_json=args.json,color_mode=color_mode)
-        elif cmd=='list': parser.print_help()
+        elif cmd=='list':
+            if args.search is None and args.namespace is None:parser.print_help()
+            else:
+                from .cli_command_search import find_commands, show_matches
+                show_matches(find_commands(command_inventory(sub),query=args.search,namespace=args.namespace),color_mode=color_mode)
         elif cmd in ('config:cache','config:clear'):
             from .config_cache import Config
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')

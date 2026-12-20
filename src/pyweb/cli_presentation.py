@@ -131,6 +131,16 @@ class ProfessionalParser(argparse.ArgumentParser):
             stream.write("\n".join(lines)+"\n")
     def error(self,message):
         stream=sys.stderr
+        if self.command_table is not None:
+            # argparse reports an invalid subcommand as "argument command: invalid choice".
+            import re
+            match=re.match(r"argument command: invalid choice: (.+?) \\(choose from ",str(message))
+            if match:
+                from .cli_command_search import unknown_command
+                import ast
+                try:name=ast.literal_eval(match.group(1))
+                except (ValueError,SyntaxError):name=match.group(1)
+                message=unknown_command(str(name),self.command_table.choices)
         stream.write(paint("ERROR","1;31",color_enabled(stream,self.color_mode))+"  "+str(message)+"\n")
         stream.write("Run '"+self.prog+" --help' for available options.\n")
         self.exit(2)
