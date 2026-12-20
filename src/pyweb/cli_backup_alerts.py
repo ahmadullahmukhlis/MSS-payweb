@@ -39,7 +39,7 @@ def load_handler(reference):
     if not callable(handler):raise ValueError("Alert handler is not callable")
     return handler
 
-def show_alerts(directory,history_directory,*,max_age_hours=24,max_recovery_age_hours=168,handler=None,as_json=False,stream=None,channels=(),attempts=3):
+def show_alerts(directory,history_directory,*,max_age_hours=24,max_recovery_age_hours=168,handler=None,as_json=False,stream=None,channels=(),attempts=3,outbox=None,cooldown_hours=24):
     stream=sys.stdout if stream is None else stream
     result=evaluate_alerts(health(directory,history_directory,max_age_hours=max_age_hours),max_recovery_age_hours=max_recovery_age_hours)
     if handler is not None and result["alerts"]:
@@ -47,8 +47,12 @@ def show_alerts(directory,history_directory,*,max_age_hours=24,max_recovery_age_
         try:load_handler(handler)([dict(alert) for alert in result["alerts"]])
         except Exception:raise ValueError("Backup alert handler failed") from None
     if channels:
-        from .cli_backup_delivery import deliver_alerts
-        result["delivery"]=deliver_alerts(result["alerts"],channels,attempts=attempts)
+        if outbox is not None:
+            from .cli_backup_outbox import enqueue
+            result["delivery"]=enqueue(outbox,result["alerts"],channels,cooldown_hours=cooldown_hours)
+        else:
+            from .cli_backup_delivery import deliver_alerts
+            result["delivery"]=deliver_alerts(result["alerts"],channels,attempts=attempts)
     if as_json:print(json.dumps(result),file=stream)
     else:
         print("MSS PayWeb · Backup alerts",file=stream)
