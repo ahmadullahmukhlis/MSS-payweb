@@ -14,3 +14,15 @@ def delivery_summary(results):
         if not isinstance(result,ChannelResult): raise TypeError("Expected ChannelResult")
         counts[result.status]+=1
     return {"total":sum(counts.values()),**counts}
+
+
+def channel_delivery_summary(results):
+    """Aggregate delivery outcomes per channel in first-seen order."""
+    from itertools import islice
+    rows=tuple(islice(results,10001))
+    if len(rows)>10000:raise ValueError("Too many delivery results")
+    groups={}
+    for result in rows:
+        if not isinstance(result,ChannelResult):raise TypeError("Expected ChannelResult")
+        groups.setdefault(result.channel,[]).append(result)
+    return {channel:delivery_summary(group) for channel,group in groups.items()}
