@@ -109,6 +109,8 @@ def main(argv=None):
     for name in ('migrate','migrate:rollback'):
         sub.choices[name].add_argument('--json',action='store_true',help='Print machine-readable success summary')
     sub.choices['queue:stats'].add_argument('--table',action='store_true',help='Display a human-readable statistics table')
+    for name in ('schedule:cron-list','schedule:cron-run'):
+        sub.choices[name].add_argument('--table',action='store_true',help='Display a human-readable scheduler table')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -446,11 +448,20 @@ def main(argv=None):
                 if scheduler is None:raise ValueError('Configure cron_scheduler in app/schedule.py')
                 scheduler.watchers=getattr(app,'watchers',None)
                 if cmd=='schedule:cron-work':scheduler.work()
-                elif cmd=='schedule:cron-list':print(json.dumps(scheduler.describe(),sort_keys=True))
+                elif cmd=='schedule:cron-list':
+                    tasks=scheduler.describe()
+                    if args.table:
+                        from .cli_scheduler_dashboard import schedule_inventory
+                        schedule_inventory(tasks,color_mode=color_mode)
+                    else:print(json.dumps(tasks,sort_keys=True))
                 else:
+                    from .cli_scheduler_dashboard import execution_exit_code
                     results=scheduler.tick()
-                    print(json.dumps(results,sort_keys=True))
-                    if any(item['status']=='failed' for item in results):return 1
+                    if args.table:
+                        from .cli_scheduler_dashboard import schedule_results
+                        schedule_results(results,color_mode=color_mode)
+                    else:print(json.dumps(results,sort_keys=True))
+                    return execution_exit_code(results)
             elif cmd.startswith('schedule:'):
                 scheduler=importlib.import_module('app.schedule').scheduler
                 scheduler.watchers=getattr(app,'watchers',None)
