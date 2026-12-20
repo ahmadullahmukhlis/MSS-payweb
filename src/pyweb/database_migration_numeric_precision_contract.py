@@ -60,3 +60,33 @@ def require_precision_report(db,table,expected,*,schema=None):
     if report["mismatches"]:raise ValueError("Numeric schema mismatch")
     return report
 
+def precision_inventory(db,table,*,schema=None):
+    return {c["name"]:(c["type"].precision,c["type"].scale) for c in inspect(db.engine).get_columns(table,schema=schema) if isinstance(c["type"],Numeric) and type(c["type"].precision) is int and type(c["type"].scale) is int}
+
+def validate_contract(expected):
+    if not isinstance(expected,dict) or not 1<=len(expected)<=1000 or any(not isinstance(n,str) or not n or not isinstance(v,(tuple,list)) or len(v)!=2 for n,v in expected.items()):
+        raise ValueError("Invalid numeric contract")
+    return {n:validate_precision(*v) for n,v in expected.items()}
+
+def scale_reductions(actual,expected):
+    return tuple(sorted(n for n,v in validate_contract(expected).items() if n in actual and v[1]<actual[n][1]))
+
+def integer_reductions(actual,expected):
+    return tuple(sorted(n for n,v in validate_contract(expected).items() if n in actual and integer_digits(*v)<integer_digits(*actual[n])))
+
+def precision_risk_report(db,table,expected,*,schema=None):
+    actual=precision_inventory(db,table,schema=schema)
+    expected=validate_contract(expected)
+    return {"table":table,"mismatches":precision_mismatches(actual,expected),"scale_reductions":scale_reductions(actual,expected),"integer_reductions":integer_reductions(actual,expected)}
+
+def require_no_reductions(db,table,expected,*,schema=None):
+    report=precision_risk_report(db,table,expected,schema=schema)
+    if report["scale_reductions"] or report["integer_reductions"]:
+        raise ValueError("Numeric capacity reduction")
+    return report
+
+def require_precision_risk_report(db,table,expected,*,schema=None):
+    report=precision_risk_report(db,table,expected,schema=schema)
+    if report["mismatches"]:
+        raise ValueError("Numeric declaration mismatch")
+    return report
