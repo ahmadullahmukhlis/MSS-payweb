@@ -49,13 +49,16 @@ def transform(source,destination,key_file,*,decrypt=False):
     _write_new(destination,data)
     return {"operation":"decrypt" if decrypt else "encrypt","size_bytes":len(data),"authenticated":True}
 
-def run_crypto(action,*,source=None,destination=None,key_file=None,as_json=False,stream=None):
+def run_crypto(action,*,source=None,destination=None,key_file=None,as_json=False,stream=None,streaming=False):
     stream=sys.stdout if stream is None else stream
     if action=="key":
         create_key(key_file)
         result={"operation":"key","created":True}
     elif action in ("encrypt","decrypt"):
-        result=transform(source,destination,key_file,decrypt=action=="decrypt")
+        if streaming:
+            from .cli_backup_stream import transform_stream
+            result=transform_stream(source,destination,key_file,decrypt=action=="decrypt")
+        else:result=transform(source,destination,key_file,decrypt=action=="decrypt")
     else:raise ValueError("Unknown backup encryption operation")
     if as_json:print(json.dumps(result),file=stream)
     else:
