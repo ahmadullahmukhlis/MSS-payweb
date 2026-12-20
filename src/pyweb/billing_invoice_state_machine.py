@@ -68,3 +68,17 @@ class InvoiceStates:
         if status not in _ALLOWED or type(revision) is not int or revision<0:raise ValueError("Invalid invoice revision")
         return self.get(identity)==(status,revision)
 
+
+    def apply_batch(self,plans):
+        if not isinstance(plans,(list,tuple)) or not 1<=len(plans)<=100:raise ValueError("Invalid invoice batch")
+        seen=set()
+        for plan in plans:
+            if not isinstance(plan,dict) or set(plan)!={"identity","expected","target","revision"}:raise ValueError("Invalid transition plan")
+            _identity(plan["identity"])
+            if plan["identity"] in seen or not isinstance(plan["expected"],str) or not isinstance(plan["target"],str) or not self.can_transition(plan["expected"],plan["target"]) or type(plan["revision"]) is not int or not 0<=plan["revision"]<2**31-1:raise ValueError("Invalid transition plan")
+            seen.add(plan["identity"])
+        with self.db.transaction() as session:
+            for plan in plans:
+                changed=session.execute(update(InvoiceLifecycle).where(InvoiceLifecycle.identity==plan["identity"],InvoiceLifecycle.status==plan["expected"],InvoiceLifecycle.revision==plan["revision"]).values(status=plan["target"],revision=plan["revision"]+1)).rowcount
+                if changed!=1:raise RuntimeError("Invoice revision conflict")
+        return len(plans)
