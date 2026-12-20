@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 
 def _name(value):
-    if not isinstance(value,str) or not 1<=len(value)<=250 or any(ord(c)<32 for c in value):
+    if not isinstance(value,str) or not 1<=len(value)<=250 or any(ord(c)<32 or ord(c)==127 for c in value):
         raise ValueError('Invalid cache name')
     return value
 
@@ -116,6 +116,16 @@ class TaggedCache:
         self._tags=tuple(cache.prefix+'tag:'+_hash(tag) for tag in tags)
         self._prefix=cache.prefix+'data:'+_hash(json.dumps(tags))+':'
 
+    def forget_many(self,keys):
+        from itertools import islice
+        if isinstance(keys,(str,bytes)):
+            raise ValueError("Expected key collection")
+        raw=tuple(islice(keys,501))
+        if len(raw)>500:
+            raise ValueError("Too many cache keys")
+        names=tuple(dict.fromkeys(self._key(key) for key in raw))
+        return self.cache.client.delete(*names) if names else 0
+
     def _key(self,key):
         return self._prefix+_hash(_name(key))
 
@@ -131,7 +141,13 @@ class TaggedCache:
     def get(self,key,default=None):
         keys=(self._key(key),*self._tags)
         raw=self.cache.client.eval(GET,len(keys),*keys)
-        return default if raw is None else json.loads(raw)
+        if raw is None:
+            return default
+        if not isinstance(raw,(str,bytes)) or len(raw if isinstance(raw,bytes) else raw.encode("utf-8"))>1048576:
+            raise ValueError("Invalid cache value")
+        def invalid(value):
+            raise ValueError("Non-finite cache value")
+        return json.loads(raw,parse_constant=invalid)
 
     @observed('cache','forget',also_redis=True)
     def forget(self,key):
