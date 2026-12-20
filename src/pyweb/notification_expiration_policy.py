@@ -17,3 +17,9 @@ class NotificationExpiry:
     def remaining(self,now):
         self.expired(now)
         return max(timedelta(0),self.expires_at-now.astimezone(timezone.utc))
+
+    @classmethod
+    def until(cls,created_at,expires_at):
+        if created_at.utcoffset() is None or expires_at.utcoffset() is None:
+            raise ValueError("Timezone required")
+        return cls(created_at,expires_at.astimezone(timezone.utc)-created_at.astimezone(timezone.utc))
