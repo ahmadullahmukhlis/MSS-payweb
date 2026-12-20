@@ -28,3 +28,50 @@ class ResourceResponse:
     def empty(self):
         from starlette.responses import Response
         return Response(status_code=204)
+
+    def problem(self,status,title,detail=None):
+        if type(status) is not int or not 400<=status<=599:raise ValueError("Expected error status")
+        payload={"type":"about:blank","title":title,"status":status}
+        if detail is not None:payload["detail"]=detail
+        return JSONResponse(payload,status_code=status,media_type="application/problem+json")
+
+    def with_warning(self,payload,warning):
+        if not isinstance(warning,str) or not warning.strip():raise ValueError("Invalid warning")
+        meta=payload.get("meta",{})
+        return self.with_meta(payload,{"warnings":[*meta.get("warnings",[]),warning]})
+
+    def with_request_id(self,payload,request_id):
+        import re
+        if not isinstance(request_id,str) or not re.fullmatch(r"[a-f0-9]{32}",request_id):raise ValueError("Invalid request ID")
+        return self.with_meta(payload,{"request_id":request_id})
+
+    def with_total(self,payload,total):
+        if type(total) is not int or total<0:raise ValueError("Invalid total")
+        return self.with_meta(payload,{"total":total})
+
+    def with_version(self,payload,version):
+        if not isinstance(version,str) or not 1<=len(version)<=64:raise ValueError("Invalid version")
+        return self.with_meta(payload,{"version":version})
+
+    def no_content(self,headers=None):
+        from starlette.responses import Response
+        return Response(status_code=204,headers=headers)
+
+    def not_modified(self,etag):
+        from starlette.responses import Response
+        from .http_conditional import parse_etags
+        if parse_etags(etag)!=(etag,) or etag=="*":raise ValueError("Expected entity tag")
+        return Response(status_code=304,headers={"ETag":etag})
+
+    def retry_later(self,seconds,*,status=503):
+        if type(seconds) is not int or not 0<=seconds<=86400 or status not in (429,503):raise ValueError("Invalid retry response")
+        return self.response({"message":"Retry later"},status,{"Retry-After":str(seconds)})
+
+    def cached_payload(self,payload,seconds,*,public=False):
+        from .http_cache_policy import public_cache,private_cache
+        if type(public) is not bool:raise ValueError("Invalid cache visibility")
+        return self.response(payload,headers={"Cache-Control":(public_cache if public else private_cache)(seconds)})
+
+    def vary_payload(self,payload,*headers):
+        from .http_cache_policy import vary_header
+        return self.response(payload,headers={"Vary":vary_header(*headers)})
