@@ -34,3 +34,62 @@ def retryable_status(status):return status in (408,429,500,502,503,504)
 def retry_after_seconds(value):
     if not isinstance(value,str) or not value.isascii() or not value.isdigit():return None
     return int(value)
+
+def retry_after_delay(value,now):
+    from email.utils import parsedate_to_datetime
+    from datetime import datetime
+    if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware clock required")
+    if not isinstance(value,str) or len(value)>128:return None
+    seconds=retry_after_seconds(value)
+    if seconds is not None:return seconds
+    try:
+        stamp=parsedate_to_datetime(value)
+        if stamp.utcoffset() is None:return None
+        return max(0,(stamp-now).total_seconds())
+    except (ValueError,TypeError,OverflowError,AttributeError):return None
+
+def bounded_retry_after(value,now,cap):
+    _validate(1,0,cap)
+    delay=retry_after_delay(value,now)
+    return None if delay is None else min(delay,cap)
+
+def retry_offsets(delays):
+    from itertools import accumulate
+    values=list(delays)
+    total_delay(values)
+    return tuple(accumulate(values))
+
+def fit_retry_budget(delays,budget):
+    _validate(1,0,budget)
+    result=[];elapsed=0
+    for delay in delays:
+        _validate(1,delay,delay)
+        if elapsed+delay>budget:break
+        result.append(delay);elapsed+=delay
+    return tuple(result)
+
+def attempts_within_budget(delays,budget):
+    return 1+len(fit_retry_budget(delays,budget))
+
+def retry_deadlines(start,delays):
+    from datetime import timedelta
+    if start.utcoffset() is None:raise ValueError("Aware clock required")
+    return tuple(start+timedelta(seconds=offset) for offset in retry_offsets(delays))
+
+def retry_schedule(strategy,attempts,base,cap,budget):
+    return fit_retry_budget(retry_delays(strategy,attempts,base,cap),budget)
+
+def jittered_schedule(delays,rng=None):
+    return tuple(full_jitter(delay,rng) for delay in delays)
+
+def next_retry_delay(strategy,attempt,base,cap,elapsed,budget):
+    _validate(1,0,budget)
+    _validate(1,0,elapsed)
+    delay=strategy(attempt,base,cap)
+    _validate(1,delay,delay)
+    return delay if elapsed+delay<=budget else None
+
+def retry_plan_summary(delays):
+    values=tuple(delays)
+    total=total_delay(values)
+    return {"retries":len(values),"attempts":len(values)+1,"total_delay":total,"maximum_delay":max(values,default=0)}
