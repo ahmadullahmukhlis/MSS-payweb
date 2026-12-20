@@ -150,3 +150,12 @@ def model_controller_plan(name,args):
 
 model_flag("--controller","-c",action="store_true",help="Generate model-bound resource controller")
 MODEL_BUILDERS["controller"]=model_controller_plan
+
+
+def factory_plan(name,args):
+    factory=name+"Factory"
+    source=f"from app.models.{name} import {name}\n\nclass {factory}:\n    def make(self, *, name='Example'):\n        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 255 or len(name) > 255:\n            raise ValueError('Invalid name')\n        return {name}(name=name)\n\n    def create(self, session, *, name='Example'):\n        model = self.make(name=name)\n        session.add(model)\n        session.flush()\n        return model\n"
+    return {f"database/factories/{factory}.py":source}
+
+model_flag("--factory","-f",action="store_true",help="Generate model factory")
+MODEL_BUILDERS["factory"]=factory_plan
