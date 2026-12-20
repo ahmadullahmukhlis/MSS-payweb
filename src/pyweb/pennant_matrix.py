@@ -1,23 +1,22 @@
 """Evaluate a bounded feature-by-subject matrix with explicit target policies."""
 from .pennant import Features
 from .persistent_feature_assignments import Assignments,FeatureAssignment
+from .orm_tools import sync_call
 from sqlalchemy import select
 
-def feature_matrix(features,actor,subjects,names,*,resolve_subject,authorize):
+def feature_matrix(features,actor,subjects,names,*,resolve_subject,authorize,include_reasons=False):
     if not isinstance(features,Features) or not callable(resolve_subject) or not callable(authorize):
         raise TypeError("Feature catalog and trusted resolvers required")
-    if not isinstance(subjects,(list,tuple)) or not 1<=len(subjects)<=50 or not isinstance(names,(list,tuple)) or not 1<=len(names)<=20:
+    if type(include_reasons) is not bool or not isinstance(subjects,(list,tuple)) or not 1<=len(subjects)<=50 or not isinstance(names,(list,tuple)) or not 1<=len(names)<=20:
         raise ValueError("Invalid matrix dimensions")
     for name in names:
         for subject in subjects:Assignments.validate(name,subject)
         if name not in features.definitions:raise ValueError("Unknown feature")
-    if len(set(subjects))!=len(subjects) or len(set(names))!=len(names):
-        raise ValueError("Duplicate matrix key")
-    if actor is None or any(authorize(actor,n,s) is not True for s in subjects for n in names):
-        raise PermissionError("Matrix denied")
+    if len(set(subjects))!=len(subjects) or len(set(names))!=len(names):raise ValueError("Duplicate matrix key")
+    if actor is None or any(sync_call(authorize,actor,n,s) is not True for s in subjects for n in names):raise PermissionError("Matrix denied")
     principals={}
     for subject in subjects:
-        principal=resolve_subject(actor,subject)
+        principal=sync_call(resolve_subject,actor,subject)
         if principal is None:raise PermissionError("Subject unavailable")
         principals[subject]=principal
     with features.db.transaction() as s:
@@ -29,8 +28,9 @@ def feature_matrix(features,actor,subjects,names,*,resolve_subject,authorize):
         values={}
         for name in names:
             definition=features.definitions[name]
-            if definition.eligible(principals[subject]) is not True:values[name]=False
-            elif (name,subject) in overrides:values[name]=overrides[(name,subject)]
-            else:values[name]=features.rollout.bucket(name,subject)<definition.basis_points
+            if sync_call(definition.eligible,principals[subject]) is not True:enabled,reason=False,"ineligible"
+            elif (name,subject) in overrides:enabled,reason=overrides[(name,subject)],"assignment"
+            else:enabled,reason=features.rollout.bucket(name,subject)<definition.basis_points,"rollout"
+            values[name]={"enabled":enabled,"reason":reason} if include_reasons else enabled
         result[subject]=values
     return result
