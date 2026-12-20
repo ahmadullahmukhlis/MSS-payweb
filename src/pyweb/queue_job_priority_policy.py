@@ -11,4 +11,9 @@ class PriorityPolicy:
         if type(value) is not int or not self.minimum<=value<=self.maximum: raise ValueError("Invalid priority")
         return value
     def order(self,jobs):
-        return sorted(jobs,key=lambda job:-self.resolve(job.get("priority")))
+        from itertools import islice
+        from collections.abc import Mapping
+        rows=tuple(islice(jobs,10001))
+        if len(rows)>10000:raise ValueError("Too many jobs")
+        if any(not isinstance(job,Mapping) for job in rows):raise TypeError("Expected job mapping")
+        return sorted(rows,key=lambda job:-self.resolve(job.get("priority")))
