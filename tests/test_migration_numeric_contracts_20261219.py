@@ -31,10 +31,10 @@ def test_integer_reductions():
     assert m.integer_reductions({"a":(12,2)},{"a":(12,3)})==("a",)
 
 def test_precision_report():
-    assert m.precision_report(db(),"items",{"amount":(10,2)})["integer_reductions"]==("amount",)
+    assert m.precision_risk_report(db(),"items",{"amount":(10,2)})["integer_reductions"]==("amount",)
 
 def test_require_no_reductions():
     with pytest.raises(ValueError):m.require_no_reductions(db(),"items",{"amount":(12,1)})
 
 def test_require_precision_report():
-    assert not m.require_precision_report(db(),"items",{"amount":(12,2)})["mismatches"]
+    assert not m.require_precision_risk_report(db(),"items",{"amount":(12,2)})["mismatches"]

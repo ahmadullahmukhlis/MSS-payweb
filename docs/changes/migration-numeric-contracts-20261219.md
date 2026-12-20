@@ -8,9 +8,9 @@ Ten implementation operations:
 - `precision_mismatches`
 - `scale_reductions`
 - `integer_reductions`
-- `precision_report`
+- `precision_risk_report`
 - `require_no_reductions`
-- `require_precision_report`
+- `require_precision_risk_report`
 
 Run `python -m pytest -q tests/test_migration_numeric_contracts_20261219.py`. CI pending.
 
