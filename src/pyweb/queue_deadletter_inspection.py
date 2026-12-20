@@ -1,21 +1,25 @@
 from sqlalchemy import select
+from itertools import islice
 from .queue import Job
 
 class DeadLetters:
     def __init__(self,queue):
         self.queue=queue
-    def list(self,*,after=0,limit=50):
-        if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=200:raise ValueError("Invalid cursor")
+    def list(self,*,after=0,limit=50,name=None,include_error=True):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=200 or type(include_error) is not bool or (name is not None and (not isinstance(name,str) or not 1<=len(name)<=200)):raise ValueError("Invalid cursor")
+        stmt=select(Job).where(Job.state=="failed",Job.id>after)
+        if name is not None:stmt=stmt.where(Job.name==name)
         with self.queue.db.transaction() as s:
-            rows=s.scalars(select(Job).where(Job.state=="failed",Job.id>after).order_by(Job.id).limit(limit))
-            return [{"id":r.id,"name":r.name,"attempts":r.attempts,"error":r.error} for r in rows]
+            rows=s.scalars(stmt.order_by(Job.id).limit(limit))
+            return [{"id":r.id,"name":r.name,"attempts":r.attempts,**({"error":r.error} if include_error else {})} for r in rows]
     def replay(self,identities):
-        ids=list(dict.fromkeys(identities))
-        if not 1<=len(ids)<=100 or any(type(x) is not int or x<1 for x in ids):raise ValueError("Invalid job IDs")
-        return {id:self.queue.retry(id) for id in ids}
+        if isinstance(identities,(str,bytes)):raise ValueError("Invalid job IDs")
+        raw=tuple(islice(identities,101))
+        if not 1<=len(raw)<=100 or any(type(x) is not int or not 1<=x<2**63 for x in raw):raise ValueError("Invalid job IDs")
+        return {identity:self.queue.retry(identity) for identity in dict.fromkeys(raw)}
 
     def metadata_page(self,*,after=0,limit=50):
-        return [{k:r[k] for k in ("id","name","attempts")} for r in self.list(after=after,limit=limit)]
+        return [{k:r[k] for k in ("id","name","attempts")} for r in self.list(after=after,limit=limit,include_error=False)]
 
     def page_report(self,*,after=0,limit=50):
         rows=self.metadata_page(after=after,limit=limit)
@@ -52,7 +56,7 @@ class DeadLetters:
 
     @staticmethod
     def validate_replay_ids(ids):
-        if not isinstance(ids,(tuple,list)) or not 1<=len(ids)<=100 or any(type(i) is not int or i<1 for i in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid replay IDs")
+        if not isinstance(ids,(tuple,list)) or not 1<=len(ids)<=100 or any(type(i) is not int or not 1<=i<2**63 for i in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid replay IDs")
         return tuple(ids)
 
     def replay_confirmed(self,ids,*,confirmed=False):
