@@ -1,12 +1,60 @@
 import secrets
-
 class JitteredCache:
     def __init__(self,cache,*,spread=10,randbelow=secrets.randbelow):
-        if type(spread) is not int or not 0<=spread<=3600:raise ValueError("Invalid spread")
+        if type(spread) is not int or not 0<=spread<=3600 or not callable(randbelow): raise ValueError("Invalid jitter policy")
         self.cache,self.spread,self.randbelow=cache,spread,randbelow
     def put(self,key,value,ttl=60):
-        if type(ttl) is not int or ttl<1:raise ValueError("Invalid TTL")
-        jitter=self.randbelow(min(self.spread,ttl-1)+1)
+        if type(ttl) is not int or not 1<=ttl<=2**31-1: raise ValueError("Invalid TTL")
+        limit=min(self.spread,ttl-1)+1
+        jitter=self.randbelow(limit)
+        if type(jitter) is not int or not 0<=jitter<limit: raise ValueError("Invalid random jitter")
         return self.cache.put(key,value,ttl-jitter)
-    def get(self,key,default=None):return self.cache.get(key,default)
-    def forget(self,key):return self.cache.forget(key)
+    def get(self,key,default=None): return self.cache.get(key,default)
+    def forget(self,key): return self.cache.forget(key)
+
+    def ttl_bounds(self,ttl):
+        if type(ttl) is not int or not 1<=ttl<=2**31-1:raise ValueError("Invalid TTL")
+        return max(1,ttl-self.spread),ttl
+
+    def sample_ttl(self,ttl):
+        low,high=self.ttl_bounds(ttl)
+        offset=self.randbelow(high-low+1)
+        if type(offset) is not int or not 0<=offset<=high-low:raise ValueError("Invalid jitter source")
+        return high-offset
+
+    def with_spread(self,spread):
+        return JitteredCache(self.cache,spread=spread,randbelow=self.randbelow)
+
+    def put_sampled(self,key,value,ttl=60):
+        effective=self.sample_ttl(ttl)
+        self.cache.put(key,value,effective)
+        return effective
+
+    def put_many(self,values,ttl=60):
+        if not isinstance(values,dict) or len(values)>1000 or any(not isinstance(k,str) or not k for k in values):raise ValueError("Invalid batch")
+        plan={key:self.sample_ttl(ttl) for key in values}
+        for key,effective in plan.items():self.cache.put(key,values[key],effective)
+        return plan
+
+    def put_with_ttls(self,values):
+        if not isinstance(values,dict) or len(values)>1000 or any(not isinstance(k,str) or not k for k in values):raise ValueError("Invalid batch")
+        plan={key:self.sample_ttl(ttl) for key,(value,ttl) in values.items()}
+        for key,effective in plan.items():self.cache.put(key,values[key][0],effective)
+        return plan
+
+    def get_many(self,keys,default=None):
+        if not isinstance(keys,(list,tuple)) or len(keys)>1000 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+        return {key:self.get(key,default) for key in keys}
+
+    def forget_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>1000 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+        return {key:self.forget(key) for key in keys}
+
+    def expiry_window(self,ttl,now):
+        if type(now) is not int or now<0:raise ValueError("Invalid clock")
+        low,high=self.ttl_bounds(ttl)
+        return now+low,now+high
+
+    def ttl_samples(self,ttl,count):
+        if type(count) is not int or not 1<=count<=1000:raise ValueError("Invalid sample count")
+        return tuple(self.sample_ttl(ttl) for _ in range(count))

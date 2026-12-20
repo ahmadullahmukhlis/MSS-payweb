@@ -81,3 +81,54 @@ class DraftInvoices(InvoiceBilling):
         if result.get("id")!=invoice or result.get("customer")!=customer:
             raise BillingError("Unexpected invoice response")
         return summary(result,self.INVOICE_FIELDS)
+
+def validate_currency(currency):
+    if not isinstance(currency,str) or not re.fullmatch(r"[a-z]{3}",currency):raise ValueError("Invalid currency")
+    return currency
+
+def validate_item(row,invoice,currency):
+    identifier(invoice,"in");validate_currency(currency)
+    if not isinstance(row,dict) or row.get("invoice")!=invoice or row.get("currency")!=currency or type(row.get("amount")) is not int or abs(row["amount"])>=2**63:raise ValueError("Invalid invoice item")
+    identity=identifier(row.get("id"),"ii")
+    quantity=row.get("quantity")
+    if quantity is not None and (type(quantity) is not int or not 1<=quantity<=10000):raise ValueError("Invalid quantity")
+    return {"id":identity,"amount":row["amount"],"currency":currency,"invoice":invoice,"quantity":quantity}
+
+def validate_items(rows,invoice,currency):
+    if not isinstance(rows,(list,tuple)) or len(rows)>1000:raise ValueError("Invalid items")
+    identifier(invoice,"in");validate_currency(currency)
+    items=tuple(validate_item(r,invoice,currency) for r in rows)
+    if len({r["id"] for r in items})!=len(items):raise ValueError("Duplicate invoice item")
+    return items
+
+def item_totals(rows,invoice,currency):
+    rows=validate_items(rows,invoice,currency)
+    return {"count":len(rows),"currency":currency,"positive":sum(max(0,r["amount"]) for r in rows),"negative":sum(min(0,r["amount"]) for r in rows),"net":sum(r["amount"] for r in rows)}
+
+def require_item_total(rows,invoice,currency,expected):
+    if type(expected) is not int:raise ValueError("Invalid expected amount")
+    report=item_totals(rows,invoice,currency)
+    if report["net"]!=expected:raise ValueError("Invoice item total mismatch")
+    return report
+
+def item_changes(previous,current,invoice,currency):
+    a,b=({r["id"]:r for r in validate_items(rows,invoice,currency)} for rows in (previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def invoice_item_report(rows,invoice,currency,*,expected=None):
+    report=item_totals(rows,invoice,currency)
+    if expected is not None and type(expected) is not int:raise ValueError("Invalid expected amount")
+    return {**report,"expected":expected,"difference":None if expected is None else report["net"]-expected}
+
+def require_item_budget(rows,invoice,currency,*,max_absolute):
+    if type(max_absolute) is not int or max_absolute<0:raise ValueError("Invalid budget")
+    report=item_totals(rows,invoice,currency)
+    if report["positive"]-report["negative"]>max_absolute:raise ValueError("Item budget exceeded")
+    return report
+
+def item_amounts(rows,invoice,currency):
+    return {r["id"]:r["amount"] for r in validate_items(rows,invoice,currency)}
+
+def reconcile_draft_items(draft,rows,*,expected=None):
+    if not isinstance(draft,dict) or draft.get("status")!="draft":raise ValueError("Expected draft invoice")
+    return invoice_item_report(rows,draft["id"],draft["currency"],expected=expected)
