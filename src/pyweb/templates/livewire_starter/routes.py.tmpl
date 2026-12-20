@@ -1,0 +1,40 @@
+from pathlib import Path
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+from pyweb.live_components import LiveComponents, Transition
+
+class Counter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    count: int = Field(default=0, ge=0, le=1000000)
+
+class Empty(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+def mount(app, auth, db):
+    root = Path(__file__).resolve().parent.parent
+    router = APIRouter()
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+               "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}
+    @router.get("/livewire", include_in_schema=False)
+    def page():
+        return FileResponse(root / "resources/views/livewire/index.html", headers=headers)
+    for name, media in {"app.mjs":"text/javascript","livewire.mjs":"text/javascript",
+                        "livewire-dom.mjs":"text/javascript","style.css":"text/css","mss-logo.png":"image/png"}.items():
+        def serve(filename=name, mime=media):
+            return FileResponse(root / "public/livewire-starter" / filename, media_type=mime, headers=headers)
+        # Factory avoids exposing filename as a query parameter.
+        def endpoint(filename, mime):
+            def asset():
+                return FileResponse(root / "public/livewire-starter" / filename, media_type=mime, headers=headers)
+            return asset
+        router.add_api_route("/livewire-assets/"+name, endpoint(name,media), methods=["GET"], include_in_schema=False)
+    live = LiveComponents(db, lambda user,name,action: name=="mss_counter" and action in {"mount","increment","reset","refresh"}, lambda user:user["id"])
+    live.register("mss_counter", Counter,
+        '<p class="count">{{ count }}</p><form data-live-action="increment"><button>Increment</button></form><form data-live-action="reset"><button class="secondary">Reset</button></form>',
+        lambda user:Counter(), lambda user,state:{"count":state.count},
+        actions={"increment":(Empty,lambda user,state,data,session:Transition(Counter(count=min(1000000,state.count+1)))),
+                 "reset":(Empty,lambda user,state,data,session:Transition(Counter()))})
+    app.include_router(router)
+    app.include_router(live.router(auth.current_user))
+    return live

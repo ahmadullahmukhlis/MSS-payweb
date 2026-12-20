@@ -1,10 +1,13 @@
 from urllib.parse import quote
 import unicodedata
 
-def attachment_disposition(filename):
-    if not isinstance(filename,str) or not 1<=len(filename)<=200 or filename in (".","..") or any(c in "/\\" or unicodedata.category(c).startswith("C") for c in filename):raise ValueError("Invalid filename")
+def content_disposition(filename,*,inline=False):
+    if type(inline) is not bool or not isinstance(filename,str) or not 1<=len(filename)<=200 or not filename.strip() or filename in (".","..") or any(c in "/\\" or unicodedata.category(c).startswith("C") for c in filename):raise ValueError("Invalid filename")
+    if len(filename.encode("utf-8"))>800:raise ValueError("Filename exceeds byte budget")
     fallback="".join(c if c.isascii() and (c.isalnum() or c in "._-") else "_" for c in filename)
-    return 'attachment; filename="'+fallback+'"; filename*=UTF-8\'\''+quote(filename,safe="")
+    return ('inline' if inline else 'attachment')+'; filename="'+fallback+'"; filename*=UTF-8\'\''+quote(filename,safe="")
+def attachment_disposition(filename):
+    return content_disposition(filename)
 
 def validate_filename(filename):
     attachment_disposition(filename)
@@ -19,10 +22,6 @@ def encoded_filename(filename):
 
 def inline_disposition(filename):
     return "inline"+attachment_disposition(filename)[len("attachment"):]
-
-def content_disposition(filename,*,inline=False):
-    if type(inline) is not bool:raise ValueError("Invalid disposition")
-    return inline_disposition(filename) if inline else attachment_disposition(filename)
 
 def normalized_filename(filename):
     return validate_filename(unicodedata.normalize("NFC",validate_filename(filename)))
