@@ -160,6 +160,8 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-run',help='Run one scheduled database backup job')
+    p.add_argument('directory');p.add_argument('--keep-days',type=int,default=30);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-rotate',help='Re-encrypt a backup with a different key')
     p.add_argument('source');p.add_argument('destination');p.add_argument('--old-key-file',required=True);p.add_argument('--new-key-file',required=True);p.add_argument('--stream',action='store_true');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-key',help='Generate a dedicated backup encryption key');p.add_argument('key_file');p.add_argument('--json',action='store_true')
@@ -326,6 +328,12 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd=='db:backup-run':
+            from .config import Settings
+            from sqlalchemy.engine import make_url
+            from .cli_backup_job import show_job
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            return show_job(make_url(Settings.load().database_url),args.directory,keep_days=args.keep_days,as_json=args.json)
         elif cmd=='db:backup-rotate':
             from .cli_backup_rotation import show_rotation
             return show_rotation(args.source,args.destination,args.old_key_file,args.new_key_file,streaming=args.stream,as_json=args.json)
