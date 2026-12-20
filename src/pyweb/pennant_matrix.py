@@ -34,3 +34,20 @@ def feature_matrix(features,actor,subjects,names,*,resolve_subject,authorize,inc
             values[name]={"enabled":enabled,"reason":reason} if include_reasons else enabled
         result[subject]=values
     return result
+
+
+def matrix_summary(matrix):
+    if not isinstance(matrix,dict) or not 1<=len(matrix)<=50:raise ValueError("Invalid feature matrix")
+    totals={}
+    expected=None
+    for subject,values in matrix.items():
+        if not isinstance(subject,str) or not isinstance(values,dict) or not 1<=len(values)<=20:raise ValueError("Invalid matrix row")
+        if expected is None:expected=set(values)
+        elif set(values)!=expected:raise ValueError("Inconsistent matrix fields")
+        for name,value in values.items():
+            if not isinstance(name,str):raise ValueError("Invalid feature name")
+            enabled=value.get("enabled") if isinstance(value,dict) else value
+            if type(enabled) is not bool:raise ValueError("Invalid feature decision")
+            counts=totals.setdefault(name,{"enabled":0,"disabled":0})
+            counts["enabled" if enabled else "disabled"]+=1
+    return totals
