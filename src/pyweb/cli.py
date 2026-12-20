@@ -104,6 +104,7 @@ def main(argv=None):
         sub.add_parser(command)
     p=sub.choices['route:list'];p.add_argument('--json',action='store_true');p.add_argument('--method');p.add_argument('--path')
     p=sub.choices['migrate:status'];p.add_argument('--json',action='store_true');p.add_argument('--pending',action='store_true')
+    p=sub.choices['about'];p.add_argument('--json',action='store_true',help='Output application information as JSON');p.add_argument('--only',choices=['environment','application','dependencies'],help='Show a single information section')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -252,7 +253,9 @@ def main(argv=None):
             for issue in issues: print(issue['level'].upper(), issue['code'], issue['message'])
             if not issues: print('No configuration issues detected; independent review still required')
             return 1 if any(i['level']=='error' for i in issues) else 0
-        elif cmd=='about': print('PyWeb',__version__,'Python',sys.version.split()[0])
+        elif cmd=='about':
+            from .cli_about import show_about
+            show_about(Path.cwd(),__version__,section=args.only,as_json=args.json,color_mode=color_mode)
         elif cmd=='key:generate':
             from .security import Encryption
             p=Path('.env')
