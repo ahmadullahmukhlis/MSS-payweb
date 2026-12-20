@@ -32,3 +32,15 @@ def due_minor(schedule, as_of):
     if type(as_of) is not date:
         raise TypeError("Expected date")
     return sum(row.amount_minor for row in schedule if row.due <= as_of)
+
+
+def installment_balance(schedule,paid_minor,as_of):
+    from itertools import islice
+    if type(paid_minor) is not int or paid_minor<0 or type(as_of) is not date:raise ValueError("Invalid balance input")
+    rows=tuple(islice(schedule,121))
+    if not 1<=len(rows)<=120 or any(not isinstance(row,Installment) or type(row.amount_minor) is not int or row.amount_minor<1 or type(row.due) is not date for row in rows):raise ValueError("Invalid schedule")
+    if len({row.currency for row in rows})!=1:raise ValueError("Mixed currencies")
+    total=sum(row.amount_minor for row in rows)
+    if paid_minor>total:raise ValueError("Payment exceeds schedule")
+    due=due_minor(rows,as_of)
+    return {"total_minor":total,"paid_minor":paid_minor,"outstanding_minor":total-paid_minor,"due_minor":max(0,due-paid_minor)}
