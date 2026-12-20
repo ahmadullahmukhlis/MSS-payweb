@@ -2,6 +2,7 @@ import argparse,importlib,sys,re,subprocess,os,time,datetime
 from pathlib import Path
 from . import __version__
 from .scaffold import FRONTENDS,new_project,frontend
+from .cli_presentation import ProfessionalParser, descriptions
 
 def project():
     if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb application directory')
@@ -48,10 +49,22 @@ def main(argv=None):
     if values and values[0]=="ecosystem":
         from .ecosystem_cli import main as ecosystem
         return ecosystem(values[1:])
-    argv=values
+    # Consume presentation flags only before the command, or on listing/help.
+    # Never consume flags passed to subprocess commands such as docker:exec.
+    color_mode=None
+    while values and values[0] in ("--ansi","--no-ansi"):
+        color_mode=values.pop(0)=="--ansi"
+    if values and values[0] in ("list","help","--help","-h"):
+        for flag in ("--ansi","--no-ansi"):
+            if flag in values:
+                color_mode=flag=="--ansi"
+                values.remove(flag)
+    argv=values or ["list"]
     from .console import Console, generate_command, command_inventory
     console=Console()
-    parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
+    parser=ProfessionalParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
+    parser.color_mode=color_mode
+    parser.framework_version=__version__
     parser.add_argument('--version',action='version',version=__version__)
     parser.add_argument('--debug',action='store_true',help='Show migration exception traceback (may contain sensitive SQL)')
     sub=parser.add_subparsers(dest='command',required=True)
@@ -136,6 +149,9 @@ def main(argv=None):
             console.register_providers([getattr(importlib.import_module(module),name)()])
         if set(console.commands)&set(sub.choices):parser.error('Application command conflicts with a built-in command')
         console.attach(sub)
+    parser.command_table=sub
+    descriptions(sub)
+    for child in sub.choices.values():child.color_mode=color_mode
     args=parser.parse_args(argv);cmd=args.command
     try:
         if getattr(args,'_application_command',None) is not None:return console.execute(args._application_command,args)
