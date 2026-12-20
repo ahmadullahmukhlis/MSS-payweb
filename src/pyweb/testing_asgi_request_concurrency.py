@@ -71,3 +71,42 @@ async def assert_concurrent_success(app,requests,*,limit=8):
     rows=await execute_scenarios(app,requests,limit=limit)
     if any(not r.is_success for r in rows):raise AssertionError("Concurrent request failed")
     return rows
+
+def validate_paths(paths):
+    from itertools import islice
+    if isinstance(paths,(str,bytes)):raise ValueError("Expected paths")
+    paths=tuple(islice(paths,129))
+    if not 1<=len(paths)<=128:raise ValueError("Invalid paths")
+    for path in paths:validate_path(path)
+    return paths
+
+def assert_statuses(responses,expected):
+    actual=tuple(r.status_code for r in responses)
+    if actual!=tuple(expected):raise AssertionError("Response status sequence differs")
+    return actual
+
+def assert_success(responses):
+    responses=tuple(responses)
+    if any(not r.is_success for r in responses):raise AssertionError("Unsuccessful response")
+    return responses
+
+def response_report(responses):
+    responses=tuple(responses)
+    return {"count":len(responses),"statuses":status_counts(responses),"body_bytes":sum(len(r.content) for r in responses)}
+
+async def run_checked(app,paths,*,limit=8):
+    return await concurrent_requests(app,validate_paths(paths),limit=validate_concurrency(limit))
+
+async def run_repeated(app,path,*,count=8,limit=8):
+    if type(count) is not int or not 1<=count<=128:raise ValueError("Invalid count")
+    return await run_checked(app,[path]*count,limit=limit)
+
+async def run_waves(app,waves,*,limit=8):
+    if not isinstance(waves,(list,tuple)) or not 1<=len(waves)<=16:raise ValueError("Invalid waves")
+    waves=tuple(validate_paths(w) for w in waves)
+    return tuple([await run_checked(app,w,limit=limit) for w in waves])
+
+async def run_report(app,paths,*,limit=8):
+    import time
+    start=time.monotonic();rows=await run_checked(app,paths,limit=limit)
+    return {**response_report(rows),"seconds":time.monotonic()-start}
