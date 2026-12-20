@@ -112,6 +112,7 @@ def main(argv=None):
     sub.choices['queue:stats'].add_argument('--table',action='store_true',help='Display a human-readable statistics table')
     for name in ('schedule:cron-list','schedule:cron-run'):
         sub.choices[name].add_argument('--table',action='store_true',help='Display a human-readable scheduler table')
+    sub.choices['test'].add_argument('--summary',action='store_true',help='Add a formatted execution summary')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -144,7 +145,7 @@ def main(argv=None):
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
     p=sub.add_parser('db:check',help='Probe the configured database')
-    p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('arguments',nargs=argparse.REMAINDER)
+    p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('--summary',action='store_true',help='Add a formatted execution summary');p.add_argument('arguments',nargs=argparse.REMAINDER)
     p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60)
     sub.add_parser('up',help='Disable maintenance mode')
     sub.add_parser('maintenance:status')
@@ -191,7 +192,8 @@ def main(argv=None):
             code.interact(local={'app':module.app,'db':module.db})
         elif cmd=='test:run':
             arguments=args.arguments
-            return subprocess.call([sys.executable,'-m','pytest',*(arguments[1:] if arguments and arguments[0]=='--' else arguments)])
+            from .cli_test_summary import run_tests
+            return run_tests(arguments[1:] if arguments and arguments[0]=='--' else arguments,summary=args.summary,color_mode=color_mode)
         elif cmd=='config:get':
             import json
             from .config_cache import Config
@@ -274,7 +276,9 @@ def main(argv=None):
             key='APP_KEY='+Encryption.key()
             data=re.sub(r'^APP_KEY=$',key,data,flags=re.M) if 'APP_KEY=' in data else data.rstrip()+'\n'+key+'\n'
             p.write_text(data);p.chmod(0o600);print('Application key generated')
-        elif cmd=='test': return subprocess.call([sys.executable,'-m','pytest'])
+        elif cmd=='test':
+            from .cli_test_summary import run_tests
+            return run_tests(summary=args.summary,color_mode=color_mode)
         elif cmd=='build':
             if not Path('frontend/package.json').is_file(): raise ValueError('No npm frontend found')
             return subprocess.call(['npm','run','build'],cwd='frontend')
