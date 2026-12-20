@@ -13,13 +13,14 @@ def vary(response,*fields):
     for field in (*existing,*fields):
         if field.lower() not in seen:
             result.append(field);seen.add(field.lower())
+    if sum(map(len,result))+max(0,len(result)-1)*2>8192:raise ValueError('Vary header too large')
     if len(result)>128:raise ValueError("Too many Vary fields")
     if result:response.headers["Vary"]=", ".join(result)
     return response
 
 def validate_field(field):
     import re
-    if not isinstance(field,str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+",field) or field=="*":raise ValueError("Invalid field")
+    if not isinstance(field,str) or not 1<=len(field)<=128 or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+",field) or field=="*":raise ValueError("Invalid field")
     return field.lower()
 
 def parse_vary(value):
@@ -34,6 +35,7 @@ def vary_fields(response):
 
 def set_vary(response,*fields):
     if len(fields)>100:raise ValueError("Too many fields")
+    if any(not isinstance(field,str) or (field!="*" and not validate_field(field)) for field in fields):raise ValueError("Invalid field")
     value=parse_vary(",".join(fields))
     if value:response.headers["Vary"]=", ".join(value)
     elif "Vary" in response.headers:del response.headers["Vary"]
