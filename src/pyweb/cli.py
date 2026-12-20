@@ -160,6 +160,10 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-encrypted-run',help='Create an encrypted backup and authenticated manifest')
+    p.add_argument('directory');p.add_argument('--key-file',required=True);p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-bundle-verify',help='Authenticate an encrypted backup bundle without writing plaintext')
+    p.add_argument('source');p.add_argument('--key-file',required=True);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-run',help='Run one scheduled database backup job')
     p.add_argument('directory');p.add_argument('--keep-days',type=int,default=30);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-rotate',help='Re-encrypt a backup with a different key')
@@ -328,6 +332,15 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd=='db:backup-encrypted-run':
+            from .config import Settings
+            from sqlalchemy.engine import make_url
+            from .cli_backup_bundle import encrypted_job, show_result
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            return show_result(encrypted_job(make_url(Settings.load().database_url),args.directory,args.key_file),as_json=args.json)
+        elif cmd=='db:backup-bundle-verify':
+            from .cli_backup_bundle import verify_bundle, show_result
+            return show_result(verify_bundle(args.source,args.key_file),as_json=args.json)
         elif cmd=='db:backup-run':
             from .config import Settings
             from sqlalchemy.engine import make_url
