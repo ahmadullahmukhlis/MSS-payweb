@@ -1,25 +1,32 @@
 from sqlalchemy import event
+from itertools import islice
 
 def invalidate_after_commit(session,cache,keys):
     if not session.in_transaction() or session.in_nested_transaction():raise RuntimeError("Outer transaction required")
-    keys=tuple(dict.fromkeys(keys))
-    if not 1<=len(keys)<=500 or any(not isinstance(k,str) or not k for k in keys):raise ValueError("Invalid keys")
-    # Use transaction end to distinguish outer commits from savepoints.
-    state={"committed":False}
+    if isinstance(keys,(str,bytes)):raise ValueError("Invalid keys")
+    raw=tuple(islice(keys,501))
+    if not 1<=len(raw)<=500 or any(not isinstance(k,str) or not 1<=len(k)<=1024 for k in raw):raise ValueError("Invalid keys")
+    keys=tuple(dict.fromkeys(raw))
+    root=session.get_transaction()
+    state={"committed":False,"active":True}
     def committed(s):
-        if not s.in_nested_transaction():state["committed"]=True
+        if state["active"] and s.get_transaction() is root and not s.in_nested_transaction():state["committed"]=True
     def ended(s,transaction):
-        if transaction.parent is None:
+        if transaction is root and state["active"]:
+            state["active"]=False
             if state["committed"]:
                 for key in keys:cache.forget(key)
-            state["committed"]=False
     event.listen(session,"after_commit",committed)
-    event.listen(session,"after_transaction_end",ended,once=False)
-    # Session must be discarded after its unit of work.
+    event.listen(session,"after_transaction_end",ended)
+    def detach():
+        state["active"]=False
+        if event.contains(session,"after_commit",committed):event.remove(session,"after_commit",committed)
+        if event.contains(session,"after_transaction_end",ended):event.remove(session,"after_transaction_end",ended)
+    return detach
 
 def validate_invalidation_keys(keys):
     from itertools import islice
-    if isinstance(keys,str):raise ValueError("Expected keys")
+    if isinstance(keys,(str,bytes)):raise ValueError("Expected keys")
     rows=tuple(islice(keys,501))
     if not rows or len(rows)>500 or any(not isinstance(k,str) or not 1<=len(k)<=250 for k in rows):raise ValueError("Invalid keys")
     return tuple(dict.fromkeys(rows))
