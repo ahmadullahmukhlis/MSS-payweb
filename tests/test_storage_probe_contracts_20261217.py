@@ -16,7 +16,7 @@ def test_validate_probe_payload():
     with pytest.raises(ValueError):m.validate_probe_payload(b"")
 
 def test_probe_payload():
-    assert len(m.probe_payload(10))==10
+    assert len(m.random_probe_payload(10))==10
 
 def test_roundtrip_probe():
     d=Disk();assert m.roundtrip_probe(d,b"x")["bytes"]==1 and not d.data
@@ -28,7 +28,7 @@ def test_probe_status():
     assert m.probe_status(Disk(),size=5)["ready"]
 
 def test_probe_disks():
-    assert not m.probe_disks({"a":object()})["a"]["ready"]
+    assert not m.probe_disks_sampled({"a":object()})["a"]["ready"]
 
 def test_unready_disks():
     assert m.unready_disks({"a":{"ready":False}})==("a",)

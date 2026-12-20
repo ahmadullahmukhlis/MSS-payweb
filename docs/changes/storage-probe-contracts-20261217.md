@@ -3,11 +3,11 @@
 Ten operations:
 - `probe_name`
 - `validate_probe_payload`
-- `probe_payload`
+- `random_probe_payload`
 - `roundtrip_probe`
 - `required_operations`
 - `probe_status`
-- `probe_disks`
+- `probe_disks_sampled`
 - `unready_disks`
 - `require_ready_disks`
 - `probe_report`
