@@ -1,18 +1,24 @@
+import re
+_NAME=re.compile(r"[A-Za-z0-9_.:-]{1,160}")
+def _validate(channels,channel,delivery_id,recipient,message):
+    if not isinstance(channel,str) or channel not in channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
+    return {"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":message}
 class NotificationJobs:
     def __init__(self,queue,channels,*,name="notification.send"):
         self.queue,self.channels,self.name=queue,dict(channels),name
-        if not self.channels or any(not callable(v) for v in self.channels.values()):raise ValueError("Invalid channels")
+        if not 1<=len(self.channels)<=100 or any(not isinstance(k,str) or not _NAME.fullmatch(k) or not callable(v) for k,v in self.channels.items()):raise ValueError("Invalid channels")
         queue.register(name,self.deliver)
     def deliver(self,payload):
-        channel=payload["channel"]
-        return self.channels[channel](payload["delivery_id"],payload["recipient"],payload["message"])
+        if not isinstance(payload,dict) or set(payload)!={"channel","delivery_id","recipient","message"}:raise ValueError("Invalid delivery envelope")
+        data=_validate(self.channels,**payload)
+        return self.channels[data["channel"]](data["delivery_id"],data["recipient"],data["message"])
     def dispatch(self,channel,delivery_id,recipient,message,*,session=None,delay=0):
-        if channel not in self.channels or not isinstance(delivery_id,str) or not 1<=len(delivery_id)<=160:raise ValueError("Invalid delivery")
-        return self.queue.dispatch(self.name,{"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":message},delay=delay,session=session)
+        if type(delay) is not int or not 0<=delay<=86400*365:raise ValueError("Invalid delivery delay")
+        return self.queue.dispatch(self.name,_validate(self.channels,channel,delivery_id,recipient,message),delay=delay,session=session)
 
 def validate_delivery(adapter,channel,delivery_id,recipient,message):
     import json
-    if not isinstance(channel,str) or channel not in adapter.channels or not isinstance(delivery_id,str) or not 1<=len(delivery_id)<=160 or any(ord(c)<33 or ord(c)==127 for c in delivery_id):raise ValueError("Invalid delivery")
+    if not isinstance(channel,str) or channel not in adapter.channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
     if not isinstance(recipient,str) or not 1<=len(recipient)<=512 or any(ord(c)<32 or ord(c)==127 for c in recipient):raise ValueError("Invalid recipient")
     raw=json.dumps(message,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
     if len(raw)>32768:raise ValueError("Message exceeds budget")
