@@ -21,3 +21,22 @@ def aging_report(invoices,*,as_of,maximum=1000):
         totals=result.setdefault(currency,dict.fromkeys(("current","1_30","31_60","61_90","90_plus"),0))
         totals[bucket]+=amount
     return dict(sorted(result.items()))
+
+
+def aging_account_summary(invoices,*,as_of,maximum=1000):
+    """Group open balances by account and currency; never combine currency amounts."""
+    if type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid invoice inventory budget")
+    rows=list(islice(invoices,maximum+1))
+    # Existing report validates the entire inventory, including globally unique IDs.
+    totals=aging_report(rows,as_of=as_of,maximum=maximum)
+    groups={}
+    for row in rows:
+        account=row.get("account")
+        if not isinstance(account,str) or not 1<=len(account)<=160 or not account.strip() or not account.isprintable():
+            raise ValueError("Invalid invoice account")
+        if row["outstanding_minor"]:
+            groups.setdefault(account,[]).append(row)
+    return {"currencies":totals,"accounts":{
+        account:aging_report(group,as_of=as_of,maximum=maximum)
+        for account,group in sorted(groups.items())}}
