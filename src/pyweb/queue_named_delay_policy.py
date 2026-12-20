@@ -15,6 +15,15 @@ class ScheduledAdmission:
             if not isinstance(name,str) or not name or not isinstance(rule,JobDelay) or type(rule.minimum) is not int or type(rule.maximum) is not int or not 0<=rule.minimum<=rule.maximum<=2592000:
                 raise ValueError("Invalid job delay rule")
         self.admission,self.rules=admission,dict(rules)
+    def delay_bounds(self,name):
+        if not isinstance(name,str) or name not in self.rules:raise PermissionError('Job not configured')
+        rule=self.rules[name]
+        return (rule.minimum,rule.maximum)
+
+    def dispatch_earliest(self,actor,name,payload=None,*,session=None):
+        minimum,_=self.delay_bounds(name)
+        return self.dispatch(actor,name,payload,delay=minimum,session=session)
+
     def dispatch(self,actor,name,payload=None,*,delay=0,session=None):
         if not isinstance(name,str) or name not in self.rules:
             raise PermissionError("Job not configured")
