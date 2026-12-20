@@ -102,3 +102,11 @@ class Money:
         if not isinstance(value,dict) or set(value)!={"minor","currency","places"}:
             raise ValueError("Invalid money document")
         return cls(**value)
+
+    def split(self, parts):
+        """Return equal minor-unit shares without losing the remainder."""
+        return tuple(Money(v,self.currency,self.places) for v in split_minor(self.minor,parts))
+
+    def percentage(self, percent):
+        """Calculate a rounded percentage in the same currency and scale."""
+        return Money(percentage_minor(self.minor,percent),self.currency,self.places)
