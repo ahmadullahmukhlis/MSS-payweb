@@ -10,7 +10,7 @@ Ten operations:
 - `assert_no_transaction`
 - `run_isolated`
 - `assert_isolated_rollback`
-- `transaction_report`
+- `transaction_detail_report`
 
 Run `python -m pytest -q tests/test_transaction_test_assertions_20261217.py`. CI pending.
 

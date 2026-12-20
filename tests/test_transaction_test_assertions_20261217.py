@@ -36,4 +36,4 @@ def test_assert_isolated_rollback():
     with patch.object(m,"run_isolated",return_value=2):assert m.assert_isolated_rollback(db([(1,)]),table,lambda s:2)==2
 
 def test_transaction_report():
-    s=SimpleNamespace(in_transaction=lambda:True,in_nested_transaction=lambda:False,dirty=[1],new=[],deleted=[]);assert m.transaction_report(s)["dirty"]==1
+    s=SimpleNamespace(in_transaction=lambda:True,in_nested_transaction=lambda:False,dirty=[1],new=[],deleted=[]);assert m.transaction_detail_report(s)["dirty"]==1
