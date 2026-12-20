@@ -3,7 +3,7 @@ from itertools import islice
 from .inertia import key
 def project_props(record,fields,*,optional=(),maximum=128):
     if not isinstance(record,Mapping): raise TypeError("Mapping required")
-    if type(maximum) is not int or not 1<=maximum<=1024 or isinstance(fields,str) or isinstance(optional,str): raise ValueError("Invalid projection")
+    if type(maximum) is not int or not 1<=maximum<=1024 or isinstance(fields,(str,bytes)) or isinstance(optional,(str,bytes)): raise ValueError("Invalid projection")
     names=tuple(islice(fields,maximum+1))
     extras=tuple(islice(optional,maximum+1))
     if len(names)+len(extras)>maximum or any(not key(n) for n in names+extras) or len(set(names+extras))!=len(names)+len(extras): raise ValueError("Invalid projection")
@@ -64,3 +64,12 @@ def projection_json(record,fields,*,max_bytes=65536):
     raw=json.dumps(checked_projection(record,fields),allow_nan=False,ensure_ascii=False,separators=(",",":"))
     if len(raw.encode("utf-8"))>max_bytes:raise ValueError("Projection exceeds budget")
     return raw
+
+
+def project_with_defaults(record,required,defaults,*,maximum=128):
+    if not isinstance(defaults,Mapping) or type(maximum) is not int or not 1<=maximum<=1024 or len(defaults)>maximum:raise ValueError("Invalid defaults")
+    from copy import deepcopy
+    projected=project_props(record,required,optional=tuple(defaults),maximum=maximum)
+    for name,value in defaults.items():
+        if name not in projected:projected[name]=deepcopy(value)
+    return projected
