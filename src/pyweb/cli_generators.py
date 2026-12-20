@@ -159,3 +159,12 @@ def factory_plan(name,args):
 
 model_flag("--factory","-f",action="store_true",help="Generate model factory")
 MODEL_BUILDERS["factory"]=factory_plan
+
+
+def seeder_plan(name,args):
+    seeder=name+"Seeder"
+    source=f"from app.models.{name} import {name}\n\ndef run(db, *, names=('Example',)):\n    if not isinstance(names, (list, tuple)) or len(names) > 1000 or any(not isinstance(value, str) or not value.strip() or len(value) > 255 for value in names):\n        raise ValueError('Invalid seed inventory')\n    with db.transaction() as session:\n        for value in names:\n            {name}.create(session, name=value)\n    return len(names)\n"
+    return {f"database/seeders/{seeder}.py":source}
+
+model_flag("--seed","--seeder","-s",dest="seed",action="store_true",help="Generate explicit model seeder")
+MODEL_BUILDERS["seed"]=seeder_plan
