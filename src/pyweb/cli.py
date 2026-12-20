@@ -218,14 +218,17 @@ def main(argv=None):
             from .livewire_starter import install
             print('Created',install(Path.cwd()))
         elif cmd=='new:interactive':
-            from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
-            try: root=project_wizard(Prompts(),new_project,FRONTENDS)
+            from .prompts import Prompts, PromptCancelled, PromptUnavailable
+            from .cli_project_wizard import professional_wizard
+            from .cli_project_summary import show_project_created
+            def create_selected(name,kind,install):
+                root=new_project(name,kind,install)
+                show_project_created(root,frontend=kind,frontend_installed=install,color_mode=color_mode)
+                return root
+            try: root=professional_wizard(Prompts(),create_selected,FRONTENDS,color_mode=color_mode)
             except PromptCancelled: print('Project creation cancelled'); return 130
             except PromptUnavailable as exc: raise ValueError(str(exc)) from None
-            if root is not None:
-                from .cli_project_summary import show_project_created
-                show_project_created(root,color_mode=color_mode)
-            else: print('Project creation declined')
+            if root is None: print('Project creation declined')
         elif cmd in ('format','lint','quality:check'):
             from .quality import run_quality
             return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
