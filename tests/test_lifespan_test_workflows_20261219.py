@@ -45,5 +45,5 @@ def test_assert_cleanup_on_error():
     async def fail(s):raise RuntimeError()
     assert asyncio.run(m.assert_cleanup_on_error(a,fail,lambda:e==["start","stop"]))
 
-def test_lifespan_report():
-    a,e=app();assert asyncio.run(m.lifespan_report(a))["state_keys"]==(("ready",),("ready",))
+def test_lifespan_cycle_report():
+    a,e=app();assert asyncio.run(m.lifespan_cycle_report(a))["state_keys"]==(("ready",),("ready",))

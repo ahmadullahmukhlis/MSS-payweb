@@ -9,7 +9,7 @@
 - `repeat_lifespan`
 - `lifespan_http`
 - `assert_cleanup_on_error`
-- `lifespan_report`
+- `lifespan_cycle_report`
 
 Test: `python -m pytest -q tests/test_lifespan_test_workflows_20261219.py`. CI pending.
 
