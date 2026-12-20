@@ -67,13 +67,20 @@ def prune(db,days=30):
         return session.execute(delete(QueueAttempt).where(QueueAttempt.minute<cutoff)).rowcount
 
 
-def prune_batch(db,*,days=30,limit=500):
+def prune_batch(db,*,days=30,limit=500,worker=None,dry_run=False):
     """Delete one bounded batch of expired attempt telemetry."""
     if type(days) is not int or not 1<=days<=365 or type(limit) is not int or not 1<=limit<=500:
         raise ValueError("Invalid retention budget")
+    if type(dry_run) is not bool:raise ValueError("Invalid preview policy")
+    if worker is not None:
+        import re
+        if not isinstance(worker,str) or not re.fullmatch(r"[a-f0-9]{32}",worker):raise ValueError("Invalid worker identity")
     cutoff=int(time.time())//60-days*1440
+    criteria=[QueueAttempt.minute<cutoff]
+    if worker is not None:criteria.append(QueueAttempt.worker==worker)
     with db.transaction() as session:
-        ids=list(session.scalars(select(QueueAttempt.id).where(QueueAttempt.minute<cutoff).order_by(QueueAttempt.id).limit(limit+1)))
+        ids=list(session.scalars(select(QueueAttempt.id).where(*criteria).order_by(QueueAttempt.id).limit(limit+1)))
+        if dry_run:return {"removed":0,"eligible":min(len(ids),limit),"more":len(ids)>limit}
         if not ids:return {"removed":0,"more":False}
-        count=session.execute(delete(QueueAttempt).where(QueueAttempt.id.in_(ids[:limit]),QueueAttempt.minute<cutoff)).rowcount
+        count=session.execute(delete(QueueAttempt).where(QueueAttempt.id.in_(ids[:limit]),*criteria)).rowcount
         return {"removed":count,"more":len(ids)>limit}
