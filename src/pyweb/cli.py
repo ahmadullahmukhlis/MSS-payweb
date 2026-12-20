@@ -160,6 +160,12 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-notifications-status',help='Show notification counts by lifecycle state');p.add_argument('directory');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-notifications-dead',help='Inspect exhausted notifications');p.add_argument('directory');p.add_argument('--limit',type=int,default=100);p.add_argument('--max-runs',type=int,default=5);p.add_argument('--json',action='store_true')
+    for action in ('cancel','requeue'):
+        p=sub.add_parser('db:backup-notifications-'+action,help='Explicit notification '+action)
+        p.add_argument('directory');p.add_argument('identifier',type=int);p.add_argument('--yes',action='store_true');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-notifications-maintenance',help='Preview old terminal notifications without deletion');p.add_argument('directory');p.add_argument('--days',type=int,default=30);p.add_argument('--limit',type=int,default=100);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-notifications',help='Inspect persistent backup notification history');p.add_argument('directory');p.add_argument('--limit',type=int,default=100);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-notifications-run',help='Deliver queued backup notifications');p.add_argument('directory');p.add_argument('--limit',type=int,default=10);p.add_argument('--attempts',type=int,choices=range(1,6),default=3);p.add_argument('--retry-failed',action='store_true');p.add_argument('--max-runs',type=int,default=5);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-alerts',help='Evaluate local backup alert conditions')
@@ -342,6 +348,20 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd in ('db:backup-notifications-status','db:backup-notifications-dead','db:backup-notifications-cancel','db:backup-notifications-requeue','db:backup-notifications-maintenance'):
+            from .cli_backup_outbox import show_outbox
+            from .cli_backup_outbox_lifecycle import queue_status, dead_letters, transition, maintenance_preview
+            if cmd.endswith('-status'):result=queue_status(args.directory)
+            elif cmd.endswith('-dead'):result=dead_letters(args.directory,limit=args.limit,max_runs=args.max_runs)
+            elif cmd.endswith('-maintenance'):result=maintenance_preview(args.directory,days=args.days,limit=args.limit)
+            else:result=transition(args.directory,args.identifier,cmd.rsplit('-',1)[-1],confirmed=args.yes)
+            if cmd.endswith('-status'):
+                import json
+                if args.json:print(json.dumps(result))
+                else:
+                    for row in result:print(row['status']+': '+str(row['count']))
+                return 0
+            return show_outbox(result,as_json=args.json)
         elif cmd in ('db:backup-notifications','db:backup-notifications-run'):
             from .cli_backup_outbox import history, process, show_outbox
             result=history(args.directory,limit=args.limit) if cmd=='db:backup-notifications' else process(args.directory,limit=args.limit,attempts=args.attempts,retry_failed=args.retry_failed,max_runs=args.max_runs)
