@@ -4,7 +4,7 @@
 - `range_length`
 - `object_size`
 - `range_plan`
-- `suffix_range`
+- `suffix_plan`
 - `collect_range`
 - `range_digest`
 - `range_windows`

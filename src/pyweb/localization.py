@@ -287,6 +287,20 @@ class Translator:
             catalogs=[set(self.catalog(name)) for name in names]
             return sorted(set.intersection(*catalogs))
 
+    def audit(self,locales,*,reference=None,require_no_extra=False):
+        """Check exact translation keys and placeholder parity under one lock."""
+        names=self._selected_locales(locales)
+        reference=self._locale(self.fallback if reference is None else reference)
+        if type(require_no_extra) is not bool:raise ValueError("Invalid audit policy")
+        with self._lock:
+            result={}
+            for name in names:
+                coverage=self.coverage(name,reference=reference)
+                mismatches=self.parameter_mismatches(name,reference=reference)
+                result[name]={**coverage,"parameter_mismatches":mismatches,
+                    "complete":not coverage["missing"] and not mismatches and (not require_no_extra or not coverage["extra"])}
+            return result
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 

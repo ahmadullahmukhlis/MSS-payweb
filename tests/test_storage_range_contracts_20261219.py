@@ -16,7 +16,7 @@ def test_range_plan():
     assert m.range_plan(6,1,3)["length"]==3
 
 def test_suffix_range():
-    assert m.suffix_range(6,2)["start"]==4
+    assert m.suffix_plan(6,2)["start"]==4
 
 def test_collect_range():
     assert m.collect_range(Disk(),"a",1,3)==b"bcd"
