@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass
 from time import monotonic
 from copy import deepcopy
@@ -51,10 +52,10 @@ class EventRecorder:
         return dict(Counter(self.names()))
 
     def first_named(self,name):
-        return next((e for e in self.events if e.name==name),None)
+        return next((e for e in self.all() if e.name==name),None)
 
     def last_named(self,name):
-        return next((e for e in reversed(self.events) if e.name==name),None)
+        return next((e for e in reversed(self.all()) if e.name==name),None)
 
     def assert_payload_sequence(self,name,expected):
         if self.payloads(name)!=list(expected):raise AssertionError("Unexpected payload sequence")
@@ -67,7 +68,7 @@ class EventRecorder:
 
     def since(self,checkpoint):
         if type(checkpoint) is not int or not 0<=checkpoint<=len(self.events):raise ValueError("Invalid checkpoint")
-        return tuple(self.events[checkpoint:])
+        return self.all()[checkpoint:]
 
     def assert_dispatched_once(self,name):
         self.assert_count(name,1)
