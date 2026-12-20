@@ -57,18 +57,30 @@ def write_plan(plan,root=None):
         raise
     return [target.relative_to(root) for target in created]
 
-def controller_source(name,mode):
+def controller_source(name,mode,model=None):
+    imports='from fastapi import HTTPException\n'
+    if model:
+        imports+=f'from fastapi import Depends\nfrom pyweb.bindings import model_binding\nfrom app.models.{model} import {model}\n'
     methods=[]
     for action,parameters in MODES[mode]:
+        if model and parameters=="id: int":parameters=f"resource: {model} = Depends(resolve)"
         args=", "+parameters if parameters else ""
         methods.append(f"    def {action}(self{args}):\n        raise HTTPException(501, \"Implement {action} before enabling this endpoint\")\n")
-    return "from fastapi import HTTPException\n\nclass "+name+":\n"+"\n".join(methods)
+    body="class "+name+":\n"+"\n".join(methods)
+    if model:
+        body="def build_controller(db, *, current_user, scope):\n    resolve = model_binding(db, "+model+", 'id', current_user=current_user, scope=scope)\n"+ "\n".join("    "+line if line else "" for line in body.splitlines())+"\n    return "+name+"()\n"
+    return imports+"\n"+body
 
 def controller_plan(name,args):
     modes=[mode for mode in MODES if getattr(args,mode,False)]
     if len(modes)>1:raise ValueError("Choose one controller style")
+    model=getattr(args,"model",None)
+    if model:
+        model=identifier(model)
+        if modes and modes[0] not in ("resource","api"):raise ValueError("Model binding requires resource or API controller")
+        if not modes:modes=["resource"]
     if not modes:return None
-    return {f"app/controllers/{name}.py":controller_source(name,modes[0])}
+    return {f"app/controllers/{name}.py":controller_source(name,modes[0],model)}
 
 def model_plan(name,args):
     return None
@@ -90,3 +102,5 @@ MODES["invokable"]=(("__call__",""),)
 
 controller_flag("--singleton",action="store_true",help="Generate singleton controller without member identifier")
 MODES["singleton"]=(("show",""),("edit",""),("update",""))
+
+controller_flag("--model", "-m", metavar="MODEL",help="Bind member routes to a model through explicit authentication and scope")
