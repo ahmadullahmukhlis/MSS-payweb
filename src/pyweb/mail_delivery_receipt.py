@@ -17,3 +17,14 @@ class DeliveryReceipt:
     def partial(self): return bool(self.accepted and self.refused)
     def as_dict(self):
         return {"message_id":self.message_id,"accepted_count":len(self.accepted),"refused_count":len(self.refused),"recorded_at":self.recorded_at.astimezone(timezone.utc).isoformat()}
+
+    @property
+    def outcome(self):
+        if self.complete:return "accepted"
+        if self.partial:return "partial"
+        if self.refused:return "refused"
+        return "empty"
+
+    @property
+    def recipient_count(self):
+        return len(self.accepted)+len(self.refused)
