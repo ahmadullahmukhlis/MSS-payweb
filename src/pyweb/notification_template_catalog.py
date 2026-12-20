@@ -61,3 +61,10 @@ class NotificationCatalog:
     def with_templates(self,templates):
         if not isinstance(templates,Mapping) or len(templates)>1000:raise ValueError("Invalid template catalog")
         return NotificationCatalog({**self.templates,**templates},fallback=self.fallback)
+
+    def render_checked(self,name,locale,context,*,max_output=100000):
+        if not isinstance(context,Mapping) or len(context)>256 or any(not isinstance(key,str) for key in context):
+            raise ValueError("Invalid rendering context")
+        missing=self.missing_variables(name,locale,context)
+        if missing:raise ValueError("Missing template variables: "+", ".join(missing))
+        return self.render(name,locale,context,max_output=max_output)
