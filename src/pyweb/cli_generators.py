@@ -95,6 +95,10 @@ def controller_plan(name,args):
 
 def model_plan(name,args):
     selected=set(MODEL_BUILDERS) if getattr(args,"all",False) else {key for key in MODEL_BUILDERS if getattr(args,key,False)}
+    resource=getattr(args,"resource",False)
+    api=getattr(args,"api",False)
+    if resource and api:raise ValueError("Choose resource or API controller")
+    if resource or api or "requests" in selected:selected.add("controller")
     if not selected:return None
     plan=model_source_plan(name)
     for key,builder in MODEL_BUILDERS.items():
@@ -145,7 +149,8 @@ MODEL_BUILDERS["migration"]=migration_plan
 
 def model_controller_plan(name,args):
     controller=name+"Controller"
-    source=controller_source(controller,"resource",name,name if getattr(args,"requests",False) or getattr(args,"all",False) else None)
+    mode="api" if getattr(args,"api",False) else "resource"
+    source=controller_source(controller,mode,name,name if getattr(args,"requests",False) or getattr(args,"all",False) else None)
     return {f"app/controllers/{controller}.py":source}
 
 model_flag("--controller","-c",action="store_true",help="Generate model-bound resource controller")
@@ -184,3 +189,7 @@ def model_requests_plan(name,args):
 
 model_flag("--all","-a",action="store_true",help="Generate model, migration, controller, factory, seeder, policy and requests")
 MODEL_BUILDERS["requests"]=model_requests_plan
+
+model_flag("--resource","-r",action="store_true",help="Generate resource controller")
+model_flag("--api",action="store_true",help="Generate API controller")
+model_flag("--requests","-R",action="store_true",help="Generate store and update request classes")
