@@ -14,3 +14,84 @@ def from_manifest(path,entry,*,asset_prefix="/assets/",**kwargs):
     if not isinstance(asset,str) or not asset or any(p in ("",".","..") for p in asset.split("/")) or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-" for c in asset):
         raise ValueError("Invalid manifest asset")
     return Inertia(asset_url=asset_prefix+asset,version=hashlib.sha256(raw).hexdigest(),**kwargs)
+
+def validate_asset(name):
+    import re
+    if not isinstance(name,str) or not 1<=len(name)<=1024 or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*",name) or any(p in (".","..") for p in name.split("/")):raise ValueError("Invalid asset")
+    return name
+
+def validate_graph(manifest):
+    if not isinstance(manifest,dict) or not 1<=len(manifest)<=10000:raise ValueError("Invalid manifest")
+    graph={}
+    for key,row in manifest.items():
+        if not isinstance(key,str) or not 1<=len(key)<=1024 or not isinstance(row,dict):raise ValueError("Invalid manifest record")
+        result={"file":validate_asset(row.get("file"))}
+        for field in ("imports","dynamicImports","css","assets"):
+            values=row.get(field,[])
+            if not isinstance(values,list) or len(values)>1000 or any(not isinstance(v,str) or not v for v in values) or len(set(values))!=len(values):raise ValueError("Invalid dependency list")
+            result[field]=tuple(values if field in ("imports","dynamicImports") else map(validate_asset,values))
+        graph[key]=result
+    if any(dep not in graph for row in graph.values() for dep in (*row["imports"],*row["dynamicImports"])):raise ValueError("Unknown manifest dependency")
+    return graph
+
+def read_graph(path,*,max_bytes=1048576):
+    if type(max_bytes) is not int or not 1<=max_bytes<=16777216:raise ValueError("Invalid manifest budget")
+    with Path(path).open("rb") as stream:raw=stream.read(max_bytes+1)
+    if len(raw)>max_bytes:raise ValueError("Manifest exceeds budget")
+    def pairs(rows):
+        result={}
+        for k,v in rows:
+            if k in result:raise ValueError("Duplicate manifest key")
+            result[k]=v
+        return result
+    def reject(value):raise ValueError("Nonfinite manifest value")
+    return validate_graph(json.loads(raw,object_pairs_hook=pairs,parse_constant=reject)),hashlib.sha256(raw).hexdigest()
+
+def dependency_order(manifest,entry,*,dynamic=False,max_entries=1000):
+    if type(dynamic) is not bool or type(max_entries) is not int or not 1<=max_entries<=10000:raise ValueError("Invalid traversal budget")
+    graph=validate_graph(manifest)
+    if entry not in graph:raise ValueError("Unknown entry")
+    seen=set();active=set();order=[];stack=[(entry,False)]
+    while stack:
+        key,exit=stack.pop()
+        if exit:
+            active.remove(key);seen.add(key);order.append(key);continue
+        if key in seen or key in active:continue
+        if len(seen)+len(active)>=max_entries:raise ValueError("Dependency budget exceeded")
+        active.add(key);stack.append((key,True))
+        row=graph[key];deps=row["imports"]+(row["dynamicImports"] if dynamic else ())
+        stack.extend((dep,False) for dep in reversed(deps))
+    return tuple(order)
+
+def entry_inventory(manifest,entry,**options):
+    order=dependency_order(manifest,entry,**options);graph=validate_graph(manifest)
+    return {"entry":graph[entry]["file"],"modules":tuple(dict.fromkeys(graph[k]["file"] for k in order)),"styles":tuple(dict.fromkeys(a for k in order for a in graph[k]["css"])),"assets":tuple(dict.fromkeys(a for k in order for a in graph[k]["assets"]))}
+
+def validate_prefix(prefix):
+    import re
+    if not isinstance(prefix,str) or not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)+",prefix):raise ValueError("Invalid prefix")
+    return prefix
+
+def entry_urls(manifest,entry,*,prefix="/assets/",**options):
+    prefix=validate_prefix(prefix);rows=entry_inventory(manifest,entry,**options)
+    return {"entry":prefix+rows["entry"],**{k:tuple(prefix+p for p in rows[k]) for k in ("modules","styles","assets")}}
+
+def require_asset_files(root,manifest,entry,**options):
+    root=Path(root).resolve(strict=True);rows=entry_inventory(manifest,entry,**options)
+    for name in set((*rows["modules"],*rows["styles"],*rows["assets"])):
+        p=(root/name).resolve(strict=True)
+        if not p.is_relative_to(root) or not p.is_file():raise ValueError("Invalid release file")
+    return rows
+
+def graph_changes(previous,current,entry,**options):
+    a,b=(entry_inventory(rows,entry,**options) for rows in (previous,current))
+    x=set((*a["modules"],*a["styles"],*a["assets"]));y=set((*b["modules"],*b["styles"],*b["assets"]))
+    return {"added":tuple(sorted(y-x)),"removed":tuple(sorted(x-y)),"entry_changed":a["entry"]!=b["entry"]}
+
+def verified_inertia(path,entry,root,*,asset_prefix="/assets/",**kwargs):
+    graph,version=read_graph(path)
+    # Convert normalized tuples to the original Vite list representation.
+    raw={k:{name:list(v) if isinstance(v,tuple) else v for name,v in row.items()} for k,row in graph.items()}
+    require_asset_files(root,raw,entry)
+    urls=entry_urls(raw,entry,prefix=asset_prefix)
+    return Inertia(asset_url=urls["entry"],version=version,**kwargs)
