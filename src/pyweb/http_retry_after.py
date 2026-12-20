@@ -11,4 +11,11 @@ def retry_after(value, now=None, maximum=86400):
     now=now if now is not None else datetime.now(timezone.utc)
     if target.tzinfo is None or now.utcoffset() is None: raise ValueError("Timezone required")
     import math
-    return min(maximum,max(0,math.ceil((target-now).total_seconds())))
+    return min(maximum,max(0,math.ceil((target.astimezone(timezone.utc)-now.astimezone(timezone.utc)).total_seconds())))
+
+
+def retry_after_header(value):
+    from email.utils import format_datetime
+    if type(value) is int and 0<=value<=2**31-1:return str(value)
+    if isinstance(value,datetime) and value.utcoffset() is not None:return format_datetime(value.astimezone(timezone.utc),usegmt=True)
+    raise ValueError("Invalid Retry-After value")
