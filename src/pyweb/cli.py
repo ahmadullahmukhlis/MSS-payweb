@@ -144,7 +144,7 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
-    p=sub.add_parser('db:check',help='Probe the configured database')
+    p=sub.add_parser('db:check',help='Probe the configured database');p.add_argument('--table',action='store_true',help='Display a human-readable database health report')
     p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('--summary',action='store_true',help='Add a formatted execution summary');p.add_argument('arguments',nargs=argparse.REMAINDER)
     p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60)
     sub.add_parser('up',help='Disable maintenance mode')
@@ -321,6 +321,9 @@ def main(argv=None):
                 from .database_health import health_report
                 import json
                 result=health_report(app.db.engine)
+                if args.table:
+                    from .cli_database_dashboard import show_database_health
+                    return show_database_health(result,color_mode=color_mode)
                 print(json.dumps(result))
                 return 0 if result['connection']['ok'] else 1
             elif cmd=='route:export':
