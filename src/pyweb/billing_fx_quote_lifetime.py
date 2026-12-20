@@ -30,3 +30,15 @@ def convert_quote(quote,amount,*,source,target,now,max_lifetime=300,max_age=None
     if max_target_minor is not None and abs(result)>max_target_minor:
         raise ValueError("Target amount exceeds ceiling")
     return result
+
+
+def convert_quote_batch(quote,amounts,*,source,target,now,max_total_minor=None,maximum=100,**policy):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(amounts,(str,bytes)):
+        raise ValueError("Invalid batch policy")
+    if max_total_minor is not None and (type(max_total_minor) is not int or max_total_minor<0):raise ValueError("Invalid total ceiling")
+    items=tuple(islice(amounts,maximum+1))
+    if not items or len(items)>maximum:raise ValueError("Invalid batch size")
+    converted=tuple(convert_quote(quote,item,source=source,target=target,now=now,**policy) for item in items)
+    if max_total_minor is not None and sum(map(abs,converted))>max_total_minor:raise ValueError("Batch exceeds ceiling")
+    return converted
