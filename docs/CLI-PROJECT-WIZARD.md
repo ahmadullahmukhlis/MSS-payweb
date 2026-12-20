@@ -1,0 +1,3 @@
+# Interactive project setup
+
+Run `pyweb new:interactive` in an interactive terminal. The wizard displays three steps: project name, descriptive numbered frontend choices, and review. npm-based starters optionally install dependencies, while backend-only starters skip that question. Creation requires explicit confirmation (default No). Existing prompt validation and cancellation remain in effect. Noninteractive callers should use `pyweb new NAME --frontend KIND`. The original library-level project_wizard API remains unchanged. Tests cover confirmation, refusal, EOF, noninteractive input, and backend starter behavior.
