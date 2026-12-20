@@ -13,8 +13,14 @@ def response_allows_body(method,status):
     method=normalize_method(method)
     allowed=status_allows_body(status)
     return allowed and method!="HEAD" and not (method=="CONNECT" and 200<=status<300)
-def allow_header(methods):return ", ".join(dict.fromkeys(normalize_method(m) for m in methods))
-def method_allowed(method,methods):return normalize_method(method) in {normalize_method(m) for m in methods}
+def method_inventory(methods):
+    from itertools import islice
+    if isinstance(methods,(str,bytes)):raise ValueError("Expected method inventory")
+    items=tuple(islice(methods,129))
+    if len(items)>128:raise ValueError("Method inventory exceeds limit")
+    return tuple(dict.fromkeys(normalize_method(m) for m in items))
+def allow_header(methods):return ", ".join(method_inventory(methods))
+def method_allowed(method,methods):return normalize_method(method) in method_inventory(methods)
 def status_class(status):
     if type(status) is not int or not 100<=status<=599:raise ValueError("Invalid status")
     return status//100
