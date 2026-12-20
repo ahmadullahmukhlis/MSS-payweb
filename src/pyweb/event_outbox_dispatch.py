@@ -47,3 +47,58 @@ class EventOutbox:
             ids=list(s.scalars(select(OutboxEvent.id).where(*conditions).order_by(OutboxEvent.id).limit(limit)))
             if not ids:return 0
             return s.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(ids),*conditions)).rowcount
+
+def prepare_event(name,payload,*,max_bytes=65536):
+    if not isinstance(name,str) or not 1<=len(name)<=160 or any(ord(c)<33 or ord(c)==127 for c in name) or type(max_bytes) is not int or not 1<=max_bytes<=65536:raise ValueError("Invalid event")
+    raw=json.dumps(payload,allow_nan=False);size=len(raw.encode())
+    if size>max_bytes:raise ValueError("Payload exceeds budget")
+    return {"name":name,"payload":json.loads(raw),"bytes":size}
+
+def prepare_batch(entries,*,max_jobs=100,max_total=1048576):
+    from itertools import islice
+    if type(max_jobs) is not int or not 1<=max_jobs<=1000 or type(max_total) is not int or not 1<=max_total<=16777216:raise ValueError("Invalid limits")
+    rows=[];total=0
+    for entry in islice(entries,max_jobs+1):
+        if len(rows)>=max_jobs:raise ValueError("Too many events")
+        row=prepare_event(*entry);total+=row["bytes"]
+        if total>max_total:raise ValueError("Batch exceeds budget")
+        rows.append(row)
+    return tuple(rows)
+
+def require_transaction(session):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    return session
+
+def enqueue_checked(outbox,session,name,payload):
+    require_transaction(session);row=prepare_event(name,payload)
+    return outbox.enqueue(session,row["name"],row["payload"])
+
+def enqueue_batch(outbox,session,entries,**limits):
+    require_transaction(session);rows=prepare_batch(entries,**limits)
+    return tuple(outbox.enqueue(session,r["name"],r["payload"]) for r in rows)
+
+def enqueue_authorized(outbox,session,entries,*,actor,authorize,**limits):
+    require_transaction(session);rows=prepare_batch(entries,**limits)
+    if actor is None or not callable(authorize) or any(authorize(actor,r["name"],r["payload"]) is not True for r in rows):raise PermissionError("Event denied")
+    return tuple(outbox.enqueue(session,r["name"],r["payload"]) for r in rows)
+
+def batch_report(entries,**limits):
+    from collections import Counter
+    rows=prepare_batch(entries,**limits)
+    return {"count":len(rows),"bytes":sum(r["bytes"] for r in rows),"events":dict(Counter(r["name"] for r in rows))}
+
+def pending_page(outbox,*,actor,authorize,after=0,limit=100):
+    if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid selection")
+    if actor is None or not callable(authorize) or authorize(actor,"inventory") is not True:raise PermissionError("Inventory denied")
+    with outbox.db.transaction() as s:
+        rows=list(s.execute(select(OutboxEvent.id,OutboxEvent.name).where(OutboxEvent.delivered==0,OutboxEvent.id>after).order_by(OutboxEvent.id).limit(limit+1)))
+    return {"items":tuple({"id":i,"name":n} for i,n in rows[:limit]),"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
+
+def inventory_report(page):
+    from collections import Counter
+    return {"count":len(page["items"]),"events":dict(Counter(r["name"] for r in page["items"])),"complete":page["next_cursor"] is None}
+
+def drain_authorized(outbox,*,actor,authorize,limit=100,confirmed=False):
+    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
+    if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"drain") is not True:raise PermissionError("Drain denied")
+    return outbox.drain(limit=limit)
