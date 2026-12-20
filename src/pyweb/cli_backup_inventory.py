@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from .cli_database_backup import existing_file
 from .cli_tables import show_records
 
-SUFFIXES={".db",".sqlite",".sqlite3",".dump",".sql"}
+SUFFIXES={".db",".sqlite",".sqlite3",".dump",".sql",".enc"}
 
 def checksum(path):
     path=existing_file(path)
