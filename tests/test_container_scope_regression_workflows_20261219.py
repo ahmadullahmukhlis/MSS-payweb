@@ -32,5 +32,5 @@ def test_assert_async_isolation():
     import asyncio
     assert asyncio.run(m.assert_async_isolation(container(),["request"]))
 
-def test_scope_report():
-    assert m.scope_report(container(),["request"])["nested"]
+def test_scoped_isolation_report():
+    assert m.scoped_isolation_report(container(),["request"])["nested"]

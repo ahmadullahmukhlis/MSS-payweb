@@ -9,7 +9,7 @@
 - `assert_singleton_shared`
 - `assert_eviction`
 - `assert_async_isolation`
-- `scope_report`
+- `scoped_isolation_report`
 
 Test: `python -m pytest -q tests/test_container_scope_regression_workflows_20261219.py`. CI pending.
 
