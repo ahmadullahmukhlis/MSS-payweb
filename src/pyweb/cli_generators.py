@@ -85,12 +85,14 @@ def controller_plan(name,args):
         if modes and modes[0] not in ("resource","api"):raise ValueError("Model binding requires resource or API controller")
         if not modes:modes=["resource"]
     requests=getattr(args,"requests",False)
-    if requests and not modes:modes=["resource"]
+    routes=getattr(args,"routes",False)
+    if (requests or routes) and not modes:modes=["resource"]
     if requests and modes[0] not in ("resource","api"):raise ValueError("Requests require resource or API controller")
     if not modes:return None
     entity=identifier(model or name.removesuffix("Controller") or name) if requests else None
     plan={f"app/controllers/{name}.py":controller_source(name,modes[0],model,entity)}
     if entity:plan.update(request_plan(entity))
+    if routes:plan.update(controller_routes_plan(name,modes[0],model))
     return plan
 
 def model_plan(name,args):
@@ -98,6 +100,7 @@ def model_plan(name,args):
     resource=getattr(args,"resource",False)
     api=getattr(args,"api",False)
     if resource and api:raise ValueError("Choose resource or API controller")
+    if "routes" in selected:selected.update(("controller","requests"))
     if resource or api or "requests" in selected:selected.add("controller")
     if not selected:return None
     plan=model_source_plan(name)
@@ -150,7 +153,7 @@ MODEL_BUILDERS["migration"]=migration_plan
 def model_controller_plan(name,args):
     controller=name+"Controller"
     mode="api" if getattr(args,"api",False) else "resource"
-    source=controller_source(controller,mode,name,name if getattr(args,"requests",False) or getattr(args,"all",False) else None)
+    source=controller_source(controller,mode,name,name if getattr(args,"requests",False) or getattr(args,"all",False) or getattr(args,"routes",False) else None)
     return {f"app/controllers/{controller}.py":source}
 
 model_flag("--controller","-c",action="store_true",help="Generate model-bound resource controller")
@@ -193,3 +196,22 @@ MODEL_BUILDERS["requests"]=model_requests_plan
 model_flag("--resource","-r",action="store_true",help="Generate resource controller")
 model_flag("--api",action="store_true",help="Generate API controller")
 model_flag("--requests","-R",action="store_true",help="Generate store and update request classes")
+
+def controller_routes_plan(name,mode,model):
+    entity=identifier(model or name.removesuffix("Controller") or name)
+    path="/"+table_name(entity).replace("_","-")
+    if mode in ("singleton","invokable"):path="/"+re.sub(r"(?<!^)(?=[A-Z])","-",entity).lower()
+    if model:
+        source=f"from app.controllers.{name} import build_controller\nfrom pyweb.generated_routes import register_controller\n\ndef register(router, *, db, current_user, scope):\n    controller = build_controller(db, current_user=current_user, scope=scope)\n    return register_controller(router, controller, path={path!r}, mode={mode!r}, current_user=current_user)\n"
+    else:
+        source=f"from app.controllers.{name} import {name}\nfrom pyweb.generated_routes import register_controller\n\ndef register(router, *, current_user):\n    return register_controller(router, {name}(), path={path!r}, mode={mode!r}, current_user=current_user)\n"
+    return {f"routes/generated/{name}.py":source}
+
+def model_routes_plan(name,args):
+    path="/"+table_name(name).replace("_","-")
+    source=f"from app.models.{name} import {name}\nfrom app.requests.Store{name}Request import Store{name}Request\nfrom app.requests.Update{name}Request import Update{name}Request\nfrom pyweb.generated_routes import crud_router\n\ndef register(router, *, db, current_user, scope, authorize):\n    router.include_router(crud_router(db, {name}, Store{name}Request, Update{name}Request, path={path!r}, current_user=current_user, scope=scope, authorize=authorize))\n    return router\n"
+    return {f"routes/generated/{name}.py":source}
+
+controller_flag("--routes",action="store_true",help="Generate an explicit controller route registration module")
+model_flag("--routes",action="store_true",help="Generate authenticated, scoped CRUD route registration module")
+MODEL_BUILDERS["routes"]=model_routes_plan
