@@ -1,24 +1,27 @@
 from pydantic import BaseModel
 from typing import Callable
+import re
 
 class JobContract:
-    def __init__(self,queue,name,schema,handler,*,with_context=False):
+    def __init__(self,queue,name,schema,handler,*,with_context=False,strict=None):
         if not isinstance(schema,type) or not issubclass(schema,BaseModel):
             raise TypeError("Expected Pydantic model")
-        if not callable(handler) or not name:
+        if not callable(handler) or not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",name) or type(with_context) is not bool or (strict is not None and type(strict) is not bool):
             raise ValueError("Invalid job contract")
-        self.queue,self.name,self.schema=queue,name,schema
+        self.queue,self.name,self.schema,self.strict=queue,name,schema,strict
         def invoke(payload,*args):
-            model=schema.model_validate(payload)
+            model=schema.model_validate(payload,strict=self.strict)
             return handler(model,*args)
         queue.register(name,invoke,with_context=with_context)
     def dispatch(self,payload,*,delay=0,session=None):
-        model=self.schema.model_validate(payload)
-        return self.queue.dispatch(self.name,model.model_dump(mode="json"),delay=delay,session=session)
+        if type(delay) is not int or not 0<=delay<=86400*365:raise ValueError("Invalid job delay")
+        model=self.schema.model_validate(payload,strict=self.strict)
+        data=model.model_dump(mode="json")
+        return self.queue.dispatch(self.name,data,delay=delay,session=session)
 
 
     def validate_payload(self,payload):
-        return self.schema.model_validate(payload)
+        return self.schema.model_validate(payload,strict=self.strict)
 
     def serialize_payload(self,payload):
         return self.validate_payload(payload).model_dump(mode="json")
@@ -35,6 +38,7 @@ class JobContract:
     def prepare_jobs(self,payloads,*,maximum=100):
         from itertools import islice
         if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid group budget")
+        if isinstance(payloads,(str,bytes,dict)):raise ValueError("Expected payload collection")
         payloads=list(islice(payloads,maximum+1))
         if not 1<=len(payloads)<=maximum:raise ValueError("Invalid group size")
         return [self.prepare_job(p) for p in payloads]
