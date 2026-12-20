@@ -8,3 +8,64 @@ class ContextInertia(Inertia):
         if "auth" in combined:raise ValueError("Reserved auth prop")
         combined["auth"]={"user":projected}
         return self.render(request,component,combined,**options)
+
+def validate_fields(fields):
+    from .inertia import key
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=64 or any(not key(f) for f in fields) or len(set(fields))!=len(fields):
+        raise ValueError("Invalid identity fields")
+    return tuple(fields)
+
+def project_identity(principal,fields):
+    from collections.abc import Mapping
+    if not isinstance(principal,Mapping):
+        raise TypeError("Expected principal mapping")
+    fields=validate_fields(fields)
+    if not set(fields)<=principal.keys():
+        raise ValueError("Missing identity field")
+    return {field:principal[field] for field in fields}
+
+def identity_projector(fields):
+    fields=validate_fields(fields)
+    return lambda principal:project_identity(principal,fields)
+
+def validate_identity(identity,*,max_bytes=16384):
+    import json
+    from .inertia import key
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576 or not isinstance(identity,dict) or len(identity)>64 or any(not key(k) for k in identity):
+        raise ValueError("Invalid identity projection")
+    if any(type(v) not in (str,int,float,bool,type(None)) for v in identity.values()):
+        raise ValueError("Identity fields must be scalar")
+    raw=json.dumps(identity,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
+    if len(raw)>max_bytes:
+        raise ValueError("Identity projection exceeds budget")
+    return json.loads(raw)
+
+def auth_props(principal,project,*,max_bytes=16384):
+    if not callable(project):
+        raise TypeError("Projection required")
+    return {"auth":{"user":validate_identity(project(principal),max_bytes=max_bytes)}}
+
+def combine_props(props,auth):
+    from .inertia import key
+    if props is None:
+        props={}
+    if not isinstance(props,dict) or "auth" in props or any(not key(k) for k in props) or not isinstance(auth,dict) or set(auth)!={"auth"}:
+        raise ValueError("Invalid page props")
+    return {**props,**auth}
+
+def guest_props(props=None):
+    return combine_props(props,{"auth":{"user":None}})
+
+def render_guest(inertia,request,component,props=None,**options):
+    return inertia.render(request,component,guest_props(props),**options)
+
+def render_checked(inertia,request,component,*,principal,project,authorize,props=None,max_bytes=16384,**options):
+    if principal is None or not callable(authorize) or authorize(request,principal,component) is not True:
+        raise PermissionError("Page denied")
+    combined=combine_props(props,auth_props(principal,project,max_bytes=max_bytes))
+    return inertia.render(request,component,combined,**options)
+
+def projection_report(principal,project,*,max_bytes=16384):
+    import json
+    identity=auth_props(principal,project,max_bytes=max_bytes)["auth"]["user"]
+    return {"fields":tuple(sorted(identity)),"count":len(identity),"bytes":len(json.dumps(identity,ensure_ascii=False,separators=(",",":")).encode())}
