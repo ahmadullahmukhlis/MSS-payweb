@@ -3,6 +3,7 @@ from itertools import islice
 from collections.abc import Mapping
 
 def validate_attributes(model,values,*,allowed,required=(),validators=None):
+    from .orm_tools import sync_call
     mapper=inspect(model)
     def fields(items):
         if isinstance(items,(str,bytes)):raise ValueError("Invalid field policy")
@@ -18,5 +19,5 @@ def validate_attributes(model,values,*,allowed,required=(),validators=None):
         columns=mapper.column_attrs[key].columns
         if len(columns)!=1:raise ValueError("Unsupported mapped field")
         if value is None and not columns[0].nullable:raise ValueError("Null not permitted")
-        if key in validators and validators[key](value) is not True:raise ValueError("Attribute rejected: "+key)
+        if key in validators and sync_call(validators[key],value) is not True:raise ValueError("Attribute rejected: "+key)
     return dict(values)
