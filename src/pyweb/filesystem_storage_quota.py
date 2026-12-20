@@ -20,3 +20,10 @@ class StorageQuota:
     def release(self,size):
         if type(size) is not int or not 0<=size<=self.used: raise ValueError("Invalid release")
         return StorageQuota(self.limit,self.used-size)
+
+    def replace(self,old_size,new_size):
+        if type(old_size) is not int or not 0<=old_size<=self.used or type(new_size) is not int or new_size<0:
+            raise ValueError("Invalid object sizes")
+        usage=self.used-old_size+new_size
+        if usage>self.limit:raise ValueError("Quota exceeded")
+        return StorageQuota(self.limit,usage)
