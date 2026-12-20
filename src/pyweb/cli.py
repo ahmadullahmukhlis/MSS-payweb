@@ -55,6 +55,7 @@ def main(argv=None):
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     sub.add_parser('ecosystem',help='Install ecosystem assets, schemas and generated routes')
     sub.add_parser('new:interactive',help='Create a project using interactive prompts')
+    sub.add_parser('livewire:install',help='Install Livewire authentication and dashboard starter')
     p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
@@ -166,6 +167,9 @@ def main(argv=None):
             if args.key not in config.get('console.public_keys',[]):raise ValueError('Configuration key is not public')
             print(json.dumps(config.get(args.key)))
         elif cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='livewire:install':
+            from .livewire_starter import install
+            print('Created',install(Path.cwd()))
         elif cmd=='new:interactive':
             from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
             try: root=project_wizard(Prompts(),new_project,FRONTENDS)
