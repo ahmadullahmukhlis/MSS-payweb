@@ -92,6 +92,12 @@ def main(argv=None):
     sub.add_parser('platform:prune',help='Remove expired cache, leases and old broadcasts')
     p=sub.add_parser('diagnostics:prune');p.add_argument('--days',type=int,default=7)
     p=sub.add_parser('watchers:prune');p.add_argument('--days',type=int,default=7)
+    for action in ('status','clear','prune'):
+        p=sub.add_parser('cache:'+action,help='Manage database cache namespace: '+action)
+        p.add_argument('--namespace',default='default',help='Database cache namespace')
+        p.add_argument('--json',action='store_true',help='Print structured results')
+        if action=='clear':p.add_argument('--yes',action='store_true',help='Confirm namespace deletion')
+        if action=='prune':p.add_argument('--limit',type=int,default=500,help='Maximum expired entries per operation')
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
     p=sub.add_parser('config:status',help='Inspect configuration cache metadata');p.add_argument('--json',action='store_true',help='Print cache metadata as JSON')
@@ -372,6 +378,9 @@ def main(argv=None):
                 import json
                 rows=[{'methods':method,'path':path,'name':name} for method,path,name in routes(app.app) if (not args.path or args.path in path) and (not args.method or args.method.upper() in method.split(','))]
                 print(json.dumps(rows))
+            elif cmd in ('cache:status','cache:clear','cache:prune'):
+                from .cli_cache_management import cache_operation
+                return cache_operation(app.db,cmd.split(':',1)[1],namespace=args.namespace,confirmed=getattr(args,'yes',False),limit=getattr(args,'limit',500),as_json=args.json,color_mode=color_mode)
             elif cmd=='platform:prune':
                 from .distributed import DatabaseCache, Leases, BroadcastBus, SharedRateLimiter
                 print('cache',DatabaseCache(app.db).prune(),'leases',Leases(app.db).prune(),'broadcasts',BroadcastBus(app.db).prune(),'rate_windows',SharedRateLimiter(app.db).prune())
