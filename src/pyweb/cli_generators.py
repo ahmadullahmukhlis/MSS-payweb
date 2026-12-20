@@ -84,3 +84,6 @@ MODES["resource"]=(("index",""),("create",""),("store",""),("show","id: int"),("
 
 controller_flag("--api",action="store_true",help="Generate API resource controller")
 MODES["api"]=(("index",""),("store",""),("show","id: int"),("update","id: int"),("destroy","id: int"))
+
+controller_flag("--invokable","-i",action="store_true",help="Generate single-action callable controller")
+MODES["invokable"]=(("__call__",""),)
