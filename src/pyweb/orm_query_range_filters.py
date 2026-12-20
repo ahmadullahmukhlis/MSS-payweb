@@ -1,5 +1,6 @@
 def apply_ranges(statement,columns,ranges):
-    rows=tuple(ranges)
+    from itertools import islice
+    rows=tuple(islice(ranges,51))
     if len(rows)>50: raise ValueError("Too many ranges")
     for field,lower,upper in rows:
         if field not in columns or (lower is None and upper is None): raise ValueError("Invalid range")
