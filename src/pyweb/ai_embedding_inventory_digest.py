@@ -21,3 +21,18 @@ def embedding_digest(records,*,dimension,maximum=1000,max_bytes=1048576):
     digest=hashlib.sha256(("pyweb:embedding:v1:"+str(dimension)+"\n").encode())
     for key in sorted(prepared): digest.update(prepared[key]+b"\n")
     return {"sha256":digest.hexdigest(),"count":len(prepared),"dimension":dimension}
+
+
+def verify_embedding_digest(records,expected,*,dimension,maximum=1000,max_bytes=1048576):
+    """Verify a trusted manifest against the supplied inventory; never return text."""
+    import hmac
+    import re
+    if (not isinstance(expected,dict) or set(expected)!={"sha256","count","dimension"}
+        or not isinstance(expected["sha256"],str) or not re.fullmatch(r"[0-9a-f]{64}",expected["sha256"])
+        or type(expected["count"]) is not int or not 0<=expected["count"]<=10000
+        or type(expected["dimension"]) is not int or expected["dimension"]!=dimension):
+        raise ValueError("Invalid embedding manifest")
+    actual=embedding_digest(records,dimension=dimension,maximum=maximum,max_bytes=max_bytes)
+    if actual["count"]!=expected["count"] or not hmac.compare_digest(actual["sha256"],expected["sha256"]):
+        raise ValueError("Embedding inventory mismatch")
+    return actual
