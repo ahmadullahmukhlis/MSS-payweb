@@ -113,6 +113,7 @@ class Validator:
         if not isinstance(schema,Mapping):raise TypeError("Expected validation schema mapping")
         if any(not isinstance(field,str) or not field or field=="_payload" for field in schema):
             raise ValueError("Invalid validation field name")
+        if len(schema)>1000:raise ValueError('Too many validation fields')
         self.stop_on_first=stop_on_first
         self.fields = {}
         self.reject_unknown = reject_unknown
@@ -120,7 +121,10 @@ class Validator:
         self.bail_fields=set()
         self.missing_fields=set()
         for field, specs in schema.items():
-            specs = specs.split('|') if isinstance(specs, str) else tuple(specs)
+            from itertools import islice
+            if isinstance(specs,str) and len(specs)>32768:raise ValueError('Rule text exceeds budget')
+            specs = specs.split('|',101) if isinstance(specs, str) else tuple(islice(specs,101))
+            if len(specs)>100:raise ValueError('Too many rules for field')
             flags=[s for s in specs if isinstance(s,str) and s in ("required","nullable","sometimes","present","bail","missing")]
             if len(set(flags))!=len(flags):raise ValueError("Duplicate presence rule")
             conditions, ordinary = _presence_rules(specs)
