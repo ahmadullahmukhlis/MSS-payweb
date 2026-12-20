@@ -36,3 +36,78 @@ class RequestSizeLimit:
                 return {"type":"http.request","body":b"".join(parts),"more_body":False}
             return await receive()
         await self.app(scope,replay,send)
+
+def validate_body_budget(max_bytes):
+    if type(max_bytes) is not int or not 1<=max_bytes<=67108864:raise ValueError("Invalid request size")
+    return max_bytes
+
+def content_length(headers):
+    values=[v for k,v in headers if k.lower()==b"content-length"]
+    if not values:return None
+    if len(values)!=1 or not values[0] or len(values[0])>20 or not values[0].isdigit():raise ValueError("Invalid Content-Length")
+    return int(values[0])
+
+def declared_body_fits(headers,max_bytes):
+    limit=validate_body_budget(max_bytes);length=content_length(headers)
+    return length is None or length<=limit
+
+def remaining_body_bytes(consumed,max_bytes):
+    if type(consumed) is not int or consumed<0:raise ValueError("Invalid consumed bytes")
+    return max(0,validate_body_budget(max_bytes)-consumed)
+
+def body_budget_report(body,max_bytes):
+    if not isinstance(body,bytes):raise TypeError("Expected bytes")
+    limit=validate_body_budget(max_bytes)
+    return {"bytes":len(body),"remaining":remaining_body_bytes(len(body),limit),"fits":len(body)<=limit}
+
+async def collect_body(receive,*,max_bytes,max_messages=10000):
+    validate_body_budget(max_bytes)
+    if type(max_messages) is not int or not 1<=max_messages<=100000:raise ValueError("Invalid message budget")
+    body=bytearray()
+    for _ in range(max_messages):
+        message=await receive()
+        if message["type"]=="http.disconnect":return None
+        if message["type"]!="http.request":raise ValueError("Unexpected ASGI message")
+        chunk=message.get("body",b"")
+        if not isinstance(chunk,bytes):raise ValueError("Invalid request body")
+        if len(body)+len(chunk)>max_bytes:raise OverflowError("Request body too large")
+        body.extend(chunk)
+        if not message.get("more_body",False):return bytes(body)
+    raise OverflowError("Request message budget exceeded")
+
+def replay_body(body,receive):
+    if not isinstance(body,bytes):raise TypeError("Expected bytes")
+    consumed=False
+    async def replay():
+        nonlocal consumed
+        if not consumed:
+            consumed=True
+            return {"type":"http.request","body":body,"more_body":False}
+        return await receive()
+    return replay
+
+def require_body_length(body,headers):
+    length=content_length(headers)
+    if length is not None and length!=len(body):raise ValueError("Content-Length mismatch")
+    return body
+
+async def read_checked_body(scope,receive,*,max_bytes,max_messages=10000):
+    headers=scope.get("headers",[])
+    if not declared_body_fits(headers,max_bytes):raise OverflowError("Request body too large")
+    body=await collect_body(receive,max_bytes=max_bytes,max_messages=max_messages)
+    return None if body is None else require_body_length(body,headers)
+
+class StrictRequestSizeLimit(RequestSizeLimit):
+    def __init__(self,app,*,max_bytes=1048576,max_messages=10000):
+        super().__init__(app,max_bytes=max_bytes)
+        if type(max_messages) is not int or not 1<=max_messages<=100000:raise ValueError("Invalid message budget")
+        self.max_messages=max_messages
+    async def __call__(self,scope,receive,send):
+        if scope["type"]!="http":return await self.app(scope,receive,send)
+        try:body=await read_checked_body(scope,receive,max_bytes=self.max_bytes,max_messages=self.max_messages)
+        except OverflowError:
+            return await JSONResponse({"detail":"Request body too large"},status_code=413)(scope,receive,send)
+        except ValueError:
+            return await JSONResponse({"detail":"Invalid request body"},status_code=400)(scope,receive,send)
+        if body is not None:return await self.app(scope,replay_body(body,receive),send)
+
