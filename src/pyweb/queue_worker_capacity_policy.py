@@ -15,3 +15,11 @@ class WorkerCapacity:
     def allocation(self,running,pending):
         if type(pending) is not int or pending<0: raise ValueError("Invalid pending count")
         return min(pending,self.available(running))
+
+    def utilization(self,running):
+        self.available(running)
+        usable=self.slots-self.reserved
+        return running/usable if usable else None
+
+    def saturated(self,running):
+        return not self.can_accept(running)
