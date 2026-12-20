@@ -149,7 +149,7 @@ def main(argv=None):
     p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60)
     sub.add_parser('up',help='Disable maintenance mode')
     sub.add_parser('maintenance:status')
-    p=sub.add_parser('completion',help='Print static shell completion script');p.add_argument('shell',choices=['bash','zsh'])
+    p=sub.add_parser('completion',help='Print static shell completion script');p.add_argument('shell',choices=['bash','zsh','fish'])
     if Path('main.py').is_file():
         sys.path.insert(0,str(Path.cwd()))
         console.discover()
@@ -175,8 +175,8 @@ def main(argv=None):
             elif cmd=='up':maintenance.up()
             print(json.dumps(maintenance.status()))
         elif cmd=='completion':
-            from .console_operations import completion
-            print(completion(args.shell,sub.choices))
+            from .cli_shell_completion import shell_completion
+            print(shell_completion(args.shell,sub.choices))
         elif cmd=='make:command':
             from .cli_generated_output import show_generated
             show_generated([generate_command(args.name)],as_json=args.json,color_mode=color_mode)
