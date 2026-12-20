@@ -46,3 +46,57 @@ def merge_catalogs(*catalogs):
         for locale,entries in catalog.items():
             result.setdefault(locale,{}).update(entries)
     return result
+
+
+def normalized_locale(locale):
+    import re
+    if not isinstance(locale,str) or not re.fullmatch(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*",locale):
+        raise ValueError("Invalid locale")
+    return locale.replace("_","-").lower()
+
+def normalized_catalogs(catalogs):
+    result={}
+    for locale,entries in catalogs.items():
+        key=normalized_locale(locale)
+        if key in result or not isinstance(entries,Mapping):
+            raise ValueError("Duplicate locale or invalid catalog")
+        result[key]=dict(entries)
+    return result
+
+def fallback_catalog(catalogs,locale,default="en"):
+    catalogs=normalized_catalogs(catalogs)
+    result={}
+    for name in reversed(locale_chain(normalized_locale(locale),normalized_locale(default))):
+        result.update(catalogs.get(name,{}))
+    return result
+
+def missing_translation_keys(catalogs,locale,reference="en"):
+    catalogs=normalized_catalogs(catalogs)
+    return tuple(sorted(set(catalogs[normalized_locale(reference)])-set(catalogs.get(normalized_locale(locale),{}))))
+
+def extra_translation_keys(catalogs,locale,reference="en"):
+    catalogs=normalized_catalogs(catalogs)
+    return tuple(sorted(set(catalogs.get(normalized_locale(locale),{}))-set(catalogs[normalized_locale(reference)])))
+
+def translation_coverage(catalogs,locale,reference="en"):
+    catalogs=normalized_catalogs(catalogs)
+    keys=set(catalogs[normalized_locale(reference)])
+    return (len(keys & set(catalogs.get(normalized_locale(locale),{}))),len(keys))
+
+def interpolation_keys(template):
+    import re
+    return tuple(dict.fromkeys(re.findall(r":([A-Za-z_][A-Za-z0-9_]*)",template)))
+
+def placeholder_mismatches(catalogs,locale,reference="en"):
+    catalogs=normalized_catalogs(catalogs)
+    source=catalogs[normalized_locale(reference)]
+    target=catalogs.get(normalized_locale(locale),{})
+    return tuple(sorted(k for k in source.keys() & target.keys() if set(interpolation_keys(source[k]))!=set(interpolation_keys(target[k]))))
+
+def render_strict(template,values):
+    if set(interpolation_keys(template))-values.keys():
+        raise ValueError("Missing interpolation values")
+    return interpolate(template,values)
+
+def reverse_local_digits(value):
+    return str(value).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹","01234567890123456789"))

@@ -1,13 +1,22 @@
 from sqlalchemy.exc import DBAPIError
-def retryable_transaction_error(error):
-    if not isinstance(error,DBAPIError) or error.connection_invalidated:return False
+
+def transaction_retry_reason(error,*,retry_lock_unavailable=False):
+    if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
+    if not isinstance(error,DBAPIError) or error.connection_invalidated:return None
     original=error.orig
-    return getattr(original,"sqlstate",getattr(original,"pgcode",None)) in ("40001","40P01")
+    code=getattr(original,"sqlstate",None) or getattr(original,"pgcode",None)
+    if code=="40001":return "serialization_failure"
+    if code=="40P01":return "deadlock"
+    if retry_lock_unavailable and code=="55P03":return "lock_unavailable"
+    return None
+
+def retryable_transaction_error(error,*,retry_lock_unavailable=False):
+    return transaction_retry_reason(error,retry_lock_unavailable=retry_lock_unavailable) is not None
 
 def sqlstate(error):
     import re
     if not isinstance(error,DBAPIError):return None
-    value=getattr(error.orig,"sqlstate",getattr(error.orig,"pgcode",None))
+    value=getattr(error.orig,"sqlstate",None) or getattr(error.orig,"pgcode",None)
     return value if isinstance(value,str) and re.fullmatch("[A-Z0-9]{5}",value) else None
 
 def sqlstate_class(error):
