@@ -1,0 +1,3 @@
+# Console components
+
+Custom Command subclasses can call `self.success('Saved')`, `self.warning('Check input')`, `self.panel('Report', 'Summary')`, `self.table(('Name', 'Count'), [('Products', 5)])` and `self.confirm('Continue?')`. Existing info/error methods remain unchanged. Messages sanitize terminal control characters and respect ANSI settings; warnings default to stderr. Confirmation defaults to No and always refuses noninteractive input, even if the interactive default is True. EOF and cancellation propagate through the existing prompt API. Panels are plain-text bordered components, not graphical dialogs.

@@ -60,6 +60,21 @@ class Command:
         print(message)
     def error(self,message):
         print(message,file=sys.stderr)
+    def success(self,message,*,stream=None,color_mode=None):
+        from .cli_components import message as emit
+        emit(message,level='success',stream=stream,color_mode=color_mode)
+    def warning(self,message,*,stream=None,color_mode=None):
+        from .cli_components import message as emit
+        emit(message,level='warning',stream=stream,color_mode=color_mode)
+    def panel(self,title,body,*,stream=None,color_mode=None,width=None):
+        from .cli_components import panel
+        return panel(title,body,stream=stream,color_mode=color_mode,width=width)
+    def table(self,headers,rows,*,stream=None,width=None):
+        from .cli_components import table
+        return table(headers,rows,stream=stream,width=width)
+    def confirm(self,label,*,default=False,prompts=None):
+        from .cli_components import confirm
+        return confirm(label,default=default,prompts=prompts)
     def progress(self,total,*,label='Progress',stream=None,width=24):
         from .cli_progress import Progress
         return Progress(total,label=label,stream=stream,width=width)
