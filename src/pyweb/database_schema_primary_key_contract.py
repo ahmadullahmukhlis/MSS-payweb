@@ -2,10 +2,10 @@ from sqlalchemy import inspect
 from itertools import islice
 from collections.abc import Mapping
 
-def check_primary_keys(db,requirements,*,schema=None,max_tables=1000,max_columns=128):
+def check_primary_keys(db,requirements,*,schema=None,max_tables=1000,max_columns=128,ordered=True):
     def valid(v):
         return isinstance(v,str) and 1<=len(v)<=256 and bool(v.strip()) and v.isprintable()
-    if any(type(v) is not int or not 1<=v<=10000 for v in (max_tables,max_columns)):
+    if type(ordered) is not bool or any(type(v) is not int or not 1<=v<=10000 for v in (max_tables,max_columns)):
         raise ValueError("Invalid primary key budget")
     if schema is not None and not valid(schema):
         raise ValueError("Invalid schema name")
@@ -27,7 +27,7 @@ def check_primary_keys(db,requirements,*,schema=None,max_tables=1000,max_columns
             problems[table]={"expected":expected,"actual":None}
             continue
         actual=inspector.get_pk_constraint(table,schema=schema).get("constrained_columns") or []
-        if actual!=expected:problems[table]={"expected":expected,"actual":actual}
+        if (actual!=expected if ordered else set(actual)!=set(expected)):problems[table]={"expected":expected,"actual":actual}
     return problems
 
 def primary_key_inventory(db,tables,*,schema=None):
