@@ -47,6 +47,12 @@ class Container:
             self.instance(key,value)
             return True
 
+    def lifetime(self,key):
+        with self._lock:
+            if key in self._bindings:return self._bindings[key][1]
+            if key in self._instances:return 'instance'
+            raise KeyError(key)
+
     def bound(self,key):
         with self._lock:
             return key in self._bindings or key in self._instances
