@@ -77,3 +77,56 @@ class MeterBilling(StripeBilling):
             seen.add(rid)
             data.append({"id":rid,"start_time":a,"end_time":b,"aggregated_value":value})
         return {"data":data,"next_after":data[-1]["id"] if more else None}
+
+def summary_ids(page):
+    return tuple(row["id"] for row in page["data"])
+
+def summary_total(page):
+    return sum(row["aggregated_value"] for row in page["data"])
+
+def summary_bounds(page):
+    rows=page["data"]
+    return (min(r["start_time"] for r in rows),max(r["end_time"] for r in rows)) if rows else None
+
+def iter_summary_pages(billing,principal,customer,name,*,start,end,group=None,limit=20,after=None,max_pages=10):
+    if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError("Invalid page budget")
+    seen=set()
+    for _ in range(max_pages):
+        page=billing.summaries(principal,customer,name,start=start,end=end,group=group,limit=limit,after=after)
+        ids=summary_ids(page)
+        if len(ids)!=len(set(ids)) or set(ids)&seen:raise BillingError("Duplicate summary across pages")
+        seen.update(ids)
+        cursor=page["next_after"]
+        if cursor is not None and (not ids or cursor!=ids[-1] or cursor==after):raise BillingError("Invalid summary cursor")
+        yield page
+        if cursor is None:return
+        after=cursor
+
+def collect_summaries(billing,principal,customer,name,**options):
+    result={"data":[],"next_after":None}
+    for page in iter_summary_pages(billing,principal,customer,name,**options):
+        result["data"].extend(page["data"]);result["next_after"]=page["next_after"]
+    return result
+
+def summary_report(page):
+    return {"count":len(page["data"]),"total":summary_total(page),"bounds":summary_bounds(page),"complete":page["next_after"] is None}
+
+def require_complete_summaries(page):
+    if page["next_after"] is not None:raise ValueError("Summary page budget exhausted")
+    return page
+
+def meter_summary_report(billing,principal,customer,name,**options):
+    page=collect_summaries(billing,principal,customer,name,**options)
+    return {"page":page,"report":summary_report(page)}
+
+def require_nonoverlap(page):
+    rows=sorted(page["data"],key=lambda r:(r["start_time"],r["end_time"]))
+    if any(a["end_time"]>b["start_time"] for a,b in zip(rows,rows[1:])):raise ValueError("Overlapping summary intervals")
+    return page
+
+def reconcile_summary_total(page,expected):
+    if type(expected) is not int:raise ValueError("Integer expected usage required")
+    require_nonoverlap(require_complete_summaries(page))
+    actual=summary_total(page)
+    return {"expected":expected,"actual":actual,"difference":actual-expected,"matches":actual==expected}
+
