@@ -40,3 +40,34 @@ class EventRecorder:
         if self.names()!=list(names):raise AssertionError("Unexpected event sequence")
     def assert_payload(self,name,predicate):
         if not any(predicate(v) for v in self.payloads(name)):raise AssertionError("No matching payload")
+
+    def assert_exact_order(self,*names):
+        if self.names()!=list(names):raise AssertionError("Unexpected exact event order")
+
+    def assert_nothing_dispatched(self):
+        if self.events:raise AssertionError("Unexpected dispatched events")
+
+    def counts(self):
+        return dict(Counter(self.names()))
+
+    def first_named(self,name):
+        return next((e for e in self.events if e.name==name),None)
+
+    def last_named(self,name):
+        return next((e for e in reversed(self.events) if e.name==name),None)
+
+    def assert_payload_sequence(self,name,expected):
+        if self.payloads(name)!=list(expected):raise AssertionError("Unexpected payload sequence")
+
+    def assert_only(self,*names):
+        if set(self.names())-set(names):raise AssertionError("Unexpected event names")
+
+    def checkpoint(self):
+        return len(self.events)
+
+    def since(self,checkpoint):
+        if type(checkpoint) is not int or not 0<=checkpoint<=len(self.events):raise ValueError("Invalid checkpoint")
+        return tuple(self.events[checkpoint:])
+
+    def assert_dispatched_once(self,name):
+        self.assert_count(name,1)
