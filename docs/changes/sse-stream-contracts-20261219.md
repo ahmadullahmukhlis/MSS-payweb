@@ -1,15 +1,15 @@
 # Add bounded SSE frames and reauthorized asynchronous stream execution
 
-- `validate_stream_settings`
+- `validate_bounded_stream_settings`
 - `parse_cursor`
 - `event_frame`
-- `heartbeat_frame`
+- `heartbeat_bytes`
 - `prepare_frames`
-- `stream_headers`
-- `checked_stream`
+- `bounded_stream_headers`
+- `bounded_stream_frames`
 - `stream_response`
 - `request_cursor`
-- `strict_sse_router`
+- `bounded_sse_router`
 
 Test: `python -m pytest -q tests/test_sse_stream_contracts_20261219.py`. CI pending.
 
