@@ -27,3 +27,50 @@ def relative_target(url):
     p=urlsplit(url)
     if p.scheme or p.netloc or unquote(p.path).startswith("//") or "\\" in unquote(p.path):raise ValueError("Expected local path")
     return url
+
+def strict_query_pairs(url,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid query budget")
+    import re
+    query=urlsplit(url).query
+    if re.search(r"%(?![0-9A-Fa-f]{2})",query):raise ValueError("Invalid percent escape")
+    return parse_qsl(query,keep_blank_values=True,max_num_fields=maximum,errors="strict")
+
+def unique_query(url,maximum=100):
+    result={}
+    for key,value in strict_query_pairs(url,maximum):
+        if key in result:raise ValueError("Duplicate query parameter")
+        result[key]=value
+    return result
+
+def query_without_empty(url):
+    p=urlsplit(url)
+    return urlunsplit(p._replace(query=urlencode([(k,v) for k,v in strict_query_pairs(url) if v!=""])))
+
+def sorted_query(url):
+    p=urlsplit(url)
+    return urlunsplit(p._replace(query=urlencode(sorted(strict_query_pairs(url)))))
+
+def select_query(url,names):
+    p=urlsplit(url)
+    names=frozenset(names)
+    return urlunsplit(p._replace(query=urlencode([(k,v) for k,v in strict_query_pairs(url) if k in names])))
+
+def query_counts(url):
+    from collections import Counter
+    return dict(Counter(k for k,v in strict_query_pairs(url)))
+
+def require_query(url,key):
+    values=[v for k,v in strict_query_pairs(url) if k==key]
+    if len(values)!=1 or not values[0]:raise ValueError("Expected one nonempty query value")
+    return values[0]
+
+def path_and_query(url):
+    p=urlsplit(url)
+    return relative_target(urlunsplit(("","",p.path or "/",p.query,"")))
+
+def origin_allowed(url,allowed):
+    try:return origin(url) in {origin(v) for v in allowed}
+    except (ValueError,TypeError):return False
+
+def without_query(url):
+    return urlunsplit(urlsplit(url)._replace(query=""))

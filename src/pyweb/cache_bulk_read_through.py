@@ -17,3 +17,54 @@ class BulkCache:
                 self.cache.put(key,loaded[key],ttl)
                 values[key]=loaded[key]
         return values
+
+    def validate_keys(self,keys):
+        from itertools import islice
+        if isinstance(keys,str):raise ValueError("Expected keys")
+        keys=tuple(islice(keys,501))
+        if len(keys)>500 or any(not isinstance(k,str) or not k for k in keys):raise ValueError("Invalid keys")
+        return tuple(dict.fromkeys(keys))
+
+    def cached_entries(self,keys):
+        missing=object();result={}
+        for k in self.validate_keys(keys):
+            v=self.cache.get(k,missing)
+            if v is not missing:result[k]=v
+        return result
+
+    def missing_keys(self,keys):
+        keys=self.validate_keys(keys);hits=self.cached_entries(keys)
+        return tuple(k for k in keys if k not in hits)
+
+    def lookup_report(self,keys):
+        keys=self.validate_keys(keys);hits=self.cached_entries(keys)
+        return {"hits":hits,"missing":tuple(k for k in keys if k not in hits)}
+
+    def load_checked(self,keys,loader,*,ttl=60):
+        return self.get_many(self.validate_keys(keys),loader,ttl=ttl)
+
+    def require_cached(self,keys):
+        report=self.lookup_report(keys)
+        if report["missing"]:raise LookupError("Cache entries unavailable")
+        return report["hits"]
+
+    def put_many(self,values,*,ttl=60):
+        if not isinstance(values,dict) or type(ttl) is not int or ttl<1:raise ValueError("Invalid cache write")
+        for k in self.validate_keys(values):self.cache.put(k,values[k],ttl)
+        return len(values)
+
+    def forget_many(self,keys):
+        return {k:self.cache.forget(k) for k in self.validate_keys(keys)}
+
+    def refresh_many(self,keys,loader,*,ttl=60):
+        keys=self.validate_keys(keys)
+        if type(ttl) is not int or ttl<1:raise ValueError("Invalid TTL")
+        values=loader(keys)
+        if not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid loaded keys")
+        self.put_many(values,ttl=ttl)
+        return values
+
+    def warm_report(self,keys,loader,*,ttl=60):
+        keys=self.validate_keys(keys);values=self.load_checked(keys,loader,ttl=ttl)
+        return {"keys":keys,"values":values,"count":len(values)}
+
