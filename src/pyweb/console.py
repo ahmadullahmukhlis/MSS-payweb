@@ -78,6 +78,9 @@ class Command:
     def progress(self,total,*,label='Progress',stream=None,width=24):
         from .cli_progress import Progress
         return Progress(total,label=label,stream=stream,width=width)
+    def spinner(self,label,*,stream=None,interval=0.12,color_mode=None):
+        from .cli_spinner import Spinner
+        return Spinner(label,stream=stream,interval=interval,color_mode=color_mode)
     def status(self,label,*,stream=None,color_mode=None):
         from .cli_progress import status
         return status(label,stream=stream,color_mode=color_mode)
