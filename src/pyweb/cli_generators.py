@@ -94,7 +94,12 @@ def controller_plan(name,args):
     return plan
 
 def model_plan(name,args):
-    return None
+    selected={key for key in MODEL_BUILDERS if getattr(args,key,False)}
+    if not selected:return None
+    plan=model_source_plan(name)
+    for key,builder in MODEL_BUILDERS.items():
+        if key in selected:plan.update(builder(name,args))
+    return plan
 
 def generate_advanced(kind,args):
     if kind not in ("controller","model"):return None
@@ -124,3 +129,15 @@ def request_plan(entity):
     return result
 
 controller_flag("--requests","-R",action="store_true",help="Generate store and update validation models")
+
+def model_source_plan(name):
+    table=table_name(name)
+    return {f"app/models/{name}.py":f"from pyweb import Model\nfrom sqlalchemy.orm import Mapped, mapped_column\nfrom sqlalchemy import String\n\nclass {name}(Model):\n    __tablename__ = {table!r}\n    id: Mapped[int] = mapped_column(primary_key=True)\n    name: Mapped[str] = mapped_column(String(255), nullable=False)\n"}
+
+def migration_plan(name,args):
+    table=table_name(name)
+    stamp=datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    return {f"database/migrations/{stamp}_create_{table}.py":f"import sqlalchemy as sa\n\ndef upgrade(op):\n    op.create_table({table!r}, sa.Column('id', sa.Integer, primary_key=True), sa.Column('name', sa.String(255), nullable=False))\n\ndef downgrade(op):\n    op.drop_table({table!r})\n"}
+
+model_flag("--migration","-m",action="store_true",help="Generate matching reversible migration")
+MODEL_BUILDERS["migration"]=migration_plan
