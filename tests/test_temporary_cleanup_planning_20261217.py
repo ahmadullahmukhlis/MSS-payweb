@@ -17,19 +17,19 @@ def test_cleanup_cutoff():
     assert m.cleanup_cutoff(10,clock=lambda:100)==90
 
 def test_temporary_name():
-    assert not m.temporary_name("../.pyweb-upload-x")
+    assert not m.is_temporary_name("../.pyweb-upload-x")
 
 def test_inspect_candidate(tmp_path):
     d=fixture_disk(tmp_path);assert m.inspect_candidate(d,".pyweb-upload-a",cutoff=20)["bytes"]==3
 
 def test_cleanup_preview(tmp_path):
-    d=fixture_disk(tmp_path);assert len(m.cleanup_preview(d,older_than=10,clock=lambda:30)["candidates"])==1
+    d=fixture_disk(tmp_path);assert len(m.cleanup_plan(d,older_than=10,clock=lambda:30)["candidates"])==1
 
 def test_cleanup_summary():
     assert m.cleanup_summary({"candidates":[{"bytes":3}],"possibly_truncated":False})["bytes"]==3
 
 def test_unchanged_candidates(tmp_path):
-    d=fixture_disk(tmp_path);p=m.cleanup_preview(d,older_than=10,clock=lambda:30);(tmp_path/".pyweb-upload-a").write_bytes(b"newer");assert m.unchanged_candidates(d,p)==()
+    d=fixture_disk(tmp_path);p=m.cleanup_plan(d,older_than=10,clock=lambda:30);(tmp_path/".pyweb-upload-a").write_bytes(b"newer");assert m.unchanged_candidates(d,p)==()
 
 def test_cleanup_changes():
     assert m.cleanup_changes({"candidates":[]},{"candidates":[{"name":"a"}]})["added"]==("a",)

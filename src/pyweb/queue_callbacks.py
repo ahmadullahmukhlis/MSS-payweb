@@ -61,9 +61,13 @@ def settle_locked(session, group):
     return promoted
 
 
-def reconcile(db, limit=100):
+def reconcile(db, limit=100, *, group=None):
     """Find actionable groups, then recheck under a write lock before promotion."""
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid reconciliation limit")
+    if group is not None:
+        import re
+        if not isinstance(group,str) or not re.fullmatch(r"[a-f0-9]{32}",group):
+            raise ValueError("Invalid callback group")
     callback = aliased(Job)
     member = aliased(Job)
 
@@ -78,9 +82,10 @@ def reconcile(db, limit=100):
     ready = or_(and_(callback.chain_step == EVENTS['success'], success | cancelled),
                 and_(callback.chain_step == EVENTS['failure'], failure | success | cancelled),
                 and_(callback.chain_step == EVENTS['finally'], finished))
+    selection=select(callback.group_id).where(callback.state == WAITING,callback.group_id.is_not(None),ready)
+    if group is not None:selection=selection.where(callback.group_id==group)
     with db.transaction() as session:
-        groups = list(session.scalars(select(callback.group_id).where(callback.state == WAITING,
-            callback.group_id.is_not(None), ready).distinct().order_by(callback.group_id).limit(limit)))
+        groups=list(session.scalars(selection.distinct().order_by(callback.group_id).limit(limit)))
     promoted = 0
     for group in groups:
         with db.transaction() as session:

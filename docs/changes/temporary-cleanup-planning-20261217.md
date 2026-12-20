@@ -3,9 +3,9 @@
 Ten operations:
 - `validate_cleanup_policy`
 - `cleanup_cutoff`
-- `temporary_name`
+- `is_temporary_name`
 - `inspect_candidate`
-- `cleanup_preview`
+- `cleanup_plan`
 - `cleanup_summary`
 - `unchanged_candidates`
 - `cleanup_changes`
