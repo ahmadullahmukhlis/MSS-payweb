@@ -7,10 +7,14 @@ def parse_preferences(header):
         token=segments[0].lower()
         if not token:continue
         quality=Decimal(1)
+        seen_quality=False
         for param in segments[1:]:
             key,sep,value=param.partition("=")
-            if key.lower()=="q":
-                if not sep or not re.fullmatch(r"(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)",value):raise ValueError("Invalid quality")
+            if key.strip().lower()=="q":
+                if seen_quality:raise ValueError("Duplicate quality")
+                seen_quality=True
+                value=value.strip()
+                if not sep or not re.fullmatch(r"(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)",value):raise ValueError("Invalid quality")
                 quality=Decimal(value)
         result.append((token,quality,index))
     return result
@@ -34,7 +38,8 @@ def media_quality(header,media):
 def language_quality(header,language):
     return _quality(parse_preferences(header),language.lower(),language_specificity) if header else Decimal(1)
 def encoding_quality(header,encoding):
-    if not header:return Decimal(1)
+    if header is None:return Decimal(1)
+    if not header.strip():return Decimal(1) if encoding.lower()=="identity" else Decimal(0)
     prefs=parse_preferences(header);encoding=encoding.lower()
     if encoding=="identity" and not any(p in ("identity","*") for p,q,i in prefs):return Decimal(1)
     return _quality(prefs,encoding,token_specificity)
