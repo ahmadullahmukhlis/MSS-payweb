@@ -78,6 +78,8 @@ def main(argv=None):
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     for kind in [*GENERATORS,'migration','test']:
         p=sub.add_parser('make:'+kind);p.add_argument('name')
+        from .cli_generators import configure
+        configure(kind,p)
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
@@ -206,7 +208,12 @@ def main(argv=None):
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
         elif cmd=='frontend:list':
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
-        elif cmd.startswith('make:'): print('Created',generate(cmd[5:],args.name))
+        elif cmd.startswith('make:'):
+            from .cli_generators import generate_advanced
+            created=generate_advanced(cmd[5:],args)
+            if created is None: print('Created',generate(cmd[5:],args.name))
+            else:
+                for path in created:print('Created',path)
         elif cmd=='list': parser.print_help()
         elif cmd in ('config:cache','config:clear'):
             from .config_cache import Config

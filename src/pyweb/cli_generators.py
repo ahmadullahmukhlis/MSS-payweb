@@ -1,0 +1,83 @@
+"""Laravel-style generator options, using explicit project-local file plans."""
+import ast
+import datetime
+import keyword
+import re
+from pathlib import Path
+
+CONTROLLER_FLAGS=[]
+MODEL_FLAGS=[]
+MODES={}
+MODEL_BUILDERS={}
+
+def controller_flag(*flags,**kwargs):
+    CONTROLLER_FLAGS.append((flags,kwargs))
+
+def model_flag(*flags,**kwargs):
+    MODEL_FLAGS.append((flags,kwargs))
+
+def configure(kind,parser):
+    for flags,options in (CONTROLLER_FLAGS if kind=="controller" else MODEL_FLAGS if kind=="model" else []):
+        parser.add_argument(*flags,**options)
+
+def identifier(name):
+    if not isinstance(name,str) or not name.isascii() or not name.isidentifier() or keyword.iskeyword(name) or not name[0].isalpha() or len(name)>100:
+        raise ValueError("Invalid generator identifier")
+    return name
+
+def table_name(name):
+    stem=re.sub(r"(?<!^)(?=[A-Z])","_",name).lower()
+    if stem.endswith(("s","x","z","ch","sh")):return stem+"es"
+    if len(stem)>1 and stem.endswith("y") and stem[-2] not in "aeiou":return stem[:-1]+"ies"
+    return stem+"s"
+
+def write_plan(plan,root=None):
+    """Preflight every destination, compile Python and refuse overwrites."""
+    root=Path.cwd() if root is None else Path(root).resolve()
+    if not (root/"main.py").is_file():raise ValueError("Run inside a PyWeb project")
+    targets=[]
+    for name,source in plan.items():
+        relative=Path(name)
+        if relative.is_absolute() or ".." in relative.parts:raise ValueError("Invalid generated path")
+        target=root/relative
+        if not target.resolve().is_relative_to(root) or any(p.is_symlink() for p in (target,*target.parents) if p!=root and p.is_relative_to(root)):
+            raise ValueError("Generated path must not use symlinks")
+        if target.exists():raise FileExistsError(target)
+        if target.suffix==".py":ast.parse(source)
+        targets.append((target,source))
+    created=[]
+    try:
+        for target,source in targets:
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with target.open("x",encoding="utf-8") as stream:
+                created.append(target)
+                stream.write(source)
+    except BaseException:
+        for target in reversed(created):target.unlink(missing_ok=True)
+        raise
+    return [target.relative_to(root) for target in created]
+
+def controller_source(name,mode):
+    methods=[]
+    for action,parameters in MODES[mode]:
+        args=", "+parameters if parameters else ""
+        methods.append(f"    def {action}(self{args}):\n        raise HTTPException(501, \"Implement {action} before enabling this endpoint\")\n")
+    return "from fastapi import HTTPException\n\nclass "+name+":\n"+"\n".join(methods)
+
+def controller_plan(name,args):
+    modes=[mode for mode in MODES if getattr(args,mode,False)]
+    if len(modes)>1:raise ValueError("Choose one controller style")
+    if not modes:return None
+    return {f"app/controllers/{name}.py":controller_source(name,modes[0])}
+
+def model_plan(name,args):
+    return None
+
+def generate_advanced(kind,args):
+    if kind not in ("controller","model"):return None
+    name=identifier(args.name)
+    plan=controller_plan(name,args) if kind=="controller" else model_plan(name,args)
+    return None if plan is None else write_plan(plan)
+
+controller_flag("--resource","-r",action="store_true",help="Generate resource controller")
+MODES["resource"]=(("index",""),("create",""),("store",""),("show","id: int"),("edit","id: int"),("update","id: int"),("destroy","id: int"))
