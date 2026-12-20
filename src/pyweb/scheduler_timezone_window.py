@@ -1,11 +1,14 @@
 from datetime import datetime,time
 from zoneinfo import ZoneInfo
+from itertools import islice
 
 class ExecutionWindow:
     def __init__(self,timezone,start,end,*,weekdays=range(7)):
         self.zone=ZoneInfo(timezone)
-        self.days=frozenset(weekdays)
-        if not self.days or not self.days<=set(range(7)) or not isinstance(start,time) or not isinstance(end,time) or start.tzinfo or end.tzinfo or start==end:raise ValueError("Invalid execution window")
+        try:raw=tuple(islice(weekdays,8))
+        except TypeError as exc:raise ValueError("Invalid weekdays") from exc
+        if not 1<=len(raw)<=7 or any(type(d) is not int or not 0<=d<=6 for d in raw) or len(set(raw))!=len(raw) or not isinstance(start,time) or not isinstance(end,time) or start.tzinfo is not None or end.tzinfo is not None or start==end:raise ValueError("Invalid execution window")
+        self.days=frozenset(raw)
         self.start,self.end=start,end
     def allows(self,instant):
         if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError("Aware datetime required")
@@ -33,6 +36,9 @@ class ExecutionWindow:
         local=self.local_instant(instant)
         if not self.allows(instant):return None
         return (local.weekday()-1)%7 if self.crosses_midnight() and local.time()<self.end else local.weekday()
+
+    def active_day(self,instant):
+        return self.opening_weekday(instant)
 
     def filter_instants(self,instants,maximum=1000):
         from itertools import islice
