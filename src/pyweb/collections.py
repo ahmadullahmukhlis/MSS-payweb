@@ -65,6 +65,12 @@ class Collection:
     def map(self,callback):return Collection(map(callback,self))
     def filter(self,callback=bool):return Collection(filter(callback,self))
     def reject(self,callback):return self.filter(lambda value:not callback(value))
+    def partition_by(self,callback):
+        if not callable(callback):raise TypeError('Expected callback')
+        yes,no=[],[]
+        for value in self:
+            (yes if callback(value) else no).append(value)
+        return Collection((Collection(yes),Collection(no)))
     def flat_map(self,callback):return Collection(chain.from_iterable(map(callback,self)))
     def pluck(self,key):return self.map(_selector(key))
     def where(self,key,value):
