@@ -22,3 +22,11 @@ class VersionedCache:
         prepared=[self.key(k) for k in raw]
         for key in dict.fromkeys(prepared):self.cache.forget(key)
         return len(set(prepared))
+
+    def get_many(self,keys,default=None):
+        """Read distinct logical keys using this version namespace."""
+        if isinstance(keys,(str,bytes)):raise ValueError("Expected key collection")
+        raw=tuple(islice(keys,501))
+        if len(raw)>500:raise ValueError("Too many keys")
+        prepared={key:self.key(key) for key in raw}
+        return {key:self.cache.get(physical,default) for key,physical in prepared.items()}
