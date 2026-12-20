@@ -16,3 +16,68 @@ def integrity_manifest(root,paths,*,max_bytes=16777216):
                 digest.update(chunk)
         result[name]="sha384-"+base64.b64encode(digest.digest()).decode("ascii")
     return result
+
+def validate_asset_names(paths):
+    import re
+    from itertools import islice
+    if isinstance(paths,str):raise ValueError("Expected asset collection")
+    rows=tuple(islice(paths,1001))
+    if not rows or len(rows)>1000 or len(set(rows))!=len(rows) or any(not isinstance(p,str) or len(p)>1024 or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*",p) or any(s in (".","..") for s in p.split("/")) for p in rows):raise ValueError("Invalid asset inventory")
+    return tuple(sorted(rows))
+
+def validate_sri(value):
+    if not isinstance(value,str) or not value.startswith("sha384-"):raise ValueError("Invalid integrity value")
+    try:raw=base64.b64decode(value[7:],validate=True)
+    except ValueError:raise ValueError("Invalid integrity value") from None
+    if len(raw)!=48 or base64.b64encode(raw).decode()!=value[7:]:raise ValueError("Invalid integrity value")
+    return value
+
+def bounded_manifest(root,paths,*,max_bytes=16777216,max_total=67108864):
+    if any(type(v) is not int or not 1<=v<=1073741824 for v in (max_bytes,max_total)):raise ValueError("Invalid budget")
+    root=Path(root).resolve(strict=True);total=0;result={}
+    for name in validate_asset_names(paths):
+        path=(root/name).resolve(strict=True)
+        if not path.is_relative_to(root) or not path.is_file():raise ValueError("Invalid asset")
+        digest=hashlib.sha384();size=0
+        with path.open("rb") as stream:
+            for chunk in iter(lambda:stream.read(65536),b""):
+                size+=len(chunk);total+=len(chunk)
+                if size>max_bytes or total>max_total:raise ValueError("Asset exceeds budget")
+                digest.update(chunk)
+        result[name]="sha384-"+base64.b64encode(digest.digest()).decode()
+    return result
+
+def validate_manifest(manifest):
+    if not isinstance(manifest,dict):raise ValueError("Expected manifest")
+    return {name:validate_sri(manifest[name]) for name in validate_asset_names(manifest)}
+
+def verify_assets(root,manifest,**limits):
+    import hmac
+    expected=validate_manifest(manifest);actual=bounded_manifest(root,expected,**limits)
+    return tuple(k for k in expected if not hmac.compare_digest(expected[k],actual[k]))
+
+def require_integrity(root,manifest,**limits):
+    if verify_assets(root,manifest,**limits):raise ValueError("Asset integrity mismatch")
+    return True
+
+def integrity_changes(previous,current):
+    a,b=map(validate_manifest,(previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def manifest_json(manifest):
+    import json
+    return json.dumps(validate_manifest(manifest),sort_keys=True,separators=(",",":"))
+
+def asset_tag(name,manifest,*,prefix="/assets/"):
+    import re
+    from html import escape
+    name=validate_asset_names([name])[0]
+    if not isinstance(prefix,str) or not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)+",prefix):raise ValueError("Invalid prefix")
+    sri=validate_manifest(manifest)[name];url=escape(prefix+name,quote=True)
+    if name.endswith(".js"):return f'<script type="module" src="{url}" integrity="{sri}" crossorigin="anonymous"></script>'
+    if name.endswith(".css"):return f'<link rel="stylesheet" href="{url}" integrity="{sri}" crossorigin="anonymous">'
+    raise ValueError("Unsupported asset tag")
+
+def release_tags(names,manifest,*,prefix="/assets/"):
+    names=validate_asset_names(names)
+    return tuple(asset_tag(n,manifest,prefix=prefix) for n in names)
