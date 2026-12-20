@@ -14,11 +14,17 @@ class Attachment:
 def attach_files(message,attachments,*,maximum=10485760,count_limit=20):
     if not isinstance(message,EmailMessage) or type(maximum) is not int or maximum<0 or type(count_limit) is not int or count_limit<0: raise ValueError("Invalid attachment budget")
     rows=[]
+    existing=tuple(message.iter_attachments())
     total=0
+    for part in existing:
+        data=part.get_payload(decode=True)
+        if not isinstance(data,bytes):raise ValueError("Unsupported existing attachment")
+        total+=len(data)
+    if total>maximum or len(existing)>count_limit:raise ValueError("Attachment budget exceeded")
     for item in attachments:
         if not isinstance(item,Attachment): raise TypeError("Expected Attachment")
         total+=len(item.content)
-        if total>maximum or len(rows)>=count_limit: raise ValueError("Attachment budget exceeded")
+        if total>maximum or len(existing)+len(rows)>=count_limit: raise ValueError("Attachment budget exceeded")
         rows.append(item)
     for item in rows:
         major,minor=item.media_type.split("/")
