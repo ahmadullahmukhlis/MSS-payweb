@@ -102,6 +102,8 @@ def main(argv=None):
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
+    p=sub.choices['route:list'];p.add_argument('--json',action='store_true');p.add_argument('--method');p.add_argument('--path')
+    p=sub.choices['migrate:status'];p.add_argument('--json',action='store_true');p.add_argument('--pending',action='store_true')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -316,7 +318,8 @@ def main(argv=None):
                 print('Deleted',prune(app.db,args.days),'request records')
             elif cmd=='route:list':
                 from .route_inventory import routes
-                for method,path,name in routes(app.app): print(method,path,name)
+                from .cli_tables import show_records, route_records
+                show_records("Application routes",("Method","URI","Name"),route_records(routes(app.app),method=args.method,path=args.path),as_json=args.json,color_mode=color_mode)
             elif cmd.startswith('migrate'):
                 from .migrations import Migrator
                 m=Migrator(app.db)
@@ -346,7 +349,8 @@ def main(argv=None):
                     print(migration_success(m.upgrade()))
                 elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
                 else:
-                    for name,done in m.status(): print('Applied' if done else 'Pending',name)
+                    from .cli_tables import show_records, migration_records
+                    show_records("Database migrations",("Migration","Status"),migration_records(m.status(),pending=args.pending),as_json=args.json,color_mode=color_mode)
             elif cmd=='db:seed':
                 if args.seeder_class:
                     from .cli_generators import run_seeder
