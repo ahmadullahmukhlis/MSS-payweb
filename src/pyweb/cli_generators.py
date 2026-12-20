@@ -57,13 +57,18 @@ def write_plan(plan,root=None):
         raise
     return [target.relative_to(root) for target in created]
 
-def controller_source(name,mode,model=None):
+def controller_source(name,mode,model=None,requests=None):
     imports='from fastapi import HTTPException\n'
     if model:
         imports+=f'from fastapi import Depends\nfrom pyweb.bindings import model_binding\nfrom app.models.{model} import {model}\n'
+    if requests:
+        imports+=f"from app.requests.Store{requests}Request import Store{requests}Request\nfrom app.requests.Update{requests}Request import Update{requests}Request\n"
     methods=[]
     for action,parameters in MODES[mode]:
         if model and parameters=="id: int":parameters=f"resource: {model} = Depends(resolve)"
+        if requests and action in ("store","update"):
+            schema=("Store" if action=="store" else "Update")+requests+"Request"
+            parameters=f"payload: {schema}"+(", "+parameters if parameters else "")
         args=", "+parameters if parameters else ""
         methods.append(f"    def {action}(self{args}):\n        raise HTTPException(501, \"Implement {action} before enabling this endpoint\")\n")
     body="class "+name+":\n"+"\n".join(methods)
@@ -79,8 +84,14 @@ def controller_plan(name,args):
         model=identifier(model)
         if modes and modes[0] not in ("resource","api"):raise ValueError("Model binding requires resource or API controller")
         if not modes:modes=["resource"]
+    requests=getattr(args,"requests",False)
+    if requests and not modes:modes=["resource"]
+    if requests and modes[0] not in ("resource","api"):raise ValueError("Requests require resource or API controller")
     if not modes:return None
-    return {f"app/controllers/{name}.py":controller_source(name,modes[0],model)}
+    entity=identifier(model or name.removesuffix("Controller") or name) if requests else None
+    plan={f"app/controllers/{name}.py":controller_source(name,modes[0],model,entity)}
+    if entity:plan.update(request_plan(entity))
+    return plan
 
 def model_plan(name,args):
     return None
@@ -104,3 +115,12 @@ controller_flag("--singleton",action="store_true",help="Generate singleton contr
 MODES["singleton"]=(("show",""),("edit",""),("update",""))
 
 controller_flag("--model", "-m", metavar="MODEL",help="Bind member routes to a model through explicit authentication and scope")
+
+def request_plan(entity):
+    result={}
+    for action in ("Store","Update"):
+        name=action+entity+"Request"
+        result[f"app/requests/{name}.py"]="from pydantic import BaseModel, ConfigDict, Field\n\nclass "+name+"(BaseModel):\n    model_config = ConfigDict(extra='forbid')\n    name: str = Field(min_length=1, max_length=255)\n"
+    return result
+
+controller_flag("--requests","-R",action="store_true",help="Generate store and update validation models")
