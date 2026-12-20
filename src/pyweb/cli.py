@@ -94,6 +94,7 @@ def main(argv=None):
     p=sub.add_parser('watchers:prune');p.add_argument('--days',type=int,default=7)
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
+    p=sub.add_parser('config:status',help='Inspect configuration cache metadata');p.add_argument('--json',action='store_true',help='Print cache metadata as JSON')
     p=sub.add_parser('release:check',help='Check local deployment configuration')
     output=p.add_mutually_exclusive_group()
     output.add_argument('--table',action='store_true',help='Display a formatted readiness report')
@@ -295,6 +296,10 @@ def main(argv=None):
             else:
                 from .cli_command_search import find_commands, show_matches
                 show_matches(find_commands(command_inventory(sub),query=args.search,namespace=args.namespace),color_mode=color_mode)
+        elif cmd=='config:status':
+            from .cli_config_status import show_cache_status
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            return show_cache_status(Path.cwd(),as_json=args.json,color_mode=color_mode)
         elif cmd in ('config:cache','config:clear'):
             from .config_cache import Config
             if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')

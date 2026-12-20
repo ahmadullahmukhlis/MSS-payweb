@@ -1,0 +1,3 @@
+# Configuration cache status
+
+Run `pyweb config:status` or `pyweb config:status --json` to inspect cache presence, size, modification time, owner-only permissions and whether any current source JSON file is newer. This is metadata inspection, not content validation or a complete drift check: deleted source files and preserved timestamps are not detected. The collector never reads configuration values. Existing CLI application command discovery can still load configuration as before. Invalid cache file types and insecure permissions return exit code 1. Existing cache creation and clearing commands are unchanged.
