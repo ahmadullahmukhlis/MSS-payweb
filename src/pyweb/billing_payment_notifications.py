@@ -95,3 +95,55 @@ def payment_notification_router(service):
         except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(400,"Invalid event") from None
         return {"received":True,"processed":processed}
     return router
+
+def validate_verification_clock(now):
+    import math
+    if type(now) not in (float,int) or not math.isfinite(now) or not 0<=now<=253402300799:raise ValueError("Invalid verification time")
+    return now
+
+def is_payment_action_event(event):
+    if not isinstance(event,dict) or not isinstance(event.get("type"),str):raise ValueError("Invalid event")
+    return event["type"]=="invoice.payment_action_required"
+
+def validate_notification_payload(payload):
+    if not isinstance(payload,dict) or set(payload)!={"event_id","customer","invoice","payment"}:raise ValueError("Invalid notification payload")
+    return {key:identifier(payload[key],prefix) for key,prefix in (("event_id","evt"),("customer","cus"),("invoice","in"),("payment","pi"))}
+
+def project_action_event(event):
+    if not is_payment_action_event(event):return None
+    data=event.get("data");row=data.get("object") if isinstance(data,dict) else None
+    if not isinstance(row,dict) or row.get("object")!="invoice":raise ValueError("Invalid invoice event")
+    return validate_notification_payload({"event_id":event.get("id"),"customer":row.get("customer"),"invoice":row.get("id"),"payment":row.get("payment_intent")})
+
+def verified_action_payload(body,signature,secret,*,now=None):
+    now=validate_verification_clock(time.time() if now is None else now)
+    return project_action_event(verify(body,signature,secret,now=now))
+
+def notification_key(payload):
+    row=validate_notification_payload(payload)
+    return hashlib.sha256(json.dumps(row,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def notification_metadata(payload):
+    row=validate_notification_payload(payload)
+    return {"event_id":row["event_id"],"invoice":row["invoice"],"payment":row["payment"]}
+
+def delivery_eligible(payload,invoice,intent):
+    row=validate_notification_payload(payload)
+    return isinstance(invoice,dict) and isinstance(intent,dict) and invoice.get("id")==row["invoice"] and invoice.get("customer")==row["customer"] and invoice.get("status")=="open" and invoice.get("payment_intent")==row["payment"] and intent.get("id")==row["payment"] and intent.get("customer")==row["customer"] and intent.get("status")=="requires_action"
+
+def checked_notification_handler(billing,resolve_principal,notify):
+    if not callable(resolve_principal) or not callable(notify):raise TypeError("Callbacks required")
+    def handle(payload):
+        row=validate_notification_payload(payload);principal=resolve_principal(row["customer"])
+        if principal is None:return False
+        billing._permit(principal,row["customer"],"intent:notify")
+        invoice=billing._owned("/invoices",row["invoice"],"in",row["customer"])
+        intent=billing._owned("/payment_intents",row["payment"],"pi",row["customer"])
+        if not delivery_eligible(row,invoice,intent):return False
+        notify(principal,notification_metadata(row))
+        return True
+    return handle
+
+def notification_report(payload):
+    if payload is None:return {"accepted":False,"key":None}
+    return {"accepted":True,"key":notification_key(payload)}
