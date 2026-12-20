@@ -5,3 +5,64 @@ def verify_environment(environ,required,*,nonempty=True):
     missing=[name for name in names if name not in environ or (nonempty and not str(environ[name]).strip())]
     if missing:raise RuntimeError("Missing required environment variables: "+", ".join(sorted(missing)))
     return True
+
+def validate_name(name):
+    if not isinstance(name,str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}",name):raise ValueError("Invalid variable name")
+    return name
+
+def validate_schema(schema):
+    if not isinstance(schema,dict) or not 1<=len(schema)<=100:raise ValueError("Invalid environment schema")
+    for name,rule in schema.items():
+        validate_name(name)
+        if not isinstance(rule,(list,tuple)) or len(rule)!=2 or rule[0] not in ("string","integer","boolean") or type(rule[1]) is not bool:raise ValueError("Invalid variable rule")
+    return {k:tuple(v) for k,v in schema.items()}
+
+def parse_value(value,kind):
+    if not isinstance(value,str) or not 1<=len(value)<=16384 or not value.strip() or "\x00" in value:raise ValueError("Invalid environment value")
+    if kind=="string":return value
+    if kind=="boolean" and value in ("true","false","1","0"):return value in ("true","1")
+    if kind=="integer" and re.fullmatch(r"-?(0|[1-9][0-9]{0,18})",value):
+        number=int(value)
+        if -(2**63)<=number<2**63:return number
+    raise ValueError("Invalid environment value")
+
+def environment_report(environ,schema):
+    missing=[];invalid=[];present=[]
+    for name,(kind,required) in validate_schema(schema).items():
+        if name not in environ:
+            if required:missing.append(name)
+            continue
+        try:parse_value(environ[name],kind)
+        except ValueError:invalid.append(name)
+        else:present.append(name)
+    return {"ready":not missing and not invalid,"missing":tuple(missing),"invalid":tuple(invalid),"present":tuple(present)}
+
+def require_environment(environ,schema):
+    report=environment_report(environ,schema)
+    if not report["ready"]:raise RuntimeError("Environment contract failed")
+    return report
+
+def load_environment(environ,schema):
+    schema=validate_schema(schema);require_environment(environ,schema)
+    return {k:parse_value(environ[k],kind) for k,(kind,_) in schema.items() if k in environ}
+
+def required_names(schema):
+    return tuple(k for k,(_,required) in validate_schema(schema).items() if required)
+
+def merge_schemas(*schemas):
+    if not 1<=len(schemas)<=20:raise ValueError("Invalid schema selection")
+    merged={}
+    for schema in schemas:
+        for k,v in validate_schema(schema).items():
+            if k in merged and merged[k]!=v:raise ValueError("Conflicting variable rule")
+            merged[k]=v
+    return validate_schema(merged)
+
+def schema_changes(previous,current):
+    a,b=map(validate_schema,(previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def require_port(environ,*,name="PORT"):
+    value=load_environment(environ,{validate_name(name):("integer",True)})[name]
+    if not 1<=value<=65535:raise ValueError("Invalid port")
+    return value
