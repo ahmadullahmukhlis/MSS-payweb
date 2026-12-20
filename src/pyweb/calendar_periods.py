@@ -20,3 +20,66 @@ def dates_between(start,end):
 def business_days(start,end,holidays=()):
     excluded=set(holidays)
     return [d for d in dates_between(start,end) if d.weekday()<5 and d not in excluded]
+
+
+def _date_only(value):
+    if type(value) is not date:raise TypeError("Expected calendar date")
+    return value
+
+def is_business_day(day,holidays=(),weekdays=(0,1,2,3,4)):
+    _date_only(day)
+    if not weekdays or any(type(i) is not int or not 0<=i<=6 for i in weekdays):raise ValueError("Invalid workweek")
+    return day.weekday() in weekdays and day not in holidays
+
+def next_business_day(day,holidays=(),weekdays=(0,1,2,3,4)):
+    holidays=frozenset(holidays)
+    for offset in range(1,3661):
+        candidate=_date_only(day)+timedelta(days=offset)
+        if is_business_day(candidate,holidays,weekdays):return candidate
+    raise ValueError("No business day within budget")
+
+def previous_business_day(day,holidays=(),weekdays=(0,1,2,3,4)):
+    holidays=frozenset(holidays)
+    for offset in range(1,3661):
+        candidate=_date_only(day)-timedelta(days=offset)
+        if is_business_day(candidate,holidays,weekdays):return candidate
+    raise ValueError("No business day within budget")
+
+def shift_business_days(day,count,holidays=(),weekdays=(0,1,2,3,4)):
+    _date_only(day)
+    if type(count) is not int or abs(count)>3660:raise ValueError("Invalid business-day count")
+    holidays=frozenset(holidays)
+    step=next_business_day if count>=0 else previous_business_day
+    for _ in range(abs(count)):day=step(day,holidays,weekdays)
+    return day
+
+def business_day_count(start,end,holidays=(),weekdays=(0,1,2,3,4)):
+    holidays=frozenset(holidays)
+    return sum(is_business_day(d,holidays,weekdays) for d in dates_between(_date_only(start),_date_only(end)))
+
+def fiscal_year_start(day,start_month=1):
+    _date_only(day)
+    if type(start_month) is not int or not 1<=start_month<=12:raise ValueError("Invalid fiscal month")
+    return date(day.year-(day.month<start_month),start_month,1)
+
+def fiscal_year_end(day,start_month=1):
+    return add_months(fiscal_year_start(day,start_month),12)-timedelta(days=1)
+
+def fiscal_quarter(day,start_month=1):
+    start=fiscal_year_start(day,start_month)
+    return ((day.year-start.year)*12+day.month-start.month)//3+1
+
+def fiscal_quarter_bounds(day,start_month=1):
+    start=add_months(fiscal_year_start(day,start_month),(fiscal_quarter(day,start_month)-1)*3)
+    return start,add_months(start,3)-timedelta(days=1)
+
+def month_ranges(start,end):
+    _date_only(start)
+    _date_only(end)
+    if not 0<=(end-start).days<=3660:raise ValueError("Invalid date span")
+    cursor=start
+    while cursor<=end:
+        last=min(month_end(cursor),end)
+        yield cursor,last
+        if last==end:break
+        cursor=last+timedelta(days=1)

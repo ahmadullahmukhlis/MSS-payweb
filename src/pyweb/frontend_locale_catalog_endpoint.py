@@ -1,19 +1,81 @@
 from fastapi import APIRouter,HTTPException
 from starlette.responses import JSONResponse
-import json
+import json,re
 
-def catalog_router(catalogs,*,max_bytes=262144):
-    if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid size limit")
-    snapshots={}
+def catalog_router(catalogs,*,max_bytes=262144,max_total_bytes=16777216,maximum=1000,cache_seconds=60):
+    if any(type(v) is not int or v<1 for v in (max_bytes,max_total_bytes,maximum)) or maximum>10000 or type(cache_seconds) is not int or not 0<=cache_seconds<=86400:
+        raise ValueError("Invalid catalog policy")
+    if not isinstance(catalogs,dict) or len(catalogs)>maximum:raise ValueError("Invalid locale inventory")
+    snapshots={};total=0
     for locale,values in catalogs.items():
-        if not isinstance(locale,str) or not locale or not isinstance(values,dict):raise ValueError("Invalid catalog")
+        if not isinstance(locale,str) or not re.fullmatch(r"[A-Za-z0-9]{1,8}(?:[-_][A-Za-z0-9]{1,8}){0,7}",locale) or not isinstance(values,dict):raise ValueError("Invalid catalog")
         if any(not isinstance(k,str) or not isinstance(v,str) for k,v in values.items()):raise ValueError("Flat translation catalog required")
         encoded=json.dumps(values,ensure_ascii=False,allow_nan=False)
-        if len(encoded.encode())>max_bytes:raise ValueError("Catalog exceeds limit")
+        size=len(encoded.encode())
+        if size>max_bytes:raise ValueError("Catalog exceeds limit")
+        total+=size
+        if total>max_total_bytes:raise ValueError("Aggregate catalog budget exceeded")
         snapshots[locale]=json.loads(encoded)
     router=APIRouter(prefix="/frontend/locales")
     @router.get("/{locale}")
     def get(locale:str):
         if locale not in snapshots:raise HTTPException(404,"Unknown locale")
-        return JSONResponse(snapshots[locale],headers={"Cache-Control":"public, max-age=60","X-Content-Type-Options":"nosniff"})
+        return JSONResponse(snapshots[locale],headers={"Cache-Control":f"public, max-age={cache_seconds}","X-Content-Type-Options":"nosniff"})
     return router
+
+def validate_locale(locale):
+    import re
+    if not isinstance(locale,str) or not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2}|-[0-9]{3})?",locale):raise ValueError("Invalid locale")
+    return locale
+
+def validate_catalog(values,*,max_bytes=262144):
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576 or not isinstance(values,dict) or len(values)>10000 or any(not isinstance(k,str) or not 1<=len(k)<=256 or k in ("__proto__","constructor","prototype") or not isinstance(v,str) for k,v in values.items()):raise ValueError("Invalid catalog")
+    raw=json.dumps(values,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    if len(raw)>max_bytes:raise ValueError("Catalog exceeds budget")
+    return json.loads(raw)
+
+def catalog_inventory(catalogs,*,max_bytes=262144):
+    if not isinstance(catalogs,dict) or not 1<=len(catalogs)<=50:raise ValueError("Invalid catalog inventory")
+    return {validate_locale(k):validate_catalog(v,max_bytes=max_bytes) for k,v in catalogs.items()}
+
+def catalog_gaps(catalogs,default):
+    rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
+    return {k:{"missing":tuple(sorted(base.keys()-v.keys())),"extra":tuple(sorted(v.keys()-base.keys()))} for k,v in rows.items()}
+
+def require_catalog_parity(catalogs,default):
+    gaps=catalog_gaps(catalogs,default)
+    if any(r["missing"] or r["extra"] for r in gaps.values()):raise ValueError("Catalog key mismatch")
+    return gaps
+
+def resolve_catalog(catalogs,locale,*,default):
+    rows=catalog_inventory(catalogs);validate_locale(locale);base=rows[validate_locale(default)]
+    if locale not in rows:raise KeyError(locale)
+    return {**base,**rows[locale]}
+
+def catalog_digest(values):
+    import hashlib
+    raw=json.dumps(validate_catalog(values),ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+def catalog_changes(previous,current):
+    a,b=map(validate_catalog,(previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def versioned_catalog_router(catalogs,*,default):
+    from fastapi import Request
+    from starlette.responses import Response
+    rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
+    snapshots={k:validate_catalog({**base,**v}) for k,v in rows.items()}
+    versions={k:'"'+catalog_digest(v)+'"' for k,v in snapshots.items()}
+    router=APIRouter(prefix="/frontend/locales")
+    @router.get("/{locale}")
+    def get(locale:str,request:Request):
+        if locale not in snapshots:raise HTTPException(404,"Unknown locale")
+        headers={"Cache-Control":"public, max-age=60","ETag":versions[locale],"X-Content-Type-Options":"nosniff"}
+        if request.headers.get("if-none-match")==versions[locale]:return Response(status_code=304,headers=headers)
+        return JSONResponse(snapshots[locale],headers=headers)
+    return router
+
+def release_report(catalogs,default):
+    rows=catalog_inventory(catalogs)
+    return {"locales":tuple(sorted(rows)),"gaps":catalog_gaps(rows,default),"versions":{k:catalog_digest(v) for k,v in rows.items()}}
