@@ -82,3 +82,40 @@ def policy_report(policy,channels):
     counts={c:len(rule_matches(policy,c)) for c in channels}
     return {"rules":len(policy.rules),"unmatched":tuple(c for c,n in counts.items() if n==0),"ambiguous":tuple(c for c,n in counts.items() if n>1)}
 
+def validate_channel(channel):
+    if not isinstance(channel,str) or not 1<=len(channel)<=160 or not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*",channel):raise ValueError("Invalid channel")
+    return channel
+
+def matching_rules(policy,channel):
+    validate_channel(channel)
+    return tuple((index,match.groupdict()) for index,(rule,_) in enumerate(policy.rules) if (match:=rule.fullmatch(channel)))
+
+def match_report(policy,channel):
+    matches=matching_rules(policy,channel)
+    return {"count":len(matches),"ambiguous":len(matches)>1,"matched":len(matches)==1}
+
+def register_checked(policy,pattern,authorize):
+    validate_pattern(pattern)
+    probe=ChannelPolicy();probe.register(pattern,authorize)
+    rule=probe.rules[0][0]
+    if any(r.pattern==rule.pattern for r,_ in policy.rules):raise ValueError("Duplicate rule")
+    policy.register(pattern,authorize)
+    return policy
+
+def compile_policy(entries):
+    if not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=100:raise ValueError("Invalid rules")
+    policy=ChannelPolicy()
+    for pattern,authorize in entries:register_checked(policy,pattern,authorize)
+    return policy
+
+def authorize_channel(policy,user,channel):
+    validate_channel(channel)
+    return user is not None and policy(user,channel) is True
+
+def ambiguous_channels(policy,channels):
+    if not isinstance(channels,(list,tuple)) or len(channels)>1000:raise ValueError("Invalid channels")
+    return tuple(c for c in dict.fromkeys(channels) if match_report(policy,c)["ambiguous"])
+
+def require_unambiguous(policy,channels):
+    if ambiguous_channels(policy,channels):raise ValueError("Ambiguous channel policy")
+    return policy
