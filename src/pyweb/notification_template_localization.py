@@ -23,3 +23,41 @@ class LocalizedNotifications:
             if size>max_output:raise ValueError("Notification output exceeded")
             result.append(part)
         return "".join(result)
+
+    def available_locales(self):
+        return tuple(sorted(self.catalog))
+
+    def available_names(self):
+        return tuple(sorted({name for entries in self.catalog.values() for name in entries}))
+
+    def locale_chain(self,locale):
+        token=Translator._locale(locale)
+        return tuple(dict.fromkeys((locale,token,token.split("-")[0],self.fallback)))
+
+    def resolve_template(self,locale,name):
+        for candidate in self.locale_chain(locale):
+            source=self.catalog.get(Translator._locale(candidate),{}).get(name)
+            if source is not None:return Translator._locale(candidate),source
+        raise KeyError(name)
+
+    def render_preferred(self,locale,name,values):
+        return self.render(locale,name,values)
+
+    def missing_names(self,locale):
+        return tuple(sorted(set(self.catalog[self.fallback])-set(self.catalog.get(Translator._locale(locale),{}))))
+
+    def extra_names(self,locale):
+        return tuple(sorted(set(self.catalog.get(Translator._locale(locale),{}))-set(self.catalog[self.fallback])))
+
+    def coverage(self,locale):
+        reference=set(self.catalog[self.fallback])
+        return len(reference & set(self.catalog.get(Translator._locale(locale),{}))),len(reference)
+
+    def with_locale(self,locale,entries):
+        if not isinstance(locale,str) or not locale or not isinstance(entries,dict):raise ValueError("Invalid catalog")
+        locale=Translator._locale(locale)
+        return LocalizedNotifications({**self.catalog,locale:{**self.catalog.get(locale,{}),**entries}},fallback=self.fallback,autoescape=self.environment.autoescape)
+
+    def render_batch(self,locale,messages):
+        if not isinstance(messages,(list,tuple)) or not 1<=len(messages)<=32:raise ValueError("Invalid message batch")
+        return tuple(self.render_preferred(locale,name,values) for name,values in messages)
