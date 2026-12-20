@@ -24,3 +24,55 @@ class CalendarGuard:
     def __call__(self):
         if self.permits(self.clock()): return self.callback()
         return None
+
+
+    def local_date(self,now):
+        if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware datetime required")
+        return now.astimezone(self.zone).date()
+
+    def permits_date(self,day):
+        from datetime import date
+        if type(day) is not date:raise ValueError("Expected calendar date")
+        return day.weekday() in self.days and day not in self.excluded
+
+    def denial_reasons(self,now):
+        day=self.local_date(now)
+        return tuple(reason for condition,reason in ((day.weekday() not in self.days,"weekday"),(day in self.excluded,"excluded_date")) if condition)
+
+    def next_permitted_date(self,day,*,maximum=366):
+        from datetime import timedelta,date
+        if type(day) is not date or type(maximum) is not int or not 1<=maximum<=3660:raise ValueError("Invalid search")
+        for offset in range(1,maximum+1):
+            candidate=day+timedelta(days=offset)
+            if self.permits_date(candidate):return candidate
+        return None
+
+    def previous_permitted_date(self,day,*,maximum=366):
+        from datetime import timedelta,date
+        if type(day) is not date or type(maximum) is not int or not 1<=maximum<=3660:raise ValueError("Invalid search")
+        for offset in range(1,maximum+1):
+            candidate=day-timedelta(days=offset)
+            if self.permits_date(candidate):return candidate
+        return None
+
+    def permitted_dates(self,start,end):
+        from datetime import timedelta,date
+        if type(start) is not date or type(end) is not date or not 0<=(end-start).days<=3660:raise ValueError("Invalid range")
+        return tuple(start+timedelta(days=i) for i in range((end-start).days+1) if self.permits_date(start+timedelta(days=i)))
+
+    def excluded_dates(self,start,end):
+        from datetime import date
+        if type(start) is not date or type(end) is not date or start>end:raise ValueError("Invalid range")
+        return tuple(sorted(d for d in self.excluded if start<=d<=end))
+
+    def with_exclusions(self,days):
+        from datetime import date
+        days=tuple(days)
+        if any(type(day) is not date for day in days):raise ValueError("Invalid excluded date")
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded.union(days),clock=self.clock)
+
+    def with_weekdays(self,weekdays):
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=weekdays,excluded=self.excluded,clock=self.clock)
+
+    def describe(self):
+        return {"timezone":self.zone.key,"weekdays":sorted(self.days),"excluded":[d.isoformat() for d in sorted(self.excluded)]}
