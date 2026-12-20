@@ -1,0 +1,26 @@
+import {attach} from './livewire-dom.mjs';
+const $=id=>document.getElementById(id);
+let token=null, live=null, busy=false;
+const status=message=>{$('status').textContent=message;};
+const headers=()=>token?{Authorization:'Bearer '+token}:{};
+async function api(path,method='GET',data){
+ const response=await fetch('/api/auth/'+path,{method,credentials:'same-origin',redirect:'error',cache:'no-store',headers:{...headers(),'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
+ if(!response.ok)throw Error('Request failed ('+response.status+')');
+ return response.status===204?null:response.json();
+}
+function signedOut(){token=null;live=null;$('counter').replaceChildren();$('identity').textContent='';$('account').textContent='';$('dashboard').hidden=true;$('auth').hidden=false;}
+$('credentials').addEventListener('submit',async event=>{
+ event.preventDefault();if(busy)return;busy=true;status('');
+ const form=event.currentTarget, data=new FormData(form), mode=event.submitter?.value==='register'?'register':'login';
+ const credentials={email:data.get('email'),password:data.get('password')};
+ if(data.get('otp'))credentials.otp=data.get('otp');
+ try{
+  const result=await api(mode,'POST',credentials);token=result.access_token;
+  const user=await api('me');$('identity').textContent='Signed in as '+user.email;$('account').textContent=user.email;
+  $('auth').hidden=true;$('dashboard').hidden=false;form.reset();
+  live=attach($('counter'),'mss_counter',{actions:['increment','reset'],headers,onError:()=>status('Component request failed; sign in again to restart.')});
+  try{await live.mount();}catch{status('Reactive component unavailable. Run pyweb migrate and try again.');}
+ }catch(error){if(token){try{await api('logout','POST');}catch{}}signedOut();status(error.message);}
+ finally{busy=false;}
+});
+$('logout').addEventListener('click',async()=>{if(busy)return;busy=true;try{await api('logout','POST');signedOut();status('');}catch{status('Sign out failed. Please retry.');}finally{busy=false;}});
