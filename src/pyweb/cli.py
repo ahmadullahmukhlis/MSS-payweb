@@ -91,7 +91,11 @@ def main(argv=None):
     p=sub.add_parser('watchers:prune');p.add_argument('--days',type=int,default=7)
     sub.add_parser('config:cache',help='Snapshot application JSON configuration')
     sub.add_parser('config:clear',help='Remove the configuration snapshot')
-    sub.add_parser('release:check',help='Check local deployment configuration')
+    p=sub.add_parser('release:check',help='Check local deployment configuration')
+    output=p.add_mutually_exclusive_group()
+    output.add_argument('--table',action='store_true',help='Display a formatted readiness report')
+    output.add_argument('--json',action='store_true',help='Print structured readiness findings')
+    p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     for kind in [*GENERATORS,'migration','test']:
         p=sub.add_parser('make:'+kind);p.add_argument('name')
@@ -286,9 +290,12 @@ def main(argv=None):
         elif cmd=='release:check':
             from .release import checks
             issues=checks()
+            if args.table or args.json:
+                from .cli_release_dashboard import show_release_report
+                return show_release_report(issues,strict=args.strict,as_json=args.json,color_mode=color_mode)
             for issue in issues: print(issue['level'].upper(), issue['code'], issue['message'])
             if not issues: print('No configuration issues detected; independent review still required')
-            return 1 if any(i['level']=='error' for i in issues) else 0
+            return int(any(i['level']=='error' or (args.strict and i['level']=='warning') for i in issues))
         elif cmd=='about':
             from .cli_about import show_about
             show_about(Path.cwd(),__version__,section=args.only,as_json=args.json,color_mode=color_mode)
