@@ -10,13 +10,18 @@ def digest_stream(stream,algorithm="sha256",chunk_size=65536):
     return h.hexdigest()
 def digest_file(path,algorithm="sha256"):
     with open(path,"rb") as stream:return digest_stream(stream,algorithm)
-def verify_bytes(data,expected,algorithm="sha256"):return hmac.compare_digest(digest_bytes(data,algorithm),expected)
-def verify_file(path,expected,algorithm="sha256"):return hmac.compare_digest(digest_file(path,algorithm),expected)
+def _matches(actual,expected):
+    return isinstance(expected,str) and expected.isascii() and hmac.compare_digest(actual,expected)
+def verify_bytes(data,expected,algorithm="sha256"):return _matches(digest_bytes(data,algorithm),expected)
+def verify_file(path,expected,algorithm="sha256"):return _matches(digest_file(path,algorithm),expected)
 def file_size(path):return Path(path).stat().st_size
 def file_manifest(paths):
     return [{"path":str(p),"size":file_size(p),"sha256":digest_file(p)} for p in paths]
 def verify_manifest(entries):
-    return all(file_size(e["path"])==e["size"] and verify_file(e["path"],e["sha256"]) for e in entries)
+    try:
+        return all(type(e["size"]) is int and e["size"]>=0 and file_size(e["path"])==e["size"] and verify_file(e["path"],e["sha256"]) for e in entries)
+    except (OSError,KeyError,TypeError,ValueError):
+        return False
 def atomic_write(path,data):
     path=Path(path);fd,name=tempfile.mkstemp(dir=path.parent)
     try:

@@ -18,3 +18,35 @@ class RecordingQueue:
         matches=[deepcopy(r) for r in self.records if r[0]==name]
         if len(matches)!=count:raise AssertionError("Unexpected job count")
         return matches
+
+    def snapshot(self):
+        return tuple(deepcopy(self.records))
+
+    def matching(self,name=None,*,delay=None):
+        return tuple(deepcopy(r) for r in self.records if (name is None or r[0]==name) and (delay is None or r[2]==delay))
+
+    def dispatch_count(self,name=None):
+        return len(self.matching(name))
+
+    def payloads(self,name):
+        return tuple(r[1] for r in self.matching(name))
+
+    def assert_not_dispatched(self,name):
+        self.assert_dispatched(name,count=0)
+
+    def assert_payload(self,name,expected):
+        if expected not in self.payloads(name):raise AssertionError("Expected payload absent")
+
+    def assert_delayed(self,name,delay,*,count=1):
+        if len(self.matching(name,delay=delay))!=count:raise AssertionError("Unexpected delayed job count")
+
+    def assert_sequence(self,*names):
+        if tuple(r[0] for r in self.records)!=names:raise AssertionError("Unexpected dispatch sequence")
+
+    def remaining_capacity(self):
+        return self.limit-len(self.records)
+
+    def drain(self):
+        result=self.snapshot()
+        self.records.clear()
+        return result

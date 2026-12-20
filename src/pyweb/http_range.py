@@ -68,3 +68,47 @@ def content_length_matches(headers,size):
 
 def head_metadata(headers):
     return {k:v for k,v in headers.items() if k.lower() not in {"transfer-encoding","trailer"}}
+
+def validate_span(span,size):
+    if not isinstance(span,ByteRange) or type(size) is not int or type(span.start) is not int or type(span.end) is not int or not 0<=span.start<=span.end<size:raise ValueError("Invalid byte span")
+    return span
+
+def parse_bounded_range(header,size,maximum):
+    if type(maximum) is not int or maximum<1 or not isinstance(header,str) or len(header)>128 or not header.isascii():raise ValueError("Invalid range budget")
+    span=parse_range(header,size)
+    if span.length>maximum:raise ValueError("Range exceeds budget")
+    return span
+
+def range_intersection(left,right):
+    start=max(left.start,right.start);end=min(left.end,right.end)
+    return ByteRange(start,end) if start<=end else None
+
+def range_contains(span,offset):
+    return type(offset) is int and span.start<=offset<=span.end
+
+def split_range(span,chunk_size):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576 or span.start<0 or span.end<span.start:raise ValueError("Invalid split")
+    for start in range(span.start,span.end+1,chunk_size):yield ByteRange(start,min(span.end,start+chunk_size-1))
+
+def parse_content_range(value):
+    if not isinstance(value,str) or len(value)>128:raise ValueError("Invalid content range")
+    match=re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+)",value)
+    if not match:raise ValueError("Invalid content range")
+    a,b,size=map(int,match.groups())
+    return validate_span(ByteRange(a,b),size),size
+
+def range_request_header(span):
+    if type(span.start) is not int or type(span.end) is not int or not 0<=span.start<=span.end:raise ValueError("Invalid range")
+    return f"bytes={span.start}-{span.end}"
+
+def remaining_range(size,offset):
+    if type(size) is not int or type(offset) is not int or not 0<=offset<=size:raise ValueError("Invalid offset")
+    return ByteRange(offset,size-1) if offset<size else None
+
+def read_exact_range(stream,span,maximum=1048576):
+    if type(maximum) is not int or maximum<1 or span.length>maximum:raise ValueError("Range exceeds budget")
+    return b"".join(stream_range(stream,span))
+
+def download_headers(size,filename,span=None,*,inline=False):
+    headers=full_headers(size) if span is None else range_headers(validate_span(span,size),size)
+    return {**headers,"Content-Disposition":disposition(filename,inline)}
