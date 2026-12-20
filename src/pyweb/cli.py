@@ -108,6 +108,7 @@ def main(argv=None):
     p=sub.choices['about'];p.add_argument('--json',action='store_true',help='Output application information as JSON');p.add_argument('--only',choices=['environment','application','dependencies'],help='Show a single information section')
     for name in ('migrate','migrate:rollback'):
         sub.choices[name].add_argument('--json',action='store_true',help='Print machine-readable success summary')
+    sub.choices['queue:stats'].add_argument('--table',action='store_true',help='Display a human-readable statistics table')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -123,7 +124,7 @@ def main(argv=None):
     p.add_argument('--min-workers',type=int,default=1);p.add_argument('--max-workers',type=int,default=4)
     p.add_argument('--jobs-per-worker',type=int,default=4);p.add_argument('--interval',type=int,default=5)
     p.add_argument('--down-samples',type=int,default=3);p.add_argument('--grace',type=int,default=60)
-    sub.add_parser('queue:workers')
+    p=sub.add_parser('queue:workers');p.add_argument('--table',action='store_true',help='Display a human-readable worker table');p.add_argument('--limit',type=int,default=100,help='Maximum workers to list (1–100)')
     p=sub.add_parser('queue:pause');p.add_argument('worker')
     p=sub.add_parser('queue:resume');p.add_argument('worker')
     p=sub.add_parser('queue:workers-prune');p.add_argument('--days',type=int,default=7)
@@ -368,7 +369,11 @@ def main(argv=None):
                 else: importlib.import_module('database.seeders').run(app.db)
             elif cmd=='queue:stats':
                 import json
-                print(json.dumps(app.queue.stats(),sort_keys=True))
+                result=app.queue.stats()
+                if args.table:
+                    from .cli_queue_dashboard import stats_table
+                    stats_table(result,color_mode=color_mode)
+                else:print(json.dumps(result,sort_keys=True))
             elif cmd=='queue:group':
                 import json
                 result=app.queue.group_status(args.group)
@@ -378,7 +383,12 @@ def main(argv=None):
                 import json
                 from .queue_supervision import WorkerRegistry
                 registry=WorkerRegistry(app.db)
-                if cmd=='queue:workers':print(json.dumps(registry.listing(),sort_keys=True))
+                if cmd=='queue:workers':
+                    result=registry.listing(limit=args.limit)
+                    if args.table:
+                        from .cli_queue_dashboard import workers_table
+                        workers_table(result,color_mode=color_mode)
+                    else:print(json.dumps(result,sort_keys=True))
                 elif cmd=='queue:workers-prune':print('Deleted',registry.prune(args.days),'worker registrations')
                 elif not registry.pause(args.worker,cmd=='queue:pause'):raise ValueError('Worker not available')
                 else:print('Worker control requested')
