@@ -1,8 +1,8 @@
 from sqlalchemy import inspect
 from itertools import islice
 
-def require_views(db,names,*,schema=None,maximum=1000,exact=False):
-    if type(maximum) is not int or not 1<=maximum<=10000 or type(exact) is not bool:
+def view_inventory(db,names,*,schema=None,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000:
         raise ValueError("Invalid view policy")
     def valid(v):
         return isinstance(v,str) and 1<=len(v)<=256 and bool(v.strip()) and v.isprintable()
@@ -16,9 +16,14 @@ def require_views(db,names,*,schema=None,maximum=1000,exact=False):
         raise ValueError("View names required")
     required=set(rows)
     available=set(inspect(db.engine).get_view_names(schema=schema))
-    if not required<=available:raise ValueError("Required database views missing")
-    if exact and required!=available:raise ValueError("Unexpected database views")
-    return sorted(required)
+    return {"present":sorted(required&available),"missing":sorted(required-available),"extra":sorted(available-required)}
+
+def require_views(db,names,*,schema=None,maximum=1000,exact=False):
+    if type(exact) is not bool:raise ValueError("Invalid view policy")
+    result=view_inventory(db,names,schema=schema,maximum=maximum)
+    if result["missing"]:raise ValueError("Required database views missing")
+    if exact and result["extra"]:raise ValueError("Unexpected database views")
+    return result["present"]
 
 def view_names(db,*,schema=None):
     return tuple(sorted(set(inspect(db.engine).get_view_names(schema=schema))))
