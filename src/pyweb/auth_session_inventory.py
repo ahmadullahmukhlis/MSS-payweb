@@ -1,8 +1,114 @@
-from sqlalchemy import select
+from sqlalchemy import select,func
 from .security import BrowserSession
+import time
 
-def session_count(auth,user_id):
-    from sqlalchemy import func
-    import time
+def session_inventory(auth,user_id,*,clock=time.time):
+    if type(user_id) is not int or not 1<=user_id<2**63 or not callable(clock):raise ValueError("Invalid session inventory policy")
+    stamp=clock()
+    if type(stamp) not in (int,float) or not 0<=stamp<2**63:raise ValueError("Invalid clock")
     with auth.db.transaction() as s:
-        return s.scalar(select(func.count()).select_from(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
+        active,total=s.execute(select(func.count().filter(BrowserSession.expires>int(stamp)),func.count()).where(BrowserSession.user_id==user_id)).one()
+    return {"active":active,"expired":total-active,"total":total}
+
+def session_count(auth,user_id,*,clock=time.time):
+    return session_inventory(auth,user_id,clock=clock)["active"]
+
+def validate_inventory(uid,now,limit):
+    if type(uid) is not int or not 1<=uid<2**63 or type(now) is not int or now<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid inventory bounds")
+    return uid,now,limit
+
+def inventory_clock(clock):
+    import math
+    value=clock()
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=253402300799:raise ValueError("Invalid clock")
+    return int(value)
+
+def expiry_page(auth,uid,*,now,limit=100):
+    validate_inventory(uid,now,limit)
+    with auth.db.transaction() as s:
+        rows=tuple(s.scalars(select(BrowserSession.expires).where(BrowserSession.user_id==uid,BrowserSession.expires>now).order_by(BrowserSession.expires).limit(limit+1)))
+    if len(rows)>limit+1 or any(type(v) is not int or v<=now for v in rows):raise ValueError("Invalid expiry result")
+    return {"expires":rows[:limit],"truncated":len(rows)>limit,"as_of":now}
+
+def remaining_lifetimes(page):
+    now=page["as_of"];validate_inventory(1,now,1)
+    return tuple(max(0,v-now) for v in page["expires"])
+
+def expiry_buckets(page,*,soon=300):
+    if type(soon) is not int or not 1<=soon<=86400:raise ValueError("Invalid window")
+    remaining=remaining_lifetimes(page)
+    return {"within_window":sum(v<=soon for v in remaining),"beyond_window":sum(v>soon for v in remaining)}
+
+def expiry_report(page,*,soon=300):
+    rows=remaining_lifetimes(page)
+    return {"observed":len(rows),"truncated":page["truncated"],"as_of":page["as_of"],"next_expiry_seconds":min(rows,default=None),**expiry_buckets(page,soon=soon)}
+
+def require_complete_inventory(page):
+    if page["truncated"] is not False:raise ValueError("Inventory truncated")
+    return page
+
+def authorized_inventory(auth,uid,*,actor,authorize,clock,limit=100):
+    now=inventory_clock(clock);validate_inventory(uid,now,limit)
+    if actor is None or not callable(authorize) or authorize(actor,uid) is not True:raise PermissionError("Inventory denied")
+    return expiry_page(auth,uid,now=now,limit=limit)
+
+def inventory_report(auth,uid,*,actor,authorize,clock,limit=100,soon=300):
+    return expiry_report(authorized_inventory(auth,uid,actor=actor,authorize=authorize,clock=clock,limit=limit),soon=soon)
+
+def expiry_inventory_router(auth,*,clock=None,limit=100,soon=300):
+    import time
+    from fastapi import APIRouter,Depends,Response
+    clock=time.time if clock is None else clock
+    validate_inventory(1,0,limit)
+    if type(soon) is not int or not 1<=soon<=86400:raise ValueError("Invalid window")
+    router=APIRouter(prefix="/auth/session",tags=["auth"])
+    @router.get("/expiry-inventory")
+    def inventory(response:Response,user=Depends(auth.current_user)):
+        response.headers["Cache-Control"]="no-store"
+        return expiry_report(expiry_page(auth,user["id"],now=inventory_clock(clock),limit=limit),soon=soon)
+    return router
+
+def validate_user_id(user_id):
+    if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
+    return user_id
+
+def authorize_inventory(actor,user_id,authorize):
+    validate_user_id(user_id)
+    if actor is None or not callable(authorize) or authorize(actor,user_id) is not True:raise PermissionError("Session inventory denied")
+    return user_id
+
+def session_expiries(auth,user_id,*,actor,authorize,limit=100,clock=None):
+    import time
+    authorize_inventory(actor,user_id,authorize)
+    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid session limit")
+    now=inventory_clock(time.time if clock is None else clock)
+    with auth.db.transaction() as s:
+        rows=list(s.scalars(select(BrowserSession.expires).where(BrowserSession.user_id==user_id,BrowserSession.expires>now).order_by(BrowserSession.expires).limit(limit+1)))
+    return {"expires":tuple(rows[:limit]),"now":now,"truncated":len(rows)>limit}
+
+def sample_remaining_lifetimes(page):
+    return tuple(max(0,v-page["now"]) for v in page["expires"])
+
+def expiry_bounds(page):
+    rows=page["expires"]
+    return (min(rows),max(rows)) if rows else None
+
+def expiring_count(page,within):
+    if type(within) is not int or within<0:raise ValueError("Invalid expiry window")
+    return sum(v<=within for v in sample_remaining_lifetimes(page))
+
+def expiry_sample_report(page,*,within=300):
+    return {"sample_count":len(page["expires"]),"bounds":expiry_bounds(page),"expiring":expiring_count(page,within),"truncated":page["truncated"]}
+
+def authorized_session_report(auth,user_id,*,actor,authorize,limit=100,within=300,clock=None):
+    return expiry_sample_report(session_expiries(auth,user_id,actor=actor,authorize=authorize,limit=limit,clock=clock),within=within)
+
+def require_complete_expiry_sample(page):
+    if page["truncated"] is not False:raise RuntimeError("Session inventory incomplete")
+    return page
+
+def require_session_capacity(page,maximum):
+    if type(maximum) is not int or maximum<1:raise ValueError("Invalid capacity")
+    require_complete_expiry_sample(page)
+    if len(page["expires"])>=maximum:raise RuntimeError("Session capacity reached")
+    return maximum-len(page["expires"])

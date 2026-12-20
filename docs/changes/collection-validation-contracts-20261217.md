@@ -2,7 +2,7 @@
 
 Ten operations:
 - `validate_count`
-- `duplicate_indices`
+- `bounded_duplicate_indices`
 - `missing_keys`
 - `unexpected_keys`
 - `key_report`

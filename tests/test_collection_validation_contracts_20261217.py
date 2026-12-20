@@ -5,7 +5,7 @@ def test_validate_count():
     assert m.validate_count([1,2],1,2)
 
 def test_duplicate_indices():
-    assert m.duplicate_indices([[1],[2],[1]])==(2,)
+    assert m.bounded_duplicate_indices([[1],[2],[1]])==(2,)
 
 def test_missing_keys():
     assert m.missing_keys({"a":1},["a","b"])==("b",)
