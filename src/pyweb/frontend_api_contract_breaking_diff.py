@@ -7,6 +7,35 @@ def removed_operations(previous,current):
     renamed=sorted(key for key in old.keys()&new.keys() if old[key]!=new[key])
     return {"removed":[{"path":p,"method":m} for p,m in removed],"renamed":[{"path":p,"method":m,"before":old[p,m],"after":new[p,m]} for p,m in renamed]}
 
+
+def breaking_changes(previous,current):
+    """Compare inline operation parameters and response-code declarations.
+
+    References are not resolved; request-body schemas are not compared.
+    """
+    result=removed_operations(previous,current)
+    methods={"get","post","put","patch","delete","head","options","trace"}
+    required=[];responses=[];bodies=[]
+    def params(items,operation):
+        out={}
+        for p in [*items.get("parameters",[]),*operation.get("parameters",[])]:
+            if "$ref" in p:continue
+            out[(p["in"],p["name"])]=p.get("required") is True
+        return out
+    for path in sorted(previous["paths"].keys()&current["paths"].keys()):
+        old,new=previous["paths"][path],current["paths"][path]
+        for method in sorted(old.keys()&new.keys()&methods):
+            a,b=old[method],new[method]
+            before,after=params(old,a),params(new,b)
+            for location,name in sorted(after):
+                if after[location,name] and not before.get((location,name),False):
+                    required.append({"path":path,"method":method,"in":location,"name":name})
+            for status in sorted(a.get("responses",{}).keys()-b.get("responses",{}).keys()):
+                responses.append({"path":path,"method":method,"status":status})
+            if b.get("requestBody",{}).get("required") is True and a.get("requestBody",{}).get("required") is not True:
+                bodies.append({"path":path,"method":method})
+    return {**result,"required_parameters":required,"removed_responses":responses,"required_bodies":bodies}
+
 def operation_map(schema):
     methods={"get","post","put","patch","delete","head","options","trace"}
     return {(path,method):op for path,items in schema["paths"].items() for method,op in items.items() if method in methods}
@@ -28,7 +57,16 @@ def required_parameters(operation):
 
 def new_required_parameters(previous,current):
     a,b=operation_map(previous),operation_map(current)
-    return {k:tuple(sorted(required_parameters(b[k])-required_parameters(a[k]))) for k in sorted(a.keys()&b.keys()) if required_parameters(b[k])-required_parameters(a[k])}
+    def effective(schema,key,operation):
+        path,_=key
+        rows=[*schema["paths"][path].get("parameters",[]),*operation.get("parameters",[])]
+        if any("$ref" in p for p in rows):raise ValueError("Resolve parameter references first")
+        return required_parameters({"parameters":list({(p["in"],p["name"]):p for p in rows}.values())})
+    out={}
+    for k in sorted(a.keys()&b.keys()):
+        diff=effective(current,k,b[k])-effective(previous,k,a[k])
+        if diff:out[k]=tuple(sorted(diff))
+    return out
 
 def required_body_changes(previous,current):
     a,b=operation_map(previous),operation_map(current)
