@@ -87,3 +87,6 @@ MODES["api"]=(("index",""),("store",""),("show","id: int"),("update","id: int"),
 
 controller_flag("--invokable","-i",action="store_true",help="Generate single-action callable controller")
 MODES["invokable"]=(("__call__",""),)
+
+controller_flag("--singleton",action="store_true",help="Generate singleton controller without member identifier")
+MODES["singleton"]=(("show",""),("edit",""),("update",""))
