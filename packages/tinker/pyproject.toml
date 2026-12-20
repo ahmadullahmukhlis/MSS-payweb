@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "mss-pyweb-tinker"
+version = "0.4.0a3"
+description = "Trusted local interactive application console"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["mss-pyweb==0.4.0a3"]
+[project.scripts]
+pyweb-tinker = "mss_pyweb_tinker.shell:main"
+[tool.setuptools.packages.find]
+where = ["src"]
