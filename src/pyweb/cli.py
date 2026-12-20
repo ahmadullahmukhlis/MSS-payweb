@@ -100,6 +100,7 @@ def main(argv=None):
         p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
+        p.add_argument('--no-banner',action='store_true',help='Suppress the startup summary')
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
@@ -283,11 +284,14 @@ def main(argv=None):
             process=None
             if getattr(args,'with_frontend',False):
                 if not Path('frontend/node_modules').exists(): raise ValueError('Run npm install in frontend first')
-                proxy_host='127.0.0.1' if args.host=='0.0.0.0' else ('::1' if args.host=='::' else args.host)
-                if ':' in proxy_host: proxy_host=f'[{proxy_host}]'
-                env={**os.environ,'PYWEB_API_URL':f'http://{proxy_host}:{args.port}'}
+                from .cli_server_display import server_url
+                env={**os.environ,'PYWEB_API_URL':server_url(args.host,args.port)}
                 process=subprocess.Popen(['npm','run','dev'],cwd='frontend',env=env,start_new_session=True)
-            try: uvicorn.run('main:app',host=args.host,port=args.port,reload=cmd=='dev')
+            try:
+                if not args.no_banner:
+                    from .cli_server_display import show_server_start
+                    show_server_start(args.host,args.port,reload=cmd=='dev',frontend=getattr(args,'with_frontend',False),color_mode=color_mode)
+                uvicorn.run('main:app',host=args.host,port=args.port,reload=cmd=='dev')
             finally:
                 if process:
                     import signal
