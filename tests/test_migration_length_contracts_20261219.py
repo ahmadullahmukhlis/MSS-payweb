@@ -16,7 +16,7 @@ def test_validate_lengths():
     with pytest.raises(ValueError):m.validate_lengths({"a":True})
 
 def test_length_mismatches():
-    assert m.length_mismatches({"a":10},{"a":20})["a"]["expected"]==20
+    assert m.length_risk_mismatches({"a":10},{"a":20})["a"]["expected"]==20
 
 def test_bounded_columns():
     assert m.bounded_columns({"a":10,"b":None})=={"a":10}
@@ -31,10 +31,10 @@ def test_widening_columns():
     assert m.widening_columns({"a":10},{"a":20})==("a",)
 
 def test_length_report():
-    assert m.length_report(db(),"items",{"name":20})["narrowing"]==("name",)
+    assert m.length_risk_report(db(),"items",{"name":20})["narrowing"]==("name",)
 
 def test_require_no_narrowing():
     with pytest.raises(ValueError):m.require_no_narrowing(db(),"items",{"name":20})
 
 def test_require_length_report():
-    assert not m.require_length_report(db(),"items",{"name":30})["mismatches"]
+    assert not m.require_length_risk_report(db(),"items",{"name":30})["mismatches"]

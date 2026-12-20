@@ -3,14 +3,14 @@
 Ten implementation operations:
 - `length_inventory`
 - `validate_lengths`
-- `length_mismatches`
+- `length_risk_mismatches`
 - `bounded_columns`
 - `unbounded_columns`
 - `narrowing_columns`
 - `widening_columns`
-- `length_report`
+- `length_risk_report`
 - `require_no_narrowing`
-- `require_length_report`
+- `require_length_risk_report`
 
 Run `python -m pytest -q tests/test_migration_length_contracts_20261219.py`. CI pending.
 
