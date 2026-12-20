@@ -9,7 +9,8 @@ def compare_assignment(features,actor,name,subject,*,expected,enabled,authorize)
     Assignments.validate(name,subject)
     if name not in features.definitions or type(expected) is not bool or (enabled is not None and type(enabled) is not bool):
         raise ValueError("Invalid conditional assignment")
-    if actor is None or authorize(actor,name,subject,enabled) is not True:
+    from .orm_tools import sync_call
+    if actor is None or sync_call(authorize,actor,name,subject,enabled) is not True:
         raise PermissionError("Assignment denied")
     predicate=(FeatureAssignment.feature==name,FeatureAssignment.subject==subject,FeatureAssignment.enabled==expected)
     with features.db.transaction() as session:
