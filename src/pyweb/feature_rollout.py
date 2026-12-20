@@ -39,3 +39,49 @@ class FeatureRollout:
             if row is not None:
                 return row.enabled
         return self.bucket(feature, subject) < basis_points
+
+    def with_namespace(self,namespace):
+        return FeatureRollout(self.db,namespace=namespace)
+
+    def bucket_percent(self,feature,subject):
+        return self.bucket(feature,subject)/100
+
+    def cohort(self,feature,subjects,basis_points):
+        if type(basis_points) is not int or not 0<=basis_points<=10000:raise ValueError("Invalid rollout rate")
+        return tuple(s for s,b in self.buckets(feature,subjects).items() if b<basis_points)
+
+    def excluded_cohort(self,feature,subjects,basis_points):
+        selected=set(self.cohort(feature,subjects,basis_points))
+        return tuple(s for s in subjects if s not in selected)
+
+    def assignment_override(self,feature,subject):
+        Assignments.validate(feature,subject)
+        with self.db.transaction() as session:
+            row=session.get(FeatureAssignment,(feature,subject))
+            return None if row is None else row.enabled
+
+    def decision(self,feature,subject,*,basis_points,eligible=True):
+        if type(basis_points) is not int or not 0<=basis_points<=10000 or type(eligible) is not bool:raise ValueError("Invalid rollout policy")
+        bucket=self.bucket(feature,subject)
+        if not eligible:return {"enabled":False,"reason":"ineligible","bucket":bucket}
+        override=self.assignment_override(feature,subject)
+        return {"enabled":bucket<basis_points if override is None else override,"reason":"bucket" if override is None else "override","bucket":bucket}
+
+    def evaluate_many(self,feature,subjects,*,basis_points,eligible=True):
+        self.buckets(feature,subjects)
+        return {s:self.decision(feature,s,basis_points=basis_points,eligible=eligible) for s in subjects}
+
+    def cohort_change(self,feature,subjects,old,new):
+        previous=set(self.cohort(feature,subjects,old))
+        current=set(self.cohort(feature,subjects,new))
+        return {"added":tuple(s for s in subjects if s in current-previous),"removed":tuple(s for s in subjects if s in previous-current)}
+
+    def cohort_summary(self,feature,subjects,basis_points):
+        count=len(self.cohort(feature,subjects,basis_points))
+        return {"total":len(subjects),"included":count,"excluded":len(subjects)-count}
+
+    def bucket_histogram(self,feature,subjects,groups=10):
+        if type(groups) is not int or not 1<=groups<=100:raise ValueError("Invalid group count")
+        counts=[0]*groups
+        for bucket in self.buckets(feature,subjects).values():counts[bucket*groups//10000]+=1
+        return tuple(counts)
