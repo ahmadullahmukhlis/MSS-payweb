@@ -426,7 +426,11 @@ class Database:
                 conn.isolation_level=None
                 conn.execute('PRAGMA foreign_keys=ON')
             @event.listens_for(self.engine,'begin')
-            def sqlite_begin(connection): connection.exec_driver_sql('BEGIN')
+            def sqlite_begin(connection):
+                mode=connection.get_execution_options().get('pyweb_sqlite_begin_mode','DEFERRED')
+                if mode not in ('DEFERRED','IMMEDIATE','EXCLUSIVE'):
+                    raise ValueError('Invalid SQLite transaction mode')
+                connection.exec_driver_sql('BEGIN' if mode=='DEFERRED' else 'BEGIN '+mode)
         self.Session=sessionmaker(bind=self.engine,expire_on_commit=False)
     @contextmanager
     def transaction(self):
