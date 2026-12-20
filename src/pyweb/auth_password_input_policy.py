@@ -56,12 +56,14 @@ class PasswordPolicy:
     def require_changed(self,password,*,matches_current,blocklist=None):
         if not callable(matches_current):raise TypeError("Current password checker required")
         checked=self.validate(password,blocklist=blocklist)
-        result=matches_current(checked)
+        from .orm_tools import sync_call
+        result=sync_call(matches_current,checked)
         if result is not False:raise ValueError("Choose a different password")
         return checked
 
     def validate_with_checks(self,password,*,blocklist=None,checks=()):
         if not isinstance(checks,(list,tuple)) or len(checks)>20 or any(not callable(c) for c in checks):raise ValueError("Invalid password checks")
         checked=self.validate(password,blocklist=blocklist)
-        if not all(check(checked) is True for check in checks):raise ValueError("Password policy check failed")
+        from .orm_tools import sync_call
+        if not all(sync_call(check,checked) is True for check in checks):raise ValueError("Password policy check failed")
         return checked
