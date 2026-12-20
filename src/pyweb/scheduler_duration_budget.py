@@ -17,3 +17,16 @@ class DurationBudget:
         if not isinstance(estimate,timedelta) or estimate<timedelta(0):
             raise ValueError("Invalid estimate")
         return not self.exhausted(elapsed) and estimate<=self.remaining(elapsed)
+
+    def deadline(self,started):
+        from datetime import datetime,timezone
+        if not isinstance(started,datetime) or started.utcoffset() is None:raise ValueError("Aware start required")
+        return started.astimezone(timezone.utc)+self.maximum
+
+    def remaining_at(self,started,now):
+        from datetime import datetime,timezone
+        deadline=self.deadline(started)
+        if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware instant required")
+        instant=now.astimezone(timezone.utc)
+        if instant<started.astimezone(timezone.utc):raise ValueError("Instant precedes start")
+        return max(timedelta(0),deadline-instant)
