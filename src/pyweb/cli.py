@@ -151,9 +151,12 @@ def main(argv=None):
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
     p=sub.add_parser('db:check',help='Probe the configured database');p.add_argument('--table',action='store_true',help='Display a human-readable database health report')
     p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('--summary',action='store_true',help='Add a formatted execution summary');p.add_argument('arguments',nargs=argparse.REMAINDER)
-    p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60)
+    p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60,help='Retry-After in seconds')
+    p.add_argument('--duration',type=int,help='Automatically expire maintenance after this many seconds')
     sub.add_parser('up',help='Disable maintenance mode')
     sub.add_parser('maintenance:status')
+    for name in ('down','up','maintenance:status'):
+        sub.choices[name].add_argument('--table',action='store_true',help='Display a human-readable maintenance report')
     p=sub.add_parser('completion',help='Print static shell completion script');p.add_argument('shell',choices=['bash','zsh','fish'])
     if Path('main.py').is_file():
         sys.path.insert(0,str(Path.cwd()))
@@ -176,9 +179,13 @@ def main(argv=None):
             from .maintenance import Maintenance
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             maintenance=Maintenance()
-            if cmd=='down':maintenance.down(args.retry)
+            if cmd=='down':maintenance.down(args.retry,duration=args.duration)
             elif cmd=='up':maintenance.up()
-            print(json.dumps(maintenance.status()))
+            state=maintenance.status()
+            if args.table:
+                from .cli_maintenance_dashboard import show_maintenance
+                show_maintenance(state,color_mode=color_mode)
+            else:print(json.dumps(state))
         elif cmd=='completion':
             from .cli_shell_completion import shell_completion
             print(shell_completion(args.shell,sub.choices))
