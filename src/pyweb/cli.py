@@ -160,6 +160,8 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-recovery-test',help='Test recovery of an encrypted SQLite backup in isolation')
+    p.add_argument('source');p.add_argument('--key-file',required=True);p.add_argument('--workspace',required=True);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-encrypted-run',help='Create an encrypted backup and authenticated manifest')
     p.add_argument('directory');p.add_argument('--key-file',required=True);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-bundle-verify',help='Authenticate an encrypted backup bundle without writing plaintext')
@@ -332,6 +334,9 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd=='db:backup-recovery-test':
+            from .cli_recovery_drill import show_drill
+            return show_drill(args.source,args.key_file,args.workspace,as_json=args.json)
         elif cmd=='db:backup-encrypted-run':
             from .config import Settings
             from sqlalchemy.engine import make_url
