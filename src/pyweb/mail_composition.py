@@ -2,19 +2,24 @@ from email.message import EmailMessage
 from email.headerregistry import Address
 from email.utils import make_msgid
 import mimetypes,re
+import unicodedata
 def _address(value):
-    if not isinstance(value,str) or any(c in value for c in '\r\n'):raise ValueError('Invalid address')
+    if not isinstance(value,str) or not 1<=len(value)<=512 or any(ord(c)<32 or ord(c)==127 for c in value):raise ValueError('Invalid address')
     parsed=Address(addr_spec=value)
     if not parsed.domain or not parsed.username:raise ValueError('Invalid address')
     return str(parsed)
 class Mail:
-    def __init__(self,sender,subject,body=''):
+    def __init__(self,sender,subject,body='',*,max_attachment_bytes=20*1024*1024):
+        if type(max_attachment_bytes) is not int or not 0<=max_attachment_bytes<=100*1024*1024:raise ValueError('Invalid attachment budget')
+        self._attachment_bytes=0
+        self._max_attachment_bytes=max_attachment_bytes
         self.message=EmailMessage()
         self.message['From']=_address(sender)
         self.message['Subject']=subject
         self.message.set_content(body)
         self._bcc=[]
     def _recipients(self,header,values):
+        if len(values)>100:raise ValueError('Too many recipients')
         values=[_address(v) for v in values]
         if header in self.message:del self.message[header]
         self.message[header]=', '.join(values)
@@ -22,21 +27,26 @@ class Mail:
     def to(self,*values):return self._recipients('To',values)
     def cc(self,*values):return self._recipients('Cc',values)
     def bcc(self,*values):
+        if len(values)>100:raise ValueError('Too many recipients')
         self._bcc=[_address(v) for v in values];return self
     def reply_to(self,value):return self._recipients('Reply-To',[value])
     def html(self,value):
         self.message.add_alternative(value,subtype='html');return self
     def attach(self,name,data,media_type=None):
         if not isinstance(data,bytes) or len(data)>10*1024*1024:raise ValueError('Invalid attachment')
-        if not name or any(c in name for c in '/\\\r\n'):raise ValueError('Invalid filename')
+        if not isinstance(name,str) or not 1<=len(name)<=200 or name in ('.','..') or any(c in '/\\' or unicodedata.category(c).startswith('C') for c in name):raise ValueError('Invalid filename')
         media_type=media_type or mimetypes.guess_type(name)[0] or 'application/octet-stream'
+        if not isinstance(media_type,str) or not re.fullmatch(r'[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+',media_type):raise ValueError('Invalid media type')
+        if self._attachment_bytes+len(data)>self._max_attachment_bytes:raise ValueError('Attachment budget exceeded')
         main,sub=media_type.split('/',1)
-        self.message.add_attachment(data,maintype=main,subtype=sub,filename=name);return self
+        self.message.add_attachment(data,maintype=main,subtype=sub,filename=name)
+        self._attachment_bytes+=len(data)
+        return self
     def message_id(self):
         if 'Message-ID' not in self.message:self.message['Message-ID']=make_msgid()
         return str(self.message['Message-ID'])
     def priority(self,value):
-        if value not in (1,3,5):raise ValueError('Invalid priority')
+        if type(value) is not int or value not in (1,3,5):raise ValueError('Invalid priority')
         self.message.replace_header('X-Priority',str(value)) if 'X-Priority' in self.message else self.message.__setitem__('X-Priority',str(value))
         return self
     def recipients(self):
@@ -48,3 +58,55 @@ class Mail:
         self.message_id()
         return smtp.send_message(self.message,to_addrs=recipients)
     def preview(self):return {'subject':str(self.message['Subject']),'recipients':len(self.recipients()),'attachments':sum(1 for _ in self.message.iter_attachments())}
+
+
+    def clear_recipients(self):
+        for header in ("To","Cc","Bcc"):
+            if header in self.message:del self.message[header]
+        self._bcc=[]
+        return self
+
+    def envelope(self):
+        return {"sender":self.message["From"].addresses[0].addr_spec,"recipients":self.recipients()}
+
+    def attachment_names(self):
+        return tuple(part.get_filename() for part in self.message.iter_attachments())
+
+    def attachment_size(self):
+        return sum(len(part.get_payload(decode=True) or b"") for part in self.message.iter_attachments())
+
+    def enforce_attachment_budget(self,maximum):
+        if type(maximum) is not int or maximum<0:raise ValueError("Invalid attachment budget")
+        if self.attachment_size()>maximum:raise ValueError("Attachment budget exceeded")
+        return self
+
+    def plain_body(self):
+        part=self.message.get_body(preferencelist=("plain",))
+        return part.get_content() if part else None
+
+    def html_body(self):
+        part=self.message.get_body(preferencelist=("html",))
+        return part.get_content() if part else None
+
+    def unsubscribe(self,url):
+        from urllib.parse import urlsplit
+        if not isinstance(url,str) or any(c.isspace() or ord(c)<32 or c in "<>\\" for c in url):raise ValueError("Invalid unsubscribe URL")
+        parsed=urlsplit(url)
+        if parsed.scheme!="https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:raise ValueError("Expected HTTPS unsubscribe URL")
+        value="<"+url+">"
+        if "List-Unsubscribe" in self.message:self.message.replace_header("List-Unsubscribe",value)
+        else:self.message["List-Unsubscribe"]=value
+        return self
+
+    def one_click_unsubscribe(self,url):
+        self.unsubscribe(url)
+        header="List-Unsubscribe-Post"
+        if header in self.message:self.message.replace_header(header,"List-Unsubscribe=One-Click")
+        else:self.message[header]="List-Unsubscribe=One-Click"
+        return self
+
+    def in_reply_to(self,message_id):
+        if not isinstance(message_id,str) or not re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>",message_id):raise ValueError("Invalid message ID")
+        if "In-Reply-To" in self.message:self.message.replace_header("In-Reply-To",message_id)
+        else:self.message["In-Reply-To"]=message_id
+        return self
