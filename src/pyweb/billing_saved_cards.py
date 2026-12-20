@@ -96,3 +96,62 @@ class SavedCards(IntentBilling):
             raise BillingError("Confirmation uncertain; reconcile provider state") from None
         result=self._owned("/payment_intents",payment,"pi",customer)
         return checked(result)
+
+def validate_month(year,month):
+    if type(year) is not int or not 2000<=year<=9999 or type(month) is not int or not 1<=month<=12:raise ValueError("Invalid calendar month")
+    return year,month
+
+def card_metadata(row):
+    method=identifier(row["id"],"pm")
+    # Reuse the existing strict card serializer with trusted projected metadata.
+    return SavedCards._card({"id":method,"customer":"projected","type":"card","card":row},"projected",method)
+
+def months_remaining(row,*,year,month):
+    validate_month(year,month);row=card_metadata(row)
+    return (row["exp_year"]-year)*12+row["exp_month"]-month
+
+def expiry_status(row,*,year,month,warning_months=2):
+    if type(warning_months) is not int or not 0<=warning_months<=24:raise ValueError("Invalid warning window")
+    remaining=months_remaining(row,year=year,month=month)
+    return "expired" if remaining<0 else "expiring" if remaining<=warning_months else "valid"
+
+def expiry_metadata(row,*,year,month,warning_months=2):
+    row=card_metadata(row)
+    return {"id":row["id"],"brand":row["brand"],"exp_month":row["exp_month"],"exp_year":row["exp_year"],"status":expiry_status(row,year=year,month=month,warning_months=warning_months)}
+
+def validate_card_page(page,*,after=None,limit=20):
+    positive(limit,100)
+    if not isinstance(page,dict) or not isinstance(page.get("data"),list) or len(page["data"])>limit:raise ValueError("Invalid card page")
+    rows=tuple(card_metadata(r) for r in page["data"]);ids=[r["id"] for r in rows];cursor=page.get("next_after")
+    if len(set(ids))!=len(ids) or after in ids or (cursor is not None and (not ids or cursor!=ids[-1])):raise ValueError("Invalid card cursor")
+    return {"data":rows,"next_after":cursor}
+
+def collect_card_metadata(billing,principal,customer,*,max_pages=5,limit=20):
+    identifier(customer,"cus");positive(limit,100);positive(max_pages,20)
+    after=None;seen=set();rows=[]
+    for _ in range(max_pages):
+        page=validate_card_page(billing.cards(principal,customer,limit=limit,after=after),after=after,limit=limit)
+        for row in page["data"]:
+            if row["id"] in seen:raise ValueError("Repeated card")
+            seen.add(row["id"]);rows.append(row)
+        after=page["next_after"]
+        if after is None:break
+    return {"data":rows,"next_after":after}
+
+def expiry_report(rows,*,year,month,warning_months=2):
+    from collections import Counter
+    validate_month(year,month)
+    if type(warning_months) is not int or not 0<=warning_months<=24 or not isinstance(rows,(list,tuple)) or len(rows)>2000:raise ValueError("Invalid inventory")
+    items=tuple(expiry_metadata(r,year=year,month=month,warning_months=warning_months) for r in rows)
+    if len({r["id"] for r in items})!=len(items):raise ValueError("Duplicate card")
+    return {"count":len(items),"statuses":dict(Counter(r["status"] for r in items)),"items":items}
+
+def card_inventory_report(billing,principal,customer,*,year,month,warning_months=2,max_pages=5,limit=20):
+    validate_month(year,month)
+    if type(warning_months) is not int or not 0<=warning_months<=24:raise ValueError("Invalid warning window")
+    page=collect_card_metadata(billing,principal,customer,max_pages=max_pages,limit=limit)
+    return {**expiry_report(page["data"],year=year,month=month,warning_months=warning_months),"complete":page["next_after"] is None}
+
+def require_complete_cards(report):
+    if report.get("complete") is not True:raise ValueError("Card inventory incomplete")
+    return report
