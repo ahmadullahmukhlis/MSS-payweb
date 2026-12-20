@@ -12,3 +12,12 @@ class CacheStatistics:
     def merge(self,other):
         if not isinstance(other,CacheStatistics): raise TypeError("Expected statistics")
         return CacheStatistics(self.hits+other.hits,self.misses+other.misses)
+
+    @property
+    def miss_rate(self):
+        return self.misses / self.total if self.total else None
+
+    def record(self, *, hit):
+        if type(hit) is not bool:
+            raise TypeError("Expected boolean cache result")
+        return CacheStatistics(self.hits + int(hit), self.misses + int(not hit))
