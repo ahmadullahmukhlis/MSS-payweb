@@ -1,11 +1,71 @@
+import re
+_NAME=re.compile(r"[A-Za-z0-9_.:-]{1,160}")
+def _validate(channels,channel,delivery_id,recipient,message):
+    if not isinstance(channel,str) or channel not in channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
+    return {"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":message}
 class NotificationJobs:
     def __init__(self,queue,channels,*,name="notification.send"):
         self.queue,self.channels,self.name=queue,dict(channels),name
-        if not self.channels or any(not callable(v) for v in self.channels.values()):raise ValueError("Invalid channels")
+        if not 1<=len(self.channels)<=100 or any(not isinstance(k,str) or not _NAME.fullmatch(k) or not callable(v) for k,v in self.channels.items()):raise ValueError("Invalid channels")
         queue.register(name,self.deliver)
     def deliver(self,payload):
-        channel=payload["channel"]
-        return self.channels[channel](payload["delivery_id"],payload["recipient"],payload["message"])
+        if not isinstance(payload,dict) or set(payload)!={"channel","delivery_id","recipient","message"}:raise ValueError("Invalid delivery envelope")
+        data=_validate(self.channels,**payload)
+        return self.channels[data["channel"]](data["delivery_id"],data["recipient"],data["message"])
     def dispatch(self,channel,delivery_id,recipient,message,*,session=None,delay=0):
-        if channel not in self.channels or not isinstance(delivery_id,str) or not 1<=len(delivery_id)<=160:raise ValueError("Invalid delivery")
-        return self.queue.dispatch(self.name,{"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":message},delay=delay,session=session)
+        if type(delay) is not int or not 0<=delay<=86400*365:raise ValueError("Invalid delivery delay")
+        return self.queue.dispatch(self.name,_validate(self.channels,channel,delivery_id,recipient,message),delay=delay,session=session)
+
+def validate_delivery(adapter,channel,delivery_id,recipient,message):
+    import json
+    if not isinstance(channel,str) or channel not in adapter.channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
+    if not isinstance(recipient,str) or not 1<=len(recipient)<=512 or any(ord(c)<32 or ord(c)==127 for c in recipient):raise ValueError("Invalid recipient")
+    raw=json.dumps(message,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
+    if len(raw)>32768:raise ValueError("Message exceeds budget")
+    return {"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":json.loads(raw)}
+
+def validate_entry(adapter,entry):
+    if not isinstance(entry,dict) or set(entry)!={"channel","delivery_id","recipient","message"}:raise ValueError("Invalid entry")
+    return validate_delivery(adapter,**entry)
+
+def delivery_bytes(adapter,entry):
+    import json
+    return len(json.dumps(validate_entry(adapter,entry),ensure_ascii=False,separators=(",",":")).encode())
+
+def prepare_deliveries(adapter,entries,*,max_total=1048576):
+    if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=100 or type(max_total) is not int or not 1<=max_total<=16777216:raise ValueError("Invalid delivery batch")
+    rows=[];seen=set();total=0
+    for e in entries:
+        row=validate_entry(adapter,e);identity=(row["channel"],row["delivery_id"])
+        if identity in seen:raise ValueError("Duplicate delivery")
+        seen.add(identity);total+=delivery_bytes(adapter,row)
+        if total>max_total:raise ValueError("Delivery budget exceeded")
+        rows.append(row)
+    return tuple(rows)
+
+def delivery_summary(adapter,entries,**limits):
+    from collections import Counter
+    rows=prepare_deliveries(adapter,entries,**limits)
+    return {"count":len(rows),"channels":dict(Counter(r["channel"] for r in rows)),"bytes":sum(delivery_bytes(adapter,r) for r in rows)}
+
+def dispatch_checked(adapter,entry,*,session=None,delay=0):
+    if type(delay) is not int or not 0<=delay<=2592000:raise ValueError("Invalid delay")
+    return adapter.dispatch(**validate_entry(adapter,entry),session=session,delay=delay)
+
+def dispatch_authorized(adapter,entry,*,actor,authorize,session=None,delay=0):
+    row=validate_entry(adapter,entry)
+    if actor is None or not callable(authorize) or authorize(actor,row["channel"],row["recipient"]) is not True:raise PermissionError("Delivery denied")
+    return dispatch_checked(adapter,row,session=session,delay=delay)
+
+def dispatch_batch(adapter,entries,*,session,actor,authorize,delay=0,max_total=1048576):
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    rows=prepare_deliveries(adapter,entries,max_total=max_total)
+    if actor is None or not callable(authorize) or any(authorize(actor,r["channel"],r["recipient"]) is not True for r in rows):raise PermissionError("Delivery denied")
+    if type(delay) is not int or not 0<=delay<=2592000:raise ValueError("Invalid delay")
+    return tuple(dispatch_checked(adapter,r,session=session,delay=delay) for r in rows)
+
+def deliver_checked(adapter,entry):
+    return adapter.deliver(validate_entry(adapter,entry))
+
+def channel_inventory(adapter):
+    return tuple(sorted(adapter.channels))
