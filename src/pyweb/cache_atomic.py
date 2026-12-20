@@ -207,5 +207,6 @@ def tagged_forget_many(tagged,keys):
 
 def run_locked(cache,name,callback,*,ttl=30):
     if not callable(callback):raise TypeError("Callback required")
+    from .orm_tools import sync_call
     with cache.hold(_name(name),_ttl(ttl)) as lock:
-        return callback(lock)
+        return sync_call(callback,lock)
