@@ -17,7 +17,7 @@ def _pairs(items):
 
 def save(settings,path):
     path=Path(path)
-    payload=_validate({"name":settings.name,"environment":settings.environment,"debug":settings.debug,"cors_origins":list(settings.cors_origins)})
+    payload=public_snapshot(settings)
     raw=json.dumps(payload,allow_nan=False,ensure_ascii=False).encode("utf-8")
     if len(raw)>65536:raise ValueError("Snapshot too large")
     fd,temp=tempfile.mkstemp(dir=path.parent,prefix=".config-")
@@ -31,7 +31,7 @@ def save(settings,path):
 def load(path,*,database_url):
     with Path(path).open("rb") as file:raw=file.read(65537)
     if len(raw)>65536:raise ValueError("Snapshot too large")
-    data=_validate(json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs))
+    data=validate_snapshot(json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs))
     return Settings(name=data["name"],environment=data["environment"],debug=data["debug"],database_url=database_url,cors_origins=tuple(data["cors_origins"]))
 
 def public_snapshot(settings):
