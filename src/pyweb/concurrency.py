@@ -39,13 +39,17 @@ class Concurrency:
         return results
 
     @staticmethod
-    async def run_async(tasks,*,workers=4):
+    async def run_async(tasks,*,workers=4, timeout=None):
         """Run async callback factories with a bounded semaphore in isolated contexts."""
         items=_tasks(tasks,workers)
+        import math
+        if timeout is not None and (type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0 < timeout <= 3600):
+            raise ValueError('Invalid task timeout')
         semaphore=asyncio.Semaphore(workers)
         async def invoke(fn):
             async with semaphore:
-                return await fn()
+                async with asyncio.timeout(timeout):
+                    return await fn()
         jobs={}
         try:
             for name,fn in items:
