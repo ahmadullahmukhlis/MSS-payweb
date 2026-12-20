@@ -1,17 +1,23 @@
 from sqlalchemy.exc import DBAPIError
 
-def transaction_retry_reason(error,*,retry_lock_unavailable=False):
+def transaction_retry_reason(error,*,retry_lock_unavailable=False, mysql=False):
+    if type(mysql) is not bool:raise ValueError('Invalid MySQL policy')
     if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
     if not isinstance(error,DBAPIError) or error.connection_invalidated:return None
     original=error.orig
     code=getattr(original,"sqlstate",None) or getattr(original,"pgcode",None)
+    if mysql:
+        args=getattr(original,"args",())
+        number=args[0] if args else None
+        if type(number) is int and number==1213:return "deadlock"
+        if retry_lock_unavailable and type(number) is int and number==1205:return "lock_unavailable"
     if code=="40001":return "serialization_failure"
     if code=="40P01":return "deadlock"
     if retry_lock_unavailable and code=="55P03":return "lock_unavailable"
     return None
 
 def retryable_transaction_error(error,*,retry_lock_unavailable=False):
-    return transaction_retry_reason(error,retry_lock_unavailable=retry_lock_unavailable) is not None
+    return transaction_retry_reason(error,retry_lock_unavailable=retry_lock_unavailable,mysql=mysql) is not None
 
 def sqlstate(error):
     import re
