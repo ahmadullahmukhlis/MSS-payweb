@@ -160,8 +160,10 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-notifications',help='Inspect persistent backup notification history');p.add_argument('directory');p.add_argument('--limit',type=int,default=100);p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-notifications-run',help='Deliver queued backup notifications');p.add_argument('directory');p.add_argument('--limit',type=int,default=10);p.add_argument('--attempts',type=int,choices=range(1,6),default=3);p.add_argument('--retry-failed',action='store_true');p.add_argument('--max-runs',type=int,default=5);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-alerts',help='Evaluate local backup alert conditions')
-    p.add_argument('directory');p.add_argument('--history-dir',required=True);p.add_argument('--max-age-hours',type=int,default=24);p.add_argument('--max-recovery-age-hours',type=int,default=168);p.add_argument('--handler',help='Explicit trusted module:function notification callback');p.add_argument('--notify',choices=('email','webhook'),action='append',default=[]);p.add_argument('--attempts',type=int,choices=range(1,6),default=3);p.add_argument('--json',action='store_true')
+    p.add_argument('directory');p.add_argument('--history-dir',required=True);p.add_argument('--max-age-hours',type=int,default=24);p.add_argument('--max-recovery-age-hours',type=int,default=168);p.add_argument('--handler',help='Explicit trusted module:function notification callback');p.add_argument('--notify',choices=('email','webhook'),action='append',default=[]);p.add_argument('--outbox');p.add_argument('--cooldown-hours',type=int,default=24);p.add_argument('--attempts',type=int,choices=range(1,6),default=3);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-history',help='Read local recovery event history');p.add_argument('directory');p.add_argument('--limit',type=int,default=100);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-health',help='Inspect backup freshness and recovery history');p.add_argument('directory');p.add_argument('--history-dir',required=True);p.add_argument('--max-age-hours',type=int,default=24);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-native-recovery-test',help='Test a trusted native backup against a disposable recovery database')
@@ -340,9 +342,13 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd in ('db:backup-notifications','db:backup-notifications-run'):
+            from .cli_backup_outbox import history, process, show_outbox
+            result=history(args.directory,limit=args.limit) if cmd=='db:backup-notifications' else process(args.directory,limit=args.limit,attempts=args.attempts,retry_failed=args.retry_failed,max_runs=args.max_runs)
+            return show_outbox(result,as_json=args.json)
         elif cmd=='db:backup-alerts':
             from .cli_backup_alerts import show_alerts
-            return show_alerts(args.directory,args.history_dir,max_age_hours=args.max_age_hours,max_recovery_age_hours=args.max_recovery_age_hours,handler=args.handler,as_json=args.json,channels=args.notify,attempts=args.attempts)
+            return show_alerts(args.directory,args.history_dir,max_age_hours=args.max_age_hours,max_recovery_age_hours=args.max_recovery_age_hours,handler=args.handler,as_json=args.json,channels=args.notify,attempts=args.attempts,outbox=args.outbox,cooldown_hours=args.cooldown_hours)
         elif cmd in ('db:backup-history','db:backup-health'):
             from .cli_backup_monitor import history, health, show_report
             result=history(args.directory,limit=args.limit) if cmd=='db:backup-history' else health(args.directory,args.history_dir,max_age_hours=args.max_age_hours)
