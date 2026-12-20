@@ -1,6 +1,6 @@
-from sqlalchemy import inspect
+from sqlalchemy import inspect,MetaData
 def compare_columns(db,metadata,*,schema=None,max_tables=100,include_extra_tables=False,max_columns=1000):
-    if type(max_tables) is not int or not 1<=max_tables<=1000 or type(max_columns) is not int or not 1<=max_columns<=10000 or type(include_extra_tables) is not bool:
+    if not isinstance(metadata,MetaData) or type(max_tables) is not int or not 1<=max_tables<=1000 or type(max_columns) is not int or not 1<=max_columns<=10000 or type(include_extra_tables) is not bool:
         raise ValueError("Invalid table policy")
     tables=[table for table in metadata.tables.values() if table.schema==schema]
     if len(tables)>max_tables:raise ValueError("Table limit exceeded")
