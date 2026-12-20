@@ -94,7 +94,7 @@ def controller_plan(name,args):
     return plan
 
 def model_plan(name,args):
-    selected={key for key in MODEL_BUILDERS if getattr(args,key,False)}
+    selected=set(MODEL_BUILDERS) if getattr(args,"all",False) else {key for key in MODEL_BUILDERS if getattr(args,key,False)}
     if not selected:return None
     plan=model_source_plan(name)
     for key,builder in MODEL_BUILDERS.items():
@@ -178,3 +178,9 @@ def policy_plan(name,args):
 
 model_flag("--policy",action="store_true",help="Generate deny-by-default authorization policy")
 MODEL_BUILDERS["policy"]=policy_plan
+
+def model_requests_plan(name,args):
+    return request_plan(name)
+
+model_flag("--all","-a",action="store_true",help="Generate model, migration, controller, factory, seeder, policy and requests")
+MODEL_BUILDERS["requests"]=model_requests_plan
