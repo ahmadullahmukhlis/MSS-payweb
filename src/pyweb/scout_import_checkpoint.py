@@ -19,7 +19,8 @@ def import_checkpoint(importer,principal,*,after=0,limit=100,wait=wait_task,requ
     if cursor is not None and (type(cursor) is not int or not after<cursor<2**63 or count!=limit):
         raise ValueError("Invalid checkpoint cursor")
     if task is not None:
-        ack=wait(importer.engine,task)
+        from .orm_tools import sync_call
+        ack=sync_call(wait,importer.engine,task)
         if ack is False or (require_ack and ack is not True):
             raise RuntimeError("Import acknowledgement missing")
     return {"indexed":count,"next_after":cursor,"finished":cursor is None,"task":task}
