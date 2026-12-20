@@ -55,3 +55,31 @@ def require_ready_disks(reports):
 def fleet_report(disks):
     reports=probe_disks(disks);unready=unready_disks(reports)
     return {"disks":reports,"unready":unready,"ready":not unready}
+
+def probe_name():
+    return "probe-"+secrets.token_hex(16)
+
+def random_probe_payload(size=32):
+    if type(size) is not int or not 1<=size<=65536:raise ValueError("Invalid probe size")
+    return secrets.token_bytes(size)
+
+def roundtrip_probe(storage,payload):
+    return verify_storage(storage,payload=validate_probe_payload(payload))
+
+def required_operations(storage):
+    return tuple(n for n in ("exists","put","open_read","delete") if not callable(getattr(storage,n,None)))
+
+def probe_status(storage,*,size=32):
+    payload=random_probe_payload(size);missing=required_operations(storage)
+    if missing:return {"ready":False,"missing":missing}
+    try:return {"ready":True,**roundtrip_probe(storage,payload)}
+    except Exception as error:return {"ready":False,"error_type":type(error).__name__}
+
+def probe_disks_sampled(disks,*,size=32):
+    if not isinstance(disks,dict) or not 1<=len(disks)<=100 or any(not isinstance(k,str) or not k for k in disks):raise ValueError("Invalid disk selection")
+    return {name:probe_status(storage,size=size) for name,storage in disks.items()}
+
+def probe_report(disks,*,size=32):
+    results=probe_disks_sampled(disks,size=size)
+    return {"disks":results,"ready":not unready_disks(results),"unready":unready_disks(results)}
+
