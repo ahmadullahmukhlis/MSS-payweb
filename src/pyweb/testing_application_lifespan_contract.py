@@ -31,11 +31,11 @@ def assert_state_values(state,expected):
 async def capture_state(app):
     async with test_lifespan(app) as state:return state_mapping(state)
 
-async def run_in_lifespan(app,callback):
+async def run_in_lifespan(app,callback,*,keys=()):
     import inspect
     if not callable(callback):raise TypeError("Callback required")
     async with test_lifespan(app) as state:
-        result=callback(state_mapping(state))
+        result=callback(require_state_keys(state,keys))
         return await result if inspect.isawaitable(result) else result
 
 async def lifespan_scenarios(app_factory,callbacks):
@@ -62,3 +62,46 @@ async def lifespan_report(app):
     async with test_lifespan(app) as state:
         keys=tuple(sorted(state_mapping(state)));entered=time.monotonic()
     return {"keys":keys,"startup_seconds":entered-start,"total_seconds":time.monotonic()-start}
+
+def validate_application(app):
+    if not isinstance(app,FastAPI):raise TypeError("FastAPI application required")
+    return app
+
+def validate_cycles(cycles):
+    if type(cycles) is not int or not 1<=cycles<=100:raise ValueError("Invalid cycle count")
+    return cycles
+
+def lifespan_state(state):
+    from collections.abc import Mapping
+    if state is None:return {}
+    if not isinstance(state,Mapping):raise TypeError("Expected lifespan mapping")
+    return dict(state)
+
+
+async def capture_lifespan(app,*,keys=()):
+    async with test_lifespan(validate_application(app)) as state:
+        return require_state_keys(state,keys)
+
+
+async def repeat_lifespan(app,*,cycles=2,keys=()):
+    validate_cycles(cycles)
+    return tuple([await capture_lifespan(app,keys=keys) for _ in range(cycles)])
+
+async def lifespan_http(app,callback):
+    import httpx
+    if not callable(callback):raise TypeError("Callback required")
+    async with test_lifespan(validate_application(app)):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+            return await callback(client)
+
+async def assert_cleanup_on_error(app,callback,cleanup,*,error_type=RuntimeError):
+    if not callable(callback) or not callable(cleanup) or not isinstance(error_type,type) or not issubclass(error_type,Exception):raise ValueError("Invalid checks")
+    try:await run_in_lifespan(app,callback)
+    except error_type:pass
+    else:raise AssertionError("Expected failure")
+    if cleanup() is not True:raise AssertionError("Cleanup check failed")
+    return True
+
+async def lifespan_cycle_report(app,*,cycles=2,keys=()):
+    rows=await repeat_lifespan(app,cycles=cycles,keys=keys)
+    return {"cycles":len(rows),"state_keys":tuple(tuple(sorted(r)) for r in rows)}
