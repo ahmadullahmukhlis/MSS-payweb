@@ -21,3 +21,9 @@ class NegativeEntry:
         return max(timedelta(0),self.expires_at.astimezone(timezone.utc)-now.astimezone(timezone.utc))
     def as_dict(self):
         return {"reason":self.reason,"expires_at":self.expires_at.astimezone(timezone.utc).isoformat()}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={"reason","expires_at"} or not isinstance(value["expires_at"],str) or len(value["expires_at"])>64:
+            raise ValueError("Invalid negative entry document")
+        return cls(value["reason"],datetime.fromisoformat(value["expires_at"]).astimezone(timezone.utc)) if datetime.fromisoformat(value["expires_at"]).utcoffset() is not None else cls(value["reason"],datetime.fromisoformat(value["expires_at"]))
