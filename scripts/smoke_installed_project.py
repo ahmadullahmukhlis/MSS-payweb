@@ -32,7 +32,10 @@ def main():
             subprocess.run([sys.executable,"-I",*args],cwd=cwd,env=env,check=True,timeout=120)
         run(["-m","pyweb.cli","new","smoke"],root)
         project=root/"smoke"
+        run(["-m","pyweb.cli","migrate:status"],project)
         run(["-m","pyweb.cli","migrate"],project)
+        run(["-m","pyweb.cli","migrate"],project)
+        run(["-m","pyweb.cli","migrate:history"],project)
         run(["-c",CHECK],project)
     print("Installed application smoke passed")
 if __name__=="__main__":main()
