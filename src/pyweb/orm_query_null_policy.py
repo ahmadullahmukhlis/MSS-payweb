@@ -1,5 +1,6 @@
 def apply_null_filters(statement,columns,filters):
-    filters=tuple(filters)
+    from itertools import islice
+    filters=tuple(islice(filters,51))
     if len(filters)>50: raise ValueError("Too many filters")
     seen=set()
     for name,is_null in filters:
