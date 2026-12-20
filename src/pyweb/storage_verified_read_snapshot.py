@@ -1,12 +1,20 @@
 import hashlib,hmac
 
-def verified_read(storage,name,expected,*,max_bytes=1048576):
+def verified_read(storage,name,expected,*,max_bytes=1048576,expected_bytes=None):
     if not isinstance(expected,str) or len(expected)!=64 or any(c not in "0123456789abcdef" for c in expected):raise ValueError("Invalid SHA-256")
-    if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid limit")
-    with storage.open_read(name) as stream:data=stream.read(max_bytes+1)
-    if len(data)>max_bytes:raise ValueError("Object too large")
-    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(),expected):raise ValueError("Object integrity mismatch")
-    return data
+    if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2 or (expected_bytes is not None and (type(expected_bytes) is not int or not 0<=expected_bytes<=max_bytes)):raise ValueError("Invalid limit")
+    digest=hashlib.sha256();data=bytearray()
+    with storage.open_read(name) as stream:
+        while True:
+            size=min(65536,max_bytes-len(data)+1)
+            chunk=stream.read(size)
+            if not isinstance(chunk,bytes) or len(chunk)>size:raise IOError("Invalid storage read")
+            if not chunk:break
+            if len(data)+len(chunk)>max_bytes or (expected_bytes is not None and len(data)+len(chunk)>expected_bytes):raise ValueError("Object too large")
+            digest.update(chunk);data.extend(chunk)
+    if expected_bytes is not None and len(data)!=expected_bytes:raise ValueError("Object length mismatch")
+    if not hmac.compare_digest(digest.hexdigest(),expected):raise ValueError("Object integrity mismatch")
+    return bytes(data)
 
 def validate_digest(value):
     if not isinstance(value,str) or len(value)!=64 or any(c not in "0123456789abcdef" for c in value):raise ValueError("Invalid digest")
@@ -18,9 +26,16 @@ def validate_snapshot_limit(max_bytes):
 
 def read_snapshot(storage,name,*,max_bytes=1048576):
     validate_snapshot_limit(max_bytes)
-    with storage.open_read(name) as stream:raw=stream.read(max_bytes+1)
-    if not isinstance(raw,bytes) or len(raw)>max_bytes:raise ValueError("Invalid or oversized object")
-    return raw
+    raw=bytearray()
+    with storage.open_read(name) as stream:
+        while True:
+            size=min(65536,max_bytes-len(raw)+1)
+            chunk=stream.read(size)
+            if not isinstance(chunk,bytes) or len(chunk)>size:raise ValueError("Invalid storage read")
+            if not chunk:break
+            raw.extend(chunk)
+            if len(raw)>max_bytes:raise ValueError("Oversized object")
+    return bytes(raw)
 
 def snapshot_manifest(raw):
     if not isinstance(raw,bytes):raise TypeError("Binary snapshot required")
