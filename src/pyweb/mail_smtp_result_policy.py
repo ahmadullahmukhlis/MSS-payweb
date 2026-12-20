@@ -15,3 +15,15 @@ class SMTPResult:
     @property
     def category(self):
         return {2:"accepted",3:"intermediate",4:"temporary_failure",5:"permanent_failure"}[self.code//100]
+
+
+def recipient_outcomes(responses,*,maximum=1000):
+    if not isinstance(responses,dict) or type(maximum) is not int or not 1<=maximum<=10000 or len(responses)>maximum:
+        raise ValueError("Invalid recipient responses")
+    groups={"accepted":[],"retry":[],"failed":[],"intermediate":[]}
+    for recipient,code in responses.items():
+        if not isinstance(recipient,str) or not 1<=len(recipient)<=320 or any(ord(c)<32 or ord(c)==127 for c in recipient):raise ValueError("Invalid recipient")
+        result=SMTPResult(code)
+        category="accepted" if result.accepted else "retry" if result.retryable else "failed" if result.permanent_failure else "intermediate"
+        groups[category].append(recipient)
+    return {key:tuple(values) for key,values in groups.items()}
