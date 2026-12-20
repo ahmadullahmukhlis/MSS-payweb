@@ -42,7 +42,11 @@ def probe_types(cache,*,ttl=30):
 def backend_report(cache,*,ttl=30):
     validate_probe_ttl(ttl);missing=required_operations(cache)
     if missing:return {"ready":False,"missing":missing}
-    try:return {"ready":True,"types":probe_types(cache,ttl=ttl)}
+    try:
+        defaults=probe_defaults(cache)
+        types=probe_types(cache,ttl=ttl)
+        extra={name:roundtrip_probe(cache,value,ttl=ttl) for name,value in (("unicode","سلام"),("list",[1,False]))}
+        return {"ready":defaults and all(types.values()) and all(extra.values()),"types":{**types,**extra},"defaults":defaults}
     except Exception as error:return {"ready":False,"error_type":type(error).__name__}
 
 def probe_backends(backends,*,ttl=30):
@@ -60,3 +64,34 @@ def fleet_report(backends,*,ttl=30):
     reports=probe_backends(backends,ttl=ttl)
     return {"ready":not unready_backends(reports),"backends":reports,"unready":unready_backends(reports)}
 
+def validate_probe(value):
+    import json
+    raw=json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
+    if len(raw)>65536:raise ValueError("Probe too large")
+    return json.loads(raw)
+
+def missing_operations(cache):
+    return tuple(n for n in ("get","put","forget") if not callable(getattr(cache,n,None)))
+
+def roundtrip_probe(cache,value,*,ttl=30):
+    import json
+    if type(ttl) is not int or not 1<=ttl<=300:raise ValueError("Invalid TTL")
+    value=validate_probe(value);key=probe_key();missing="missing:"+secrets.token_hex(16)
+    if cache.get(key,missing)!=missing:raise RuntimeError("Probe collision")
+    try:
+        cache.put(key,value,ttl=ttl)
+        actual=cache.get(key,missing)
+        if json.dumps(actual,sort_keys=True,allow_nan=False)!=json.dumps(value,sort_keys=True,allow_nan=False):raise RuntimeError("Probe roundtrip failed")
+        cache.forget(key)
+        if cache.get(key,missing)!=missing:raise RuntimeError("Probe invalidation failed")
+        return True
+    finally:cache.forget(key)
+
+def probe_defaults(cache):
+    key=probe_key()
+    if cache.get(key,"absent")!="absent":raise RuntimeError("Unexpected probe key")
+    return cache.get(key,False) is False and cache.get(key,None) is None
+
+def require_ready_backends(reports):
+    if not reports or unready_backends(reports):raise RuntimeError("Cache readiness failed")
+    return reports
