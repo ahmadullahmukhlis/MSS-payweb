@@ -21,7 +21,7 @@ def test_source_size():
     assert m.source_size(Disk(),"a")==3
 
 def test_copy_plan():
-    assert not m.copy_plan(Disk(),"a","b",max_bytes=2)["fits"]
+    assert not m.copy_path_plan(Disk(),"a","b",max_bytes=2)["fits"]
 
 def test_checked_chunks():
     with pytest.raises(ValueError):list(m.checked_chunks(BytesIO(b"abc"),max_bytes=2))

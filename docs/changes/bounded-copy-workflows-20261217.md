@@ -4,7 +4,7 @@ Ten operations:
 - `validate_copy_budget`
 - `validate_copy_paths`
 - `source_size`
-- `copy_plan`
+- `copy_path_plan`
 - `checked_chunks`
 - `copy_checked`
 - `copy_with_manifest`

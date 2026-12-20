@@ -14,20 +14,21 @@ def http_date(value):
 
 def parse_http_date(value):
     try: result=parsedate_to_datetime(value)
-    except (ValueError,TypeError,OverflowError): return None
+    except (ValueError,TypeError,OverflowError,IndexError): return None
     return result.astimezone(timezone.utc) if result and result.utcoffset() is not None else None
 
 def parse_etags(value):
-    if value.strip()=="*": return ("*",)
+    if not isinstance(value,str) or any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value):raise ValueError("Invalid ETag list")
+    if value.strip(" \t")=="*": return ("*",)
     pattern=r'(?:W/)?"[!#-~\x80-\xff]*"'
-    if not re.fullmatch(pattern+r'(?:\s*,\s*'+pattern+r')*',value.strip()): raise ValueError("Invalid ETag list")
+    if not re.fullmatch(pattern+r'(?:[ \t]*,[ \t]*'+pattern+r')*',value.strip(" \t")): raise ValueError("Invalid ETag list")
     return tuple(re.findall(pattern,value))
 
 def strong_match(left,right):
-    return left==right and not left.startswith("W/") and left.startswith('"')
+    return isinstance(left,str) and isinstance(right,str) and left==right and re.fullmatch(r'"[!#-~\x80-\xff]*"',left) is not None
 
 def weak_match(left,right):
-    return left.removeprefix("W/")==right.removeprefix("W/") and left.removeprefix("W/").startswith('"')
+    return isinstance(left,str) and isinstance(right,str) and strong_match(left.removeprefix("W/"),right.removeprefix("W/"))
 
 def if_match(header,tag):
     tags=parse_etags(header)
