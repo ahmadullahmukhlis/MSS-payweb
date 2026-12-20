@@ -25,7 +25,8 @@ class Migrator:
                 if c.execute(text("SELECT GET_LOCK(CONCAT('pyweb:', LEFT(SHA2(DATABASE(),256),48)), 30)")).scalar()!=1:raise RuntimeError('Migration lock unavailable')
                 c.commit()
             elif dialect=='sqlite':
-                c.exec_driver_sql('BEGIN IMMEDIATE')
+                c=c.execution_options(pyweb_sqlite_begin_mode='IMMEDIATE')
+                c.begin()
             else:raise NotImplementedError('Migration locking unsupported for this dialect')
             try:
                 if dialect!='sqlite':
