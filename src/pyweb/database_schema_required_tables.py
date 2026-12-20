@@ -6,8 +6,8 @@ def _identifier(value):
     return isinstance(value,str) and 1<=len(value)<=256 and bool(value.strip()) and value.isprintable()
 
 class SchemaContract:
-    def __init__(self,requirements,*,schema=None,max_tables=1000,max_columns=1000):
-        if any(type(v) is not int or not 1<=v<=10000 for v in (max_tables,max_columns)):
+    def __init__(self,requirements,*,schema=None,max_tables=1000,max_columns=1000,allow_views=False):
+        if type(allow_views) is not bool or any(type(v) is not int or not 1<=v<=10000 for v in (max_tables,max_columns)):
             raise ValueError("Invalid schema budget")
         if schema is not None and not _identifier(schema):
             raise ValueError("Invalid schema name")
@@ -24,12 +24,13 @@ class SchemaContract:
             if len(values)>max_columns or any(not _identifier(c) for c in values) or len(set(values))!=len(values):
                 raise ValueError("Invalid column contract")
             self.requirements[table]=frozenset(values)
-        self.schema=schema
+        self.schema,self.allow_views=schema,allow_views
     def check(self,db):
         inspector=inspect(db.engine)
+        tables=None if self.allow_views else set(inspector.get_table_names(schema=self.schema))
         problems={}
         for table,columns in self.requirements.items():
-            if not inspector.has_table(table,schema=self.schema):
+            if (tables is not None and table not in tables) or not inspector.has_table(table,schema=self.schema):
                 problems[table]={"missing_table":True}
                 continue
             actual={column["name"] for column in inspector.get_columns(table,schema=self.schema)}
