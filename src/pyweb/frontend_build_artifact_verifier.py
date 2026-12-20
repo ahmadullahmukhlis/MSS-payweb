@@ -25,3 +25,56 @@ def verify_artifacts(root,required,*,max_file_bytes=52428800,max_total_bytes=536
         if total>max_total_bytes:raise ValueError("Aggregate artifact budget exceeded")
         result[name]=size
     return result
+
+def validate_artifact_names(names):
+    from itertools import islice
+    if isinstance(names,str):raise ValueError("Expected artifact names")
+    names=tuple(islice(names,1001))
+    if not 1<=len(names)<=1000 or any(not isinstance(n,str) or not n or "\\" in n or any(p in ("",".","..") for p in n.split("/")) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid artifact names")
+    return names
+
+def artifact_path(root,name):
+    validate_artifact_names([name]);root=Path(root).resolve();path=(root/name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():raise ValueError("Invalid artifact")
+    return path
+
+def artifact_digest(root,name,*,max_bytes=52428800):
+    import hashlib
+    if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid byte budget")
+    digest=hashlib.sha256();size=0
+    with artifact_path(root,name).open("rb") as stream:
+        while chunk:=stream.read(min(65536,max_bytes-size+1)):
+            size+=len(chunk)
+            if size>max_bytes:raise ValueError("Artifact exceeds budget")
+            digest.update(chunk)
+    if not size:raise ValueError("Empty artifact")
+    return {"bytes":size,"sha256":digest.hexdigest()}
+
+def artifact_manifest(root,names,*,max_file_bytes=52428800,max_total=104857600):
+    if type(max_total) is not int or max_total<1:raise ValueError("Invalid total")
+    result={};size=0
+    for name in validate_artifact_names(names):
+        row=artifact_digest(root,name,max_bytes=min(max_file_bytes,max_total-size))
+        size+=row["bytes"];result[name]=row
+    return result
+
+def manifest_size(manifest):
+    return sum(row["bytes"] for row in manifest.values())
+
+def manifest_changes(previous,current):
+    return {"added":tuple(sorted(current.keys()-previous.keys())),"removed":tuple(sorted(previous.keys()-current.keys())),"changed":tuple(sorted(k for k in previous.keys()&current.keys() if previous[k]!=current[k]))}
+
+def verify_manifest(root,expected,**limits):
+    return manifest_changes(expected,artifact_manifest(root,expected.keys(),**limits))
+
+def require_manifest(root,expected,**limits):
+    if any(verify_manifest(root,expected,**limits).values()):raise ValueError("Build manifest mismatch")
+    return True
+
+def manifest_json(manifest):
+    import json
+    return json.dumps(manifest,sort_keys=True,separators=(",",":"),allow_nan=False)
+
+def artifact_report(root,names,**limits):
+    manifest=artifact_manifest(root,names,**limits)
+    return {"count":len(manifest),"bytes":manifest_size(manifest),"manifest":manifest}
