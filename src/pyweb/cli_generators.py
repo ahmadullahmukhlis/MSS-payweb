@@ -36,14 +36,18 @@ def write_plan(plan,root=None):
     root=Path.cwd() if root is None else Path(root).resolve()
     if not (root/"main.py").is_file():raise ValueError("Run inside a PyWeb project")
     targets=[]
+    seen=set()
     for name,source in plan.items():
         relative=Path(name)
-        if relative.is_absolute() or ".." in relative.parts:raise ValueError("Invalid generated path")
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts or relative in seen:raise ValueError("Invalid or duplicate generated path")
+        seen.add(relative)
         target=root/relative
         if not target.resolve().is_relative_to(root) or any(p.is_symlink() for p in (target,*target.parents) if p!=root and p.is_relative_to(root)):
             raise ValueError("Generated path must not use symlinks")
         if target.exists():raise FileExistsError(target)
-        if target.suffix==".py":ast.parse(source)
+        if any(p.exists() and not p.is_dir() for p in target.parents if p!=root and p.is_relative_to(root)):
+            raise ValueError("Generated parent must be a directory")
+        if target.suffix==".py":compile(source,str(relative),"exec")
         targets.append((target,source))
     created=[]
     try:
@@ -215,3 +219,17 @@ def model_routes_plan(name,args):
 controller_flag("--routes",action="store_true",help="Generate an explicit controller route registration module")
 model_flag("--routes",action="store_true",help="Generate authenticated, scoped CRUD route registration module")
 MODEL_BUILDERS["routes"]=model_routes_plan
+
+def run_seeder(db,name,root=None):
+    """Invoke an explicitly named project seeder without importing arbitrary paths."""
+    from importlib.util import spec_from_file_location,module_from_spec
+    name=identifier(name)
+    root=Path.cwd() if root is None else Path(root).resolve()
+    path=root/"database/seeders"/(name+".py")
+    if not path.is_file() or not path.resolve().is_relative_to(root) or any(p.is_symlink() for p in (path,*path.parents) if p!=root and p.is_relative_to(root)):
+        raise ValueError("Generated seeder not found")
+    spec=spec_from_file_location("_pyweb_seeder_"+name,path)
+    module=module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not callable(getattr(module,"run",None)):raise ValueError("Seeder must define run(db)")
+    return module.run(db)

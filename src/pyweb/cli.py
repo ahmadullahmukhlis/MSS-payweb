@@ -28,17 +28,19 @@ GENERATORS={
 }
 def generate(kind,name):
     if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',name): raise ValueError('Invalid Python identifier')
+    from .cli_generators import identifier, write_plan
+    identifier(name)
     if kind=='migration':
         target=Path('database/migrations')/(datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')+'_'+name+'.py')
         content='import sqlalchemy as sa\n\ndef upgrade(op):\n    raise NotImplementedError("Write the schema upgrade")\n\ndef downgrade(op):\n    raise NotImplementedError("Write the schema downgrade")\n'
     elif kind=='test':
         target=Path('tests')/('test_'+name.lower()+'.py'); content='def test_'+name.lower()+'():\n    raise NotImplementedError("Write assertions")\n'
     else:
-        folder,template=GENERATORS[kind]; target=Path('app')/folder/(name+'.py'); content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
-    target.parent.mkdir(parents=True,exist_ok=True)
-    with target.open('x',encoding='utf-8') as f: f.write(content)
-    return target
+        folder,template=GENERATORS[kind]
+        directory=Path(folder.removeprefix('../')) if folder.startswith('../') else Path('app')/folder
+        target=directory/(name+'.py')
+        content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
+    return write_plan({str(target):content})[0]
 
 def main(argv=None):
     # Delegate this namespace before application discovery or argparse processing.
@@ -87,6 +89,7 @@ def main(argv=None):
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
+    p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
     sub.add_parser('migrate:diff')
@@ -328,7 +331,11 @@ def main(argv=None):
                 elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
                 else:
                     for name,done in m.status(): print('Applied' if done else 'Pending',name)
-            elif cmd=='db:seed': importlib.import_module('database.seeders').run(app.db)
+            elif cmd=='db:seed':
+                if args.seeder_class:
+                    from .cli_generators import run_seeder
+                    print('Seeded',run_seeder(app.db,args.seeder_class),'records')
+                else: importlib.import_module('database.seeders').run(app.db)
             elif cmd=='queue:stats':
                 import json
                 print(json.dumps(app.queue.stats(),sort_keys=True))

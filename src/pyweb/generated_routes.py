@@ -89,6 +89,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
 def mount_generated_routes(router,*,configurations,root="routes/generated"):
     """Mount explicitly configured generated modules; never scan or enable untrusted code."""
     if not isinstance(configurations,dict) or len(configurations)>1000:raise ValueError("Invalid route configuration")
+    if not configurations:return router
     root=Path(root).resolve(strict=True)
     prepared=[]
     for name,options in configurations.items():
