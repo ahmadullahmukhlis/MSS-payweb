@@ -168,3 +168,13 @@ def seeder_plan(name,args):
 
 model_flag("--seed","--seeder","-s",dest="seed",action="store_true",help="Generate explicit model seeder")
 MODEL_BUILDERS["seed"]=seeder_plan
+
+def policy_plan(name,args):
+    policy=name+"Policy"
+    source="class "+policy+":\n"
+    for action in ("view_any","view","create","update","delete","restore","force_delete"):
+        source+=f"    def {action}(self, user, resource=None):\n        # Customize authorization explicitly.\n        return False\n\n"
+    return {f"app/policies/{policy}.py":source}
+
+model_flag("--policy",action="store_true",help="Generate deny-by-default authorization policy")
+MODEL_BUILDERS["policy"]=policy_plan
