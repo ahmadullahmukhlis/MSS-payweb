@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "mss-pyweb-inertia"
+version = "0.4.0a3"
+description = "Inertia protocol adapter and application page routing"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = ["mss-pyweb==0.4.0a3"]
+[tool.setuptools.packages.find]
+where = ["src"]
