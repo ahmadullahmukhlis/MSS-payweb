@@ -19,28 +19,28 @@ class Migrator:
     def locked(self):
         dialect=self.db.engine.dialect.name
         with self.db.engine.connect() as c:
+            if dialect=='sqlite':
+                # The Database begin listener issues BEGIN IMMEDIATE exactly once.
+                # One transaction holds the writer lock and owns schema + ledger changes.
+                c=c.execution_options(pyweb_sqlite_begin_mode='IMMEDIATE')
+                with c.begin():
+                    yield c
+                return
             if dialect=='postgresql':
                 c.execute(text('SELECT pg_advisory_lock(1546291138)'));c.commit()
             elif dialect in ('mysql','mariadb'):
                 if c.execute(text("SELECT GET_LOCK(CONCAT('pyweb:', LEFT(SHA2(DATABASE(),256),48)), 30)")).scalar()!=1:raise RuntimeError('Migration lock unavailable')
                 c.commit()
-            elif dialect=='sqlite':
-                c.exec_driver_sql('BEGIN IMMEDIATE')
             else:raise NotImplementedError('Migration locking unsupported for this dialect')
             try:
-                if dialect!='sqlite':
-                    yield c
-                else:
-                    try:yield c;c.commit()
-                    except BaseException:c.rollback();raise
+                yield c
             finally:
-                if dialect!='sqlite':
-                    if c.in_transaction():c.rollback()
-                    try:
-                        if dialect=='postgresql':c.execute(text('SELECT pg_advisory_unlock(1546291138)'))
-                        else:c.execute(text("SELECT RELEASE_LOCK(CONCAT('pyweb:', LEFT(SHA2(DATABASE(),256),48)))"))
-                        c.commit()
-                    except BaseException:c.invalidate();raise
+                if c.in_transaction():c.rollback()
+                try:
+                    if dialect=='postgresql':c.execute(text('SELECT pg_advisory_unlock(1546291138)'))
+                    else:c.execute(text("SELECT RELEASE_LOCK(CONCAT('pyweb:', LEFT(SHA2(DATABASE(),256),48)))"))
+                    c.commit()
+                except BaseException:c.invalidate();raise
     def _status(self,c):
         self.table.create(c,checkfirst=True)
         done=set(c.scalars(select(self.table.c.name)))

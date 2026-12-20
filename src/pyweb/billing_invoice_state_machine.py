@@ -24,3 +24,47 @@ class InvoiceStates:
         with self.db.transaction() as s:
             row=s.get(InvoiceLifecycle,identity)
             return None if row is None else (row.status,row.revision)
+
+    @staticmethod
+    def known_states():
+        return tuple(sorted(_ALLOWED))
+
+    @staticmethod
+    def allowed_targets(status):
+        if status not in _ALLOWED:raise ValueError("Unknown invoice state")
+        return tuple(sorted(_ALLOWED[status]))
+
+    def can_transition(self,status,target):
+        return target in self.allowed_targets(status)
+
+    def is_terminal(self,status):
+        return not self.allowed_targets(status)
+
+    def state_report(self,identity):
+        state=self.get(identity)
+        if state is None:return None
+        status,revision=state
+        return {"identity":identity,"status":status,"revision":revision,"targets":self.allowed_targets(status),"terminal":self.is_terminal(status)}
+
+    def require_state(self,identity):
+        state=self.get(identity)
+        if state is None:raise LookupError("Invoice unavailable")
+        return state
+
+    def plan_transition(self,identity,target):
+        status,revision=self.require_state(identity)
+        if not self.can_transition(status,target):raise ValueError("Invalid invoice transition")
+        return {"identity":identity,"expected":status,"target":target,"revision":revision}
+
+    def apply_transition(self,plan):
+        if not isinstance(plan,dict) or set(plan)!={"identity","expected","target","revision"} or not isinstance(plan["identity"],str) or not 1<=len(plan["identity"])<=160 or not self.can_transition(plan["expected"],plan["target"]) or type(plan["revision"]) is not int or plan["revision"]<0:raise ValueError("Invalid transition plan")
+        return self.transition(**plan)
+
+    def transition_or_conflict(self,plan):
+        if not self.apply_transition(plan):raise RuntimeError("Invoice revision conflict")
+        return {"status":plan["target"],"revision":plan["revision"]+1}
+
+    def matches_revision(self,identity,status,revision):
+        if status not in _ALLOWED or type(revision) is not int or revision<0:raise ValueError("Invalid invoice revision")
+        return self.get(identity)==(status,revision)
+
