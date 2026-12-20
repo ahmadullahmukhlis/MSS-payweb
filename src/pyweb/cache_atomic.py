@@ -157,3 +157,55 @@ class TaggedCache:
     def flush(self):
         """Invalidate every entry sharing ANY selected tag, without scanning Redis."""
         return self.cache.client.eval(FLUSH,len(self._tags),*self._tags,secrets.token_hex(32))
+
+def validate_names(names,*,limit=100):
+    from itertools import islice
+    if isinstance(names,str) or type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid name selection")
+    rows=tuple(islice(names,limit+1))
+    if not rows or len(rows)>limit:raise ValueError("Invalid name selection")
+    return tuple(dict.fromkeys(_name(n) for n in rows))
+
+def lease_key(cache,name):
+    return cache.prefix+"lock:"+_hash(_name(name))
+
+def require_lock(cache,name,*,ttl=30):
+    lock=cache.lock(_name(name),_ttl(ttl))
+    if lock is None:raise LockUnavailable("Cache lock unavailable")
+    return lock
+
+@contextmanager
+def hold_many(cache,names,*,ttl=30):
+    names=sorted(validate_names(names,limit=16));_ttl(ttl)
+    with __import__("contextlib").ExitStack() as stack:
+        locks={n:stack.enter_context(cache.hold(n,ttl)) for n in names}
+        yield locks
+
+def require_renewal(lock,ttl):
+    if not lock.renew(_ttl(ttl)):raise LockUnavailable("Lease ownership lost")
+    return lock
+
+def tag_selection(cache,names):
+    return cache.tags(*validate_names(names,limit=16))
+
+def tagged_lookup(tagged,keys):
+    missing=object();rows={}
+    for key in validate_names(keys):
+        value=tagged.get(key,missing)
+        if value is not missing:rows[key]=value
+    return rows
+
+def tagged_put_many(tagged,values,*,ttl=60):
+    if not isinstance(values,dict):raise ValueError("Expected mapping")
+    keys=validate_names(values);_ttl(ttl)
+    for key in keys:
+        if len(json.dumps(values[key],allow_nan=False,ensure_ascii=False,separators=(",",":")).encode())>1048576:raise ValueError("Cache value too large")
+    for key in keys:tagged.put(key,values[key],ttl)
+    return len(keys)
+
+def tagged_forget_many(tagged,keys):
+    return tuple(k for k in validate_names(keys) if tagged.forget(k))
+
+def run_locked(cache,name,callback,*,ttl=30):
+    if not callable(callback):raise TypeError("Callback required")
+    with cache.hold(_name(name),_ttl(ttl)) as lock:
+        return callback(lock)
