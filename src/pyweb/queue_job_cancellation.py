@@ -1,11 +1,12 @@
 from sqlalchemy import update
 from .queue import Job
+from .orm_tools import sync_call
 
 def cancel(queue,job_id,*,authorize,actor):
     if type(job_id) is not int or job_id<1:raise ValueError("Invalid job ID")
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
-        if row is None or authorize(actor,row) is not True:return False
+        if row is None or sync_call(authorize,actor,row) is not True:return False
         return s.execute(update(Job).where(Job.id==job_id,Job.group_id.is_(None),Job.state=="pending").values(state="cancelled",lease_until=None,lease_token=None)).rowcount==1
 
 def validate_job_ids(ids):
@@ -16,7 +17,7 @@ def cancellation_preview(queue,job_id,*,authorize,actor):
     validate_job_ids([job_id])
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
-        if row is None or authorize(actor,row) is not True:return None
+        if row is None or sync_call(authorize,actor,row) is not True:return None
         return {"id":job_id,"eligible":row.state=="pending" and row.group_id is None}
 
 def preview_cancellations(queue,ids,*,authorize,actor):
