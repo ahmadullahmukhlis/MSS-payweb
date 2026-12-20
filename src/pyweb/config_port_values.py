@@ -1,5 +1,6 @@
 import re
 def parse_port(value, *, allow_zero=False):
+    if type(allow_zero) is not bool:raise ValueError('Invalid zero port policy')
     if isinstance(value,str) and re.fullmatch(r"[0-9]{1,5}",value): value=int(value)
     if type(value) is not int or not (0 if allow_zero else 1)<=value<=65535:
         raise ValueError("Invalid port")
