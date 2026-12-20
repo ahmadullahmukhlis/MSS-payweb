@@ -14,7 +14,10 @@ def copy_stream(source,destination,*,maximum=10485760,chunk_size=65536):
         if not isinstance(data,bytes): raise TypeError("Expected binary stream")
         if not data: return CopyResult(total,chunks)
         if total+len(data)>maximum: raise ValueError("Copy exceeds limit")
-        written=destination.write(data)
-        if written!=len(data): raise OSError("Incomplete write")
-        total+=written
+        offset=0
+        while offset<len(data):
+            written=destination.write(data[offset:])
+            if type(written) is not int or not 1<=written<=len(data)-offset:raise OSError("Incomplete write")
+            offset+=written
+        total+=offset
         chunks+=1
