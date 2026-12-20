@@ -105,6 +105,8 @@ def main(argv=None):
     p=sub.choices['route:list'];p.add_argument('--json',action='store_true');p.add_argument('--method');p.add_argument('--path')
     p=sub.choices['migrate:status'];p.add_argument('--json',action='store_true');p.add_argument('--pending',action='store_true')
     p=sub.choices['about'];p.add_argument('--json',action='store_true',help='Output application information as JSON');p.add_argument('--only',choices=['environment','application','dependencies'],help='Show a single information section')
+    for name in ('migrate','migrate:rollback'):
+        sub.choices[name].add_argument('--json',action='store_true',help='Print machine-readable success summary')
     p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
@@ -348,9 +350,11 @@ def main(argv=None):
                     import json
                     print(json.dumps(m.rollback_steps(args.steps) if args.rollback else m.upgrade(args.steps)))
                 elif cmd=='migrate':
-                    from .migration_console import migration_success
-                    print(migration_success(m.upgrade()))
-                elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
+                    from .cli_migration_progress import run_migration
+                    run_migration(m.upgrade,as_json=args.json,color_mode=color_mode)
+                elif cmd=='migrate:rollback':
+                    from .cli_migration_progress import run_migration
+                    run_migration(m.rollback_steps,rollback=True,as_json=args.json,color_mode=color_mode)
                 else:
                     from .cli_tables import show_records, migration_records
                     show_records("Database migrations",("Migration","Status"),migration_records(m.status(),pending=args.pending),as_json=args.json,color_mode=color_mode)
