@@ -57,7 +57,7 @@ def register_batch(events,entries,*,max_listeners=1000):
     if not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=100 or type(max_listeners) is not int or not 1<=max_listeners<=10000:raise ValueError("Invalid batch")
     rows=tuple(validate_registration(*r) for r in entries)
     with events._lock:
-        if len(events._listeners)+len(rows)>max_listeners:raise ValueError("Listener limit exceeded")
+        if len(events._listeners)+len(rows)>min(max_listeners,events.maximum):raise ValueError("Listener limit exceeded")
         return tuple(events.listen(e,f,priority=p,once=o) for e,f,p,o in rows)
 
 def remove_batch(events,tokens):
