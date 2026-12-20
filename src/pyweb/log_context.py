@@ -81,3 +81,47 @@ class RequestContextMiddleware:
             await send(message)
         with log_context(request_id=request_id):
             await self.app(scope,receive,wrapped)
+
+def context_value(key,default=None):
+    return current_context().get(key,default)
+
+def context_has(key):
+    return key in current_context()
+
+def context_select(*keys):
+    fields=current_context()
+    return {key:fields[key] for key in keys if key in fields}
+
+def context_missing(*keys):
+    fields=current_context()
+    return tuple(key for key in keys if key not in fields)
+
+@contextmanager
+def without_context_fields(*keys):
+    token=_FIELDS.set(tuple((k,v) for k,v in _FIELDS.get() if k not in keys))
+    try:yield
+    finally:_FIELDS.reset(token)
+
+@contextmanager
+def isolated_log_context(**fields):
+    token=_FIELDS.set(())
+    try:
+        with log_context(**fields):yield
+    finally:_FIELDS.reset(token)
+
+def context_snapshot():
+    return tuple(_FIELDS.get())
+
+@contextmanager
+def restore_log_context(snapshot):
+    if not isinstance(snapshot,tuple) or any(not isinstance(pair,tuple) or len(pair)!=2 or not isinstance(pair[0],str) for pair in snapshot):
+        raise ValueError("Invalid context snapshot")
+    fields=dict(snapshot)
+    if len(fields)!=len(snapshot):raise ValueError("Duplicate context keys")
+    with isolated_log_context(**fields):yield
+
+def context_json():
+    return json.dumps(current_context(),ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(",",":"))
+
+def context_size():
+    return len(context_json().encode("utf-8"))
