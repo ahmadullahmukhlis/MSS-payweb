@@ -68,7 +68,7 @@ def main(argv=None):
     parser.add_argument('--version',action='version',version=__version__)
     parser.add_argument('--debug',action='store_true',help='Show migration exception traceback (may contain sensitive SQL)')
     sub=parser.add_subparsers(dest='command',required=True)
-    p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
+    p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true');p.add_argument('--json',action='store_true',help='Print project creation summary as JSON')
     sub.add_parser('ecosystem',help='Install ecosystem assets, schemas and generated routes')
     sub.add_parser('new:interactive',help='Create a project using interactive prompts')
     sub.add_parser('livewire:install',help='Install Livewire authentication and dashboard starter')
@@ -202,7 +202,18 @@ def main(argv=None):
             # Only project-maintainer allowlisted keys may be printed.
             if args.key not in config.get('console.public_keys',[]):raise ValueError('Configuration key is not public')
             print(json.dumps(config.get(args.key)))
-        elif cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='new':
+            from .cli_project_summary import show_project_created
+            # npm may write progress to stdout; keep JSON mode machine-readable.
+            if args.json:
+                from contextlib import redirect_stdout
+                with redirect_stdout(sys.stderr):
+                    root=new_project(args.name,args.frontend,args.install_frontend) if not args.install_frontend else new_project(args.name,args.frontend,False)
+                    if args.install_frontend and (root/'frontend/package.json').is_file():
+                        subprocess.run(['npm','install'],cwd=root/'frontend',check=True,stdout=sys.stderr)
+            else:
+                root=new_project(args.name,args.frontend,args.install_frontend)
+            show_project_created(root,frontend=args.frontend,frontend_installed=args.install_frontend,as_json=args.json,color_mode=color_mode)
         elif cmd=='livewire:install':
             from .livewire_starter import install
             print('Created',install(Path.cwd()))
@@ -211,7 +222,10 @@ def main(argv=None):
             try: root=project_wizard(Prompts(),new_project,FRONTENDS)
             except PromptCancelled: print('Project creation cancelled'); return 130
             except PromptUnavailable as exc: raise ValueError(str(exc)) from None
-            print('Created '+str(root) if root is not None else 'Project creation declined')
+            if root is not None:
+                from .cli_project_summary import show_project_created
+                show_project_created(root,color_mode=color_mode)
+            else: print('Project creation declined')
         elif cmd in ('format','lint','quality:check'):
             from .quality import run_quality
             return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
