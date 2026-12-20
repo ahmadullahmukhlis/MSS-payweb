@@ -47,6 +47,10 @@ def group_report(groups):
     return {"groups":inventory,"count":len(inventory),"props":sum(map(len,inventory.values()))}
 
 def require_group_props(groups,required):
+    from itertools import islice
+    if isinstance(required,(str,bytes)):raise ValueError('Expected required prop inventory')
+    required=tuple(islice(required,101))
+    if len(required)>100 or any(not isinstance(name,str) or not key(name) for name in required):raise ValueError('Invalid required props')
     missing=set(required)-prop_groups(groups).keys()
     if missing:raise ValueError("Required deferred prop missing")
     return compose_groups(groups)
