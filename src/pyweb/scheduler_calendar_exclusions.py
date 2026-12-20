@@ -33,11 +33,11 @@ class CalendarGuard:
     def permits_date(self,day):
         from datetime import date
         if type(day) is not date:raise ValueError("Expected calendar date")
-        return day.weekday() in self.days and day not in self.excluded
+        return day not in self.excluded and (day.weekday() in self.days or day in self.included)
 
     def denial_reasons(self,now):
         day=self.local_date(now)
-        return tuple(reason for condition,reason in ((day.weekday() not in self.days,"weekday"),(day in self.excluded,"excluded_date")) if condition)
+        return tuple(reason for condition,reason in ((day.weekday() not in self.days and day not in self.included,"weekday"),(day in self.excluded,"excluded_date")) if condition)
 
     def next_permitted_date(self,day,*,maximum=366):
         from datetime import timedelta,date
@@ -67,12 +67,12 @@ class CalendarGuard:
 
     def with_exclusions(self,days):
         from datetime import date
-        days=tuple(days)
+        days=_dates(days)
         if any(type(day) is not date for day in days):raise ValueError("Invalid excluded date")
-        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded.union(days),clock=self.clock)
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded.union(days),included=self.included,clock=self.clock)
 
     def with_weekdays(self,weekdays):
-        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=weekdays,excluded=self.excluded,clock=self.clock)
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=weekdays,excluded=self.excluded,included=self.included,clock=self.clock)
 
     def describe(self):
         return {"timezone":self.zone.key,"weekdays":sorted(self.days),"excluded":[d.isoformat() for d in sorted(self.excluded)]}
