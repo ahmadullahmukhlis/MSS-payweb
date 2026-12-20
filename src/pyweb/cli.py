@@ -160,9 +160,11 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
-    p=sub.add_parser('db:backup',help='Back up the configured file-based SQLite database');p.add_argument('destination');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup',help='Back up the configured SQLite, PostgreSQL or MySQL database');p.add_argument('destination');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-verify',help='Verify a SQLite backup');p.add_argument('source');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:restore',help='Restore SQLite backup to a new file');p.add_argument('source');p.add_argument('destination');p.add_argument('--yes',action='store_true');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:restore-native',help='Restore a trusted PostgreSQL or MySQL backup to a dedicated empty database')
+    p.add_argument('source');p.add_argument('--yes',action='store_true');p.add_argument('--empty-target',action='store_true');p.add_argument('--json',action='store_true')
     for name in ('db:show','db:table'):
         p=sub.add_parser(name,help='Inspect database schema metadata')
         if name=='db:table':p.add_argument('table')
@@ -315,13 +317,23 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd=='db:restore-native':
+            from .config import Settings
+            from sqlalchemy.engine import make_url
+            from .cli_native_backup import native_restore, show_native_result
+            if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
+            return show_native_result(native_restore(make_url(Settings.load().database_url),args.source,confirmed=args.yes,empty_target=args.empty_target),as_json=args.json)
         elif cmd in ('db:backup','db:backup-verify','db:restore'):
             from .cli_database_backup import configured_sqlite_file, run_backup_command
             if cmd=='db:backup':
                 from .config import Settings
                 from sqlalchemy.engine import make_url
                 if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
-                source=configured_sqlite_file(make_url(Settings.load().database_url))
+                url=make_url(Settings.load().database_url)
+                if url.get_backend_name() in ('postgresql','mysql'):
+                    from .cli_native_backup import native_backup, show_native_result
+                    return show_native_result(native_backup(url,args.destination),as_json=args.json)
+                source=configured_sqlite_file(url)
             else:source=args.source
             return run_backup_command({'db:backup':'backup','db:backup-verify':'verify','db:restore':'restore'}[cmd],source=source,destination=getattr(args,'destination',None),confirmed=getattr(args,'yes',False),as_json=args.json)
         elif cmd=='config:status':
