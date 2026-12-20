@@ -163,7 +163,7 @@ def main(argv=None):
     p=sub.add_parser('db:backup-key',help='Generate a dedicated backup encryption key');p.add_argument('key_file');p.add_argument('--json',action='store_true')
     for action in ('encrypt','decrypt'):
         p=sub.add_parser('db:backup-'+action,help='Authenticated backup '+action)
-        p.add_argument('source');p.add_argument('destination');p.add_argument('--key-file',required=True);p.add_argument('--json',action='store_true')
+        p.add_argument('source');p.add_argument('destination');p.add_argument('--key-file',required=True);p.add_argument('--json',action='store_true');p.add_argument('--stream',action='store_true',help='Use versioned streaming backup format')
     p=sub.add_parser('db:backup-list',help='List backup file metadata');p.add_argument('directory');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-checksum',help='Calculate or compare a SHA-256 backup digest');p.add_argument('source');p.add_argument('--expected');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-retention',help='Preview old backup files without deleting them');p.add_argument('directory');p.add_argument('--days',type=int,required=True);p.add_argument('--json',action='store_true')
@@ -326,7 +326,7 @@ def main(argv=None):
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
         elif cmd in ('db:backup-key','db:backup-encrypt','db:backup-decrypt'):
             from .cli_backup_crypto import run_crypto
-            return run_crypto(cmd.removeprefix('db:backup-'),source=getattr(args,'source',None),destination=getattr(args,'destination',None),key_file=args.key_file,as_json=args.json)
+            return run_crypto(cmd.removeprefix('db:backup-'),source=getattr(args,'source',None),destination=getattr(args,'destination',None),key_file=args.key_file,as_json=args.json,streaming=getattr(args,'stream',False))
         elif cmd in ('db:backup-list','db:backup-retention'):
             from .cli_backup_inventory import show_inventory
             return show_inventory(args.directory,older_than=getattr(args,'days',None),as_json=args.json,color_mode=color_mode)
