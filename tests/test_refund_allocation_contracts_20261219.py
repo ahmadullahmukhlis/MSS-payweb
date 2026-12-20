@@ -12,10 +12,10 @@ def test_refund_state_counts():
     assert m.refund_state_counts(rows())=={"succeeded":1,"pending":1}
 
 def test_refund_report():
-    assert m.refund_report(100,rows())["available_minor"]==50
+    assert m.refund_state_report(100,rows())["available_minor"]==50
 
 def test_require_balanced_refunds():
-    with pytest.raises(ValueError):m.require_balanced_refunds(40,rows())
+    with pytest.raises(ValueError):m.require_balanced_refund_report(40,rows())
 
 def test_refund_capacity():
     assert not m.refund_capacity(100,rows(),51)["allowed"]

@@ -3,8 +3,8 @@
 - `validate_refunds`
 - `refund_state_totals`
 - `refund_state_counts`
-- `refund_report`
-- `require_balanced_refunds`
+- `refund_state_report`
+- `require_balanced_refund_report`
 - `refund_capacity`
 - `require_refund_capacity`
 - `refund_changes`
