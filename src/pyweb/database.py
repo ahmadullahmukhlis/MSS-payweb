@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import create_engine, select, event, func, DateTime, inspect, update, delete
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, Mapped, mapped_column, selectinload
 from sqlalchemy.pool import StaticPool
+import sqlite3
 
 class Model(DeclarativeBase):
     @classmethod
@@ -418,6 +419,11 @@ class Query:
 class Database:
     def __init__(self,url):
         options={'connect_args':{'check_same_thread':False}} if url.startswith('sqlite') else {}
+        # PyWeb owns SQLite BEGIN statements through the SQLAlchemy begin event.
+        # Python 3.12+ exposes an explicit DBAPI transaction-control mode.
+        # Keep legacy control with isolation_level=None, even if its default changes.
+        if url.startswith('sqlite') and hasattr(sqlite3, 'LEGACY_TRANSACTION_CONTROL'):
+            options['connect_args']['autocommit']=sqlite3.LEGACY_TRANSACTION_CONTROL
         if url in ('sqlite://','sqlite:///:memory:','sqlite+pysqlite:///:memory:'): options['poolclass']=StaticPool
         self.engine=create_engine(url,pool_pre_ping=True,**options)
         if self.engine.dialect.name=='sqlite':

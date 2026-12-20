@@ -51,6 +51,7 @@ def main(argv=None):
     console=Console()
     parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
     parser.add_argument('--version',action='version',version=__version__)
+    parser.add_argument('--debug',action='store_true',help='Show migration exception traceback (may contain sensitive SQL)')
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     sub.add_parser('ecosystem',help='Install ecosystem assets, schemas and generated routes')
@@ -310,7 +311,9 @@ def main(argv=None):
                 elif cmd=='migrate:step':
                     import json
                     print(json.dumps(m.rollback_steps(args.steps) if args.rollback else m.upgrade(args.steps)))
-                elif cmd=='migrate': m.upgrade(); print('Migrations applied')
+                elif cmd=='migrate':
+                    from .migration_console import migration_success
+                    print(migration_success(m.upgrade()))
                 elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
                 else:
                     for name,done in m.status(): print('Applied' if done else 'Pending',name)
@@ -396,6 +399,17 @@ def main(argv=None):
                 if cmd=='schedule:work':scheduler.work()
                 else:scheduler.tick()
         return 0
-    except (ValueError,OSError,subprocess.CalledProcessError) as exc: parser.error(str(exc))
+    except (ValueError,OSError,subprocess.CalledProcessError) as exc:
+        if args.command.startswith('migrate'):
+            if args.debug:raise
+            from .migration_console import migration_failure
+            print(migration_failure(exc),file=sys.stderr)
+            return 1
+        parser.error(str(exc))
     except KeyboardInterrupt: return 130
+    except Exception as exc:
+        if not args.command.startswith('migrate') or args.debug:raise
+        from .migration_console import migration_failure
+        print(migration_failure(exc),file=sys.stderr)
+        return 1
 if __name__=='__main__': raise SystemExit(main())
