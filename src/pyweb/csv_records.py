@@ -6,8 +6,10 @@ def write_rows(rows,*,delimiter=","):
     csv.writer(out,delimiter=delimiter,lineterminator="\r\n").writerows(rows)
     return out.getvalue()
 def validate_header(header):
+    if isinstance(header,(str,bytes)):raise ValueError("Invalid header")
+    header=tuple(header)
     if not header or any(not isinstance(k,str) or not k.strip() for k in header) or len(set(header))!=len(header):raise ValueError("Invalid header")
-    return tuple(header)
+    return header
 def read_records(text,*,delimiter=","):
     rows=read_rows(text,delimiter=delimiter)
     if not rows:return []
@@ -37,4 +39,5 @@ def spreadsheet_safe(value):
         return "'"+value
     return value
 def safe_export(records,header):
-    return write_records([{k:spreadsheet_safe(v) for k,v in r.items()} for r in records],header)
+    header=validate_header(header)
+    return write_rows([[spreadsheet_safe(k) for k in header]]+[[spreadsheet_safe(r[k]) for k in header] for r in records])

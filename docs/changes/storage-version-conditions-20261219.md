@@ -8,7 +8,7 @@
 - `replace_bounded`
 - `replace_required`
 - `replace_authorized`
-- `version_report`
+- `version_comparison_report`
 - `replace_report`
 
 Test: `python -m pytest -q tests/test_storage_version_conditions_20261219.py`. CI pending.

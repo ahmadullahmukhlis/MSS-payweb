@@ -31,7 +31,7 @@ def test_replace_authorized():
     with pytest.raises(PermissionError):m.replace_authorized(Disk(),"a",b"x","0"*64,actor="u",authorize=lambda *a:False)
 
 def test_version_report():
-    assert not m.version_report(Disk(),"a","0"*64)["matches"]
+    assert not m.version_comparison_report(Disk(),"a","0"*64)["matches"]
 
 def test_replace_report():
     assert m.replace_report(Disk(),"a",b"x","0"*64,lock=nullcontext())=={"applied":False,"bytes":0}
