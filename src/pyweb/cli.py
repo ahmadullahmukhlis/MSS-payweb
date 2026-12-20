@@ -160,6 +160,9 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    p=sub.add_parser('db:backup-list',help='List backup file metadata');p.add_argument('directory');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-checksum',help='Calculate or compare a SHA-256 backup digest');p.add_argument('source');p.add_argument('--expected');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('db:backup-retention',help='Preview old backup files without deleting them');p.add_argument('directory');p.add_argument('--days',type=int,required=True);p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup',help='Back up the configured SQLite, PostgreSQL or MySQL database');p.add_argument('destination');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:backup-verify',help='Verify a SQLite backup');p.add_argument('source');p.add_argument('--json',action='store_true')
     p=sub.add_parser('db:restore',help='Restore SQLite backup to a new file');p.add_argument('source');p.add_argument('destination');p.add_argument('--yes',action='store_true');p.add_argument('--json',action='store_true')
@@ -317,6 +320,12 @@ def main(argv=None):
             from .cli_environment_check import show_environment_report
             if not Path('main.py').is_file():raise ValueError('Run inside a PyWeb project')
             return show_environment_report(Path.cwd(),as_json=args.json,strict=args.strict,color_mode=color_mode)
+        elif cmd in ('db:backup-list','db:backup-retention'):
+            from .cli_backup_inventory import show_inventory
+            return show_inventory(args.directory,older_than=getattr(args,'days',None),as_json=args.json,color_mode=color_mode)
+        elif cmd=='db:backup-checksum':
+            from .cli_backup_inventory import show_checksum
+            return show_checksum(args.source,expected=args.expected,as_json=args.json)
         elif cmd=='db:restore-native':
             from .config import Settings
             from sqlalchemy.engine import make_url

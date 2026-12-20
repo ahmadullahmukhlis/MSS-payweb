@@ -1,0 +1,3 @@
+# Backup inventory and retention planning
+
+Use `pyweb db:backup-list backups` for metadata, `pyweb db:backup-checksum backups/app.dump` for SHA-256, or add `--expected DIGEST` to compare against a trusted recorded digest. Mismatches return exit code 1. `pyweb db:backup-retention backups --days 30` lists candidate files older than 30 days based on modification time and never deletes anything. All commands support `--json`. Only regular files with known backup extensions in the immediate directory are listed; extension does not prove file contents are valid backups. Use a dedicated trusted private directory and do not modify files during inspection. Checksums do not authenticate backups or prove restorability. Encryption and automatic deletion are outside this PR.
