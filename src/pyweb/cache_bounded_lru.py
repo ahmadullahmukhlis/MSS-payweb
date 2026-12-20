@@ -23,3 +23,15 @@ class BoundedLRU:
             return True
     def __len__(self):
         with self._lock: return len(self._data)
+
+    def peek(self,key,default=None):
+        with self._lock:return self._data.get(key,default)
+
+    def snapshot(self):
+        with self._lock:return tuple(self._data.items())
+
+    def clear(self):
+        with self._lock:
+            count=len(self._data)
+            self._data.clear()
+            return count
