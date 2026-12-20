@@ -112,7 +112,37 @@ def _json_array(value):
     try:return isinstance(_strict_json(value),list)
     except (ValueError,RecursionError):return False
 
+def _canonical_base64(value):
+    import base64,binascii
+    if not isinstance(value,str) or not 1<=len(value)<=1048576:return False
+    try:return base64.b64encode(base64.b64decode(value,validate=True)).decode("ascii")==value
+    except (ValueError,binascii.Error):return False
+
+def _canonical_base64url(value):
+    import base64,binascii
+    if not isinstance(value,str) or not 1<=len(value)<=1048576 or not re.fullmatch(r"[A-Za-z0-9_-]+",value):return False
+    try:return base64.urlsafe_b64encode(base64.urlsafe_b64decode(value+"="*(-len(value)%4))).decode("ascii").rstrip("=")==value
+    except (ValueError,binascii.Error):return False
+
+def _https_origin(value):
+    if not isinstance(value,str) or not 1<=len(value)<=2048 or not value.isascii() or any(ord(c)<33 or ord(c)==127 for c in value) or any(c in value for c in ("?", "#", "\\", "%")):return False
+    try:
+        u=urlsplit(value)
+        return u.scheme=="https" and bool(u.hostname) and u.username is None and u.password is None and not u.path and not u.netloc.endswith(":") and (u.port is None or 1<=u.port<=65535)
+    except ValueError:return False
+
 RULES={
+    'base64_canonical': (False, lambda v,d,p: _canonical_base64(v)),
+    'base64url_canonical': (False, lambda v,d,p: _canonical_base64url(v)),
+    'https_origin': (False, lambda v,d,p: _https_origin(v)),
+    'integer_strict': (False, lambda v,d,p: type(v) is int),
+    'finite_float': (False, lambda v,d,p: type(v) is float and math.isfinite(v)),
+    'sha1_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{40}',v))),
+    'sha384_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{96}',v))),
+    'http_method_token': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Z-]{1,32}",v))),
+    'utf8_text': (False, lambda v,d,p: isinstance(v,str) and len(v)<=1048576 and len(v.encode("utf-8"))<=1048576),
+    'nonempty_object': (False, lambda v,d,p: isinstance(v,dict) and bool(v)),
+
     'sha512_hex': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Fa-f0-9]{128}',v))),
     'ascii_identifier': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',v))),
     'country_code_syntax': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r'[A-Z]{2}',v))),
