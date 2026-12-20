@@ -26,8 +26,20 @@ def partition(items,predicate):
     return yes,no
 def sliding(items,size,step=1):
     if type(size) is not int or type(step) is not int or size<1 or step<1:raise ValueError("Invalid window")
-    data=list(items)
-    return [data[i:i+size] for i in range(0,len(data)-size+1,step)]
+    from collections import deque
+    iterator=iter(items)
+    window=deque(islice(iterator,size),maxlen=size)
+    result=[]
+    while len(window)==size:
+        result.append(list(window))
+        if step>=size:
+            for _ in islice(iterator,step-size):pass
+            window=deque(islice(iterator,size),maxlen=size)
+        else:
+            incoming=list(islice(iterator,step))
+            if len(incoming)<step:break
+            window.extend(incoming)
+    return result
 def running_total(items):
     total=0
     for item in items:
@@ -47,4 +59,6 @@ def take_until(items,predicate):
         yield item
 def mode_all(items):
     counts=Counter(items)
-    return [k for k,v in counts.items() if v==max(counts.values())] if counts else []
+    if not counts:return []
+    highest=max(counts.values())
+    return [k for k,v in counts.items() if v==highest]
