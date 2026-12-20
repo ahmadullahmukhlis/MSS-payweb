@@ -18,7 +18,11 @@ class RetryPolicy:
 class RetryableHandler:
     def __init__(self,handler,policy=RetryPolicy(),*,retry_on=(OSError,),sleep=None):
         import time
-        self.handler,self.policy,self.retry_on,self.sleep=handler,policy,retry_on,sleep or time.sleep
+        if not callable(handler) or not isinstance(policy,RetryPolicy) or (sleep is not None and not callable(sleep)):
+            raise ValueError("Invalid retry handler")
+        if not isinstance(retry_on,tuple) or not retry_on or any(not isinstance(exc,type) or not issubclass(exc,Exception) for exc in retry_on):
+            raise ValueError("Invalid retry exception policy")
+        self.handler,self.policy,self.retry_on,self.sleep=handler,policy,retry_on,time.sleep if sleep is None else sleep
     def __call__(self,payload,context):
         for attempt in range(1,self.policy.attempts+1):
             try: return self.handler(payload)
