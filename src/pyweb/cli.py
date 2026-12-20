@@ -97,6 +97,7 @@ def main(argv=None):
         p=sub.add_parser('make:'+kind);p.add_argument('name')
         from .cli_generators import configure
         configure(kind,p)
+        p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
@@ -132,7 +133,7 @@ def main(argv=None):
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
-    p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name')
+    p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name');p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
     p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace')
     p=sub.add_parser('help',help='Show help for a command');p.add_argument('name')
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
@@ -171,7 +172,9 @@ def main(argv=None):
         elif cmd=='completion':
             from .console_operations import completion
             print(completion(args.shell,sub.choices))
-        elif cmd=='make:command':print('Created',generate_command(args.name))
+        elif cmd=='make:command':
+            from .cli_generated_output import show_generated
+            show_generated([generate_command(args.name)],as_json=args.json,color_mode=color_mode)
         elif cmd=='commands:list':
             import json
             print(json.dumps(command_inventory(sub,args.namespace)))
@@ -240,9 +243,9 @@ def main(argv=None):
         elif cmd.startswith('make:'):
             from .cli_generators import generate_advanced
             created=generate_advanced(cmd[5:],args)
-            if created is None: print('Created',generate(cmd[5:],args.name))
-            else:
-                for path in created:print('Created',path)
+            from .cli_generated_output import show_generated
+            if created is None: created=[generate(cmd[5:],args.name)]
+            show_generated(created,as_json=args.json,color_mode=color_mode)
         elif cmd=='list': parser.print_help()
         elif cmd in ('config:cache','config:clear'):
             from .config_cache import Config
