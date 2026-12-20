@@ -3,7 +3,10 @@ from collections.abc import Mapping
 from fastapi import Depends
 from .page_routes import discover_pages, page_router
 
-def policy_page_router(root, *, authorize, context=None, policies=None):
+def policy_page_router(root, *, authorize, context=None, policies=None, shared_dependencies=()):
+    if not isinstance(shared_dependencies, (tuple, list)) or len(shared_dependencies) > 16 or not all(callable(cb) for cb in shared_dependencies):
+        raise ValueError('Invalid shared page dependencies')
+    shared = [Depends(cb) for cb in shared_dependencies]
     policies = {} if policies is None else policies
     if not isinstance(policies, Mapping):
         raise TypeError("Expected page dependency mapping")
@@ -23,5 +26,5 @@ def policy_page_router(root, *, authorize, context=None, policies=None):
     for route in original.routes:
         router.add_api_route(route.path, route.endpoint, methods=list(route.methods), name=route.name,
             response_class=route.response_class, include_in_schema=False,
-            dependencies=checked.get(route.name, []))
+            dependencies=shared + checked.get(route.name, []))
     return router
