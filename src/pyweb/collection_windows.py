@@ -39,3 +39,16 @@ def cartesian_rows(*items):
     from itertools import product
     return product(*items)
 def enumerate_from(items,start=1):return enumerate(items,start)
+
+
+def sliding_windows(items,size,*,stride=1,partial=False):
+    if type(size) is not int or not 1<=size<=10000 or type(stride) is not int or not 1<=stride<=10000 or type(partial) is not bool:raise ValueError("Invalid window policy")
+    it=iter(items)
+    window=deque(islice(it,size))
+    while window and (len(window)==size or partial):
+        yield tuple(window)
+        removed=min(stride,len(window))
+        for _ in range(removed):window.popleft()
+        if stride>removed:
+            for _ in islice(it,stride-removed):pass
+        window.extend(islice(it,size-len(window)))

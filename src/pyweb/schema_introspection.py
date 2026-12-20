@@ -12,3 +12,38 @@ def unique_constraints(bind,name,schema=None):return inspect(bind).get_unique_co
 def indexes(bind,name,schema=None):return inspect(bind).get_indexes(name,schema=schema)
 def schema_snapshot(bind,schema=None):
     return {name:{"columns":column_names(bind,name,schema),"primary_key":primary_key(bind,name,schema),"foreign_keys":foreign_keys(bind,name,schema),"unique_constraints":unique_constraints(bind,name,schema),"indexes":indexes(bind,name,schema)} for name in table_names(bind,schema)}
+
+def column_details(bind,name,column,schema=None):
+    for item in columns(bind,name,schema):
+        if item["name"]==column:return item
+    raise KeyError(column)
+
+def nullable_columns(bind,name,schema=None):
+    return tuple(c["name"] for c in columns(bind,name,schema) if c["nullable"])
+
+def required_columns(bind,name,schema=None):
+    pk=set(primary_key(bind,name,schema))
+    return tuple(c["name"] for c in columns(bind,name,schema) if not c["nullable"] and c["default"] is None and c["name"] not in pk)
+
+def column_defaults(bind,name,schema=None):
+    return {c["name"]:c["default"] for c in columns(bind,name,schema) if c["default"] is not None}
+
+def column_types(bind,name,schema=None):
+    return {c["name"]:str(c["type"]) for c in columns(bind,name,schema)}
+
+def indexed_columns(bind,name,schema=None):
+    return tuple(dict.fromkeys(c for idx in indexes(bind,name,schema) for c in idx.get("column_names",[]) if c is not None))
+
+def unique_column_groups(bind,name,schema=None):
+    groups=[tuple(x["column_names"]) for x in unique_constraints(bind,name,schema)]
+    return tuple(dict.fromkeys(groups))
+
+def referenced_tables(bind,name,schema=None):
+    return tuple(sorted({fk["referred_table"] for fk in foreign_keys(bind,name,schema)}))
+
+def referencing_tables(bind,name,schema=None):
+    return tuple(table for table in table_names(bind,schema) if name in referenced_tables(bind,table,schema))
+
+def missing_columns(bind,name,expected,schema=None):
+    actual=set(column_names(bind,name,schema))
+    return tuple(c for c in dict.fromkeys(expected) if c not in actual)
