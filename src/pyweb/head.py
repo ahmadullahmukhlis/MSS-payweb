@@ -30,6 +30,8 @@ class Head:
     preload: list = field(default_factory=list)
     preconnect: list = field(default_factory=list)
 
+    twitter: dict = field(default_factory=dict)
+
     def render(self):
         tags = []
         if self.title:
@@ -47,6 +49,16 @@ class Head:
             if key in ("url", "image", "image:url", "video", "audio"):
                 _url(value)
             tags.append(f'<meta property="og:{key}" content="{_text(value)}">')
+        if not isinstance(self.twitter, dict) or len(self.twitter) > 16:
+            raise ValueError("Invalid Twitter metadata")
+        for key, value in sorted(self.twitter.items()):
+            if key not in ("card", "site", "creator", "title", "description", "image", "image:alt"):
+                raise ValueError("Invalid Twitter metadata key")
+            if key == "image":
+                _url(value)
+            if key == "card" and value not in ("summary", "summary_large_image", "app", "player"):
+                raise ValueError("Invalid Twitter card")
+            tags.append(f'<meta name="twitter:{key}" content="{_text(value)}">')
         for lang, value in sorted(self.alternate.items()):
             import re
             if not re.fullmatch(r"[A-Za-z0-9-]{1,35}", lang):
