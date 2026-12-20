@@ -36,3 +36,49 @@ class TaggedCache:
         names=self._tags(tags)
         for tag in names:self.invalidate(tag)
         return len(names)
+
+def validate_tag(tag):
+    if not isinstance(tag,str) or not 1<=len(tag)<=128 or any(ord(c)<32 or ord(c)==127 for c in tag):raise ValueError("Invalid tag")
+    return tag
+
+def normalize_tags(tags):
+    if not isinstance(tags,(list,tuple)) or not 1<=len(tags)<=32:raise ValueError("Invalid tags")
+    return tuple(sorted(set(validate_tag(t) for t in tags)))
+
+def validate_entry_ttl(tagged,ttl):
+    if type(ttl) is not int or not 1<=ttl<tagged.ttl:raise ValueError("Invalid entry TTL")
+    return ttl
+
+def put_checked(tagged,tags,key,value,*,ttl=60):
+    tagged.put(normalize_tags(tags),validate_tag(key),value,validate_entry_ttl(tagged,ttl))
+    return value
+
+def get_checked(tagged,tags,key,default=None):
+    return tagged.get(normalize_tags(tags),validate_tag(key),default)
+
+def lookup_many(tagged,tags,keys):
+    tags=normalize_tags(tags)
+    if not isinstance(keys,(tuple,list)) or len(keys)>100:raise ValueError("Invalid keys")
+    keys=tuple(dict.fromkeys(validate_tag(k) for k in keys));missing=object();result={}
+    for k in keys:
+        value=get_checked(tagged,tags,k,missing)
+        if value is not missing:result[k]=value
+    return result
+
+def invalidate_many(tagged,tags):
+    tags=normalize_tags(tags)
+    for tag in tags:tagged.invalidate(tag)
+    return tags
+
+def invalidate_authorized(tagged,tags,*,actor,authorize):
+    tags=normalize_tags(tags)
+    if actor is None or not callable(authorize) or any(authorize(actor,t) is not True for t in tags):raise PermissionError("Invalidation denied")
+    return invalidate_many(tagged,tags)
+
+def tagged_scope(tagged,namespace,*,generation_ttl=None):
+    ttl=tagged.ttl if generation_ttl is None else generation_ttl
+    return TaggedCache(tagged.cache,namespace=validate_tag(namespace),generation_ttl=ttl)
+
+def tag_report(tagged,tags,keys):
+    rows=lookup_many(tagged,tags,keys)
+    return {"tags":normalize_tags(tags),"hits":len(rows),"misses":len(set(keys))-len(rows)}
