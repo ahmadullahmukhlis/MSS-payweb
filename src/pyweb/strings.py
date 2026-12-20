@@ -61,3 +61,20 @@ class Str:
     def random(length=32):
         if type(length) is not int or not 1<=length<=4096:raise ValueError('Invalid random string length')
         return ''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(length))
+
+    @staticmethod
+    def start(value,prefix):
+        if not prefix:return value
+        while value.startswith(prefix):value=value[len(prefix):]
+        return prefix+value
+    @staticmethod
+    def finish(value,suffix):
+        if not suffix:return value
+        while value.endswith(suffix):value=value[:-len(suffix)]
+        return value+suffix
+    @staticmethod
+    def before_last(value,delimiter):
+        return value.rpartition(delimiter)[0] if delimiter and delimiter in value else value
+    @staticmethod
+    def after_last(value,delimiter):
+        return value.rpartition(delimiter)[2] if delimiter and delimiter in value else value
