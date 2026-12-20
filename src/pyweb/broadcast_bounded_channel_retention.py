@@ -1,5 +1,6 @@
 from sqlalchemy import select,delete
 from .distributed import Broadcast
+from .orm_tools import sync_call
 
 def prune_channel(bus,channel,*,before,limit=500,confirmed=False,after=0):
     if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel) or type(before) is not int or not 0<=before<2**63 or type(limit) is not int or not 1<=limit<=1000 or type(confirmed) is not bool or type(after) is not int or not 0<=after<2**63:raise ValueError("Invalid retention bounds")
@@ -23,7 +24,7 @@ def remaining_selected(result):
     return result["selected"]-result["deleted"]
 
 def authorize_retention(actor,channel,authorize):
-    if actor is None or not callable(authorize) or authorize(actor,channel) is not True:raise PermissionError("Retention denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,channel) is not True:raise PermissionError("Retention denied")
     return channel
 
 def preview_retention(bus,channel,*,before,limit=500,actor,authorize):
@@ -74,7 +75,7 @@ def validate_selection(ids):
 
 def retention_preview(bus,channel,*,before,limit=500,actor,authorize):
     validate_retention(channel,before,limit)
-    if actor is None or not callable(authorize) or authorize(actor,channel,"preview") is not True:
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,channel,"preview") is not True:
         raise PermissionError("Retention denied")
     with bus.db.transaction() as s:
         ids=tuple(s.scalars(select(Broadcast.id).where(Broadcast.channel==channel,Broadcast.created<before).order_by(Broadcast.id).limit(limit)))
@@ -92,7 +93,7 @@ def preview_report(preview):
 
 def execute_retention(bus,preview,*,actor,authorize,confirmed):
     row=validate_preview(preview)
-    if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,row["channel"],"delete") is not True:raise PermissionError("Retention denied")
+    if confirmed is not True or actor is None or not callable(authorize) or sync_call(authorize,actor,row["channel"],"delete") is not True:raise PermissionError("Retention denied")
     ids=row["ids"]
     if not ids:return {"selected":0,"deleted":0}
     with bus.db.transaction() as s:
