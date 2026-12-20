@@ -1,13 +1,24 @@
 from fastapi import Response
 
-def no_store(response:Response):
+def apply_no_store(response,*,clear_validators=True):
+    if type(clear_validators) is not bool:raise ValueError("Invalid cache policy")
     response.headers["Cache-Control"]="private, no-store"
     response.headers["Pragma"]="no-cache"
+    response.headers["Expires"]="Thu, 01 Jan 1970 00:00:00 GMT"
+    for name in ("Age","Surrogate-Control","CDN-Cache-Control"):
+        if name in response.headers:del response.headers[name]
+    if clear_validators:
+        for name in ("ETag","Last-Modified"):
+            if name in response.headers:del response.headers[name]
+    return response
+
+def no_store(response:Response):
+    apply_no_store(response)
 
 def no_store_headers():
     return {"Cache-Control":"private, no-store","Pragma":"no-cache"}
 
-def apply_no_store(response):
+def apply_no_store_without_expiry(response):
     no_store(response)
     response.headers.pop("expires",None) if hasattr(response.headers,"pop") else None
     if "expires" in response.headers:del response.headers["expires"]
@@ -26,7 +37,7 @@ def strip_cache_validators(response):
     return response
 
 def private_response(response):
-    return strip_cache_validators(apply_no_store(response))
+    return strip_cache_validators(apply_no_store_without_expiry(response))
 
 def no_store_json(content,*,status_code=200):
     from fastapi.responses import JSONResponse
@@ -38,7 +49,7 @@ def no_store_redirect(url,*,status_code=303):
     return private_response(RedirectResponse(url,status_code=status_code))
 
 def rewrite_headers(headers):
-    remove={b"cache-control",b"pragma",b"expires",b"etag",b"last-modified",b"age"}
+    remove={b"cache-control",b"pragma",b"expires",b"etag",b"last-modified",b"age",b"surrogate-control",b"cdn-cache-control"}
     return [(k,v) for k,v in headers if k.lower() not in remove]+[(k.lower().encode("ascii"),v.encode("ascii")) for k,v in no_store_headers().items()]
 
 class NoStoreMiddleware:

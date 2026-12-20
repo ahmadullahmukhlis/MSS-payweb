@@ -7,7 +7,7 @@ def test_no_store_headers():
     assert m.no_store_headers()["Cache-Control"]=="private, no-store"
 
 def test_apply_no_store():
-    r=Response(headers={"Expires":"tomorrow"});assert "expires" not in m.apply_no_store(r).headers
+    r=Response(headers={"Expires":"tomorrow"});assert "expires" not in m.apply_no_store_without_expiry(r).headers
 
 def test_is_no_store():
     assert m.is_no_store(Response(headers={"Cache-Control":"private, no-store"}).headers)

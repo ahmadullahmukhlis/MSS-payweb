@@ -2,7 +2,7 @@
 
 Ten operations:
 - `no_store_headers`
-- `apply_no_store`
+- `apply_no_store_without_expiry`
 - `is_no_store`
 - `require_no_store`
 - `strip_cache_validators`
