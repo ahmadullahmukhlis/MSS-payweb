@@ -5,7 +5,7 @@ Ten operations:
 - `get`
 - `remaining`
 - `keys`
-- `remember_many`
+- `remember_loaders`
 - `forget_many`
 - `replace`
 - `pop`

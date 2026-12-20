@@ -14,7 +14,7 @@ def test_keys():
     s=m.MemoScope();s.remember("a",lambda:1);assert s.keys()==("a",)
 
 def test_remember_many():
-    s=m.MemoScope(limit=2);assert s.remember_many({"a":lambda:1,"b":lambda:2})=={"a":1,"b":2}
+    s=m.MemoScope(limit=2);assert s.remember_loaders({"a":lambda:1,"b":lambda:2})=={"a":1,"b":2}
 
 def test_forget_many():
     s=m.MemoScope();s.remember("a",lambda:1);assert s.forget_many(["a","b"])==1
