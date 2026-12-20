@@ -44,7 +44,7 @@ class Prompts:
             raise PromptCancelled('Prompt cancelled') from None
         if value == '':
             raise PromptCancelled('Input ended')
-        if len(value) > 4096 and not value.endswith('\n'):
+        if len(value.rstrip('\r\n')) > 4096 or (len(value) == 4097 and not value.endswith('\n')):
             raise PromptCancelled('Input too long')
         return value.rstrip('\r\n')
 

@@ -17,3 +17,8 @@ class PageWindow:
     @property
     def has_previous(self): return self.page>1
     def bounds(self): return min(self.offset,self.total), min(self.offset+self.size,self.total)
+
+    def item_range(self):
+        """Return one-based inclusive item numbers, or None for an empty page."""
+        start, end = self.bounds()
+        return (start + 1, end) if start < end else None

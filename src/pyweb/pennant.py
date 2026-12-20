@@ -134,3 +134,10 @@ class Features:
 
     def active(self,name,subject,principal):
         return self.snapshot(subject,principal,names=(name,))[name]
+
+    def decision_summary(self,subject,principal,*,names=None):
+        """Count decisions by reason and state in one evaluation pass."""
+        result={reason:{"enabled":0,"disabled":0} for reason in ("ineligible","assignment","rollout")}
+        for decision in self.decisions(subject,principal,names=names).values():
+            result[decision["reason"]]["enabled" if decision["enabled"] else "disabled"]+=1
+        return result

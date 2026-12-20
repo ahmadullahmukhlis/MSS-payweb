@@ -16,3 +16,45 @@ def audit_page(queue,*,limit=100,after=None,states=ACTIVE):
 
 def unregistered_jobs(queue,*,limit=100):
     return audit_page(queue,limit=limit)["items"]
+
+def _handler_names(names):
+    from itertools import islice
+    if isinstance(names,(str,bytes)):raise ValueError("Expected handler collection")
+    rows=tuple(islice(names,10001))
+    if len(rows)>10000 or any(not isinstance(n,str) or not 1<=len(n)<=200 for n in rows):raise ValueError("Invalid handler inventory")
+    return set(rows)
+
+def registered_names(queue):
+    return tuple(sorted(queue.handlers))
+
+def has_handler(queue,name):
+    return isinstance(name,str) and name in queue.handlers
+
+def missing_handlers(queue,names):
+    return tuple(sorted(_handler_names(names)-set(registered_names(queue))))
+
+def require_handlers(queue,names):
+    missing=missing_handlers(queue,names)
+    if missing:raise ValueError("Required queue handlers missing")
+    return True
+
+def unused_handlers(queue,names):
+    return tuple(sorted(set(registered_names(queue))-_handler_names(names)))
+
+def registry_coverage(queue,expected):
+    expected=_handler_names(expected)
+    registered=set(registered_names(queue))
+    return {"required":len(expected),"registered":len(expected & registered),"missing":len(expected-registered),"extra":len(registered-expected)}
+
+def orphan_job_count(queue,*,limit=100):
+    return sum(unregistered_jobs(queue,limit=limit).values())
+
+def orphan_handler_names(queue,*,limit=100):
+    return tuple(sorted(unregistered_jobs(queue,limit=limit)))
+
+def orphan_registry_report(queue,*,limit=100):
+    missing=unregistered_jobs(queue,limit=limit)
+    return {"registered_handlers":len(registered_names(queue)),"orphan_handlers":len(missing),"orphan_jobs":sum(missing.values()),"sample":missing,"limit":limit}
+
+def registry_ready(queue,required=()):
+    return not missing_handlers(queue,required) and not unregistered_jobs(queue,limit=1)

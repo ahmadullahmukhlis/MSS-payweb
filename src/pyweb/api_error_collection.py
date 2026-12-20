@@ -24,3 +24,9 @@ def collect_errors(errors, *, maximum=100):
             seen.add(key)
             result.setdefault(error.field,[]).append({"code":error.code,"message":error.message})
     return result
+
+
+def error_documents(errors,*,maximum=100):
+    """Return deduplicated field errors as a flat JSON-compatible inventory."""
+    grouped=collect_errors(errors,maximum=maximum)
+    return [{"field":field,**error} for field,items in grouped.items() for error in items]

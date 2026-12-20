@@ -17,3 +17,10 @@ class ReadState:
         return self if not self.unread else replace(self,read_at=now.astimezone(timezone.utc))
     def mark_unread(self):
         return replace(self,read_at=None)
+
+    @property
+    def read_latency_seconds(self):
+        """Elapsed absolute seconds, independent of local time-zone transitions."""
+        if self.unread:
+            return None
+        return (self.read_at.astimezone(timezone.utc) - self.created_at.astimezone(timezone.utc)).total_seconds()

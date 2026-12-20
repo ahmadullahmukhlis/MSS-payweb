@@ -83,3 +83,18 @@ def month_ranges(start,end):
         yield cursor,last
         if last==end:break
         cursor=last+timedelta(days=1)
+
+
+def quarter_ranges(start,end):
+    """Yield inclusive calendar-quarter intersections with a bounded date span."""
+    _date_only(start)
+    _date_only(end)
+    if not 0 <= (end-start).days <= 3660:
+        raise ValueError("Invalid date span")
+    cursor=start
+    while cursor<=end:
+        last=min(quarter_end(cursor),end)
+        yield cursor,last
+        if last==end:
+            break
+        cursor=last+timedelta(days=1)

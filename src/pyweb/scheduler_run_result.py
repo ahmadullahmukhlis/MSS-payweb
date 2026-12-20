@@ -15,3 +15,12 @@ class RunResult:
     def succeeded(self): return self.outcome=="success"
     def as_dict(self):
         return {"outcome":self.outcome,"elapsed_seconds":self.elapsed_seconds,"started":self.started.astimezone(timezone.utc).isoformat(),"finished":self.finished.astimezone(timezone.utc).isoformat()}
+
+    @classmethod
+    def from_dict(cls,document):
+        if not isinstance(document,dict) or set(document)!={"outcome","elapsed_seconds","started","finished"}:raise ValueError("Invalid run document")
+        if any(not isinstance(document[key],str) or len(document[key])>64 for key in ("started","finished")):raise ValueError("Invalid timestamps")
+        result=cls(datetime.fromisoformat(document["started"]),datetime.fromisoformat(document["finished"]),document["outcome"])
+        elapsed=document["elapsed_seconds"]
+        if type(elapsed) not in (int,float) or elapsed!=result.elapsed_seconds:raise ValueError("Inconsistent duration")
+        return result

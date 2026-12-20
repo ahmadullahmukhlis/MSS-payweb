@@ -2,12 +2,15 @@ import re
 
 def resolve_locale(preferred, available, *, default):
     def normalize(value):
-        if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*",value):
+        if not isinstance(value,str) or len(value)>128 or not re.fullmatch(r"[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*",value):
             raise ValueError("Invalid locale")
         return value.replace("_","-").lower()
-    if isinstance(available,str): raise TypeError("Expected locale collection")
+    if isinstance(available,(str,bytes)): raise TypeError("Expected locale collection")
     choices={}
-    for value in available:
+    from itertools import islice
+    values=tuple(islice(available,257))
+    if len(values)>256:raise ValueError('Too many locales')
+    for value in values:
         key=normalize(value)
         if key in choices: raise ValueError("Duplicate locale")
         choices[key]=value

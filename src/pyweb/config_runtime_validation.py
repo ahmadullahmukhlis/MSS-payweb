@@ -9,7 +9,9 @@ def validate_production(settings):
     if settings.environment.lower() not in ("production","prod"):return errors
     if settings.debug:errors.append("Debug must be disabled")
     try:
-        url=make_url(settings.database_url)
+        raw=settings.database_url
+        if not isinstance(raw,str) or not raw.strip() or raw!=raw.strip():raise ValueError("Invalid database URL")
+        url=make_url(raw)
         valid=url.get_backend_name()!="sqlite" and bool(url.database)
     except (ArgumentError,TypeError,ValueError,AttributeError):valid=False
     if not valid:errors.append("Configure a production database")
@@ -17,7 +19,7 @@ def validate_production(settings):
         try:
             parsed=urlsplit(origin)
             port=parsed.port
-            valid=parsed.scheme=="https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None and not parsed.query and not parsed.fragment and parsed.path in ("","/") and (port is None or port>0) and not any(c.isspace() or ord(c)<32 or ord(c)==127 or c in "\\?#" for c in origin)
+            valid=parsed.scheme=="https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None and not parsed.query and not parsed.fragment and parsed.path in ("","/") and (port is None or 1<=port<=65535) and not parsed.netloc.endswith(":") and not any(c.isspace() or ord(c)<32 or ord(c)==127 or c in "\\?#" for c in origin)
         except (ValueError,TypeError,AttributeError):valid=False
         if not valid:errors.append("Invalid production CORS origin")
     return errors
@@ -34,7 +36,7 @@ def canonical_origin(origin):
     if not isinstance(origin,str) or not origin.isascii() or any(ord(c)<=32 or ord(c)==127 for c in origin):
         raise ValueError("Invalid origin")
     p=urlsplit(origin)
-    if p.scheme!="https" or not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment or p.path not in ("","/"):
+    if p.scheme!="https" or p.netloc.endswith(":") or any(c in origin for c in ("?", "#", chr(92))) or not p.hostname or p.username is not None or p.password is not None or p.query or p.fragment or p.path not in ("","/"):
         raise ValueError("Invalid origin")
     import ipaddress,re
     host=p.hostname
@@ -45,6 +47,7 @@ def canonical_origin(origin):
         if len(host)>253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",label) for label in host.split(".")):
             raise ValueError("Invalid origin host")
     port=p.port
+    if port is not None and not 1<=port<=65535:raise ValueError("Invalid origin port")
     return "https://"+host+(":"+str(port) if port not in (None,443) else "")
 
 def validate_origins(origins):

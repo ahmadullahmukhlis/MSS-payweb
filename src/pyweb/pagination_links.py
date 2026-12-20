@@ -34,16 +34,16 @@ def page_window(page,last,radius=2):
     if type(radius) is not int or not 0<=radius<=20 or type(page) is not int or type(last) is not int or not 1<=page<=last<2**63:raise ValueError("Invalid window")
     return list(range(max(1,page-radius),min(last,page+radius)+1))
 
-def numbered_links(url,page,last,radius=2):
-    return [{"page":n,"url":page_url(url,n),"active":n==page} for n in page_window(page,last,radius)]
+def numbered_links(url,page,last,radius=2,*,parameter='page'):
+    return [{"page":n,"url":page_url(url,n,parameter),"active":n==page} for n in page_window(page,last,radius)]
 
 def pagination_meta(total,page,size):
     first,last=item_bounds(total,page,size)
     return {"total":total,"current_page":page,"per_page":size,"last_page":page_count(total,size),"from":first,"to":last}
 
-def navigation_links(url,page,total,size):
+def navigation_links(url,page,total,size,*,parameter='page'):
     last=page_count(total,size);prev=previous_page(page);nxt=next_page(page,total,size)
-    return {"first":page_url(url,1),"last":page_url(url,last),"prev":page_url(url,prev) if prev else None,"next":page_url(url,nxt) if nxt else None}
+    return {"first":page_url(url,1,parameter),"last":page_url(url,last,parameter),"prev":page_url(url,prev,parameter) if prev else None,"next":page_url(url,nxt,parameter) if nxt else None}
 
 def link_header(links):
     entries=[]
@@ -53,8 +53,8 @@ def link_header(links):
         entries.append(f'<{url}>; rel="{rel}"')
     return ", ".join(entries)
 
-def paginated_resource(items,total,page,size,url,serialize):
-    return {"data":[serialize(item) for item in items],"meta":pagination_meta(total,page,size),"links":navigation_links(url,page,total,size)}
+def paginated_resource(items,total,page,size,url,serialize,*,parameter='page'):
+    return {"data":[serialize(item) for item in items],"meta":pagination_meta(total,page,size),"links":navigation_links(url,page,total,size,parameter=parameter)}
 
 
 def clamp_page(page,total,size):

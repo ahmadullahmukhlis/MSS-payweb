@@ -104,6 +104,12 @@ class Translator:
         if prefix is not None and not isinstance(prefix,str):raise ValueError("Invalid translation prefix")
         return sorted(key for key in self.catalog(locale) if prefix is None or key.startswith(prefix))
 
+    def coverage_many(self,locales,*,reference=None):
+        """Compare selected catalogs to one reference under the catalog lock."""
+        names=self._selected_locales(locales)
+        with self._lock:
+            return {name:self.coverage(name,reference=reference) for name in names}
+
     def coverage(self,locale,*,reference=None):
         """Return exact-catalog key coverage against an explicit reference."""
         reference=self.fallback if reference is None else reference

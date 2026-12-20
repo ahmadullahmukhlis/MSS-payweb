@@ -25,3 +25,11 @@ def resolve_under(root,value):
     target=(base/str(_path(value))).resolve()
     if not target.is_relative_to(base):raise ValueError("Outside root")
     return target
+
+
+def is_descendant(value, directory, *, inclusive=False):
+    """Compare normalized relative path components, not string prefixes."""
+    if type(inclusive) is not bool:
+        raise TypeError("Expected boolean inclusive flag")
+    path, parent = _path(value), _path(directory)
+    return (inclusive and path == parent) or parent in path.parents
