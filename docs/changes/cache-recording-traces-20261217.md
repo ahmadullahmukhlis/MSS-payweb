@@ -5,7 +5,7 @@ Ten operations:
 - `matching`
 - `counts`
 - `keys`
-- `assert_sequence`
+- `assert_trace_sequence`
 - `assert_no_operation`
 - `assert_only`
 - `checkpoint`

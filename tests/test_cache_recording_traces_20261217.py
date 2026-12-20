@@ -21,7 +21,7 @@ def test_keys():
     assert recorder().keys()==("a",)
 
 def test_assert_sequence():
-    recorder().assert_sequence(("put","a"),("get","a"))
+    recorder().assert_trace_sequence(("put","a"),("get","a"))
 
 def test_assert_no_operation():
     recorder().assert_no_operation("forget","a")
