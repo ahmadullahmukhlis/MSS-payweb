@@ -5,11 +5,13 @@ import subprocess
 import sys
 
 
-def run_quality(mode, *, root='.', paths=(), check=False, fix=False):
+def run_quality(mode, *, root='.', paths=(), check=False, fix=False, timeout=None):
     if mode not in ('format', 'lint', 'check') or type(check) is not bool or type(fix) is not bool:
         raise ValueError('Invalid quality options')
     if (check and mode != 'format') or (fix and mode != 'lint'):
         raise ValueError('Invalid flags for quality mode')
+    if timeout is not None and (type(timeout) is not int or not 1 <= timeout <= 3600):
+        raise ValueError('Invalid quality timeout')
     root = Path(root).resolve()
     if not (root / 'pyproject.toml').is_file():
         raise ValueError('Run inside a Python project with pyproject.toml')
@@ -24,7 +26,7 @@ def run_quality(mode, *, root='.', paths=(), check=False, fix=False):
     common = ['--force-exclude', '--no-cache']
     def run(command, options):
         return subprocess.run([sys.executable, '-m', 'ruff', command, *options, *common, *targets],
-                              cwd=root, check=False).returncode
+                              cwd=root, check=False, timeout=timeout).returncode
     def lint(apply):
         return run('check', ['--fix' if apply else '--no-fix', '--no-fix-only', '--no-unsafe-fixes'])
     if mode == 'format':
