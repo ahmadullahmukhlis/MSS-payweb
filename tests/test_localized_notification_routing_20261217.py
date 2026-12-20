@@ -8,7 +8,7 @@ def test_available_names():
     assert m.LocalizedNotifications({"en":{"x":"a"},"ps":{"y":"b"}}).available_names()==("x","y")
 
 def test_locale_chain():
-    assert m.LocalizedNotifications({"en":{}}).locale_chain("ps-AF")==("ps-AF","ps","en")
+    assert m.LocalizedNotifications({"en":{}}).locale_chain("ps-AF")==("ps-AF","ps-af","ps","en")
 
 def test_resolve_template():
     assert m.LocalizedNotifications({"en":{"x":"a"},"ps":{"x":"b"}}).resolve_template("ps-AF","x")==("ps","b")
