@@ -19,10 +19,12 @@ class ScopePolicy:
         requested=self.defaults if values is None else self.parse(values)
         if not requested<=self.allowed: raise PermissionError("Scope not allowed")
         return requested
-    def consent(self,requested,approved):
+    def consent(self,requested,approved,*,required=()):
         requested=self.request(requested)
         approved=self.parse(approved)
         if not approved<=requested: raise PermissionError("Scope escalation")
+        mandatory=self.parse(required)
+        if not mandatory<=approved:raise PermissionError('Required scope declined')
         return " ".join(sorted(approved))
     def permits(self,granted,required):
         return self.parse(required)<=self.parse(granted)<=self.allowed
