@@ -13,7 +13,7 @@ def job_backlog(queue, actor, names, authorize, *, now=None):
     if actor is None or any(authorize(actor,n) is not True for n in names):
         raise PermissionError("Backlog access denied")
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     due=(Job.state=="pending") & (Job.available<=stamp)
     with queue.db.transaction() as s:
         rows=s.execute(select(Job.name,Job.state,func.count(),
@@ -26,3 +26,12 @@ def job_backlog(queue, actor, names, authorize, *, now=None):
         row=result[name];row[state]=count;row["due"]+=int(ready or 0)
         if oldest is not None:row["oldest_due_seconds"]=max(0,stamp-oldest)
     return [result[name] for name in names]
+
+def backlog_summary(queue,actor,names,authorize,*,now=None,min_due_age=0):
+    if type(min_due_age) is not int or not 0<=min_due_age<2**63:
+        raise ValueError("Invalid age threshold")
+    rows=job_backlog(queue,actor,names,authorize,now=now)
+    ages=[r["oldest_due_seconds"] for r in rows if r["oldest_due_seconds"] is not None]
+    delayed=[r["name"] for r in rows if r["oldest_due_seconds"] is not None and r["oldest_due_seconds"]>=min_due_age]
+    return {"jobs":rows,"totals":{k:sum(r[k] for r in rows) for k in ("pending","waiting","running","failed","due")},
+            "oldest_due_seconds":max(ages,default=None),"delayed_handlers":delayed}
