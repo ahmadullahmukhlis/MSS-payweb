@@ -18,3 +18,9 @@ class FailureEnvelope:
         return cls(job_id,attempt,type(error).__name__,now or datetime.now(timezone.utc))
     def as_dict(self):
         return {"job_id":self.job_id,"attempt":self.attempt,"error_type":self.error_type,"occurred_at":self.occurred_at.astimezone(timezone.utc).isoformat()}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={"job_id","attempt","error_type","occurred_at"}:raise ValueError("Invalid failure envelope")
+        if not isinstance(value["occurred_at"],str) or len(value["occurred_at"])>64:raise ValueError("Invalid failure timestamp")
+        return cls(value["job_id"],value["attempt"],value["error_type"],datetime.fromisoformat(value["occurred_at"]))
