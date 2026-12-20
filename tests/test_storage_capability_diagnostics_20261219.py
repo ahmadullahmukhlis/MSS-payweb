@@ -4,7 +4,9 @@ from io import BytesIO
 class Disk:
     def __init__(self):self.data={}
     def exists(self,n):return n in self.data
-    def put(self,n,v):self.data[n]=v
+    def put(self,n,v,*,overwrite=True):
+        if not overwrite and n in self.data:raise FileExistsError(n)
+        self.data[n]=v
     def open_read(self,n):return BytesIO(self.data[n])
     def delete(self,n):del self.data[n]
 def test_missing_operations():
