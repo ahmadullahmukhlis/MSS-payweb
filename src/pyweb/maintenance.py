@@ -25,7 +25,10 @@ class Maintenance:
         """Return the effective maintenance state, including expiry."""
         return self.status()["active"]
 
-    def status(self):
+    def status(self, *, now=None):
+        import math
+        if now is not None and (type(now) not in (int,float) or not 0 <= now < 2**53 or not math.isfinite(now)):
+            raise ValueError('Invalid maintenance clock')
         try:
             with self.path.open("rb") as stream:
                 raw=stream.read(4097)
@@ -43,7 +46,7 @@ class Maintenance:
             if "expires_at" in data:
                 expiry=data["expires_at"]
                 if type(expiry) is not int or not 0<=expiry<2**63:raise ValueError
-                remaining=expiry-time.time()
+                remaining=expiry-(time.time() if now is None else now)
                 if remaining<=0:return {"active":False}
                 import math
                 value=min(value,max(1,math.ceil(remaining)))
