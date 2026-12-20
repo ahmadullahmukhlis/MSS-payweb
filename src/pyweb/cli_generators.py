@@ -81,3 +81,6 @@ def generate_advanced(kind,args):
 
 controller_flag("--resource","-r",action="store_true",help="Generate resource controller")
 MODES["resource"]=(("index",""),("create",""),("store",""),("show","id: int"),("edit","id: int"),("update","id: int"),("destroy","id: int"))
+
+controller_flag("--api",action="store_true",help="Generate API resource controller")
+MODES["api"]=(("index",""),("store",""),("show","id: int"),("update","id: int"),("destroy","id: int"))
