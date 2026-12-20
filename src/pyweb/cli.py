@@ -28,17 +28,19 @@ GENERATORS={
 }
 def generate(kind,name):
     if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*',name): raise ValueError('Invalid Python identifier')
+    from .cli_generators import identifier, write_plan
+    identifier(name)
     if kind=='migration':
         target=Path('database/migrations')/(datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')+'_'+name+'.py')
         content='import sqlalchemy as sa\n\ndef upgrade(op):\n    raise NotImplementedError("Write the schema upgrade")\n\ndef downgrade(op):\n    raise NotImplementedError("Write the schema downgrade")\n'
     elif kind=='test':
         target=Path('tests')/('test_'+name.lower()+'.py'); content='def test_'+name.lower()+'():\n    raise NotImplementedError("Write assertions")\n'
     else:
-        folder,template=GENERATORS[kind]; target=Path('app')/folder/(name+'.py'); content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
-    target.parent.mkdir(parents=True,exist_ok=True)
-    with target.open('x',encoding='utf-8') as f: f.write(content)
-    return target
+        folder,template=GENERATORS[kind]
+        directory=Path(folder.removeprefix('../')) if folder.startswith('../') else Path('app')/folder
+        target=directory/(name+'.py')
+        content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
+    return write_plan({str(target):content})[0]
 
 def main(argv=None):
     # Delegate this namespace before application discovery or argparse processing.
@@ -51,10 +53,12 @@ def main(argv=None):
     console=Console()
     parser=argparse.ArgumentParser(prog='pyweb',description='Independent Laravel-inspired Python framework')
     parser.add_argument('--version',action='version',version=__version__)
+    parser.add_argument('--debug',action='store_true',help='Show migration exception traceback (may contain sensitive SQL)')
     sub=parser.add_subparsers(dest='command',required=True)
     p=sub.add_parser('new');p.add_argument('name');p.add_argument('--frontend',choices=FRONTENDS,default='html');p.add_argument('--install-frontend',action='store_true')
     sub.add_parser('ecosystem',help='Install ecosystem assets, schemas and generated routes')
     sub.add_parser('new:interactive',help='Create a project using interactive prompts')
+    sub.add_parser('livewire:install',help='Install Livewire authentication and dashboard starter')
     p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
@@ -78,11 +82,14 @@ def main(argv=None):
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     for kind in [*GENERATORS,'migration','test']:
         p=sub.add_parser('make:'+kind);p.add_argument('name')
+        from .cli_generators import configure
+        configure(kind,p)
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         if command=='dev':p.add_argument('--with-frontend',action='store_true')
     for command in ['route:list','migrate','migrate:status','migrate:rollback','db:seed','queue:work','queue:once','queue:stats','session:prune','auth:providers','auth:prune','key:generate','schedule:work','schedule:run','schedule:cron-run','schedule:cron-work','schedule:cron-list','about','test','build','list']:
         sub.add_parser(command)
+    p=sub.choices['db:seed'];p.add_argument('--class',dest='seeder_class')
     p=sub.add_parser('migrate:plan');p.add_argument('--rollback',action='store_true');p.add_argument('--steps',type=int)
     sub.add_parser('migrate:history')
     sub.add_parser('migrate:diff')
@@ -166,6 +173,9 @@ def main(argv=None):
             if args.key not in config.get('console.public_keys',[]):raise ValueError('Configuration key is not public')
             print(json.dumps(config.get(args.key)))
         elif cmd=='new': print('Created',new_project(args.name,args.frontend,args.install_frontend))
+        elif cmd=='livewire:install':
+            from .livewire_starter import install
+            print('Created',install(Path.cwd()))
         elif cmd=='new:interactive':
             from .prompts import Prompts, PromptCancelled, PromptUnavailable, project_wizard
             try: root=project_wizard(Prompts(),new_project,FRONTENDS)
@@ -206,7 +216,12 @@ def main(argv=None):
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
         elif cmd=='frontend:list':
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
-        elif cmd.startswith('make:'): print('Created',generate(cmd[5:],args.name))
+        elif cmd.startswith('make:'):
+            from .cli_generators import generate_advanced
+            created=generate_advanced(cmd[5:],args)
+            if created is None: print('Created',generate(cmd[5:],args.name))
+            else:
+                for path in created:print('Created',path)
         elif cmd=='list': parser.print_help()
         elif cmd in ('config:cache','config:clear'):
             from .config_cache import Config
@@ -310,11 +325,17 @@ def main(argv=None):
                 elif cmd=='migrate:step':
                     import json
                     print(json.dumps(m.rollback_steps(args.steps) if args.rollback else m.upgrade(args.steps)))
-                elif cmd=='migrate': m.upgrade(); print('Migrations applied')
+                elif cmd=='migrate':
+                    from .migration_console import migration_success
+                    print(migration_success(m.upgrade()))
                 elif cmd=='migrate:rollback': print('Rolled back' if m.rollback() else 'Nothing to roll back')
                 else:
                     for name,done in m.status(): print('Applied' if done else 'Pending',name)
-            elif cmd=='db:seed': importlib.import_module('database.seeders').run(app.db)
+            elif cmd=='db:seed':
+                if args.seeder_class:
+                    from .cli_generators import run_seeder
+                    print('Seeded',run_seeder(app.db,args.seeder_class),'records')
+                else: importlib.import_module('database.seeders').run(app.db)
             elif cmd=='queue:stats':
                 import json
                 print(json.dumps(app.queue.stats(),sort_keys=True))
@@ -396,6 +417,17 @@ def main(argv=None):
                 if cmd=='schedule:work':scheduler.work()
                 else:scheduler.tick()
         return 0
-    except (ValueError,OSError,subprocess.CalledProcessError) as exc: parser.error(str(exc))
+    except (ValueError,OSError,subprocess.CalledProcessError) as exc:
+        if args.command.startswith('migrate'):
+            if args.debug:raise
+            from .migration_console import migration_failure
+            print(migration_failure(exc),file=sys.stderr)
+            return 1
+        parser.error(str(exc))
     except KeyboardInterrupt: return 130
+    except Exception as exc:
+        if not args.command.startswith('migrate') or args.debug:raise
+        from .migration_console import migration_failure
+        print(migration_failure(exc),file=sys.stderr)
+        return 1
 if __name__=='__main__': raise SystemExit(main())
