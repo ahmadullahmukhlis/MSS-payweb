@@ -89,7 +89,7 @@ def _presence_rules(specs):
             conditions.append(lambda data,fields=fields:all(_empty(data.get(field)) for field in fields))
         elif isinstance(spec, str) and spec.startswith('required_without:'):
             fields = tuple(spec[len('required_without:'):].split(','))
-            if not all(fields):
+            if not all(fields) or len(set(fields))!=len(fields):
                 raise ValueError('Invalid required_without rule')
             conditions.append(lambda data, fields=fields:
                               any(_empty(data.get(field)) for field in fields))
@@ -121,6 +121,8 @@ class Validator:
         self.missing_fields=set()
         for field, specs in schema.items():
             specs = specs.split('|') if isinstance(specs, str) else tuple(specs)
+            flags=[s for s in specs if isinstance(s,str) and s in ("required","nullable","sometimes","present","bail","missing")]
+            if len(set(flags))!=len(flags):raise ValueError("Duplicate presence rule")
             conditions, ordinary = _presence_rules(specs)
             if 'bail' in ordinary:self.bail_fields.add(field)
             if 'missing' in ordinary:
@@ -166,6 +168,7 @@ class Validator:
                 if isawaitable(outcome):
                     if iscoroutine(outcome):outcome.close()
                     raise TypeError("Validation callbacks must be synchronous")
+                if type(outcome) is not bool:raise TypeError("Validation callbacks must return bool")
                 if not outcome:
                     errors.setdefault(field, []).append(rule.message)
                     if self.stop_on_first or field in self.bail_fields:break
