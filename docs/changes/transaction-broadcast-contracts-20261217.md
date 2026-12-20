@@ -4,13 +4,13 @@ Ten operations:
 - `validate_channel`
 - `encode_payload`
 - `prepare_broadcast`
-- `prepare_batch`
+- `prepare_encoded_batch`
 - `require_transaction`
-- `publish_checked`
-- `publish_batch`
-- `batch_summary`
-- `publish_authorized`
-- `publish_report`
+- `publish_encoded_checked`
+- `publish_encoded_batch`
+- `encoded_batch_summary`
+- `publish_encoded_authorized`
+- `publish_encoded_report`
 
 Run `python -m pytest -q tests/test_transaction_broadcast_contracts_20261217.py`. CI pending.
 
