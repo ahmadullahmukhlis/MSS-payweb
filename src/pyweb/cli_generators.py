@@ -141,3 +141,12 @@ def migration_plan(name,args):
 
 model_flag("--migration","-m",action="store_true",help="Generate matching reversible migration")
 MODEL_BUILDERS["migration"]=migration_plan
+
+
+def model_controller_plan(name,args):
+    controller=name+"Controller"
+    source=controller_source(controller,"resource",name,name if getattr(args,"requests",False) or getattr(args,"all",False) else None)
+    return {f"app/controllers/{controller}.py":source}
+
+model_flag("--controller","-c",action="store_true",help="Generate model-bound resource controller")
+MODEL_BUILDERS["controller"]=model_controller_plan
