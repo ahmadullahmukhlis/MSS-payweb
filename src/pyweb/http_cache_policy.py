@@ -1,12 +1,22 @@
 from dataclasses import dataclass
 import re
 def parse_directives(value):
+    if not isinstance(value,str) or any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value):
+        raise ValueError("Invalid directive")
+    token=r"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+"
+    pattern=re.compile(r'\s*('+token+r')\s*(?:=\s*('+token+r'|"(?:[^"\\\r\n]|\\[\t\x20-\x7e])*"))?\s*(,|$)')
     result={}
-    for item in value.split(","):
-        key,sep,val=item.strip().partition("=")
+    pos=0
+    while pos<len(value):
+        match=pattern.match(value,pos)
+        if not match or match.end()==pos:raise ValueError("Invalid directive")
+        key,raw,separator=match.groups()
         key=key.lower()
-        if not re.fullmatch(r"[a-z][a-z0-9_-]*",key) or key in result:raise ValueError("Invalid directive")
-        result[key]=val.strip('"') if sep else True
+        if key in result:raise ValueError("Duplicate directive")
+        result[key]=True if raw is None else re.sub(r'\\(.)',r'\1',raw[1:-1]) if raw.startswith('"') else raw
+        pos=match.end()
+        if separator and not value[pos:].strip():raise ValueError("Invalid directive")
+    if not result:raise ValueError("Invalid directive")
     return result
 def age_seconds(value):
     if not isinstance(value,str) or not value.isascii() or not value.isdigit():raise ValueError("Invalid age")
