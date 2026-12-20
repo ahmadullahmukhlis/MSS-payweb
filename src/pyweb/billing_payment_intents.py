@@ -59,3 +59,51 @@ class IntentBilling(StripeBilling):
         result=self._call("POST",path+"/"+identity+"/cancel",key=self._key(customer,action+":"+identity,request_id))
         if result.get("id")!=identity or result.get("status")!="canceled":raise BillingError("Cancellation not confirmed")
         return self._view(result,customer,kind)
+
+def validate_expected_payment(identity,amount,currency):
+    identifier(identity,"pi");positive(amount,99999999)
+    if not isinstance(currency,str) or not re.fullmatch(r"[a-z]{3}",currency):raise ValueError("Invalid currency")
+    return identity,amount,currency
+
+def payment_snapshot(row):
+    if not isinstance(row,dict) or row.get("status") not in PAYMENT_STATES:raise ValueError("Invalid payment state")
+    identity,amount,currency=validate_expected_payment(row.get("id"),row.get("amount"),row.get("currency"))
+    return {"id":identity,"amount":amount,"currency":currency,"status":row["status"]}
+
+def payment_phase(status):
+    if status not in PAYMENT_STATES:raise ValueError("Invalid payment state")
+    return {"succeeded":"paid","canceled":"canceled","processing":"pending","requires_capture":"authorized","requires_action":"action_required","requires_confirmation":"confirmation_required","requires_payment_method":"method_required"}[status]
+
+def payment_differences(row,identity,amount,currency):
+    expected=dict(zip(("id","amount","currency"),validate_expected_payment(identity,amount,currency)))
+    actual=payment_snapshot(row)
+    return tuple(k for k,v in expected.items() if actual[k]!=v)
+
+def payment_reconciliation(row,identity,amount,currency):
+    actual=payment_snapshot(row);differences=payment_differences(actual,identity,amount,currency)
+    return {**actual,"phase":payment_phase(actual["status"]),"differences":differences,"ready_for_review":not differences and actual["status"]=="succeeded"}
+
+def require_reconciled_payment(row,identity,amount,currency):
+    report=payment_reconciliation(row,identity,amount,currency)
+    if not report["ready_for_review"]:raise ValueError("Payment not reconciled")
+    return report
+
+def retrieve_reconciled_payment(billing,principal,customer,identity,*,amount,currency):
+    validate_expected_payment(identity,amount,currency);identifier(customer,"cus")
+    result=billing.retrieve(principal,customer,identity,kind="payment",confirmation=False)
+    return payment_reconciliation(result,identity,amount,currency)
+
+def validate_payment_selection(entries):
+    if not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=50:raise ValueError("Invalid payment selection")
+    entries=tuple(validate_expected_payment(*e) for e in entries)
+    if len({e[0] for e in entries})!=len(entries):raise ValueError("Duplicate payment")
+    return entries
+
+def reconcile_payments(billing,principal,customer,entries):
+    identifier(customer,"cus")
+    return tuple(retrieve_reconciled_payment(billing,principal,customer,i,amount=a,currency=c) for i,a,c in validate_payment_selection(entries))
+
+def payment_batch_report(reports):
+    from collections import Counter
+    rows=tuple(reports)
+    return {"count":len(rows),"phases":dict(Counter(r["phase"] for r in rows)),"needs_review":tuple(r["id"] for r in rows if r["ready_for_review"] is not True)}
