@@ -1,9 +1,9 @@
 from pathlib import Path,PurePosixPath
 import re,mimetypes
 def _path(value):
-    if not isinstance(value,str) or not value or "\x00" in value or "\\" in value:raise ValueError("Invalid path")
+    if not isinstance(value,str) or not value or any(ord(c)<32 or ord(c)==127 for c in value) or "\\" in value:raise ValueError("Invalid path")
     p=PurePosixPath(value)
-    if p.is_absolute() or ".." in p.parts or ":" in value:raise ValueError("Expected relative path")
+    if not p.parts or p.is_absolute() or ".." in p.parts or ":" in value:raise ValueError("Expected relative path")
     return p
 def normalize_relative(value):return str(_path(value))
 def filename(value):return _path(value).name
@@ -14,7 +14,7 @@ def join_relative(*values):
     if not values:raise ValueError("Expected path")
     return str(PurePosixPath(*[_path(v) for v in values]))
 def replace_extension(value,extension):
-    if not re.fullmatch(r"\.[A-Za-z0-9]{1,16}",extension):raise ValueError("Invalid extension")
+    if not isinstance(extension,str) or not re.fullmatch(r"\.[A-Za-z0-9]{1,16}",extension):raise ValueError("Invalid extension")
     return str(_path(value).with_suffix(extension))
 def has_extension(value,extensions):return suffix(value) in {x.lower() for x in extensions}
 def guessed_media_type(value):return mimetypes.guess_type(filename(value))[0] or "application/octet-stream"
