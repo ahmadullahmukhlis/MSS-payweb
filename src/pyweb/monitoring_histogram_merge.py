@@ -17,3 +17,26 @@ def merge_histograms(snapshots,*,maximum=128):
     try: total=fsum(totals)
     except OverflowError: raise ValueError("Sum overflow") from None
     return {"bounds":bounds,"cumulative_counts":counts,"count":counts[-1],"sum_seconds":total}
+
+def histogram_summary(snapshots,*,quantiles=(0.5,0.95,0.99),maximum=128):
+    """Return bucket upper bounds, not interpolated exact quantiles."""
+    from fractions import Fraction
+    if isinstance(quantiles,(str,bytes)):raise ValueError("Invalid quantile inventory")
+    values=list(islice(quantiles,101))
+    if not 1<=len(values)<=100 or any(type(v) not in (int,float) or not isfinite(v) or not 0<v<=1 for v in values) or len(set(values))!=len(values):
+        raise ValueError("Invalid quantiles")
+    merged=merge_histograms(snapshots,maximum=maximum)
+    counts=merged["cumulative_counts"]
+    n=merged["count"]
+    buckets=[counts[0]]+[b-a for a,b in zip(counts,counts[1:])]
+    estimates=[]
+    for q in values:
+        upper=None
+        if n:
+            rank=Fraction(str(q))*n
+            for bound,count in zip(merged["bounds"],counts):
+                if count>=rank:
+                    upper=bound
+                    break
+        estimates.append({"quantile":q,"upper_seconds":upper})
+    return {**merged,"bucket_counts":buckets,"mean_seconds":merged["sum_seconds"]/n if n else None,"quantiles":estimates}
