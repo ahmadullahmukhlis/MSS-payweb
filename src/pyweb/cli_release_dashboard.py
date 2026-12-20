@@ -11,14 +11,14 @@ def release_summary(issues, *, strict=False):
     blocked=bool(errors or (strict and warnings))
     return {"status":"blocked" if blocked else "warnings" if warnings else "no_issues_detected","errors":errors,"warnings":warnings,"strict":strict,"issues":findings,"independent_review_required":True}
 
-def show_release_report(issues, *, strict=False, as_json=False, color_mode=None, stream=None):
+def show_release_report(issues, *, strict=False, as_json=False, color_mode=None, stream=None, title="MSS PayWeb · Deployment readiness"):
     stream=sys.stdout if stream is None else stream
     result=release_summary(issues,strict=strict)
     if as_json:
         print(json.dumps(result,ensure_ascii=False),file=stream)
     else:
         color=color_enabled(stream,color_mode)
-        print(paint("MSS PayWeb · Deployment readiness","1;32",color),file=stream)
+        print(paint(title,"1;32",color),file=stream)
         print(file=stream)
         for item in result["issues"]:
             level=item["level"]

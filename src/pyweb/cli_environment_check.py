@@ -1,0 +1,60 @@
+"""Read-only environment diagnostics; never print configuration values."""
+import os
+import stat
+from pathlib import Path
+from dotenv import dotenv_values
+from sqlalchemy.engine import make_url
+from cryptography.fernet import Fernet
+from .cli_release_dashboard import show_release_report
+
+def environment_checks(root=".", *, environ=None):
+    root=Path(root)
+    environ=os.environ if environ is None else environ
+    issues=[]
+    def add(level,code,message):
+        issues.append({"level":level,"code":code,"message":message})
+    path=root/".env"
+    values={}
+    try:
+        metadata=path.lstat()
+        if not stat.S_ISREG(metadata.st_mode):
+            add("error","env_file","Environment file must be a regular file, not a symbolic link")
+        elif metadata.st_size>1048576:
+            add("error","env_size","Environment file exceeds the diagnostic size limit")
+        else:
+            if metadata.st_mode & 0o077:
+                add("warning","env_permissions","Restrict environment file permissions to the owner")
+            try:
+                values=dotenv_values(path,interpolate=False)
+            except (OSError,UnicodeError,ValueError):
+                add("error","env_read","Unable to read environment file")
+    except FileNotFoundError:
+        add("warning","env_missing","No local environment file; process variables may supply configuration")
+    except OSError:
+        add("error","env_read","Unable to inspect environment file")
+    values.update(environ)
+    for key in ("APP_NAME","APP_ENV","APP_DEBUG","DATABASE_URL","APP_KEY"):
+        if not isinstance(values.get(key),str) or not values[key].strip():
+            add("error","missing_"+key.lower(),"Set "+key)
+    debug=values.get("APP_DEBUG")
+    if isinstance(debug,str) and debug.strip() and debug.strip().lower() not in ("true","false","1","0"):
+        add("error","app_debug","APP_DEBUG must be true, false, 1 or 0")
+    key=values.get("APP_KEY")
+    if isinstance(key,str) and key.strip():
+        try:Fernet(key.encode())
+        except (ValueError,TypeError):add("error","app_key","APP_KEY is not a valid Fernet key")
+    url=values.get("DATABASE_URL")
+    if isinstance(url,str) and url.strip():
+        try:make_url(url)
+        except Exception:add("error","database_url","DATABASE_URL is not a valid SQLAlchemy URL")
+    for provider in ("GOOGLE","GITHUB"):
+        keys=[provider+"_OAUTH_"+name for name in ("CLIENT_ID","CLIENT_SECRET","CALLBACK")]
+        present=[bool(values.get(name)) for name in keys]
+        if any(present) and not all(present):
+            add("error",provider.lower()+"_oauth","Complete all "+provider+" OAuth settings or leave them unset")
+    if values.get("APP_ENV")=="production" and isinstance(debug,str) and debug.strip().lower() in ("true","1"):
+        add("error","production_debug","Disable APP_DEBUG in production")
+    return issues
+
+def show_environment_report(root=".",*,as_json=False,strict=False,color_mode=None,stream=None):
+    return show_release_report(environment_checks(root),strict=strict,as_json=as_json,color_mode=color_mode,stream=stream,title="MSS PayWeb · Environment diagnostics")

@@ -1,0 +1,3 @@
+# Environment diagnostics
+
+Run `pyweb env:check`, `pyweb env:check --json`, or `pyweb env:check --strict`. This read-only diagnostic checks core explicit settings, debug syntax, encryption key format, SQLAlchemy URL syntax, OAuth completeness and local file permissions. Process variables override dotenv values. Dotenv interpolation is intentionally disabled; configurations relying on interpolation should be checked separately. The diagnostic does not connect to databases or providers or display secret values. Missing explicit settings are reported even where the runtime supplies defaults. Existing application command discovery still runs as before. Passing does not guarantee deployment readiness.
