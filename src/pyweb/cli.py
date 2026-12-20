@@ -160,6 +160,11 @@ def main(argv=None):
     p=sub.add_parser('shell',help='Open an interactive Python console inside the project')
     p=sub.add_parser('route:export',help='Export route inventory as JSON');p.add_argument('--path');p.add_argument('--method')
     p=sub.add_parser('config:get',help='Read explicitly selected public configuration keys');p.add_argument('key')
+    for name in ('db:show','db:table'):
+        p=sub.add_parser(name,help='Inspect database schema metadata')
+        if name=='db:table':p.add_argument('table')
+        p.add_argument('--schema',help='Select database schema')
+        p.add_argument('--json',action='store_true',help='Print structured schema metadata')
     p=sub.add_parser('db:check',help='Probe the configured database');p.add_argument('--table',action='store_true',help='Display a human-readable database health report')
     p=sub.add_parser('test:run',help='Run pytest with explicit arguments');p.add_argument('--summary',action='store_true',help='Add a formatted execution summary');p.add_argument('arguments',nargs=argparse.REMAINDER)
     p=sub.add_parser('down',help='Enable maintenance mode');p.add_argument('--retry',type=int,default=60,help='Retry-After in seconds')
@@ -364,7 +369,10 @@ def main(argv=None):
                     process.wait(timeout=10)
         else:
             app=project()
-            if cmd=='db:check':
+            if cmd in ('db:show','db:table'):
+                from .cli_schema_inspection import show_schema
+                return show_schema(app.db.engine,schema=args.schema,table=getattr(args,'table',None),as_json=args.json,color_mode=color_mode)
+            elif cmd=='db:check':
                 from .database_health import health_report
                 import json
                 result=health_report(app.db.engine)
