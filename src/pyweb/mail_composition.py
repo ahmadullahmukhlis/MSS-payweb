@@ -110,3 +110,50 @@ class Mail:
         if "In-Reply-To" in self.message:self.message.replace_header("In-Reply-To",message_id)
         else:self.message["In-Reply-To"]=message_id
         return self
+
+
+    def to_addresses(self):
+        return tuple(a.addr_spec for a in self.message['To'].addresses) if 'To' in self.message else ()
+
+    def cc_addresses(self):
+        return tuple(a.addr_spec for a in self.message['Cc'].addresses) if 'Cc' in self.message else ()
+
+    def bcc_addresses(self):
+        return tuple(self._bcc)
+
+    def add_to(self,*values):
+        return self.to(*dict.fromkeys((*self.to_addresses(),*map(_address,values))))
+
+    def add_cc(self,*values):
+        return self.cc(*dict.fromkeys((*self.cc_addresses(),*map(_address,values))))
+
+    def add_bcc(self,*values):
+        return self.bcc(*dict.fromkeys((*self.bcc_addresses(),*map(_address,values))))
+
+    def with_subject(self,value):
+        if not isinstance(value,str) or len(value)>998 or any(ord(c)<32 or ord(c)==127 for c in value):
+            raise ValueError('Invalid subject')
+        self.message.replace_header('Subject',value)
+        return self
+
+    def with_date(self,value):
+        from datetime import datetime
+        from email.utils import format_datetime
+        if not isinstance(value,datetime) or value.utcoffset() is None: raise ValueError('Expected aware date')
+        formatted=format_datetime(value)
+        if 'Date' in self.message: self.message.replace_header('Date',formatted)
+        else: self.message['Date']=formatted
+        return self
+
+    def references(self,*message_ids):
+        if not 1<=len(message_ids)<=20 or any(not isinstance(v,str) or len(v)>254 or not re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>",v) for v in message_ids):
+            raise ValueError('Invalid message references')
+        value=' '.join(dict.fromkeys(message_ids))
+        if 'References' in self.message: self.message.replace_header('References',value)
+        else: self.message['References']=value
+        return self
+
+    def attachment_inventory(self):
+        return tuple({'filename':part.get_filename(),'content_type':part.get_content_type(),
+                      'bytes':len(part.get_payload(decode=True) or b'')}
+                     for part in self.message.iter_attachments())
