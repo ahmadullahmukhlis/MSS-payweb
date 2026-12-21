@@ -79,3 +79,69 @@ def page_resource_factory(*,size,url,serialize,maximum_size=100):
     expected_page_rows(0,1,size,maximum_size=maximum_size)
     if not callable(serialize): raise TypeError('Expected serializer')
     return lambda items,total,page:checked_resource(items,total=total,page=page,size=size,url=url,serialize=serialize,maximum_size=maximum_size)
+
+def page_parse_integer(value,*,default,maximum):
+    if value is None:value=default
+    if isinstance(value,str) and value.isascii() and value.isdigit() and len(value)<=12:value=int(value)
+    if type(value) is not int or not 1<=value<=maximum:raise ValueError("Invalid page parameter")
+    return value
+
+def page_query_options(query,*,default_size=20,maximum_size=100):
+    if type(maximum_size) is not int or not 1<=maximum_size<=10000:raise ValueError("Invalid page maximum")
+    if hasattr(query,"getlist") and any(len(query.getlist(k))>1 for k in ("page","size")):raise ValueError("Duplicate page parameter")
+    return {"page":page_parse_integer(query.get("page"),default=1,maximum=10**12),"size":page_parse_integer(query.get("size"),default=default_size,maximum=maximum_size)}
+
+def page_offset(page,size):
+    page=page_parse_integer(page,default=1,maximum=10**12)
+    size=page_parse_integer(size,default=20,maximum=10000)
+    return (page-1)*size
+
+def page_scoped_fetch(fetch,principal,*,page,size,maximum_size=100):
+    from .orm_tools import sync_call
+    if principal is None:raise PermissionError("Authentication required")
+    page_query_options({"page":page,"size":size},maximum_size=maximum_size)
+    result=sync_call(fetch,principal,page_offset(page,size),size)
+    if not isinstance(result,(tuple,list)) or len(result)!=2:raise ValueError("Expected total and items")
+    total,items=result
+    return total,checked_page_items(items,total=total,page=page,size=size,maximum_size=maximum_size)
+
+def page_scoped_serialize(items,principal,serialize):
+    from .orm_tools import sync_call
+    return tuple(sync_call(serialize,principal,item) for item in items)
+
+def page_authorized_resource(fetch,serialize,authorize,principal,*,page,size,url,maximum_size=100):
+    from .orm_tools import sync_call
+    if principal is None or sync_call(authorize,principal) is not True:raise PermissionError("Page denied")
+    total,rows=page_scoped_fetch(fetch,principal,page=page,size=size,maximum_size=maximum_size)
+    values=page_scoped_serialize(rows,principal,serialize)
+    return checked_resource(values,total=total,page=page,size=size,url=url,serialize=lambda v:v,maximum_size=maximum_size)
+
+def page_scoped_response(*args,maximum_bytes=1048576,**options):
+    import json
+    from starlette.responses import Response
+    if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216:raise ValueError("Invalid response budget")
+    raw=json.dumps(page_authorized_resource(*args,**options),allow_nan=False,ensure_ascii=False).encode()
+    if len(raw)>maximum_bytes:raise ValueError("Response exceeds budget")
+    return Response(raw,media_type="application/json",headers={"Cache-Control":"no-store"})
+
+def page_endpoint(fetch,serialize,authorize,current_user,*,url,default_size=20,maximum_size=100):
+    from fastapi import Depends,Request,HTTPException
+    if not all(callable(v) for v in (fetch,serialize,authorize,current_user)):raise TypeError("Expected callbacks")
+    page_query_options({},default_size=default_size,maximum_size=maximum_size)
+    def endpoint(request:Request,user=Depends(current_user)):
+        if user is None:raise HTTPException(401,"Authentication required")
+        try:options=page_query_options(request.query_params,default_size=default_size,maximum_size=maximum_size)
+        except ValueError:raise HTTPException(400,"Invalid pagination") from None
+        try:return page_scoped_response(fetch,serialize,authorize,user,url=url,maximum_size=maximum_size,**options)
+        except PermissionError:raise HTTPException(403,"Page denied") from None
+    return endpoint
+
+def page_install_route(app,path,fetch,serialize,authorize,current_user,**options):
+    if not isinstance(path,str) or not path.startswith("/") or path.startswith("//"):raise ValueError("Invalid path")
+    endpoint=page_endpoint(fetch,serialize,authorize,current_user,**options)
+    app.add_api_route(path,endpoint,methods=["GET"])
+    return endpoint
+
+def page_request_report(query,**options):
+    values=page_query_options(query,**options)
+    return {**values,"offset":page_offset(**values)}
