@@ -61,3 +61,38 @@ class EventRecorder:
         rows=self.snapshot();self.reset()
         return rows
 
+    def count(self,name=None):
+        return len(self.snapshot()) if name is None else len(self.payloads(name))
+
+    def remaining(self):
+        return max(0,self.limit-self.count())
+
+    def first(self,name):
+        values=self.payloads(name)
+        if not values: raise LookupError(name)
+        return values[0]
+
+    def last(self,name):
+        values=self.payloads(name)
+        if not values: raise LookupError(name)
+        return values[-1]
+
+    def assert_total(self,count):
+        if self.count()!=count: raise AssertionError(f'expected {count} events, got {self.count()}')
+
+    def assert_empty(self):
+        self.assert_total(0)
+
+    def assert_only(self,*names):
+        unexpected=set(self.event_names())-set(names)
+        if unexpected: raise AssertionError(f'unexpected events: {unexpected}')
+
+    def assert_payload_sequence(self,name,expected):
+        if list(self.payloads(name))!=list(expected): raise AssertionError('payload sequence differs')
+
+    def assert_all_payloads(self,name,predicate):
+        values=self.payloads(name)
+        if not values or not all(predicate(v) for v in values): raise AssertionError('payload predicate failed')
+
+    def has_payload(self,name,predicate):
+        return any(predicate(p) for p in self.payloads(name))
