@@ -49,3 +49,47 @@ class RequestInput:
         value=self.input(key,[] if default is None else default)
         if not isinstance(value,list): raise ValueError('Expected array input')
         return value
+
+    def has_all(self,*keys):
+        return all(self.has(k) for k in keys)
+
+    def has_any(self,*keys):
+        return any(self.has(k) for k in keys)
+
+    def missing(self,key):
+        return not self.has(key)
+
+    def path(self,key,default=None):
+        from .collections import data_get
+        return deepcopy(data_get(self._values,key,default))
+
+    def required(self,key):
+        if not self.has(key): raise KeyError(key)
+        return self.input(key)
+
+    def floating(self,key,default=0.0):
+        value=self.input(key,default)
+        if type(value) not in (str,int,float): raise ValueError('Expected numeric input')
+        result=float(value)
+        if not math.isfinite(result): raise ValueError('Expected finite input')
+        return result
+
+    def decimal(self,key,default='0'):
+        from .model_tools import decimal
+        return decimal(self.input(key,default))
+
+    def mapping(self,key,default=None):
+        value=self.input(key,{} if default is None else default)
+        if not isinstance(value,Mapping): raise ValueError('Expected object input')
+        return dict(value)
+
+    def date(self,key):
+        from datetime import date
+        value=self.string(key)
+        result=date.fromisoformat(value)
+        if result.isoformat()!=value: raise ValueError('Expected ISO date')
+        return result
+
+    def uuid(self,key):
+        from uuid import UUID
+        return UUID(self.string(key))
