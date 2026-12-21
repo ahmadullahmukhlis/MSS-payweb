@@ -65,3 +65,54 @@ def decode_body(data,encoding,*,maximum=1048576):
     if kind=='gzip': return gzip_decode(data,maximum=maximum)
     if len(data)>maximum: raise ValueError('Body exceeds budget')
     return data
+
+def encoding_count(value,**options):
+    return len(content_encodings(value,**options))
+
+def encoding_contains(value,encoding,**options):
+    return encoding in content_encodings(value,**options)
+
+def encoding_unique(value,**options):
+    rows=content_encodings(value,**options)
+    if len(set(rows))!=len(rows): raise ValueError('Repeated encoding')
+    return rows
+
+def encoding_require_depth(value,maximum,**options):
+    if type(maximum) is not int or not 0<=maximum<=16: raise ValueError('Invalid depth')
+    rows=content_encodings(value,**options)
+    if len(rows)>maximum: raise ValueError('Encoding depth exceeded')
+    return rows
+
+def encoding_from_asgi_headers(headers,**options):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000: raise ValueError('Header budget exceeded')
+    values=[]
+    for name,value in rows:
+        if not isinstance(name,bytes) or not isinstance(value,bytes): raise ValueError('Invalid header')
+        if name.lower()==b'content-encoding': values.append(value.decode('ascii'))
+    return parse_encoding_headers(values,**options)
+
+def gzip_size_report(data,*,maximum=1048576):
+    encoded=gzip_encode(data,maximum=maximum)
+    return {'original':len(data),'encoded':len(encoded),'saved':len(data)-len(encoded)}
+
+def encode_body(data,encoding,*,maximum=1048576):
+    kind=require_single_encoding(encoding,supported=('identity','gzip'))
+    if kind=='gzip': return gzip_encode(data,maximum=maximum)
+    return decode_body(data,'identity',maximum=maximum)
+
+def decode_gzip_chain(data,encoding,*,maximum=1048576,max_layers=2):
+    if type(max_layers) is not int or not 1<=max_layers<=4: raise ValueError('Invalid layer budget')
+    rows=encoding_require_depth(encoding,max_layers,supported=('gzip','identity'))
+    if rows in ((),('identity',)): return decode_body(data,'identity',maximum=maximum)
+    for _ in rows: data=gzip_decode(data,maximum=maximum,max_input=maximum)
+    return data
+
+def decoded_digest(data,encoding,*,maximum=1048576):
+    import hashlib
+    return hashlib.sha256(decode_body(data,encoding,maximum=maximum)).hexdigest()
+
+def decode_body_report(data,encoding,*,maximum=1048576):
+    decoded=decode_body(data,encoding,maximum=maximum)
+    return {'encoding':require_single_encoding(encoding,supported=('identity','gzip')),'encoded_bytes':len(data),'decoded_bytes':len(decoded)}
