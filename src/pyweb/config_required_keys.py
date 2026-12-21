@@ -80,3 +80,55 @@ def typed_namespace(values,prefix,schema):
 def config_schema_report(values,schema):
     errors=config_check(values,schema)
     return {'valid':not errors,'errors':errors,'unknown':config_unknown(values,schema)}
+
+def config_present(values,keys,*,reject_blank=True):
+    from itertools import islice
+    if isinstance(keys,(str,bytes)): raise ValueError('Invalid keys')
+    rows=tuple(islice(keys,1001));missing=set(config_missing(values,rows,reject_blank=reject_blank))
+    return tuple(dict.fromkeys(k for k in rows if k not in missing))
+
+def config_has_required(values,keys,*,reject_blank=True):
+    return not config_missing(values,keys,reject_blank=reject_blank)
+
+def config_only(values,keys):
+    from .validation_mapping_keys import key_schema
+    if not isinstance(values,Mapping): raise ValueError('Expected mapping')
+    selected,_=key_schema(keys)
+    return {k:v for k,v in values.items() if k in selected}
+
+def config_without(values,keys):
+    from .validation_mapping_keys import key_schema
+    if not isinstance(values,Mapping): raise ValueError('Expected mapping')
+    selected,_=key_schema(keys)
+    return {k:v for k,v in values.items() if k not in selected}
+
+def config_defaults_missing(values,defaults):
+    if not isinstance(values,Mapping) or not isinstance(defaults,Mapping): raise TypeError('Expected configuration mapping')
+    return {**defaults,**values}
+
+def config_require_known(values,schema):
+    if config_unknown(values,schema): raise ValueError('Unknown configuration key')
+    return dict(values)
+
+def config_typed_subset(values,schema,keys):
+    schema=validate_schema(schema)
+    from .validation_mapping_keys import key_schema
+    selected,_=key_schema(keys)
+    if not selected<=schema.keys(): raise ValueError('Unknown schema key')
+    return typed_config(values,{k:cast for k,cast in schema.items() if k in selected})
+
+def config_validate_optional(values,schema):
+    schema=validate_schema(schema)
+    if not isinstance(values,Mapping): raise TypeError('Expected configuration mapping')
+    return config_check(values,{k:cast for k,cast in schema.items() if k in values and values[k] is not None})
+
+def config_merge_schema(required,optional):
+    required,optional=validate_schema(required),validate_schema(optional)
+    if required.keys() & optional.keys(): raise ValueError('Overlapping configuration keys')
+    return {**required,**optional}
+
+def config_typed_with_optional(values,required,optional,*,reject_unknown=True):
+    combined=config_merge_schema(required,optional)
+    if type(reject_unknown) is not bool: raise ValueError('Invalid unknown policy')
+    if reject_unknown: config_require_known(values,combined)
+    return {**typed_config(values,required),**config_optional(values,optional)}
