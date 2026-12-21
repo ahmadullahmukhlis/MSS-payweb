@@ -124,3 +124,49 @@ def project_event_dispatch(payload,schemas,handlers,*,authorize):
     rows=project_event_routes(payload,schemas)
     if not isinstance(handlers,Mapping) or rows.keys()!=handlers.keys() or any(not callable(v) for v in handlers.values()) or not callable(authorize): raise ValueError('Invalid dispatch')
     return {k:sync_call(handlers[k],v) for k,v in rows.items() if sync_call(authorize,k,deepcopy(v)) is True}
+
+def projection_optional_fields(schema):
+    schema=projection_schema(**schema)
+    return tuple(k for k in schema['fields'] if k not in schema['required'])
+
+def projection_missing_required(payload,schema):
+    schema=projection_schema(**schema)
+    if not isinstance(payload,Mapping): raise TypeError('Expected mapping')
+    return tuple(k for k in schema['required'] if k not in payload)
+
+def projection_unknown_fields(payload,schema):
+    schema=projection_schema(**schema)
+    if not isinstance(payload,Mapping) or len(payload)>1000: raise ValueError('Invalid payload')
+    return tuple(k for k in payload if k not in schema['fields'])
+
+def projection_strict(payload,schema):
+    if projection_unknown_fields(payload,schema): raise ValueError('Unexpected fields')
+    return project_schema(payload,schema)
+
+def projection_without(schema,fields):
+    schema=projection_schema(**schema)
+    if not isinstance(fields,(tuple,list)) or len(fields)>1000 or any(k not in schema['fields'] for k in fields): raise ValueError('Unknown field')
+    if set(fields)&set(schema['required']): raise ValueError('Cannot remove required field')
+    return projection_schema([k for k in schema['fields'] if k not in fields],required=schema['required'])
+
+def projection_require_fields(schema,fields):
+    schema=projection_schema(**schema)
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(k not in schema['fields'] for k in fields): raise ValueError('Unknown field')
+    return projection_schema(schema['fields'],required=tuple(dict.fromkeys((*schema['required'],*fields))))
+
+def projection_schema_diff(before,after):
+    a,b=(projection_schema(**x) for x in (before,after))
+    return {'added':tuple(k for k in b['fields'] if k not in a['fields']),'removed':tuple(k for k in a['fields'] if k not in b['fields']),'new_required':tuple(k for k in b['required'] if k not in a['required']),'relaxed':tuple(k for k in a['required'] if k not in b['required'])}
+
+def projection_rename_schema(schema,mapping):
+    schema=projection_schema(**schema)
+    if not isinstance(mapping,Mapping) or not mapping.keys()<=set(schema['fields']) or any(not isinstance(v,str) or not v for v in mapping.values()): raise ValueError('Invalid mapping')
+    return projection_schema([mapping.get(k,k) for k in schema['fields']],required=[mapping.get(k,k) for k in schema['required']])
+
+def project_schema_batch(payloads,schema,*,maximum=100):
+    schema=projection_schema(**schema)
+    return project_batch(payloads,**schema,maximum=maximum)
+
+def projection_admission_report(payload,schema):
+    missing=projection_missing_required(payload,schema);unknown=projection_unknown_fields(payload,schema)
+    return {'missing':missing,'unknown':unknown,'valid':not missing and not unknown}
