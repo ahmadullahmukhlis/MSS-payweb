@@ -132,3 +132,46 @@ def cache_document_validate(data,predicate,*,maximum=65536):
 def cache_document_report(data,*,maximum=65536):
     row=JsonCacheCodec(maximum).decode(data)
     return {'encoded_bytes':len(data),'canonical_bytes':cache_document_size(row,maximum=maximum),'digest':cache_document_digest(row,maximum=maximum),'type':type(row).__name__}
+
+def cache_object(data,*,maximum=65536):
+    row=JsonCacheCodec(maximum).decode(data)
+    if not isinstance(row,dict): raise ValueError("Expected cache object")
+    return row
+
+def cache_array(data,*,maximum=65536):
+    row=JsonCacheCodec(maximum).decode(data)
+    if not isinstance(row,list): raise ValueError("Expected cache array")
+    return row
+
+def cache_document_update_existing(data,changes,*,maximum=65536):
+    row=cache_object(data,maximum=maximum)
+    if not isinstance(changes,dict) or not changes.keys()<=row.keys(): raise ValueError("Unknown update field")
+    return canonical_cache_bytes({**row,**changes},maximum=maximum)
+
+def cache_document_version(data,*,maximum=65536):
+    row=cache_object(data,maximum=maximum)
+    if set(row)!={"version","value"} or type(row["version"]) is not int or not 1<=row["version"]<=2**31-1: raise ValueError("Invalid versioned document")
+    return row["version"]
+
+def cache_document_upgrade(data,target,migrations,*,maximum=65536):
+    from .orm_tools import sync_call
+    source=cache_document_version(data,maximum=maximum)
+    if type(target) is not int or not source<=target<=source+100 or not isinstance(migrations,dict): raise ValueError("Invalid migration target")
+    if any(not callable(migrations.get(v)) for v in range(source,target)): raise ValueError("Missing migration")
+    value=decode_versioned_document(data,source,maximum=maximum)
+    for v in range(source,target):
+        value=sync_call(migrations[v],value)
+        encoded=encode_versioned_document(value,v+1,maximum=maximum)
+        value=decode_versioned_document(encoded,v+1,maximum=maximum)
+    return encode_versioned_document(value,target,maximum=maximum)
+
+def cache_array_append(data,values,*,maximum=65536):
+    from itertools import islice
+    if isinstance(values,(str,bytes,dict)): raise ValueError("Expected array values")
+    values=tuple(islice(values,1001))
+    if len(values)>1000: raise ValueError("Array append exceeds budget")
+    return canonical_cache_bytes([*cache_array(data,maximum=maximum),*values],maximum=maximum)
+
+def cache_array_slice(data,start,stop,*,maximum=65536):
+    if type(start) is not int or type(stop) is not int or not 0<=start<=stop: raise ValueError("Invalid array range")
+    return canonical_cache_bytes(cache_array(data,maximum=maximum)[start:stop],maximum=maximum)
