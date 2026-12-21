@@ -69,3 +69,64 @@ def projection_report(principal,project,*,max_bytes=16384):
     import json
     identity=auth_props(principal,project,max_bytes=max_bytes)["auth"]["user"]
     return {"fields":tuple(sorted(identity)),"count":len(identity),"bytes":len(json.dumps(identity,ensure_ascii=False,separators=(",",":")).encode())}
+
+
+def optional_identity(principal,fields):
+    if principal is None: return None
+    return validate_identity(project_identity(principal,fields))
+
+
+def identity_with_defaults(principal,required,defaults):
+    from collections.abc import Mapping
+    if not isinstance(principal,Mapping) or not isinstance(defaults,dict): raise ValueError('Invalid identity')
+    names=validate_fields([*required,*defaults]);result=project_identity({**defaults,**principal},names)
+    return validate_identity(result)
+
+
+def identity_aliases(principal,aliases):
+    if not isinstance(aliases,dict): raise ValueError('Invalid aliases')
+    validate_fields(list(aliases));validate_fields(list(aliases.values()))
+    return validate_identity({aliases[k]:v for k,v in project_identity(principal,list(aliases)).items()})
+
+
+def identity_provider(fields,lookup):
+    fields=validate_fields(fields)
+    if not callable(lookup): raise TypeError('Expected identity lookup')
+    from .orm_tools import sync_call
+    def provider(request):
+        principal=sync_call(lookup,request)
+        return {'auth':{'user':optional_identity(principal,fields)}}
+    return provider
+
+
+def identity_permissions(principal,permissions,authorize):
+    from .orm_tools import sync_call
+    if not isinstance(permissions,(list,tuple)) or len(permissions)>100 or any(not isinstance(p,str) or not p for p in permissions) or len(set(permissions))!=len(permissions) or not callable(authorize): raise ValueError('Invalid permissions')
+    return {p:principal is not None and sync_call(authorize,principal,p) is True for p in permissions}
+
+
+def permission_props(principal,permissions,authorize):
+    return {'permissions':identity_permissions(principal,permissions,authorize)}
+
+
+def identity_page_props(principal,fields,props=None):
+    return combine_props(props,{'auth':{'user':optional_identity(principal,fields)}})
+
+
+def identity_changed(previous,current,fields):
+    return optional_identity(previous,fields)!=optional_identity(current,fields)
+
+
+def render_identity_page(inertia,request,component,*,principal,fields,authorize,props=None,**options):
+    from .orm_tools import sync_call
+    if principal is None or not callable(authorize) or sync_call(authorize,request,principal,component) is not True: raise PermissionError('Page denied')
+    return inertia.render(request,component,identity_page_props(principal,fields,props),**options)
+
+
+def identity_scope_props(principal,fields,permissions,authorize,props=None):
+    from .inertia import key
+    result=identity_page_props(principal,fields,props)
+    if 'permissions' in result: raise ValueError('Reserved permissions prop')
+    rights=identity_permissions(principal,permissions,authorize)
+    if any(not key(k) for k in rights): raise ValueError('Invalid permission prop')
+    return {**result,'permissions':rights}
