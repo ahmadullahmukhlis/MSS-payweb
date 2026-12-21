@@ -62,3 +62,56 @@ def mode_all(items):
     if not counts:return []
     highest=max(counts.values())
     return [k for k,v in counts.items() if v==highest]
+
+
+def count_by(items,key):
+    if not callable(key): raise TypeError('Expected key callback')
+    return dict(Counter(key(v) for v in items))
+
+
+def sum_by(items,key,value):
+    if not callable(key) or not callable(value): raise TypeError('Expected callbacks')
+    result={}
+    for item in items:
+        k=key(item);result[k]=result.get(k,0)+value(item)
+    return result
+
+
+def average_by(items,key,value):
+    if not callable(key) or not callable(value): raise TypeError('Expected callbacks')
+    result={}
+    for item in items:
+        k=key(item);total,n=result.get(k,(0,0));result[k]=(total+value(item),n+1)
+    return {k:total/n for k,(total,n) in result.items()}
+
+
+def min_by_group(items,key,value):
+    return {k:min(rows,key=value) for k,rows in group_by(items,key).items()}
+
+
+def max_by_group(items,key,value):
+    return {k:max(rows,key=value) for k,rows in group_by(items,key).items()}
+
+
+def group_transform(items,key,transform):
+    if not callable(transform): raise TypeError('Expected transform')
+    return {k:transform(tuple(v)) for k,v in group_by(items,key).items()}
+
+
+def group_index(items,key,identity):
+    return {k:index_by(v,identity) for k,v in group_by(items,key).items()}
+
+
+def group_top(items,key,score,*,limit=10):
+    if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid limit')
+    return {k:sorted(v,key=score,reverse=True)[:limit] for k,v in group_by(items,key).items()}
+
+
+def group_percentages(items,key):
+    counts=count_by(items,key);n=sum(counts.values())
+    return {k:v/n for k,v in counts.items()} if n else {}
+
+
+def group_merge(left,right):
+    if not isinstance(left,dict) or not isinstance(right,dict): raise TypeError('Expected mappings')
+    return {k:[*left.get(k,()),*right.get(k,())] for k in dict.fromkeys((*left,*right))}
