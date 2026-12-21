@@ -280,6 +280,44 @@ class DistributedScheduler:
     def work(self):
         while True: self.tick(); time.sleep(1)
 
+    def names(self):
+        return tuple(self.jobs)
+
+    def has(self,name):
+        return isinstance(name,str) and name in self.jobs
+
+    def interval(self,name):
+        return self.jobs[name][0]
+
+    def catalog(self):
+        return {name:{'seconds':seconds} for name,(seconds,_) in self.jobs.items()}
+
+    def register_if_missing(self,name,seconds,callback):
+        if self.has(name): return False
+        self.every(name,seconds,callback)
+        return True
+
+    def reschedule(self,name,seconds):
+        if type(seconds) is not int or not 1<=seconds<=43200: raise ValueError('Invalid interval')
+        _,callback=self.jobs[name]
+        self.jobs[name]=(seconds,callback)
+
+    def clear(self):
+        count=len(self.jobs)
+        self.jobs.clear()
+        return count
+
+    def slot(self,name,now):
+        if type(now) is not int or now<0: raise ValueError('Invalid clock')
+        return now//self.interval(name)
+
+    def next_slot(self,name,now):
+        return (self.slot(name,now)+1)*self.interval(name)
+
+    def forget_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names): raise ValueError('Invalid selection')
+        return sum(self.forget(n) for n in names)
+
 class BroadcastBus:
     """Durable polling transport, not Redis pub/sub. Application must authorize channels."""
     def __init__(self,db): self.db=db
