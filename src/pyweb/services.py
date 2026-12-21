@@ -364,6 +364,39 @@ class Gate:
 
     def authorize(self,ability,user,*args):
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
+    def defined(self,ability):
+        return isinstance(ability,str) and ability in self._rules
+
+    def abilities(self):
+        return tuple(self._rules)
+
+    def forget(self,ability):
+        return self._rules.pop(ability,None) is not None
+
+    def define_if(self,ability,callback):
+        if self.defined(ability): return False
+        self.define(ability,callback)
+        return True
+
+    def denies(self,ability,user,*args):
+        return not self.allows(ability,user,*args)
+
+    def allows_none(self,abilities,user,*args):
+        return not self.allows_any(abilities,user,*args)
+
+    def decisions(self,abilities,user,*args):
+        if not isinstance(abilities,(list,tuple)) or not 1<=len(abilities)<=100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities): raise ValueError('Invalid ability selection')
+        return {a:self.allows(a,user,*args) for a in abilities}
+
+    def allowed_abilities(self,abilities,user,*args):
+        return tuple(a for a,allowed in self.decisions(abilities,user,*args).items() if allowed)
+
+    def denied_abilities(self,abilities,user,*args):
+        return tuple(a for a,allowed in self.decisions(abilities,user,*args).items() if not allowed)
+
+    def authorize_any(self,abilities,user,*args):
+        if not self.allows_any(abilities,user,*args): raise HTTPException(403,'Forbidden')
+
 class RateLimiter:
     def __init__(self,limit,seconds,max_keys=10000): self.limit=limit; self.seconds=seconds; self.max_keys=max_keys; self.hits={}; self.lock=threading.Lock()
     def clear(self,key):
