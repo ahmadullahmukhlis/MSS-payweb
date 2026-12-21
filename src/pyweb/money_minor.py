@@ -110,3 +110,44 @@ class Money:
     def percentage(self, percent):
         """Calculate a rounded percentage in the same currency and scale."""
         return Money(percentage_minor(self.minor,percent),self.currency,self.places)
+
+    def is_zero(self):
+        return self.minor==0
+
+    def is_positive(self):
+        return self.minor>0
+
+    def is_negative(self):
+        return self.minor<0
+
+    def absolute(self):
+        return Money(abs(self.minor),self.currency,self.places)
+
+    def multiply(self, factor):
+        return Money(multiply_minor(self.minor,factor),self.currency,self.places)
+
+    def divide(self, divisor):
+        if isinstance(divisor,(float,bool)): raise TypeError('Use a decimal divisor')
+        divisor=Decimal(divisor)
+        if not divisor.is_finite() or divisor==0: raise ValueError('Invalid divisor')
+        # Integer arithmetic preserves exact half-even rounding.
+        numerator,denominator=divisor.as_integer_ratio()
+        n=self.minor*denominator
+        sign=-1 if (n<0)!=(numerator<0) else 1
+        q,rem=divmod(abs(n),abs(numerator))
+        q+=int(rem*2>abs(numerator) or (rem*2==abs(numerator) and q%2==1))
+        return Money(sign*q,self.currency,self.places)
+
+    def discount(self, percent):
+        if isinstance(percent,(float,bool)): raise TypeError('Use a decimal rate')
+        return Money(discount_minor(self.minor,percent),self.currency,self.places)
+
+    def tax(self, percent):
+        if isinstance(percent,(float,bool)): raise TypeError('Use a decimal rate')
+        return Money(tax_minor(self.minor,percent),self.currency,self.places)
+
+    def inclusive_tax(self, percent):
+        return Money(inclusive_tax_minor(self.minor,percent),self.currency,self.places)
+
+    def format(self):
+        return format_minor(self.minor,self.currency,self.places)
