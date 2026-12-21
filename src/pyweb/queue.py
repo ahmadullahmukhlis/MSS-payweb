@@ -343,6 +343,44 @@ class Queue:
                 lock_group(s,group)
                 settle_locked(s,group)
             return s.execute(update(Job).where(Job.id==id,Job.state=='failed').values(state='pending',attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None)).rowcount==1
+    def count_by_handler(self,*,limit=100):
+        if type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid report limit')
+        with self.db.transaction() as s: return dict(s.execute(select(Job.name,func.count()).group_by(Job.name).order_by(Job.name).limit(limit)).all())
+
+    def count_by_state(self,*,name=None):
+        stmt=select(Job.state,func.count()).group_by(Job.state)
+        if name is not None: stmt=stmt.where(Job.name==name)
+        with self.db.transaction() as s: return dict(s.execute(stmt).all())
+
+    def unregistered_job_count(self):
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Job).where(Job.name.not_in(tuple(self.handlers))))
+
+    def grouped_job_count(self):
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Job).where(Job.group_id.is_not(None)))
+
+    def standalone_job_count(self):
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Job).where(Job.group_id.is_(None)))
+
+    def job_available_at(self,id):
+        row=self.status(id)
+        return None if row is None else row['available']
+
+    def failed_ids(self,*,after=0,limit=100):
+        return tuple(row['id'] for row in self.status_page(after=after,limit=limit,state='failed')['items'])
+
+    def pending_ids(self,*,after=0,limit=100):
+        return tuple(row['id'] for row in self.status_page(after=after,limit=limit,state='pending')['items'])
+
+    def attempt_histogram(self,*,name=None,limit=100):
+        if type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid report limit')
+        stmt=select(Job.attempts,func.count()).group_by(Job.attempts).order_by(Job.attempts).limit(limit)
+        if name is not None: stmt=stmt.where(Job.name==name)
+        with self.db.transaction() as s: return dict(s.execute(stmt).all())
+
+    def dispatch_if(self,condition,name,payload=None,delay=0,*,session=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return self.dispatch(name,payload,delay,session=session) if condition else None
+
     def once(self):
         from .queue_callbacks import reconcile
         reconcile(self.db)
