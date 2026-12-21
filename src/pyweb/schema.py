@@ -90,3 +90,40 @@ class Schema:
     def batch(self,table):
         """Native Alembic batch API for advanced constraints and type changes."""
         return self.op.batch_alter_table(identifier(table))
+
+    def tables(self):
+        return tuple(sorted(sa.inspect(self.op.get_bind()).get_table_names()))
+
+    def views(self):
+        return tuple(sorted(sa.inspect(self.op.get_bind()).get_view_names()))
+
+    def columns(self,table):
+        return tuple(c['name'] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)))
+
+    def has_columns(self,table,selected):
+        return set(names(selected))<=set(self.columns(table))
+
+    def column_type(self,table,column):
+        column=identifier(column)
+        for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)):
+            if c['name']==column: return str(c['type'])
+        raise KeyError(column)
+
+    def nullable_columns(self,table):
+        return tuple(c['name'] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)) if c['nullable'])
+
+    def primary_columns(self,table):
+        return tuple(sa.inspect(self.op.get_bind()).get_pk_constraint(identifier(table)).get('constrained_columns') or ())
+
+    def index_names(self,table):
+        return tuple(sorted(i['name'] for i in sa.inspect(self.op.get_bind()).get_indexes(identifier(table)) if i.get('name')))
+
+    def has_index(self,table,name):
+        return identifier(name) in self.index_names(table)
+
+    def unique_column_groups(self,table):
+        inspector=sa.inspect(self.op.get_bind())
+        name=identifier(table)
+        groups={tuple(row['column_names']) for row in inspector.get_unique_constraints(name) if row.get('column_names') and all(isinstance(c,str) for c in row['column_names'])}
+        groups.update(tuple(row['column_names']) for row in inspector.get_indexes(name) if row.get('unique') and row.get('column_names') and all(isinstance(c,str) for c in row['column_names']))
+        return tuple(sorted(groups))
