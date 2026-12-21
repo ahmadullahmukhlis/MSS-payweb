@@ -29,3 +29,62 @@ class QueryContractTransport(httpx.MockTransport):
         return httpx.Response(row.status)
     def verify(self):
         if self.position!=len(self.expected): raise AssertionError("Expected outbound requests not completed")
+
+
+def query_request(method,path,query=(),*,status=200):
+    if not isinstance(query,(tuple,list)): raise ValueError('Expected query pairs')
+    row=QueryRequest(method,path,tuple(tuple(v) for v in query),status);QueryContractTransport([row])
+    return row
+
+
+def query_request_from_url(method,url,*,status=200):
+    p=httpx.URL(url)
+    if p.scheme or p.host or not p.path.startswith('/') or p.path.startswith('//') or p.fragment: raise ValueError('Expected local URL')
+    return query_request(method,p.path,p.params.multi_items(),status=status)
+
+
+def query_contract_remaining(transport):
+    if not isinstance(transport,QueryContractTransport): raise TypeError('Expected transport')
+    return len(transport.expected)-transport.position
+
+
+def query_contract_progress(transport):
+    remaining=query_contract_remaining(transport)
+    return {'completed':transport.position,'remaining':remaining,'total':len(transport.expected)}
+
+
+def query_contract_next(transport):
+    return transport.expected[transport.position] if query_contract_remaining(transport) else None
+
+
+def query_contract_reset(transport):
+    query_contract_remaining(transport);transport.position=0
+    return transport
+
+
+def query_contract_assert_consumed(transport,count):
+    query_contract_remaining(transport)
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    if transport.position!=count: raise AssertionError('Unexpected request count')
+    return True
+
+
+def query_contract_client(expected,*,base_url='http://test'):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        transport=QueryContractTransport(expected)
+        with httpx.Client(transport=transport,base_url=base_url) as client:
+            yield client
+            transport.verify()
+    return scope()
+
+
+def query_contract_run(expected,callback):
+    from .orm_tools import sync_call
+    with query_contract_client(expected) as client: return sync_call(callback,client)
+
+
+def query_request_document(row):
+    QueryContractTransport([row])
+    return {'method':row.method,'path':row.path,'query':[list(v) for v in row.query],'status':row.status}
