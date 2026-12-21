@@ -92,3 +92,57 @@ def require_snapshot(path,expected):
 
 def snapshot_report(data):
     return {"fields":tuple(sorted(validate_snapshot(data))),"bytes":len(snapshot_bytes(data)),"sha256":snapshot_digest(data)}
+
+
+def snapshot_decode(raw):
+    if not isinstance(raw,bytes) or len(raw)>65536:raise ValueError('Invalid snapshot bytes')
+    return validate_snapshot(json.loads(raw.decode('utf-8'),object_pairs_hook=_pairs))
+
+
+def snapshot_verified(path,expected_digest):
+    import re,hmac
+    if not isinstance(expected_digest,str) or not re.fullmatch(r'[0-9a-f]{64}',expected_digest):raise ValueError('Invalid digest')
+    row=read_snapshot(path)
+    if not hmac.compare_digest(snapshot_digest(row),expected_digest):raise ValueError('Snapshot integrity mismatch')
+    return row
+
+
+def snapshot_to_settings(data,*,database_url):
+    row=validate_snapshot(data)
+    if not isinstance(database_url,str) or not database_url:raise ValueError('Database URL required')
+    return Settings(name=row['name'],environment=row['environment'],debug=row['debug'],database_url=database_url,cors_origins=tuple(row['cors_origins']))
+
+
+def snapshot_load_verified(path,expected_digest,*,database_url):
+    return snapshot_to_settings(snapshot_verified(path,expected_digest),database_url=database_url)
+
+
+def snapshot_compare_write(path,expected_digest,current,*,lock):
+    with lock:
+        snapshot_verified(path,expected_digest);data=validate_snapshot(current);write_snapshot(data,path)
+        return snapshot_digest(data)
+
+
+def snapshot_public_diff(before,after):
+    a,b=map(validate_snapshot,(before,after));changed=snapshot_changes(a,b)
+    return {'changed':changed,'critical':tuple(k for k in changed if k in ('environment','debug'))}
+
+
+def snapshot_release_gate(expected,actual):
+    report=snapshot_public_diff(expected,actual)
+    if report['critical']:raise RuntimeError('Critical snapshot drift')
+    return report
+
+
+def snapshot_inventory(documents):
+    if not isinstance(documents,dict) or len(documents)>100 or any(not isinstance(k,str) or not k for k in documents):raise ValueError('Invalid inventory')
+    return {k:snapshot_report(v) for k,v in documents.items()}
+
+
+def snapshot_fleet_gate(expected,documents):
+    snapshot_inventory(documents);rows={k:snapshot_public_diff(expected,v) for k,v in documents.items()}
+    return {'ready':all(not v['critical'] for v in rows.values()),'nodes':rows}
+
+
+def snapshot_check_file(path,expected):
+    return snapshot_public_diff(expected,read_snapshot(path))
