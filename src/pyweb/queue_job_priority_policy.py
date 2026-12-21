@@ -57,3 +57,47 @@ class PriorityPolicy:
     def from_dict(cls,value):
         if not isinstance(value,dict) or set(value)!={'minimum','maximum','default'}: raise ValueError('Invalid priority document')
         return cls(**value)
+
+    def below(self,jobs,priority):
+        bound=self.resolve(priority)
+        return tuple(j for j in self.order(jobs) if self.resolve(j.get('priority'))<bound)
+
+    def between(self,jobs,minimum,maximum):
+        a,b=self.resolve(minimum),self.resolve(maximum)
+        if a>b: raise ValueError('Reversed priority range')
+        return tuple(j for j in self.order(jobs) if a<=self.resolve(j.get('priority'))<=b)
+
+    def priority_counts(self,jobs):
+        return {k:len(v) for k,v in self.groups(jobs).items()}
+
+    def highest(self,jobs):
+        rows=self.order(jobs)
+        return rows[0] if rows else None
+
+    def lowest(self,jobs):
+        rows=self.order(jobs)
+        if not rows: return None
+        value=self.resolve(rows[-1].get('priority'))
+        return next(j for j in rows if self.resolve(j.get('priority'))==value)
+
+    def compare(self,left,right):
+        a,b=map(self.resolve,(left,right))
+        return int(a>b)-int(a<b)
+
+    def partition(self,jobs,threshold):
+        bound=self.resolve(threshold);rows=self.order(jobs)
+        return {'eligible':tuple(j for j in rows if self.resolve(j.get('priority'))>=bound),'deferred':tuple(j for j in rows if self.resolve(j.get('priority'))<bound)}
+
+    def reprioritize(self,job,value):
+        from collections.abc import Mapping
+        if not isinstance(job,Mapping): raise TypeError('Expected job mapping')
+        return {**job,'priority':self.resolve(value)}
+
+    def bounded_selection(self,jobs,limit,*,minimum=None):
+        bound=self.minimum if minimum is None else self.resolve(minimum)
+        return self.select(self.at_least(jobs,bound),limit)
+
+    def selection_report(self,jobs,limit):
+        rows=self.order(jobs)
+        selected=self.select(rows,limit)
+        return {'selected':selected,'remaining':rows[len(selected):],'counts':self.priority_counts(selected)}
