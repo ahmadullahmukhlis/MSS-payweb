@@ -52,3 +52,66 @@ class ExecutionWindow:
 
     def plan(self,now):
         return {'state':self.state(now),'wait_seconds':self.wait_seconds(now),'remaining_seconds':self.remaining(now)}
+
+
+def window_latest_start(window,estimate):
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
+    return window.deadline.astimezone(timezone.utc)-estimate
+
+
+def window_dispatch_at(window,now,*,estimate=timedelta(0)):
+    window.state(now);candidate=max(window.earliest.astimezone(timezone.utc),now.astimezone(timezone.utc))
+    return candidate if window.fits(candidate,estimate) else None
+
+
+def window_admission(window,now,*,estimate=timedelta(0)):
+    candidate=window_dispatch_at(window,now,estimate=estimate)
+    return {'state':'rejected' if candidate is None else 'ready' if window.ready(now) else 'deferred','dispatch_at':candidate}
+
+
+def window_limit_deadline(window,deadline):
+    if deadline.utcoffset() is None: raise ValueError('Aware deadline required')
+    end=min(window.deadline.astimezone(timezone.utc),deadline.astimezone(timezone.utc));start=window.earliest.astimezone(timezone.utc)
+    return ExecutionWindow(start,end) if start<end else None
+
+
+def window_intersect_many(windows):
+    from itertools import islice
+    rows=tuple(islice(windows,101))
+    if not 1<=len(rows)<=100 or any(not isinstance(v,ExecutionWindow) for v in rows): raise ValueError('Invalid windows')
+    result=rows[0]
+    for row in rows[1:]:
+        result=result.intersection(row)
+        if result is None: break
+    return result
+
+
+def window_admission_batch(windows,now,*,estimate=timedelta(0)):
+    if not isinstance(windows,dict) or len(windows)>1000 or any(not isinstance(v,ExecutionWindow) for v in windows.values()): raise ValueError('Invalid windows')
+    return {k:window_admission(v,now,estimate=estimate) for k,v in windows.items()}
+
+
+def window_ready_order(windows,now,*,estimate=timedelta(0)):
+    rows=window_admission_batch(windows,now,estimate=estimate)
+    return tuple(k for k in sorted(windows,key=lambda k:windows[k].deadline.astimezone(timezone.utc)) if rows[k]['state']=='ready')
+
+
+def window_capacity_plan(windows,now,*,slots,estimate=timedelta(0)):
+    if type(slots) is not int or not 0<=slots<=1000: raise ValueError('Invalid capacity')
+    rows=window_ready_order(windows,now,estimate=estimate)
+    return {'dispatch':rows[:slots],'waiting':rows[slots:]}
+
+
+def window_retry_at(window,now,delay,*,estimate=timedelta(0)):
+    if not isinstance(delay,timedelta) or delay<timedelta(0): raise ValueError('Invalid retry delay')
+    window.state(now)
+    return window_dispatch_at(window,now.astimezone(timezone.utc)+delay,estimate=estimate)
+
+
+def window_dispatch_callback(window,now,dispatch,defer,*,estimate=timedelta(0)):
+    from .orm_tools import sync_call
+    if not callable(dispatch) or not callable(defer): raise TypeError('Callbacks required')
+    row=window_admission(window,now,estimate=estimate)
+    if row['state']=='ready': return sync_call(dispatch)
+    if row['state']=='deferred': return sync_call(defer,row['dispatch_at'])
+    return None
