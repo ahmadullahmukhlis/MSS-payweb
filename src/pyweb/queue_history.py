@@ -84,3 +84,54 @@ def prune_batch(db,*,days=30,limit=500,worker=None,dry_run=False):
         if not ids:return {"removed":0,"more":False}
         count=session.execute(delete(QueueAttempt).where(QueueAttempt.id.in_(ids[:limit]),*criteria)).rowcount
         return {"removed":count,"more":len(ids)>limit}
+
+def history_outcome_totals(report):
+    points=report['points']
+    if not isinstance(points,list) or len(points)>1440: raise ValueError('Invalid history points')
+    result=dict.fromkeys(('done','failed','retried'),0)
+    for point in points:
+        for k in result:
+            value=point[k]
+            if type(value) is not int or value<0: raise ValueError('Invalid outcome count')
+            result[k]+=value
+    return result
+
+def history_terminal_count(report):
+    totals=history_outcome_totals(report)
+    return totals['done']+totals['failed']
+
+def history_terminal_success(report):
+    from fractions import Fraction
+    totals=history_outcome_totals(report);n=totals['done']+totals['failed']
+    return Fraction(totals['done'],n) if n else None
+
+def history_retry_ratio(report):
+    from fractions import Fraction
+    totals=history_outcome_totals(report);n=sum(totals.values())
+    return Fraction(totals['retried'],n) if n else None
+
+def history_peak_attempts(report):
+    history_outcome_totals(report)
+    return max(report['points'],key=lambda p:sum(p[k] for k in ('done','failed','retried')),default=None)
+
+def history_active_minutes(report):
+    history_outcome_totals(report)
+    return tuple(p['minute'] for p in report['points'] if any(p[k] for k in ('done','failed','retried')))
+
+def history_failed_minutes(report):
+    history_outcome_totals(report)
+    return tuple(p['minute'] for p in report['points'] if p['failed'])
+
+def history_worker_coverage(report):
+    totals=history_outcome_totals(report);workers=report['workers']
+    if not isinstance(workers,list) or len(workers)>100 or any(type(w['attempts']) is not int or w['attempts']<0 for w in workers): raise ValueError('Invalid workers')
+    return {'attempts':sum(totals.values()),'reported_worker_attempts':sum(w['attempts'] for w in workers)}
+
+def history_require_consistency(report):
+    totals=history_outcome_totals(report)
+    if type(report['attempts']) is not int or report['attempts']!=sum(totals.values()): raise ValueError('Inconsistent history')
+    return totals
+
+def history_health_summary(report):
+    totals=history_require_consistency(report)
+    return {'attempts':sum(totals.values()),'outcomes':totals,'active_minutes':len(history_active_minutes(report)),'terminal_success':history_terminal_success(report)}
