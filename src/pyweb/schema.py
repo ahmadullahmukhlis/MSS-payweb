@@ -46,6 +46,41 @@ class Blueprint:
     def uuid(self,name):return self.column(name,sa.Uuid(),nullable=False)
     def date(self,name):return self.column(name,sa.Date(),nullable=False)
     def timestamp(self,name):return self.column(name,sa.DateTime(timezone=True),nullable=False)
+    def small_integer(self,name):
+        return self.column(name,sa.SmallInteger(),nullable=False)
+
+    def float(self,name):
+        return self.column(name,sa.Float(),nullable=False)
+
+    def double(self,name):
+        return self.column(name,sa.Double(),nullable=False)
+
+    def binary(self,name,length=None):
+        if length is not None and (type(length) is not int or length<1): raise ValueError('Invalid length')
+        return self.column(name,sa.LargeBinary(length),nullable=False)
+
+    def char(self,name,length=1):
+        if type(length) is not int or not 1<=length<=255: raise ValueError('Invalid length')
+        return self.column(name,sa.CHAR(length),nullable=False)
+
+    def time(self,name,*,timezone=False):
+        if type(timezone) is not bool: raise ValueError('Invalid timezone policy')
+        return self.column(name,sa.Time(timezone=timezone),nullable=False)
+
+    def datetime(self,name):
+        return self.column(name,sa.DateTime(timezone=False),nullable=False)
+
+    def interval(self,name):
+        return self.column(name,sa.Interval(),nullable=False)
+
+    def enum(self,name,values,*,constraint_name):
+        if not isinstance(values,(tuple,list)) or not 1<=len(values)<=100 or any(not isinstance(v,str) or not 1<=len(v)<=100 for v in values) or len(set(values))!=len(values): raise ValueError('Invalid enum values')
+        return self.column(name,sa.Enum(*values,name=identifier(constraint_name),native_enum=False,create_constraint=True,validate_strings=True),nullable=False)
+
+    def unicode_string(self,name,length=255):
+        if type(length) is not int or not 1<=length<=65535: raise ValueError('Invalid length')
+        return self.column(name,sa.Unicode(length),nullable=False)
+
     def timestamps(self):
         self.timestamp("created_at").nullable()
         self.timestamp("updated_at").nullable()
