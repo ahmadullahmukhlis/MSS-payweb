@@ -151,3 +151,64 @@ class Money:
 
     def format(self):
         return format_minor(self.minor,self.currency,self.places)
+
+    def minimum(self,other):
+        return self if self.compare(other)<=0 else other
+
+    def maximum(self,other):
+        return self if self.compare(other)>=0 else other
+
+    def clamp(self,lower,upper):
+        if lower.compare(upper)>0:
+            raise ValueError("Reversed monetary bounds")
+        return self.maximum(lower).minimum(upper)
+
+    def within(self,lower,upper):
+        if lower.compare(upper)>0:
+            raise ValueError("Reversed monetary bounds")
+        return self.compare(lower)>=0 and self.compare(upper)<=0
+
+    def delta(self,other):
+        return self.minus(other).absolute()
+
+    def rescale_exact(self,places):
+        if type(places) is not int or not 0<=places<=8:
+            raise ValueError("Invalid scale")
+        difference=places-self.places
+        if difference>=0:
+            return Money(self.minor*10**difference,self.currency,places)
+        divisor=10**(-difference)
+        if self.minor%divisor:
+            raise ValueError("Rescaling would lose minor units")
+        return Money(self.minor//divisor,self.currency,places)
+
+    @classmethod
+    def zero(cls,currency,places=2):
+        return cls(0,currency,places)
+
+    @classmethod
+    def sum_all(cls,values,*,currency,places=2,maximum=10000):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=100000:
+            raise ValueError("Invalid aggregate budget")
+        rows=tuple(islice(values,maximum+1))
+        if len(rows)>maximum:
+            raise ValueError("Money aggregate exceeds budget")
+        result=cls.zero(currency,places)
+        for row in rows:
+            result=result.plus(row)
+        return result
+
+    def round_increment(self,increment):
+        if type(increment) is not int or increment<1:
+            raise ValueError("Invalid rounding increment")
+        q,rem=divmod(abs(self.minor),increment)
+        q+=int(rem*2>increment or (rem*2==increment and q%2==1))
+        return Money(q*increment*(-1 if self.minor<0 else 1),self.currency,self.places)
+
+    def ratio(self,other):
+        from fractions import Fraction
+        self._compatible(other)
+        if not other.minor:
+            raise ValueError("Zero denominator")
+        return Fraction(self.minor,other.minor)
