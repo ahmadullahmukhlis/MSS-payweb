@@ -1,3 +1,4 @@
+from pyweb.cache_selective_population import PopulationResult
 from pyweb.cache_selective_population import ttl_fixed,ttl_non_null,ttl_by_value,ttl_by_key,ttl_minimum,population_report,population_misses,require_stored,population_ratio,warm_selected
 
 def test_ttl_fixed():
