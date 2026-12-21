@@ -57,3 +57,58 @@ class Connections:
         selected=self.names() if names is None else names
         self.require_connections(list(selected))
         return {name:probe(self.connection(name)) is True for name in selected}
+
+    def count(self):
+        return len(self.databases)
+
+    def has_all(self,names):
+        return not self.missing_connections(names)
+
+    def has_any(self,names):
+        missing=set(self.missing_connections(names))
+        return any(n not in missing for n in names)
+
+    def selected_dialects(self,names):
+        self.require_connections(names)
+        return {n:self.connection(n).engine.dialect.name for n in names}
+
+    def dialect_counts(self):
+        from collections import Counter
+        return dict(Counter(self.dialects().values()))
+
+    def ping(self,name=None):
+        from sqlalchemy import text
+        with self.connection(name).engine.connect() as conn:
+            return conn.execute(text('SELECT 1')).scalar_one()==1
+
+    def health_report(self,names=None):
+        from sqlalchemy.exc import SQLAlchemyError
+        selected=self.names() if names is None else names
+        self.require_connections(selected)
+        result={}
+        for name in selected:
+            try: ok=self.ping(name)
+            except SQLAlchemyError as exc: result[name]={'healthy':False,'error_type':type(exc).__name__}
+            else: result[name]={'healthy':ok,'error_type':None}
+        return result
+
+    def require_healthy(self,names=None):
+        rows=self.health_report(names)
+        if not all(row['healthy'] for row in rows.values()): raise RuntimeError('Database health check failed')
+        return rows
+
+    def with_default(self,name):
+        from copy import copy
+        self.require_connections([name])
+        view=copy(self);view.default=name
+        return view
+
+    def transaction_results(self,callbacks):
+        from .orm_tools import sync_call
+        if not isinstance(callbacks,dict) or len(callbacks)>100 or any(not callable(fn) for fn in callbacks.values()): raise ValueError('Invalid callbacks')
+        self.require_connections(list(callbacks))
+        results={}
+        # Independent transactions: no distributed atomicity is implied.
+        for name,fn in callbacks.items():
+            with self.transaction(name) as session: results[name]=sync_call(fn,session)
+        return results
