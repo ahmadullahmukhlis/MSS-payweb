@@ -90,3 +90,48 @@ def deliver_outside_quiet_hours(policy,instant,send,*,defer,deadline=None):
     if plan['state']=='ready': return sync_call(send)
     if plan['state']=='deferred': return sync_call(defer,plan['deliver_at'])
     return None
+
+def quiet_policy_inventory(policies):
+    if not isinstance(policies,dict) or len(policies)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,QuietHours) for k,v in policies.items()): raise ValueError("Invalid recipient policies")
+    return dict(policies)
+
+def quiet_policy_documents(policies):
+    return {k:quiet_hours_document(v) for k,v in quiet_policy_inventory(policies).items()}
+
+def quiet_policy_from_documents(documents):
+    if not isinstance(documents,dict) or len(documents)>1000: raise ValueError("Invalid documents")
+    return quiet_policy_inventory({k:quiet_hours_from_document(v) for k,v in documents.items()})
+
+def quiet_recipient_plans(policies,instant,*,deadlines=None):
+    rows=quiet_policy_inventory(policies)
+    if not isinstance(instant,datetime) or instant.utcoffset() is None: raise ValueError("Timezone required")
+    if deadlines is None: deadlines={}
+    if not isinstance(deadlines,dict) or not set(deadlines)<=rows.keys() or any(not isinstance(v,datetime) or v.utcoffset() is None for v in deadlines.values()): raise ValueError("Invalid deadlines")
+    return {k:quiet_delivery_plan(v,instant,deadline=deadlines.get(k)) for k,v in rows.items()}
+
+def quiet_recipient_summary(policies,instant,*,deadlines=None):
+    from collections import Counter
+    return dict(Counter(v["state"] for v in quiet_recipient_plans(policies,instant,deadlines=deadlines).values()))
+
+def quiet_ready_recipients(policies,instant,*,deadlines=None):
+    return tuple(k for k,v in quiet_recipient_plans(policies,instant,deadlines=deadlines).items() if v["state"]=="ready")
+
+def quiet_deferred_recipients(policies,instant,*,deadlines=None):
+    return {k:v["deliver_at"] for k,v in quiet_recipient_plans(policies,instant,deadlines=deadlines).items() if v["state"]=="deferred"}
+
+def quiet_expired_recipients(policies,instant,*,deadlines=None):
+    return tuple(k for k,v in quiet_recipient_plans(policies,instant,deadlines=deadlines).items() if v["state"]=="expired")
+
+def quiet_next_delivery(policies,instant,*,deadlines=None):
+    from datetime import timezone
+    times=quiet_deferred_recipients(policies,instant,deadlines=deadlines).values()
+    return min((v.astimezone(timezone.utc) for v in times),default=None)
+
+def quiet_dispatch_plan(policies,instant,send,defer,*,deadlines=None):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(defer): raise TypeError("Expected callbacks")
+    plans=quiet_recipient_plans(policies,instant,deadlines=deadlines);results={}
+    for key,row in plans.items():
+        if row["state"]=="ready": results[key]=sync_call(send,key)
+        elif row["state"]=="deferred": results[key]=sync_call(defer,key,row["deliver_at"])
+    return {"results":results,"expired":tuple(k for k,v in plans.items() if v["state"]=="expired")}
