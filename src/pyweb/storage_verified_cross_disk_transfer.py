@@ -80,3 +80,59 @@ def transfer_verified(source,destination,name,target,*,expected_sha256,max_bytes
 def compare_disks(source,destination,name,target,*,max_bytes):
     return object_manifest(source,name,max_bytes=max_bytes)==object_manifest(destination,target,max_bytes=max_bytes)
 
+
+def transfer_manifest_row(name,target,expected_sha256,max_bytes,expected_size=None):
+    validate_transfer(expected_sha256,max_bytes)
+    if any(not isinstance(v,str) or not v or len(v)>4096 for v in (name,target)) or (expected_size is not None and (type(expected_size) is not int or not 0<=expected_size<=max_bytes)):raise ValueError('Invalid transfer row')
+    return {'name':name,'target':target,'expected_sha256':expected_sha256,'max_bytes':max_bytes,'expected_size':expected_size}
+
+
+def prepare_transfer_plan(items,*,max_items=100,max_total_bytes=104857600):
+    from itertools import islice
+    if type(max_items) is not int or not 1<=max_items<=1000 or type(max_total_bytes) is not int or not 0<=max_total_bytes<=2**40:raise ValueError('Invalid transfer budget')
+    rows=tuple(transfer_manifest_row(**row) for row in islice(items,max_items+1))
+    if len(rows)>max_items or len({r['target'] for r in rows})!=len(rows) or sum(r['max_bytes'] for r in rows)>max_total_bytes:raise ValueError('Invalid transfer plan')
+    return rows
+
+
+def transfer_plan_summary(items,**limits):
+    rows=prepare_transfer_plan(items,**limits)
+    return {'count':len(rows),'max_bytes':sum(r['max_bytes'] for r in rows),'targets':tuple(r['target'] for r in rows)}
+
+
+def preflight_transfer(source,row):
+    row=transfer_manifest_row(**row);result=verify_source(source,row['name'],expected_sha256=row['expected_sha256'],max_bytes=row['max_bytes'])
+    if row['expected_size'] is not None and result['bytes']!=row['expected_size']:raise ValueError('Size mismatch')
+    return result
+
+
+def preflight_transfer_plan(source,items,**limits):
+    return tuple(preflight_transfer(source,row) for row in prepare_transfer_plan(items,**limits))
+
+
+def transfer_new(source,destination,row):
+    row=transfer_manifest_row(**row)
+    if source is destination:raise ValueError('Distinct storage instances required')
+    return transfer(source,destination,**row,overwrite=False)
+
+
+def transfer_plan_authorized(source,destination,items,*,actor,authorize,**limits):
+    rows=prepare_transfer_plan(items,**limits)
+    if actor is None or not callable(authorize) or any(authorize(actor,r['name'],r['target']) is not True for r in rows):raise PermissionError('Transfer denied')
+    if source is destination:raise ValueError('Distinct storage instances required')
+    for row in rows:preflight_transfer(source,row)
+    return tuple(transfer_new(source,destination,r) for r in rows)
+
+
+def verify_transfer_plan(destination,items,**limits):
+    rows=prepare_transfer_plan(items,**limits)
+    return tuple(preflight_transfer(destination,{**r,'name':r['target']}) for r in rows)
+
+
+def transfer_plan_targets(items,**limits):
+    return tuple(r['target'] for r in prepare_transfer_plan(items,**limits))
+
+
+def transfer_plan_bytes_remaining(items,*,max_total_bytes=104857600,**limits):
+    rows=prepare_transfer_plan(items,max_total_bytes=max_total_bytes,**limits)
+    return max_total_bytes-sum(r['max_bytes'] for r in rows)
