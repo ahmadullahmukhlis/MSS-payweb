@@ -118,3 +118,43 @@ class RouteGroup:
     def without_dependencies(self):
         from dataclasses import replace
         return replace(self, dependencies=())
+
+    def with_prefix(self,value):
+        return replace(self,path_prefix=value)
+
+    def with_name_prefix(self,value):
+        if not isinstance(value,str): raise ValueError('Invalid name prefix')
+        return replace(self,name_prefix=value)
+
+    def with_tags(self,*tags):
+        return replace(self,tags=tuple(dict.fromkeys(tags)))
+
+    def remove_tags(self,*tags):
+        return replace(self,tags=tuple(tag for tag in self.tags if tag not in tags))
+
+    def replace_dependencies(self,*dependencies):
+        return replace(self,dependencies=dependencies)
+
+    def remove_dependencies(self,*callbacks):
+        if any(not callable(c) for c in callbacks): raise TypeError('Expected dependency callbacks')
+        return replace(self,dependencies=tuple(d for d in self.dependencies if not any(d.dependency is c for c in callbacks)))
+
+    def has_tag(self,tag):
+        return tag in self.tags
+
+    def has_dependency(self,callback):
+        return any(d.dependency is callback for d in self.dependencies)
+
+    def relative_path(self,path):
+        self.path('/')
+        if not isinstance(path,str) or not path.startswith(self.path_prefix+'/'): raise ValueError('Path outside route group')
+        relative=path[len(self.path_prefix):]
+        self.path(relative)
+        return relative
+
+    def relative_name(self,name):
+        prefix=self.name_prefix+'.' if self.name_prefix else ''
+        if not isinstance(name,str) or not name.startswith(prefix): raise ValueError('Name outside route group')
+        relative=name[len(prefix):]
+        self.route_name(relative)
+        return relative
