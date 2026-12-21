@@ -64,3 +64,42 @@ def install_manifest_cache(app,*,paths,prefix="/assets/",max_age=31536000):
 def asset_changes(previous,current,*,prefix="/assets/"):
     a,b=(asset_allowlist(rows,prefix=prefix) for rows in (previous,current))
     return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
+
+def asset_manifest_count(paths,**options):
+    return len(asset_allowlist(paths,**options))
+
+def asset_manifest_names(paths,**options):
+    return tuple(sorted(asset_allowlist(paths,**options)))
+
+def asset_manifest_extensions(paths,**options):
+    from collections import Counter
+    from pathlib import PurePosixPath
+    return dict(Counter(PurePosixPath(p).suffix for p in asset_manifest_names(paths,**options)))
+
+def asset_manifest_digest(paths,**options):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(asset_manifest_names(paths,**options),separators=(',',':')).encode()).hexdigest()
+
+def asset_manifest_missing(paths,required,**options):
+    actual=asset_allowlist(paths,**options);wanted=asset_allowlist(required,**options)
+    return tuple(sorted(wanted-actual))
+
+def asset_manifest_require(paths,required,**options):
+    if asset_manifest_missing(paths,required,**options): raise ValueError('Required asset missing')
+    return asset_manifest_names(paths,**options)
+
+def asset_request_report(scope,paths,**options):
+    allowed=asset_allowlist(paths,**options)
+    return {'listed':scope.get('path') in allowed,'eligible':request_eligible(scope,allowed)}
+
+def asset_response_report(message):
+    return {'eligible':response_eligible(message),'status':message.get('status')}
+
+def asset_cache_preview(scope,message,paths,*,prefix='/assets/',max_age=31536000):
+    immutable_header(max_age);allowed=asset_allowlist(paths,prefix=prefix)
+    return rewrite_asset_start(message,max_age=max_age) if request_eligible(scope,allowed) else message
+
+def asset_require_unchanged(previous,current,**options):
+    changes=asset_changes(previous,current,**options)
+    if changes['added'] or changes['removed']: raise ValueError('Asset manifest changed')
+    return True
