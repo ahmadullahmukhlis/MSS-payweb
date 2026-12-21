@@ -111,3 +111,47 @@ def project_nonnull_values(query,column,*,max_rows=1000):
 def project_tuples(query,columns,*,max_rows=1000):
     names=projection_names(query,columns)
     return tuple(tuple(row[n] for n in names) for row in project(query,names,max_rows=max_rows))
+
+def project_count(query,columns,*,max_rows=1000):
+    return len(bounded_projection(query,columns,max_rows=max_rows))
+
+def project_null_count(query,column,*,max_rows=1000):
+    return sum(v is None for v in project_values(query,column,max_rows=max_rows))
+
+def project_nonnull_count(query,column,*,max_rows=1000):
+    return len(project_nonnull_values(query,column,max_rows=max_rows))
+
+def project_median(query,column,*,max_rows=1000):
+    from statistics import median
+    rows=project_nonnull_values(query,column,max_rows=max_rows)
+    return median(rows) if rows else None
+
+def project_group_counts(query,key,*,max_rows=1000):
+    return project_counts(query,key,max_rows=max_rows)
+
+def project_group_sum(query,key,column,*,max_rows=1000):
+    return {k:sum(row[column] for row in rows if row[column] is not None) for k,rows in project_grouped(query,key,[column],max_rows=max_rows).items()}
+
+def project_group_average(query,key,column,*,max_rows=1000):
+    result={}
+    for k,rows in project_grouped(query,key,[column],max_rows=max_rows).items():
+        values=[r[column] for r in rows if r[column] is not None]
+        result[k]=sum(values)/len(values) if values else None
+    return result
+
+def project_unique_rows(query,columns,*,max_rows=1000):
+    names=projection_names(query,columns);rows=project(query,names,max_rows=max_rows)
+    seen=set();result=[]
+    for row in rows:
+        key=tuple(row[n] for n in names)
+        if key not in seen: seen.add(key);result.append(row)
+    return result
+
+def project_require_unique(query,columns,*,max_rows=1000):
+    rows=project_tuples(query,columns,max_rows=max_rows)
+    if len(set(rows))!=len(rows): raise ValueError('Duplicate projected row')
+    return rows
+
+def project_partition_nulls(query,column,*,max_rows=1000):
+    rows=project_values(query,column,max_rows=max_rows)
+    return {'nonnull':tuple(v for v in rows if v is not None),'null_count':sum(v is None for v in rows)}
