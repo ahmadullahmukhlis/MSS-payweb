@@ -61,3 +61,45 @@ class ListenerRegistry:
         if self.has(event,listener): return False
         self.add(event,listener,priority=priority)
         return True
+
+    def total_count(self):
+        return sum(len(rows) for rows in self._listeners.values())
+
+    def has_event(self,event):
+        return self.count(event)>0
+
+    def listener_events(self,listener):
+        if not callable(listener): raise TypeError('Expected listener')
+        return tuple(event for event in self.names() if self.has(event,listener))
+
+    def listener_priority(self,event,listener):
+        for priority,fn in self._listeners.get(event,()):
+            if fn is listener: return priority
+        raise KeyError('Listener not registered')
+
+    def catalog(self):
+        return {name:self.priorities(name) for name in self.names()}
+
+    def remove_listener(self,listener):
+        if not callable(listener): raise TypeError('Expected listener')
+        return sum(self.remove(event,listener) for event in self.names())
+
+    def forget_many(self,events):
+        if not isinstance(events,(tuple,list)) or len(events)>100 or any(not isinstance(e,str) or not e for e in events): raise ValueError('Invalid event selection')
+        return {event:self.forget(event) for event in dict.fromkeys(events)}
+
+    def add_many(self,event,entries):
+        if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=100 or not isinstance(event,str) or not event: raise ValueError('Invalid listener batch')
+        if any(not isinstance(row,(list,tuple)) or len(row)!=2 or not callable(row[0]) or type(row[1]) is not int for row in entries): raise ValueError('Invalid listener entry')
+        if len({id(fn) for fn,_ in entries})!=len(entries) or any(self.has(event,fn) for fn,_ in entries): raise ValueError('Duplicate listener')
+        for fn,priority in entries: self.add(event,fn,priority=priority)
+        return self
+
+    def dispatch_if(self,condition,event,payload):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        from .orm_tools import sync_call
+        return tuple(sync_call(fn,payload) for fn in self.listeners(event)) if condition else ()
+
+    def dispatch_many(self,entries):
+        if not isinstance(entries,(list,tuple)) or len(entries)>100 or any(not isinstance(e,(list,tuple)) or len(e)!=2 or not isinstance(e[0],str) or not e[0] for e in entries): raise ValueError('Invalid event batch')
+        return tuple(self.dispatch_if(True,event,payload) for event,payload in entries)
