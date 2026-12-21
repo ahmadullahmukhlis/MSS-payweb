@@ -160,3 +160,54 @@ def nonnegative_decimal(value):
 def one_or_many(value,cast,*,maximum=100):
     items=value if isinstance(value,(list,tuple)) else [value]
     return tuple_of(items,cast,maximum=maximum)
+
+def casefolded_string(value):
+    if not isinstance(value,str): raise ValueError('Expected string')
+    return value.casefold()
+
+def trimmed_string(value):
+    if not isinstance(value,str): raise ValueError('Expected string')
+    return value.strip()
+
+def normalized_string(value,form='NFC'):
+    import unicodedata
+    if not isinstance(value,str) or form not in ('NFC','NFD','NFKC','NFKD'): raise ValueError('Invalid normalization')
+    return unicodedata.normalize(form,value)
+
+def hex_bytes(value,*,maximum=1048576):
+    import re
+    if type(maximum) is not int or not 1<=maximum<=1048576 or not isinstance(value,str) or len(value)>2*maximum or len(value)%2 or not re.fullmatch(r'[a-fA-F0-9]*',value): raise ValueError('Invalid hexadecimal bytes')
+    return bytes.fromhex(value)
+
+def base64_bytes(value,*,maximum=1048576):
+    import base64
+    if type(maximum) is not int or not 1<=maximum<=1048576 or not isinstance(value,str) or len(value)>4*((maximum+2)//3): raise ValueError('Invalid base64 budget')
+    try: raw=base64.b64decode(value,validate=True)
+    except (ValueError,TypeError): raise ValueError('Invalid base64') from None
+    if len(raw)>maximum or base64.b64encode(raw).decode('ascii')!=value: raise ValueError('Invalid canonical base64')
+    return raw
+
+def strict_uuid4(value):
+    from uuid import UUID,RFC_4122
+    if not isinstance(value,str): raise ValueError('Expected UUID string')
+    result=UUID(value)
+    if str(result)!=value or result.version!=4 or result.variant!=RFC_4122: raise ValueError('Expected canonical UUIDv4')
+    return result
+
+def currency_code(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[A-Z]{3}',value): raise ValueError('Expected currency code syntax')
+    return value
+
+def country_code(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[A-Z]{2}',value): raise ValueError('Expected country code syntax')
+    return value
+
+def http_status(value):
+    if type(value) is not int or not 100<=value<=599: raise ValueError('Expected HTTP status')
+    return value
+
+def port_number(value):
+    if type(value) is not int or not 1<=value<=65535: raise ValueError('Expected port number')
+    return value
