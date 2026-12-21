@@ -16,7 +16,7 @@ def transaction_retry_reason(error,*,retry_lock_unavailable=False, mysql=False):
     if retry_lock_unavailable and code=="55P03":return "lock_unavailable"
     return None
 
-def retryable_transaction_error(error,*,retry_lock_unavailable=False):
+def retryable_transaction_error(error,*,retry_lock_unavailable=False,mysql=False):
     return transaction_retry_reason(error,retry_lock_unavailable=retry_lock_unavailable,mysql=mysql) is not None
 
 def sqlstate(error):
@@ -59,3 +59,63 @@ def retry_report(error):
 def require_retryable(error):
     if not retryable_transaction_error(error):raise error
     return True
+
+
+def retry_delay(attempt,*,base=.05,cap=1.0):
+    from math import isfinite
+    if type(attempt) is not int or not 1<=attempt<=20 or any(type(x) not in (int,float) or not isfinite(x) for x in (base,cap)) or not 0<=base<=cap<=60: raise ValueError('Invalid retry delay')
+    return min(cap,base*2**(attempt-1))
+
+
+def retry_schedule(attempts,*,base=.05,cap=1.0):
+    if type(attempts) is not int or not 1<=attempts<=20: raise ValueError('Invalid attempts')
+    retry_delay(1,base=base,cap=cap)
+    return tuple(retry_delay(i,base=base,cap=cap) for i in range(1,attempts))
+
+
+def retry_wait_budget(attempts,*,base=.05,cap=1.0):
+    return sum(retry_schedule(attempts,base=base,cap=cap))
+
+
+def retry_decision_for_dialect(error,dialect,*,attempt,max_attempts,retry_lock_unavailable=False):
+    if dialect not in ('postgresql','mysql','mariadb','sqlite') or type(attempt) is not int or type(max_attempts) is not int or not 1<=attempt<=max_attempts<=20: raise ValueError('Invalid retry policy')
+    reason=transaction_retry_reason(error,mysql=dialect in ('mysql','mariadb'),retry_lock_unavailable=retry_lock_unavailable) if dialect!='sqlite' else None
+    return {'retry':reason is not None and attempt<max_attempts,'reason':reason,'remaining':max_attempts-attempt}
+
+
+def retry_budget_decision(error,dialect,*,attempt,max_attempts,spent,maximum_wait,base=.05,cap=1.0):
+    from math import isfinite
+    if any(type(x) not in (int,float) or not isfinite(x) for x in (spent,maximum_wait)) or not 0<=spent<=maximum_wait: raise ValueError('Invalid wait budget')
+    result=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=max_attempts);delay=retry_delay(attempt,base=base,cap=cap) if result['retry'] else 0
+    return {**result,'retry':result['retry'] and spent+delay<=maximum_wait,'delay':delay}
+
+
+def mysql_error_number(error):
+    if not isinstance(error,DBAPIError): return None
+    args=getattr(error.orig,'args',())
+    return args[0] if args and type(args[0]) is int else None
+
+
+def is_lock_unavailable(error,*,mysql=False):
+    if type(mysql) is not bool: raise ValueError('Invalid dialect flag')
+    return transaction_retry_reason(error,mysql=mysql,retry_lock_unavailable=True)=='lock_unavailable'
+
+
+def retryable_for_dialect(error,dialect,*,retry_lock_unavailable=False):
+    return retry_decision_for_dialect(error,dialect,attempt=1,max_attempts=2,retry_lock_unavailable=retry_lock_unavailable)['retry']
+
+
+def run_retry_transaction(db,callback,*,attempts=3,base=.05,cap=1.0,maximum_wait=10,sleep=None):
+    import time
+    from .orm_tools import sync_call
+    from math import isfinite
+    retry_schedule(attempts,base=base,cap=cap)
+    if not callable(callback) or type(maximum_wait) not in (int,float) or not isfinite(maximum_wait) or maximum_wait<0 or sleep is not None and not callable(sleep): raise ValueError('Invalid retry callback or budget')
+    wait=time.sleep if sleep is None else sleep;spent=0
+    for attempt in range(1,attempts+1):
+        try:
+            with db.transaction() as session: return sync_call(callback,session)
+        except DBAPIError as exc:
+            result=retry_budget_decision(exc,db.engine.dialect.name,attempt=attempt,max_attempts=attempts,spent=spent,maximum_wait=maximum_wait,base=base,cap=cap)
+            if not result['retry']: raise
+            wait(result['delay']);spent+=result['delay']
