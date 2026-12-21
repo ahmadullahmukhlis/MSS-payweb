@@ -88,3 +88,65 @@ def conditional_write_report(header,current):
     status=precondition_status(header,current)
     return {"allowed":status is None,"status":status,"exists":current is not None}
 
+
+def parse_bounded_etags(header,*,max_tags=128):
+    if type(max_tags) is not int or not 1<=max_tags<=128:raise ValueError('Invalid tag budget')
+    parsed=parse_if_match(header)
+    if parsed!='*' and len(parsed)>max_tags:raise ValueError('Too many tags')
+    return parsed
+
+
+def strong_tag_candidates(header,**limits):
+    tags=parse_bounded_etags(header,**limits)
+    return tags if tags=='*' else tuple(v for v in tags if not v.startswith('W/'))
+
+
+def weak_tag_candidates(header,**limits):
+    tags=parse_bounded_etags(header,**limits)
+    return tags if tags=='*' else tuple(v[2:] if v.startswith('W/') else v for v in tags)
+
+
+def conditional_create_status(header,current):
+    if current is not None:validate_strong_etag(current)
+    if header is None:return 428
+    try:tags=parse_bounded_etags(header)
+    except ValueError:return 400
+    if tags!='*':return 400
+    return None if current is None else 412
+
+
+def require_conditional_create(header,current):
+    status=conditional_create_status(header,current)
+    if status is not None:raise HTTPException(status,'Conditional create denied')
+    return True
+
+
+def conditional_update_status(header,current,*,allow_wildcard=False):
+    if type(allow_wildcard) is not bool:raise ValueError('Invalid wildcard policy')
+    if current is not None:validate_strong_etag(current)
+    if header is None:return 428
+    try:tags=parse_bounded_etags(header)
+    except ValueError:return 400
+    if tags=='*':return None if allow_wildcard and current is not None else 412
+    return None if current is not None and current in tags else 412
+
+
+def require_conditional_update(header,current,**options):
+    status=conditional_update_status(header,current,**options)
+    if status is not None:raise HTTPException(status,'Conditional update denied')
+    return current
+
+
+def conditional_delete_status(header,current,**options):
+    return conditional_update_status(header,current,**options)
+
+
+def etag_response_headers(data):
+    return {'ETag':etag_for_bytes(data)}
+
+
+def conditional_operation_report(operation,header,current):
+    if operation=='create':status=conditional_create_status(header,current)
+    elif operation in ('update','delete'):status=conditional_update_status(header,current)
+    else:raise ValueError('Invalid operation')
+    return {'operation':operation,'allowed':status is None,'status':status}
