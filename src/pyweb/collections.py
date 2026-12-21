@@ -351,6 +351,69 @@ class Collection:
         n=_count(n)
         return Collection(self._items[:-n] if n else self._items)
 
+    def is_not_empty(self):
+        """Return whether the collection contains at least one item."""
+        return not self.is_empty()
+
+    def contains_strict(self, value):
+        """Check equality without treating booleans and integers as identical."""
+        return any(type(item) is type(value) and item == value for item in self)
+
+    def doesnt_contain(self, value):
+        return not self.contains(value)
+
+    def where_null(self, key):
+        """Select explicitly null fields, excluding missing fields."""
+        missing = object()
+        return self.filter(lambda item: data_get(item, key, missing) is None)
+
+    def where_not_null(self, key):
+        """Select present non-null fields."""
+        missing = object()
+        def matches(item):
+            value = data_get(item, key, missing)
+            return value is not missing and value is not None
+        return self.filter(matches)
+
+    def where_between(self, key, lower, upper):
+        """Select present comparable fields in the inclusive interval."""
+        if lower > upper:
+            raise ValueError("Invalid interval")
+        missing = object()
+        def matches(item):
+            value = data_get(item, key, missing)
+            return value is not missing and value is not None and lower <= value <= upper
+        return self.filter(matches)
+
+    def where_not_between(self, key, lower, upper):
+        """Select present comparable fields outside the inclusive interval."""
+        if lower > upper:
+            raise ValueError("Invalid interval")
+        missing = object()
+        def matches(item):
+            value = data_get(item, key, missing)
+            return value is not missing and value is not None and (value < lower or value > upper)
+        return self.filter(matches)
+
+    def first_where(self, key, value, default=None):
+        """Return the first matching field or the supplied default."""
+        missing = object()
+        return self.first(lambda item: data_get(item, key, missing) == value, default=default)
+
+    def nth(self, step, offset=0):
+        """Return every step-th item starting at the nonnegative offset."""
+        return Collection(self._items[_count(offset)::_count(step, positive=True)])
+
+    def combine(self, values):
+        """Pair unique hashable keys with an equal-length iterable of values."""
+        result = {}
+        for key, value in zip(self, values, strict=True):
+            if key in result:
+                raise ValueError("Duplicate collection key")
+            result[key] = value
+        return result
+
+
 def collect(items=()):return Collection(items)
 
 
