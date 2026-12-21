@@ -167,3 +167,53 @@ def compact_numbered_links(url,page,last,radius=2,*,parameter='page'):
 def page_size_url(url,size,*,parameter='per_page',page_parameter='page'):
     if type(size) is not int or not 1<=size<=1000 or parameter==page_parameter: raise ValueError('Invalid page size')
     return page_url(without_page_query(url,page_parameter),size,parameter)
+
+def parse_page_query(values,*,page_parameter='page',size_parameter='per_page',default_size=20,maximum=100):
+    if page_parameter==size_parameter: raise ValueError('Conflicting pagination parameters')
+    from itertools import islice
+    pairs=tuple(islice(values,501))
+    if len(pairs)>500: raise ValueError('Too many query pairs')
+    page_url('/',1,page_parameter);page_url('/',1,size_parameter)
+    return page_query_value(pairs,page_parameter),page_size_query_value(pairs,size_parameter,default_size,maximum)
+
+def parse_cursor_query(values,*,cursor_parameter='cursor',size_parameter='per_page',default_size=20,maximum=100):
+    if cursor_parameter==size_parameter: raise ValueError('Conflicting pagination parameters')
+    from itertools import islice
+    pairs=tuple(islice(values,501))
+    if len(pairs)>500: raise ValueError('Too many query pairs')
+    cursor_url('/',None,cursor_parameter);page_url('/',1,size_parameter)
+    return cursor_query_value(pairs,cursor_parameter),page_size_query_value(pairs,size_parameter,default_size,maximum)
+
+def page_item_count(total,page,size):
+    start,end=item_bounds(total,page,size)
+    return 0 if start is None else end-start+1
+
+def page_has_more(page,total,size):
+    return next_page(page,total,size) is not None
+
+def page_has_previous(page,total,size):
+    if not page_exists(page,total,size): raise ValueError('Page outside result set')
+    return page>1
+
+def page_for_offset(offset,total,size):
+    if type(offset) is not int or offset<0: raise ValueError('Invalid offset')
+    return page_for_item(offset+1,total,size)
+
+def page_at_size(page,total,old_size,new_size):
+    if not page_exists(page,total,old_size): raise ValueError('Page outside result set')
+    page_count(total,new_size)
+    return 1 if total==0 else page_for_item(page_offset(page,old_size)+1,total,new_size)
+
+def page_link_header(url,page,total,size,*,parameter='page'):
+    if not page_exists(page,total,size): raise ValueError('Page outside result set')
+    return link_header(navigation_links(url,page,total,size,parameter=parameter))
+
+def page_size_links(url,sizes,*,parameter='per_page',page_parameter='page'):
+    if not isinstance(sizes,(list,tuple)) or not 1<=len(sizes)<=100 or len(set(sizes))!=len(sizes): raise ValueError('Invalid page sizes')
+    return {n:page_size_url(url,n,parameter=parameter,page_parameter=page_parameter) for n in sizes}
+
+def simple_paginated_resource(items,page,size,url,serialize,*,parameter='page'):
+    if not callable(serialize): raise TypeError('Expected serializer')
+    page_offset(page,size)
+    rows,more=bounded_page(items,size)
+    return {'data':[serialize(row) for row in rows],'meta':{'current_page':page,'per_page':size,'has_more':more},'links':simple_navigation(url,page,more,parameter)}
