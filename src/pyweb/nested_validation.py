@@ -178,3 +178,39 @@ class NestedValidator:
 
     def has_path(self,path):
         return isinstance(path,str) and path in self.schema_catalog()
+
+    def describe_path(self,path):
+        return self.schema_catalog()[path]
+
+    def object_paths(self):
+        return tuple(p for p,row in self.schema_catalog().items() if row['kind']=='object')
+
+    def array_paths(self):
+        return tuple(p for p,row in self.schema_catalog().items() if row['kind']=='array')
+
+    def optional_paths(self):
+        return tuple(p for p,row in self.schema_catalog().items() if p and not row['required'])
+
+    def path_count(self):
+        return len(self.schema_catalog())-1
+
+    def unknown_paths(self,paths):
+        if not isinstance(paths,(list,tuple)) or len(paths)>1000 or any(not isinstance(p,str) for p in paths): raise ValueError('Invalid path selection')
+        catalog=self.schema_catalog()
+        return tuple(p for p in paths if p not in catalog)
+
+    def child_paths(self,path=''):
+        catalog=self.schema_catalog()
+        if path not in catalog: raise KeyError(path)
+        prefix=path+'.' if path else ''
+        return tuple(p for p in catalog if p.startswith(prefix) and p!=path and '.' not in p[len(prefix):])
+
+    def error_paths(self,data):
+        return tuple(self.errors_for(data))
+
+    def error_count(self,data):
+        return sum(len(messages) for messages in self.errors_for(data).values())
+
+    def first_error(self,data,default=None):
+        errors=self.errors_for(data)
+        return next((messages[0] for messages in errors.values() if messages),default)
