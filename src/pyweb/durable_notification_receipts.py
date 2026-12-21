@@ -23,6 +23,63 @@ class Receipts:
             row=s.get(DeliveryReceipt,identity)
             return None if row is None else {"channel":row.channel,"status":row.status,"updated":row.updated}
 
+    def register_many(self,entries):
+        if not isinstance(entries,dict) or not 1<=len(entries)<=100: raise ValueError('Invalid receipt batch')
+        for identity,channel in entries.items():
+            validate_identity(identity)
+            if not isinstance(channel,str) or not 1<=len(channel)<=80 or any(ord(c)<32 or ord(c)==127 for c in channel): raise ValueError('Invalid channel')
+        now=int(time.time())
+        with self.db.transaction() as s: s.add_all([DeliveryReceipt(id=i,channel=c,status='pending',updated=now) for i,c in entries.items()])
+        return len(entries)
+
+    def get_many(self,identities):
+        if not isinstance(identities,(list,tuple)) or len(identities)>100: raise ValueError('Invalid receipt selection')
+        ids=tuple(map(validate_identity,identities))
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate receipt')
+        with self.db.transaction() as s: rows={row.id:{'channel':row.channel,'status':row.status,'updated':row.updated} for row in s.scalars(select(DeliveryReceipt).where(DeliveryReceipt.id.in_(ids)))}
+        return {i:rows[i] for i in ids if i in rows}
+
+    def exists(self,identity):
+        return self.get(validate_identity(identity)) is not None
+
+    def state(self,identity):
+        row=self.get(validate_identity(identity))
+        return None if row is None else row['status']
+
+    def accept(self,identity):
+        return self.transition(validate_identity(identity),'pending','accepted')
+
+    def deliver(self,identity):
+        return self.transition(validate_identity(identity),'accepted','delivered')
+
+    def retry(self,identity):
+        return self.transition(validate_identity(identity),'failed','pending')
+
+    def count(self,*,channel=None,status=None):
+        from sqlalchemy import func
+        if status is not None: allowed_targets(status)
+        stmt=select(func.count()).select_from(DeliveryReceipt)
+        if channel is not None: stmt=stmt.where(DeliveryReceipt.channel==channel)
+        if status is not None: stmt=stmt.where(DeliveryReceipt.status==status)
+        with self.db.transaction() as s: return s.scalar(stmt)
+
+    def page(self,*,after=None,channel=None,status=None,limit=100):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid page size')
+        stmt=select(DeliveryReceipt).order_by(DeliveryReceipt.id).limit(limit+1)
+        if after is not None: stmt=stmt.where(DeliveryReceipt.id>validate_identity(after))
+        if channel is not None: stmt=stmt.where(DeliveryReceipt.channel==channel)
+        if status is not None: allowed_targets(status);stmt=stmt.where(DeliveryReceipt.status==status)
+        with self.db.transaction() as s:
+            rows=list(s.scalars(stmt));data=[{'id':v.id,'channel':v.channel,'status':v.status,'updated':v.updated} for v in rows[:limit]]
+        return {'data':data,'next_after':data[-1]['id'] if len(rows)>limit else None}
+
+    def prune_delivered(self,*,before,limit=100):
+        from sqlalchemy import delete
+        if type(before) is not int or before<0 or type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid retention')
+        with self.db.transaction() as s:
+            ids=select(DeliveryReceipt.id).where(DeliveryReceipt.status=='delivered',DeliveryReceipt.updated<before).order_by(DeliveryReceipt.id).limit(limit)
+            return s.execute(delete(DeliveryReceipt).where(DeliveryReceipt.id.in_(ids),DeliveryReceipt.status=='delivered',DeliveryReceipt.updated<before)).rowcount
+
 def validate_identity(identity):
     if not isinstance(identity,str) or not 1<=len(identity)<=64 or any(ord(c)<33 or ord(c)==127 for c in identity):raise ValueError("Invalid receipt identity")
     return identity
