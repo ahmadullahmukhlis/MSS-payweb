@@ -95,3 +95,44 @@ class PageWindow:
     def metadata(self):
         bounds = self.item_range()
         return {'current_page':self.page,'per_page':self.size,'total':self.total,'last_page':self.pages,'from':bounds[0] if bounds else None,'to':bounds[1] if bounds else None,'has_more_pages':self.has_next}
+
+    def contains_item(self, position):
+        if type(position) is not int:
+            raise ValueError("Expected integer position")
+        start, end = self.bounds()
+        return start < position <= end
+
+    def item_positions(self):
+        start, end = self.bounds()
+        return range(start + 1, end + 1)
+
+    def first_window(self):
+        return self.with_page(1)
+
+    def last_window(self):
+        return self.with_page(max(1, self.pages))
+
+    def jump(self, delta):
+        if type(delta) is not int:
+            raise ValueError("Expected page delta")
+        return self.with_page(max(1, min(self.clamped().page + delta, max(1, self.pages))))
+
+    def window_for_item(self, position):
+        return self.with_page(self.page_for_item(position))
+
+    def is_full(self):
+        return self.item_count() == self.size
+
+    def remaining_pages(self):
+        return max(0, self.pages - self.page)
+
+    def page_links(self, *, radius=2):
+        return tuple({"page": p, "current": p == self.page}
+                     for p in self.nearby_pages(radius))
+
+    def validate_items(self, items):
+        from itertools import islice
+        result = tuple(islice(items, self.size + 1))
+        if len(result) != self.item_count():
+            raise ValueError("Item count does not match pagination window")
+        return result
