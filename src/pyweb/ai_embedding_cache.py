@@ -82,3 +82,53 @@ class EmbeddingCache:
         with self._lock:
             self._generation+=1
             self._data.clear();self._expires.clear()
+
+    def peek(self,text):
+        if not isinstance(text,str) or not text.strip() or len(text.encode())>65536: raise ValueError('Invalid input')
+        key=hashlib.sha256((self.namespace+'\0'+text).encode()).digest()
+        with self._lock:
+            if key not in self._data or (self.ttl_seconds is not None and time.monotonic()>=self._expires[key]): return None
+            return list(self._data[key])
+
+    def forget(self,text):
+        if not isinstance(text,str) or not text.strip() or len(text.encode())>65536: raise ValueError('Invalid input')
+        key=hashlib.sha256((self.namespace+'\0'+text).encode()).digest()
+        with self._lock:
+            self._generation+=1
+            found=key in self._data
+            self._data.pop(key,None);self._expires.pop(key,None)
+            return found
+
+    def embed_many(self,texts):
+        if not isinstance(texts,(tuple,list)) or len(texts)>100 or any(not isinstance(t,str) or not t.strip() or len(t.encode())>65536 for t in texts): raise ValueError('Invalid embedding batch')
+        return [self.embed(t) for t in texts]
+
+    def contains_many(self,texts):
+        if not isinstance(texts,(tuple,list)) or len(texts)>100: raise ValueError('Invalid batch')
+        return {t:self.contains(t) for t in texts}
+
+    def hit_rate(self):
+        with self._lock:
+            total=self._hits+self._misses
+            return self._hits/total if total else 0.0
+
+    def remaining(self):
+        with self._lock: return self.max_entries-len(self._data)
+
+    def ttl(self,text):
+        if not isinstance(text,str) or not text.strip() or len(text.encode())>65536: raise ValueError('Invalid input')
+        key=hashlib.sha256((self.namespace+'\0'+text).encode()).digest()
+        with self._lock:
+            if key not in self._data: return 0
+            if self.ttl_seconds is None: return None
+            return max(0,self._expires[key]-time.monotonic())
+
+    def with_namespace(self,namespace):
+        return type(self)(self.provider,namespace=namespace,dimensions=self.dimensions,max_entries=self.max_entries,ttl_seconds=self.ttl_seconds)
+
+    def with_capacity(self,max_entries):
+        return type(self)(self.provider,namespace=self.namespace,dimensions=self.dimensions,max_entries=max_entries,ttl_seconds=self.ttl_seconds)
+
+    def warm(self,texts):
+        self.embed_many(texts)
+        return self.contains_many(texts)
