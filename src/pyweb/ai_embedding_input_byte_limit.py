@@ -71,3 +71,57 @@ def embed_authorized(provider,texts,*,actor,authorize,**limits):
     rows=prepare_batch(texts,**limits)
     if actor is None or not callable(authorize) or any(authorize(actor,text) is not True for text in rows):raise PermissionError("Embedding denied")
     return tuple(provider.embed(text) for text in rows)
+
+
+def embedding_vector(value,*,dimension):
+    if type(dimension) is not int or not 1<=dimension<=8192 or not isinstance(value,(tuple,list)) or len(value)!=dimension or any(type(v) not in (int,float) or not isfinite(v) for v in value):raise ValueError('Invalid embedding vector')
+    return tuple(value)
+
+
+def embedding_vectors(values,*,dimension,max_items=100):
+    from itertools import islice
+    if type(max_items) is not int or not 1<=max_items<=1000:raise ValueError('Invalid item budget')
+    rows=tuple(islice(values,max_items+1))
+    if len(rows)>max_items:raise ValueError('Too many embeddings')
+    return tuple(embedding_vector(v,dimension=dimension) for v in rows)
+
+
+def embed_validated(provider,text,*,dimension,max_bytes=16384):
+    return embedding_vector(embed_checked(provider,text,max_bytes=max_bytes),dimension=dimension)
+
+
+def embed_validated_batch(provider,texts,*,dimension,**limits):
+    rows=prepare_batch(texts,**limits)
+    if type(dimension) is not int or not 1<=dimension<=8192:raise ValueError('Invalid dimension')
+    return tuple(embedding_vector(provider.embed(text),dimension=dimension) for text in rows)
+
+
+def deduplicate_inputs(texts,**limits):
+    rows=prepare_batch(texts,**limits);unique=tuple(dict.fromkeys(rows));index={v:i for i,v in enumerate(unique)}
+    return unique,tuple(index[v] for v in rows)
+
+
+def embed_deduplicated(provider,texts,*,dimension,**limits):
+    unique,indices=deduplicate_inputs(texts,**limits);vectors=embed_validated_batch(provider,unique,dimension=dimension,**limits)
+    return tuple(vectors[i] for i in indices)
+
+
+def input_digest(text,*,max_bytes=16384):
+    from hashlib import sha256
+    return sha256(require_input(text,max_bytes=max_bytes).encode('utf-8')).hexdigest()
+
+
+def input_batch_digests(texts,**limits):
+    rows=prepare_batch(texts,**limits)
+    return tuple(input_digest(v,max_bytes=limits.get('max_bytes',16384)) for v in rows)
+
+
+def embedding_input_plan(texts,**limits):
+    rows=prepare_batch(texts,**limits);unique,indices=deduplicate_inputs(rows,**limits)
+    return {'items':len(rows),'unique_items':len(unique),'bytes':sum(map(input_bytes,rows)),'unique_bytes':sum(map(input_bytes,unique))}
+
+
+def embed_authorized_validated(provider,texts,*,actor,authorize,dimension,**limits):
+    rows=prepare_batch(texts,**limits)
+    if actor is None or not callable(authorize) or any(authorize(actor,t) is not True for t in rows):raise PermissionError('Embedding denied')
+    return embed_validated_batch(provider,rows,dimension=dimension,**limits)
