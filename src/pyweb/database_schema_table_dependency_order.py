@@ -105,3 +105,67 @@ def selected_order(metadata,names):
 
 def dependency_report(metadata):
     return {"create_order":tuple(dependency_order(metadata)),"drop_order":drop_order(metadata),"edges":dependency_edges(metadata),"roots":root_tables(metadata),"leaves":leaf_tables(metadata)}
+
+
+def dependency_levels(metadata):
+    order=dependency_order(metadata);levels={}
+    for name in order:
+        parents=direct_parents(metadata,name);levels[name]=1+max((levels[p] for p in parents if p in levels),default=-1)
+    return levels
+
+
+def parallel_creation_batches(metadata):
+    levels=dependency_levels(metadata)
+    return tuple(tuple(n for n in levels if levels[n]==level) for level in sorted(set(levels.values())))
+
+
+def parallel_drop_batches(metadata):
+    return tuple(reversed(parallel_creation_batches(metadata)))
+
+
+def dependency_depth(metadata):
+    return max(dependency_levels(metadata).values(),default=-1)+1
+
+
+def dependency_paths(metadata,source,target,*,maximum=1000):
+    if source not in metadata.tables or target not in metadata.tables or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid dependency path')
+    dependency_order(metadata);adj={n:[] for n in metadata.tables}
+    for a,b in dependency_edges(metadata): adj[a].append(b)
+    result=[];stack=[(source,)];visited=0
+    while stack:
+        path=stack.pop();visited+=1
+        if visited>maximum: raise ValueError('Traversal budget exceeded')
+        if path[-1]==target: result.append(path)
+        else: stack.extend((*path,n) for n in reversed(adj[path[-1]]) if n not in path)
+    return tuple(result)
+
+
+def dependency_changes(previous,current):
+    a,b=map(lambda x:set(dependency_edges(x)),(previous,current))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+
+def dependency_is_valid(metadata,order):
+    if not isinstance(order,(tuple,list)) or len(order)!=len(metadata.tables) or set(order)!=metadata.tables.keys(): return False
+    positions={name:i for i,name in enumerate(order)}
+    return all(positions[a]<positions[b] for a,b in dependency_edges(metadata) if a in positions and b in positions)
+
+
+def require_dependency_order(metadata,order):
+    if not dependency_is_valid(metadata,order): raise ValueError('Invalid dependency order')
+    return tuple(order)
+
+
+def dependency_affected(metadata,changed):
+    from itertools import islice
+    if isinstance(changed,(str,bytes)): raise ValueError('Expected changed tables')
+    rows=tuple(islice(changed,1001))
+    if len(rows)>1000 or not set(rows)<=metadata.tables.keys(): raise ValueError('Invalid changes')
+    affected=set(rows)
+    for n in rows: affected.update(descendant_tables(metadata,n))
+    return tuple(n for n in dependency_order(metadata) if n in affected)
+
+
+def dependency_release_plan(metadata,changed):
+    rows=dependency_affected(metadata,changed)
+    return {'create':rows,'drop':tuple(reversed(rows)),'levels':{n:v for n,v in dependency_levels(metadata).items() if n in rows}}
