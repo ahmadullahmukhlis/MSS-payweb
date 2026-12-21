@@ -20,6 +20,50 @@ class JobPipeline:
             finally:active=False
         return invoke(0,payload)
 
+    def append(self,*middleware):
+        return JobPipeline(self.handler,(*self.middleware,*middleware),single_use=self.single_use)
+
+    def prepend(self,*middleware):
+        return JobPipeline(self.handler,(*middleware,*self.middleware),single_use=self.single_use)
+
+    def without(self,middleware):
+        return JobPipeline(self.handler,tuple(m for m in self.middleware if m is not middleware),single_use=self.single_use)
+
+    def with_handler(self,handler):
+        return JobPipeline(handler,self.middleware,single_use=self.single_use)
+
+    def strict(self):
+        return JobPipeline(self.handler,self.middleware,single_use=True)
+
+    def when(self,condition,*middleware):
+        if type(condition) is not bool: raise TypeError('Expected boolean')
+        return self.append(*middleware) if condition else self
+
+    def count(self):
+        return len(self.middleware)
+
+    def tap(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        def step(value,proceed):
+            sync_call(callback,value);return proceed(value)
+        return self.append(step)
+
+    def recover(self,exceptions,callback):
+        from .orm_tools import sync_call
+        if not isinstance(exceptions,tuple) or not exceptions or any(not isinstance(e,type) or not issubclass(e,Exception) for e in exceptions) or not callable(callback): raise TypeError('Invalid recovery')
+        def step(value,proceed):
+            try: return proceed(value)
+            except exceptions as exc: return sync_call(callback,exc)
+        return self.prepend(step)
+
+    def run_many(self,payloads,*,maximum=100):
+        from .orm_tools import sync_call
+        if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch limit')
+        rows=tuple(islice(payloads,maximum+1))
+        if len(rows)>maximum: raise ValueError('Batch exceeds budget')
+        return tuple(sync_call(self,row) for row in rows)
+
 def validate_middleware(items):
     from itertools import islice
     rows=tuple(islice(items,33))
