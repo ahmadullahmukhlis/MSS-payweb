@@ -128,3 +128,56 @@ def checkpoint_from_documents(rows):
 def checkpoint_merge_fleet(previous,current):
     a,b=map(checkpoint_inventory,(previous,current))
     return {**a,**{k:a[k].merge(v) if k in a else v for k,v in b.items()}}
+
+def checkpoint_require_offset(checkpoint,offset):
+    if not isinstance(checkpoint,ConsumerCheckpoint) or type(offset) is not int or offset!=checkpoint.next_offset(): raise ValueError("Expected next offset")
+    return offset
+
+def checkpoint_fleet_changes(previous,current):
+    a,b=map(checkpoint_inventory,(previous,current))
+    if any(b[k].offset<a[k].offset for k in a.keys()&b.keys()): raise ValueError("Checkpoint regression")
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"advanced":{k:b[k].offset-a[k].offset for k in a if k in b and b[k].offset>a[k].offset}}
+
+def checkpoint_lagging(checkpoints,latest,*,threshold=1):
+    if type(threshold) is not int or threshold<1: raise ValueError("Invalid threshold")
+    return tuple(k for k,v in checkpoint_lag_report(checkpoints,latest).items() if v>=threshold)
+
+def checkpoint_fleet_ready(checkpoints,latest):
+    rows=checkpoint_lag_report(checkpoints,latest)
+    return bool(rows) and all(v==0 for v in rows.values())
+
+def checkpoint_retention_floor(checkpoints,*,keep=0):
+    if type(keep) is not int or keep<0: raise ValueError("Invalid retention")
+    low=checkpoint_low_watermark(checkpoints)
+    return max(0,low-keep) if low is not None else None
+
+def checkpoint_next_batch(checkpoint,events,*,size=100,maximum=1000):
+    if type(size) is not int or not 1<=size<=maximum: raise ValueError("Invalid batch size")
+    return checkpoint_pending(checkpoint,events,maximum=maximum)[:size]
+
+def consume_checkpointed_transaction(db,checkpoint,events,handler,save,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(save): raise TypeError("Expected callbacks")
+    rows=checkpoint_pending(checkpoint,events,maximum=maximum)
+    if not rows: return checkpoint
+    with db.transaction() as session:
+        for offset,payload in rows:
+            sync_call(handler,session,payload)
+            checkpoint=checkpoint.acknowledge(offset)
+            sync_call(save,session,checkpoint)
+    return checkpoint
+
+def checkpoint_fleet_report(checkpoints,latest):
+    rows=checkpoint_inventory(checkpoints)
+    lag=checkpoint_lag_report(rows.values(),latest)
+    return {"consumers":len(rows),"total_lag":sum(lag.values()),"maximum_lag":max(lag.values(),default=None),"ready":bool(rows) and not any(lag.values())}
+
+def checkpoint_require_consumers(checkpoints,required):
+    rows=checkpoint_inventory(checkpoints)
+    if not isinstance(required,(list,tuple)) or len(required)>1000 or any(k not in rows for k in required): raise ValueError("Missing consumer")
+    return {k:rows[k] for k in required}
+
+def checkpoint_fleet_select(checkpoints,consumers):
+    rows=checkpoint_inventory(checkpoints)
+    if not isinstance(consumers,(list,tuple)) or len(consumers)>1000: raise ValueError("Invalid consumer selection")
+    return tuple(rows[k] for k in dict.fromkeys(consumers) if k in rows)
