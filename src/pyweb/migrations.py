@@ -62,6 +62,39 @@ class Migrator:
         result=[name for name,applied in rows if applied==rollback]
         if rollback:result.reverse()
         return result[:steps]
+    def pending(self):
+        return tuple(name for name,applied in self.status() if not applied)
+
+    def applied(self):
+        return tuple(name for name,applied in self.status() if applied)
+
+    def pending_count(self):
+        return len(self.pending())
+
+    def applied_count(self):
+        return len(self.applied())
+
+    def has_pending(self):
+        return bool(self.pending())
+
+    def is_applied(self,name):
+        return name in self.history()
+
+    def next_pending(self):
+        return next(iter(self.pending()),None)
+
+    def last_applied(self):
+        history=self.history()
+        return history[-1] if history else None
+
+    def missing_applied_files(self):
+        known={name for name,_ in self.status()}
+        return tuple(name for name in self.history() if name not in known)
+
+    def inventory(self):
+        rows=self.status()
+        return {'total':len(rows),'applied':sum(done for _,done in rows),'pending':sum(not done for _,done in rows)}
+
     def _apply(self,rollback,steps):
         if steps is not None and (type(steps) is not int or steps<1):raise ValueError('Invalid migration steps')
         with self.locked() as c:
