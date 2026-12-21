@@ -170,3 +170,53 @@ async def lifespan_state_isolation(app,path,*,cycles=2):
     rows=await lifespan_state_cycle_requests(app,path,cycles=cycles)
     if any(v.status_code!=200 for v in rows):raise AssertionError('Cycle request failed')
     return tuple(v.json() for v in rows)
+
+def lifespan_validate_local_path(path):
+    if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or '\\' in path or '#' in path or any(ord(c)<32 or ord(c)==127 for c in path): raise ValueError('Invalid path')
+    return path
+
+def lifespan_validate_paths(paths):
+    if not isinstance(paths,(tuple,list)) or not 1<=len(paths)<=100: raise ValueError('Invalid paths')
+    return tuple(map(lifespan_validate_local_path,paths))
+
+async def lifespan_request_batch(app,paths,*,expected_state=None):
+    paths=lifespan_validate_paths(paths)
+    async with lifespan_state_client(app,expected_state=expected_state) as (client,state):
+        return tuple([await client.get(path) for path in paths])
+
+async def lifespan_json_batch(app,paths,*,expected_state=None,status=200):
+    if type(status) is not int or not 100<=status<=599: raise ValueError('Invalid status')
+    rows=await lifespan_request_batch(app,paths,expected_state=expected_state)
+    if any(r.status_code!=status for r in rows): raise AssertionError('Unexpected response status')
+    return tuple(r.json() for r in rows)
+
+async def lifespan_assert_request_isolation(app,path,expected,*,requests=2):
+    if type(requests) is not int or not 2<=requests<=100: raise ValueError('Invalid request count')
+    rows=await lifespan_json_batch(app,[path]*requests)
+    if any(row!=expected for row in rows): raise AssertionError('Request state leaked')
+    return True
+
+async def lifespan_status_batch(app,paths,*,expected_state=None):
+    return tuple(r.status_code for r in await lifespan_request_batch(app,paths,expected_state=expected_state))
+
+async def lifespan_require_statuses(app,paths,expected):
+    paths=lifespan_validate_paths(paths)
+    if not isinstance(expected,(tuple,list)) or len(paths)!=len(expected) or any(type(v) is not int or not 100<=v<=599 for v in expected): raise ValueError('Invalid statuses')
+    actual=await lifespan_status_batch(app,paths)
+    if actual!=tuple(expected): raise AssertionError('Unexpected statuses')
+    return actual
+
+def lifespan_state_key_inventory(state):
+    rows=lifespan_state(state)
+    if len(rows)>100 or any(not isinstance(k,str) for k in rows): raise ValueError('Invalid state keys')
+    return tuple(sorted(rows))
+
+def lifespan_require_exact_keys(state,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid keys')
+    actual=lifespan_state_key_inventory(state)
+    if set(actual)!=set(keys): raise AssertionError('Unexpected lifespan keys')
+    return actual
+
+async def lifespan_request_report(app,paths,*,expected_state=None):
+    paths=lifespan_validate_paths(paths);responses=await lifespan_request_batch(app,paths,expected_state=expected_state)
+    return tuple({'path':p,'status':r.status_code,'bytes':len(r.content)} for p,r in zip(paths,responses,strict=True))
