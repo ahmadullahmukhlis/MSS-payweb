@@ -41,3 +41,45 @@ def spreadsheet_safe(value):
 def safe_export(records,header):
     header=validate_header(header)
     return write_rows([[spreadsheet_safe(k) for k in header]]+[[spreadsheet_safe(r[k]) for k in header] for r in records])
+
+def filter_records(records, predicate):
+    return [dict(record) for record in records if predicate(record)]
+
+def sort_records(records, column, *, descending=False):
+    if type(descending) is not bool: raise ValueError('Invalid sort direction')
+    return [dict(record) for record in sorted(records,key=lambda r:r[column],reverse=descending)]
+
+def column_values(records, column):
+    return [record[column] for record in records]
+
+def distinct_records(records, columns):
+    columns=validate_header(columns)
+    result=[];seen=set()
+    for record in records:
+        key=tuple(record[column] for column in columns)
+        if key not in seen:
+            seen.add(key);result.append(dict(record))
+    return result
+
+def group_records(records, column):
+    result={}
+    for record in records: result.setdefault(record[column],[]).append(dict(record))
+    return result
+
+def with_column(records, column, callback):
+    validate_header([column])
+    return [dict(record,**{column:callback(record)}) for record in records]
+
+def drop_columns(records, columns):
+    columns=frozenset(validate_header(columns))
+    return [{key:value for key,value in record.items() if key not in columns} for record in records]
+
+def fill_missing(records, defaults):
+    return [{**defaults,**record} for record in records]
+
+def trim_columns(records, columns):
+    columns=frozenset(validate_header(columns))
+    return [{k:v.strip() if k in columns and isinstance(v,str) else v for k,v in record.items()} for record in records]
+
+def record_header(records):
+    return tuple(dict.fromkeys(key for record in records for key in record))
