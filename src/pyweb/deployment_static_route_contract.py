@@ -64,3 +64,45 @@ from .core import ServiceProvider
 class MetadataRouteGuard(ServiceProvider):
     def __init__(self,specs):self.specs=validate_route_specs(specs)
     def boot(self,app):require_route_metadata(app,self.specs)
+
+def route_metadata_count(app):
+    return len(route_metadata(app))
+
+def route_metadata_for_path(app,path):
+    if not isinstance(path,str) or not path.startswith('/'): raise ValueError('Invalid path')
+    return tuple(r for r in route_metadata(app) if r['path']==path)
+
+def route_metadata_methods(app,path):
+    return tuple(sorted({r['method'] for r in route_metadata_for_path(app,path)}))
+
+def route_metadata_names(app):
+    return tuple(sorted({r['name'] for r in route_metadata(app)}))
+
+def route_hidden_metadata(app):
+    return tuple(r for r in route_metadata(app) if not r['in_schema'])
+
+def route_metadata_prefix(app,prefix):
+    if not isinstance(prefix,str) or not prefix.startswith('/'): raise ValueError('Invalid prefix')
+    return tuple(r for r in route_metadata(app) if r['path']==prefix or r['path'].startswith(prefix.rstrip('/')+'/'))
+
+def route_metadata_digest(app):
+    import hashlib,json
+    rows=sorted(route_metadata(app),key=lambda r:(r['path'],r['method'],r['name']))
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def route_contract_coverage(app,specs):
+    rows=validate_route_specs(specs);report=route_contract_report(app,rows)
+    return {'required':len(rows),'matched':len(rows)-len(report['missing'])-len(report['changed']),'ready':report['ready']}
+
+def route_require_methods(app,path,methods):
+    if not isinstance(methods,(tuple,list)) or not methods or any(v not in ('GET','POST','PUT','PATCH','DELETE','OPTIONS','HEAD') for v in methods): raise ValueError('Invalid methods')
+    actual=route_metadata_methods(app,path)
+    if not set(methods)<=set(actual): raise RuntimeError('Required method missing')
+    return actual
+
+def route_require_digest(app,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid digest')
+    actual=route_metadata_digest(app)
+    if not hmac.compare_digest(actual,expected): raise RuntimeError('Route metadata changed')
+    return actual
