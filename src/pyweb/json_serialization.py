@@ -207,3 +207,56 @@ def apply_json_patch(document,operations,*,max_operations=100,max_bytes=1048576)
         else: raise ValueError("Unknown patch operation")
         if encoded_json_size(result)>max_bytes: raise ValueError("Patch byte budget exceeded")
     return result
+
+def pointer_child(pointer,token):
+    return pointer_join(*pointer_tokens(pointer),token)
+
+def pointer_is_ancestor(ancestor,descendant,*,inclusive=False):
+    left,right=pointer_tokens(ancestor),pointer_tokens(descendant)
+    return right[:len(left)]==left and (inclusive or len(left)<len(right))
+
+def pointer_get_or(document,pointer,default=None):
+    try: return json_clone(pointer_get(document,pointer))
+    except KeyError: return json_clone(default)
+
+def pointer_children(document,pointer=''):
+    value=pointer_get(document,pointer)
+    if isinstance(value,dict): keys=value.keys()
+    elif isinstance(value,list): keys=map(str,range(len(value)))
+    else: return ()
+    return tuple(pointer_child(pointer,key) for key in keys)
+
+def pointer_type(document,pointer=''):
+    value=pointer_get(document,pointer)
+    if value is None: return 'null'
+    if type(value) is bool: return 'boolean'
+    if isinstance(value,(int,float)): return 'number'
+    if isinstance(value,str): return 'string'
+    if isinstance(value,list): return 'array'
+    if isinstance(value,dict): return 'object'
+    raise TypeError('Expected JSON value')
+
+def pointer_select(document,pointers,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(pointers,(tuple,list)) or len(pointers)>maximum: raise ValueError('Invalid pointer selection')
+    if len(set(pointers))!=len(pointers): raise ValueError('Duplicate pointer')
+    return {p:json_clone(pointer_get(document,p)) for p in pointers}
+
+def pointer_missing(document,pointers):
+    if not isinstance(pointers,(tuple,list)) or len(pointers)>1000: raise ValueError('Invalid pointer selection')
+    return tuple(p for p in pointers if not pointer_exists(document,p))
+
+def pointer_siblings(document,pointer):
+    parent=pointer_parent(pointer)
+    return tuple(p for p in pointer_children(document,parent) if p!=pointer)
+
+def pointer_walk(document,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=100000: raise ValueError('Invalid node budget')
+    stack=['']; seen=0
+    while stack:
+        pointer=stack.pop(); seen+=1
+        if seen>maximum: raise ValueError('JSON node budget exceeded')
+        yield pointer
+        stack.extend(reversed(pointer_children(document,pointer)))
+
+def pointer_leaf_paths(document,*,maximum=1000):
+    return tuple(p for p in pointer_walk(document,maximum=maximum) if not pointer_children(document,p))
