@@ -42,3 +42,40 @@ class Stringable:
 
     def limit(self,length,end='…'):
         return Stringable(Str.limit(self.value,length,end))
+
+    def lower(self):
+        return Stringable(self.value.lower())
+
+    def upper(self):
+        return Stringable(self.value.upper())
+
+    def trim(self,characters=None):
+        return Stringable(self.value.strip(characters))
+
+    def before(self,delimiter):
+        return Stringable(Str.before(self.value,delimiter))
+
+    def after(self,delimiter):
+        return Stringable(Str.after(self.value,delimiter))
+
+    def between(self,start,end):
+        return Stringable(Str.between(self.value,start,end))
+
+    def mask(self,character,start,length=None):
+        return Stringable(Str.mask(self.value,character,start,length))
+
+    def split(self,separator=None,*,maxsplit=-1):
+        from .collections import Collection
+        return Collection(Stringable(v) for v in self.value.split(separator,maxsplit))
+
+    def contains(self,needles):
+        return Str.contains(self.value,needles)
+
+    def when(self,condition,callback,otherwise=None):
+        from .orm_tools import sync_call
+        if type(condition) is not bool or not callable(callback) or otherwise is not None and not callable(otherwise): raise TypeError('Invalid conditional transform')
+        action=callback if condition else otherwise
+        if action is None: return self
+        result=sync_call(action,self)
+        if not isinstance(result,Stringable): raise TypeError('Expected Stringable')
+        return result
