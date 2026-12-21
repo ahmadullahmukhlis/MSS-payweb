@@ -84,3 +84,65 @@ def provenance_report(layers):
     from itertools import islice
     rows=tuple(islice(layers,101));values,sources=resolve_layers(rows)
     return {'keys':tuple(sorted(values)),'sources':sources,'overridden':overridden_keys(rows),'layers':tuple(n for n,_ in rows)}
+
+
+def source_policy(allowed_sources):
+    if not isinstance(allowed_sources,Mapping) or len(allowed_sources)>1000:raise ValueError('Invalid source policy')
+    result={}
+    for key,names in allowed_sources.items():
+        if not isinstance(key,str) or not key or not isinstance(names,(list,tuple,set,frozenset)) or not 1<=len(names)<=100 or any(not isinstance(n,str) or not n for n in names):raise ValueError('Invalid source policy')
+        result[key]=frozenset(names)
+    return result
+
+
+def source_violations(layers,allowed_sources):
+    policy=source_policy(allowed_sources);values,sources=resolve_layers(layers)
+    return tuple(sorted(k for k,n in sources.items() if k in policy and n not in policy[k]))
+
+
+def require_trusted_sources(layers,allowed_sources):
+    from itertools import islice
+    rows=tuple(islice(layers,101))
+    if source_violations(rows,allowed_sources):raise ValueError('Untrusted configuration source')
+    return resolve_layers(rows)
+
+
+def layer_required_sources(layers,required):
+    policy=source_policy(required);_,sources=resolve_layers(layers)
+    return tuple(sorted(k for k in policy if sources.get(k) not in policy[k]))
+
+
+def require_source_contract(layers,required):
+    from itertools import islice
+    rows=tuple(islice(layers,101))
+    if layer_required_sources(rows,required):raise ValueError('Required source missing')
+    return resolve_layers(rows)
+
+
+def layer_override_report(layers):
+    history=layer_history(layers)
+    return {k:v for k,v in sorted(history.items()) if len(v)>1}
+
+
+def layer_key_origins(layers,keys):
+    if not isinstance(keys,(tuple,list)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys):raise ValueError('Invalid keys')
+    _,sources=resolve_layers(layers)
+    return {k:sources.get(k) for k in keys}
+
+
+def layer_source_counts(layers):
+    from collections import Counter
+    _,sources=resolve_layers(layers)
+    return dict(sorted(Counter(sources.values()).items()))
+
+
+def source_history_violations(layers,allowed_sources):
+    policy=source_policy(allowed_sources);history=layer_history(layers)
+    return tuple(sorted(k for k in history if k in policy and not set(history[k])<=policy[k]))
+
+
+def resolve_strict_sources(layers,allowed_sources):
+    from itertools import islice
+    rows=tuple(islice(layers,101))
+    if source_history_violations(rows,allowed_sources) or layer_required_sources(rows,allowed_sources):raise ValueError('Source contract failed')
+    return resolve_layers(rows)
