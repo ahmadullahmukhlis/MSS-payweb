@@ -28,3 +28,42 @@ class NotificationPreferences:
         if not isinstance(topic,str) or not topic or type(muted) is not bool:raise ValueError("Invalid preference")
         topics=self.muted_topics|{topic} if muted else self.muted_topics-{topic}
         return NotificationPreferences(self.enabled,topics)
+
+    def channels(self):
+        return tuple(sorted(self.enabled))
+
+    def topics(self):
+        return tuple(sorted(self.muted_topics))
+
+    def channel_enabled(self,channel):
+        return channel in self.enabled
+
+    def topic_muted(self,topic):
+        return topic in self.muted_topics
+
+    def with_channels(self,changes):
+        if not isinstance(changes,dict) or len(changes)>1000: raise ValueError('Invalid channels')
+        result=self
+        for channel,enabled in changes.items(): result=result.with_channel(channel,enabled)
+        return result
+
+    def with_topics(self,changes):
+        if not isinstance(changes,dict) or len(changes)>1000: raise ValueError('Invalid topics')
+        result=self
+        for topic,muted in changes.items(): result=result.with_topic(topic,muted)
+        return result
+
+    def decision(self,channel,topic):
+        if not isinstance(channel,str) or not channel or not isinstance(topic,str) or not topic: raise ValueError('Invalid preference query')
+        return {'allowed':self.allows(channel,topic),'reason':'channel_disabled' if channel not in self.enabled else 'topic_muted' if topic in self.muted_topics else 'allowed'}
+
+    def select_report(self,channels,topic):
+        if not isinstance(channels,(tuple,list)) or len(channels)>1000: raise ValueError('Invalid channels')
+        return {channel:self.decision(channel,topic) for channel in channels}
+
+    def restrict(self,other):
+        if not isinstance(other,NotificationPreferences): raise TypeError('Expected preferences')
+        return NotificationPreferences(self.enabled&other.enabled,self.muted_topics|other.muted_topics)
+
+    def as_dict(self):
+        return {'enabled':list(self.channels()),'muted_topics':list(self.topics())}
