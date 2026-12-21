@@ -162,3 +162,46 @@ class Schema:
         groups={tuple(row['column_names']) for row in inspector.get_unique_constraints(name) if row.get('column_names') and all(isinstance(c,str) for c in row['column_names'])}
         groups.update(tuple(row['column_names']) for row in inspector.get_indexes(name) if row.get('unique') and row.get('column_names') and all(isinstance(c,str) for c in row['column_names']))
         return tuple(sorted(groups))
+
+    def table_exists_all(self,tables):
+        return all(self.has_table(table) for table in names(tables))
+
+    def missing_tables(self,tables):
+        return tuple(t for t in names(tables) if not self.has_table(t))
+
+    def required_columns(self,table):
+        return tuple(c['name'] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)) if not c['nullable'])
+
+    def column_defaults(self,table):
+        return {c['name']:c['default'] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)) if c.get('default') is not None}
+
+    def foreign_keys(self,table):
+        return tuple({'name':r.get('name'),'columns':tuple(r['constrained_columns']),'table':r['referred_table'],'references':tuple(r['referred_columns'])} for r in sa.inspect(self.op.get_bind()).get_foreign_keys(identifier(table)))
+
+    def index_columns(self,table,index):
+        index=identifier(index)
+        for row in sa.inspect(self.op.get_bind()).get_indexes(identifier(table)):
+            if row.get('name')==index: return tuple(row['column_names'])
+        raise KeyError(index)
+
+    def drop_index_if_exists(self,table,name):
+        if not self.has_index(table,name): return False
+        self.drop_index(table,name)
+        return True
+
+    def drop_column_if_exists(self,table,column):
+        if not self.has_table(table) or not self.has_column(table,column): return False
+        self.drop_column(table,column)
+        return True
+
+    def create_if_missing(self,table,callback):
+        if self.has_table(table): return False
+        self.create(table,callback)
+        return True
+
+    def add_if_missing(self,table,column,callback):
+        if self.has_column(table,column): return False
+        b=Blueprint(table);callback(b)
+        if len(b.items)!=1 or not isinstance(b.items[0],sa.Column) or b.items[0].name!=identifier(column) or b.indexes or b.items[0].primary_key or b.items[0].unique or b.items[0].index: raise ValueError('Expected one plain column')
+        with self.op.batch_alter_table(b.table) as batch: batch.add_column(b.items[0])
+        return True
