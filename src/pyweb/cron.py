@@ -194,3 +194,58 @@ class CronScheduler:
         while True:
             for result in self.tick():print(json.dumps(result),flush=True)
             time.sleep(1)
+
+def cron_aware(instant):
+    if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError("Aware datetime required")
+    return instant.astimezone(timezone.utc)
+
+def cron_scan_budget(minutes):
+    if type(minutes) is not int or not 1<=minutes<=527040:raise ValueError("Invalid scan budget")
+    return minutes
+
+def cron_occurrences(expression,zone,start,*,minutes=1440,limit=100):
+    from datetime import timedelta
+    cron=Cron(expression);zone=ZoneInfo(zone)
+    instant=cron_aware(start).replace(second=0,microsecond=0)+timedelta(minutes=1)
+    cron_scan_budget(minutes)
+    if type(limit) is not int or not 1<=limit<=10000:raise ValueError("Invalid occurrence limit")
+    results=[]
+    for _ in range(minutes):
+        if cron.matches(instant.astimezone(zone)):
+            results.append(instant)
+            if len(results)>=limit:break
+        instant+=timedelta(minutes=1)
+    return tuple(results)
+
+def cron_next_occurrence(expression,zone,start,*,minutes=1440):
+    return next(iter(cron_occurrences(expression,zone,start,minutes=minutes,limit=1)),None)
+
+def cron_task_forecast(scheduler,name,start,*,minutes=1440,limit=100):
+    task=scheduler.tasks[name]
+    return cron_occurrences(task.cron.expression,task.zone.key,start,minutes=minutes,limit=limit)
+
+def cron_fleet_forecast(scheduler,start,*,minutes=1440,limit=100):
+    if len(scheduler.tasks)>100 or cron_scan_budget(minutes)*len(scheduler.tasks)>2000000:raise ValueError("Forecast budget exceeded")
+    rows=[(name,instant) for name in scheduler.tasks for instant in cron_task_forecast(scheduler,name,start,minutes=minutes,limit=limit)]
+    return tuple(sorted(rows,key=lambda v:(v[1],v[0]))[:limit])
+
+def cron_collision_report(scheduler,start,*,minutes=1440,limit=100):
+    grouped={}
+    for name,instant in cron_fleet_forecast(scheduler,start,minutes=minutes,limit=limit):
+        grouped.setdefault(instant,[]).append(name)
+    return {instant:tuple(names) for instant,names in grouped.items() if len(names)>1}
+
+def cron_due_in_window(scheduler,start,end,*,limit=100):
+    start,end=cron_aware(start),cron_aware(end)
+    if end<start:raise ValueError("Invalid forecast window")
+    minutes=int((end-start.replace(second=0,microsecond=0)).total_seconds()//60)
+    if not minutes:return ()
+    return cron_fleet_forecast(scheduler,start,minutes=minutes,limit=limit)
+
+def cron_forecast_document(scheduler,start,**options):
+    return tuple({"name":name,"utc":instant.isoformat(),"local":instant.astimezone(scheduler.tasks[name].zone).isoformat()} for name,instant in cron_fleet_forecast(scheduler,start,**options))
+
+def cron_authorized_forecast(scheduler,start,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name) is not True for name in scheduler.tasks):raise PermissionError("Forecast denied")
+    return cron_forecast_document(scheduler,start,**options)
