@@ -63,3 +63,49 @@ class TestResponse:
         self.assert_status(status)
         if self.response.content: raise AssertionError('Expected empty response')
         return self
+
+    def assert_status_in(self,*statuses):
+        if not statuses or any(type(s) is not int or not 100<=s<=599 for s in statuses): raise ValueError('Invalid status selection')
+        if self.response.status_code not in statuses: raise AssertionError('Unexpected status')
+        return self
+
+    def assert_client_error(self):
+        if not 400<=self.response.status_code<500: raise AssertionError('Expected client error')
+        return self
+
+    def assert_server_error(self):
+        if not 500<=self.response.status_code<600: raise AssertionError('Expected server error')
+        return self
+
+    def assert_see(self,text):
+        if text not in self.response.text: raise AssertionError('Missing response text')
+        return self
+
+    def assert_dont_see(self,text):
+        if text in self.response.text: raise AssertionError('Unexpected response text')
+        return self
+
+    def assert_json_keys(self,*keys,path=''):
+        value=pointer_get(self._json(),path)
+        if not isinstance(value,dict) or not set(keys)<=value.keys(): raise AssertionError('Missing JSON keys')
+        return self
+
+    def assert_exact_json_keys(self,*keys,path=''):
+        value=pointer_get(self._json(),path)
+        if not isinstance(value,dict) or set(keys)!=value.keys(): raise AssertionError('Unexpected JSON keys')
+        return self
+
+    def assert_json_contains(self,path,expected):
+        value=pointer_get(self._json(),path)
+        if not isinstance(value,list) or not any(json_equal(v,expected) for v in value): raise AssertionError('Missing JSON item')
+        return self
+
+    def assert_content_type(self,media):
+        actual=self.response.headers.get('content-type','').split(';',1)[0].strip().lower()
+        if actual!=media.lower(): raise AssertionError('Unexpected media type')
+        return self
+
+    def assert_no_store(self):
+        directives={v.strip().lower() for v in self.response.headers.get('cache-control','').split(',')}
+        if 'no-store' not in directives or 'public' in directives: raise AssertionError('Expected non-storable response')
+        return self
