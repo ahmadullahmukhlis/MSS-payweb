@@ -90,3 +90,38 @@ def negative_lookup(cache,key,now,loader,*,ttl,reason='not_found'):
     if value is None:
         entry=NegativeEntry.create(reason,now,ttl);cache.put(key,entry,negative_entry_seconds(entry,now))
     return value
+
+def negative_state(entry,now):
+    if not isinstance(entry,NegativeEntry): raise TypeError('Expected negative entry')
+    return 'active' if entry.active(now) else 'expired'
+
+def negative_ttl_inventory(entries,now):
+    return {k:negative_entry_seconds(v,now) for k,v in negative_inventory(entries).items()}
+
+def negative_active_inventory(entries,now):
+    return {k:v for k,v in negative_inventory(entries).items() if v.active(now)}
+
+def negative_select_reason(entries,reason,*,now=None):
+    if reason not in ('not_found','empty_result'): raise ValueError('Invalid reason')
+    return {k:v for k,v in negative_inventory(entries).items() if v.reason==reason and (now is None or v.active(now))}
+
+def negative_next_expiry(entries,now):
+    return min((v.expires_at for v in negative_active_inventory(entries,now).values()),default=None)
+
+def negative_inventory_report(entries,now):
+    entries=negative_inventory(entries)
+    return {'total':len(entries),'active':negative_active_keys(entries,now),'expired':negative_expired_keys(entries,now),'reasons':negative_reason_report(entries,now)}
+
+def negative_cap_inventory(entries,deadline):
+    return {k:negative_entry_cap(v,deadline) for k,v in negative_inventory(entries).items()}
+
+def negative_expiring_keys(entries,now,within):
+    if not isinstance(within,timedelta) or within<timedelta(0): raise ValueError('Invalid expiry window')
+    return tuple(k for k,v in negative_active_inventory(entries,now).items() if v.remaining(now)<=within)
+
+def negative_inventory_document(entries):
+    return {k:v.as_dict() for k,v in negative_inventory(entries).items()}
+
+def negative_inventory_from_document(document):
+    if not isinstance(document,dict) or len(document)>1000: raise ValueError('Invalid document')
+    return negative_inventory({k:NegativeEntry.from_dict(v) for k,v in document.items()})
