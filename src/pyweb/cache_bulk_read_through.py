@@ -70,3 +70,40 @@ class BulkCache:
         keys=self.validate_keys(keys);values=self.load_checked(keys,loader,ttl=ttl)
         return {"keys":keys,"values":values,"count":len(values)}
 
+    def has_all(self,keys):
+        return not self.missing_keys(keys)
+
+    def has_any(self,keys):
+        return bool(self.cached_entries(keys))
+
+    def cached_count(self,keys):
+        return len(self.cached_entries(keys))
+
+    def get_cached(self,key,default=None):
+        self.validate_keys([key])
+        return self.cache.get(key,default)
+
+    def load_in_chunks(self,keys,loader,*,chunk_size=100,ttl=60):
+        keys=self.validate_keys(keys)
+        if type(chunk_size) is not int or chunk_size<1: raise ValueError('invalid chunk size')
+        result={}
+        for start in range(0,len(keys),chunk_size):
+            result.update(self.get_many(keys[start:start+chunk_size],loader,ttl=ttl))
+        return result
+
+    def touch_many(self,keys,ttl=60):
+        return {k:self.cache.touch(k,ttl) for k in self.validate_keys(keys)}
+
+    def pull_many(self,keys,default=None):
+        return {k:self.cache.pull(k,default) for k in self.validate_keys(keys)}
+
+    def ttl_many(self,keys):
+        return {k:self.cache.ttl(k) for k in self.validate_keys(keys)}
+
+    def add_many(self,values,ttl=60):
+        keys=self.validate_keys(list(values))
+        return {k:self.cache.add(k,values[k],ttl) for k in keys}
+
+    def replace_many(self,values,ttl=60):
+        keys=self.validate_keys(list(values))
+        return {k:self.cache.replace(k,values[k],ttl) for k in keys}
