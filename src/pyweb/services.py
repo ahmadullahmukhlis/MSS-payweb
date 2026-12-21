@@ -188,6 +188,57 @@ class Cache:
                 else:self._data.pop(key,None)
             return count
 
+    def active_keys(self,*,prefix=None,limit=500):
+        from itertools import islice
+        if type(limit) is not int or not 1<=limit<=10000 or (prefix is not None and not isinstance(prefix,str)): raise ValueError('Invalid key selection')
+        with self._lock:
+            now=time.monotonic()
+            return tuple(islice((k for k,(_,expires) in self._data.items() if expires>now and (prefix is None or isinstance(k,str) and k.startswith(prefix))),limit))
+
+    def active_count(self):
+        with self._lock:
+            now=time.monotonic()
+            return sum(expires>now for _,expires in self._data.values())
+
+    def expired_count(self):
+        with self._lock:
+            now=time.monotonic()
+            return sum(expires<=now for _,expires in self._data.values())
+
+    def present_keys(self,keys):
+        return tuple(k for k,v in self.has_many(keys).items() if v)
+
+    def missing_keys(self,keys):
+        return tuple(k for k,v in self.has_many(keys).items() if not v)
+
+    def ttl_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        with self._lock: return {k:self.ttl(k) for k in keys}
+
+    def compare_and_swap(self,key,expected,value):
+        with self._lock:
+            if not self.has(key): return False
+            current,expires=self._data[key]
+            if type(current) is not type(expected) or current!=expected: return False
+            self._data[key]=(value,expires)
+            return True
+
+    def compare_and_delete(self,key,expected):
+        with self._lock:
+            if not self.has(key): return False
+            current=self._data[key][0]
+            if type(current) is not type(expected) or current!=expected: return False
+            del self._data[key]
+            return True
+
+    def pull_many(self,keys,default=None):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        with self._lock: return {k:self.pull(k,default) for k in keys}
+
+    def forget_prefix(self,prefix,*,limit=500):
+        if not isinstance(prefix,str) or not prefix: raise ValueError('Expected nonempty prefix')
+        with self._lock: return self.forget_many(list(self.active_keys(prefix=prefix,limit=min(limit,500))))
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
