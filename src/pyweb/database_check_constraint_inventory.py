@@ -58,3 +58,44 @@ def require_named_checks(db,table,*,schema=None):
     if unnamed_checks(rows):raise ValueError("Unnamed check constraint")
     return True
 
+def validate_check_rows(rows):
+    rows=tuple(islice(rows,1001))
+    if len(rows)>1000 or any(not isinstance(r,dict) or set(r)!={'name','expression'} or (r['name'] is not None and not isinstance(r['name'],str)) or not isinstance(r['expression'],str) for r in rows): raise ValueError('Invalid check inventory')
+    named_checks(rows)
+    return tuple(dict(r) for r in rows)
+
+def check_names(rows):
+    return tuple(sorted(named_checks(validate_check_rows(rows))))
+
+def check_expression(rows,name):
+    return named_checks(validate_check_rows(rows))[name]
+
+def check_count(rows):
+    return len(validate_check_rows(rows))
+
+def check_expression_groups(rows):
+    result={}
+    for r in validate_check_rows(rows): result.setdefault(r['expression'],[]).append(r['name'])
+    return {k:tuple(v) for k,v in result.items()}
+
+def check_digest(rows):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(sorted(validate_check_rows(rows),key=lambda r:(r['name'] or '',r['expression'])),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def check_require_inventory(rows,expected):
+    rows=validate_check_rows(rows)
+    if expression_mismatches(rows,expected): raise ValueError('Check expression mismatch')
+    return rows
+
+def check_inventory_diff(previous,current):
+    a,b=map(validate_check_rows,(previous,current))
+    return {**constraint_changes(a,b),'unnamed_changed':sorted(unnamed_checks(a))!=sorted(unnamed_checks(b))}
+
+def check_batch_inventory(db,tables,*,schema=None):
+    if not isinstance(tables,(tuple,list)) or len(tables)>100 or any(not isinstance(t,str) or not t for t in tables) or len(set(tables))!=len(tables): raise ValueError('Invalid table inventory')
+    return {t:check_inventory(db,t,schema=schema) for t in tables}
+
+def check_release_gate(rows,expected,*,allow_unnamed=False):
+    if type(allow_unnamed) is not bool: raise ValueError('Invalid policy')
+    rows=validate_check_rows(rows)
+    return not expression_mismatches(rows,expected) and (allow_unnamed or not unnamed_checks(rows))

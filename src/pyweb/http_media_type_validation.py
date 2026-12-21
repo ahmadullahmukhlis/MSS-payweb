@@ -60,3 +60,67 @@ def media_boundary(value):
 
 def media_report(value):
     kind=media_type(value);return {'type':kind,'parameters':media_parameters(value),'json':is_json(kind),'suffix':structured_suffix(kind)}
+
+def content_type_from_headers(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError("Expected headers")
+    rows=tuple(islice(values,2))
+    if len(rows)>1: raise ValueError("Ambiguous Content-Type")
+    if not rows: return None
+    media_parameters(rows[0])
+    return rows[0]
+
+def content_type_from_scope(scope):
+    from itertools import islice
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    return content_type_from_headers(v.decode("ascii") for k,v in rows if k.lower()==b"content-type")
+
+def require_json_media(value):
+    if not is_json(value): raise ValueError("JSON required")
+    return require_utf8(value)
+
+def media_header(kind,parameters=None):
+    kind=media_type(kind)
+    if parameters is None: return kind
+    if not isinstance(parameters,dict) or len(parameters)>32: raise ValueError("Invalid media parameters")
+    parts=[]
+    for key,value in parameters.items():
+        if not isinstance(key,str) or not re.fullmatch(TOKEN,key) or not isinstance(value,str) or not value.isascii() or any(ord(c)<32 or ord(c)==127 for c in value): raise ValueError("Invalid parameter")
+        escaped=value.replace("\\","\\\\").replace('"','\\"')
+        parts.append(f'{key.lower()}="{escaped}"')
+    result="; ".join([kind,*parts])
+    media_parameters(result)
+    return result
+
+def media_with_charset(kind,charset="utf-8"):
+    return media_header(kind,{"charset":charset})
+
+def media_matches(left,right):
+    return media_type(left)==media_type(right)
+
+def media_inventory(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError("Expected inventory")
+    rows=tuple(islice(values,101))
+    if len(rows)>100: raise ValueError("Too many media types")
+    return tuple(dict.fromkeys(map(media_type,rows)))
+
+def media_allowed(value,allowed):
+    choices=media_inventory(allowed)
+    try: return media_type(value) in choices
+    except ValueError: return False
+
+def decode_json_media(value,body,*,maximum=1048576):
+    from .json_serialization import strict_loads
+    require_json_media(value)
+    if not isinstance(body,bytes) or type(maximum) is not int or not 1<=maximum<=1048576 or len(body)>maximum: raise ValueError("Invalid JSON body budget")
+    return strict_loads(body,max_bytes=maximum)
+
+def media_dependency(allowed):
+    from fastapi import Request,HTTPException
+    allowed=media_inventory(allowed)
+    def dependency(request:Request):
+        try: return require_media_type(content_type_from_headers(request.headers.getlist("Content-Type")),allowed)
+        except ValueError: raise HTTPException(415,"Unsupported media type") from None
+    return dependency

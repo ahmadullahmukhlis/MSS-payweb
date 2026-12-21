@@ -65,3 +65,53 @@ def retry_after_remaining(deadline,*,now):
 def retry_after_batch(values,*,now=None,maximum=86400):
     if not isinstance(values,(list,tuple)) or len(values)>100: raise ValueError('Invalid header batch')
     return tuple(retry_after(v,now=now,maximum=maximum) for v in values)
+
+def retry_after_from_scope(scope,*,now=None,maximum=86400):
+    from itertools import islice
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    return parse_retry_after((v.decode("ascii") for k,v in rows if k.lower()==b"retry-after"),now=now,maximum=maximum)
+
+def retry_after_from_response(response,*,now=None,maximum=86400):
+    return parse_retry_after(response.headers.get_list("Retry-After") if hasattr(response.headers,"get_list") else response.headers.getlist("Retry-After"),now=now,maximum=maximum)
+
+def retry_after_type(value):
+    if not isinstance(value,str) or len(value)>128: raise ValueError("Invalid header")
+    raw=value.strip()
+    if raw.isascii() and raw.isdecimal(): return "seconds"
+    retry_after(value)
+    return "date"
+
+def retry_after_select(values,*,now=None,maximum=86400):
+    rows=retry_after_batch(values,now=now,maximum=maximum)
+    return max(rows,default=None)
+
+def retry_after_plan(value,*,now,deadline,maximum=86400):
+    if not isinstance(deadline,datetime) or deadline.utcoffset() is None: raise ValueError("Aware deadline required")
+    candidate=retry_deadline(value,now=now,maximum=maximum)
+    return {"retry_at":candidate,"admitted":candidate<=deadline.astimezone(timezone.utc)}
+
+def retry_after_headers(value):
+    return {"Retry-After":retry_after_header(value)}
+
+def retry_after_unavailable(value,*,status=503):
+    from starlette.responses import Response
+    if status not in (429,503): raise ValueError("Unsupported retry status")
+    return Response(status_code=status,headers={**retry_after_headers(value),"Cache-Control":"no-store"})
+
+def retry_after_remaining_budget(value,budget,*,now=None,maximum=86400):
+    if type(budget) is not int or budget<0: raise ValueError("Invalid budget")
+    delay=retry_after(value,now=now,maximum=maximum)
+    return None if delay>budget else budget-delay
+
+def retry_after_schedule(values,*,now,maximum=86400):
+    from datetime import timedelta
+    if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError("Aware clock required")
+    delays=retry_after_batch(values,now=now,maximum=maximum)
+    return tuple(now.astimezone(timezone.utc)+timedelta(seconds=v) for v in delays)
+
+def retry_after_client_decision(response,method,*,now=None,maximum=86400):
+    from .http_status_classification import status_retry_method
+    if not status_retry_method(response.status_code,method): return {"retry":False,"delay":None}
+    delay=retry_after_from_response(response,now=now,maximum=maximum)
+    return {"retry":True,"delay":delay}

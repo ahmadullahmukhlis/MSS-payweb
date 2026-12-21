@@ -82,3 +82,45 @@ def failure_window(rows, start, end, *, maximum=1000):
     if any(not isinstance(t, datetime) or t.utcoffset() is None for t in (start,end)) or start.astimezone(timezone.utc) > end.astimezone(timezone.utc):
         raise ValueError("Invalid time window")
     return tuple(r for r in _failures(rows, maximum) if r.within_window(start,end))
+
+def failure_history(rows,*,maximum=1000):
+    groups={}
+    for row in _failures(rows,maximum): groups.setdefault(row.job_id,[]).append(row)
+    return {k:tuple(sorted(v,key=lambda r:(r.occurred_at.astimezone(timezone.utc),r.attempt))) for k,v in groups.items()}
+
+def failure_documents(rows,*,maximum=1000):
+    return tuple(r.as_dict() for r in _failures(rows,maximum))
+
+def failure_from_documents(documents,*,maximum=1000):
+    return _failures((FailureEnvelope.from_dict(v) for v in documents),maximum)
+
+def failure_attempt_counts(rows,*,maximum=1000):
+    return {k:len({r.attempt for r in v}) for k,v in failure_history(rows,maximum=maximum).items()}
+
+def failure_retry_candidates(rows,attempts,*,maximum=1000):
+    if type(attempts) is not int or attempts<1: raise ValueError("Invalid attempt limit")
+    return tuple(k for k,v in latest_failures(rows,maximum=maximum).items() if not v.is_exhausted(attempts))
+
+def failure_retry_schedule(rows,attempts,now,*,base_seconds=1,max_seconds=3600,maximum=1000):
+    from datetime import timedelta
+    if not isinstance(now,datetime) or now.utcoffset() is None or type(base_seconds) is not int or type(max_seconds) is not int or not 1<=base_seconds<=max_seconds<=86400: raise ValueError("Invalid retry schedule")
+    candidates=latest_failures(rows,maximum=maximum)
+    selected=failure_retry_candidates(candidates.values(),attempts,maximum=maximum)
+    return {k:max(now.astimezone(timezone.utc),candidates[k].occurred_at.astimezone(timezone.utc)+timedelta(seconds=min(max_seconds,base_seconds*2**min(20,candidates[k].attempt-1)))) for k in selected}
+
+def failure_by_error(rows,error_type,*,maximum=1000):
+    if not isinstance(error_type,str) or not error_type.isidentifier(): raise ValueError("Invalid error type")
+    return tuple(r for r in _failures(rows,maximum) if r.error_type==error_type)
+
+def failure_report(rows,attempts,*,maximum=1000):
+    rows=_failures(rows,maximum)
+    return {"failures":len(rows),"jobs":len(latest_failures(rows,maximum=maximum)),"errors":failure_counts(rows,maximum=maximum),"exhausted":exhausted_jobs(rows,attempts,maximum=maximum)}
+
+def failure_age_report(rows,now,*,maximum=1000):
+    return {k:v.age_seconds(now) for k,v in latest_failures(rows,maximum=maximum).items()}
+
+def failure_retry_authorized(rows,attempts,*,actor,authorize,maximum=1000):
+    if actor is None or not callable(authorize): raise PermissionError("Retry denied")
+    candidates=failure_retry_candidates(rows,attempts,maximum=maximum)
+    if any(authorize(actor,k) is not True for k in candidates): raise PermissionError("Retry denied")
+    return candidates

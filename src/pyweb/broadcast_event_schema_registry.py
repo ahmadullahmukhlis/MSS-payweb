@@ -58,3 +58,42 @@ class EventSchemas:
     def publish_many(self,transport,channel,events):
         rows=self.validate_many(events)
         return tuple(self.publish(transport,channel,name,payload) for name,payload in rows)
+
+    def event_count(self):
+        return len(self.rules)
+
+    def field_count(self,event):
+        return len(self.fields(event))
+
+    def missing_fields(self,event,payload):
+        if not isinstance(payload,dict): raise ValueError('Expected payload')
+        return tuple(k for k in self.fields(event) if k not in payload)
+
+    def unexpected_fields(self,event,payload):
+        if not isinstance(payload,dict): raise ValueError('Expected payload')
+        return tuple(k for k in payload if k not in self.fields(event))
+
+    def field_type_errors(self,event,payload):
+        if not isinstance(payload,dict): raise ValueError('Expected payload')
+        fields=self.fields(event)
+        return tuple(k for k,v in payload.items() if k in fields and (type(v) is not fields[k] or type(v) is float and not isfinite(v) or type(v) is int and abs(v)>2**53-1))
+
+    def payload_report(self,event,payload):
+        return {'missing':self.missing_fields(event,payload),'unexpected':self.unexpected_fields(event,payload),'invalid_types':self.field_type_errors(event,payload),'valid':self.valid(event,payload)}
+
+    def schema_changes(self,other):
+        if not isinstance(other,EventSchemas): raise TypeError('Expected registry')
+        a,b=self.catalog(),other.catalog()
+        return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+    def require_events(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not self.has(n) for n in names): raise ValueError('Required event missing')
+        return tuple(names)
+
+    def select_schemas(self,names):
+        names=self.require_events(names)
+        return EventSchemas({n:self.fields(n) for n in names},max_bytes=self.max_bytes)
+
+    def payload_size(self,event,payload):
+        from .json_serialization import dumps
+        return len(dumps({'event':event,'payload':self.validate(event,payload)}).encode())

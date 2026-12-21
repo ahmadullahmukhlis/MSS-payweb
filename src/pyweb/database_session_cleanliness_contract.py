@@ -70,3 +70,44 @@ def flush_transaction(db,callback,*,net_only=False):
 def cleanliness_report(session,*,net_only=False):
     rows=pending_changes(session,net_only=net_only)
     return {'clean':not any(rows.values()),'pending':rows,'total':sum(rows.values()),'types':pending_types(session,net_only=net_only)}
+
+def pending_new(session):
+    return pending_changes(session)['new']
+
+def pending_dirty(session,*,net_only=False):
+    return pending_changes(session,net_only=net_only)['dirty']
+
+def pending_deleted(session):
+    return pending_changes(session)['deleted']
+
+def pending_category_budget(session,limits,*,net_only=False):
+    if not isinstance(limits,dict) or not limits.keys()<={'new','dirty','deleted'} or any(type(v) is not int or v<0 for v in limits.values()): raise ValueError('Invalid budgets')
+    counts=pending_changes(session,net_only=net_only)
+    if any(counts[k]>v for k,v in limits.items()): raise RuntimeError('Change budget exceeded')
+    return counts
+
+def pending_category_report(session,limits,*,net_only=False):
+    if not isinstance(limits,dict) or not limits.keys()<={'new','dirty','deleted'} or any(type(v) is not int or v<0 for v in limits.values()): raise ValueError('Invalid budgets')
+    counts=pending_changes(session,net_only=net_only)
+    return {'counts':counts,'overruns':{k:max(0,counts[k]-v) for k,v in limits.items()},'allowed':all(counts[k]<=v for k,v in limits.items())}
+
+def require_no_deletes(session):
+    return pending_category_budget(session,{'deleted':0})
+
+def require_readonly_pending(session,*,net_only=True):
+    return pending_category_budget(session,{'new':0,'dirty':0,'deleted':0},net_only=net_only)
+
+def pending_model_counts(session,model,*,net_only=False):
+    if not isinstance(model,type) or type(net_only) is not bool: raise ValueError('Invalid model policy')
+    return {'new':sum(isinstance(x,model) for x in session.new),'dirty':sum(isinstance(x,model) and (not net_only or session.is_modified(x,include_collections=True)) for x in session.dirty),'deleted':sum(isinstance(x,model) for x in session.deleted)}
+
+def require_pending_models(session,models,*,net_only=False):
+    if not isinstance(models,(tuple,list)) or len(models)>100 or any(not isinstance(v,type) for v in models) or type(net_only) is not bool: raise ValueError('Invalid models')
+    rows=(*session.new,*(x for x in session.dirty if not net_only or session.is_modified(x,include_collections=True)),*session.deleted)
+    if any(not isinstance(v,tuple(models)) for v in rows): raise RuntimeError('Unexpected pending model')
+    return session
+
+def flush_with_budget(session,limits,*,net_only=False):
+    report=pending_category_budget(session,limits,net_only=net_only)
+    flush_clean(session,net_only=net_only)
+    return report

@@ -63,3 +63,45 @@ def require_view_definitions(db,expected,*,schema=None):
     if definition_mismatches(db,expected,schema=schema):raise ValueError("View definitions differ")
     return True
 
+def view_exists(db,name,*,schema=None):
+    return name in view_names(db,schema=schema)
+
+def view_count(db,*,schema=None):
+    return len(view_names(db,schema=schema))
+
+def views_with_prefix(db,prefix,*,schema=None):
+    if not isinstance(prefix,str): raise ValueError('Invalid prefix')
+    return tuple(n for n in view_names(db,schema=schema) if n.startswith(prefix))
+
+def view_definition_digest(db,name,*,schema=None):
+    import hashlib
+    return hashlib.sha256(view_definition(db,name,schema=schema).encode('utf-8')).hexdigest()
+
+def view_digest_inventory(db,names,*,schema=None):
+    import hashlib
+    return {n:None if v is None else hashlib.sha256(v.encode('utf-8')).hexdigest() for n,v in definition_inventory(db,names,schema=schema).items()}
+
+def view_digest_mismatches(db,expected,*,schema=None):
+    import re
+    if not isinstance(expected,dict) or any(not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for v in expected.values()): raise ValueError('Invalid digest contract')
+    actual=view_digest_inventory(db,list(expected),schema=schema)
+    return {n:{'expected':v,'actual':actual[n]} for n,v in expected.items() if v!=actual[n]}
+
+def require_view_digests(db,expected,*,schema=None):
+    if view_digest_mismatches(db,expected,schema=schema): raise ValueError('View digest mismatch')
+    return True
+
+def view_coverage(db,names,*,schema=None):
+    rows=view_inventory(db,names,schema=schema)
+    return {'present':len(rows['present']),'missing':len(rows['missing']),'extra':len(rows['extra'])}
+
+def view_release_ready(db,names,*,schema=None,exact=False):
+    if type(exact) is not bool: raise ValueError('Invalid policy')
+    rows=view_inventory(db,names,schema=schema)
+    return not rows['missing'] and (not exact or not rows['extra'])
+
+def view_snapshot(db,*,schema=None,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=100: raise ValueError('Invalid snapshot budget')
+    names=view_names(db,schema=schema)
+    if len(names)>maximum: raise ValueError('View budget exceeded')
+    return definition_inventory(db,list(names),schema=schema) if names else {}

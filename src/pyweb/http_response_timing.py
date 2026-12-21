@@ -84,3 +84,65 @@ def timed_response(response,metrics):
     value=timing_header(metrics)
     if value: response.headers.append('Server-Timing',value)
     return response
+
+def timing_metrics_from_mapping(values):
+    from collections.abc import Mapping
+    if not isinstance(values,Mapping) or len(values)>100: raise ValueError("Invalid metrics")
+    rows=tuple(values.items())
+    timing_summary(rows)
+    return rows
+
+def timing_merge(left,right):
+    a=dict(timing_metrics_from_mapping(left));b=dict(timing_metrics_from_mapping(right))
+    if a.keys() & b.keys(): raise ValueError("Duplicate timing metric")
+    return dict(timing_metrics_from_mapping({**a,**b}))
+
+def timing_select(metrics,*names):
+    rows=dict(timing_metrics_from_mapping(metrics))
+    return {k:rows[k] for k in names if k in rows}
+
+def timing_exceeded(metrics,budgets):
+    values=dict(timing_metrics_from_mapping(metrics))
+    limits=dict(timing_metrics_from_mapping(budgets))
+    if not limits.keys()<=values.keys(): raise ValueError("Unknown budget metric")
+    return tuple(k for k,v in limits.items() if values[k]>v)
+
+async def timed_async_call(callback,*args,clock=perf_counter,**kwargs):
+    from inspect import isawaitable
+    if not callable(callback) or not callable(clock): raise TypeError("Expected callbacks")
+    start=clock()
+    result=callback(*args,**kwargs)
+    if not isawaitable(result): raise TypeError("Expected awaitable")
+    value=await result
+    return value,elapsed_ms(start,clock())
+
+def timing_message(message,metrics):
+    if message.get("type")!="http.response.start": return message
+    raw=timing_header(timing_metrics_from_mapping(metrics))
+    return {**message,"headers":list(message.get("headers",[]))+([(b"server-timing",raw.encode("ascii"))] if raw else [])}
+
+def timing_metric_report(metrics):
+    rows=timing_metrics_from_mapping(metrics)
+    total=timing_summary(rows)["total_ms"]
+    return tuple({"name":k,"duration_ms":v,"share":v/total if total else 0} for k,v in rows)
+
+def timing_with_threshold(metrics,threshold):
+    timing_metric("threshold",threshold)
+    return {k:v for k,v in timing_metrics_from_mapping(metrics) if v>=threshold}
+
+def timing_clock_record(name,start,end):
+    duration=elapsed_ms(start,end)
+    timing_metric(name,duration)
+    return {name:duration}
+
+def timing_install_metrics(app,collect):
+    from .orm_tools import sync_call
+    if not callable(app) or not callable(collect): raise TypeError("Expected callbacks")
+    async def wrapped(scope,receive,send):
+        if scope.get("type")!="http": return await app(scope,receive,send)
+        async def observed(message):
+            if message.get("type")=="http.response.start":
+                message=timing_message(message,sync_call(collect,scope))
+            await send(message)
+        return await app(scope,receive,observed)
+    return wrapped

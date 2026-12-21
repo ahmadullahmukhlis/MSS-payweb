@@ -66,3 +66,44 @@ def require_port(environ,*,name="PORT"):
     value=load_environment(environ,{validate_name(name):("integer",True)})[name]
     if not 1<=value<=65535:raise ValueError("Invalid port")
     return value
+
+def optional_names(schema):
+    return tuple(k for k,(_,required) in validate_schema(schema).items() if not required)
+
+def environment_missing(environ,schema):
+    return environment_report(environ,schema)['missing']
+
+def environment_invalid(environ,schema):
+    return environment_report(environ,schema)['invalid']
+
+def environment_present(environ,schema):
+    return environment_report(environ,schema)['present']
+
+def environment_schema_digest(schema):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(validate_schema(schema),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def environment_schema_select(schema,names):
+    rows=validate_schema(schema)
+    if not isinstance(names,(tuple,list)) or not names or len(names)>100 or any(not isinstance(k,str) or k not in rows for k in names): raise ValueError('Invalid selection')
+    return {k:rows[k] for k in names}
+
+def environment_with_defaults(environ,schema,defaults):
+    schema=validate_schema(schema)
+    if not isinstance(defaults,dict) or not defaults.keys()<=schema.keys(): raise ValueError('Invalid defaults')
+    for k,v in defaults.items(): parse_value(v,schema[k][0])
+    return load_environment({**defaults,**{k:environ[k] for k in schema if k in environ}},schema)
+
+def environment_readiness_fleet(environments,schema):
+    schema=validate_schema(schema)
+    if not isinstance(environments,dict) or not 1<=len(environments)<=100 or any(not isinstance(k,str) or not k for k in environments): raise ValueError('Invalid fleet')
+    return {k:environment_report(v,schema) for k,v in environments.items()}
+
+def environment_require_fleet(environments,schema):
+    rows=environment_readiness_fleet(environments,schema)
+    if any(not v['ready'] for v in rows.values()): raise RuntimeError('Environment fleet not ready')
+    return rows
+
+def environment_schema_compatible(previous,current):
+    a,b=map(validate_schema,(previous,current))
+    return all(k in b and a[k][0]==b[k][0] and (a[k][1] or not b[k][1]) for k in a) and all(not b[k][1] for k in b.keys()-a.keys())

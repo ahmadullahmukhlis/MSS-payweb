@@ -69,3 +69,50 @@ def is_deprecated(now,deprecated_at,sunset_at=None):
 
 def is_sunset(now,deprecated_at,sunset_at=None):
     return lifecycle_state(now,deprecated_at,sunset_at)=="sunset"
+
+def lifecycle_document(deprecated_at,sunset_at=None,documentation=None):
+    deprecation_headers(deprecated_at=deprecated_at,sunset_at=sunset_at,documentation_url=documentation)
+    return {"deprecated_at":deprecated_at.astimezone(timezone.utc).isoformat(),"sunset_at":sunset_at.astimezone(timezone.utc).isoformat() if sunset_at else None,"documentation":documentation}
+
+def lifecycle_from_document(row):
+    if not isinstance(row,dict) or set(row)!={"deprecated_at","sunset_at","documentation"}: raise ValueError("Invalid lifecycle document")
+    values={"deprecated_at":datetime.fromisoformat(row["deprecated_at"]),"sunset_at":datetime.fromisoformat(row["sunset_at"]) if row["sunset_at"] is not None else None,"documentation":row["documentation"]}
+    lifecycle_document(**values)
+    return values
+
+def lifecycle_inventory(rows):
+    if not isinstance(rows,dict) or len(rows)>100 or any(not isinstance(k,str) or not k for k in rows): raise ValueError("Invalid lifecycle inventory")
+    return {k:lifecycle_from_document(v) for k,v in rows.items()}
+
+def lifecycle_states(rows,now):
+    return {k:lifecycle_state(now,v["deprecated_at"],v["sunset_at"]) for k,v in lifecycle_inventory(rows).items()}
+
+def lifecycle_counts(rows,now):
+    from collections import Counter
+    return dict(Counter(lifecycle_states(rows,now).values()))
+
+def lifecycle_next_sunset(rows,now):
+    inventory=lifecycle_inventory(rows)
+    lifecycle_states(rows,now)
+    return min((v["sunset_at"].astimezone(timezone.utc) for v in inventory.values() if v["sunset_at"] is not None and v["sunset_at"].astimezone(timezone.utc)>now.astimezone(timezone.utc)),default=None)
+
+def lifecycle_require_active(now,deprecated_at,sunset_at=None):
+    from fastapi import HTTPException
+    if lifecycle_state(now,deprecated_at,sunset_at)=="sunset": raise HTTPException(410,"API version retired")
+    return True
+
+def lifecycle_response(response,document):
+    return apply_deprecation(response,**lifecycle_from_document(document))
+
+def lifecycle_guard(document,clock):
+    from fastapi import HTTPException
+    if not callable(clock): raise TypeError("Expected clock")
+    policy=lifecycle_from_document(document)
+    def dependency():
+        return lifecycle_require_active(clock(),policy["deprecated_at"],policy["sunset_at"])
+    return dependency
+
+def lifecycle_headers_from_response(response):
+    deprecated=response.headers.get("Deprecation")
+    sunset=response.headers.get("Sunset")
+    return {"deprecated_at":parse_deprecation(deprecated) if deprecated is not None else None,"sunset_at":parse_sunset(sunset) if sunset is not None else None}

@@ -67,3 +67,41 @@ class NotificationPreferences:
 
     def as_dict(self):
         return {'enabled':list(self.channels()),'muted_topics':list(self.topics())}
+
+    @classmethod
+    def from_dict(cls,document):
+        if not isinstance(document,dict) or set(document)!={'enabled','muted_topics'} or any(not isinstance(v,list) for v in document.values()): raise ValueError('Invalid document')
+        return cls(document['enabled'],document['muted_topics'])
+
+    def allowed_channels(self,channels,topic):
+        return tuple(k for k,v in self.select_report(channels,topic).items() if v['allowed'])
+
+    def denied_channels(self,channels,topic):
+        return tuple(k for k,v in self.select_report(channels,topic).items() if not v['allowed'])
+
+    def require_channel(self,channel,topic):
+        if not self.decision(channel,topic)['allowed']: raise PermissionError('Notification preference denied')
+        return channel
+
+    def require_channels(self,channels,topic):
+        report=self.select_report(channels,topic)
+        if any(not row['allowed'] for row in report.values()): raise PermissionError('Notification preference denied')
+        return tuple(report)
+
+    def channel_count(self):
+        return len(self.enabled)
+
+    def muted_count(self):
+        return len(self.muted_topics)
+
+    def changes(self,other):
+        if not isinstance(other,NotificationPreferences): raise TypeError('Expected preferences')
+        return {'enabled':tuple(sorted(other.enabled-self.enabled)),'disabled':tuple(sorted(self.enabled-other.enabled)),'muted':tuple(sorted(other.muted_topics-self.muted_topics)),'unmuted':tuple(sorted(self.muted_topics-other.muted_topics))}
+
+    def restrict_channels(self,channels):
+        other=NotificationPreferences(channels)
+        return NotificationPreferences(self.enabled&other.enabled,self.muted_topics)
+
+    def delivery_report(self,channels,topic):
+        report=self.select_report(channels,topic)
+        return {'allowed':tuple(k for k,v in report.items() if v['allowed']),'denied':{k:v['reason'] for k,v in report.items() if not v['allowed']}}

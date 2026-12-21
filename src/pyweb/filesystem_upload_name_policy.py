@@ -14,3 +14,55 @@ def upload_name(value,*,extensions=None):
             raise ValueError("Invalid extension policy")
         if PurePosixPath(value).suffix.lower() not in {e.lower() for e in allowed}: raise ValueError("Extension not allowed")
     return value
+
+def upload_extension(value,**options):
+    return PurePosixPath(upload_name(value,**options)).suffix.lower()
+
+def upload_stem(value,**options):
+    return PurePosixPath(upload_name(value,**options)).stem
+
+def upload_inventory(values,*,maximum=100,extensions=None,case_sensitive=False):
+    from itertools import islice
+    if isinstance(values,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=10000 or type(case_sensitive) is not bool: raise ValueError("Invalid inventory")
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError("Too many uploads")
+    if extensions is not None:
+        if isinstance(extensions,(str,bytes)): raise TypeError("Expected extensions")
+        extensions=tuple(islice(extensions,101))
+    names=tuple(upload_name(v,extensions=extensions) for v in rows)
+    keys=names if case_sensitive else tuple(v.casefold() for v in names)
+    if len(set(keys))!=len(keys): raise ValueError("Duplicate upload name")
+    return names
+
+def upload_name_bytes(value,**options):
+    return len(upload_name(value,**options).encode("utf-8"))
+
+def upload_rename(value,stem,**options):
+    name=upload_name(value,**options)
+    if not isinstance(stem,str) or not stem or "." in stem: raise ValueError("Invalid replacement stem")
+    return upload_name(stem+PurePosixPath(name).suffix,**options)
+
+def upload_generated_name(value,**options):
+    from uuid import uuid4
+    return upload_name(uuid4().hex+upload_extension(value,**options),**options)
+
+def upload_name_groups(values,**options):
+    result={}
+    for v in upload_inventory(values,**options): result.setdefault(upload_extension(v),[]).append(v)
+    return {k:tuple(v) for k,v in result.items()}
+
+def upload_path_plan(directory,values,**options):
+    from .filesystem_paths import join_relative,normalize_relative
+    directory=normalize_relative(directory)
+    return {v:join_relative(directory,v) for v in upload_inventory(values,**options)}
+
+def upload_generated_plan(directory,values,**options):
+    from .filesystem_paths import join_relative,normalize_relative
+    directory=normalize_relative(directory)
+    return {v:join_relative(directory,upload_generated_name(v)) for v in upload_inventory(values,**options)}
+
+def upload_require_available(root,directory,values,**options):
+    from .filesystem_paths import resolve_under
+    plan=upload_path_plan(directory,values,**options)
+    if any(resolve_under(root,p).exists() for p in plan.values()): raise FileExistsError("Upload destination already exists")
+    return plan

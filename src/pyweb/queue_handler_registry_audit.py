@@ -58,3 +58,49 @@ def orphan_registry_report(queue,*,limit=100):
 
 def registry_ready(queue,required=()):
     return not missing_handlers(queue,required) and not unregistered_jobs(queue,limit=1)
+
+def handler_count(queue):
+    return len(registered_names(queue))
+
+def handlers_present(queue,names):
+    return tuple(sorted(_handler_names(names)&set(registered_names(queue))))
+
+def handlers_all(queue,names):
+    return not missing_handlers(queue,names)
+
+def handlers_any(queue,names):
+    return bool(handlers_present(queue,names))
+
+def handler_prefix(queue,prefix):
+    if not isinstance(prefix,str): raise ValueError('Invalid prefix')
+    return tuple(k for k in registered_names(queue) if k.startswith(prefix))
+
+def handler_coverage_ratio(queue,names):
+    from fractions import Fraction
+    report=registry_coverage(queue,names)
+    return Fraction(report['registered'],report['required']) if report['required'] else None
+
+def handler_inventory_diff(previous,current):
+    a,b=map(_handler_names,(previous,current))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'retained':tuple(sorted(a&b))}
+
+def handler_contract_report(queue,expected):
+    names=_handler_names(expected)
+    return {**registry_coverage(queue,names),'missing_names':missing_handlers(queue,names),'extra_names':unused_handlers(queue,names)}
+
+def handler_require_exact(queue,expected):
+    report=handler_contract_report(queue,expected)
+    if report['missing'] or report['extra']: raise ValueError('Handler inventory mismatch')
+    return registered_names(queue)
+
+def audit_pages(queue,*,limit=100,max_pages=100,states=ACTIVE):
+    if type(max_pages) is not int or not 1<=max_pages<=1000: raise ValueError('Invalid page budget')
+    after=None
+    for _ in range(max_pages):
+        page=audit_page(queue,limit=limit,after=after,states=states)
+        yield page
+        cursor=page['next_cursor']
+        if cursor is None: return
+        if after is not None and cursor<=after: raise RuntimeError('Audit cursor did not advance')
+        after=cursor
+    raise RuntimeError('Audit page budget exceeded')

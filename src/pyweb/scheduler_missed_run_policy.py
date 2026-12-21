@@ -66,3 +66,44 @@ def backlog_is_overdue(first,now,interval,threshold):
     if not isinstance(threshold,timedelta) or threshold<timedelta(0): raise ValueError('Invalid threshold')
     return bool(backlog_count(first,now,interval)) and backlog_age(first,now,interval)>=threshold
 
+def backlog_has_due(first,now,interval):
+    return backlog_count(first,now,interval)>0
+
+def backlog_oldest(first,now,interval):
+    rows=missed_runs(first,now,interval,limit=1)
+    return rows[0] if rows else None
+
+def backlog_lateness(first,now,interval):
+    due=latest_due(first,now,interval)
+    return None if due is None else now.astimezone(timezone.utc)-due
+
+def backlog_require_limit(first,now,interval,*,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid maximum')
+    count=backlog_count(first,now,interval)
+    if count>maximum: raise RuntimeError('Backlog exceeds limit')
+    return count
+
+def backlog_remaining_after(first,now,interval,processed):
+    count=backlog_count(first,now,interval)
+    if type(processed) is not int or not 0<=processed<=count: raise ValueError('Invalid progress')
+    return count-processed
+
+def backlog_resume_at(first,now,interval,processed):
+    backlog_remaining_after(first,now,interval,processed)
+    return first.astimezone(timezone.utc)+processed*interval
+
+def backlog_completion_fraction(first,now,interval,processed):
+    from fractions import Fraction
+    remaining=backlog_remaining_after(first,now,interval,processed)
+    return Fraction(processed,processed+remaining) if processed+remaining else None
+
+def backlog_next_wait(first,now,interval):
+    return next_due(first,now,interval)-now.astimezone(timezone.utc)
+
+def backlog_batch_count(first,now,interval,*,batch_size):
+    if type(batch_size) is not int or not 1<=batch_size<=1000: raise ValueError('Invalid batch size')
+    return -(-backlog_count(first,now,interval)//batch_size)
+
+def backlog_recovery_report(first,now,interval,*,limit=100):
+    plan=backlog_plan(first,now,interval,limit=limit)
+    return {**plan,'resume':backlog_cursor(first,now,interval,limit=limit),'oldest_age':backlog_age(first,now,interval)}

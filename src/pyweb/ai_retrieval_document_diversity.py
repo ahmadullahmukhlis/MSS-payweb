@@ -86,3 +86,44 @@ def diverse_context(hits,*,max_bytes=65536,**options):
         if total+size>max_bytes: continue
         result.append(row);total+=size
     return {'hits':result,'bytes':total}
+
+def document_ids(hits,**options):
+    return tuple(sorted(document_counts(hits,**options)))
+
+def document_selection_ids(hits,**options):
+    return tuple(r['id'] for r in diverse_hits(hits,**options))
+
+def document_missing_ids(hits,required,**options):
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not _valid_identity(v) for v in required): raise ValueError('Invalid documents')
+    return tuple(v for v in dict.fromkeys(required) if v not in document_counts(hits,**options))
+
+def document_select(hits,documents,*,maximum=1000):
+    if not isinstance(documents,(list,tuple)) or len(documents)>1000 or any(not _valid_identity(v) for v in documents): raise ValueError('Invalid documents')
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(hits,maximum+1));document_counts(rows,maximum=maximum)
+    return tuple(dict(r) for r in rows if r['document'] in documents)
+
+def document_quota_violations(hits,per_document):
+    if type(per_document) is not int or not 1<=per_document<=100: raise ValueError('Invalid quota')
+    return {k:v for k,v in document_counts(hits).items() if v>per_document}
+
+def document_require_quota(hits,per_document):
+    if document_quota_violations(hits,per_document): raise ValueError('Document quota exceeded')
+    return True
+
+def document_selection_coverage(hits,required,**options):
+    selected=diverse_hits(hits,**options);missing=document_missing_ids(selected,required)
+    return {'documents':document_ids(selected),'missing':missing,'ready':not missing}
+
+def document_require_selection(hits,required,**options):
+    selected=diverse_hits(hits,**options)
+    if document_missing_ids(selected,required): raise LookupError('Required document missing')
+    return selected
+
+def document_selection_digest(hits,**options):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(document_selection_ids(hits,**options),separators=(',',':')).encode()).hexdigest()
+
+def document_context_report(hits,**options):
+    result=diverse_context(hits,**options)
+    return {'bytes':result['bytes'],'count':len(result['hits']),'documents':document_ids(result['hits'])}

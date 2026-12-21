@@ -61,3 +61,58 @@ def date_range_report(start,end):
 def require_date_interval(value,start=None,end=None,*,inclusive=True):
     if type(inclusive) is not bool or not date_in_interval(value,start,end,inclusive=inclusive): raise ValueError('Date outside interval')
     return parse_date(value)
+
+def checked_interval(interval):
+    if not isinstance(interval,(tuple,list)) or len(interval)!=2: raise ValueError('Invalid interval')
+    a,b=map(parse_date,interval);date_span(a,b)
+    return a,b
+
+def date_interval_contains(outer,inner):
+    a,b=checked_interval(outer);c,d=checked_interval(inner)
+    return a<=c<=d<=b
+
+def date_interval_gap(left,right):
+    a,b=checked_interval(left);c,d=checked_interval(right)
+    return max(0,(max(a,c)-min(b,d)).days-1)
+
+def date_interval_union(left,right):
+    a,b=checked_interval(left);c,d=checked_interval(right)
+    if date_interval_gap(left,right): return tuple(sorted(((a,b),(c,d))))
+    return ((min(a,c),max(b,d)),)
+
+def date_interval_subtract(left,right):
+    from datetime import timedelta
+    a,b=checked_interval(left);overlap=date_intersection(left,right)
+    if overlap is None: return ((a,b),)
+    c,d=overlap;result=[]
+    if a<c: result.append((a,c-timedelta(days=1)))
+    if d<b: result.append((d+timedelta(days=1),b))
+    return tuple(result)
+
+def date_interval_merge_many(intervals):
+    if not isinstance(intervals,(list,tuple)) or len(intervals)>1000: raise ValueError('Invalid intervals')
+    result=[]
+    for row in sorted(map(checked_interval,intervals)):
+        if result and not date_interval_gap(result[-1],row): result[-1]=date_interval_union(result[-1],row)[0]
+        else: result.append(row)
+    return tuple(result)
+
+def date_interval_total_days(intervals):
+    return sum(date_count(*v) for v in date_interval_merge_many(intervals))
+
+def date_interval_exclude_dates(interval,dates,*,maximum=3660):
+    if not isinstance(dates,(tuple,list)) or len(dates)>1000: raise ValueError('Invalid exclusions')
+    excluded=set(map(parse_date,dates))
+    return tuple(d for d in date_range(*checked_interval(interval),maximum=maximum) if d not in excluded)
+
+def date_interval_coverage(interval,covered):
+    from fractions import Fraction
+    bounds=checked_interval(interval)
+    rows=[v for row in date_interval_merge_many(covered) if (v:=date_intersection(bounds,row)) is not None]
+    return Fraction(date_interval_total_days(rows),date_count(*bounds))
+
+def date_interval_split(interval,day):
+    from datetime import timedelta
+    a,b=checked_interval(interval);d=parse_date(day)
+    if not a<d<=b: raise ValueError('Split outside interval')
+    return ((a,d-timedelta(days=1)),(d,b))

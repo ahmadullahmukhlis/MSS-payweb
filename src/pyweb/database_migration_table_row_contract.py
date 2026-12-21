@@ -63,3 +63,45 @@ def verify_after_operation(session,tables,operation,*,expected=None):
     result=operation(session)
     after=snapshot_counts(session,tables)
     return {"result":result,**require_reconciled(before,after,expected=expected)}
+
+def count_total(snapshot):
+    if not isinstance(snapshot,dict) or len(snapshot)>100 or any(type(v) is not int or v<0 for v in snapshot.values()): raise ValueError('Invalid snapshot')
+    return sum(snapshot.values())
+
+def count_growth(previous,current):
+    return {k:v for k,v in count_deltas(previous,current).items() if v>0}
+
+def count_losses(previous,current):
+    return {k:-v for k,v in count_deltas(previous,current).items() if v<0}
+
+def count_unchanged(previous,current):
+    return tuple(k for k,v in count_deltas(previous,current).items() if not v)
+
+def require_no_row_loss(previous,current):
+    if count_losses(previous,current): raise RuntimeError('Row loss detected')
+    return count_deltas(previous,current)
+
+def count_loss_budget(previous,current,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    losses=count_losses(previous,current)
+    if sum(losses.values())>maximum: raise RuntimeError('Row loss budget exceeded')
+    return losses
+
+def count_growth_budget(previous,current,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    growth=count_growth(previous,current)
+    if sum(growth.values())>maximum: raise RuntimeError('Row growth budget exceeded')
+    return growth
+
+def count_retention(previous,current):
+    from fractions import Fraction
+    count_deltas(previous,current)
+    return {k:Fraction(min(v,current[k]),v) if v else None for k,v in previous.items()}
+
+def count_reconciliation_summary(previous,current):
+    return {'before':count_total(previous),'after':count_total(current),'growth':sum(count_growth(previous,current).values()),'loss':sum(count_losses(previous,current).values())}
+
+def count_require_total(snapshot,*,minimum=0,maximum=None):
+    total=count_total(snapshot)
+    if not count_within_bounds(total,minimum=minimum,maximum=maximum): raise RuntimeError('Total outside bounds')
+    return total

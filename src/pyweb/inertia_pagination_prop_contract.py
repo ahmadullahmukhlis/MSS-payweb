@@ -119,3 +119,46 @@ def page_json(payload,*,max_bytes=65536):
     raw=json.dumps(validate_payload(payload),allow_nan=False,ensure_ascii=False,separators=(',',':'))
     if len(raw.encode())>max_bytes: raise ValueError('Page exceeds budget')
     return raw
+
+def page_item_count(payload):
+    return len(validate_payload(payload)['data'])
+
+def page_expected_count(payload):
+    row=validate_payload(payload)
+    return min(row['per_page'],max(0,row['total']-page_offset(row)))
+
+def page_missing_count(payload):
+    return page_expected_count(payload)-page_item_count(payload)
+
+def page_remaining_items(payload):
+    row=validate_payload(payload)
+    return max(0,row['total']-page_offset(row)-len(row['data']))
+
+def page_is_last(payload):
+    return next_page(payload) is None
+
+def page_is_empty(payload):
+    return not validate_payload(payload)['data']
+
+def page_first_item(payload,default=None):
+    return next(iter(validate_payload(payload)['data']),default)
+
+def page_last_item(payload,default=None):
+    items=validate_payload(payload)['data']
+    return items[-1] if items else default
+
+def page_identity_report(payload,key):
+    ids=page_identity(payload,key)
+    return {'count':len(ids),'first':ids[0] if ids else None,'last':ids[-1] if ids else None}
+
+def page_merge_sequence(pages,*,key=None):
+    if not isinstance(pages,(tuple,list)) or not 1<=len(pages)<=100: raise ValueError('Invalid pages')
+    rows=[require_full_page(v) for v in pages];result=[];seen=set()
+    for i,row in enumerate(rows):
+        if i: page_merge_adjacent(rows[i-1],row,key=key)
+        if key is not None:
+            ids=set(page_identity(row,key))
+            if seen&ids: raise ValueError('Overlapping identities')
+            seen.update(ids)
+        result.extend(row['data'])
+    return result

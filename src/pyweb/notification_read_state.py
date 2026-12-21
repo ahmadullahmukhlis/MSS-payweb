@@ -63,3 +63,49 @@ class ReadState:
 
     def summary(self,now):
         return {'state':self.read_state(now),'age_seconds':self.age_seconds(now),'read_latency_seconds':self.read_latency_seconds}
+
+def read_inventory(states):
+    if not isinstance(states,dict) or len(states)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,ReadState) for k,v in states.items()): raise ValueError("Invalid notification inventory")
+    return dict(states)
+
+def read_state_counts(states,now):
+    from collections import Counter
+    return dict(Counter(v.read_state(now) for v in read_inventory(states).values()))
+
+def read_unread_ids(states,now):
+    return tuple(k for k,v in read_inventory(states).items() if v.read_state(now)=="unread")
+
+def read_mark_many(states,identifiers,now):
+    rows=read_inventory(states)
+    if not isinstance(identifiers,(tuple,list)) or len(identifiers)>1000 or any(k not in rows for k in identifiers): raise ValueError("Invalid notification selection")
+    for key in dict.fromkeys(identifiers): rows[key]=rows[key].mark_read(now)
+    return rows
+
+def read_clear_many(states,identifiers):
+    rows=read_inventory(states)
+    if not isinstance(identifiers,(tuple,list)) or len(identifiers)>1000 or any(k not in rows for k in identifiers): raise ValueError("Invalid notification selection")
+    for key in dict.fromkeys(identifiers): rows[key]=rows[key].mark_unread()
+    return rows
+
+def read_overdue_ids(states,now,maximum):
+    return tuple(k for k,v in read_inventory(states).items() if v.read_state(now)=="unread" and v.age_seconds(now)>=_read_threshold(maximum))
+
+def _read_threshold(maximum):
+    if not isinstance(maximum,timedelta) or maximum<timedelta(0): raise ValueError("Invalid unread threshold")
+    return maximum.total_seconds()
+
+def read_latency_report(states,now):
+    from statistics import mean
+    rows=[v.read_latency_seconds for v in read_inventory(states).values() if v.read_state(now)=="read"]
+    return {"count":len(rows),"mean_seconds":mean(rows) if rows else None,"maximum_seconds":max(rows,default=None)}
+
+def read_documents(states):
+    return {k:v.as_dict() for k,v in read_inventory(states).items()}
+
+def read_from_documents(rows):
+    if not isinstance(rows,dict) or len(rows)>1000: raise ValueError("Invalid notification documents")
+    return read_inventory({k:ReadState.from_dict(v) for k,v in rows.items()})
+
+def read_merge_inventory(left,right):
+    a,b=read_inventory(left),read_inventory(right)
+    return read_inventory({**a,**{k:a[k].merge(v) if k in a else v for k,v in b.items()}})

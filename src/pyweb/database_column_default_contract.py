@@ -64,3 +64,47 @@ def default_release_gate(db,requirements,*,schema=None):
     def check():
         return all(v['ready'] for v in default_batch_audit(db,requirements,schema=schema).values())
     return check
+
+def validate_default_inventory(inventory):
+    if not isinstance(inventory,Mapping) or len(inventory)>1000 or any(not isinstance(k,str) or not k or (v is not None and not isinstance(v,str)) for k,v in inventory.items()): raise ValueError('Invalid inventory')
+    return dict(inventory)
+
+def default_inventory_counts(inventory):
+    rows=validate_default_inventory(inventory)
+    return {'total':len(rows),'defaulted':len(default_columns(rows)),'defaultless':len(defaultless_columns(rows))}
+
+def default_select(inventory,names):
+    rows=validate_default_inventory(inventory)
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or any(not isinstance(k,str) or k not in rows for k in names): raise ValueError('Unknown column')
+    return {k:rows[k] for k in names}
+
+def default_matching_columns(inventory,value):
+    if value is not None and not isinstance(value,str): raise ValueError('Invalid default')
+    return tuple(sorted(k for k,v in validate_default_inventory(inventory).items() if v==value))
+
+def default_inventory_compare(inventory,expected,*,exact=False):
+    actual,wanted=map(validate_default_inventory,(inventory,expected))
+    if type(exact) is not bool: raise ValueError('Invalid policy')
+    return {k:{'expected':wanted.get(k),'actual':actual.get(k),'missing':k not in actual,'unexpected':k not in wanted} for k in sorted((actual.keys()|wanted.keys()) if exact else wanted.keys()) if k not in actual or k not in wanted or actual[k]!=wanted[k]}
+
+def default_inventory_ready(inventory,expected,*,exact=False):
+    return not default_inventory_compare(inventory,expected,exact=exact)
+
+def default_inventory_document(inventory):
+    return [{'column':k,'default':v} for k,v in sorted(validate_default_inventory(inventory).items())]
+
+def default_inventory_from_document(document):
+    if not isinstance(document,(list,tuple)) or len(document)>1000: raise ValueError('Invalid document')
+    result={}
+    for row in document:
+        if not isinstance(row,dict) or set(row)!={'column','default'} or not isinstance(row['column'],str) or row['column'] in result: raise ValueError('Invalid row')
+        result[row['column']]=row['default']
+    return validate_default_inventory(result)
+
+def default_require_inventory(inventory,expected,*,exact=False):
+    if not default_inventory_ready(inventory,expected,exact=exact): raise ValueError('Default mismatch')
+    return validate_default_inventory(inventory)
+
+def default_change_summary(before,after):
+    changes=default_changes(*map(validate_default_inventory,(before,after)))
+    return {'added':tuple(k for k,v in changes.items() if v['added']),'removed':tuple(k for k,v in changes.items() if v['removed']),'changed':tuple(k for k,v in changes.items() if not v['added'] and not v['removed'])}

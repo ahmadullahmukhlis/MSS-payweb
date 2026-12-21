@@ -66,3 +66,116 @@ def verify_body_chunks(chunks,*,declared,maximum=10485760,max_chunks=100000):
 
 def collect_body(chunks,*,declared,maximum=10485760):
     return b''.join(verify_body_chunks(chunks,declared=declared,maximum=maximum))
+
+def framing_from_scope(scope,*,maximum=10485760):
+    from itertools import islice
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    lengths,transfers=[],[]
+    for name,value in rows:
+        if not isinstance(name,bytes) or not isinstance(value,bytes): raise ValueError("Expected ASGI headers")
+        if name.lower()==b"content-length": lengths.append(value.decode("ascii"))
+        if name.lower()==b"transfer-encoding": transfers.append(value.decode("ascii"))
+    return validate_framing(lengths,transfers,maximum=maximum)
+
+def body_budget(body,*,maximum=10485760):
+    if not isinstance(body,bytes) or type(maximum) is not int or maximum<0 or len(body)>maximum: raise ValueError("Invalid body budget")
+    return len(body)
+
+def framing_body(scope,body,*,maximum=10485760):
+    framing=framing_from_scope(scope,maximum=maximum)
+    size=body_budget(body,maximum=maximum)
+    if framing["length"] is not None and framing["length"]!=size: raise ValueError("Body length mismatch")
+    return body
+
+def framing_headers(size,*,maximum=10485760):
+    return {"Content-Length":content_length_header(size,maximum=maximum)}
+
+def apply_body_length(response,body,*,maximum=10485760):
+    size=body_budget(body,maximum=maximum)
+    if getattr(response,"body",None)!=body: raise ValueError("Response body mismatch")
+    if "Transfer-Encoding" in response.headers: raise ValueError("Conflicting transfer encoding")
+    response.headers["Content-Length"]=content_length_header(size,maximum=maximum)
+    return response
+
+def body_progress(declared,received):
+    remaining=length_remaining(declared,received)
+    return {"declared":declared,"received":received,"remaining":remaining,"complete":remaining==0}
+
+async def collect_asgi_body(receive,*,maximum=10485760,max_chunks=100000):
+    if type(maximum) is not int or maximum<0 or type(max_chunks) is not int or not 1<=max_chunks<=1000000: raise ValueError("Invalid body policy")
+    result=bytearray()
+    for _ in range(max_chunks):
+        message=await receive()
+        if message.get("type")!="http.request": raise ValueError("Incomplete HTTP body")
+        data=message.get("body",b"")
+        more=message.get("more_body",False)
+        if not isinstance(data,bytes) or type(more) is not bool or len(result)+len(data)>maximum: raise ValueError("Invalid body chunk")
+        result.extend(data)
+        if not more: return bytes(result)
+    raise ValueError("Too many body chunks")
+
+async def collect_framed_body(scope,receive,*,maximum=10485760,max_chunks=100000):
+    framing=framing_from_scope(scope,maximum=maximum)
+    body=await collect_asgi_body(receive,maximum=maximum,max_chunks=max_chunks)
+    if framing["length"] is not None and len(body)!=framing["length"]: raise ValueError("Body length mismatch")
+    return body
+
+def require_empty_body(scope,body,*,maximum=10485760):
+    from collections.abc import Mapping
+    if not isinstance(scope,Mapping):
+        scope={'headers':scope}
+    if framing_body(scope,body,maximum=maximum): raise ValueError("Expected empty body")
+    return body
+
+def framing_report(scope,body,*,maximum=10485760):
+    framing=framing_from_scope(scope,maximum=maximum)
+    size=body_budget(body,maximum=maximum)
+    return {**framing,"received":size,"matches":framing["length"] is None or framing["length"]==size}
+
+def framing_mode(length_values,transfer_values,*,maximum=10485760):
+    row=validate_framing(length_values,transfer_values,maximum=maximum)
+    return 'chunked' if row['chunked'] else 'fixed' if row['length'] is not None else 'unspecified'
+
+def framing_from_headers(headers,*,maximum=10485760):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000: raise ValueError('Header budget exceeded')
+    length=[];transfer=[]
+    for name,value in rows:
+        if not isinstance(name,bytes) or not isinstance(value,bytes): raise ValueError('Expected ASGI headers')
+        if name.lower()==b'content-length': length.append(value.decode('ascii'))
+        if name.lower()==b'transfer-encoding': transfer.append(value.decode('ascii'))
+    return validate_framing(length,transfer,maximum=maximum)
+
+def require_fixed_framing(headers,*,maximum=10485760):
+    row=framing_from_headers(headers,maximum=maximum)
+    if row['length'] is None: raise ValueError('Fixed framing required')
+    return row['length']
+
+def length_progress(declared,received):
+    remaining=length_remaining(declared,received)
+    return {'received':received,'remaining':remaining,'complete':remaining==0}
+
+def length_fraction(declared,received):
+    from fractions import Fraction
+    length_remaining(declared,received)
+    return Fraction(received,declared) if declared else Fraction(1)
+
+def body_framing_report(headers,body,*,maximum=10485760):
+    if not isinstance(body,bytes) or len(body)>maximum: raise ValueError('Invalid body')
+    row=framing_from_headers(headers,maximum=maximum)
+    return {**row,'received':len(body),'matches':None if row['length'] is None else row['length']==len(body)}
+
+def verified_chunk_manifest(chunks,*,declared,maximum=10485760):
+    import hashlib
+    h=hashlib.sha256();count=0
+    for chunk in verify_body_chunks(chunks,declared=declared,maximum=maximum): h.update(chunk);count+=1
+    return {'length':declared,'chunks':count,'sha256':h.hexdigest()}
+
+def verify_body_headers(headers,chunks,*,maximum=10485760):
+    declared=require_fixed_framing(headers,maximum=maximum)
+    return verify_body_chunks(chunks,declared=declared,maximum=maximum)
+
+def collect_body_headers(headers,chunks,*,maximum=10485760):
+    return b''.join(verify_body_headers(headers,chunks,maximum=maximum))

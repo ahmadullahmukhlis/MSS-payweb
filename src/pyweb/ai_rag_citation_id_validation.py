@@ -62,3 +62,42 @@ def cited_answer_report(raw,sources,*,max_bytes=65536):
     answer=validate_answer(raw,sources,max_bytes=max_bytes)
     return {"answer":answer,"citations":citation_summary(answer,sources)}
 
+def citation_count(answer,sources):
+    return len(citation_ids(answer,sources))
+
+def citation_contains(answer,sources,identity):
+    return identity in citation_ids(answer,sources)
+
+def citation_missing_required(answer,sources,required):
+    index=source_index(sources)
+    if not isinstance(required,(list,tuple)) or len(required)>100 or any(not isinstance(k,str) or k not in index for k in required): raise ValueError('Invalid required sources')
+    found=set(citation_ids(answer,sources))
+    return tuple(k for k in dict.fromkeys(required) if k not in found)
+
+def citation_require_sources(answer,sources,required):
+    if citation_missing_required(answer,sources,required): raise ValueError('Required citation missing')
+    return citation_ids(answer,sources)
+
+def citation_require_complete(answer,sources):
+    if uncited_ids(answer,sources): raise ValueError('Incomplete citation coverage')
+    return citation_ids(answer,sources)
+
+def citation_answer_bytes(answer,*,maximum=65536):
+    return len(require_answer_text(answer,max_bytes=maximum).encode())
+
+def citation_document(answer,sources,*,maximum=65536):
+    require_answer_text(answer,max_bytes=maximum);ids=citation_ids(answer,sources)
+    raw=json.dumps({'answer':answer['answer'],'citations':list(ids)},ensure_ascii=False,separators=(',',':'))
+    return validate_answer(raw,sources,max_bytes=maximum)
+
+def citation_digest(answer,sources,**options):
+    import hashlib
+    return hashlib.sha256(json.dumps(citation_document(answer,sources,**options),sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+
+def citation_changes(before,after,sources):
+    a,b=map(lambda row:set(citation_ids(row,sources)),(before,after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+def citation_quality_gate(raw,sources,*,minimum=1,required=(),maximum=65536):
+    answer=validate_answer(raw,sources,max_bytes=maximum);require_answer_text(answer,max_bytes=maximum);require_citations(answer,sources,minimum=minimum);citation_require_sources(answer,sources,required)
+    return {'answer':answer,'coverage':citation_coverage(answer,sources)}

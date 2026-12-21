@@ -156,3 +156,44 @@ def history_window_require_success(history,name,*,minimum_ratio=1.0,**options):
     ratio=history_window_success_ratio(history,name,**options)
     if ratio is None or ratio<minimum_ratio:raise RuntimeError('Schedule success threshold not met')
     return ratio
+
+def history_window_count(history,name,**options):
+    return len(history_window(history,name,**options))
+
+def history_window_completed_ids(history,name,**options):
+    return tuple(r['id'] for r in history_window(history,name,**options) if r['state']=='completed')
+
+def history_window_terminal_count(history,name,**options):
+    return sum(r['state'] in ('completed','failed') for r in history_window(history,name,**options))
+
+def history_window_first(history,name,**options):
+    return next(iter(history_window(history,name,**options)),None)
+
+def history_window_median(history,name,**options):
+    from statistics import median
+    values=history_window_durations(history,name,**options)
+    return median(values) if values else None
+
+def history_window_total_duration(history,name,**options):
+    return sum(history_window_durations(history,name,**options))
+
+def history_window_failure_ratio(history,name,**options):
+    from fractions import Fraction
+    counts=history_window_counts(history,name,**options);total=counts.get('completed',0)+counts.get('failed',0)
+    return Fraction(counts.get('failed',0),total) if total else None
+
+def history_window_require_terminal(history,name,**options):
+    rows=history_window(history,name,**options)
+    if any(r['state']=='running' for r in rows): raise RuntimeError('Running executions remain')
+    return rows
+
+def history_window_duration_budget(history,name,*,maximum_seconds,**options):
+    if type(maximum_seconds) is not int or maximum_seconds<0: raise ValueError('Invalid budget')
+    values=history_window_durations(history,name,**options)
+    if any(v>maximum_seconds for v in values): raise RuntimeError('Execution duration exceeded')
+    return values
+
+def history_window_outcome_report(history,name,**options):
+    from collections import Counter
+    rows=history_window(history,name,**options);counts=Counter(r['state'] for r in rows)
+    return {'total':len(rows),'terminal':counts['completed']+counts['failed'],'running':counts['running'],'failed':counts['failed']}
