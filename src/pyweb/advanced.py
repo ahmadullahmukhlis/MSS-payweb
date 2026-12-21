@@ -194,7 +194,54 @@ class Factory:
         objects=self.make_many(count,**overrides)
         session.add_all(objects)
         session.flush()
+        return objects    def raw(self, **overrides):
+        from collections.abc import Mapping
+        from .orm_tools import sync_call
+        defaults=sync_call(self.defaults)
+        if not isinstance(defaults,Mapping) or any(not isinstance(k,str) for k in defaults): raise TypeError('Expected factory defaults mapping')
+        return {**defaults,**overrides}
+
+    def raw_many(self,count,**overrides):
+        if type(count) is not int or not 1<=count<=500: raise ValueError('Invalid factory batch size')
+        return [self.raw(**overrides) for _ in range(count)]
+
+    def raw_sequence(self,states):
+        from collections.abc import Mapping
+        if not isinstance(states,(list,tuple)) or not 1<=len(states)<=500 or any(not isinstance(state,Mapping) or any(not isinstance(k,str) for k in state) for state in states): raise ValueError('Invalid sequence')
+        return [self.raw(**state) for state in states]
+
+    def when(self,condition,state,otherwise=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return self.state(state) if condition else self.state(otherwise) if otherwise is not None else self
+
+    def unless(self,condition,state,otherwise=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return self.when(not condition,state,otherwise)
+
+    def without(self,*fields):
+        if any(not isinstance(field,str) for field in fields): raise TypeError('Expected field names')
+        return Factory(self.model,lambda:{k:v for k,v in self.raw().items() if k not in fields})
+
+    def only(self,*fields):
+        if any(not isinstance(field,str) for field in fields): raise TypeError('Expected field names')
+        return Factory(self.model,lambda:{k:v for k,v in self.raw().items() if k in fields})
+
+    def transform(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        return Factory(self.model,lambda:sync_call(callback,self.raw()))
+
+    def make_repeating(self,count,states):
+        if type(count) is not int or not 1<=count<=500 or not isinstance(states,(tuple,list)) or not 1<=len(states)<=500: raise ValueError('Invalid repeated sequence')
+        return self.make_sequence([states[i%len(states)] for i in range(count)])
+
+    def create_repeating(self,session,count,states):
+        objects=self.make_repeating(count,states)
+        session.add_all(objects)
+        session.flush()
         return objects
+
+
 
 class Metrics:
     """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
