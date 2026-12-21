@@ -198,3 +198,46 @@ def vary_policy_apply(response,fields,*,shared=False):
         from .http_no_store_dependency import apply_no_store
         return apply_no_store(response)
     return response
+
+def vary_require_reusable(response,*,shared=False):
+    if not vary_response_reusable(response,shared=shared): raise ValueError('Response is not reusable')
+    return response
+
+def vary_safe_variant_key(response,request_headers,*,namespace='default',shared=False):
+    vary_require_reusable(response,shared=shared)
+    return variant_key(response,request_headers,namespace=namespace)
+
+def vary_policy_difference(previous,current):
+    a,b=map(lambda r:set(vary_fields(r)),(previous,current))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+def vary_require_exact(response,fields):
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError('Invalid fields')
+    expected=tuple(sorted(set(validate_field(f) for f in fields)))
+    if tuple(sorted(vary_fields(response)))!=expected: raise ValueError('Unexpected Vary policy')
+    return response
+
+def vary_variant_groups(response,requests,*,namespace='default',shared=False):
+    vary_require_reusable(response,shared=shared)
+    return tuple(vary_variant_index(response,requests,namespace=namespace).values())
+
+def vary_variant_count(response,requests,**options):
+    return len(vary_variant_groups(response,requests,**options))
+
+def vary_variant_budget(response,requests,*,maximum,namespace='default',shared=False):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid variant budget')
+    rows=vary_variant_groups(response,requests,namespace=namespace,shared=shared)
+    if len(rows)>maximum: raise ValueError('Variant budget exceeded')
+    return rows
+
+def vary_require_shared_safe(response,fields=()):
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError('Invalid fields')
+    vary_require(response,*fields)
+    return vary_require_reusable(response,shared=True)
+
+def vary_sensitive_dimensions(response):
+    fields=vary_fields(response)
+    return ('*',) if fields==('*',) else tuple(k for k in fields if k in ('authorization','cookie'))
+
+def vary_reuse_report(response,*,shared=False):
+    return {'fields':vary_fields(response),'reusable':vary_response_reusable(response,shared=shared),'sensitive_dimensions':vary_sensitive_dimensions(response),'sets_cookie':vary_response_has_set_cookie(response)}
