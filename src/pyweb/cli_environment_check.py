@@ -58,3 +58,55 @@ def environment_checks(root=".", *, environ=None):
 
 def show_environment_report(root=".",*,as_json=False,strict=False,color_mode=None,stream=None):
     return show_release_report(environment_checks(root),strict=strict,as_json=as_json,color_mode=color_mode,stream=stream,title="MSS PayWeb · Environment diagnostics")
+
+
+def issue_summary(issues):
+    from collections import Counter
+    return dict(Counter(issue['level'] for issue in issues))
+
+
+def issue_codes(issues,*,level=None):
+    return tuple(issue['code'] for issue in issues if level is None or issue['level']==level)
+
+
+def environment_status(root='.',*,environ=None):
+    issues=environment_checks(root,environ=environ)
+    return {'ready':not any(i['level']=='error' for i in issues),'counts':issue_summary(issues),'issues':issues}
+
+
+def require_environment(root='.',*,environ=None,strict=False):
+    if type(strict) is not bool: raise ValueError('Invalid strict flag')
+    status=environment_status(root,environ=environ)
+    if not status['ready'] or strict and status['issues']: raise RuntimeError('Environment diagnostics failed')
+    return status
+
+
+def missing_settings(issues):
+    return tuple(code.removeprefix('missing_').upper() for code in issue_codes(issues,level='error') if code.startswith('missing_'))
+
+
+def environment_exit_code(issues,*,strict=False):
+    if type(strict) is not bool: raise ValueError('Invalid strict flag')
+    return int(any(i['level']=='error' or strict and i['level']=='warning' for i in issues))
+
+
+def environment_public_report(issues):
+    return {'counts':issue_summary(issues),'codes':issue_codes(issues),'exit_code':environment_exit_code(issues)}
+
+
+def environment_issue_changes(previous,current):
+    before,after=set(issue_codes(previous)),set(issue_codes(current))
+    return {'resolved':tuple(sorted(before-after)),'introduced':tuple(sorted(after-before))}
+
+
+def environment_required_presence(environ,names):
+    from itertools import islice
+    names=tuple(islice(names,1001))
+    if len(names)>1000 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid setting names')
+    return {n:isinstance(environ.get(n),str) and bool(environ[n].strip()) for n in names}
+
+
+def environment_json_summary(root='.',*,environ=None):
+    import json
+    return json.dumps(environment_public_report(environment_checks(root,environ=environ)),sort_keys=True)
+
