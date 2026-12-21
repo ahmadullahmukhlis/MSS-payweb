@@ -78,3 +78,55 @@ class HealthChecks:
             count=len(self._checks)
             self._checks.clear()
             return count
+
+    def register_many(self,checks):
+        if not isinstance(checks,dict) or not 1<=len(checks)<=100: raise ValueError('Invalid checks')
+        for name,callback in checks.items():
+            _name(name)
+            if not callable(callback) or iscoroutinefunction(callback): raise TypeError('Expected synchronous check')
+        with self._lock:
+            if set(checks)&self._checks.keys() or len(self._checks)+len(checks)>100: raise ValueError('Duplicate or excessive checks')
+            self._checks.update({name:(fn,True) for name,fn in checks.items()})
+        return self
+
+    def replace(self,name,callback,*,critical=True):
+        name=_name(name)
+        if not callable(callback) or iscoroutinefunction(callback) or type(critical) is not bool: raise TypeError('Invalid check')
+        with self._lock:
+            if name not in self._checks: raise KeyError(name)
+            self._checks[name]=(callback,critical)
+        return self
+
+    def set_critical(self,name,critical):
+        if type(critical) is not bool: raise TypeError('Expected boolean')
+        with self._lock:
+            callback,_=self._checks[_name(name)]
+            self._checks[name]=(callback,critical)
+        return self
+
+    def critical_names(self):
+        return tuple(name for name,row in self.catalog().items() if row['critical'])
+
+    def optional_names(self):
+        return tuple(name for name,row in self.catalog().items() if not row['critical'])
+
+    def forget_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100: raise ValueError('Invalid selection')
+        names=tuple(map(_name,names))
+        with self._lock: return sum(self.forget(name) for name in dict.fromkeys(names))
+
+    def failed_names(self,names=None):
+        return tuple(name for name,row in self.run(names).items() if not row['ok'])
+
+    def summary(self,names=None):
+        report=self.run(names)
+        return {'total':len(report),'passing':sum(r['ok'] for r in report.values()),'critical_failures':sum(not r['ok'] and r['critical'] for r in report.values()),'optional_failures':sum(not r['ok'] and not r['critical'] for r in report.values())}
+
+    def check(self,name):
+        return self.run([name])[name]['ok']
+
+    def selected_response(self,names,*,detailed=False):
+        from starlette.responses import JSONResponse
+        if type(detailed) is not bool: raise TypeError('Invalid detail policy')
+        report=self.run(names);ok=all(row['ok'] for row in report.values() if row['critical'])
+        return JSONResponse({'status':'ok' if ok else 'unavailable',**({'checks':report} if detailed else {})},status_code=200 if ok else 503,headers={'Cache-Control':'no-store'})
