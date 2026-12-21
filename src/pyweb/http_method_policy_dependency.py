@@ -100,3 +100,39 @@ def method_policy_conflicts(routes,allowed):
     allowed=set(normalize_methods(allowed))
     return {path:tuple(m for m in methods if m not in allowed)
             for path,methods in table.items() if not set(methods)<=allowed}
+
+def method_safe_subset(methods):
+    return tuple(v for v in normalize_methods(methods) if method_is_safe(v))
+
+def method_unsafe_subset(methods):
+    return tuple(v for v in normalize_methods(methods) if not method_is_safe(v))
+
+def method_idempotent_subset(methods):
+    return tuple(v for v in normalize_methods(methods) if method_is_idempotent(v))
+
+def method_routes_for(routes,method):
+    normalize_methods([method])
+    return tuple(sorted(k for k,v in method_policy_table(routes).items() if method in v))
+
+def method_policy_inventory(routes):
+    from collections import Counter
+    return dict(Counter(method for values in method_policy_table(routes).values() for method in values))
+
+def method_policy_difference(previous,current):
+    a,b=map(method_policy_table,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':{k:{'added':tuple(sorted(set(b[k])-set(a[k]))),'removed':tuple(sorted(set(a[k])-set(b[k])))} for k in sorted(a.keys()&b.keys()) if a[k]!=b[k]}}
+
+def method_policy_require_allowed(routes,allowed):
+    table=method_policy_table(routes)
+    if method_policy_conflicts(table,allowed): raise ValueError('Route outside method policy')
+    return table
+
+def method_policy_require_safe(routes):
+    return method_policy_require_allowed(routes,['GET','HEAD','OPTIONS'])
+
+def method_policy_head_expansion(routes):
+    return {k:with_head(v) for k,v in method_policy_table(routes).items()}
+
+def method_policy_audit(routes):
+    table=method_policy_table(routes)
+    return {'routes':len(table),'methods':method_policy_inventory(table),'unsafe_routes':tuple(sorted(k for k,v in table.items() if method_unsafe_subset(v))),'non_idempotent_routes':tuple(sorted(k for k,v in table.items() if any(not method_is_idempotent(i) for i in v)))}
