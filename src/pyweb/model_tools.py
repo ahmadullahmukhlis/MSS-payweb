@@ -120,3 +120,40 @@ def fill_many(models,values):
     for model,row in zip(models,prepared):
         for key,value in row.items(): setattr(model,key,value)
     return tuple(models)
+
+def has_fillable_fields(model,*keys):
+    return all(is_fillable(model,k) for k in keys)
+
+def missing_fillable_fields(model,values):
+    if not isinstance(values,Mapping): raise TypeError('Expected mapping')
+    return tuple(k for k in fillable_fields(model) if k not in values)
+
+def fillable_only(model,*keys):
+    if any(not is_fillable(model,k) for k in keys): raise ValueError('Unfillable attribute')
+    from copy import deepcopy
+    return {k:deepcopy(getattr(model,k)) for k in dict.fromkeys(keys)}
+
+def fillable_except(model,*keys):
+    if any(not is_fillable(model,k) for k in keys): raise ValueError('Unfillable attribute')
+    return {k:v for k,v in fillable_snapshot(model).items() if k not in keys}
+
+def fillable_cast_names(model):
+    cls=model if isinstance(model,type) else type(model)
+    return tuple(k for k in fillable_fields(model) if k in getattr(cls,'__casts__',{}))
+
+def fillable_changed_fields(model,values):
+    return tuple(assignment_diff(model,values))
+
+def fillable_has_changes(model,values):
+    return bool(assignment_diff(model,values))
+
+def fillable_patch(model,values):
+    return {k:row['after'] for k,row in assignment_diff(model,values).items()}
+
+def fill_changed(model,values):
+    for key,value in fillable_patch(model,values).items(): setattr(model,key,value)
+    return model
+
+def require_fillable_fields(model,values):
+    if unfillable_fields(model,values) or missing_fillable_fields(model,values): raise ValueError('Invalid complete assignment')
+    return cast_fields(model,values)
