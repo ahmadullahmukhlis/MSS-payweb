@@ -66,3 +66,55 @@ def verify_body_chunks(chunks,*,declared,maximum=10485760,max_chunks=100000):
 
 def collect_body(chunks,*,declared,maximum=10485760):
     return b''.join(verify_body_chunks(chunks,declared=declared,maximum=maximum))
+
+def framing_mode(length_values,transfer_values,*,maximum=10485760):
+    row=validate_framing(length_values,transfer_values,maximum=maximum)
+    return 'chunked' if row['chunked'] else 'fixed' if row['length'] is not None else 'unspecified'
+
+def framing_from_headers(headers,*,maximum=10485760):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000: raise ValueError('Header budget exceeded')
+    length=[];transfer=[]
+    for name,value in rows:
+        if not isinstance(name,bytes) or not isinstance(value,bytes): raise ValueError('Expected ASGI headers')
+        if name.lower()==b'content-length': length.append(value.decode('ascii'))
+        if name.lower()==b'transfer-encoding': transfer.append(value.decode('ascii'))
+    return validate_framing(length,transfer,maximum=maximum)
+
+def require_fixed_framing(headers,*,maximum=10485760):
+    row=framing_from_headers(headers,maximum=maximum)
+    if row['length'] is None: raise ValueError('Fixed framing required')
+    return row['length']
+
+def length_progress(declared,received):
+    remaining=length_remaining(declared,received)
+    return {'received':received,'remaining':remaining,'complete':remaining==0}
+
+def length_fraction(declared,received):
+    from fractions import Fraction
+    length_remaining(declared,received)
+    return Fraction(received,declared) if declared else Fraction(1)
+
+def body_framing_report(headers,body,*,maximum=10485760):
+    if not isinstance(body,bytes) or len(body)>maximum: raise ValueError('Invalid body')
+    row=framing_from_headers(headers,maximum=maximum)
+    return {**row,'received':len(body),'matches':None if row['length'] is None else row['length']==len(body)}
+
+def require_empty_body(headers,body,*,maximum=10485760):
+    row=body_framing_report(headers,body,maximum=maximum)
+    if row['received'] or row['length'] not in (None,0): raise ValueError('Expected empty body')
+    return body
+
+def verified_chunk_manifest(chunks,*,declared,maximum=10485760):
+    import hashlib
+    h=hashlib.sha256();count=0
+    for chunk in verify_body_chunks(chunks,declared=declared,maximum=maximum): h.update(chunk);count+=1
+    return {'length':declared,'chunks':count,'sha256':h.hexdigest()}
+
+def verify_body_headers(headers,chunks,*,maximum=10485760):
+    declared=require_fixed_framing(headers,maximum=maximum)
+    return verify_body_chunks(chunks,declared=declared,maximum=maximum)
+
+def collect_body_headers(headers,chunks,*,maximum=10485760):
+    return b''.join(verify_body_headers(headers,chunks,maximum=maximum))
