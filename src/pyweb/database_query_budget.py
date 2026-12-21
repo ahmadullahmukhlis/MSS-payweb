@@ -74,3 +74,67 @@ def run_with_budget(connection,maximum,callback):
 @contextmanager
 def assert_no_queries(connection):
     with query_budget(connection,0) as stats:yield stats
+
+
+def assert_query_at_most(stats,maximum):
+    if stats['count']>validate_budget(maximum): raise AssertionError('Query budget exceeded')
+    return True
+
+
+def assert_query_at_least(stats,minimum):
+    if stats['count']<validate_budget(minimum): raise AssertionError('Too few queries')
+    return True
+
+
+def assert_query_range(stats,minimum,maximum):
+    if validate_budget(minimum)>validate_budget(maximum): raise ValueError('Reversed bounds')
+    return assert_query_at_least(stats,minimum) and assert_query_at_most(stats,maximum)
+
+
+def query_category_counts(stats):
+    rows=stats['categories']
+    if not isinstance(rows,dict) or any(type(v) is not int or v<0 for v in rows.values()) or sum(rows.values())!=stats['count']: raise ValueError('Invalid query categories')
+    return dict(rows)
+
+
+def assert_query_categories(stats,expected):
+    if query_category_counts(stats)!=expected: raise AssertionError('Unexpected query categories')
+    return True
+
+
+def query_budget_utilization(stats,maximum):
+    validate_budget(maximum)
+    return stats['count']/maximum if maximum else None
+
+
+def query_budget_observed(connection,maximum,callback):
+    from .orm_tools import sync_call
+    if not callable(callback): raise TypeError('Expected callback')
+    with query_budget(connection,maximum,enforce=False) as stats: result=sync_call(callback)
+    return result,budget_report(stats,maximum)
+
+
+def query_category_budget(connection,limits,*,maximum=10000):
+    if not isinstance(limits,dict) or len(limits)>20 or any(statement_category(k)!=k and k!='OTHER' for k in limits): raise ValueError('Invalid categories')
+    validate_budget(maximum)
+    for value in limits.values(): validate_budget(value)
+    @contextmanager
+    def scope():
+        stats={'count':0,'categories':{}}
+        def observe(conn,cursor,statement,parameters,context,executemany):
+            key=statement_category(statement);stats['count']+=1;stats['categories'][key]=stats['categories'].get(key,0)+1
+            if stats['count']>maximum or key in limits and stats['categories'][key]>limits[key]: raise RuntimeError('Query category budget exceeded')
+        event.listen(connection,'before_cursor_execute',observe)
+        try: yield stats
+        finally: event.remove(connection,'before_cursor_execute',observe)
+    return scope()
+
+
+def query_budget_compare(previous,current):
+    return {'count':query_delta(previous['count'],current['count'])}
+
+
+def query_budget_gate(connection,maximum,callback):
+    result,report=query_budget_observed(connection,maximum,callback)
+    if report['exceeded']: raise AssertionError('Query budget exceeded')
+    return result
