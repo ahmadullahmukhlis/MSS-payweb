@@ -140,3 +140,50 @@ def port_service_defaults(values,defaults,*,allowed=None):
     if not isinstance(values,dict) or not isinstance(defaults,dict) or not values.keys()<=defaults.keys(): raise ValueError('Invalid overrides')
     rows=require_unique_service_ports({**defaults,**values})
     return rows if allowed is None else port_policy_services(rows,allowed)
+
+def port_spec_count(spec):
+    return len(parse_port_spec(spec,maximum=65535))
+
+def port_spec_disjoint(left,right):
+    return not port_intersection(left,right)
+
+def port_spec_symmetric_difference(left,right):
+    a,b=(set(parse_port_spec(v,maximum=65535)) for v in (left,right))
+    return tuple(sorted(a^b))
+
+def port_service_reverse(values):
+    rows=require_unique_service_ports(values)
+    return {port:name for name,port in rows.items()}
+
+def port_service_unassigned(names,values):
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid services')
+    rows=port_service_mapping(values)
+    return tuple(n for n in dict.fromkeys(names) if n not in rows)
+
+def port_service_outside_policy(values,spec):
+    allowed=set(parse_port_spec(spec,maximum=65535))
+    return {k:v for k,v in port_service_mapping(values).items() if v not in allowed}
+
+def port_free_inventory(spec,*,used=()):
+    from itertools import islice
+    rows=tuple(islice(used,65536))
+    if len(rows)>65535: raise ValueError('Used port budget exceeded')
+    occupied=set(map(parse_port,rows))
+    return tuple(p for p in parse_port_spec(spec,maximum=65535) if p not in occupied)
+
+def port_contiguous_allocation(spec,*,used=(),count=1):
+    if type(count) is not int or not 1<=count<=1024: raise ValueError('Invalid allocation count')
+    run=[]
+    for p in port_free_inventory(spec,used=used):
+        if run and p!=run[-1]+1: run=[]
+        run.append(p)
+        if len(run)==count: return tuple(run)
+    raise ValueError('Insufficient contiguous ports')
+
+def port_fill_services(names,values,spec):
+    rows=port_policy_services(values,spec); missing=port_service_unassigned(names,rows)
+    return {**rows,**(port_assign_services(missing,spec,used=rows.values()) if missing else {})}
+
+def port_binding_report(values,spec):
+    rows=port_service_mapping(values);outside=port_service_outside_policy(rows,spec);collisions=port_service_conflicts(rows)
+    return {'bindings':rows,'outside':outside,'collisions':collisions,'valid':not outside and not collisions}
