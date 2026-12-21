@@ -393,6 +393,82 @@ class RateLimiter:
             while q and q[0]<=now-self.seconds: q.popleft()
             if len(q)>=self.limit: return False
             q.append(now); return True
+    def attempts(self,key):
+        with self.lock:
+            now=time.monotonic()
+            q=self.hits.get(key)
+            if q is None: return 0
+            while q and q[0]<=now-self.seconds: q.popleft()
+            return len(q)
+
+    def too_many_attempts(self,key):
+        return self.remaining(key)==0
+
+    def retry_after(self,key):
+        import math
+        with self.lock:
+            now=time.monotonic()
+            q=self.hits.get(key)
+            if q:
+                while q and q[0]<=now-self.seconds: q.popleft()
+                if len(q)>=self.limit: return max(0,math.ceil(q[0]+self.seconds-now))
+            if q is None and len(self.hits)>=self.max_keys and all(v and v[-1]>now-self.seconds for v in self.hits.values()):
+                return max(1,math.ceil(min(v[-1] for v in self.hits.values())+self.seconds-now))
+            return 0
+
+    def allow_many(self,key,count):
+        if type(count) is not int or not 1<=count<=10000: raise ValueError('Invalid permit count')
+        with self.lock:
+            now=time.monotonic()
+            q=self.hits.get(key)
+            if q is None:
+                if count>self.limit: return False
+                if len(self.hits)>=self.max_keys:
+                    self.hits={k:v for k,v in self.hits.items() if v and v[-1]>now-self.seconds}
+                    if len(self.hits)>=self.max_keys: return False
+                q=self.hits.setdefault(key,deque())
+            while q and q[0]<=now-self.seconds: q.popleft()
+            if len(q)+count>self.limit: return False
+            q.extend([now]*count)
+            return True
+
+    def clear_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        with self.lock: return sum(self.hits.pop(k,None) is not None for k in keys)
+
+    def prune(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid prune limit')
+        with self.lock:
+            from itertools import islice
+            now=time.monotonic()
+            stale=list(islice((k for k,q in self.hits.items() if not q or q[-1]<=now-self.seconds),limit))
+            for key in stale: del self.hits[key]
+            return len(stale)
+
+    def active_key_count(self):
+        with self.lock:
+            now=time.monotonic()
+            return sum(bool(q) and q[-1]>now-self.seconds for q in self.hits.values())
+
+    def remaining_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        with self.lock:
+            now=time.monotonic()
+            active=sum(bool(q) and q[-1]>now-self.seconds for q in self.hits.values())
+            return {k:max(0,self.limit-sum(t>now-self.seconds for t in self.hits[k])) if k in self.hits else (0 if active>=self.max_keys else max(0,self.limit)) for k in keys}
+
+    def reset_all(self):
+        with self.lock:
+            count=len(self.hits)
+            self.hits.clear()
+            return count
+
+    def attempt(self,key,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        if not self.allow(key): return False,None
+        return True,sync_call(callback)
+
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
