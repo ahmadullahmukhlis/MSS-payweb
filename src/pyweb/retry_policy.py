@@ -51,3 +51,52 @@ class RetryPolicy:
     def with_bounds(self,initial,maximum):
         from dataclasses import replace
         return replace(self,initial=initial,maximum=maximum)
+
+    def delay_after_attempt(self, attempt):
+        if type(attempt) is not int or not 1 <= attempt <= self.attempts:
+            raise ValueError("Invalid attempt")
+        return self.delay(attempt) if self.can_retry(attempt) else None
+
+    def attempt_offsets(self):
+        return tuple(self.elapsed_before(a) for a in range(1, self.attempts + 1))
+
+    def remaining_attempts(self, attempt):
+        if type(attempt) is not int or not 1 <= attempt <= self.attempts:
+            raise ValueError("Invalid attempt")
+        return self.attempts - attempt
+
+    def next_retry_offset(self, attempt):
+        delay = self.delay_after_attempt(attempt)
+        return self.elapsed_before(attempt) + delay if delay is not None else None
+
+    def execution_budget(self, per_attempt):
+        if type(per_attempt) not in (float, int) or not math.isfinite(per_attempt) or per_attempt < 0:
+            raise ValueError("Invalid attempt duration")
+        return self.total_delay() + self.attempts * per_attempt
+
+    def attempts_fitting(self, budget, per_attempt):
+        if type(budget) not in (float, int) or not math.isfinite(budget) or budget < 0:
+            raise ValueError("Invalid budget")
+        self.execution_budget(per_attempt)
+        return sum(self.elapsed_before(a) + a * per_attempt <= budget for a in range(1, self.attempts + 1))
+
+    def equal_jitter(self, failure, fraction):
+        delay = self.delay(failure)
+        return (delay + self.jittered(failure, fraction)) / 2
+
+    def capped_delay_count(self):
+        return sum(d >= self.maximum for d in self.schedule())
+
+    def retry_timeline(self, start):
+        if type(start) not in (float, int) or not math.isfinite(start):
+            raise ValueError("Invalid start time")
+        offsets = tuple(start + v for v in self.attempt_offsets())
+        if not all(math.isfinite(v) for v in offsets):
+            raise ValueError("Timeline exceeds finite range")
+        return offsets
+
+    def can_retry_before(self, attempt, now, deadline):
+        if any(type(v) not in (float,int) or not math.isfinite(v) for v in (now, deadline)):
+            raise ValueError("Invalid timing")
+        delay = self.delay_after_attempt(attempt)
+        return delay is not None and now + delay <= deadline
