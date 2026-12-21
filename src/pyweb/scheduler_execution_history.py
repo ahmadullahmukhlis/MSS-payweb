@@ -100,3 +100,59 @@ class ScheduleHistory:
         if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid name limit")
         with self.db.transaction() as s:
             return tuple(s.scalars(select(ScheduleExecution.name).distinct().order_by(ScheduleExecution.name).limit(limit)))
+
+
+def history_window(history,name,*,start,end,limit=200,state=None):
+    history._name(name)
+    if any(type(v) is not int for v in (start,end,limit)) or not 0<=start<=end<2**63 or not 1<=limit<=1000 or state not in (None,'running','completed','failed'):raise ValueError('Invalid history window')
+    stmt=select(ScheduleExecution).where(ScheduleExecution.name==name,ScheduleExecution.started>=start,ScheduleExecution.started<end)
+    if state is not None:stmt=stmt.where(ScheduleExecution.state==state)
+    with history.db.transaction() as s:
+        rows=list(s.scalars(stmt.order_by(ScheduleExecution.started,ScheduleExecution.id).limit(limit+1)))
+        if len(rows)>limit:raise ValueError('History window exceeds budget')
+        return tuple({'id':r.id,'state':r.state,'started':r.started,'finished':r.finished} for r in rows)
+
+
+def history_window_counts(history,name,**options):
+    from collections import Counter
+    return dict(Counter(r['state'] for r in history_window(history,name,**options)))
+
+
+def history_window_durations(history,name,**options):
+    return tuple(r['finished']-r['started'] for r in history_window(history,name,**options) if r['finished'] is not None and r['finished']>=r['started'])
+
+
+def history_window_success_ratio(history,name,**options):
+    counts=history_window_counts(history,name,**options);n=counts.get('completed',0)+counts.get('failed',0)
+    return counts.get('completed',0)/n if n else None
+
+
+def history_window_report(history,name,**options):
+    from collections import Counter
+    rows=history_window(history,name,**options);durations=[r['finished']-r['started'] for r in rows if r['finished'] is not None and r['finished']>=r['started']]
+    return {'count':len(rows),'states':dict(Counter(r['state'] for r in rows)),'min_duration':min(durations,default=None),'max_duration':max(durations,default=None),'mean_duration':sum(durations)/len(durations) if durations else None}
+
+
+def history_window_slow_runs(history,name,*,minimum_seconds,**options):
+    if type(minimum_seconds) is not int or minimum_seconds<0:raise ValueError('Invalid duration')
+    return tuple(r for r in history_window(history,name,**options) if r['finished'] is not None and r['finished']-r['started']>=minimum_seconds)
+
+
+def history_window_failure_ids(history,name,**options):
+    return tuple(r['id'] for r in history_window(history,name,**options) if r['state']=='failed')
+
+
+def history_window_running_ids(history,name,**options):
+    return tuple(r['id'] for r in history_window(history,name,**options) if r['state']=='running')
+
+
+def history_window_last(history,name,**options):
+    rows=history_window(history,name,**options)
+    return rows[-1] if rows else None
+
+
+def history_window_require_success(history,name,*,minimum_ratio=1.0,**options):
+    if type(minimum_ratio) not in (int,float) or not 0<=minimum_ratio<=1:raise ValueError('Invalid ratio')
+    ratio=history_window_success_ratio(history,name,**options)
+    if ratio is None or ratio<minimum_ratio:raise RuntimeError('Schedule success threshold not met')
+    return ratio
