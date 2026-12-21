@@ -40,3 +40,42 @@ def cumulative_reconciliation_gate(expected,actual,*,tolerances,aggregate_tolera
     return {**gate,"ready":gate["ready"] and not exceeded,
             "absolute_difference_minor":dict(sorted(totals.items())),
             "aggregate_exceeded":exceeded}
+
+def tolerance_policy(tolerances):
+    if not isinstance(tolerances,dict) or not 1<=len(tolerances)<=100 or any(not isinstance(k,str) or not re.fullmatch(r'[A-Z]{3}',k) or type(v) is not int or not 0<=v<=10**15 for k,v in tolerances.items()): raise ValueError('Invalid tolerances')
+    return dict(tolerances)
+
+def tolerance_currencies(tolerances):
+    return tuple(sorted(tolerance_policy(tolerances)))
+
+def tolerance_change_report(previous,current):
+    a,b=map(tolerance_policy,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def gate_exception_count(report):
+    return len(report['within_tolerance'])+len(report['rejected'])
+
+def gate_reference_count(report):
+    return len(report['matched'])+gate_exception_count(report)
+
+def gate_acceptance_ratio(report):
+    from fractions import Fraction
+    count=gate_reference_count(report)
+    return Fraction(len(report['matched'])+len(report['within_tolerance']),count) if count else None
+
+def require_reconciliation_gate(expected,actual,**options):
+    row=reconciliation_gate(expected,actual,**options)
+    if not row['ready']: raise RuntimeError('Reconciliation gate failed')
+    return row
+
+def require_cumulative_gate(expected,actual,**options):
+    row=cumulative_reconciliation_gate(expected,actual,**options)
+    if not row['ready']: raise RuntimeError('Aggregate reconciliation gate failed')
+    return row
+
+def gate_aggregate_remaining(report,aggregate_tolerances):
+    if not isinstance(aggregate_tolerances,dict) or aggregate_tolerances.keys()!=report['absolute_difference_minor'].keys() or any(type(v) is not int or v<0 for v in aggregate_tolerances.values()): raise ValueError('Invalid aggregate tolerances')
+    return {k:max(0,v-report['absolute_difference_minor'][k]) for k,v in aggregate_tolerances.items()}
+
+def gate_summary(report):
+    return {'references':gate_reference_count(report),'exceptions':gate_exception_count(report),'rejected':len(report['rejected']),'ready':report['ready']}
