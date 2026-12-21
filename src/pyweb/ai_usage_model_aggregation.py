@@ -77,3 +77,52 @@ def usage_json_report(results,**limits):
     import json
     return json.dumps(aggregate_usage(results,**limits),sort_keys=True,separators=(',',':'))
 
+def usage_model_count(results,**limits):
+    return len(aggregate_usage(results,**limits)['models'])
+
+def usage_input_ratio(results,**limits):
+    from fractions import Fraction
+    v=usage_totals(results,**limits)
+    return Fraction(v['input_tokens'],v['total_tokens']) if v['total_tokens'] else None
+
+def usage_model_shares(results,**limits):
+    from fractions import Fraction
+    r=aggregate_usage(results,**limits)
+    return {k:Fraction(v['total_tokens'],r['total_tokens']) if r['total_tokens'] else None for k,v in r['models'].items()}
+
+def usage_model_average(results,**limits):
+    from fractions import Fraction
+    return {k:Fraction(v['total_tokens'],v['calls']) for k,v in aggregate_usage(results,**limits)['models'].items()}
+
+def usage_require_models(results,allowed,**limits):
+    if not isinstance(allowed,(tuple,list)) or len(allowed)>1000 or any(not isinstance(k,str) or not k for k in allowed): raise ValueError('Invalid model inventory')
+    r=aggregate_usage(results,**limits)
+    if not r['models'].keys()<=set(allowed): raise ValueError('Unexpected model')
+    return r
+
+def usage_require_total_budget(results,*,budget,**limits):
+    r=usage_budget_status(results,budget=budget,**limits)
+    if not r['within_budget']: raise ValueError('Token budget exceeded')
+    return r
+
+def usage_require_model_budgets(results,budgets,**limits):
+    from itertools import islice
+    maximum=limits.get('maximum',1000)
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid usage budget')
+    rows=tuple(islice(results,maximum+1));r=usage_model_budget_status(rows,budgets,**limits)
+    if not set(usage_model_names(rows,**limits))<=r.keys() or any(not v['within_budget'] for v in r.values()): raise ValueError('Model budget exceeded or unconfigured')
+    return r
+
+def usage_call_budget(results,*,maximum_calls,**limits):
+    if type(maximum_calls) is not int or maximum_calls<0: raise ValueError('Invalid call budget')
+    r=aggregate_usage(results,**limits)
+    if r['calls']>maximum_calls: raise ValueError('Call budget exceeded')
+    return r
+
+def usage_model_delta(previous,current,**limits):
+    a,b=(aggregate_usage(v,**limits)['models'] for v in (previous,current))
+    return {k:{f:b.get(k,{}).get(f,0)-a.get(k,{}).get(f,0) for f in ('calls','input_tokens','output_tokens','total_tokens')} for k in sorted(a.keys()|b.keys())}
+
+def usage_audit_digest(results,**limits):
+    import hashlib
+    return hashlib.sha256(usage_json_report(results,**limits).encode()).hexdigest()
