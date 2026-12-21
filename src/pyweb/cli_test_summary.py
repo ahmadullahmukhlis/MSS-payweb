@@ -23,3 +23,67 @@ def run_tests(arguments=(), *, summary=True, color_mode=None, stream=None, runne
         print(paint(label,"1;32" if code==0 else "1;33" if code==5 else "1;31",color),file=stream)
         print(f"Duration: {duration} ms · Exit code: {code}",file=stream,flush=True)
     return code
+
+
+def test_outcome(code):
+    if type(code) is not int: raise ValueError('Invalid exit code')
+    return OUTCOMES.get(code,'Terminated' if code<0 else 'Runner failed')
+
+
+def test_exit_report(code,duration_ms):
+    if type(duration_ms) is not int or duration_ms<0: raise ValueError('Invalid duration')
+    return {'exit_code':code,'outcome':test_outcome(code),'success':code==0,'duration_ms':duration_ms,'signal':-code if code<0 else None}
+
+
+def pytest_arguments(arguments):
+    from itertools import islice
+    if isinstance(arguments,(str,bytes)): raise ValueError('Expected argument sequence')
+    rows=tuple(islice(arguments,129))
+    if len(rows)>128 or any(not isinstance(v,str) or not v or len(v)>4096 or chr(0) in v for v in rows): raise ValueError('Invalid pytest arguments')
+    return rows
+
+
+def pytest_command(arguments=()):
+    return [sys.executable,'-m','pytest',*pytest_arguments(arguments)]
+
+
+def run_test_report(arguments=(),*,runner=None,clock=perf_counter):
+    from math import isfinite
+    runner=subprocess.call if runner is None else runner
+    if not callable(runner) or not callable(clock): raise TypeError('Expected runner and clock')
+    command=pytest_command(arguments);start=clock();code=runner(command);elapsed=clock()-start
+    if not isfinite(elapsed) or elapsed<0: raise ValueError('Invalid duration')
+    return test_exit_report(code,round(elapsed*1000))
+
+
+def require_test_success(report):
+    if not isinstance(report,dict) or report.get('success') is not True or type(report.get('exit_code')) is not int or report['exit_code']!=0: raise RuntimeError('Test execution unsuccessful')
+    return report
+
+
+def test_report_json(report):
+    import json
+    if not isinstance(report,dict): raise ValueError('Invalid report')
+    return json.dumps(test_exit_report(report['exit_code'],report['duration_ms']),separators=(',',':'))
+
+
+def test_suite_report(reports):
+    from itertools import islice
+    rows=tuple(islice(reports,101))
+    if len(rows)>100: raise ValueError('Suite budget exceeded')
+    rows=tuple(test_exit_report(r['exit_code'],r['duration_ms']) for r in rows)
+    return {'suites':len(rows),'passed':sum(r['success'] for r in rows),'failed':sum(not r['success'] for r in rows),'duration_ms':sum(r['duration_ms'] for r in rows),'success':bool(rows) and all(r['success'] for r in rows)}
+
+
+def run_test_suites(suites,*,runner=None,clock=perf_counter,fail_fast=False):
+    if not isinstance(suites,(list,tuple)) or not 1<=len(suites)<=100 or type(fail_fast) is not bool: raise ValueError('Invalid suites')
+    commands=tuple(pytest_arguments(s) for s in suites);rows=[]
+    for args in commands:
+        row=run_test_report(args,runner=runner,clock=clock);rows.append(row)
+        if fail_fast and not row['success']: break
+    return {**test_suite_report(rows),'reports':tuple(rows),'skipped':len(commands)-len(rows)}
+
+
+def test_exit_status(reports):
+    summary=test_suite_report(reports)
+    return 0 if summary['success'] else 1
