@@ -54,6 +54,48 @@ class Flags:
         with self.db.transaction() as s:
             flag=s.get(Flag,name); return bool(flag and flag.enabled)
 
+    def defined(self,name):
+        if not isinstance(name,str) or not 1<=len(name)<=150: raise ValueError('Invalid flag name')
+        with self.db.transaction() as s: return s.get(Flag,name) is not None
+
+    def all(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid flag budget')
+        with self.db.transaction() as s: return {name:bool(enabled) for name,enabled in s.execute(select(Flag.name,Flag.enabled).order_by(Flag.name).limit(limit))}
+
+    def enabled_names(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid flag budget')
+        with self.db.transaction() as s: return tuple(s.scalars(select(Flag.name).where(Flag.enabled==1).order_by(Flag.name).limit(limit)))
+
+    def disabled_names(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid flag budget')
+        with self.db.transaction() as s: return tuple(s.scalars(select(Flag.name).where(Flag.enabled==0).order_by(Flag.name).limit(limit)))
+
+    def count(self,*,enabled=None):
+        from sqlalchemy import func
+        if enabled is not None and type(enabled) is not bool: raise ValueError('Invalid flag state')
+        stmt=select(func.count()).select_from(Flag)
+        if enabled is not None: stmt=stmt.where(Flag.enabled==int(enabled))
+        with self.db.transaction() as s: return s.scalar(stmt)
+
+    def all_active(self,names):
+        return bool(names) and all(self.snapshot(names).values())
+
+    def any_active(self,names):
+        return any(self.snapshot(names).values())
+
+    def enable(self,*names):
+        if not names or len(names)>500 or len(set(names))!=len(names): raise ValueError('Invalid flag selection')
+        return self.set_many(dict.fromkeys(names,True))
+
+    def disable(self,*names):
+        if not names or len(names)>500 or len(set(names))!=len(names): raise ValueError('Invalid flag selection')
+        return self.set_many(dict.fromkeys(names,False))
+
+    def compare_and_set(self,name,expected,enabled):
+        from sqlalchemy import update
+        if not isinstance(name,str) or not 1<=len(name)<=150 or type(expected) is not bool or type(enabled) is not bool: raise ValueError('Invalid flag transition')
+        with self.db.transaction() as s: return s.execute(update(Flag).where(Flag.name==name,Flag.enabled==int(expected)).values(enabled=int(enabled))).rowcount==1
+
 class Search:
     """Database substring search with explicit allowlisted fields, not a ranked full-text engine."""
     def __init__(self,model,fields):
