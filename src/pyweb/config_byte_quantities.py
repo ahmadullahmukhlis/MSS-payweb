@@ -71,3 +71,63 @@ def quantity_partition(value,parts):
     if type(parts) is not int or not 1<=parts<=10000: raise ValueError('Invalid partition count')
     q,rem=divmod(n,parts)
     return tuple(q+(i<rem) for i in range(parts))
+
+
+def quantity_difference(left,right):
+    a,b=map(byte_quantity,(left,right))
+    if b>a: raise ValueError('Negative quantity')
+    return a-b
+
+
+def quantity_multiply(value,count):
+    if type(count) is not int or count<0: raise ValueError('Invalid multiplier')
+    return byte_quantity(byte_quantity(value)*count)
+
+
+def quantity_split(value,*,block_size):
+    n,b=map(byte_quantity,(value,block_size))
+    if not b: raise ValueError('Positive block required')
+    return divmod(n,b)
+
+
+def quantity_percentage(value,basis_points):
+    if type(basis_points) is not int or not 0<=basis_points<=10000: raise ValueError('Invalid percentage')
+    return byte_quantity(value)*basis_points//10000
+
+
+def quantity_budget_report(maximum,used,requested=0):
+    a,b,c=map(byte_quantity,(maximum,used,requested))
+    return {'maximum':a,'used':b,'requested':c,'remaining':max(0,a-b-c),'fits':b+c<=a}
+
+
+def quantity_require_budget(maximum,used,requested=0):
+    row=quantity_budget_report(maximum,used,requested)
+    if not row['fits']: raise ValueError('Byte budget exceeded')
+    return row
+
+
+def quantity_budget_fields(values,limits):
+    if not isinstance(values,dict) or not isinstance(limits,dict) or values.keys()!=limits.keys() or len(values)>1000: raise ValueError('Invalid fields')
+    return {k:quantity_require_budget(limits[k],values[k]) for k in values}
+
+
+def quantity_transfer_seconds(value,bytes_per_second):
+    from fractions import Fraction
+    n,s=map(byte_quantity,(value,bytes_per_second))
+    if not s: raise ValueError('Positive rate required')
+    return Fraction(n,s)
+
+
+def quantity_allocation(maximum,requests):
+    if not isinstance(requests,dict) or len(requests)>1000: raise ValueError('Invalid requests')
+    remaining=byte_quantity(maximum);result={}
+    for k,v in requests.items():
+        n=byte_quantity(v);quantity_require_budget(remaining,n);result[k]=n;remaining-=n
+    return {'allocated':result,'remaining':remaining}
+
+
+def quantity_parse_config(values,defaults,*,maximums=None):
+    if not isinstance(values,dict) or not isinstance(defaults,dict) or not values.keys()<=defaults.keys() or len(defaults)>1000: raise ValueError('Invalid config')
+    limits={} if maximums is None else maximums
+    if not isinstance(limits,dict) or not limits.keys()<=defaults.keys(): raise ValueError('Invalid limits')
+    return {k:quantity_range(values.get(k,v),maximum=limits.get(k,2**63-1)) for k,v in defaults.items()}
