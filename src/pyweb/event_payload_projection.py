@@ -65,3 +65,62 @@ def project_bounded_json(payload,fields,*,required=(),max_bytes=65536):
     raw=json.dumps(project_payload(payload,fields,required=required),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
     if len(raw)>max_bytes: raise ValueError('Projection exceeds byte budget')
     return raw
+
+
+def projection_schema(fields,*,required=()):
+    if not isinstance(fields,(tuple,list)) or not isinstance(required,(tuple,list)): raise ValueError('Expected finite fields')
+    project_payload(dict.fromkeys(required),fields,required=required)
+    return {'fields':tuple(fields),'required':tuple(required)}
+
+
+def project_schema(payload,schema):
+    if not isinstance(schema,dict) or set(schema)!={'fields','required'}: raise ValueError('Invalid schema')
+    return project_payload(payload,**projection_schema(**schema))
+
+
+def projection_intersection(left,right):
+    a,b=(projection_schema(**v) for v in (left,right));fields=tuple(k for k in a['fields'] if k in b['fields']);required=tuple(k for k in fields if k in a['required'] or k in b['required'])
+    return projection_schema(fields,required=required)
+
+
+def projection_union(left,right):
+    a,b=(projection_schema(**v) for v in (left,right))
+    return projection_schema(list(dict.fromkeys((*a['fields'],*b['fields']))),required=list(dict.fromkeys((*a['required'],*b['required']))))
+
+
+def projection_required_nonnull(payload,schema):
+    rows=project_schema(payload,schema)
+    if any(rows[k] is None for k in schema['required']): raise ValueError('Null required field')
+    return rows
+
+
+def projection_public_payload(payload,schema,*,denied):
+    if not isinstance(denied,(list,tuple,set,frozenset)): raise ValueError('Invalid denied fields')
+    rows=project_schema(payload,schema)
+    if set(rows)&set(denied): raise PermissionError('Projection contains denied fields')
+    return rows
+
+
+def projection_pipeline(payload,*schemas):
+    if not 1<=len(schemas)<=20: raise ValueError('Invalid pipeline')
+    for schema in schemas: payload=project_schema(payload,schema)
+    return payload
+
+
+def project_event_handler(handler,schema,*,denied=()):
+    from .orm_tools import sync_call
+    if not callable(handler): raise TypeError('Expected handler')
+    schema=projection_schema(**schema);denied=tuple(denied)
+    return lambda payload:sync_call(handler,projection_public_payload(payload,schema,denied=denied))
+
+
+def project_event_routes(payload,schemas):
+    if not isinstance(schemas,Mapping) or len(schemas)>100: raise ValueError('Invalid schemas')
+    return {k:project_schema(payload,v) for k,v in schemas.items()}
+
+
+def project_event_dispatch(payload,schemas,handlers,*,authorize):
+    from .orm_tools import sync_call
+    rows=project_event_routes(payload,schemas)
+    if not isinstance(handlers,Mapping) or rows.keys()!=handlers.keys() or any(not callable(v) for v in handlers.values()) or not callable(authorize): raise ValueError('Invalid dispatch')
+    return {k:sync_call(handlers[k],v) for k,v in rows.items() if sync_call(authorize,k,deepcopy(v)) is True}
