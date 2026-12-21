@@ -71,3 +71,65 @@ class FailingStorage:
     def assert_available(self,operation):
         if self.fails_on(operation) or not callable(getattr(self.storage,operation,None)):raise AssertionError("Storage operation unavailable")
         return True
+
+
+def failure_remaining(adapter,name):
+    if not isinstance(adapter,FailingStorage) or name not in adapter.operations: raise ValueError('Unknown failure operation')
+    if adapter.fail_count is None: return None
+    return max(0,adapter.fail_count-max(0,adapter.counts()[name]-adapter.fail_after))
+
+
+def failure_calls_before_fault(adapter,name):
+    if not isinstance(adapter,FailingStorage) or name not in adapter.operations: raise ValueError('Unknown failure operation')
+    return max(0,adapter.fail_after-adapter.counts()[name])
+
+
+def failure_snapshot(adapter):
+    if not isinstance(adapter,FailingStorage): raise TypeError('Expected fault adapter')
+    return {'operations':tuple(sorted(adapter.operations)),'calls':adapter.counts(),'fail_after':adapter.fail_after,'fail_count':adapter.fail_count}
+
+
+def failure_policy(adapter,*,fail_after=0,fail_count=None):
+    if not isinstance(adapter,FailingStorage): raise TypeError('Expected fault adapter')
+    return FailingStorage(adapter.storage,operations=adapter.operations,fail_after=fail_after,fail_count=fail_count)
+
+
+def failure_subset(adapter,operations):
+    if not isinstance(adapter,FailingStorage): raise TypeError('Expected fault adapter')
+    rows=tuple(islice(operations,33))
+    if len(rows)>32 or not set(rows)<=adapter.operations: raise ValueError('Unknown fault operation')
+    return FailingStorage(adapter.storage,operations=rows,fail_after=adapter.fail_after,fail_count=adapter.fail_count)
+
+
+def assert_failure_calls(adapter,operation,count):
+    if type(count) is not int or count<0 or operation not in adapter.operations: raise ValueError('Invalid call assertion')
+    if adapter.counts()[operation]!=count: raise AssertionError('Unexpected operation count')
+    return True
+
+
+def assert_fault_exhausted(adapter,operation):
+    if failure_remaining(adapter,operation)!=0: raise AssertionError('Fault sequence not exhausted')
+    return True
+
+
+def retry_storage(adapter,operation,*args,attempts=3,**kwargs):
+    if not isinstance(adapter,FailingStorage) or operation not in adapter.supported_operations() or type(attempts) is not int or not 1<=attempts<=100: raise ValueError('Invalid retry operation')
+    if operation not in ('get','open_read'): raise ValueError('Only read operations can be safely retried')
+    for index in range(attempts):
+        try: return getattr(adapter,operation)(*args,**kwargs)
+        except OSError:
+            if index+1==attempts: raise
+
+
+def failure_plan(adapter,operation):
+    return {'before_failure':failure_calls_before_fault(adapter,operation),'remaining_failures':failure_remaining(adapter,operation),'calls':adapter.counts()[operation]}
+
+
+def failure_scope(storage,*,operations,fail_after=0,fail_count=None):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        adapter=FailingStorage(storage,operations=operations,fail_after=fail_after,fail_count=fail_count)
+        try: yield adapter
+        finally: adapter.reset()
+    return scope()
