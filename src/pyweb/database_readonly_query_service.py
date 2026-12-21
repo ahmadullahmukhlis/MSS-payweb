@@ -30,7 +30,9 @@ def read_bounded_report(db,statement,parameters=None,*,limit=1000):
         return [dict(row) for row in rows]
 
 def read_report_first(db,statement,parameters=None):
-    rows=read_bounded_report(db,report_statement(statement,limit=1).limit(1),parameters,limit=1)
+    prepared=report_statement(statement,limit=1)
+    if prepared._limit_clause.value==0: return None
+    rows=read_bounded_report(db,prepared.limit(1),parameters,limit=1)
     return rows[0] if rows else None
 
 def read_report_sole(db,statement,parameters=None):
