@@ -68,3 +68,34 @@ class NamespacedCache:
         names=self.keys(keys);hits=self.cached_many(names)
         return {"hits":hits,"missing":tuple(k for k in names if k not in hits)}
 
+    def add(self,key,value,ttl=60):
+        return self.cache.add(self.key(key),value,ttl)
+
+    def pull(self,key,default=None):
+        return self.cache.pull(self.key(key),default)
+
+    def replace(self,key,value):
+        return self.cache.replace(self.key(key),value)
+
+    def ttl(self,key):
+        return self.cache.ttl(self.key(key))
+
+    def touch(self,key,ttl=60):
+        return self.cache.touch(self.key(key),ttl)
+
+    def increment(self,key,amount=1,*,ttl=60):
+        return self.cache.increment(self.key(key),amount,ttl=ttl)
+
+    def decrement(self,key,amount=1,*,ttl=60):
+        return self.cache.decrement(self.key(key),amount,ttl=ttl)
+
+    def has_many(self,keys):
+        names=self.keys(keys)
+        result=self.cache.has_many(tuple(names.values()))
+        return {name:result[key] for name,key in names.items()}
+
+    def compare_and_swap(self,key,expected,value):
+        return self.cache.compare_and_swap(self.key(key),expected,value)
+
+    def compare_and_delete(self,key,expected):
+        return self.cache.compare_and_delete(self.key(key),expected)
