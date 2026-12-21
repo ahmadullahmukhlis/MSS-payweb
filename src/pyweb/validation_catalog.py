@@ -184,6 +184,18 @@ def _valid_isbn13(value):
 
 
 RULES={
+    'nonempty_list': (False, lambda v,d,p: isinstance(v, list) and bool(v)),
+    'nonblank_string': (False, lambda v,d,p: isinstance(v, str) and bool(v.strip())),
+    'no_whitespace': (False, lambda v,d,p: isinstance(v, str) and bool(v) and not any(c.isspace() for c in v)),
+    'single_line': (False, lambda v,d,p: isinstance(v, str) and not any(c in v for c in '\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029')),
+    'even_integer': (False, lambda v,d,p: type(v) is int and v % 2 == 0),
+    'odd_integer': (False, lambda v,d,p: type(v) is int and v % 2 == 1),
+    'http_status_code': (False, lambda v,d,p: type(v) is int and 100 <= v <= 599),
+    'http_media_type': (False, lambda v,d,p: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9!#RULES={
+^_.+-]{1,127}/[A-Za-z0-9!#RULES={
+^_.+-]{1,127}", v))),
+    'ipv4_cidr': (False, lambda v,d,p: _cidr(v) and ipaddress.ip_network(v, strict=True).version == 4),
+    'ipv6_cidr': (False, lambda v,d,p: _cidr(v) and ipaddress.ip_network(v, strict=True).version == 6),
     'ascii_printable': (False, lambda v,d,p: isinstance(v,str) and bool(v) and all(32<=ord(c)<=126 for c in v)),
     'http_header_name': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}",v))),
     'iso_week_date': (False, lambda v,d,p: _valid_week_date(v)),
