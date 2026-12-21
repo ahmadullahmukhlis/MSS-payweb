@@ -43,3 +43,5 @@ def test_nested_array():
 def test_relative_path():
     assert RequestInput({'x':'docs/a.txt'}).relative_path('x') == PurePosixPath('docs/a.txt')
     with pytest.raises(ValueError): RequestInput({'x':'../secret'}).relative_path('x')
+
+    with pytest.raises(ValueError): RequestInput({'x':'a'+chr(92)+'b'}).relative_path('x')
