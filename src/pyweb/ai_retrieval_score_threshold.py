@@ -56,3 +56,69 @@ def search_authorized(index,vector,*,actor,authorize,threshold=.5,limit=5):
 class StrictThresholdIndex(ThresholdIndex):
     def search(self,vector,limit=5):
         return list(search_checked(self.index,vector,threshold=self.threshold,limit=limit))
+
+
+def score_band(hits,minimum,maximum,*,limit=100):
+    validate_threshold(minimum);validate_threshold(maximum)
+    if minimum>maximum:raise ValueError('Reversed score bounds')
+    return tuple(v for v in checked_hits(hits,limit=limit) if minimum<=v['score']<=maximum)
+
+
+def score_margin(hits,*,limit=100):
+    rows=rank_hits(hits,limit=limit)
+    return rows[0]['score']-rows[1]['score'] if len(rows)>=2 else None
+
+
+def score_gap_filter(hits,*,gap,limit=100):
+    if type(gap) not in (int,float) or not math.isfinite(gap) or not 0<=gap<=2:raise ValueError('Invalid score gap')
+    rows=rank_hits(hits,limit=limit)
+    return tuple(v for v in rows if rows[0]['score']-v['score']<=gap)
+
+
+def score_threshold_plan(hits,threshold,*,minimum=1,limit=100):
+    if type(minimum) is not int or not 1<=minimum<=100:raise ValueError('Invalid evidence count')
+    rows=filter_hits(hits,threshold,limit=limit)
+    return {'eligible':len(rows),'ready':len(rows)>=minimum,'selected':rows}
+
+
+def score_threshold_require(hits,threshold,*,minimum=1,limit=100):
+    row=score_threshold_plan(hits,threshold,minimum=minimum,limit=limit)
+    if not row['ready']:raise LookupError('Insufficient evidence')
+    return row['selected']
+
+
+def score_histogram(hits,boundaries,*,limit=100):
+    from bisect import bisect_left
+    if not isinstance(boundaries,(list,tuple)) or not 1<=len(boundaries)<=100:raise ValueError('Invalid boundaries')
+    for v in boundaries:validate_threshold(v)
+    if any(a>=b for a,b in zip(boundaries,boundaries[1:])):raise ValueError('Unordered boundaries')
+    counts=[0]*(len(boundaries)+1)
+    for row in checked_hits(hits,limit=limit):counts[bisect_left(boundaries,row['score'])]+=1
+    return tuple(counts)
+
+
+def score_rank_authorized(hits,*,actor,authorize,threshold=-1,limit=100):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError('Search denied')
+    rows=filter_hits(hits,threshold,limit=limit)
+    return rank_hits([v for v in rows if sync_call(authorize,actor,v['id']) is True],limit=limit)
+
+
+def score_context_budget(hits,*,threshold=-1,max_bytes=32768,limit=100):
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError('Invalid context budget')
+    rows=rank_hits(filter_hits(hits,threshold,limit=limit),limit=limit);result=[];used=0
+    for row in rows:
+        size=len(row['text'].encode())
+        if used+size>max_bytes:break
+        result.append(row);used+=size
+    return tuple(result)
+
+
+def score_selection_delta(before,after,*,limit=100):
+    a,b=({v['id']:v['score'] for v in checked_hits(rows,limit=limit)} for rows in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+
+def score_search_context(index,vector,*,actor,authorize,threshold=.5,limit=5,max_bytes=32768):
+    rows=score_rank_authorized(index.search(vector,limit),actor=actor,authorize=authorize,threshold=threshold,limit=limit)
+    return score_context_budget(rows,threshold=threshold,max_bytes=max_bytes,limit=limit)
