@@ -146,3 +146,75 @@ def stream_response(chunks,*,max_bytes,media_type='application/octet-stream'):
     from starlette.responses import StreamingResponse
     _budget(max_bytes,None)
     return StreamingResponse(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000),media_type=media_type,headers={'Cache-Control':'no-store'})
+
+async def async_require_length(chunks,*,expected,max_bytes):
+    if type(expected) is not int or not 0<=expected<=validate_budget(max_bytes): raise ValueError('Invalid expected length')
+    size=0
+    async for chunk in bounded_async_chunks(chunks,max_bytes=expected,max_chunks=1000000):
+        size+=len(chunk);yield chunk
+    if size!=expected: raise ValueError('Stream length mismatch')
+
+async def async_require_digest(chunks,expected,*,max_bytes):
+    import hashlib,hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid SHA256')
+    h=hashlib.sha256()
+    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        h.update(chunk);yield chunk
+    if not hmac.compare_digest(h.hexdigest(),expected): raise ValueError('Digest mismatch')
+
+async def async_collect_verified(chunks,expected,*,max_bytes):
+    body=bytearray()
+    async for chunk in async_require_digest(chunks,expected,max_bytes=max_bytes): body.extend(chunk)
+    return bytes(body)
+
+async def async_nonempty_chunks(chunks,*,max_bytes):
+    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        if chunk: yield chunk
+
+async def async_coalesce_chunks(chunks,*,chunk_size,max_bytes):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
+    buffer=bytearray()
+    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        for offset in range(0,len(chunk),chunk_size):
+            buffer.extend(chunk[offset:offset+chunk_size])
+            if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
+    if buffer: yield bytes(buffer)
+
+async def async_slice_chunks(chunks,start,end,*,max_bytes):
+    if type(start) is not int or type(end) is not int or not 0<=start<=end: raise ValueError('Invalid slice')
+    pos=0
+    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
+        pos+=len(chunk)
+
+async def async_observed_chunks(chunks,record,*,max_bytes):
+    import inspect
+    if not callable(record): raise TypeError('Expected observer')
+    total=0
+    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        total+=len(chunk);result=record(total)
+        if inspect.isawaitable(result): await result
+        yield chunk
+
+async def async_write_verified(stream,chunks,expected,*,max_bytes):
+    import inspect
+    from tempfile import SpooledTemporaryFile
+    with SpooledTemporaryFile(max_size=1048576,mode='w+b') as stage:
+        total=0
+        async for chunk in async_require_digest(chunks,expected,max_bytes=max_bytes): stage.write(chunk);total+=len(chunk)
+        stage.seek(0)
+        for chunk in iter(lambda:stage.read(65536),b''):
+            written=stream.write(chunk)
+            if inspect.isawaitable(written): written=await written
+            if written!=len(chunk): raise OSError('Incomplete write')
+    return total
+
+def async_stream_response(chunks,*,max_bytes,media_type='application/octet-stream'):
+    from starlette.responses import StreamingResponse
+    _budget(max_bytes,1000000)
+    return StreamingResponse(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000),media_type=media_type,headers={'Cache-Control':'no-store'})
+
+async def async_verified_response(chunks,expected,*,max_bytes,media_type='application/octet-stream'):
+    from starlette.responses import Response
+    body=await async_collect_verified(chunks,expected,max_bytes=max_bytes)
+    return Response(body,media_type=media_type,headers={'Cache-Control':'no-store'})
