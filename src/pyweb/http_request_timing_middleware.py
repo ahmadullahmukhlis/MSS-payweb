@@ -133,3 +133,65 @@ def recorder_drain(recorder):
     recorder.rows.clear()
     recorder.dropped=0
     return {"rows":rows,"dropped":dropped}
+
+class RollingRequestMetrics:
+    """Bounded in-process timing observations using a monotonic clock."""
+    def __init__(self,*,capacity=1000,window_seconds=300,clock=time.monotonic):
+        from threading import RLock
+        from collections import deque
+        if type(capacity) is not int or not 1<=capacity<=10000 or type(window_seconds) not in (int,float) or not isfinite(window_seconds) or window_seconds<=0 or not callable(clock):raise ValueError("Invalid metrics policy")
+        self.capacity=capacity;self.window_seconds=window_seconds;self.clock=clock
+        self._rows=deque();self._lock=RLock();self._dropped=0;self._last=None
+
+    def prune(self):
+        with self._lock:
+            now=self.clock()
+            if type(now) not in (int,float) or not isfinite(now) or self._last is not None and now<self._last:raise ValueError("Invalid monotonic clock")
+            self._last=now
+            while self._rows and self._rows[0][0]<=now-self.window_seconds:self._rows.popleft()
+            return now
+
+    def observe(self,row):
+        row=validate_observation(row)
+        safe={k:row.get(k) for k in ("method","route","status","completed","elapsed_ms")}
+        if len(safe["route"])>512 or safe["method"] is not None and len(safe["method"])>32:raise ValueError("Metric label too long")
+        with self._lock:
+            now=self.prune()
+            if len(self._rows)>=self.capacity:self._rows.popleft();self._dropped+=1
+            self._rows.append((now,safe))
+
+    def snapshot(self):
+        with self._lock:
+            self.prune();return tuple(dict(v) for _,v in self._rows)
+
+    def report(self):
+        with self._lock:return {**timing_report(self.snapshot()),"dropped":self._dropped,"window_seconds":self.window_seconds}
+
+    def routes(self):
+        return route_reports(self.snapshot())
+
+    def slo(self,*,maximum_ms,target):
+        return timing_slo(self.snapshot(),maximum_ms=maximum_ms,target=target)
+
+    def histogram(self,bounds):
+        return timing_histogram(self.snapshot(),bounds)
+
+    def reset(self):
+        with self._lock:
+            count=len(self._rows);self._rows.clear();self._dropped=0;return count
+
+    def middleware(self,app):
+        return RequestTiming(app,observe=self.observe,clock=self.clock)
+
+    def endpoint(self,authorize,current_user):
+        from fastapi import Depends,HTTPException,Response
+        from .orm_tools import sync_call
+        if not callable(authorize) or not callable(current_user):raise TypeError("Expected policy")
+        def report(response:Response,user=Depends(current_user)):
+            if user is None:raise HTTPException(401)
+            if sync_call(authorize,user) is not True:raise HTTPException(403)
+            response.headers["Cache-Control"]="no-store"
+            data=self.report()
+            data["statuses"]={str(k):v for k,v in data["statuses"].items()}
+            return data
+        return report
