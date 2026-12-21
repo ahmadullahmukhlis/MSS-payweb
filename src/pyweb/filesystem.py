@@ -373,3 +373,77 @@ class Storage:
 
     def same_content(self,left,right):
         return self.size(left)==self.size(right) and self.checksum(left)==self.checksum(right)
+
+    def line_slice(self,name,start,stop,*,max_line_bytes=65536):
+        from itertools import islice
+        if type(start) is not int or type(stop) is not int or not 0<=start<=stop<=100000: raise ValueError('Invalid line slice')
+        return list(islice(self.iter_lines(name,max_line_bytes=max_line_bytes),start,stop))
+
+    def line_head(self,name,count,*,max_line_bytes=65536):
+        return self.line_slice(name,0,count,max_line_bytes=max_line_bytes)
+
+    def line_tail(self,name,count,*,max_line_bytes=65536,max_lines=100000):
+        from collections import deque
+        if type(count) is not int or type(max_lines) is not int or not 0<=count<=10000 or not 1<=max_lines<=100000: raise ValueError('Invalid line budget')
+        result=deque(maxlen=count)
+        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes),1):
+            if i>max_lines: raise ValueError('Line budget exceeded')
+            result.append(line)
+        return list(result)
+
+    def find_line(self,name,predicate,*,max_line_bytes=65536,max_lines=100000):
+        from .orm_tools import sync_call
+        if not callable(predicate) or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid search policy')
+        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
+            if i>=max_lines: raise ValueError('Line budget exceeded')
+            if sync_call(predicate,line) is True: return i,line
+        return None
+
+    def has_line(self,name,value,**options):
+        if not isinstance(value,str): raise TypeError('Expected line')
+        return self.find_line(name,lambda line:line==value,**options) is not None
+
+    def matching_lines(self,name,predicate,*,limit=1000,max_line_bytes=65536,max_lines=100000):
+        from .orm_tools import sync_call
+        if not callable(predicate) or type(limit) is not int or not 1<=limit<=1000 or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid search policy')
+        result=[]
+        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
+            if i>=max_lines: raise ValueError('Line budget exceeded')
+            if sync_call(predicate,line) is True:
+                result.append((i,line))
+                if len(result)>=limit: break
+        return tuple(result)
+
+    def line_count_matching(self,name,predicate,*,max_line_bytes=65536,max_lines=100000):
+        from .orm_tools import sync_call
+        if not callable(predicate) or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid line policy')
+        count=0
+        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
+            if i>=max_lines: raise ValueError('Line budget exceeded')
+            count+=sync_call(predicate,line) is True
+        return count
+
+    def line_batches(self,name,size,*,max_line_bytes=65536):
+        from itertools import islice
+        if type(size) is not int or not 1<=size<=1000: raise ValueError('Invalid batch size')
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            while batch:=tuple(islice(lines,size)): yield batch
+        finally: lines.close()
+
+    def json_line_at(self,name,index,*,max_line_bytes=65536):
+        from itertools import islice
+        if type(index) is not int or not 0<=index<100000: raise ValueError('Invalid record index')
+        records=self.iter_json_lines(name,max_line_bytes=max_line_bytes,max_records=100000)
+        try: return next(islice(records,index,index+1))
+        except StopIteration: raise IndexError(index) from None
+        finally: records.close()
+
+    def line_inventory(self,name,*,max_line_bytes=65536,max_lines=100000):
+        if type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid line budget')
+        count=blank=longest=0
+        for line in self.iter_lines(name,max_line_bytes=max_line_bytes):
+            count+=1
+            if count>max_lines: raise ValueError('Line budget exceeded')
+            blank+=not bool(line.strip());longest=max(longest,len(line.encode('utf-8')))
+        return {'count':count,'blank':blank,'longest_bytes':longest}
