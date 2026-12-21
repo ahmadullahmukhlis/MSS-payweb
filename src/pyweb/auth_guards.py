@@ -132,5 +132,69 @@ class AuthManager:
             if self.resolve(request,*names) is not None:raise HTTPException(403,"Guest access required")
         return dependency
 
+    def catalog(self):
+        return {name:{'default':name==self.default,'guard':type(guard).__name__} for name,guard in self.guards.items()}
+
+    def require_names(self,*names):
+        selected=names or (self.default,)
+        if len(selected)>64 or len(set(selected))!=len(selected) or any(not self.has(n) for n in selected): raise ValueError('Invalid guard selection')
+        return tuple(selected)
+
+    def resolve_checked(self,request,*names):
+        return self.resolve(request,*self.require_names(*names))
+
+    def require_principal(self,*names):
+        selected=self.require_names(*names)
+        def dependency(request:Request):
+            principal=self.resolve_checked(request,*selected)
+            if principal is None: raise HTTPException(401,'Authentication required')
+            return principal
+        return dependency
+
+    def optional_principal(self,*names):
+        selected=self.require_names(*names)
+        def dependency(request:Request): return self.resolve_checked(request,*selected)
+        return dependency
+
+    def require_id(self,*names):
+        required=self.require_principal(*names)
+        def dependency(request:Request): return required(request).id
+        return dependency
+
+    def require_attribute(self,attribute,expected,*names):
+        if not isinstance(attribute,str) or not attribute or attribute=='id': raise ValueError('Invalid principal attribute')
+        required=self.require_principal(*names)
+        def dependency(request:Request):
+            principal=required(request)
+            value=principal.attributes.get(attribute)
+            if attribute not in principal.attributes or type(value) is not type(expected) or value!=expected: raise HTTPException(403,'Forbidden')
+            return principal
+        return dependency
+
+    def authorize(self,predicate,*names):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError('Expected authorization callback')
+        required=self.require_principal(*names)
+        def dependency(request:Request):
+            principal=required(request)
+            if sync_call(predicate,principal,request) is not True: raise HTTPException(403,'Forbidden')
+            return principal
+        return dependency
+
+    def require_same_identity(self,*names):
+        selected=self.require_names(*names)
+        def dependency(request:Request):
+            principals=[self.resolve_checked(request,n) for n in selected]
+            if any(p is None for p in principals): raise HTTPException(401,'Authentication required')
+            if any(type(p.id) is not type(principals[0].id) or p.id!=principals[0].id for p in principals): raise HTTPException(403,'Conflicting credentials')
+            return principals[0]
+        return dependency
+
+    def checked_guest(self,*names):
+        selected=self.require_names(*names)
+        def dependency(request:Request):
+            if self.resolve_checked(request,*selected) is not None: raise HTTPException(403,'Guest access required')
+        return dependency
+
 def default_guards(auth):
     return AuthManager().register("api",TokenGuard(auth.db)).register("web",SessionGuard(auth.sessions))
