@@ -55,3 +55,46 @@ class ChatContract:
 
     def complete_user_chat(self,messages):
         return self.provider.complete(self.require_user_message(messages))
+
+    def message_count(self,messages):
+        return len(self.prepare_messages(messages))
+
+    def content_sizes(self,messages):
+        return tuple(self.message_bytes(v) for v in self.prepare_messages(messages))
+
+    def remaining_capacity(self,messages):
+        r=self.usage_report(messages)
+        return r['remaining_messages'],r['remaining_bytes']
+
+    def require_system_first(self,messages):
+        rows=self.prepare_messages(messages)
+        if any(v['role']=='system' for v in rows[1:]): raise ValueError('System message must be first')
+        return rows
+
+    def require_pending_user(self,messages):
+        rows=self.require_system_first(messages)
+        if rows[-1]['role']!='user' or not rows[-1]['content'].strip(): raise ValueError('Pending user message required')
+        return rows
+
+    def require_turn_order(self,messages):
+        rows=self.require_system_first(messages);body=rows[1:] if rows[0]['role']=='system' else rows
+        if not body or any(v['role']!=('user' if i%2==0 else 'assistant') for i,v in enumerate(body)): raise ValueError('Invalid turn order')
+        return rows
+
+    def message_role_indices(self,messages,role):
+        if role not in ('system','user','assistant'): raise ValueError('Invalid role')
+        return tuple(i for i,v in enumerate(self.prepare_messages(messages)) if v['role']==role)
+
+    def message_role_bytes(self,messages):
+        result={}
+        for v in self.prepare_messages(messages): result[v['role']]=result.get(v['role'],0)+self.message_bytes(v)
+        return result
+
+    def require_nonblank_messages(self,messages):
+        rows=self.prepare_messages(messages)
+        if any(not v['content'].strip() for v in rows): raise ValueError('Blank message')
+        return rows
+
+    def complete_strict_turns(self,messages):
+        rows=self.require_turn_order(messages);rows=self.require_nonblank_messages(rows);rows=self.require_pending_user(rows)
+        return self.provider.complete(rows)
