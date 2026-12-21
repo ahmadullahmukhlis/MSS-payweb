@@ -97,3 +97,59 @@ def notification_batch_decode(payloads,*,maximum=65536,max_total=1048576):
 def notification_budget_report(payload,*,maximum=65536):
     size=notification_bytes(payload,maximum=maximum)
     return {'bytes':size,'remaining':maximum-size}
+
+def notification_schema(required=(),optional=()):
+    if any(not isinstance(v,(list,tuple)) or len(v)>1000 or any(not isinstance(k,str) or not k for k in v) or len(set(v))!=len(v) for v in (required,optional)) or set(required)&set(optional): raise ValueError("Invalid payload schema")
+    return {"required":tuple(required),"optional":tuple(optional)}
+
+def notification_validate_schema(payload,schema,*,maximum=65536):
+    if not isinstance(schema,dict) or set(schema)!={"required","optional"}: raise ValueError("Invalid schema")
+    schema=notification_schema(**schema)
+    row=decode_notification(encode_notification(payload,maximum=maximum),maximum=maximum)
+    if not set(schema["required"])<=row.keys() or not row.keys()<=set((*schema["required"],*schema["optional"])): raise ValueError("Payload fields rejected")
+    return row
+
+def notification_schema_report(payload,schema,*,maximum=65536):
+    schema=notification_schema(**schema)
+    row=decode_notification(encode_notification(payload,maximum=maximum),maximum=maximum)
+    return {"missing":tuple(k for k in schema["required"] if k not in row),"unknown":tuple(k for k in row if k not in (*schema["required"],*schema["optional"]))}
+
+def notification_filter(payload,fields,*,maximum=65536):
+    row=decode_notification(encode_notification(payload,maximum=maximum),maximum=maximum)
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields): raise ValueError("Invalid fields")
+    return {k:row[k] for k in dict.fromkeys(fields) if k in row}
+
+def notification_redact(payload,fields,*,maximum=65536):
+    row=decode_notification(encode_notification(payload,maximum=maximum),maximum=maximum)
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields): raise ValueError("Invalid fields")
+    return {k:v for k,v in row.items() if k not in fields}
+
+def notification_defaults(payload,defaults,*,maximum=65536):
+    return notification_merge(defaults,payload,maximum=maximum)
+
+def notification_check_values(payload,schema,validators,*,maximum=65536):
+    from .orm_tools import sync_call
+    row=notification_validate_schema(payload,schema,maximum=maximum)
+    allowed=set((*schema["required"],*schema["optional"]))
+    if not isinstance(validators,dict) or not set(validators)<=allowed or any(not callable(v) for v in validators.values()): raise ValueError("Invalid validators")
+    if any(k in row and sync_call(fn,row[k]) is not True for k,fn in validators.items()): raise ValueError("Invalid payload value")
+    return row
+
+def notification_migrate(raw,source,target,migrations,*,maximum=65536):
+    from .orm_tools import sync_call
+    if type(source) is not int or type(target) is not int or not 1<=source<=target or target-source>100 or not isinstance(migrations,dict): raise ValueError("Invalid migration")
+    if any(not callable(migrations.get(v)) for v in range(source,target)): raise ValueError("Missing migration")
+    payload=notification_open_document(raw,version=source,maximum=maximum)
+    for version in range(source,target):
+        payload=sync_call(migrations[version],payload)
+        payload=decode_notification(encode_notification(payload,maximum=maximum),maximum=maximum)
+    return notification_document(payload,version=target,maximum=maximum)
+
+def notification_schema_batch(payloads,schema,*,maximum=65536,max_total=1048576):
+    rows=notification_batch_encode(payloads,maximum=maximum,max_total=max_total)
+    return tuple(notification_validate_schema(decode_notification(raw,maximum=maximum),schema,maximum=maximum) for raw in rows)
+
+def notification_dispatch_checked(payload,schema,send,*,maximum=65536):
+    from .orm_tools import sync_call
+    if not callable(send): raise TypeError("Expected sender")
+    return sync_call(send,notification_validate_schema(payload,schema,maximum=maximum))
