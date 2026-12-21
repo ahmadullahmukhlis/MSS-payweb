@@ -84,3 +84,65 @@ async def async_stream_manifest(chunks,*,max_bytes):
         size+=len(chunk);count+=1;digest.update(chunk)
     return {"bytes":size,"chunks":count,"sha256":digest.hexdigest()}
 
+def coalesce_chunks(chunks,*,chunk_size,max_bytes):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
+    buffer=bytearray()
+    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        for start in range(0,len(chunk),chunk_size):
+            buffer.extend(chunk[start:start+chunk_size])
+            if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
+    if buffer: yield bytes(buffer)
+
+def nonempty_chunks(chunks,*,max_bytes):
+    yield from (c for c in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000) if c)
+
+def require_digest(chunks,expected,*,max_bytes):
+    import hashlib,hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid SHA256')
+    digest=hashlib.sha256()
+    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        digest.update(chunk);yield chunk
+    if not hmac.compare_digest(digest.hexdigest(),expected): raise ValueError('Digest mismatch')
+
+def collect_verified(chunks,expected,*,max_bytes):
+    return b''.join(require_digest(chunks,expected,max_bytes=max_bytes))
+
+def write_chunks(stream,chunks,*,max_bytes):
+    total=0
+    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        if stream.write(chunk)!=len(chunk): raise OSError('Incomplete stream write')
+        total+=len(chunk)
+    return total
+
+def read_chunks(stream,*,chunk_size=65536,max_bytes):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
+    def source():
+        while True:
+            chunk=stream.read(chunk_size)
+            if not isinstance(chunk,bytes) or len(chunk)>chunk_size: raise TypeError('Invalid stream read')
+            if not chunk: return
+            yield chunk
+    yield from bounded_chunks(source(),max_bytes=max_bytes,max_chunks=1000000)
+
+def text_chunks(values,*,max_bytes):
+    def source():
+        for value in values:
+            if not isinstance(value,str): raise TypeError('Expected text')
+            yield value.encode('utf-8')
+    yield from bounded_chunks(source(),max_bytes=max_bytes,max_chunks=1000000)
+
+def ndjson_chunks(values,*,max_bytes):
+    from .json_serialization import dumps
+    yield from text_chunks((dumps(v)+'\n' for v in values),max_bytes=max_bytes)
+
+def slice_chunks(chunks,start,end,*,max_bytes):
+    if type(start) is not int or type(end) is not int or not 0<=start<=end: raise ValueError('Invalid byte slice')
+    pos=0
+    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
+        if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
+        pos+=len(chunk)
+
+def stream_response(chunks,*,max_bytes,media_type='application/octet-stream'):
+    from starlette.responses import StreamingResponse
+    _budget(max_bytes,None)
+    return StreamingResponse(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000),media_type=media_type,headers={'Cache-Control':'no-store'})
