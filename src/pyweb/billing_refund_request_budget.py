@@ -34,3 +34,57 @@ def refund_batch_plan(captured,refunds,requests,*,minimum=1,maximum=10**15,limit
         steps.append({"requested_minor":amount,"remaining_minor":remaining})
     return {"available_minor":first["available_minor"],"requested_minor":sum(rows),
             "remaining_minor":remaining,"requests":steps}
+
+def refund_available(captured,refunds,*,limit=1000):
+    from .billing_refund_reconciliation import bounded_refund_balance,require_balanced_refunds
+    return require_balanced_refunds(bounded_refund_balance(captured,refunds,limit=limit))['available_minor']
+
+def refund_request_bounds(captured,refunds,*,minimum=1,maximum=10**15,limit=1000):
+    if type(minimum) is not int or type(maximum) is not int or not 1<=minimum<=maximum<=10**15: raise ValueError('Invalid policy')
+    upper=min(maximum,refund_available(captured,refunds,limit=limit))
+    return (minimum,upper) if upper>=minimum else None
+
+def refund_can_request(captured,refunds,requested,**options):
+    if type(requested) is not int: raise ValueError('Invalid request')
+    bounds=refund_request_bounds(captured,refunds,**options)
+    return bounds is not None and bounds[0]<=requested<=bounds[1]
+
+def refund_full_plan(captured,refunds,*,limit=1000):
+    from .billing_refund_reconciliation import validate_refunds
+    rows=validate_refunds(refunds,limit=limit);available=refund_available(captured,rows,limit=limit)
+    return refund_plan(captured,rows,available,limit=limit) if available else None
+
+def refund_plan_total(plan):
+    if not isinstance(plan,dict) or any(type(plan.get(k)) is not int or plan[k]<0 for k in ('available_minor','requested_minor','remaining_minor')) or plan['requested_minor']+plan['remaining_minor']!=plan['available_minor']: raise ValueError('Invalid refund plan')
+    return plan['requested_minor']
+
+def refund_plan_fraction(plan):
+    from fractions import Fraction
+    requested=refund_plan_total(plan)
+    return Fraction(requested,plan['available_minor']) if plan['available_minor'] else None
+
+def refund_plan_exhausted(plan):
+    refund_plan_total(plan)
+    return plan['remaining_minor']==0
+
+def refund_batch_count(plan):
+    refund_plan_total(plan)
+    steps=plan.get('requests')
+    if not isinstance(steps,list) or not 1<=len(steps)<=1000: raise ValueError('Invalid steps')
+    remaining=plan['available_minor']
+    for step in steps:
+        amount=step.get('requested_minor') if isinstance(step,dict) else None
+        if type(amount) is not int or not 1<=amount<=remaining: raise ValueError('Invalid step')
+        remaining-=amount
+        if step.get('remaining_minor')!=remaining: raise ValueError('Invalid step balance')
+    if remaining!=plan['remaining_minor']: raise ValueError('Inconsistent batch')
+    return len(steps)
+
+def refund_batch_summary(plan):
+    return {'count':refund_batch_count(plan),'requested_minor':refund_plan_total(plan),'remaining_minor':plan['remaining_minor'],'exhausted':refund_plan_exhausted(plan)}
+
+def refund_require_reserve(plan,minimum_remaining):
+    if type(minimum_remaining) is not int or minimum_remaining<0: raise ValueError('Invalid reserve')
+    refund_plan_total(plan)
+    if plan['remaining_minor']<minimum_remaining: raise ValueError('Reserve would be breached')
+    return plan
