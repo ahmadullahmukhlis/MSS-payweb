@@ -178,3 +178,60 @@ def remove_terminal_job(graph,name):
 def graph_completion_report(graph,**state):
     rows=execution_states(graph,**state);count=sum(v=='completed' for v in rows.values())
     return {'total':len(rows),'completed':count,'finished':all(v in ('completed','failed','blocked') for v in rows.values()),'successful':all(v=='completed' for v in rows.values())}
+
+class JobGraphRun:
+    """In-memory coordinator; callers own persistence and synchronization."""
+    def __init__(self,graph):
+        self.graph=normalized_graph(graph);self._completed=set();self._running=set();self._failed=set()
+
+    def states(self):
+        return execution_states(self.graph,completed=self._completed,running=self._running,failed=self._failed)
+
+    def candidates(self,capacity):
+        return dispatch_candidates(self.graph,capacity=capacity,completed=self._completed,running=self._running,failed=self._failed)
+
+    def start(self,job):
+        if self.states().get(job)!="ready":raise ValueError("Job not ready")
+        self._running.add(job);return job
+
+    def complete(self,job):
+        if job not in self._running:raise ValueError("Job not running")
+        self._running.remove(job);self._completed.add(job)
+
+    def fail(self,job):
+        if job not in self._running:raise ValueError("Job not running")
+        self._running.remove(job);self._failed.add(job)
+
+    def retry(self,job):
+        if job not in self._failed:raise ValueError("Job not failed")
+        self._failed.remove(job)
+
+    def checkpoint(self):
+        order=dependency_order(self.graph)
+        return {"graph":{k:list(v) for k,v in self.graph.items()},"completed":[k for k in order if k in self._completed],"running":[k for k in order if k in self._running],"failed":[k for k in order if k in self._failed]}
+
+    @classmethod
+    def restore(cls,document):
+        if not isinstance(document,dict) or set(document)!={"graph","completed","running","failed"}:raise ValueError("Invalid checkpoint")
+        run=cls(document["graph"])
+        for name in ("completed","running","failed"):
+            rows=document[name]
+            if not isinstance(rows,list) or any(not isinstance(v,str) for v in rows) or len(rows)!=len(set(rows)):raise ValueError("Invalid checkpoint state")
+            setattr(run,"_"+name,set(rows))
+        run.states()
+        return run
+
+    def report(self):
+        return graph_completion_report(self.graph,completed=self._completed,running=self._running,failed=self._failed)
+
+    def execute_ready(self,handlers,*,capacity=1):
+        from .orm_tools import sync_call
+        if not isinstance(handlers,dict) or handlers.keys()!=self.graph.keys() or any(not callable(v) for v in handlers.values()):raise ValueError("Invalid handler registry")
+        results={}
+        for job in self.candidates(capacity):
+            self.start(job)
+            try:results[job]=sync_call(handlers[job])
+            except Exception:
+                self.fail(job);raise
+            else:self.complete(job)
+        return results
