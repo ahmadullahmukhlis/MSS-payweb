@@ -83,3 +83,38 @@ class RouteGroup:
     def describe(self):
         return {"prefix": self.path_prefix, "name_prefix": self.name_prefix,
                 "tags": self.tags, "dependency_count": len(self.dependencies)}
+
+    def get(self, router, path, handler, *, name, **options):
+        return self.add(router, ['GET'], path, handler, name=name, **options)
+
+    def post(self, router, path, handler, *, name, **options):
+        return self.add(router, ['POST'], path, handler, name=name, **options)
+
+    def put(self, router, path, handler, *, name, **options):
+        return self.add(router, ['PUT'], path, handler, name=name, **options)
+
+    def patch(self, router, path, handler, *, name, **options):
+        return self.add(router, ['PATCH'], path, handler, name=name, **options)
+
+    def delete(self, router, path, handler, *, name, **options):
+        return self.add(router, ['DELETE'], path, handler, name=name, **options)
+
+    def head(self, router, path, handler, *, name, **options):
+        return self.add(router, ['HEAD'], path, handler, name=name, **options)
+
+    def options(self, router, path, handler, *, name, **options):
+        return self.add(router, ['OPTIONS'], path, handler, name=name, **options)
+
+    def route(self, router, methods, path, *, name, **options):
+        def decorator(handler):
+            self.add(router, methods, path, handler, name=name, **options)
+            return handler
+        return decorator
+
+    def without_tags(self):
+        from dataclasses import replace
+        return replace(self, tags=())
+
+    def without_dependencies(self):
+        from dataclasses import replace
+        return replace(self, dependencies=())
