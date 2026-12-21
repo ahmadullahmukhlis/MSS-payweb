@@ -71,3 +71,54 @@ class FormRequest:
         async def validated(request:Request,user=Depends(current_user)):
             return await self.resolve(user,request)
         return validated
+
+    def validated_input(self,data):
+        from .request_input import RequestInput
+        return RequestInput(self.validate(data))
+
+    def validate_only(self,data,*keys):
+        if any(not isinstance(k,str) for k in keys): raise TypeError('Expected field names')
+        result=self.validate(data)
+        return {k:result[k] for k in keys if k in result}
+
+    def validate_except(self,data,*keys):
+        if any(not isinstance(k,str) for k in keys): raise TypeError('Expected field names')
+        return {k:v for k,v in self.validate(data).items() if k not in keys}
+
+    def validation_result(self,data):
+        try: return {'valid':True,'data':self.validate(data),'errors':{}}
+        except ValidationError as exc: return {'valid':False,'data':None,'errors':deepcopy(exc.errors)}
+
+    def validate_with(self,data,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        return sync_call(callback,self.validate(data))
+
+    def validate_field(self,data,key):
+        result=self.validate(data)
+        if key not in result: raise KeyError(key)
+        return result[key]
+
+    def validate_or(self,data,fallback):
+        try: return self.validate(data)
+        except ValidationError: return deepcopy(fallback)
+
+    def authorized_validation(self,user,request,data):
+        self.authorize(user,request)
+        return self.validate(data)
+
+    def dependency_only(self,current_user,*keys):
+        if any(not isinstance(k,str) for k in keys): raise TypeError('Expected field names')
+        resolve=self.dependency(current_user)
+        async def selected(request:Request,user=Depends(current_user)):
+            result=await resolve(request,user)
+            return {k:result[k] for k in keys if k in result}
+        return selected
+
+    def dependency_except(self,current_user,*keys):
+        if any(not isinstance(k,str) for k in keys): raise TypeError('Expected field names')
+        resolve=self.dependency(current_user)
+        async def selected(request:Request,user=Depends(current_user)):
+            result=await resolve(request,user)
+            return {k:v for k,v in result.items() if k not in keys}
+        return selected
