@@ -53,3 +53,59 @@ def single_line(value):
 def require_clean_text(value,*,max_bytes=4096,allow_format=False):
     if type(allow_format) is not bool or not utf8_length(value,minimum=1,maximum=max_bytes) or contains_control(value) or has_surrogates(value) or not allow_format and has_format_characters(value): raise ValueError('Invalid text')
     return value
+
+
+def unicode_digit_ascii(value):
+    if not unicode_decimal_digits(value): raise ValueError('Expected decimal digits')
+    return ''.join(str(unicodedata.decimal(c)) for c in value)
+
+
+def unicode_casefold(value,*,maximum=4096):
+    return normalize_text(normalize_text(value,'NFKC',max_bytes=maximum).casefold(),'NFKC',max_bytes=maximum)
+
+
+def unicode_compare(left,right,*,maximum=4096):
+    return unicode_casefold(left,maximum=maximum)==unicode_casefold(right,maximum=maximum)
+
+
+def unicode_space_normalize(value,*,maximum=4096):
+    return ' '.join(normalize_text(value,max_bytes=maximum).split())
+
+
+def unicode_control_positions(value):
+    unicode_categories(value)
+    return tuple(i for i,c in enumerate(value) if unicodedata.category(c) in ('Cc','Cs'))
+
+
+def unicode_category_counts(value):
+    from collections import Counter
+    unicode_categories(value)
+    return dict(Counter(unicodedata.category(c) for c in value))
+
+
+def unicode_safe_identifier(value,*,maximum=128):
+    return isinstance(value,str) and bool(value) and utf8_length(value,maximum=maximum) and value.isidentifier() and is_normalized(value,'NFKC') and not has_format_characters(value)
+
+
+def unicode_text_report(value):
+    cats=unicode_categories(value)
+    return {'codepoints':len(value),'bytes':len(value.encode()),'normalized':is_normalized(value),'categories':tuple(sorted(cats))}
+
+
+def unicode_unique_texts(values,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000 or isinstance(values,(str,bytes)): raise ValueError('Invalid inventory')
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError('Too many values')
+    result={}
+    for v in rows: result.setdefault(unicode_casefold(v),v)
+    return tuple(result.values())
+
+
+def unicode_input_rule(*,maximum=4096,allow_format=False):
+    if type(maximum) is not int or not 1<=maximum<=65536 or type(allow_format) is not bool: raise ValueError('Invalid input rule')
+    def validate(value):
+        try: require_clean_text(value,max_bytes=maximum,allow_format=allow_format)
+        except (ValueError,TypeError): return False
+        return True
+    return validate
