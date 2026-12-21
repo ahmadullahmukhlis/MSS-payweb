@@ -218,6 +218,40 @@ class ServiceHttp:
             raise ValueError("Invalid idempotency key")
         return self.with_headers({"Idempotency-Key":key})
 
+    def with_prefer_representation(self):
+        return self.with_headers({'Prefer': 'return=representation'})
+
+    def with_prefer_async(self):
+        return self.with_headers({'Prefer': 'respond-async'})
+
+    def with_only_if_cached(self):
+        return self.with_headers({'Cache-Control': 'only-if-cached'})
+
+    def with_min_fresh(self, seconds):
+        if type(seconds) is not int or not 0 <= seconds <= 31536000: raise ValueError('Invalid freshness')
+        return self.with_headers({'Cache-Control': f'min-fresh={seconds}'})
+
+    def with_max_stale(self, seconds):
+        if type(seconds) is not int or not 0 <= seconds <= 31536000: raise ValueError('Invalid staleness')
+        return self.with_headers({'Cache-Control': f'max-stale={seconds}'})
+
+    def with_if_range(self, etag):
+        import re
+        if not isinstance(etag, str) or len(etag) > 512 or not re.fullmatch(r'"[!#-~]*"', etag): raise ValueError('Expected strong entity tag')
+        return self.with_headers({'If-Range': etag})
+
+    def accept_html(self):
+        return self.accept('text/html')
+
+    def accept_ndjson(self):
+        return self.accept('application/x-ndjson')
+
+    def as_octet_stream(self):
+        return self.as_content_type('application/octet-stream')
+
+    def as_text(self):
+        return self.as_content_type('text/plain')
+
     def with_basic_auth(self,username,password):
         if not isinstance(username,str) or not isinstance(password,str):
             raise TypeError('Expected credentials')
