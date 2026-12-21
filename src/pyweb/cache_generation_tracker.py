@@ -77,3 +77,61 @@ class GenerationTracker:
     def advance_all(self):
         with self._lock:
             self._values={n:v+1 for n,v in self._values.items()};return dict(self._values)
+
+    def checkpoint(self):
+        with self._lock: return {"generations":dict(self._values)}
+
+    def merge_checkpoint(self,document):
+        rows=self._checkpoint_values(document)
+        with self._lock:
+            changed={}
+            for key,value in rows.items():
+                if value>self._values.get(key,0):
+                    self._values[key]=value;changed[key]=value
+            return changed
+
+    @classmethod
+    def from_checkpoint(cls,document):
+        tracker=cls();tracker.merge_checkpoint(document);return tracker
+
+    def clone(self):
+        return self.from_checkpoint(self.checkpoint())
+
+    @classmethod
+    def _checkpoint_values(cls,document):
+        if not isinstance(document,dict) or set(document)!={"generations"} or not isinstance(document["generations"],dict) or len(document["generations"])>10000:
+            raise ValueError("Invalid checkpoint")
+        rows=dict(document["generations"])
+        for key,value in rows.items():
+            cls._validate(key)
+            if type(value) is not int or value<0: raise ValueError("Invalid generation")
+        return rows
+
+    def advance_by(self,namespace,steps):
+        self._validate(namespace)
+        if type(steps) is not int or not 1<=steps<=10000: raise ValueError("Invalid steps")
+        with self._lock:
+            value=self._values.get(namespace,0)+steps
+            self._values[namespace]=value
+            return value
+
+    def advance_to_many(self,values):
+        return self.merge_checkpoint({"generations":values})
+
+    def behind(self,document):
+        rows=self._checkpoint_values(document)
+        with self._lock: return tuple(k for k,v in rows.items() if self._values.get(k,0)<v)
+
+    def ahead(self,document):
+        rows=self._checkpoint_values(document)
+        with self._lock: return tuple(k for k,v in self._values.items() if v>rows.get(k,0))
+
+    def current_at_least(self,namespace,minimum):
+        if type(minimum) is not int or minimum<0: raise ValueError("Invalid generation")
+        return self.current(namespace)>=minimum
+
+    def advance_selected(self,names,expected):
+        if not isinstance(names,(list,tuple)) or not names or len(names)>500 or len(set(names))!=len(names): raise ValueError("Invalid selection")
+        rows=self._checkpoint_values({"generations":expected})
+        if set(names)!=set(rows): raise ValueError("Missing expected generations")
+        return self.advance_if_all_current(rows)
