@@ -111,6 +111,40 @@ class Router(APIRouter):
         self.get(path,endpoint,name=name,response_class=JSONResponse)
         return self
 
+    def route_names(self):
+        return tuple(dict.fromkeys(row['name'] for row in self.route_catalog()))
+
+    def route_paths(self):
+        return tuple(dict.fromkeys(row['path'] for row in self.route_catalog()))
+
+    def route_count(self):
+        return len(self.route_catalog())
+
+    def has_route(self, path, method='GET'):
+        return method.upper() in self.route_methods(path)
+
+    def routes_with_name_prefix(self, prefix):
+        if not isinstance(prefix, str) or not prefix: raise ValueError('Expected name prefix')
+        return tuple(row for row in self.route_catalog() if row['name'] and row['name'].startswith(prefix))
+
+    def route_method_counts(self):
+        from collections import Counter
+        return dict(Counter(method for row in self.route_catalog() for method in row['methods']))
+
+    def duplicate_route_endpoints(self):
+        from collections import Counter
+        counts = Counter((row['path'], method) for row in self.route_catalog() for method in row['methods'])
+        return tuple(endpoint for endpoint, count in counts.items() if count > 1)
+
+    def dynamic_routes(self):
+        return tuple(row for row in self.route_catalog() if '{' in row['path'])
+
+    def static_routes(self):
+        return tuple(row for row in self.route_catalog() if '{' not in row['path'])
+
+    def named_path(self, name, **parameters):
+        return str(self.url_path_for(name, **parameters))
+
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
     def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
         """Register explicit REST actions and stable route names from a controller instance."""
