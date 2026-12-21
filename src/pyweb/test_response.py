@@ -1,0 +1,65 @@
+"""Laravel-style fluent assertions around an HTTPX test response."""
+from .json_serialization import strict_loads, pointer_get, json_equal
+
+class TestResponse:
+    __test__=False
+
+    def __init__(self,response):
+        import httpx
+        if not isinstance(response,httpx.Response): raise TypeError('Expected HTTPX response')
+        self.response=response
+
+    def assert_status(self,status):
+        if type(status) is not int or not 100<=status<=599: raise ValueError('Invalid status')
+        if self.response.status_code!=status: raise AssertionError('Unexpected HTTP status')
+        return self
+
+    def assert_successful(self):
+        if not 200<=self.response.status_code<300: raise AssertionError('Expected successful response')
+        return self
+
+    def assert_redirect(self,location=None):
+        if self.response.status_code not in (301,302,303,307,308): raise AssertionError('Expected redirect')
+        if location is not None and self.response.headers.get('location')!=location: raise AssertionError('Unexpected redirect destination')
+        return self
+
+    def assert_header(self,name,value=None):
+        values=self.response.headers.get_list(name)
+        if not values or value is not None and value not in values: raise AssertionError('Header assertion failed')
+        return self
+
+    def assert_header_missing(self,name):
+        if name in self.response.headers: raise AssertionError('Unexpected response header')
+        return self
+
+    def _json(self):
+        media=self.response.headers.get('content-type','').split(';',1)[0].strip().lower()
+        if media!='application/json' and not media.endswith('+json'): raise AssertionError('Expected JSON response')
+        try: return strict_loads(self.response.content)
+        except (ValueError,RecursionError) as exc: raise AssertionError('Invalid JSON response') from exc
+
+    def assert_json(self,expected):
+        if not json_equal(self._json(),expected): raise AssertionError('Unexpected JSON document')
+        return self
+
+    def assert_json_path(self,path,expected):
+        try: actual=pointer_get(self._json(),path)
+        except KeyError: raise AssertionError('Missing JSON path') from None
+        if not json_equal(actual,expected): raise AssertionError('Unexpected JSON path value')
+        return self
+
+    def assert_json_missing_path(self,path):
+        try: pointer_get(self._json(),path)
+        except KeyError: return self
+        raise AssertionError('Unexpected JSON path')
+
+    def assert_json_count(self,count,path=''):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        value=pointer_get(self._json(),path)
+        if not isinstance(value,(list,dict)) or len(value)!=count: raise AssertionError('Unexpected JSON collection size')
+        return self
+
+    def assert_no_content(self,status=204):
+        self.assert_status(status)
+        if self.response.content: raise AssertionError('Expected empty response')
+        return self
