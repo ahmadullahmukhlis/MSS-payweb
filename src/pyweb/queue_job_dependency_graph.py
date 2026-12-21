@@ -178,3 +178,55 @@ def remove_terminal_job(graph,name):
 def graph_completion_report(graph,**state):
     rows=execution_states(graph,**state);count=sum(v=='completed' for v in rows.values())
     return {'total':len(rows),'completed':count,'finished':all(v in ('completed','failed','blocked') for v in rows.values()),'successful':all(v=='completed' for v in rows.values())}
+
+def schedule_earliest_times(graph,durations):
+    g=normalized_graph(graph);critical_path(g,durations);result={}
+    for k in dependency_order(g):
+        start=max((result[p]['finish'] for p in g[k]),default=0);result[k]={'start':start,'finish':start+durations[k]}
+    return result
+
+def schedule_latest_times(graph,durations,*,deadline=None):
+    g=normalized_graph(graph);earliest=schedule_earliest_times(g,durations);end=max((v['finish'] for v in earliest.values()),default=0)
+    if deadline is None: deadline=end
+    if type(deadline) is not int or deadline<end: raise ValueError('Deadline impossible')
+    followers={k:[] for k in g}
+    for k,parents in g.items():
+        for p in parents: followers[p].append(k)
+    result={}
+    for k in reversed(dependency_order(g)):
+        finish=min((result[c]['start'] for c in followers[k]),default=deadline);result[k]={'start':finish-durations[k],'finish':finish}
+    return {k:result[k] for k in g}
+
+def schedule_job_slack(graph,durations,*,deadline=None):
+    a=schedule_earliest_times(graph,durations);b=schedule_latest_times(graph,durations,deadline=deadline)
+    return {k:b[k]['start']-a[k]['start'] for k in a}
+
+def schedule_critical_jobs(graph,durations):
+    return tuple(k for k,v in schedule_job_slack(graph,durations).items() if v==0)
+
+def schedule_parallel_peak(graph,durations):
+    rows=schedule_earliest_times(graph,durations);events=[]
+    for v in rows.values():
+        if v['start']<v['finish']: events.extend(((v['start'],1),(v['finish'],-1)))
+    active=peak=0
+    for _,delta in sorted(events): active+=delta;peak=max(active,peak)
+    return peak
+
+def schedule_total_work(graph,durations):
+    critical_path(graph,durations)
+    return sum(durations.values())
+
+def schedule_deadline_feasible(graph,durations,deadline):
+    if type(deadline) is not int or deadline<0: raise ValueError('Invalid deadline')
+    return critical_path(graph,durations)['duration']<=deadline
+
+def schedule_parallel_plan(graph,durations):
+    g=normalized_graph(graph);rows=schedule_earliest_times(g,durations);slack=schedule_job_slack(g,durations)
+    return tuple({'job':k,**rows[k],'slack':slack[k]} for k in dependency_order(g))
+
+def schedule_capacity_lower_bound(graph,durations,capacity):
+    if type(capacity) is not int or capacity<1: raise ValueError('Invalid capacity')
+    return max(critical_path(graph,durations)['duration'],-(-schedule_total_work(graph,durations)//capacity))
+
+def schedule_dependency_report(graph,durations):
+    return {'duration':critical_path(graph,durations)['duration'],'work':schedule_total_work(graph,durations),'peak':schedule_parallel_peak(graph,durations),'critical':schedule_critical_jobs(graph,durations),'jobs':schedule_parallel_plan(graph,durations)}
