@@ -109,3 +109,37 @@ def unicode_input_rule(*,maximum=4096,allow_format=False):
         except (ValueError,TypeError): return False
         return True
     return validate
+
+def unicode_blank(value):
+    return isinstance(value,str) and len(value)<=65536 and not value.strip()
+
+def unicode_nonblank(value):
+    return isinstance(value,str) and len(value)<=65536 and bool(value.strip())
+
+def unicode_alphanumeric(value):
+    return isinstance(value,str) and 0<len(value)<=65536 and all(c.isalnum() for c in value)
+
+def unicode_mark_positions(value):
+    unicode_categories(value)
+    return tuple(i for i,c in enumerate(value) if unicodedata.category(c).startswith('M'))
+
+def unicode_format_positions(value):
+    unicode_categories(value)
+    return tuple(i for i,c in enumerate(value) if unicodedata.category(c)=='Cf')
+
+def unicode_bidi_controls(value):
+    unicode_categories(value)
+    return tuple(i for i,c in enumerate(value) if ord(c) in (0x061c,0x200e,0x200f,0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069))
+
+def unicode_prefix(value,prefix,*,maximum=4096):
+    return unicode_casefold(value,maximum=maximum).startswith(unicode_casefold(prefix,maximum=maximum))
+
+def unicode_suffix(value,suffix,*,maximum=4096):
+    return unicode_casefold(value,maximum=maximum).endswith(unicode_casefold(suffix,maximum=maximum))
+
+def unicode_contains(value,fragment,*,maximum=4096):
+    return unicode_casefold(fragment,maximum=maximum) in unicode_casefold(value,maximum=maximum)
+
+def unicode_clean_normalized(value,*,maximum=4096,allow_format=False):
+    result=normalize_text(value,max_bytes=maximum)
+    return require_clean_text(result,max_bytes=maximum,allow_format=allow_format)
