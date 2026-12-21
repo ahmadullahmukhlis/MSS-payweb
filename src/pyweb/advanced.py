@@ -147,6 +147,47 @@ class Notifications:
         handlers=tuple((name,self.channels[name]) for name in names)
         return {name:handler(recipient,message) for name,handler in handlers}
 
+    def has_channel(self,name):
+        return isinstance(name,str) and name in self.channels
+
+    def channel_count(self):
+        return len(self.channels)
+
+    def register_if_missing(self,name,handler):
+        if self.has_channel(name): return False
+        self.register(name,handler)
+        return True
+
+    def missing_channels(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>64 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid channel selection')
+        return tuple(dict.fromkeys(n for n in names if not self.has_channel(n)))
+
+    def has_all_channels(self,names):
+        return bool(names) and not self.missing_channels(names)
+
+    def send_to(self,channel,recipient,message):
+        return self.send([channel],recipient,message)[channel]
+
+    def send_if(self,condition,channels,recipient,message):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return self.send(channels,recipient,message) if condition else {}
+
+    def send_many(self,channels,recipients,message):
+        if not isinstance(channels,(tuple,list)) or not 1<=len(channels)<=64 or not self.has_all_channels(channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channels')
+        if not isinstance(recipients,(tuple,list)) or not 1<=len(recipients)<=100: raise ValueError('Invalid recipients')
+        return [self.send(channels,recipient,message) for recipient in recipients]
+
+    def send_personalized(self,channels,recipients,compose):
+        from .orm_tools import sync_call
+        if not callable(compose) or not isinstance(recipients,(tuple,list)) or not 1<=len(recipients)<=100: raise ValueError('Invalid delivery plan')
+        if not isinstance(channels,(tuple,list)) or not 1<=len(channels)<=64 or not self.has_all_channels(channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channels')
+        messages=[sync_call(compose,r) for r in recipients]
+        return [self.send(channels,r,m) for r,m in zip(recipients,messages)]
+
+    def unregister_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>64 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names) or len(set(names))!=len(names): raise ValueError('Invalid channels')
+        return tuple(n for n in names if self.unregister(n))
+
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
     def state(self,values):
