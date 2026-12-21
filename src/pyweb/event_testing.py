@@ -108,3 +108,36 @@ class EventRecorder:
     def assert_monotonic(self):
         from itertools import pairwise
         if any(a.timestamp>b.timestamp for a,b in pairwise(self.events)): raise AssertionError('Event clock moved backwards')
+
+    def names_since(self,checkpoint):
+        return tuple(e.name for e in self.since(checkpoint))
+
+    def count_since(self,checkpoint,name):
+        return sum(e.name==name for e in self.since(checkpoint))
+
+    def payloads_since(self,checkpoint,name):
+        return tuple(e.payload for e in self.since(checkpoint) if e.name==name)
+
+    def assert_count_since(self,checkpoint,name,expected):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid event count')
+        if self.count_since(checkpoint,name)!=expected: raise AssertionError('Unexpected checkpoint count')
+
+    def assert_nothing_since(self,checkpoint):
+        if self.since(checkpoint): raise AssertionError('Unexpected events after checkpoint')
+
+    def assert_payload_since(self,checkpoint,name,predicate):
+        if not callable(predicate): raise TypeError('Expected predicate')
+        if not any(predicate(p) is True for p in self.payloads_since(checkpoint,name)): raise AssertionError('No matching payload after checkpoint')
+
+    def assert_no_payload_since(self,checkpoint,name,predicate):
+        if not callable(predicate): raise TypeError('Expected predicate')
+        if any(predicate(p) is True for p in self.payloads_since(checkpoint,name)): raise AssertionError('Unexpected payload after checkpoint')
+
+    def counts_since(self,checkpoint):
+        return dict(Counter(self.names_since(checkpoint)))
+
+    def first_since(self,checkpoint,name):
+        return next((e for e in self.since(checkpoint) if e.name==name),None)
+
+    def assert_no_names_since(self,checkpoint,*names):
+        if set(self.names_since(checkpoint)) & set(names): raise AssertionError('Unexpected event after checkpoint')
