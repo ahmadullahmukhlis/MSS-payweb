@@ -117,3 +117,57 @@ class Config:
     @classmethod
     def clear(cls, root='.'):
         cls.cache_path(root).unlink(missing_ok=True)
+
+    def all(self):
+        return copy.deepcopy(self._values)
+
+    def mapping(self,key):
+        value=self.require(key)
+        if not isinstance(value,dict): raise TypeError('Expected mapping')
+        return value
+
+    def floating(self,key):
+        import math
+        value=self.require(key)
+        if type(value) not in (int,float) or not math.isfinite(value): raise TypeError('Expected finite number')
+        return float(value)
+
+    def keys(self,namespace):
+        return tuple(self.mapping(namespace))
+
+    def with_value(self,key,value):
+        if not isinstance(key,str) or not key or any(not part for part in key.split('.')): raise ValueError('Invalid key')
+        values=self.all(); node=values; parts=key.split('.')
+        for part in parts[:-1]:
+            node=node.setdefault(part,{})
+            if not isinstance(node,dict): raise ValueError('Scalar configuration parent')
+        node[parts[-1]]=copy.deepcopy(value)
+        return Config(values)
+
+    def without(self,key):
+        if not isinstance(key,str) or not key or any(not p for p in key.split('.')): raise ValueError('Invalid key')
+        values=self.all();node=values;parts=key.split('.')
+        for part in parts[:-1]:
+            if not isinstance(node,dict) or part not in node: return Config(values)
+            node=node[part]
+        if isinstance(node,dict): node.pop(parts[-1],None)
+        return Config(values)
+
+    def overlay(self,values):
+        if not isinstance(values,dict): raise TypeError('Expected mapping')
+        def merge(a,b):
+            return {**a,**{k:merge(a[k],v) if isinstance(v,dict) and isinstance(a.get(k),dict) else copy.deepcopy(v) for k,v in b.items()}}
+        return Config(merge(self.all(),values))
+
+    def only(self,*keys):
+        result=Config({})
+        for key in keys: result=result.with_value(key,self.require(key))
+        return result
+
+    def missing(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500: raise ValueError('Invalid key selection')
+        return tuple(k for k in keys if not self.has(k))
+
+    def with_defaults(self,values):
+        if not isinstance(values,dict): raise TypeError('Expected mapping')
+        return Config(values).overlay(self.all())
