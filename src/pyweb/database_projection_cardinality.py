@@ -76,3 +76,68 @@ def projection_require_nonnull(query,columns,*,maximum=1000):
 def cardinality_report(query,columns,*,minimum=0,maximum=1000):
     rows=checked_projection(query,columns,minimum=minimum,maximum=maximum)
     return {'count':len(rows),'minimum':minimum,'maximum':maximum,'rows':rows}
+
+def projection_groups(query,columns,*,key,maximum=1000):
+    if not isinstance(columns,(list,tuple)) or key not in columns:
+        raise ValueError("key must be projected")
+    groups={}
+    for row in checked_projection(query,columns,maximum=maximum):
+        groups.setdefault(row[key],[]).append(row)
+    return {value:tuple(rows) for value,rows in groups.items()}
+
+
+def projection_group_counts(query,columns,*,key,maximum=1000):
+    return {value:len(rows) for value,rows in projection_groups(query,columns,key=key,maximum=maximum).items()}
+
+
+def projection_require_groups(query,columns,*,key,required,maximum=1000):
+    groups=projection_groups(query,columns,key=key,maximum=maximum)
+    if not set(required)<=groups.keys():
+        raise CardinalityError("required group absent")
+    return groups
+
+
+def projection_require_group_sizes(query,columns,*,key,minimum=1,maximum=1000,group_maximum=1000):
+    if type(minimum) is not int or type(group_maximum) is not int or not 0<=minimum<=group_maximum:
+        raise ValueError("invalid group bounds")
+    groups=projection_groups(query,columns,key=key,maximum=maximum)
+    if any(not minimum<=len(rows)<=group_maximum for rows in groups.values()):
+        raise CardinalityError("group size outside bounds")
+    return groups
+
+
+def projection_partition(query,columns,predicate,*,maximum=1000):
+    from .orm_tools import sync_call
+    matched,other=[],[]
+    for row in checked_projection(query,columns,maximum=maximum):
+        (matched if sync_call(predicate,row) else other).append(row)
+    return tuple(matched),tuple(other)
+
+
+def projection_require_predicate(query,columns,predicate,*,maximum=1000):
+    from .orm_tools import sync_call
+    rows=checked_projection(query,columns,maximum=maximum)
+    if any(sync_call(predicate,row) is not True for row in rows):
+        raise CardinalityError("projection predicate failed")
+    return rows
+
+
+def projection_distinct_values(query,column,*,maximum=1000):
+    return tuple(dict.fromkeys(projection_values(query,column,maximum=maximum)))
+
+
+def projection_require_values(query,column,expected,*,maximum=1000):
+    values=projection_distinct_values(query,column,maximum=maximum)
+    if set(values)!=set(expected):
+        raise CardinalityError("projection values mismatch")
+    return values
+
+
+def projection_count_nulls(query,columns,*,maximum=1000):
+    rows=checked_projection(query,columns,maximum=maximum)
+    return {column:sum(row[column] is None for row in rows) for column in columns}
+
+
+def projection_group_report(query,columns,*,key,maximum=1000):
+    counts=projection_group_counts(query,columns,key=key,maximum=maximum)
+    return {"groups":counts,"count":sum(counts.values()),"distinct":len(counts)}
