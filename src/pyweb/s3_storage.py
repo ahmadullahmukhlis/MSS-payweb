@@ -347,3 +347,69 @@ class S3Storage:
             raise ValueError('Expiry must be between 1 and 3600 seconds')
         return self.client.generate_presigned_url('get_object',
             Params={'Bucket': self.bucket, 'Key': self.key(name)}, ExpiresIn=expires, HttpMethod='GET')
+
+    def put_lines(self,name,lines,*,max_bytes=1048576):
+        def chunks():
+            for line in lines:
+                if not isinstance(line,str) or '\n' in line or '\r' in line: raise ValueError('Expected one line')
+                yield (line+'\n').encode('utf-8')
+        return self.put_stream(name,chunks(),max_bytes=max_bytes,content_type='text/plain')
+
+    def get_lines(self,name,*,max_bytes=1048576):
+        return self.get_text(name,max_bytes=max_bytes).splitlines()
+
+    def iter_lines(self,name,*,max_line_bytes=65536):
+        if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576: raise ValueError('Invalid line budget')
+        from contextlib import closing
+        with closing(self.open_read(name)) as body:
+            pending=bytearray()
+            while True:
+                chunk=body.read(65536)
+                if not chunk: break
+                parts=chunk.split(b'\n')
+                for i,part in enumerate(parts):
+                    if len(pending)+len(part)>max_line_bytes: raise ValueError('Storage line exceeds budget')
+                    pending.extend(part)
+                    if i<len(parts)-1:
+                        yield bytes(pending).decode('utf-8').removesuffix('\r')
+                        pending.clear()
+            if pending: yield bytes(pending).decode('utf-8').removesuffix('\r')
+
+    def put_json_lines(self,name,records,*,max_bytes=1048576):
+        from .json_serialization import dumps
+        return self.put_stream(name,((dumps(r)+'\n').encode('utf-8') for r in records),max_bytes=max_bytes,content_type='application/x-ndjson')
+
+    def get_json_lines(self,name,*,max_records=1000,max_bytes=1048576):
+        from .json_serialization import strict_lines
+        return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes)
+
+    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000):
+        from .json_serialization import strict_loads
+        if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
+        count=0
+        for line in self.iter_lines(name,max_line_bytes=max_line_bytes):
+            if not line.strip(): continue
+            count+=1
+            if count>max_records: raise ValueError('Too many records')
+            yield strict_loads(line,max_bytes=max_line_bytes)
+
+    def count_lines(self,name,*,max_line_bytes=65536,max_lines=100000):
+        if type(max_lines) is not int or not 1<=max_lines<=1000000: raise ValueError('Invalid line count')
+        count=0
+        for _ in self.iter_lines(name,max_line_bytes=max_line_bytes):
+            count+=1
+            if count>max_lines: raise ValueError('Too many lines')
+        return count
+
+    def read_line(self,name,index,*,max_line_bytes=65536):
+        from itertools import islice
+        from contextlib import closing
+        if type(index) is not int or not 0<=index<100000: raise ValueError('Invalid line index')
+        with closing(self.iter_lines(name,max_line_bytes=max_line_bytes)) as lines:
+            return next(islice(lines,index,index+1),None)
+
+    def is_empty_file(self,name):
+        return self.size(name)==0
+
+    def same_content(self,left,right):
+        return self.size(left)==self.size(right) and self.checksum(left)==self.checksum(right)
