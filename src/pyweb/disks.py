@@ -49,3 +49,58 @@ class Disks:
                     raise TypeError('Invalid storage disk')
                 self._instances[name] = disk
             return self._instances[name]
+
+    def default_name(self):
+        with self._lock: return self._default
+
+    def has(self,name):
+        self._validate_name(name)
+        with self._lock: return name in self._factories
+
+    def resolved(self,name):
+        self._validate_name(name)
+        with self._lock: return name in self._instances
+
+    def set_default(self,name):
+        self._validate_name(name)
+        with self._lock:
+            if name not in self._factories: raise KeyError(name)
+            self._default=name
+        return self
+
+    def register_if_missing(self,name,factory):
+        self._validate_name(name)
+        if not callable(factory): raise TypeError('Expected factory')
+        with self._lock:
+            if name in self._factories: return False
+            self.register(name,factory)
+            return True
+
+    def forget(self,name):
+        self._validate_name(name)
+        with self._lock:
+            if name not in self._instances: return False
+            del self._instances[name]
+            return True
+
+    def unregister(self,name):
+        self._validate_name(name)
+        with self._lock:
+            if name==self._default: raise ValueError('Cannot unregister the default disk')
+            if name not in self._factories: return False
+            self._factories.pop(name)
+            self._instances.pop(name,None)
+            return True
+
+    def resolved_names(self):
+        with self._lock: return tuple(sorted(self._instances))
+
+    def unresolved_names(self):
+        with self._lock: return tuple(sorted(set(self._factories)-set(self._instances)))
+
+    def disk_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or len(set(names))!=len(names): raise ValueError('Invalid disk selection')
+        with self._lock:
+            for name in names:
+                if not self.has(name): raise KeyError(name)
+            return {name:self.disk(name) for name in names}
