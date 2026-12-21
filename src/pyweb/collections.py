@@ -414,6 +414,48 @@ class Collection:
         return result
 
 
+    def map_indexed(self,fn):
+        return Collection(fn(i,v) for i,v in enumerate(self))
+
+    def filter_indexed(self,fn):
+        return Collection(v for i,v in enumerate(self) if fn(i,v))
+
+    def scan(self,fn,initial):
+        from itertools import accumulate
+        return Collection(islice(accumulate(self,fn,initial=initial),1,None))
+
+    def partition_at(self,index):
+        index=_count(index)
+        return self.take(index),self.skip(index)
+
+    def replace_at(self,index,value):
+        index=_count(index)
+        if index>=len(self): raise IndexError(index)
+        return Collection((*self._items[:index],value,*self._items[index+1:]))
+
+    def insert_at(self,index,value):
+        index=_count(index)
+        if index>len(self): raise IndexError(index)
+        return Collection((*self._items[:index],value,*self._items[index:]))
+
+    def remove_at(self,index):
+        index=_count(index)
+        if index>=len(self): raise IndexError(index)
+        return Collection((*self._items[:index],*self._items[index+1:]))
+
+    def rotate(self,steps=1):
+        if type(steps) is not int: raise TypeError('Expected integer')
+        if not self: return self
+        n=steps%len(self)
+        return Collection(self._items[n:]+self._items[:n])
+
+    def pairwise(self):
+        from itertools import pairwise
+        return Collection(pairwise(self))
+
+    def window_sums(self,size,step=1):
+        return Collection(sum(window) for window in self.sliding(size,step))
+
 def collect(items=()):return Collection(items)
 
 
