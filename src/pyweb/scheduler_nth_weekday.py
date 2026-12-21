@@ -17,3 +17,70 @@ def next_nth_weekday(after,weekday,n,*,inclusive=False):
         candidate=nth_weekday(year,month+1,weekday,n)
         if candidate is not None and (candidate>after or inclusive and candidate==after):return candidate
     return None
+
+
+def previous_nth_weekday(before,weekday,n,*,inclusive=False):
+    if type(before) is not date or type(inclusive) is not bool: raise ValueError('Invalid recurrence search')
+    nth_weekday(before.year,before.month,weekday,n)
+    for offset in range(24):
+        year,month=divmod(before.year*12+before.month-1-offset,12)
+        if year<1: return None
+        candidate=nth_weekday(year,month+1,weekday,n)
+        if candidate and (candidate<before or inclusive and candidate==before): return candidate
+    return None
+
+
+def monthly_weekdays(year,month,weekday):
+    return tuple(d for n in range(1,6) if (d:=nth_weekday(year,month,weekday,n)) is not None)
+
+
+def matches_nth_weekday(day,weekday,n):
+    if type(day) is not date: raise ValueError('Expected date')
+    return nth_weekday(day.year,day.month,weekday,n)==day
+
+
+def yearly_recurrences(year,weekday,n):
+    return tuple(d for month in range(1,13) if (d:=nth_weekday(year,month,weekday,n)) is not None)
+
+
+def recurrences_between(start,end,weekday,n,*,limit=1000):
+    if type(start) is not date or type(end) is not date or start>end or type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid range')
+    result=[]
+    day=next_nth_weekday(start,weekday,n,inclusive=True)
+    while day is not None and day<=end and len(result)<limit:
+        result.append(day)
+        day=next_nth_weekday(day,weekday,n)
+    return tuple(result)
+
+
+def next_recurrences(after,weekday,n,*,count=12):
+    if type(count) is not int or not 1<=count<=1000: raise ValueError('Invalid count')
+    result=[]
+    for _ in range(count):
+        after=next_nth_weekday(after,weekday,n)
+        if after is None: break
+        result.append(after)
+    return tuple(result)
+
+
+def recurrence_union(start,end,rules,*,limit=1000):
+    from itertools import islice
+    if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid limit')
+    rules=tuple(islice(rules,101))
+    if not 1<=len(rules)<=100: raise ValueError('Invalid rule count')
+    return tuple(sorted({d for weekday,n in rules for d in recurrences_between(start,end,weekday,n,limit=limit)})[:limit])
+
+
+def recurrence_position(day):
+    if type(day) is not date: raise ValueError('Expected date')
+    return (day.day-1)//7+1
+
+
+def is_last_weekday(day):
+    if type(day) is not date: raise ValueError('Expected date')
+    return day.day+7>calendar.monthrange(day.year,day.month)[1]
+
+
+def recurrence_neighbors(day,weekday,n):
+    return {'previous':previous_nth_weekday(day,weekday,n),'matches':matches_nth_weekday(day,weekday,n),'next':next_nth_weekday(day,weekday,n)}
+
