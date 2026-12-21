@@ -4,7 +4,7 @@ ACTIONS=frozenset(("NO ACTION","RESTRICT","CASCADE","SET NULL","SET DEFAULT"))
 
 def verify_actions(db,table,expected,*,schema=None):
     identifier(table)
-    if not isinstance(expected,dict) or not 1<=len(expected)<=100: raise ValueError("Invalid foreign key contract")
+    if not isinstance(expected,dict) or len(expected)>100: raise ValueError("Invalid foreign key contract")
     for columns,actions in expected.items():
         if not isinstance(columns,tuple) or not 1<=len(columns)<=32 or any(not isinstance(c,str) for c in columns) or len(set(columns))!=len(columns):
             raise ValueError("Invalid foreign key columns")
@@ -65,3 +65,58 @@ def require_no_delete_cascades(inventory):
     if delete_cascades(inventory):raise ValueError("Unexpected delete cascade")
     return True
 
+
+def foreign_key_action_inventory(db,table,*,schema=None):
+    return action_inventory(db,table,schema=schema)
+
+
+def action_contract(inventory):
+    if not isinstance(inventory,dict) or len(inventory)>100: raise ValueError('Invalid inventory')
+    result={}
+    for cols,actions in inventory.items():
+        if not isinstance(cols,tuple) or not cols or not isinstance(actions,dict) or set(actions)!={'ondelete','onupdate'}: raise ValueError('Invalid action row')
+        result[cols]={k:normalize_action(v) for k,v in actions.items()}
+    return result
+
+
+def action_inventory_document(inventory):
+    return [{'columns':list(k),**v} for k,v in sorted(action_contract(inventory).items())]
+
+
+def action_inventory_from_document(document):
+    if not isinstance(document,(list,tuple)) or len(document)>100: raise ValueError('Invalid document')
+    result={}
+    for row in document:
+        if not isinstance(row,dict) or set(row)!={'columns','ondelete','onupdate'} or not isinstance(row['columns'],list) or any(not isinstance(v,str) or not v for v in row['columns']): raise ValueError('Invalid action row')
+        key=tuple(row['columns'])
+        if key in result: raise ValueError('Duplicate foreign key')
+        result[key]={k:row[k] for k in ('ondelete','onupdate')}
+    return action_contract(result)
+
+
+def action_policy_violations(inventory,*,allowed_delete,allowed_update):
+    a,b=({normalize_action(v) for v in x} for x in (allowed_delete,allowed_update))
+    return tuple(k for k,v in action_contract(inventory).items() if v['ondelete'] not in a or v['onupdate'] not in b)
+
+
+def require_action_policy(inventory,**policy):
+    if action_policy_violations(inventory,**policy): raise ValueError('Referential action denied')
+    return inventory
+
+
+def foreign_key_action_batch(db,tables,*,schema=None):
+    if not isinstance(tables,(list,tuple)) or len(tables)>100 or len(set(tables))!=len(tables): raise ValueError('Invalid tables')
+    return {k:action_inventory(db,k,schema=schema) for k in tables}
+
+
+def foreign_key_action_gate(db,requirements,*,schema=None):
+    if not isinstance(requirements,dict) or len(requirements)>100: raise ValueError('Invalid requirements')
+    return lambda:all(not action_report(db,k,v,schema=schema)['mismatches'] for k,v in requirements.items())
+
+
+def action_destructive_keys(inventory):
+    return tuple(k for k,v in action_contract(inventory).items() if v['ondelete'] in ('CASCADE','SET NULL','SET DEFAULT'))
+
+
+def action_inventory_equal(before,after):
+    return action_contract(before)==action_contract(after)
