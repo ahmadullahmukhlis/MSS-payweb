@@ -29,3 +29,59 @@ def public_drift(expected,actual,*,fields=PUBLIC_FIELDS,critical=("environment",
             left,right=frozenset(left),frozenset(right)
         (changed if left!=right else unchanged).append(field)
     return ConfigDrift(tuple(changed),tuple(unchanged),tuple(f for f in changed if f in critical))
+
+
+def drift_document(drift):
+    if not isinstance(drift,ConfigDrift):raise TypeError('Expected drift')
+    return {'changed':list(drift.changed),'unchanged':list(drift.unchanged),'critical':list(drift.critical)}
+
+
+def drift_from_document(row):
+    if not isinstance(row,dict) or set(row)!={'changed','unchanged','critical'} or any(not isinstance(v,(list,tuple)) or len(v)>len(PUBLIC_FIELDS) or any(k not in PUBLIC_FIELDS for k in v) or len(set(v))!=len(v) for v in row.values()):raise ValueError('Invalid drift document')
+    a,b,c=(tuple(row[k]) for k in ('changed','unchanged','critical'))
+    if set(a)&set(b) or not set(c)<=set(a):raise ValueError('Inconsistent drift')
+    return ConfigDrift(a,b,c)
+
+
+def drift_require_ready(drift):
+    row=drift_from_document(drift_document(drift))
+    if not row.ready:raise RuntimeError('Critical configuration drift')
+    return row
+
+
+def drift_json(drift):
+    import json
+    return json.dumps(drift_document(drift_from_document(drift_document(drift))),sort_keys=True)
+
+
+def drift_fleet(expected,deployments,**options):
+    if not isinstance(deployments,dict) or len(deployments)>1000 or any(not isinstance(k,str) or not k for k in deployments):raise ValueError('Invalid deployment inventory')
+    return {k:public_drift(expected,v,**options) for k,v in deployments.items()}
+
+
+def drift_fleet_report(expected,deployments,**options):
+    rows=drift_fleet(expected,deployments,**options)
+    return {'ready':all(v.ready for v in rows.values()),'unready':tuple(k for k,v in rows.items() if not v.ready),'deployments':{k:drift_document(v) for k,v in rows.items()}}
+
+
+def drift_fleet_gate(expected,deployments,**options):
+    row=drift_fleet_report(expected,deployments,**options)
+    if not row['ready']:raise RuntimeError('Deployment configuration mismatch')
+    return row
+
+
+def drift_field_counts(expected,deployments,**options):
+    from collections import Counter
+    return dict(Counter(k for v in drift_fleet(expected,deployments,**options).values() for k in v.changed))
+
+
+def drift_public_gate(expected,actual,**options):
+    return drift_require_ready(public_drift(expected,actual,**options))
+
+
+def drift_health_check(expected,load,**options):
+    from .orm_tools import sync_call
+    if not callable(load):raise TypeError('Expected settings loader')
+    def check():
+        return public_drift(expected,sync_call(load),**options).ready
+    return check
