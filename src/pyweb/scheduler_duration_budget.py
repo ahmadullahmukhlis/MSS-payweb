@@ -77,3 +77,52 @@ class DurationBudget:
     def from_dict(cls,value):
         if not isinstance(value,dict) or set(value)!={'maximum_us'} or type(value['maximum_us']) is not int or not 1<=value['maximum_us']<=10**18: raise ValueError('Invalid duration document')
         return cls(timedelta(microseconds=value['maximum_us']))
+
+    def remaining_fraction(self,elapsed):
+        return self.remaining(elapsed)/self.maximum
+
+    def report(self,elapsed):
+        return {'remaining':self.remaining(elapsed),'exhausted':self.exhausted(elapsed),'overrun':self.overrun(elapsed)}
+
+    def allows_at(self,started,now,estimate):
+        if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
+        remaining=self.remaining_at(started,now)
+        return remaining>timedelta(0) and estimate<=remaining
+
+    def extend(self,extra):
+        if not isinstance(extra,timedelta) or extra<timedelta(0): raise ValueError('Invalid extension')
+        return DurationBudget(self.maximum+extra)
+
+    def reserve(self,elapsed,reserved):
+        remaining=self.require(elapsed,reserved)-reserved
+        if remaining<=timedelta(0): raise TimeoutError('No unreserved duration')
+        return DurationBudget(remaining)
+
+    def admit_prefix(self,elapsed,estimates):
+        from itertools import islice
+        rows=tuple(islice(estimates,1001))
+        if len(rows)>1000 or any(not isinstance(v,timedelta) or v<timedelta(0) for v in rows): raise ValueError('Invalid estimates')
+        remaining=self.remaining(elapsed);count=0
+        for estimate in rows:
+            if remaining<=timedelta(0) or estimate>remaining: break
+            count+=1;remaining-=estimate
+        return count
+
+    def sequence_report(self,elapsed,estimates):
+        from itertools import islice
+        rows=tuple(islice(estimates,1001));count=self.admit_prefix(elapsed,rows)
+        return {'admitted':rows[:count],'deferred':rows[count:],'remaining':self.remaining(elapsed+sum(rows[:count],timedelta(0)))}
+
+    def overrun_at(self,started,now):
+        from datetime import timezone
+        self.remaining_at(started,now)
+        return max(timedelta(0),now.astimezone(timezone.utc)-self.deadline(started))
+
+    def exhausted_at(self,started,now):
+        return self.remaining_at(started,now)==timedelta(0)
+
+    def require_sequence(self,elapsed,estimates):
+        from itertools import islice
+        rows=tuple(islice(estimates,1001))
+        if not self.fits_sequence(elapsed,rows): raise TimeoutError('Sequence exceeds duration budget')
+        return self.remaining(elapsed+sum(rows,timedelta(0)))
