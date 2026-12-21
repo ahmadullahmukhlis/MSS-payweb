@@ -78,3 +78,67 @@ def require_exact_methods(app,approved):
     if any(report.values()) or duplicate_methods(app):
         raise ValueError("Exact route policy failed")
     return report
+
+
+def mounted_method_pairs(app,*,limit=10000):
+    if type(limit) is not int or not 1<=limit<=100000:raise ValueError('Invalid route budget')
+    rows=[];visited=0
+    def walk(routes,prefix,ancestors,depth):
+        nonlocal visited
+        if depth>32:raise ValueError('Mount depth exceeded')
+        for route in routes:
+            visited+=1
+            if visited>limit:raise ValueError('Route budget exceeded')
+            if isinstance(route,APIRoute):
+                rows.extend((prefix+route.path,m) for m in sorted(route.methods or ()))
+                if len(rows)>limit:raise ValueError('Method budget exceeded')
+            elif isinstance(route,Mount):
+                if id(route) in ancestors:raise ValueError('Cyclic mount')
+                walk(route.routes,prefix+route.path,ancestors|{id(route)},depth+1)
+    walk(app.routes,'',set(),0)
+    return tuple(rows)
+
+
+def mounted_method_inventory(app,**options):
+    rows={}
+    for path,method in mounted_method_pairs(app,**options):rows.setdefault(path,set()).add(method)
+    return {k:tuple(sorted(v)) for k,v in sorted(rows.items())}
+
+
+def mounted_duplicate_methods(app,**options):
+    from collections import Counter
+    return tuple(sorted(k for k,v in Counter(mounted_method_pairs(app,**options)).items() if v>1))
+
+
+def mounted_exact_diff(app,approved,**options):
+    actual=set(mounted_method_pairs(app,**options));expected={(p,m) for p,ms in validate_approved(approved).items() for m in ms}
+    return {'missing':tuple(sorted(expected-actual)),'unexpected':tuple(sorted(actual-expected))}
+
+
+def mounted_policy_report(app,approved,**options):
+    return {**mounted_exact_diff(app,approved,**options),'duplicates':mounted_duplicate_methods(app,**options)}
+
+
+def require_mounted_policy(app,approved,**options):
+    report=mounted_policy_report(app,approved,**options)
+    if any(report.values()):raise ValueError('Mounted route policy failed')
+    return report
+
+
+def mounted_methods_for(app,path,**options):
+    if not isinstance(path,str) or not path.startswith('/'):raise ValueError('Invalid path')
+    return mounted_method_inventory(app,**options).get(path,())
+
+
+def mounted_write_pairs(app,**options):
+    return tuple(sorted(set((p,m) for p,m in mounted_method_pairs(app,**options) if m not in ('GET','HEAD','OPTIONS'))))
+
+
+def mounted_method_changes(previous,current,**options):
+    a=set(mounted_method_pairs(previous,**options));b=set(mounted_method_pairs(current,**options))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+
+def mounted_method_counts(app,**options):
+    from collections import Counter
+    return dict(sorted(Counter(m for p,m in mounted_method_pairs(app,**options)).items()))
