@@ -196,5 +196,5 @@ class RequestInput:
     def relative_path(self,key):
         from pathlib import PurePosixPath
         value=self.string(key)
-        if not value or len(value)>1024 or any(c in value for c in ('\\\\',':')) or any(ord(c)<32 or ord(c)==127 for c in value) or any(p in ('','.','..') for p in value.split('/')): raise ValueError('Invalid relative path')
+        if not value or len(value)>1024 or any(c in value for c in (chr(92),':')) or any(ord(c)<32 or ord(c)==127 for c in value) or any(p in ('','.','..') for p in value.split('/')): raise ValueError('Invalid relative path')
         return PurePosixPath(value)
