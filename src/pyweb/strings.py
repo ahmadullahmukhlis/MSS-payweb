@@ -143,3 +143,48 @@ class Str:
         offset = max(0, len(value)+start) if start < 0 else min(start, len(value))
         stop = len(value) if length is None else min(len(value), offset+length)
         return value[:offset] + character*(stop-offset) + value[stop:]
+
+    @staticmethod
+    def normalize(value,form='NFC'):
+        if form not in ('NFC','NFD','NFKC','NFKD'): raise ValueError('Invalid normalization')
+        return unicodedata.normalize(form,value)
+
+    @staticmethod
+    def ascii_fold(value):
+        return unicodedata.normalize('NFKD',value).encode('ascii','ignore').decode('ascii')
+
+    @staticmethod
+    def is_ascii(value):
+        return value.isascii()
+
+    @staticmethod
+    def words(value):
+        return tuple(_words(value))
+
+    @staticmethod
+    def word_count(value):
+        return len(_words(value))
+
+    @staticmethod
+    def headline(value):
+        return ' '.join(w[:1].upper()+w[1:].lower() for w in _words(value))
+
+    @staticmethod
+    def ucfirst(value):
+        return value[:1].upper()+value[1:]
+
+    @staticmethod
+    def lcfirst(value):
+        return value[:1].lower()+value[1:]
+
+    @staticmethod
+    def match_all(value,pattern,*,maximum=100):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid match budget')
+        return tuple(m.group(0) for m in islice(re.finditer(pattern,value),maximum))
+
+    @staticmethod
+    def truncate_bytes(value,maximum,*,encoding='utf-8'):
+        if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte limit')
+        if encoding!='utf-8': raise ValueError('Only UTF-8 supported')
+        return value.encode(encoding)[:maximum].decode(encoding,'ignore')
