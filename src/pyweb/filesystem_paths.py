@@ -33,3 +33,58 @@ def is_descendant(value, directory, *, inclusive=False):
         raise TypeError("Expected boolean inclusive flag")
     path, parent = _path(value), _path(directory)
     return (inclusive and path == parent) or parent in path.parents
+
+def path_parts(value):
+    return _path(value).parts
+
+def path_relative_to(value,directory):
+    path,parent=_path(value),_path(directory)
+    if path==parent or not path.is_relative_to(parent): raise ValueError("Not a child path")
+    return str(path.relative_to(parent))
+
+def path_common_parent(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError("Expected paths")
+    rows=tuple(islice(values,1001))
+    if not rows or len(rows)>1000: raise ValueError("Invalid path inventory")
+    parents=[_path(v).parts[:-1] for v in rows]
+    common=[]
+    for group in zip(*parents):
+        if len(set(group))!=1: break
+        common.append(group[0])
+    return "/".join(common) or None
+
+def path_ancestors(value):
+    return tuple(str(p) for p in _path(value).parents if str(p)!=".")
+
+def path_with_name(value,name):
+    new=_path(name)
+    if len(new.parts)!=1: raise ValueError("Expected filename")
+    return str(_path(value).with_name(new.name))
+
+def path_inventory(values,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000 or isinstance(values,(str,bytes)): raise ValueError("Invalid inventory policy")
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError("Too many paths")
+    normalized=tuple(map(normalize_relative,rows))
+    if len(set(normalized))!=len(normalized): raise ValueError("Duplicate path")
+    return normalized
+
+def path_by_suffix(values):
+    result={}
+    for value in path_inventory(values):
+        result.setdefault(suffix(value),[]).append(value)
+    return {k:tuple(v) for k,v in result.items()}
+
+def path_select_directory(values,directory):
+    directory=normalize_relative(directory)
+    return tuple(v for v in path_inventory(values) if is_descendant(v,directory))
+
+def path_missing_files(root,values):
+    return tuple(v for v in path_inventory(values) if not resolve_under(root,v).is_file())
+
+def path_require_files(root,values):
+    paths=tuple(resolve_under(root,v) for v in path_inventory(values))
+    if len(set(paths))!=len(paths) or any(not p.is_file() for p in paths): raise ValueError("Expected distinct existing files")
+    return paths

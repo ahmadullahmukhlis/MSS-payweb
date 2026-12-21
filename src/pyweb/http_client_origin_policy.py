@@ -72,3 +72,52 @@ class OriginPolicy:
             prepared.append(self.prepare_request(**entry))
         return tuple(client.request(method,url,**options) for method,url,options in prepared)
 
+    def as_document(self):
+        return {"origins":list(self.allowed_origins())}
+
+    @classmethod
+    def from_document(cls,row):
+        if not isinstance(row,dict) or set(row)!={"origins"} or not isinstance(row["origins"],list): raise ValueError("Invalid origin document")
+        return cls(row["origins"])
+
+    def intersect(self,other):
+        if not isinstance(other,OriginPolicy): raise TypeError("Expected origin policy")
+        return OriginPolicy(self.format_origin(v) for v in self.origins & other.origins)
+
+    def url_inventory(self,urls):
+        if not isinstance(urls,(list,tuple)) or len(urls)>100: raise ValueError("Invalid URL inventory")
+        return tuple(self.origin_report(v) for v in urls)
+
+    def request_plan(self,requests):
+        if not isinstance(requests,(list,tuple)) or not 1<=len(requests)<=100: raise ValueError("Invalid request batch")
+        result=[]
+        for row in requests:
+            if not isinstance(row,dict) or not {"method","url"}<=row.keys(): raise ValueError("Invalid request")
+            result.append(self.prepare_request(**row))
+        return tuple(result)
+
+    async def async_request_checked(self,client,method,url,**kwargs):
+        method,url,options=self.prepare_request(method,url,**kwargs)
+        return await client.request(method,url,**options)
+
+    async def async_request_many(self,client,requests):
+        plan=self.request_plan(requests)
+        results=[]
+        for method,url,options in plan: results.append(await client.request(method,url,**options))
+        return tuple(results)
+
+    def require_origin(self,url,origin):
+        if self.origin(self.check(url))!=self.origin(origin,base=True): raise PermissionError("Unexpected origin")
+        return url
+
+    def resolve_relative(self,origin,path):
+        from urllib.parse import urljoin
+        base=self.check(origin)
+        self.origin(base,base=True)
+        if not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or "\\" in path: raise ValueError("Expected relative absolute path")
+        return self.require_origin(urljoin(base,path),origin)
+
+    def changes(self,other):
+        if not isinstance(other,OriginPolicy): raise TypeError("Expected origin policy")
+        a,b=set(self.allowed_origins()),set(other.allowed_origins())
+        return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}

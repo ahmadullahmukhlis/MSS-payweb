@@ -66,3 +66,49 @@ def compare_envelopes(stored,current):
 def require_single_key(values):
     if not isinstance(values,(list,tuple)) or len(values)!=1:raise ValueError("Expected one idempotency key")
     return validate_key(values[0])
+
+def idempotency_key_from_scope(scope):
+    from itertools import islice
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    return require_single_key([v.decode("ascii") for k,v in rows if k.lower()==b"idempotency-key"])
+
+def idempotency_key_header(key):
+    return {"Idempotency-Key":validate_key(key)}
+
+def idempotency_new_key():
+    from uuid import uuid4
+    return uuid4().hex
+
+def envelope_validate(value):
+    import re
+    if not isinstance(value,dict) or set(value)!={"key","fingerprint"} or not isinstance(value["key"],str) or not re.fullmatch(r"idempotency:[a-f0-9]{64}",value["key"]): raise ValueError("Invalid envelope")
+    validate_digest(value["fingerprint"])
+    return dict(value)
+
+def envelope_with_query(method,path,body,*,principal,key,query,namespace="default"):
+    return {"key":scoped_key(principal,key,namespace),"fingerprint":query_fingerprint(method,path,body,principal=principal,query=query)}
+
+def envelope_binary(method,path,body,*,principal,key,namespace="default",media_type="application/octet-stream"):
+    return {"key":scoped_key(principal,key,namespace),"fingerprint":binary_fingerprint(method,path,body,principal=principal,media_type=media_type)}
+
+def envelope_decision(stored,current):
+    current=envelope_validate(current)
+    if stored is None: return "new"
+    return compare_envelopes(envelope_validate(stored),current)
+
+def envelope_require_replay(stored,current):
+    from fastapi import HTTPException
+    state=envelope_decision(stored,current)
+    if state=="conflict": raise HTTPException(409,"Idempotency key conflict")
+    if state=="different_key": raise ValueError("Different idempotency key")
+    return state=="match"
+
+def envelope_from_request(request,body,*,principal,namespace="default"):
+    key=idempotency_key_from_scope(request.scope)
+    return envelope_with_query(request.method,request.url.path,body,principal=principal,key=key,query=list(request.query_params.multi_items()),namespace=namespace)
+
+def idempotency_replay_headers(response,*,replayed):
+    if type(replayed) is not bool: raise ValueError("Invalid replay flag")
+    response.headers["Idempotency-Replayed"]="true" if replayed else "false"
+    return response

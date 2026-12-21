@@ -81,3 +81,42 @@ def filter_allowed_operators(columns,filters,policy):
 
 def filter_query_policy(statement,columns,filters,policy):
     return apply_filters(statement,columns,filter_allowed_operators(columns,filters,policy))
+
+def filter_policy(columns,operators):
+    if not isinstance(operators,dict) or any(k not in columns or not isinstance(v,(list,tuple,set,frozenset)) or not v or any(op not in filter_operators() for op in v) for k,v in operators.items()): raise ValueError("Invalid filter policy")
+    return {k:tuple(dict.fromkeys(v)) for k,v in operators.items()}
+
+def filter_policy_intersection(columns,left,right):
+    a,b=filter_policy(columns,left),filter_policy(columns,right)
+    return {k:tuple(v for v in ops if v in b.get(k,())) for k,ops in a.items() if any(v in b.get(k,()) for v in ops)}
+
+def filter_fields(columns,filters):
+    return tuple(dict.fromkeys(k for k,_,_ in filter_inventory(columns,filters)))
+
+def filter_documents(columns,filters):
+    return tuple({"field":k,"operator":op,"value":v} for k,op,v in filter_inventory(columns,filters))
+
+def filter_exclude_fields(columns,filters,excluded):
+    if not isinstance(excluded,(list,tuple,set,frozenset)) or any(k not in columns for k in excluded): raise ValueError("Invalid excluded fields")
+    return tuple(row for row in filter_inventory(columns,filters) if row[0] not in excluded)
+
+def filter_between(statement,columns,field,lower,upper):
+    if lower is None or upper is None or lower>upper: raise ValueError("Invalid interval")
+    return apply_filters(statement,columns,[(field,"gte",lower),(field,"lte",upper)])
+
+def filter_not_between(statement,columns,field,lower,upper):
+    if lower is None or upper is None or lower>upper: raise ValueError("Invalid interval")
+    return apply_any_filters(statement,columns,[(field,"lt",lower),(field,"gt",upper)])
+
+def filter_literal_contains(statement,columns,field,value,*,maximum=256):
+    if field not in columns or not isinstance(value,str) or not value or type(maximum) is not int or not 1<=maximum<=4096 or len(value)>maximum: raise ValueError("Invalid text filter")
+    return statement.where(columns[field].contains(value,autoescape=True))
+
+def filter_require_fields(columns,filters,required):
+    rows=filter_inventory(columns,filters)
+    if not isinstance(required,(list,tuple,set,frozenset)) or not set(required)<=set(filter_fields(columns,rows)): raise ValueError("Missing required filter")
+    return rows
+
+def filter_compile(columns,filters,policy):
+    rows=filter_allowed_operators(columns,filters,filter_policy(columns,policy))
+    return lambda statement:apply_filters(statement,columns,rows)

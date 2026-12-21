@@ -55,3 +55,51 @@ class EmbeddingContract:
     def collection_report(self,namespace):
         return {"collection":self.collection(namespace),"contract":self.as_dict(),"fingerprint":self.fingerprint()}
 
+    def vector_norm(self,vector):
+        from math import hypot,isfinite
+        result=hypot(*self.validate_vector(vector))
+        if not isfinite(result): raise ValueError('Vector norm overflow')
+        return result
+
+    def normalize_vector(self,vector):
+        rows=self.validate_vector(vector);norm=self.vector_norm(rows)
+        if norm==0: raise ValueError('Zero vector')
+        return tuple(v/norm for v in rows)
+
+    def cosine_similarity(self,left,right):
+        from math import fsum
+        a,b=map(self.normalize_vector,(left,right))
+        return max(-1.0,min(1.0,fsum(x*y for x,y in zip(a,b))))
+
+    def euclidean_distance(self,left,right):
+        from math import dist,isfinite
+        value=dist(self.validate_vector(left),self.validate_vector(right))
+        if not isfinite(value): raise ValueError('Distance overflow')
+        return value
+
+    def require_nonzero(self,vector):
+        rows=self.validate_vector(vector)
+        if not any(rows): raise ValueError('Zero vector')
+        return rows
+
+    def vector_digest(self,vector):
+        import struct
+        rows=self.validate_vector(vector)
+        return hashlib.sha256(b''.join(struct.pack('>d',v) for v in rows)).hexdigest()
+
+    def unique_vectors(self,vectors,*,limit=100):
+        rows=self.validate_vectors(vectors,limit=limit)
+        return tuple(dict.fromkeys(rows))
+
+    def vector_report(self,vector):
+        rows=self.validate_vector(vector)
+        return {'dimensions':len(rows),'norm':self.vector_norm(rows),'nonzero':sum(v!=0 for v in rows)}
+
+    def rank_vectors(self,query,vectors,*,limit=100):
+        rows=self.validate_vectors(vectors,limit=limit);query=self.require_nonzero(query)
+        return tuple(sorted(((i,self.cosine_similarity(query,v)) for i,v in enumerate(rows)),key=lambda x:(-x[1],x[0])))
+
+    def contract_changes(self,other):
+        if not isinstance(other,EmbeddingContract): raise TypeError('Expected contract')
+        a,b=self.as_dict(),other.as_dict()
+        return {k:(a[k],b[k]) for k in a if a[k]!=b[k]}

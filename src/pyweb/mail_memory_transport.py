@@ -99,3 +99,66 @@ class MemoryTransport:
 
     def report(self):
         with self._lock: return {'count':len(self._messages),'capacity':self.capacity,'bytes':sum(map(len,self._messages))}
+
+    def send_many(self,messages):
+        from itertools import islice
+        rows=tuple(islice(messages,self.capacity+1))
+        if len(rows)>self.capacity:
+            raise OverflowError("Mailbox full")
+        data=[]
+        for message in rows:
+            if not isinstance(message,EmailMessage):
+                raise TypeError("Expected EmailMessage")
+            raw=message.as_bytes(policy=policy.SMTP)
+            if len(raw)>self.max_message_bytes:
+                raise ValueError("Message exceeds budget")
+            data.append(raw)
+        with self._lock:
+            if len(self._messages)+len(data)>self.capacity:
+                raise OverflowError("Mailbox full")
+            self._messages.extend(data)
+        return len(data)
+
+    def message_at(self,index):
+        if type(index) is not int or index<0:
+            raise ValueError("Invalid message index")
+        with self._lock:
+            raw=self._messages[index]
+        return BytesParser(policy=policy.default).parsebytes(raw)
+
+    def message_ids(self):
+        return tuple(str(m["Message-ID"]) for m in self.messages() if m["Message-ID"] is not None)
+
+    def matching_message_id(self,identifier):
+        return tuple(m for m in self.messages() if m["Message-ID"] is not None and str(m["Message-ID"])==identifier)
+
+    def assert_unique_message_ids(self):
+        messages=self.messages()
+        ids=tuple(str(m["Message-ID"]) for m in messages if m["Message-ID"] is not None)
+        if len(ids)!=len(messages) or len(set(ids))!=len(ids):
+            raise AssertionError("Missing or duplicate Message-ID")
+
+    def assert_sender(self,address):
+        if not self.matching_sender(address):
+            raise AssertionError("Sender not found")
+
+    def assert_no_subject(self,subject):
+        if self.matching_subject(subject):
+            raise AssertionError("Unexpected subject")
+
+    def attachment_inventory(self):
+        return tuple(tuple(part.get_filename() for part in m.iter_attachments()) for m in self.messages())
+
+    def pop_first(self):
+        with self._lock:
+            raw=self._messages.pop(0) if self._messages else None
+        return BytesParser(policy=policy.default).parsebytes(raw) if raw is not None else None
+
+    def assert_html_contains(self,subject,text):
+        if not isinstance(text,str):
+            raise TypeError("Expected text")
+        for message in self.matching_subject(subject):
+            part=message.get_body(preferencelist=("html",))
+            if part is not None and text in part.get_content():
+                return
+        raise AssertionError("Expected HTML text not found")

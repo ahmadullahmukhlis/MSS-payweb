@@ -66,3 +66,50 @@ def primary_key_report(db,tables,*,schema=None):
     inventory=primary_key_inventory(db,tables,schema=schema)
     return {"inventory":inventory,"summary":primary_key_summary(inventory)}
 
+def validate_primary_key_inventory(inventory):
+    if not isinstance(inventory,Mapping) or len(inventory)>1000: raise ValueError('Invalid inventory')
+    result={}
+    for table,columns in inventory.items():
+        if not isinstance(table,str) or not table.strip(): raise ValueError('Invalid table')
+        if columns is not None and (not isinstance(columns,(tuple,list)) or len(columns)>128 or any(not isinstance(c,str) or not c.strip() for c in columns) or len(set(columns))!=len(columns)): raise ValueError('Invalid columns')
+        result[table]=None if columns is None else tuple(columns)
+    return result
+
+def primary_key_widths(inventory):
+    return {k:len(v) if v is not None else None for k,v in validate_primary_key_inventory(inventory).items()}
+
+def primary_key_counts(inventory):
+    return {k:len(v) for k,v in primary_key_summary(validate_primary_key_inventory(inventory)).items()}
+
+def tables_with_key_column(inventory,column):
+    if not isinstance(column,str) or not column: raise ValueError('Invalid column')
+    return tuple(sorted(k for k,v in validate_primary_key_inventory(inventory).items() if v is not None and column in v))
+
+def require_keyed_inventory(inventory):
+    inventory=validate_primary_key_inventory(inventory)
+    if keyless_tables(inventory) or missing_tables(inventory): raise ValueError('Missing primary keys')
+    return inventory
+
+def require_single_key_inventory(inventory):
+    inventory=require_keyed_inventory(inventory)
+    if composite_key_tables(inventory): raise ValueError('Composite key not permitted')
+    return inventory
+
+def primary_key_inventory_document(inventory):
+    return [{'table':k,'columns':None if v is None else list(v)} for k,v in sorted(validate_primary_key_inventory(inventory).items())]
+
+def primary_key_inventory_from_document(document):
+    if not isinstance(document,(tuple,list)) or len(document)>1000: raise ValueError('Invalid document')
+    result={}
+    for row in document:
+        if not isinstance(row,dict) or set(row)!={'table','columns'} or not isinstance(row['table'],str) or row['table'] in result: raise ValueError('Invalid row')
+        result[row['table']]=row['columns']
+    return validate_primary_key_inventory(result)
+
+def primary_key_contract_report(inventory,expected,*,ordered=True):
+    actual=validate_primary_key_inventory(inventory);expected=require_keyed_inventory(expected)
+    if type(ordered) is not bool: raise ValueError('Invalid ordering policy')
+    return {k:{'expected':v,'actual':actual.get(k)} for k,v in expected.items() if actual.get(k) is None or (actual[k]!=v if ordered else set(actual[k])!=set(v))}
+
+def primary_key_contract_ready(inventory,expected,*,ordered=True):
+    return not primary_key_contract_report(inventory,expected,ordered=ordered)

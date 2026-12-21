@@ -81,3 +81,79 @@ def resource_pipeline(container,resources,callbacks):
     from .orm_tools import sync_call
     if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(v) for v in callbacks): raise ValueError('Invalid callbacks')
     with managed_scope(container,require_resources(container,resources)) as values: return tuple(sync_call(v,values) for v in callbacks)
+
+from contextlib import AsyncExitStack,asynccontextmanager
+
+@asynccontextmanager
+async def async_managed_scope(container,resources):
+    rows=require_resources(container,resources)
+    with container.scope():
+        async with AsyncExitStack() as stack:
+            values={}
+            for key in rows:
+                manager=container.resolve(key)
+                if hasattr(manager,"__aenter__"): values[key]=await stack.enter_async_context(manager)
+                else: values[key]=stack.enter_context(manager)
+            yield values
+
+@asynccontextmanager
+async def async_resource_single(container,key):
+    async with async_managed_scope(container,[key]) as values: yield values[key]
+
+@asynccontextmanager
+async def async_resource_aliases(container,aliases):
+    if not isinstance(aliases,dict) or len(aliases)>100 or any(not isinstance(k,str) or not k for k in aliases): raise ValueError("Invalid aliases")
+    aliases=dict(aliases)
+    async with async_managed_scope(container,tuple(dict.fromkeys(aliases.values()))) as values: yield {k:values[v] for k,v in aliases.items()}
+
+async def async_resource_call(container,resources,callback):
+    from inspect import isawaitable
+    if not callable(callback): raise TypeError("Expected callback")
+    async with async_managed_scope(container,resources) as values:
+        result=callback(values)
+        return await result if isawaitable(result) else result
+
+async def async_resource_pipeline(container,resources,callbacks):
+    from inspect import isawaitable
+    if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(v) for v in callbacks): raise ValueError("Invalid callbacks")
+    async with async_managed_scope(container,resources) as values:
+        results=[]
+        for callback in callbacks:
+            result=callback(values);results.append(await result if isawaitable(result) else result)
+        return tuple(results)
+
+@asynccontextmanager
+async def async_resource_groups(container,groups):
+    if not isinstance(groups,dict): raise ValueError("Invalid groups")
+    rows={k:resource_inventory(v) for k,v in groups.items()}
+    keys=resource_group_keys(rows)
+    async with async_managed_scope(container,keys) as values: yield {k:{n:values[n] for n in group} for k,group in rows.items()}
+
+@asynccontextmanager
+async def async_resource_transform(container,resources,transforms):
+    from inspect import isawaitable
+    rows=resource_inventory(resources)
+    if not isinstance(transforms,dict) or not transforms.keys()<=set(rows) or any(not callable(v) for v in transforms.values()): raise ValueError("Invalid transforms")
+    async with async_managed_scope(container,rows) as values:
+        output={}
+        for k,v in values.items():
+            result=transforms[k](v) if k in transforms else v
+            output[k]=await result if isawaitable(result) else result
+        yield output
+
+def resource_dependency(container,resources):
+    rows=require_resources(container,resources)
+    def dependency():
+        with managed_scope(container,rows) as values: yield values
+    return dependency
+
+def async_resource_dependency(container,resources):
+    rows=require_resources(container,resources)
+    async def dependency():
+        async with async_managed_scope(container,rows) as values: yield values
+    return dependency
+
+async def async_resource_with_timeout(container,resources,callback,*,seconds):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0: raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds): return await async_resource_call(container,resources,callback)

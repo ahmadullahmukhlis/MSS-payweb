@@ -90,3 +90,53 @@ def require_precision_risk_report(db,table,expected,*,schema=None):
     if report["mismatches"]:
         raise ValueError("Numeric declaration mismatch")
     return report
+
+from decimal import Decimal
+
+def precision_maximum(precision,scale):
+    p,s=validate_precision(precision,scale)
+    return Decimal((0,(9,)*p,-s))
+
+def precision_quantum(precision,scale):
+    _,s=validate_precision(precision,scale)
+    return Decimal((0,(1,),-s))
+
+def precision_accepts(value,precision,scale):
+    from decimal import InvalidOperation
+    p,s=validate_precision(precision,scale)
+    if isinstance(value,bool) or not isinstance(value,(int,str,Decimal)): return False
+    try: d=Decimal(value)
+    except InvalidOperation: return False
+    if not d.is_finite(): return False
+    if not d: return True
+    parts=d.as_tuple();digits=list(parts.digits);exponent=parts.exponent
+    while digits and digits[-1]==0: digits.pop();exponent+=1
+    return exponent>=-s and len(digits)+exponent<=p-s
+
+def precision_integer_inventory(inventory):
+    return {k:integer_digits(*v) for k,v in validate_contract(inventory).items()}
+
+def precision_scale_inventory(inventory):
+    return {k:v[1] for k,v in validate_contract(inventory).items()}
+
+def precision_can_widen(before,after):
+    p,s=validate_precision(*before);q,t=validate_precision(*after)
+    return t>=s and q-t>=p-s
+
+def precision_widening_plan(before,after):
+    a,b=map(validate_contract,(before,after))
+    return {k:b[k] for k in a.keys()&b.keys() if a[k]!=b[k] and precision_can_widen(a[k],b[k])}
+
+def precision_capacity_report(before,after):
+    a,b=map(validate_contract,(before,after))
+    return {'removed':tuple(sorted(a.keys()-b.keys())),'added':tuple(sorted(b.keys()-a.keys())),'narrowed':tuple(sorted(k for k in a.keys()&b.keys() if not precision_can_widen(a[k],b[k])))}
+
+def precision_require_safe_change(before,after):
+    report=precision_capacity_report(before,after)
+    if report['removed'] or report['narrowed']: raise ValueError('Numeric capacity loss')
+    return report
+
+def precision_value_report(values,contract):
+    contract=validate_contract(contract)
+    if not isinstance(values,Mapping) or not values.keys()<=contract.keys(): raise ValueError('Invalid values')
+    return {k:precision_accepts(v,*contract[k]) for k,v in values.items()}

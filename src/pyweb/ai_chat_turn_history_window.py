@@ -105,3 +105,45 @@ def history_for_completion(messages,**limits):
     rows=history_window(messages,**limits)
     if rows[-1]['role']!='user': raise ValueError('Completion requires pending user turn')
     return rows
+
+def history_role_counts(messages,**limits):
+    from collections import Counter
+    system,turns=split_history(messages,**limits)
+    return dict(Counter(r['role'] for r in ([system] if system else [])+[r for t in turns for r in t]))
+
+def history_turn_sizes(messages,**limits):
+    return tuple(sum(len(r['content'].encode()) for r in turn) for turn in split_history(messages,**limits)[1])
+
+def history_system_bytes(messages,**limits):
+    system,_=split_history(messages,**limits)
+    return len(system['content'].encode()) if system else 0
+
+def history_complete_turns(messages,**limits):
+    return tuple(t for t in split_history(messages,**limits)[1] if len(t)==2)
+
+def history_pending_message(messages,**limits):
+    turn=latest_turn(messages,**limits)
+    return dict(turn[0]) if len(turn)==1 else None
+
+def history_total_bytes(messages,**limits):
+    system,turns=split_history(messages,**limits)
+    return (len(system['content'].encode()) if system else 0)+sum(len(r['content'].encode()) for t in turns for r in t)
+
+def history_require_complete(messages,**limits):
+    system,turns=split_history(messages,**limits)
+    if len(turns[-1])!=2: raise ValueError('Pending turn')
+    return ([system] if system else [])+[r for t in turns for r in t]
+
+def history_drop_pending(messages,**limits):
+    system,turns=split_history(messages,**limits)
+    if len(turns[-1])==1: turns=turns[:-1]
+    return ([system] if system else [])+[r for t in turns for r in t]
+
+def history_budget_capacity(messages,**options):
+    report=history_window_report(messages,**options)['report']
+    return {'bytes':report['remaining_bytes'],'messages':report['remaining_messages']}
+
+def history_require_no_truncation(messages,**options):
+    result=history_window_report(messages,**options)
+    if result['report']['dropped_messages']: raise ValueError('History truncated')
+    return result['messages']

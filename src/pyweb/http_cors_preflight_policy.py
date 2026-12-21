@@ -25,3 +25,50 @@ class CorsPolicyProvider(ServiceProvider):
     def boot(self,app):
         if app.settings.cors_origins:raise ValueError("Disable built-in CORS before installing policy")
         app.add_middleware(CORSMiddleware,**self.options)
+
+def cors_policy_document(provider):
+    if not isinstance(provider,CorsPolicyProvider): raise TypeError("Expected policy")
+    o=provider.options
+    return {"origins":tuple(o["allow_origins"]),"methods":tuple(o["allow_methods"]),"headers":tuple(o["allow_headers"]),"credentials":o["allow_credentials"],"max_age":o["max_age"]}
+
+def cors_policy_from_document(document):
+    if not isinstance(document,dict) or set(document)!={"origins","methods","headers","credentials","max_age"}: raise ValueError("Invalid document")
+    return CorsPolicyProvider(**document)
+
+def cors_origin_allowed(provider,origin):
+    return origin in cors_policy_document(provider)["origins"]
+
+def cors_method_allowed(provider,method):
+    if not isinstance(method,str) or not re.fullmatch(r"[A-Z]+",method): raise ValueError("Invalid method")
+    methods=cors_policy_document(provider)["methods"]
+    return method in methods or "*" in methods and method in ("DELETE","GET","HEAD","OPTIONS","PATCH","POST","PUT")
+
+def cors_header_names(values):
+    rows=_items(values,128)
+    if any(not re.fullmatch(r"[!#$%&'+.^_\x60|~0-9A-Za-z-]+",v) for v in rows): raise ValueError("Invalid header")
+    return tuple(dict.fromkeys(v.lower() for v in rows))
+
+def cors_headers_allowed(provider,headers):
+    requested=cors_header_names(headers)
+    allowed=set(v.lower() for v in cors_policy_document(provider)["headers"])|{"accept","accept-language","content-language","content-type"}
+    return "*" in allowed or set(requested)<=allowed
+
+def cors_preflight_report(provider,origin,method,headers=()):
+    a,b,c=cors_origin_allowed(provider,origin),cors_method_allowed(provider,method),cors_headers_allowed(provider,headers)
+    return {"allowed":a and b and c,"origin":a,"method":b,"headers":c}
+
+def cors_require_preflight(provider,origin,method,headers=()):
+    result=cors_preflight_report(provider,origin,method,headers)
+    if not result["allowed"]: raise PermissionError("CORS preflight denied")
+    return result
+
+def cors_policy_restrict(provider,*,origins,methods,headers):
+    old=cors_policy_document(provider)
+    proposed=CorsPolicyProvider(origins,methods=methods,headers=headers,credentials=old["credentials"],max_age=old["max_age"])
+    row=cors_policy_document(proposed)
+    if not set(row["origins"])<=set(old["origins"]) or not set(row["methods"])<=set(old["methods"]) or not set(v.lower() for v in row["headers"])<=set(v.lower() for v in old["headers"]): raise ValueError("CORS expansion forbidden")
+    return proposed
+
+def cors_policy_changes(before,after):
+    a,b=map(cors_policy_document,(before,after))
+    return {k:(a[k],b[k]) for k in a if a[k]!=b[k]}

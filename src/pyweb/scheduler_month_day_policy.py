@@ -84,3 +84,44 @@ def monthly_date_report(year,day,*,missing='skip'):
 def monthly_date_rule(day,*,missing='skip'):
     monthly_date(2000,1,day,missing=missing)
     return lambda value:monthly_date_matches(value,day,missing=missing)
+
+def monthly_date_count(start,end,day,**options):
+    return len(monthly_dates_between(start,end,day,**options))
+
+def monthly_date_first(start,end,day,**options):
+    return next(iter(monthly_dates_between(start,end,day,**options)),None)
+
+def monthly_date_last(start,end,day,**options):
+    rows=monthly_dates_between(start,end,day,**options)
+    return rows[-1] if rows else None
+
+def monthly_date_gaps(start,end,day,**options):
+    rows=monthly_dates_between(start,end,day,**options)
+    return tuple((y-x).days for x,y in zip(rows,rows[1:]))
+
+def monthly_date_intersection(start,end,left,right,**options):
+    return tuple(sorted(set(monthly_dates_between(start,end,left,**options))&set(monthly_dates_between(start,end,right,**options))))
+
+def monthly_date_exclusions(start,end,day,excluded,**options):
+    if not isinstance(excluded,(list,tuple,set,frozenset)) or len(excluded)>1000 or any(type(v) is not date for v in excluded): raise ValueError('Invalid excluded dates')
+    return tuple(d for d in monthly_dates_between(start,end,day,**options) if d not in excluded)
+
+def monthly_date_quarters(year,day,*,missing='skip'):
+    rows=yearly_monthly_dates(year,day,missing=missing)
+    return {q:tuple(v for v in rows if (v.month-1)//3+1==q) for q in range(1,5)}
+
+def monthly_date_require(value,day,*,missing='skip'):
+    if not monthly_date_matches(value,day,missing=missing): raise ValueError('Not a scheduled date')
+    return value
+
+def monthly_date_previous_delay(value,day,*,missing='skip'):
+    candidate=previous_monthly_date(value,day,missing=missing,inclusive=True)
+    return (value-candidate).days if candidate is not None else None
+
+def monthly_date_collision_report(start,end,days,*,missing='skip',maximum=1000):
+    if not isinstance(days,(list,tuple)) or not 1<=len(days)<=31 or len(set(days))!=len(days): raise ValueError('Invalid days')
+    result={}
+    for day in days:
+        for d in monthly_dates_between(start,end,day,missing=missing,maximum=maximum): result.setdefault(d,[]).append(day)
+        if len(result)>maximum: raise ValueError('Recurrence budget exceeded')
+    return {d:tuple(v) for d,v in sorted(result.items()) if len(v)>1}

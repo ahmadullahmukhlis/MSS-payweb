@@ -81,3 +81,64 @@ def bounded_text_parameter(params,name,maximum=256,default=None):
     if value is None:return default
     if len(value.encode("utf-8"))>maximum or any(ord(c)<32 or ord(c)==127 for c in value):raise HTTPException(400,"Invalid text parameter")
     return value
+
+def query_inventory(params,*,maximum=256):
+    if type(maximum) is not int or not 1<=maximum<=1024: raise ValueError("Invalid budget")
+    rows=tuple(islice(params.multi_items(),maximum+1))
+    if len(rows)>maximum: raise HTTPException(400,"Too many query parameters")
+    return rows
+
+def query_unknown(params,allowed):
+    allowed=_names(allowed)
+    return tuple(dict.fromkeys(k for k,_ in query_inventory(params) if k not in allowed))
+
+def query_missing(params,required):
+    required=_names(required)
+    seen={k for k,_ in query_inventory(params)}
+    return tuple(sorted(required-seen))
+
+def query_select(params,names):
+    names=_names(names)
+    return tuple((k,v) for k,v in query_inventory(params) if k in names)
+
+def query_without(params,names):
+    names=_names(names)
+    return tuple((k,v) for k,v in query_inventory(params) if k not in names)
+
+def query_decimal(params,name,default=None,*,minimum=None,maximum=None):
+    from decimal import Decimal,InvalidOperation
+    import re
+    raw=single_value(params,name)
+    if raw is None: return default
+    try:
+        if not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,12})?",raw): raise ValueError
+        value=Decimal(raw)
+        if (minimum is not None and value<Decimal(str(minimum))) or (maximum is not None and value>Decimal(str(maximum))): raise ValueError
+        return value
+    except (ValueError,InvalidOperation): raise HTTPException(400,"Invalid decimal parameter") from None
+
+def query_csv(params,name,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid CSV budget")
+    raw=single_value(params,name)
+    if raw is None: return ()
+    if len(raw)>8192: raise HTTPException(400,"Invalid CSV parameter")
+    rows=tuple(v.strip() for v in raw.split(",",maximum))
+    if len(rows)>maximum or any(not v for v in rows) or len(set(rows))!=len(rows): raise HTTPException(400,"Invalid CSV parameter")
+    return rows
+
+def query_ip(params,name,default=None):
+    from ipaddress import ip_address
+    raw=single_value(params,name)
+    if raw is None: return default
+    try:
+        if len(raw)>64 or "%" in raw: raise ValueError
+        return ip_address(raw)
+    except ValueError: raise HTTPException(400,"Invalid IP parameter") from None
+
+def query_page(params,*,default_size=20,maximum_size=100):
+    if type(default_size) is not int or type(maximum_size) is not int or not 1<=default_size<=maximum_size<=1000: raise ValueError("Invalid page policy")
+    return {"page":int_parameter(params,"page",1,minimum=1),"per_page":int_parameter(params,"per_page",default_size,minimum=1,maximum=maximum_size)}
+
+def query_encode(params,*,allowed):
+    from urllib.parse import urlencode
+    return urlencode(query_select(params,allowed))

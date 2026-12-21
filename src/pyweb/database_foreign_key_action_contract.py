@@ -120,3 +120,42 @@ def action_destructive_keys(inventory):
 
 def action_inventory_equal(before,after):
     return action_contract(before)==action_contract(after)
+
+def action_count(inventory):
+    return len(action_contract(inventory))
+
+def action_for_columns(inventory,columns):
+    if not isinstance(columns,(tuple,list)) or not columns: raise ValueError('Invalid columns')
+    return action_contract(inventory)[tuple(columns)]
+
+def action_update_cascades(inventory):
+    return keys_with_action(action_contract(inventory),'CASCADE',event='onupdate')
+
+def action_select_columns(inventory,column):
+    if not isinstance(column,str) or not column: raise ValueError('Invalid column')
+    return {k:v for k,v in action_contract(inventory).items() if column in k}
+
+def action_composite_keys(inventory):
+    return tuple(sorted(k for k in action_contract(inventory) if len(k)>1))
+
+def action_missing_keys(inventory,keys):
+    actual=action_contract(inventory)
+    if not isinstance(keys,(tuple,list)) or len(keys)>100: raise ValueError('Invalid key selection')
+    return tuple(k for k in map(tuple,keys) if k not in actual)
+
+def action_require_exact(inventory,expected):
+    actual,wanted=map(action_contract,(inventory,expected))
+    if actual!=wanted: raise ValueError('Action inventory mismatch')
+    return actual
+
+def action_policy_report(inventory,*,allowed_delete,allowed_update):
+    actual=action_contract(inventory);bad=action_policy_violations(actual,allowed_delete=allowed_delete,allowed_update=allowed_update)
+    return {'count':len(actual),'violations':bad,'valid':not bad}
+
+def action_diff_report(previous,current):
+    a,b=map(action_contract,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def action_require_no_update_cascades(inventory):
+    if action_update_cascades(inventory): raise ValueError('Unexpected update cascade')
+    return action_contract(inventory)

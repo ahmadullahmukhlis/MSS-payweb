@@ -85,3 +85,51 @@ class TimingRecorder:
     def report(self):
         return {**timing_report(tuple(self.rows)),"dropped":self.dropped}
 
+def completed_observations(rows):
+    return tuple(r for r in validate_observations(rows) if r["completed"])
+
+def failed_observations(rows):
+    return tuple(r for r in validate_observations(rows) if r["status"] is None or r["status"]>=500 or not r["completed"])
+
+def method_reports(rows):
+    groups={}
+    for row in validate_observations(rows): groups.setdefault(row["method"],[]).append(row)
+    return {k:timing_report(v) for k,v in groups.items()}
+
+def latency_extremes(rows):
+    values=[r["elapsed_ms"] for r in validate_observations(rows)]
+    return {"min_ms":min(values),"max_ms":max(values)} if values else {"min_ms":None,"max_ms":None}
+
+def timing_success_rate(rows):
+    rows=validate_observations(rows)
+    return (len(rows)-len(failed_observations(rows)))/len(rows) if rows else None
+
+def timing_slo(rows,*,maximum_ms,target):
+    if type(maximum_ms) not in (float,int) or not isfinite(maximum_ms) or maximum_ms<0 or type(target) not in (float,int) or not 0<=target<=1: raise ValueError("Invalid SLO")
+    rows=validate_observations(rows)
+    good=sum(r["completed"] and r["status"] is not None and r["status"]<500 and r["elapsed_ms"]<=maximum_ms for r in rows)
+    ratio=good/len(rows) if rows else None
+    return {"total":len(rows),"good":good,"ratio":ratio,"met":ratio>=target if ratio is not None else None}
+
+def route_slo(rows,*,maximum_ms,target):
+    groups={}
+    for row in validate_observations(rows): groups.setdefault((row["method"],row["route"]),[]).append(row)
+    return {k:timing_slo(v,maximum_ms=maximum_ms,target=target) for k,v in groups.items()}
+
+def timing_histogram(rows,bounds):
+    if not isinstance(bounds,(list,tuple)) or len(bounds)>100 or any(type(v) not in (float,int) or not isfinite(v) or v<0 for v in bounds) or any(a>=b for a,b in zip(bounds,bounds[1:])): raise ValueError("Invalid histogram bounds")
+    from bisect import bisect_left
+    counts=[0]*(len(bounds)+1)
+    for row in validate_observations(rows): counts[bisect_left(bounds,row["elapsed_ms"])]+=1
+    return tuple(zip((*bounds,None),counts))
+
+def recorder_snapshot(recorder):
+    if not isinstance(recorder,TimingRecorder): raise TypeError("Expected recorder")
+    return tuple(dict(r) for r in recorder.rows)
+
+def recorder_drain(recorder):
+    rows=recorder_snapshot(recorder)
+    dropped=recorder.dropped
+    recorder.rows.clear()
+    recorder.dropped=0
+    return {"rows":rows,"dropped":dropped}

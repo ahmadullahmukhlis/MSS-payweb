@@ -26,3 +26,74 @@ def include_tree(paths,*,maximum=100,max_depth=8):
         for segment in segments:
             node=node.setdefault(segment,{})
     return tree
+
+def include_header(paths,allowed,*,maximum=20,max_depth=3):
+    from itertools import islice
+    if isinstance(paths,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid include inventory")
+    rows=tuple(islice(paths,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,str) or "," in v or v!=v.strip() for v in rows): raise ValueError("Invalid include inventory")
+    value=",".join(rows)
+    parse_includes(value,allowed,maximum=maximum,max_depth=max_depth)
+    return value
+
+def include_union(left,right,allowed):
+    return include_header(dict.fromkeys((*parse_includes(left,allowed),*parse_includes(right,allowed))),allowed)
+
+def include_difference(left,right,allowed):
+    excluded=set(parse_includes(right,allowed))
+    return include_header((v for v in parse_includes(left,allowed) if v not in excluded),allowed)
+
+def include_roots(value,allowed):
+    return tuple(dict.fromkeys(v.split(".")[0] for v in parse_includes(value,allowed)))
+
+def include_ancestors(value,allowed):
+    result={}
+    for path in parse_includes(value,allowed):
+        parts=path.split(".")
+        result[path]=tuple(".".join(parts[:n]) for n in range(1,len(parts)))
+    return result
+
+def include_require(value,allowed,required):
+    paths=parse_includes(value,allowed)
+    needed=parse_includes(include_header(required,allowed),allowed)
+    if not set(needed)<=set(paths): raise ValueError("Required includes missing")
+    return paths
+
+def include_from_headers(values,allowed):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError("Expected headers")
+    rows=tuple(islice(values,2))
+    if len(rows)>1: raise ValueError("Ambiguous includes")
+    return parse_includes(rows[0] if rows else "",allowed)
+
+def include_plan(value,allowed):
+    paths=parse_includes(value,allowed)
+    return {"paths":paths,"tree":include_tree(paths),"roots":include_roots(value,allowed)}
+
+def include_project(resource,value,allowed,*,maximum=1000):
+    from collections.abc import Mapping
+    if not isinstance(resource,Mapping) or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid projection")
+    tree=include_tree(parse_includes(value,allowed))
+    budget=maximum
+    def project(node,selection):
+        nonlocal budget
+        budget-=1
+        if budget<0: raise ValueError("Include budget exceeded")
+        if node is None: return None
+        if isinstance(node,(list,tuple)):
+            if len(node)>budget: raise ValueError("Include budget exceeded")
+            return [project(row,selection) for row in node]
+        if not isinstance(node,Mapping): raise ValueError("Expected relationship mapping")
+        return {k:project(node[k],v) if v else node[k] for k,v in selection.items() if k in node}
+    return project(resource,tree)
+
+def include_dependency(allowed):
+    from fastapi import Request,HTTPException
+    from itertools import islice
+    if isinstance(allowed,(str,bytes)): raise ValueError("Expected allowlist")
+    allowed=tuple(islice(allowed,1001))
+    if len(allowed)>1000: raise ValueError("Allowlist budget exceeded")
+    def dependency(request:Request):
+        try: return include_from_headers(request.query_params.getlist("include"),allowed)
+        except ValueError: raise HTTPException(400,"Invalid includes") from None
+    return dependency

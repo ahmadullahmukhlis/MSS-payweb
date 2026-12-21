@@ -125,3 +125,56 @@ def embed_authorized_validated(provider,texts,*,actor,authorize,dimension,**limi
     rows=prepare_batch(texts,**limits)
     if actor is None or not callable(authorize) or any(authorize(actor,t) is not True for t in rows):raise PermissionError('Embedding denied')
     return embed_validated_batch(provider,rows,dimension=dimension,**limits)
+
+def input_batch_sizes(texts,**limits):
+    return tuple(map(input_bytes,prepare_batch(texts,**limits)))
+
+def input_batch_remaining(texts,*,max_total=1048576,**limits):
+    return max_total-sum(input_batch_sizes(texts,max_total=max_total,**limits))
+
+def input_duplicate_indices(texts,**limits):
+    seen=set();result=[]
+    for i,v in enumerate(prepare_batch(texts,**limits)):
+        if v in seen: result.append(i)
+        seen.add(v)
+    return tuple(result)
+
+def input_require_distinct(texts,**limits):
+    rows=prepare_batch(texts,**limits)
+    if len(rows)!=len(set(rows)): raise ValueError('Duplicate inputs')
+    return rows
+
+def input_batch_groups(texts,**limits):
+    result={}
+    for i,v in enumerate(prepare_batch(texts,**limits)): result.setdefault(v,[]).append(i)
+    return tuple(tuple(v) for v in result.values())
+
+def input_batch_partition(texts,*,batch_bytes,max_items=100,**limits):
+    validate_byte_budget(batch_bytes);rows=prepare_batch(texts,max_items=max_items,**limits);result=[];current=[];size=0
+    for row in rows:
+        n=input_bytes(row)
+        if n>batch_bytes: raise ValueError('Item exceeds batch size')
+        if size+n>batch_bytes: result.append(tuple(current));current=[];size=0
+        current.append(row);size+=n
+    if current: result.append(tuple(current))
+    return tuple(result)
+
+def input_batch_digest(texts,**limits):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(input_batch_digests(texts,**limits),separators=(',',':')).encode()).hexdigest()
+
+def input_require_digest(texts,expected,**limits):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid digest')
+    actual=input_batch_digest(texts,**limits)
+    if not hmac.compare_digest(actual,expected): raise ValueError('Digest mismatch')
+    return actual
+
+def embedding_batch_dimension_report(vectors,*,dimension,max_items=100):
+    rows=embedding_vectors(vectors,dimension=dimension,max_items=max_items)
+    return {'count':len(rows),'dimension':dimension,'zero_vectors':tuple(i for i,v in enumerate(rows) if not any(v))}
+
+def embed_partitioned(provider,texts,*,dimension,batch_bytes,**limits):
+    groups=input_batch_partition(texts,batch_bytes=batch_bytes,**limits)
+    if type(dimension) is not int or not 1<=dimension<=8192: raise ValueError('Invalid dimension')
+    return tuple(embedding_vector(provider.embed(v),dimension=dimension) for group in groups for v in group)

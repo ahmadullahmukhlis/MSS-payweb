@@ -82,3 +82,52 @@ class InvoiceStates:
                 changed=session.execute(update(InvoiceLifecycle).where(InvoiceLifecycle.identity==plan["identity"],InvoiceLifecycle.status==plan["expected"],InvoiceLifecycle.revision==plan["revision"]).values(status=plan["target"],revision=plan["revision"]+1)).rowcount
                 if changed!=1:raise RuntimeError("Invoice revision conflict")
         return len(plans)
+
+    def invoice_transition_edges(self):
+        return tuple((a,b) for a in self.known_states() for b in self.allowed_targets(a))
+
+    def invoice_terminal_states(self):
+        return tuple(a for a in self.known_states() if self.is_terminal(a))
+
+    def invoice_predecessors(self,status):
+        self.allowed_targets(status)
+        return tuple(a for a in self.known_states() if self.can_transition(a,status))
+
+    def invoice_reachable_states(self,status):
+        self.allowed_targets(status);pending=[status];seen={status}
+        while pending:
+            for target in self.allowed_targets(pending.pop(0)):
+                if target not in seen: seen.add(target);pending.append(target)
+        return tuple(sorted(seen-{status}))
+
+    def invoice_transition_path(self,status,target):
+        self.allowed_targets(status);self.allowed_targets(target);pending=[(status,)];seen={status}
+        while pending:
+            path=pending.pop(0)
+            if path[-1]==target: return path
+            for node in self.allowed_targets(path[-1]):
+                if node not in seen: seen.add(node);pending.append((*path,node))
+        return None
+
+    def invoice_transition_distance(self,status,target):
+        path=self.invoice_transition_path(status,target)
+        return len(path)-1 if path else None
+
+    def invoice_validate_path(self,path):
+        if not isinstance(path,(tuple,list)) or not 1<=len(path)<=100: raise ValueError('Invalid transition path')
+        for status in path: self.allowed_targets(status)
+        if any(not self.can_transition(a,b) for a,b in zip(path,path[1:])): raise ValueError('Forbidden transition')
+        return tuple(path)
+
+    def invoice_graph_report(self):
+        return {'states':self.known_states(),'edges':self.invoice_transition_edges(),'terminal':self.invoice_terminal_states()}
+
+    def invoice_validate_plan(self,plan):
+        if not isinstance(plan,dict) or set(plan)!={'identity','expected','target','revision'}: raise ValueError('Invalid transition plan')
+        _identity(plan['identity'])
+        if not self.can_transition(plan['expected'],plan['target']) or type(plan['revision']) is not int or not 0<=plan['revision']<2**31-1: raise ValueError('Invalid transition plan')
+        return dict(plan)
+
+    def invoice_plan_preview(self,plan):
+        plan=self.invoice_validate_plan(plan)
+        return {'identity':plan['identity'],'status':plan['target'],'revision':plan['revision']+1,'terminal':self.is_terminal(plan['target'])}

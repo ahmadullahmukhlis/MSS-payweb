@@ -122,3 +122,48 @@ class JsonCache:
 
     def with_budget(self,max_bytes):
         return JsonCache(self.cache,max_bytes=max_bytes)
+
+    def object_keys(self,key):
+        return tuple(self.get_object(key))
+
+    def object_has(self,key,field):
+        if not isinstance(field,str): raise TypeError('Expected field')
+        return field in self.get_object(key)
+
+    def object_missing(self,key,fields):
+        if not isinstance(fields,(tuple,list)) or len(fields)>1000 or any(not isinstance(v,str) for v in fields): raise ValueError('Invalid fields')
+        row=self.get_object(key)
+        return tuple(v for v in dict.fromkeys(fields) if v not in row)
+
+    def array_length(self,key):
+        return len(self.get_array(key))
+
+    def array_slice(self,key,start,stop):
+        if type(start) is not int or type(stop) is not int or not 0<=start<=stop<=10000: raise ValueError('Invalid slice')
+        return self.get_array(key)[start:stop]
+
+    def document_report(self,key):
+        if not self.contains(key): return {'found':False,'bytes':None,'type':None}
+        value=self.get(key)
+        return {'found':True,'bytes':self.encoded_size(key),'type':type(value).__name__}
+
+    def present_keys(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys): raise ValueError('Invalid keys')
+        return tuple(k for k in dict.fromkeys(keys) if self.contains(k))
+
+    def require_many(self,keys):
+        present=self.present_keys(keys)
+        if set(present)!=set(keys): raise KeyError('Cache value missing')
+        return self.get_many(list(present))
+
+    def size_inventory(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys): raise ValueError('Invalid keys')
+        return {k:self.encoded_size(k) for k in dict.fromkeys(keys)}
+
+    def validate_document(self,key,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError('Expected predicate')
+        if not self.contains(key): raise KeyError(key)
+        value=self.get(key)
+        if sync_call(predicate,value) is not True: raise ValueError('Document rejected')
+        return value

@@ -84,3 +84,54 @@ def recipient_authorized_batches(recipients,*,authorize,size=50,maximum=10000):
     if not callable(authorize): raise TypeError('Expected recipient policy')
     rows=recipient_inventory(recipients,maximum=maximum)
     return recipient_batches((v for v in rows if sync_call(authorize,v) is True),size=size,maximum=maximum)
+
+def recipient_domains(recipients,**options):
+    return tuple(recipient_domain_counts(recipients,**options))
+
+def recipient_difference(left,right):
+    return recipient_changes(left,right)["removed"]
+
+def recipient_union(left,right,*,maximum=10000):
+    from itertools import chain
+    if isinstance(left,(str,bytes)) or isinstance(right,(str,bytes)): raise ValueError("Expected recipient inventory")
+    return recipient_inventory(chain(left,right),maximum=maximum)
+
+def recipient_excluded_domains(recipients,domains,*,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    excluded=set(recipient_domain_filter(rows,domains,maximum=maximum))
+    return tuple(v for v in rows if v not in excluded)
+
+def recipient_require_domains(recipients,domains,*,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    selected=recipient_domain_filter(rows,domains,maximum=maximum)
+    if len(rows)!=len(selected): raise ValueError("Recipient domain not admitted")
+    return rows
+
+def recipient_batch_index(recipients,*,size=50,maximum=10000):
+    return tuple({"batch":i,"recipients":rows} for i,rows in enumerate(recipient_batches(recipients,size=size,maximum=maximum),1))
+
+def recipient_batch_resume(recipients,offset,*,size=50,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    if type(offset) is not int or not 0<=offset<=len(rows): raise ValueError("Invalid recipient offset")
+    return recipient_batches(rows[offset:],size=size,maximum=maximum)
+
+def recipient_authorized_plan(recipients,*,authorize,maximum=10000):
+    from .orm_tools import sync_call
+    if not callable(authorize): raise TypeError("Expected recipient policy")
+    allowed,denied=[],[]
+    for row in recipient_inventory(recipients,maximum=maximum):
+        decision=sync_call(authorize,row)
+        if type(decision) is not bool: raise TypeError("Expected boolean authorization")
+        (allowed if decision else denied).append(row)
+    return {"allowed":tuple(allowed),"denied":tuple(denied)}
+
+def recipient_dispatch_batches(recipients,*,authorize,dispatch,size=50,maximum=10000):
+    from .orm_tools import sync_call
+    if not callable(dispatch): raise TypeError("Expected dispatcher")
+    plan=recipient_authorized_plan(recipients,authorize=authorize,maximum=maximum)
+    if plan["denied"]: raise PermissionError("Recipient denied")
+    return tuple(sync_call(dispatch,batch) for batch in recipient_batches(plan["allowed"],size=size,maximum=maximum))
+
+def recipient_plan_digest(recipients,*,maximum=10000):
+    from .json_serialization import json_digest
+    return json_digest(list(recipient_inventory(recipients,maximum=maximum)))

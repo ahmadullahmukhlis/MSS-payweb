@@ -141,3 +141,44 @@ def registry_report(events):
     rows=listener_inventory(events)
     from collections import Counter
     return {"count":len(rows),"events":dict(Counter(r["event"] for r in rows)),"once":sum(r["once"] for r in rows)}
+
+def listener_token_inventory(events):
+    return tuple(r['token'] for r in listener_inventory(events))
+
+def listener_once_inventory(events):
+    return tuple(r for r in listener_inventory(events) if r['once'])
+
+def listener_event_exists(events,event):
+    return bool(listener_inventory(events,event))
+
+def listener_priority_range(events,event):
+    rows=listener_inventory(events,event)
+    return (min(r['priority'] for r in rows),max(r['priority'] for r in rows)) if rows else None
+
+def listener_capacity_report(events):
+    with events._lock: return {'maximum':events.maximum,'used':len(events._listeners),'remaining':events.remaining_capacity()}
+
+def listener_require_events(events,names):
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid events')
+    if not set(names)<=set(event_names(events)): raise ValueError('Required event missing')
+    return tuple(names)
+
+def listener_select_tokens(events,tokens):
+    if not isinstance(tokens,(list,tuple)) or len(tokens)>1000 or any(type(t) is not int or t<1 for t in tokens): raise ValueError('Invalid tokens')
+    return tuple(r for r in listener_inventory(events) if r['token'] in tokens)
+
+def listener_require_capacity(events,count):
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    if count>events.remaining_capacity(): raise RuntimeError('Listener capacity exceeded')
+    return count
+
+def listener_remove_once(events,event,*,confirmed=False):
+    if confirmed is not True: raise PermissionError('Confirmation required')
+    with events._lock:
+        tokens=[r['token'] for r in listener_inventory(events,event) if r['once']]
+        return tuple(t for t in tokens if events.remove(t))
+
+def listener_registry_contract(events,expected):
+    if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<0 for k,v in expected.items()): raise ValueError('Invalid contract')
+    actual=listener_counts(events)
+    return {k:{'expected':v,'actual':actual.get(k,0)} for k,v in expected.items() if actual.get(k,0)!=v}

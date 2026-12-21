@@ -92,3 +92,52 @@ def embedding_manifest_require_no_removals(before,after,**limits):
     plan=embedding_manifest_changes(before,after,**limits)
     if plan['delete']:raise ValueError('Unexpected embedding removals')
     return plan
+
+def embedding_ids(records,**policy):
+    return tuple(sorted(embedding_inventory(records,**policy)))
+
+def embedding_count(records,**policy):
+    return embedding_digest(records,**policy)['count']
+
+def embedding_text_sizes(records,**policy):
+    return {k:len(v['text'].encode('utf-8')) for k,v in embedding_inventory(records,**policy).items()}
+
+def embedding_require_ids(records,required,**policy):
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(k,str) or not k for k in required): raise ValueError('Invalid identities')
+    actual=embedding_ids(records,**policy)
+    if not set(required)<=set(actual): raise ValueError('Missing embedding identity')
+    return actual
+
+def embedding_manifest_counts(before,after,**policy):
+    return {k:len(v) for k,v in embedding_inventory_delta(before,after,**policy).items()}
+
+def embedding_require_unchanged(before,after,**policy):
+    delta=embedding_inventory_delta(before,after,**policy)
+    if any(delta[k] for k in ('added','removed','changed')): raise ValueError('Inventory changed')
+    return delta['unchanged']
+
+def embedding_validate_manifest(manifest):
+    import re
+    if not isinstance(manifest,dict) or set(manifest)!={'inventory','records'}: raise ValueError('Invalid manifest')
+    i,r=manifest['inventory'],manifest['records']
+    if not isinstance(i,dict) or set(i)!={'sha256','count','dimension'} or type(i['count']) is not int or not 0<=i['count']<=10000 or type(i['dimension']) is not int or not 1<=i['dimension']<=8192 or not isinstance(i['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',i['sha256']) or not isinstance(r,dict) or len(r)!=i['count'] or any(not isinstance(k,str) or not 1<=len(k)<=256 or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for k,v in r.items()): raise ValueError('Invalid manifest')
+    return {'inventory':dict(i),'records':dict(sorted(r.items()))}
+
+def embedding_manifest_parse(raw,*,maximum=2097152):
+    if type(maximum) is not int or not 1<=maximum<=16777216 or not isinstance(raw,str) or len(raw.encode())>maximum: raise ValueError('Manifest budget exceeded')
+    def pairs(values):
+        result={}
+        for k,v in values:
+            if k in result: raise ValueError('Duplicate manifest field')
+            result[k]=v
+        return result
+    return embedding_validate_manifest(json.loads(raw,object_pairs_hook=pairs))
+
+def embedding_manifest_diff(before,after):
+    a,b=map(embedding_validate_manifest,(before,after))
+    if a['inventory']['dimension']!=b['inventory']['dimension']: raise ValueError('Dimension mismatch')
+    x,y=a['records'],b['records']
+    return {'added':tuple(sorted(y.keys()-x.keys())),'removed':tuple(sorted(x.keys()-y.keys())),'changed':tuple(sorted(k for k in x.keys()&y.keys() if x[k]!=y[k]))}
+
+def embedding_manifest_gate(records,raw,**policy):
+    return embedding_verify_manifest(records,embedding_manifest_parse(raw),**policy)

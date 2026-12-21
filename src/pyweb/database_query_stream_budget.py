@@ -99,3 +99,59 @@ def stream_csv(session,statement,**options):
             csv.writer(output,lineterminator='\n').writerow(row)
             yield output.getvalue()
     finally: rows.close()
+
+def stream_exists(session,statement,**options):
+    sentinel=object()
+    return stream_first(session,statement,sentinel,**options) is not sentinel
+
+def stream_last(session,statement,default=None,**options):
+    return stream_reduce(session,statement,lambda _,row:row,default,**options)
+
+def stream_take(session,statement,count,**options):
+    from itertools import islice
+    if type(count) is not int or not 0<=count<=10000: raise ValueError('Invalid take count')
+    rows=stream_rows(session,statement,**options)
+    try: return tuple(islice(rows,count))
+    finally: rows.close()
+
+def stream_any(session,statement,predicate,**options):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    rows=stream_rows(session,statement,**options)
+    try: return any(sync_call(predicate,row) is True for row in rows)
+    finally: rows.close()
+
+def stream_all(session,statement,predicate,**options):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    rows=stream_rows(session,statement,**options)
+    try: return all(sync_call(predicate,row) is True for row in rows)
+    finally: rows.close()
+
+def stream_count_matching(session,statement,predicate,**options):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    return stream_reduce(session,statement,lambda n,row:n+int(sync_call(predicate,row) is True),0,**options)
+
+def stream_scalar_sum(session,statement,**options):
+    return stream_reduce(session,statement,lambda n,row:n+(row[0] if row[0] is not None else 0),0,**options)
+
+def stream_scalar_average(session,statement,**options):
+    def accumulate(state,row):
+        total,count=state
+        return state if row[0] is None else (total+row[0],count+1)
+    total,count=stream_reduce(session,statement,accumulate,(0,0),**options)
+    return total/count if count else None
+
+def stream_scalar_bounds(session,statement,**options):
+    def accumulate(state,row):
+        lo,hi=state;v=row[0]
+        return state if v is None else (v if lo is None else min(lo,v),v if hi is None else max(hi,v))
+    return stream_reduce(session,statement,accumulate,(None,None),**options)
+
+def stream_scalar_report(session,statement,**options):
+    def accumulate(state,row):
+        state['count']+=1
+        if row[0] is None: state['nulls']+=1
+        return state
+    return stream_reduce(session,statement,accumulate,{'count':0,'nulls':0},**options)

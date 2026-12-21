@@ -77,3 +77,42 @@ def attempt_dispatch(attempt,now,dispatch,*,deadline=None,**policy):
     retry=attempt_schedule(attempt,deadline=deadline,**policy)
     if retry is None or now.astimezone(timezone.utc)<retry: return None
     return sync_call(dispatch,attempt.attempt+1)
+
+def attempt_first(attempts):
+    rows=attempt_history(attempts)
+    return rows[0] if rows else None
+
+def attempt_last(attempts):
+    rows=attempt_history(attempts)
+    return rows[-1] if rows else None
+
+def attempt_failures(attempts):
+    return tuple(row for row in attempt_history(attempts) if not row.succeeded)
+
+def attempt_intervals(attempts):
+    rows=attempt_history(attempts)
+    return tuple((b.attempted_at.astimezone(timezone.utc)-a.attempted_at.astimezone(timezone.utc)).total_seconds() for a,b in zip(rows,rows[1:]))
+
+def attempt_history_documents(attempts):
+    return tuple(attempt_document(row) for row in attempt_history(attempts))
+
+def attempt_history_from_documents(documents):
+    return attempt_history(attempt_from_document(row) for row in documents)
+
+def attempt_retry_delay(attempt,**policy):
+    retry=attempt.retry_with_backoff(**policy)
+    return (retry-attempt.attempted_at.astimezone(timezone.utc)).total_seconds() if retry is not None else None
+
+def attempt_retry_report(attempt,now,*,deadline=None,**policy):
+    if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError("Aware clock required")
+    retry=attempt_schedule(attempt,deadline=deadline,**policy)
+    return {"attempt":attempt.attempt,"succeeded":attempt.succeeded,"retry_at":retry,"due":retry is not None and now.astimezone(timezone.utc)>=retry}
+
+def attempt_history_append(attempts,instant,*,succeeded=False,maximum_attempts=5):
+    rows=attempt_history(attempts)
+    if not rows: return (DeliveryAttempt(1,instant,succeeded),)
+    return attempt_history((*rows,attempt_next(rows[-1],instant,succeeded=succeeded,maximum_attempts=maximum_attempts)))
+
+def attempt_retry_history(attempts,now,*,deadline=None,**policy):
+    rows=attempt_history(attempts)
+    return attempt_retry_report(rows[-1],now,deadline=deadline,**policy) if rows else None

@@ -15,3 +15,48 @@ class NotificationAction:
             raise ValueError("Expected HTTPS action URL")
     def as_dict(self):
         return {"label":self.label,"url":self.url}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={"label","url"}: raise ValueError("Invalid action")
+        return cls(value["label"],value["url"])
+
+    def with_label(self,label):
+        return NotificationAction(label,self.url)
+
+    def origin(self):
+        from .http_forwarded_port import canonical_origin
+        p=urlsplit(self.url)
+        return canonical_origin(p.scheme+"://"+p.netloc)
+
+    def require_origin(self,origins):
+        from .http_forwarded_port import origin_require
+        origin_require(self.origin(),origins)
+        return self
+
+def action_inventory(actions,*,maximum=10):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100: raise ValueError("Invalid action budget")
+    rows=tuple(islice(actions,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,NotificationAction) for v in rows): raise ValueError("Invalid action inventory")
+    if len({r.label for r in rows})!=len(rows): raise ValueError("Duplicate action label")
+    return rows
+
+def action_documents(actions,*,maximum=10):
+    return tuple(v.as_dict() for v in action_inventory(actions,maximum=maximum))
+
+def action_from_documents(rows,*,maximum=10):
+    return action_inventory((NotificationAction.from_dict(v) for v in rows),maximum=maximum)
+
+def action_for_label(actions,label,*,maximum=10):
+    return next((v for v in action_inventory(actions,maximum=maximum) if v.label==label),None)
+
+def action_trusted_inventory(actions,origins,*,maximum=10):
+    from .http_forwarded_port import origin_inventory
+    origins=origin_inventory(origins)
+    return tuple(v.require_origin(origins) for v in action_inventory(actions,maximum=maximum))
+
+def action_payload(payload,actions,origins,*,maximum=10):
+    if not isinstance(payload,dict) or "actions" in payload: raise ValueError("Invalid payload")
+    rows=action_trusted_inventory(actions,origins,maximum=maximum)
+    return {**payload,"actions":list(action_documents(rows,maximum=maximum))}
