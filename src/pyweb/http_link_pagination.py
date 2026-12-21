@@ -17,3 +17,58 @@ def pagination_links(url: str, page: int, last_page: int):
     if page<last_page: links.append(link(page+1,"next"))
     links.append(link(last_page,"last"))
     return ", ".join(links)
+
+
+def page_url(url,page,*,parameter='page'):
+    import re
+    if type(page) is not int or not 1<=page<=2**31-1 or not isinstance(parameter,str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}',parameter): raise ValueError('Invalid page')
+    if not isinstance(url,str) or len(url)>8192 or any(not 33<=ord(c)<=126 or c in '<>"\\' for c in url): raise ValueError('Invalid URL')
+    p=urlsplit(url)
+    if p.scheme not in ('http','https') or not p.hostname or p.username is not None or p.password is not None or p.port==0 or p.netloc.endswith(':'): raise ValueError('Invalid origin')
+    q=[(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True,max_num_fields=1000) if k!=parameter]
+    return urlunsplit((p.scheme,p.netloc,p.path,urlencode([*q,(parameter,page)]),''))
+
+
+def page_relations(page,last_page):
+    if type(page) is not int or type(last_page) is not int or not 1<=page<=last_page<=2**31-1: raise ValueError('Invalid pages')
+    return {'first':1,**({'prev':page-1} if page>1 else {}),**({'next':page+1} if page<last_page else {}),'last':last_page}
+
+
+def page_link_map(url,page,last_page,*,parameter='page'):
+    return {rel:page_url(url,n,parameter=parameter) for rel,n in page_relations(page,last_page).items()}
+
+
+def page_link_header(url,page,last_page,*,parameter='page'):
+    return ', '.join(f'<{target}>; rel="{rel}"' for rel,target in page_link_map(url,page,last_page,parameter=parameter).items())
+
+
+def page_metadata(total,per_page,page=1):
+    if any(type(v) is not int for v in (total,per_page,page)) or total<0 or not 1<=per_page<=10000: raise ValueError('Invalid pagination')
+    last=max(1,-(-total//per_page));page_relations(page,last)
+    return {'total':total,'per_page':per_page,'current_page':page,'last_page':last,'from':(page-1)*per_page+1 if total else None,'to':min(total,page*per_page) if total else None}
+
+
+def paginated_headers(url,total,per_page,page=1,*,parameter='page'):
+    row=page_metadata(total,per_page,page)
+    return {'Link':page_link_header(url,page,row['last_page'],parameter=parameter),'X-Total-Count':str(total)}
+
+
+def apply_pagination_headers(response,url,total,per_page,page=1,*,parameter='page'):
+    for k,v in paginated_headers(url,total,per_page,page,parameter=parameter).items(): response.headers[k]=v
+    return response
+
+
+def page_window(page,last_page,*,radius=2):
+    page_relations(page,last_page)
+    if type(radius) is not int or not 0<=radius<=100: raise ValueError('Invalid radius')
+    return tuple(range(max(1,page-radius),min(last_page,page+radius)+1))
+
+
+def page_navigation(url,page,last_page,*,radius=2,parameter='page'):
+    return tuple({'page':n,'url':page_url(url,n,parameter=parameter),'active':n==page} for n in page_window(page,last_page,radius=radius))
+
+
+def page_slice(items,page,per_page):
+    if not isinstance(items,(list,tuple)) or len(items)>100000: raise ValueError('Invalid inventory')
+    metadata=page_metadata(len(items),per_page,page);start=(page-1)*per_page
+    return {'data':list(items[start:start+per_page]),**metadata}
