@@ -110,3 +110,78 @@ async def run_report(app,paths,*,limit=8):
     import time
     start=time.monotonic();rows=await run_checked(app,paths,limit=limit)
     return {**response_report(rows),"seconds":time.monotonic()-start}
+
+
+def scenario_document(row):
+    if not isinstance(row,dict) or not {'method','path'}<=row.keys() or not row.keys()<={'method','path','json','headers','expected'}:raise ValueError('Invalid scenario')
+    method,path=prepare_requests([(row['method'],row['path'])])[0];result={'method':method,'path':path}
+    if 'json' in row:
+        import json
+        raw=json.dumps(row['json'],allow_nan=False).encode()
+        if len(raw)>1048576:raise ValueError('Payload too large')
+        result['json']=json.loads(raw)
+    if 'headers' in row:
+        headers=row['headers']
+        if not isinstance(headers,dict) or len(headers)>32 or any(not isinstance(k,str) or not isinstance(v,str) or len(k)+len(v)>8192 or any(ord(c)<32 or ord(c)>126 for c in k+v) for k,v in headers.items()):raise ValueError('Invalid headers')
+        result['headers']=dict(headers)
+    if 'expected' in row:
+        if type(row['expected']) is not int or not 100<=row['expected']<=599:raise ValueError('Invalid expected status')
+        result['expected']=row['expected']
+    return result
+
+
+def scenario_inventory(rows):
+    rows=tuple(islice(rows,129))
+    if not 1<=len(rows)<=128:raise ValueError('Invalid scenario inventory')
+    return tuple(scenario_document(v) for v in rows)
+
+
+def scenario_expected(rows):
+    return tuple(v.get('expected') for v in scenario_inventory(rows))
+
+
+def scenario_assert(responses,rows):
+    expected=scenario_expected(rows);responses=tuple(responses)
+    if len(responses)!=len(expected) or any(v is not None and r.status_code!=v for r,v in zip(responses,expected)):raise AssertionError('Scenario status mismatch')
+    return responses
+
+
+async def execute_payload_scenarios(app,rows,*,limit=8,timeout=30):
+    rows=scenario_inventory(rows);validate_concurrency(limit)
+    if type(timeout) not in (int,float) or not isfinite(timeout) or not 0<timeout<=300:raise ValueError('Invalid timeout')
+    semaphore=asyncio.Semaphore(limit)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test',follow_redirects=False) as client:
+        async def run(row):
+            async with semaphore:return await client.request(row['method'],row['path'],**{k:row[k] for k in ('json','headers') if k in row})
+        async with asyncio.timeout(timeout):
+            async with asyncio.TaskGroup() as group:tasks=[group.create_task(run(v)) for v in rows]
+        return tuple(t.result() for t in tasks)
+
+
+async def execute_payload_checked(app,rows,**options):
+    rows=scenario_inventory(rows)
+    return scenario_assert(await execute_payload_scenarios(app,rows,**options),rows)
+
+
+async def execute_payload_waves(app,waves,**options):
+    if not isinstance(waves,(tuple,list)) or not 1<=len(waves)<=16:raise ValueError('Invalid waves')
+    rows=tuple(scenario_inventory(v) for v in waves)
+    return tuple([await execute_payload_checked(app,v,**options) for v in rows])
+
+
+def scenario_assert_json(responses,expected):
+    rows=tuple(responses)
+    if tuple(v.json() for v in rows)!=tuple(expected):raise AssertionError('Scenario JSON mismatch')
+    return rows
+
+
+async def execute_payload_report(app,rows,**options):
+    import time
+    start=time.monotonic();responses=await execute_payload_checked(app,rows,**options)
+    return {**response_report(responses),'seconds':time.monotonic()-start}
+
+
+def scenario_assert_distinct_header(responses,name):
+    values=tuple(r.headers.get(name) for r in responses)
+    if None in values or len(set(values))!=len(values):raise AssertionError('Header missing or duplicated')
+    return values
