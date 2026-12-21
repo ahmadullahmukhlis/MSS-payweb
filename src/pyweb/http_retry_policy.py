@@ -28,3 +28,52 @@ class RetryPolicy:
                 if isinstance(raw,str) and 1<=len(raw)<=9 and raw.isascii() and raw.isdecimal(): delay=min(self.maximum_delay,max(delay,int(raw)))
             response.close()
             wait(delay)
+
+    def retryable(self,method,status):
+        if not isinstance(method,str) or type(status) is not int or not 100<=status<=599: raise ValueError('Invalid response')
+        return method.upper() in self.methods and status in self.statuses
+
+    def delay_for(self,attempt,*,header=None,now=None):
+        if type(attempt) is not int or not 1<=attempt<self.attempts: raise ValueError('Invalid retry attempt')
+        base=min(self.maximum_delay,self.delay*2**(attempt-1))
+        if self.respect_retry_after and header is not None:
+            from .http_retry_after import retry_after
+            try: base=max(base,retry_after(header,now=now,maximum=int(self.maximum_delay)))
+            except (ValueError,OverflowError,TypeError): pass
+        return min(self.maximum_delay,base)
+
+    def schedule(self):
+        return tuple(self.delay_for(n) for n in range(1,self.attempts))
+
+    def total_delay(self):
+        return sum(self.schedule())
+
+    def with_attempts(self,attempts):
+        from dataclasses import replace
+        return replace(self,attempts=attempts)
+
+    def with_statuses(self,statuses):
+        from dataclasses import replace
+        return replace(self,statuses=statuses)
+
+    def with_methods(self,methods):
+        from dataclasses import replace
+        return replace(self,methods=methods)
+
+    def with_retry_after(self,enabled=True):
+        from dataclasses import replace
+        return replace(self,respect_retry_after=enabled)
+
+    def within_budget(self,seconds):
+        if type(seconds) not in (int,float) or not isfinite(seconds) or seconds<0: raise ValueError('Invalid delay budget')
+        return self.total_delay()<=seconds
+
+    def execute_bounded(self,method,send,*,max_wait,wait=sleep,now=None):
+        if not isinstance(method,str) or not callable(send) or not callable(wait) or type(max_wait) not in (int,float) or not isfinite(max_wait) or max_wait<0: raise ValueError('Invalid retry budget')
+        spent=0
+        for attempt in range(1,self.attempts+1):
+            response=send()
+            if not self.retryable(method,response.status_code) or attempt==self.attempts: return response
+            delay=self.delay_for(attempt,header=getattr(response,'headers',{}).get('Retry-After'),now=now)
+            if spent+delay>max_wait: return response
+            response.close();wait(delay);spent+=delay
