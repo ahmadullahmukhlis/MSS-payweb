@@ -70,3 +70,62 @@ class HttpClients:
 
     def catalog(self):
         with self._lock: return {name:{'resolved':name in self._clients} for name in self._factories}
+
+    def register_many(self,factories):
+        if not isinstance(factories,dict) or len(factories)>100: raise ValueError('Invalid service factories')
+        for name,factory in factories.items():
+            _name(name)
+            if not callable(factory): raise TypeError('Expected HTTP client factory')
+        with self._lock:
+            if set(factories)&self._factories.keys(): raise ValueError('Duplicate HTTP service')
+            self._factories.update(factories)
+        return self
+
+    def register_if_missing(self,name,factory):
+        name=_name(name)
+        if not callable(factory): raise TypeError('Expected HTTP client factory')
+        with self._lock:
+            if name in self._factories: return False
+            self._factories[name]=factory
+            return True
+
+    def resolved_names(self):
+        with self._lock: return tuple(self._clients)
+
+    def unresolved_names(self):
+        with self._lock: return tuple(n for n in self._factories if n not in self._clients)
+
+    def require_names(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100: raise ValueError('Invalid service selection')
+        checked=tuple(_name(n) for n in names)
+        if len(set(checked))!=len(checked): raise ValueError('Duplicate service names')
+        with self._lock:
+            if any(n not in self._factories for n in checked): raise KeyError('Unknown service')
+        return checked
+
+    def close_many(self,names):
+        with self._lock:
+            checked=self.require_names(names)
+            return {n:self.close(n) for n in checked}
+
+    def unregister_many(self,names):
+        with self._lock:
+            checked=self.require_names(names)
+            return {n:self.unregister(n) for n in checked}
+
+    def replace_factory(self,name,factory):
+        name=_name(name)
+        if not callable(factory): raise TypeError('Expected HTTP client factory')
+        with self._lock:
+            if name not in self._factories: raise KeyError(name)
+            self.close(name)
+            self._factories[name]=factory
+        return self
+
+    def clear(self):
+        with self._lock:
+            self.close_all()
+            self._factories.clear()
+
+    def is_empty(self):
+        with self._lock: return not self._factories
