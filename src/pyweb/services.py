@@ -616,6 +616,50 @@ class Scheduler:
             if now>=job[2]: job[2]=now+job[0]; run_scheduled(self,job[1])
     def work(self):
         while True: self.tick(); time.sleep(1)
+    def scheduled(self,callback):
+        return any(job[1] is callback for job in self.jobs)
+
+    def count(self):
+        return len(self.jobs)
+
+    def intervals(self,callback):
+        return tuple(job[0] for job in self.jobs if job[1] is callback)
+
+    def forget(self,callback):
+        before=len(self.jobs)
+        self.jobs[:]=[job for job in self.jobs if job[1] is not callback]
+        return before-len(self.jobs)
+
+    def clear(self):
+        count=len(self.jobs)
+        self.jobs.clear()
+        return count
+
+    def next_due(self):
+        return min((job[2] for job in self.jobs),default=None)
+
+    def due_count(self,now):
+        return sum(job[2]<=now for job in self.jobs)
+
+    def inventory(self):
+        return tuple({'interval':job[0],'next_due':job[2]} for job in self.jobs)
+
+    def reschedule(self,callback,seconds):
+        import math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=31536000: raise ValueError('Invalid interval')
+        count=0
+        for job in self.jobs:
+            if job[1] is callback: job[0]=seconds; count+=1
+        return count
+
+    def defer(self,callback,until):
+        import math
+        if type(until) not in (int,float) or not math.isfinite(until) or until<0: raise ValueError('Invalid due time')
+        count=0
+        for job in self.jobs:
+            if job[1] is callback: job[2]=until; count+=1
+        return count
+
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
