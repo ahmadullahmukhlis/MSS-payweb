@@ -90,3 +90,50 @@ def change_set_update_fields(changes,identity):
 def change_set_select(changes,identities):
     change_set_counts(changes);wanted=set(identities)
     return {k:[v for v in rows if (v['identity'] if k=='updated' else v) in wanted] for k,rows in changes.items()}
+
+def change_set_created_ids(changes):
+    change_set_counts(changes)
+    return tuple(changes['created'])
+
+def change_set_updated_ids(changes):
+    change_set_counts(changes)
+    return tuple(row['identity'] for row in changes['updated'])
+
+def change_set_deleted_ids(changes):
+    change_set_counts(changes)
+    return tuple(changes['deleted'])
+
+def change_set_unchanged_ids(changes):
+    change_set_counts(changes)
+    return tuple(changes['unchanged'])
+
+def change_set_require_no_creates(changes):
+    if change_set_counts(changes)['created']: raise ValueError('Creation forbidden')
+    return changes
+
+def change_set_require_no_updates(changes):
+    if change_set_counts(changes)['updated']: raise ValueError('Update forbidden')
+    return changes
+
+def change_set_require_actions(changes,allowed):
+    if not isinstance(allowed,(list,tuple,set,frozenset)) or not set(allowed)<={'created','updated','deleted'}: raise ValueError('Invalid actions')
+    counts=change_set_counts(changes)
+    if any(counts[k] and k not in allowed for k in ('created','updated','deleted')): raise ValueError('Change action forbidden')
+    return changes
+
+def change_set_require_fields(changes,allowed):
+    if not isinstance(allowed,(list,tuple,set,frozenset)) or any(not isinstance(f,str) for f in allowed): raise ValueError('Invalid fields')
+    if set(change_set_field_counts(changes))-set(allowed): raise ValueError('Change field forbidden')
+    return changes
+
+def change_set_require_action_budgets(changes,**limits):
+    counts=change_set_counts(changes)
+    if any(k not in ('created','updated','deleted') or type(v) is not int or v<0 for k,v in limits.items()): raise ValueError('Invalid action budgets')
+    if any(counts[k]>v for k,v in limits.items()): raise ValueError('Action budget exceeded')
+    return changes
+
+def change_set_action_for(changes,identity):
+    change_set_counts(changes)
+    for action,rows in changes.items():
+        if any((row['identity'] if action=='updated' else row)==identity for row in rows): return action
+    return None
