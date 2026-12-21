@@ -55,3 +55,42 @@ def array_invalid_indices(value,rule,*,maximum=1000):
 def array_require(value,**policy):
     if not array_cardinality(value,**policy): raise ValueError('Array cardinality or item rule failed')
     return tuple(value)
+
+def array_contains_none(value,forbidden,*,maximum=1000):
+    if not array_cardinality(forbidden,maximum=maximum): raise ValueError('Invalid forbidden values')
+    return array_cardinality(value,maximum=maximum) and all(item not in value for item in forbidden)
+
+def array_all(value,rule,*,maximum=1000):
+    if not callable(rule): raise TypeError('Expected rule')
+    return array_cardinality(value,maximum=maximum) and all(rule(item) is True for item in value)
+
+def array_any(value,rule,*,maximum=1000):
+    if not callable(rule): raise TypeError('Expected rule')
+    return array_cardinality(value,maximum=maximum) and any(rule(item) is True for item in value)
+
+def array_none(value,rule,*,maximum=1000):
+    if not callable(rule): raise TypeError('Expected rule')
+    return array_cardinality(value,maximum=maximum) and not any(rule(item) is True for item in value)
+
+def array_match_indices(value,rule,*,maximum=1000):
+    if not callable(rule) or not array_cardinality(value,maximum=maximum): raise ValueError('Invalid array rule')
+    return tuple(i for i,item in enumerate(value) if rule(item) is True)
+
+def array_distinct_strict(value,*,maximum=1000):
+    if not array_cardinality(value,maximum=maximum): return False
+    return all(not any(type(x) is type(y) and x==y for y in value[:i]) for i,x in enumerate(value))
+
+def array_same_length(left,right,*,maximum=1000):
+    return array_cardinality(left,maximum=maximum) and array_cardinality(right,maximum=maximum) and len(left)==len(right)
+
+def array_prefix(value,prefix,*,maximum=1000):
+    if not array_cardinality(prefix,maximum=maximum): raise ValueError('Invalid prefix')
+    return array_cardinality(value,maximum=maximum) and tuple(value[:len(prefix)])==tuple(prefix)
+
+def array_suffix(value,suffix,*,maximum=1000):
+    if not array_cardinality(suffix,maximum=maximum): raise ValueError('Invalid suffix')
+    return array_cardinality(value,maximum=maximum) and (not suffix or tuple(value[-len(suffix):])==tuple(suffix))
+
+def array_adjacent(value,rule,*,maximum=1000):
+    if not callable(rule): raise TypeError('Expected rule')
+    return array_cardinality(value,maximum=maximum) and all(rule(a,b) is True for a,b in zip(value,value[1:]))
