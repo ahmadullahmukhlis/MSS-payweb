@@ -75,3 +75,59 @@ def subscription_route(registry,event):
 def dispatch_matching(registry,event,payload):
     from .orm_tools import sync_call
     return tuple((p,sync_call(handler,payload)) for p,handler in subscription_route(registry,event))
+
+def subscription_intersection(left,right):
+    matches_subscription(left,"event");matches_subscription(right,"event")
+    if not subscription_overlap(left,right): return None
+    return ".".join(y if x=="*" else x for x,y in zip(left.split("."),right.split(".")))
+
+def subscription_minimize(patterns):
+    rows=subscription_inventory(patterns)
+    redundant=set(subscription_redundancies(rows))
+    return tuple(p for p in rows if p not in redundant)
+
+def subscription_unmatched(patterns,events):
+    from itertools import islice
+    rows=subscription_inventory(patterns)
+    if isinstance(events,(str,bytes)): raise ValueError("Expected events")
+    events=tuple(islice(events,1001))
+    if len(events)>1000: raise ValueError("Event budget exceeded")
+    return tuple(dict.fromkeys(e for e in events if not matching_subscriptions(rows,e)))
+
+def subscription_coverage(patterns,events):
+    from itertools import islice
+    rows=subscription_inventory(patterns)
+    if isinstance(events,(str,bytes)): raise ValueError("Expected events")
+    events=tuple(islice(events,1001))
+    if len(events)>1000: raise ValueError("Event budget exceeded")
+    return {event:ordered_subscriptions(rows,event) for event in events}
+
+def subscription_conflicts(patterns):
+    rows=subscription_inventory(patterns)
+    return tuple((a,b) for i,a in enumerate(rows) for b in rows[i+1:] if subscription_overlap(a,b) and subscription_specificity(a)==subscription_specificity(b))
+
+def subscription_registry_merge(left,right):
+    if not isinstance(left,dict) or not isinstance(right,dict) or left.keys()&right.keys(): raise ValueError("Invalid registries")
+    rows={**left,**right}
+    subscription_route(rows,"event")
+    return rows
+
+def subscription_registry_select(registry,patterns):
+    subscription_route(registry,"event")
+    rows=subscription_inventory(patterns)
+    return {p:registry[p] for p in rows}
+
+def subscription_dispatch_plan(registry,event):
+    return tuple({"pattern":p,"specificity":subscription_specificity(p)} for p,_ in subscription_route(registry,event))
+
+def dispatch_authorized(registry,event,payload,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize): raise PermissionError("Authorization required")
+    rows=subscription_route(registry,event)
+    if any(sync_call(authorize,actor,event,p) is not True for p,_ in rows): raise PermissionError("Subscription denied")
+    return tuple((p,sync_call(h,payload)) for p,h in rows)
+
+def dispatch_first_matching(registry,event,payload):
+    from .orm_tools import sync_call
+    rows=subscription_route(registry,event)
+    return (rows[0][0],sync_call(rows[0][1],payload)) if rows else None
