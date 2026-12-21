@@ -138,3 +138,58 @@ def window_rule(window):
         try: return window.contains(value)
         except (ValueError,TypeError): return False
     return rule
+
+def window_empty(window):
+    return window.start==window.end and not window.include_end
+
+def window_midpoint(window):
+    return window.start+window.duration()/2
+
+def window_contains_window(outer,inner):
+    if not isinstance(outer,InstantWindow) or not isinstance(inner,InstantWindow): raise TypeError('Expected windows')
+    return window_empty(inner) or (outer.contains(inner.start) and inner.end<=outer.end and (not inner.include_end or outer.contains(inner.end)))
+
+def window_union(left,right):
+    if not isinstance(left,InstantWindow) or not isinstance(right,InstantWindow): raise TypeError('Expected windows')
+    if window_empty(left): return (right,)
+    if window_empty(right): return (left,)
+    a,b=sorted((left,right),key=lambda x:x.start)
+    if a.end<b.start: return a,b
+    end=max(a.end,b.end)
+    return (InstantWindow(a.start,end,include_end=a.contains(end) or b.contains(end)),)
+
+def window_merge_many(windows,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid window budget')
+    rows=tuple(islice(windows,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,InstantWindow) for v in rows): raise ValueError('Invalid windows')
+    result=[]
+    for row in sorted((v for v in rows if not window_empty(v)),key=lambda x:x.start):
+        if result: result[-1:]=window_union(result[-1],row)
+        else: result.append(row)
+    return tuple(result)
+
+def window_total_duration(windows):
+    return sum((w.duration() for w in window_merge_many(windows)),timedelta(0))
+
+def window_coverage(window,windows):
+    from fractions import Fraction
+    if not window.duration(): return None
+    rows=[v for row in window_merge_many(windows) if (v:=window.intersection(row)) is not None]
+    unit=timedelta(microseconds=1)
+    return Fraction(window_total_duration(rows)//unit,window.duration()//unit)
+
+def window_split_at(window,value):
+    point=_utc(value)
+    if not window.start<point<window.end: raise ValueError('Split outside window')
+    return InstantWindow(window.start,point),InstantWindow(point,window.end,include_end=window.include_end)
+
+def window_document(windows):
+    return tuple(w.as_dict() for w in window_merge_many(windows))
+
+def window_batch_states(window,values,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError('Value budget exceeded')
+    return tuple(window_state(window,v) for v in rows)
