@@ -73,3 +73,53 @@ def require_complete_inventory(page):
 
 def authorized_inventory_report(db,**options):
     return inventory_report(collect_events(db,**options))
+
+def event_metadata_index(page):
+    items=page['items']
+    if not isinstance(items,list) or len(items)>50000: raise ValueError('Invalid inventory')
+    result={}
+    for v in items:
+        if not isinstance(v,dict) or not isinstance(v.get('id'),str) or not v['id'] or v['id'] in result or not isinstance(v.get('kind'),str) or not v['kind']: raise ValueError('Invalid event metadata')
+        result[v['id']]={'id':v['id'],'kind':v['kind'],'created':v['created']}
+    return result
+
+def event_kind_names(page):
+    return tuple(sorted({v['kind'] for v in event_metadata_index(page).values()}))
+
+def event_select_kind(page,kind):
+    if not isinstance(kind,str) or not kind: raise ValueError('Invalid kind')
+    return tuple(v for v in event_metadata_index(page).values() if v['kind']==kind)
+
+def event_missing_ids(page,required):
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(v,str) or not v for v in required): raise ValueError('Invalid identities')
+    actual=event_metadata_index(page)
+    return tuple(v for v in dict.fromkeys(required) if v not in actual)
+
+def event_require_ids(page,required):
+    require_complete_inventory(page)
+    if event_missing_ids(page,required): raise ValueError('Required event missing')
+    return page
+
+def event_kind_budget(page,limits):
+    if not isinstance(limits,dict) or any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in limits.items()): raise ValueError('Invalid event budget')
+    require_complete_inventory(page);event_metadata_index(page);actual=event_kind_counts(page)
+    if any(v>limits.get(k,0) for k,v in actual.items()): raise ValueError('Event budget exceeded')
+    return actual
+
+def event_metadata_changes(previous,current):
+    require_complete_inventory(previous);require_complete_inventory(current);a,b=map(event_metadata_index,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def event_require_append_only(previous,current):
+    row=event_metadata_changes(previous,current)
+    if row['removed'] or row['changed']: raise ValueError('Event history changed')
+    return row
+
+def event_inventory_digest(page):
+    import hashlib,json
+    require_complete_inventory(page);rows=event_metadata_index(page)
+    return hashlib.sha256(json.dumps([rows[k] for k in sorted(rows)],sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
+
+def event_inventory_audit(page):
+    require_complete_inventory(page);event_metadata_index(page)
+    return {**inventory_report(page),'digest':event_inventory_digest(page)}
