@@ -26,3 +26,56 @@ def manifest_report(before,after):
     changes=compare_manifests(a,b)
     unchanged=tuple(sorted({row.key for row in a}&{row.key for row in b}-set(changes["changed"])))
     return {**changes,"unchanged":unchanged,"byte_delta":sum(row.size for row in b)-sum(row.size for row in a)}
+
+def manifest_index(entries,*,maximum=100000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100000: raise ValueError("Invalid manifest budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,ManifestEntry) for v in rows): raise ValueError("Invalid manifest")
+    result={v.key:v for v in rows}
+    if len(result)!=len(rows): raise ValueError("Duplicate key")
+    return result
+
+def manifest_bytes(entries):
+    return sum(v.size for v in manifest_index(entries).values())
+
+def manifest_documents(entries):
+    return tuple({"key":v.key,"size":v.size,"digest":v.digest} for v in manifest_index(entries).values())
+
+def manifest_from_documents(rows):
+    from itertools import islice
+    rows=tuple(islice(rows,100001))
+    if len(rows)>100000 or any(not isinstance(v,dict) or set(v)!={"key","size","digest"} for v in rows): raise ValueError("Invalid manifest documents")
+    return tuple(manifest_index(ManifestEntry(**v) for v in rows).values())
+
+def manifest_select(entries,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100000: raise ValueError("Invalid key selection")
+    index=manifest_index(entries)
+    return tuple(index[k] for k in dict.fromkeys(keys) if k in index)
+
+def manifest_merge(left,right):
+    a,b=map(manifest_index,(left,right))
+    if a.keys()&b.keys(): raise ValueError("Duplicate object key")
+    return tuple(manifest_index((*a.values(),*b.values())).values())
+
+def manifest_require(entries,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100000: raise ValueError("Invalid required keys")
+    index=manifest_index(entries)
+    if any(k not in index for k in keys): raise ValueError("Missing object")
+    return tuple(index[k] for k in dict.fromkeys(keys))
+
+def manifest_transfer_plan(before,after):
+    a,b=map(manifest_index,(before,after))
+    diff=compare_manifests(a.values(),b.values())
+    upload=tuple(b[k] for k in sorted((*diff["added"],*diff["changed"])))
+    return {"upload":upload,"delete":diff["removed"],"upload_bytes":sum(v.size for v in upload)}
+
+def manifest_verify_bytes(entry,data):
+    import hashlib,hmac
+    if not isinstance(entry,ManifestEntry) or not isinstance(data,bytes): raise TypeError("Invalid object")
+    return len(data)==entry.size and hmac.compare_digest(hashlib.sha256(data).hexdigest(),entry.digest)
+
+def manifest_entry_from_bytes(key,data):
+    import hashlib
+    if not isinstance(data,bytes): raise TypeError("Expected bytes")
+    return ManifestEntry(key,len(data),hashlib.sha256(data).hexdigest())
