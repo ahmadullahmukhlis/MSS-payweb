@@ -98,6 +98,52 @@ class Blueprint:
     def index(self,name,columns,unique=False):
         self.indexes.append((identifier(name),names(columns),bool(unique)))
 
+    def uuid_primary(self,name='id'):
+        return self.column(name,sa.Uuid(),primary_key=True)
+
+    def foreign_id(self,name,table,*,references='id',constraint_name,on_delete=None):
+        column=self.big_integer(name)
+        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete)
+        return column
+
+    def foreign_uuid(self,name,table,*,references='id',constraint_name,on_delete=None):
+        column=self.uuid(name)
+        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete)
+        return column
+
+    def morphs(self,name,*,index_name,nullable=False):
+        name=identifier(name)
+        if type(nullable) is not bool: raise ValueError('Invalid nullable flag')
+        kind=self.string(name+'_type',100).nullable(nullable);identity=self.big_integer(name+'_id').nullable(nullable)
+        self.index(index_name,[name+'_type',name+'_id'])
+        return kind,identity
+
+    def uuid_morphs(self,name,*,index_name,nullable=False):
+        name=identifier(name)
+        if type(nullable) is not bool: raise ValueError('Invalid nullable flag')
+        kind=self.string(name+'_type',100).nullable(nullable);identity=self.uuid(name+'_id').nullable(nullable)
+        self.index(index_name,[name+'_type',name+'_id'])
+        return kind,identity
+
+    def remember_token(self,name='remember_token',length=100):
+        return self.string(name,length).nullable()
+
+    def unsigned_integer(self,name,*,constraint_name):
+        column=self.integer(name)
+        self.items.append(sa.CheckConstraint(column.column>=0,name=identifier(constraint_name)))
+        return column
+
+    def unsigned_big_integer(self,name,*,constraint_name):
+        column=self.big_integer(name)
+        self.items.append(sa.CheckConstraint(column.column>=0,name=identifier(constraint_name)))
+        return column
+
+    def json_nullable(self,name):
+        return self.json(name).nullable()
+
+    def column_names(self):
+        return tuple(c.name for c in self.items if isinstance(c,sa.Column))
+
 class Schema:
     def __init__(self,operations):self.op=operations
     def create(self,table,callback):
