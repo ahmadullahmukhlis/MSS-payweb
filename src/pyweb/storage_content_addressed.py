@@ -71,3 +71,43 @@ class ContentStore:
     def with_budget(self,max_bytes):
         return ContentStore(self.write,self.read,prefix=self.prefix,max_bytes=max_bytes)
 
+    def put_json(self,value):
+        import json
+        return self.put(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode('utf-8'))
+
+    def get_json(self,digest):
+        import json
+        return json.loads(self.get(digest))
+
+    def exists(self,digest):
+        try: self.get(digest)
+        except (KeyError,FileNotFoundError): return False
+        return True
+
+    def put_stream(self,chunks):
+        data=bytearray()
+        for chunk in chunks:
+            if not isinstance(chunk,bytes): raise TypeError('expected bytes')
+            data.extend(chunk)
+            if len(data)>self.max_bytes: raise ValueError('content exceeds budget')
+        return self.put(bytes(data))
+
+    def get_chunks(self,digest,chunk_size=65536):
+        if type(chunk_size) is not int or chunk_size<1: raise ValueError('invalid chunk size')
+        data=self.get(digest)
+        for offset in range(0,len(data),chunk_size): yield data[offset:offset+chunk_size]
+
+    def put_text_many(self,texts):
+        return [self.put_text(text) for text in texts]
+
+    def get_text_many(self,digests):
+        return [self.get_text(digest) for digest in digests]
+
+    def verify_many(self,digests):
+        return {digest:self.exists(digest) for digest in digests}
+
+    def copy_many_to(self,digests,target):
+        return [self.copy_to(digest,target) for digest in digests]
+
+    def size(self,digest):
+        return len(self.get(digest))
