@@ -63,3 +63,48 @@ def mapping_batch(values,*,required=(),optional=()):
     if not isinstance(values,(tuple,list)) or len(values)>1000: raise ValueError('Invalid batch')
     r,o=key_schema(required,optional)
     return tuple(require_keys(v,required=r,optional=o) for v in values)
+
+def missing_keys(value,required):
+    r,_=key_schema(required)
+    if not isinstance(value,Mapping): raise ValueError('Expected mapping')
+    return tuple(sorted(r-value.keys()))
+
+def unexpected_keys(value,allowed):
+    return key_errors(value,optional=allowed)['unexpected']
+
+def present_keys(value,keys):
+    r,_=key_schema(keys)
+    if not isinstance(value,Mapping): raise ValueError('Expected mapping')
+    return tuple(sorted(r & value.keys()))
+
+def null_keys(value,keys):
+    r,_=key_schema(keys)
+    if not isinstance(value,Mapping): raise ValueError('Expected mapping')
+    return tuple(sorted(k for k in r if k in value and value[k] is None))
+
+def mapping_has_any(value,keys):
+    r,_=key_schema(keys)
+    return isinstance(value,Mapping) and bool(r & value.keys())
+
+def mapping_has_all(value,keys):
+    r,_=key_schema(keys)
+    return isinstance(value,Mapping) and r<=value.keys()
+
+def mapping_has_none(value,keys):
+    r,_=key_schema(keys)
+    return isinstance(value,Mapping) and not (r & value.keys())
+
+def mapping_only(value,keys):
+    r,_=key_schema(keys)
+    if not isinstance(value,Mapping): raise ValueError('Expected mapping')
+    return {k:v for k,v in value.items() if k in r}
+
+def mapping_without(value,keys):
+    r,_=key_schema(keys)
+    if not isinstance(value,Mapping): raise ValueError('Expected mapping')
+    return {k:v for k,v in value.items() if k not in r}
+
+def key_coverage(value,*,required=(),optional=()):
+    r,o=key_schema(required,optional)
+    errors=key_errors(value,required=r,optional=o)
+    return {'required_present':tuple(sorted(r & value.keys())),'optional_present':tuple(sorted(o & value.keys())),**errors}
