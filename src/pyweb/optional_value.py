@@ -160,3 +160,64 @@ class OptionalValue:
 
     def map_or(self,default,callback):
         return self.map(callback).get(default)
+
+    def or_else_optional(self, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        if self.present():
+            return self
+        result = sync_call(callback)
+        if not isinstance(result, OptionalValue):
+            raise TypeError("Expected OptionalValue")
+        return result
+
+    def tap_empty(self, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        if self.empty():
+            sync_call(callback)
+        return self
+
+    def map_if(self, predicate, callback):
+        if not callable(predicate) or not callable(callback):
+            raise TypeError("Expected callbacks")
+        return self.map(callback) if self.exists(predicate) else self
+
+    def of_type(self, expected):
+        if not isinstance(expected, type):
+            raise TypeError("Expected type")
+        return self.filter(lambda value: type(value) is expected)
+
+    def to_tuple(self):
+        return (self.value,) if self.present() else ()
+
+    def to_collection(self):
+        from .collections import Collection
+        return Collection(self.to_tuple())
+
+    def fold(self, initial, reducer):
+        from .orm_tools import sync_call
+        if not callable(reducer):
+            raise TypeError("Expected reducer")
+        return sync_call(reducer, initial, self.value) if self.present() else initial
+
+    @classmethod
+    def from_mapping(cls, mapping, key):
+        if not isinstance(mapping, Mapping):
+            raise TypeError("Expected mapping")
+        return cls(mapping.get(key))
+
+    @classmethod
+    def collect_present(cls, values):
+        if not isinstance(values, (list, tuple)) or len(values) > 1000 or any(not isinstance(v, cls) for v in values):
+            raise ValueError("Invalid optional sequence")
+        return tuple(v.value for v in values if v.present())
+
+    @classmethod
+    def exactly_one(cls, values):
+        present = cls.collect_present(values)
+        if len(present) > 1:
+            raise ValueError("Multiple present values")
+        return cls(present[0]) if present else cls()
