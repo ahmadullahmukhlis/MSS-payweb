@@ -44,6 +44,44 @@ class Components:
         return Markup(result)
 
 
+    def has(self,name):
+        return isinstance(name,str) and name in self.templates
+
+    def names(self):
+        return tuple(self.templates)
+
+    def forget(self,name):
+        return self.templates.pop(name,None) is not None
+
+    def clear(self):
+        count=len(self.templates)
+        self.templates.clear()
+        return count
+
+    def interface(self,name):
+        _,props,slots=self.templates[name]
+        return {'props':tuple(sorted(props)),'slots':tuple(sorted(slots))}
+
+    def catalog(self):
+        return {name:self.interface(name) for name in self.names()}
+
+    def render_if(self,condition,name,**kwargs):
+        if type(condition) is not bool: raise TypeError('Expected boolean')
+        return self.render(name,**kwargs) if condition else Markup('')
+
+    def render_many(self,name,items):
+        if not isinstance(items,(tuple,list)) or len(items)>100: raise ValueError('Invalid render batch')
+        return tuple(self.render(name,props=item) for item in items)
+
+    def register_if_missing(self,name,template,**options):
+        if self.has(name): return False
+        self.register(name,template,**options)
+        return True
+
+    def render_with_attributes(self,name,bag,**kwargs):
+        if not isinstance(bag,AttributeBag): raise TypeError('Expected AttributeBag')
+        return self.render(name,attrs=bag.all(),**kwargs)
+
 class AttributeBag:
     """Immutable, restricted HTML attributes for trusted component templates."""
     def __init__(self,values=None):
