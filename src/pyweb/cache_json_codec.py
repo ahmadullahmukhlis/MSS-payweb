@@ -85,6 +85,54 @@ def migrate_cache_document(data,*,source,target,migrate,maximum=65536):
     value=decode_versioned_document(data,source,maximum=maximum)
     return encode_versioned_document(sync_call(migrate,value),target,maximum=maximum)
 
+def cache_document_keys(data,*,maximum=65536):
+    row=JsonCacheCodec(maximum).decode(data)
+    if not isinstance(row,dict): raise ValueError('Expected object')
+    return tuple(row)
+
+def cache_document_has(data,key,*,maximum=65536):
+    if not isinstance(key,str): raise TypeError('Expected key')
+    return key in cache_document_keys(data,maximum=maximum)
+
+def cache_document_missing(data,fields,*,maximum=65536):
+    if not isinstance(fields,(tuple,list)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields): raise ValueError('Invalid fields')
+    keys=set(cache_document_keys(data,maximum=maximum))
+    return tuple(k for k in dict.fromkeys(fields) if k not in keys)
+
+def cache_document_require(data,fields,*,maximum=65536):
+    if cache_document_missing(data,fields,maximum=maximum): raise ValueError('Missing document field')
+    return cache_document_fields(data,fields,maximum=maximum)
+
+def cache_document_defaults(data,defaults,*,maximum=65536):
+    row=JsonCacheCodec(maximum).decode(data)
+    if not isinstance(row,dict) or not isinstance(defaults,dict): raise ValueError('Expected objects')
+    return canonical_cache_bytes({**defaults,**row},maximum=maximum)
+
+def cache_document_select(data,fields,*,maximum=65536):
+    missing=set(cache_document_missing(data,fields,maximum=maximum))
+    return canonical_cache_bytes(cache_document_fields(data,[k for k in fields if k not in missing],maximum=maximum),maximum=maximum)
+
+def cache_document_compare(left,right,*,maximum=65536):
+    a,b=(JsonCacheCodec(maximum).decode(v) for v in (left,right))
+    if not isinstance(a,dict) or not isinstance(b,dict): raise ValueError('Expected objects')
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if canonical_cache_bytes(a[k],maximum=maximum)!=canonical_cache_bytes(b[k],maximum=maximum)))}
+
+def cache_document_transform(data,callback,*,maximum=65536):
+    from .orm_tools import sync_call
+    if not callable(callback): raise TypeError('Expected callback')
+    return canonical_cache_bytes(sync_call(callback,JsonCacheCodec(maximum).decode(data)),maximum=maximum)
+
+def cache_document_validate(data,predicate,*,maximum=65536):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    row=JsonCacheCodec(maximum).decode(data)
+    if sync_call(predicate,row) is not True: raise ValueError('Document rejected')
+    return row
+
+def cache_document_report(data,*,maximum=65536):
+    row=JsonCacheCodec(maximum).decode(data)
+    return {'encoded_bytes':len(data),'canonical_bytes':cache_document_size(row,maximum=maximum),'digest':cache_document_digest(row,maximum=maximum),'type':type(row).__name__}
+
 def cache_object(data,*,maximum=65536):
     row=JsonCacheCodec(maximum).decode(data)
     if not isinstance(row,dict): raise ValueError("Expected cache object")
@@ -94,20 +142,6 @@ def cache_array(data,*,maximum=65536):
     row=JsonCacheCodec(maximum).decode(data)
     if not isinstance(row,list): raise ValueError("Expected cache array")
     return row
-
-def cache_document_require(data,fields,*,maximum=65536):
-    row=cache_object(data,maximum=maximum)
-    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields): raise ValueError("Invalid field inventory")
-    if any(k not in row for k in fields): raise ValueError("Required cache fields missing")
-    return row
-
-def cache_document_defaults(data,defaults,*,maximum=65536):
-    if not isinstance(defaults,dict): raise ValueError("Expected defaults")
-    return canonical_cache_bytes({**defaults,**cache_object(data,maximum=maximum)},maximum=maximum)
-
-def cache_document_compare(data,other,*,maximum=65536):
-    a,b=cache_object(data,maximum=maximum),cache_object(other,maximum=maximum)
-    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and canonical_cache_bytes(a[k],maximum=maximum)!=canonical_cache_bytes(b[k],maximum=maximum))}
 
 def cache_document_update_existing(data,changes,*,maximum=65536):
     row=cache_object(data,maximum=maximum)

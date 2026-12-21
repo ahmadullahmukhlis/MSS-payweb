@@ -150,3 +150,39 @@ class ResourceResponse:
     def ndjson_response(self,values):
         from starlette.responses import StreamingResponse
         return StreamingResponse(self.resource.ndjson(values),media_type='application/x-ndjson',headers={'Cache-Control':'no-store'})
+
+    def bad_request(self,detail=None):
+        return self.problem(400,'Bad request',detail)
+
+    def unauthorized(self,detail=None):
+        response=self.problem(401,'Unauthorized',detail)
+        response.headers['Cache-Control']='no-store'
+        return response
+
+    def forbidden(self,detail=None):
+        response=self.problem(403,'Forbidden',detail)
+        response.headers['Cache-Control']='no-store'
+        return response
+
+    def not_found(self,detail=None):
+        return self.problem(404,'Not found',detail)
+
+    def conflict(self,detail=None):
+        return self.problem(409,'Conflict',detail)
+
+    def gone(self,detail=None):
+        return self.problem(410,'Gone',detail)
+
+    def unprocessable(self,detail=None):
+        return self.problem(422,'Unprocessable content',detail)
+
+    def service_unavailable(self,seconds=None):
+        if seconds is not None: return self.retry_later(seconds,status=503)
+        return self.problem(503,'Service unavailable')
+
+    def too_many_requests(self,seconds):
+        return self.retry_later(seconds,status=429)
+
+    def reset_content(self,headers=None):
+        from starlette.responses import Response
+        return Response(status_code=205,headers=headers)

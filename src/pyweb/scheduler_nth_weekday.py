@@ -84,3 +84,52 @@ def is_last_weekday(day):
 def recurrence_neighbors(day,weekday,n):
     return {'previous':previous_nth_weekday(day,weekday,n),'matches':matches_nth_weekday(day,weekday,n),'next':next_nth_weekday(day,weekday,n)}
 
+def first_weekday(year,month,weekday):
+    return nth_weekday(year,month,weekday,1)
+
+def last_weekday(year,month,weekday):
+    return nth_weekday(year,month,weekday,-1)
+
+def weekday_occurrence_count(year,month,weekday):
+    return len(monthly_weekdays(year,month,weekday))
+
+def previous_recurrences(before,weekday,n,*,count=12):
+    if type(count) is not int or not 1<=count<=1000: raise ValueError('Invalid count')
+    result=[]
+    for _ in range(count):
+        before=previous_nth_weekday(before,weekday,n)
+        if before is None: break
+        result.append(before)
+    return tuple(result)
+
+def recurrence_count(start,end,weekday,n,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<10000: raise ValueError('Invalid limit')
+    rows=recurrences_between(start,end,weekday,n,limit=maximum+1)
+    if len(rows)>maximum: raise ValueError('Recurrence count exceeds limit')
+    return len(rows)
+
+def recurrence_days_until(day,weekday,n,*,inclusive=False):
+    candidate=next_nth_weekday(day,weekday,n,inclusive=inclusive)
+    return (candidate-day).days if candidate is not None else None
+
+def recurrence_days_since(day,weekday,n,*,inclusive=False):
+    candidate=previous_nth_weekday(day,weekday,n,inclusive=inclusive)
+    return (day-candidate).days if candidate is not None else None
+
+def recurrence_months(year,weekday,n):
+    return tuple(d.month for d in yearly_recurrences(year,weekday,n))
+
+def recurrence_intersection(start,end,rules,*,maximum=1000):
+    if not isinstance(rules,(list,tuple)) or not 1<=len(rules)<=100 or type(maximum) is not int or not 1<=maximum<10000: raise ValueError('Invalid recurrence policy')
+    sets=[]
+    for weekday,n in rules:
+        rows=recurrences_between(start,end,weekday,n,limit=maximum+1)
+        if len(rows)>maximum: raise ValueError('Recurrence limit exceeded')
+        sets.append(set(rows))
+    return tuple(sorted(set.intersection(*sets)))
+
+def recurrence_excluding(start,end,weekday,n,excluded,*,maximum=1000):
+    if not isinstance(excluded,(tuple,list,set,frozenset)) or len(excluded)>1000 or any(type(d) is not date for d in excluded) or type(maximum) is not int or not 1<=maximum<10000: raise ValueError('Invalid exclusion policy')
+    rows=recurrences_between(start,end,weekday,n,limit=maximum+1)
+    if len(rows)>maximum: raise ValueError('Recurrence limit exceeded')
+    return tuple(d for d in rows if d not in excluded)

@@ -129,3 +129,38 @@ class HttpClients:
 
     def is_empty(self):
         with self._lock: return not self._factories
+
+    def count(self):
+        with self._lock: return len(self._factories)
+
+    def resolved_count(self):
+        with self._lock: return len(self._clients)
+
+    def unresolved_count(self):
+        with self._lock: return len(self._factories)-len(self._clients)
+
+    def has_all(self,*names):
+        checked=tuple(map(_name,names))
+        with self._lock: return all(n in self._factories for n in checked)
+
+    def has_any(self,*names):
+        checked=tuple(map(_name,names))
+        with self._lock: return any(n in self._factories for n in checked)
+
+    def missing_names(self,*names):
+        checked=tuple(map(_name,names))
+        with self._lock: return tuple(n for n in checked if n not in self._factories)
+
+    def warm_all(self):
+        with self._lock: return self.warm(self.names())
+
+    def warm_unresolved(self):
+        with self._lock: return self.warm(self.unresolved_names())
+
+    def restart(self,name):
+        with self._lock:
+            self.require_names([name]); self.close(name)
+            return self.client(name)
+
+    def registered_factory(self,name):
+        with self._lock: return self._factories[_name(name)]

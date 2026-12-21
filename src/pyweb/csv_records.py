@@ -83,3 +83,69 @@ def trim_columns(records, columns):
 
 def record_header(records):
     return tuple(dict.fromkeys(key for record in records for key in record))
+
+def header_difference(actual, expected):
+    a, e = validate_header(actual), validate_header(expected)
+    return {"missing": tuple(k for k in e if k not in a), "unexpected": tuple(k for k in a if k not in e)}
+
+def read_records_with_header(text, expected, *, delimiter=",", exact_order=False):
+    if type(exact_order) is not bool:
+        raise TypeError("Expected boolean order policy")
+    expected = validate_header(expected)
+    rows = read_rows(text, delimiter=delimiter)
+    if not rows:
+        raise ValueError("Missing CSV header")
+    actual = validate_header(rows[0])
+    diff = header_difference(actual, expected)
+    if any(diff.values()) or (exact_order and actual != expected):
+        raise ValueError("CSV header mismatch")
+    return [dict(zip(actual,row,strict=True)) for row in rows[1:]]
+
+def nonblank_records(records):
+    return [dict(r) for r in records if any(v is not None and (not isinstance(v,str) or v.strip()) for v in r.values())]
+
+def row_numbers(records, *, start=2):
+    if type(start) is not int or start < 1:
+        raise ValueError("Invalid row number")
+    return list(enumerate((dict(r) for r in records),start))
+
+def duplicate_keys(records, columns):
+    columns = validate_header(columns)
+    seen, duplicates = set(), {}
+    for index, row in enumerate(records, 2):
+        key = tuple(row[c] for c in columns)
+        if key in seen:
+            duplicates.setdefault(key, []).append(index)
+        seen.add(key)
+    return duplicates
+
+def index_records(records, columns):
+    columns = validate_header(columns)
+    result = {}
+    for record in records:
+        key = tuple(record[c] for c in columns)
+        if key in result:
+            raise ValueError("Duplicate record key")
+        result[key] = dict(record)
+    return result
+
+def require_nonblank(records, columns):
+    columns = validate_header(columns)
+    return {index: tuple(c for c in columns if c not in row or row[c] is None or (isinstance(row[c],str) and not row[c].strip()))
+            for index, row in enumerate(records,2)
+            if any(c not in row or row[c] is None or (isinstance(row[c],str) and not row[c].strip()) for c in columns)}
+
+def normalize_headers(header):
+    return validate_header(k.strip().casefold() for k in validate_header(header))
+
+def reorder_columns(records, columns):
+    columns = validate_header(columns)
+    result = []
+    for record in records:
+        if set(record) != set(columns):
+            raise ValueError("Record schema mismatch")
+        result.append({k: record[k] for k in columns})
+    return result
+
+def csv_byte_size(records, header, *, delimiter=","):
+    return len(write_records(records, header, delimiter=delimiter).encode("utf-8"))

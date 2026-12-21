@@ -236,3 +236,60 @@ class RequestInput:
     def project_paths(self, *paths):
         if len(paths)>1000 or any(not isinstance(path,str) or not path for path in paths): raise ValueError('Invalid path selection')
         return {path:self.required_path(path) for path in dict.fromkeys(paths) if self.has_path(path)}
+
+    def strict_string(self, key):
+        value = self.required(key)
+        if type(value) is not str:
+            raise ValueError("Expected string")
+        return value
+
+    def strict_float(self, key):
+        value = self.required(key)
+        if type(value) is not float or not math.isfinite(value):
+            raise ValueError("Expected finite float")
+        return value
+
+    def is_null(self, key):
+        return self.has(key) and self._values[key] is None
+
+    def non_null(self, key):
+        value = self.required(key)
+        if value is None:
+            raise ValueError("Expected non-null field")
+        return value
+
+    def reject_unknown(self, *allowed):
+        unknown = tuple(key for key in self.keys() if key not in allowed)
+        if unknown:
+            raise ValueError("Unknown input fields")
+        return self
+
+    def exactly_one_of(self, *keys):
+        present = tuple(key for key in dict.fromkeys(keys) if self.has(key))
+        if len(present) != 1:
+            raise ValueError("Expected exactly one field")
+        return present[0], self.required(present[0])
+
+    def distinct_string_array(self, key, *, maximum=1000):
+        values = self.string_array(key, maximum=maximum)
+        if len(set(values)) != len(values):
+            raise ValueError("Duplicate input values")
+        return values
+
+    def positive_integer(self, key):
+        value = self.strict_integer(key)
+        if value <= 0:
+            raise ValueError("Expected positive integer")
+        return value
+
+    def string_bytes(self, key, *, maximum=4096):
+        if type(maximum) is not int or not 0 <= maximum <= 1048576:
+            raise ValueError("Invalid byte budget")
+        value = self.strict_string(key)
+        if len(value.encode("utf-8")) > maximum:
+            raise ValueError("Input exceeds byte budget")
+        return value
+
+    def validated(self, rules):
+        from .validation import Validator
+        return RequestInput(Validator(rules, reject_unknown=True).validate(self.all()))

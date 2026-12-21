@@ -316,6 +316,41 @@ class Container:
             elif param.default is Parameter.empty: raise KeyError(name)
         return cls(**kwargs)
 
+    def binding_count(self):
+        with self._lock: return len(self.keys())
+
+    def resolved_count(self):
+        with self._lock: return len(self.resolved_keys())
+
+    def lifetime_counts(self):
+        with self._lock: return {k:len(self.keys_by_lifetime(k)) for k in ('instance','singleton','scoped','transient')}
+
+    def scope_keys(self):
+        with self._lock:
+            scope=self._scope.get()
+            if scope is None: raise RuntimeError('No active dependency scope')
+            return tuple(key for key,(binding,_) in scope.items() if self._bindings.get(key) is binding)
+
+    def scope_count(self):
+        return len(self.scope_keys())
+
+    def resolution_stack(self):
+        return tuple(key for key,_ in self._resolving.get())
+
+    def is_resolving(self,key):
+        return key in self.resolution_stack()
+
+    def unbound_keys(self,keys):
+        return self.missing_keys(keys)
+
+    def reusable_keys(self):
+        with self._lock: return tuple(k for k in self.keys() if self.lifetime(k) in ('instance','singleton','scoped'))
+
+    def resolution_status(self,keys):
+        checked=self._selected_keys(keys)
+        with self._lock: return {k:{'bound':self.bound(k),'lifetime':self.lifetime(k) if self.bound(k) else None,'resolved':self.resolved(k)} for k in checked}
+
+
 class ScopeMiddleware:
     def __init__(self, app, *, container):
         self.app = app

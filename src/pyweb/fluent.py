@@ -149,3 +149,46 @@ class Fluent:
         raw=dumps(self.all())
         if len(raw.encode())>maximum: raise ValueError('JSON exceeds budget')
         return raw
+
+    def values(self):
+        """Return detached values in insertion order."""
+        return tuple(self.all().values())
+
+    def items(self):
+        return tuple(self.all().items())
+
+    def count(self):
+        return len(self._values)
+
+    def is_empty(self):
+        return not self._values
+
+    def missing_keys(self, *keys):
+        return tuple(k for k in dict.fromkeys(keys) if not self.has(k))
+
+    def require_all(self, *keys):
+        """Return a detached mapping, rejecting missing keys."""
+        return {k: self.require(k) for k in keys}
+
+    def overlay_existing(self, values):
+        """Update existing keys only; reject accidental new fields."""
+        if not isinstance(values, Mapping):
+            raise TypeError("Expected mapping")
+        if self.missing_keys(*values):
+            raise KeyError("Unknown overlay key")
+        return self.merge(values)
+
+    def without_none(self):
+        return Fluent({k: v for k, v in self._values.items() if v is not None})
+
+    def select_ordered(self, *keys):
+        """Project present keys in caller-supplied order."""
+        return Fluent({k: self._values[k] for k in keys if k in self._values})
+
+    def intersection(self, other):
+        """Keep keys whose values match another Fluent exactly in type and value."""
+        if not isinstance(other, Fluent):
+            raise TypeError("Expected Fluent")
+        return Fluent({k: v for k, v in self._values.items()
+                       if k in other._values and type(v) is type(other._values[k])
+                       and v == other._values[k]})

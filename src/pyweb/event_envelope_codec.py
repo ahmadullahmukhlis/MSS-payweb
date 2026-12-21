@@ -63,3 +63,59 @@ class EventEnvelope:
 
     def matches(self,name,event_id=None):
         return self.name==name and (event_id is None or self.event_id==event_id)
+
+    def age_seconds(self, now):
+        if not isinstance(now, datetime) or now.utcoffset() is None:
+            raise ValueError("Aware clock required")
+        return (now.astimezone(timezone.utc)-self.occurred_datetime()).total_seconds()
+
+    def within_window(self, start, end):
+        if any(not isinstance(t,datetime) or t.utcoffset() is None for t in (start,end)) or start.astimezone(timezone.utc)>end.astimezone(timezone.utc):
+            raise ValueError("Invalid window")
+        return start.astimezone(timezone.utc)<=self.occurred_datetime()<end.astimezone(timezone.utc)
+
+    def payload_has(self, *keys):
+        data=self.validate().payload()
+        return all(k in data for k in keys)
+
+    def require_payload(self, *keys):
+        data=self.validate().payload()
+        return {k:data[k] for k in keys}
+
+    def with_name(self, name):
+        return EventEnvelope.from_dict({**self.as_dict(),"name":name})
+
+    def payload_digest(self):
+        from .json_serialization import json_digest
+        return json_digest(self.validate().payload())
+
+def _event_rows(rows, maximum):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid event budget")
+    rows=tuple(islice(rows,maximum+1))
+    if len(rows)>maximum or any(not isinstance(row,EventEnvelope) for row in rows):
+        raise ValueError("Invalid event inventory")
+    return tuple(row.validate() for row in rows)
+
+def unique_envelopes(rows, *, maximum=1000):
+    result={}
+    for row in _event_rows(rows,maximum):
+        if row.event_id in result and result[row.event_id].digest()!=row.digest():
+            raise ValueError("Conflicting event identity")
+        result.setdefault(row.event_id,row)
+    return tuple(result.values())
+
+def event_name_counts(rows, *, maximum=1000):
+    from collections import Counter
+    return dict(Counter(row.name for row in _event_rows(rows,maximum)))
+
+def chronological_envelopes(rows, *, maximum=1000):
+    return tuple(sorted(_event_rows(rows,maximum),key=lambda row:row.occurred_datetime()))
+
+def replay_envelopes(rows, handler, *, maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(handler):
+        raise TypeError("Expected handler")
+    rows=chronological_envelopes(unique_envelopes(rows,maximum=maximum),maximum=maximum)
+    return tuple(sync_call(handler,row) for row in rows)

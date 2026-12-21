@@ -114,3 +114,54 @@ def fleet_require_capacity(capacities,running,pending):
     row=fleet_report(capacities,running,pending)
     if row['unallocated']: raise RuntimeError('Fleet capacity insufficient')
     return row['allocated']
+
+def fleet_total_slots(capacities,running):
+    worker_fleet(capacities,running)
+    return sum(v.slots for v in capacities.values())
+
+def fleet_reserved_slots(capacities,running):
+    worker_fleet(capacities,running)
+    return sum(v.reserved for v in capacities.values())
+
+def fleet_usable_slots(capacities,running):
+    worker_fleet(capacities,running)
+    return sum(v.usable() for v in capacities.values())
+
+def fleet_running_slots(capacities,running):
+    worker_fleet(capacities,running)
+    return sum(running.values())
+
+def fleet_available_workers(capacities,running):
+    return tuple(k for k,n in worker_fleet(capacities,running).items() if n>0)
+
+def fleet_worker_reports(capacities,running):
+    worker_fleet(capacities,running)
+    return {k:{**v.as_dict(),'running':running[k],'available':v.available(running[k]),'utilization':v.utilization(running[k])} for k,v in capacities.items()}
+
+def fleet_round_robin(capacities,running,pending):
+    if type(pending) is not int or pending<0: raise ValueError('Invalid demand')
+    slots=worker_fleet(capacities,running);result=dict.fromkeys(slots,0)
+    # Allocate whole rounds rather than iterating over individual jobs.
+    active=[k for k,n in slots.items() if n]
+    while pending and active:
+        step=min(min(slots[k]-result[k] for k in active),pending//len(active))
+        if not step:
+            for k in active[:pending]: result[k]+=1
+            break
+        for k in active: result[k]+=step
+        pending-=step*len(active);active=[k for k in active if result[k]<slots[k]]
+    return result
+
+def fleet_apply_allocation(capacities,running,allocation):
+    slots=worker_fleet(capacities,running)
+    if not isinstance(allocation,dict) or not allocation.keys()<=slots.keys() or any(type(n) is not int or not 0<=n<=slots[k] for k,n in allocation.items()): raise ValueError('Invalid allocation')
+    return {k:n+allocation.get(k,0) for k,n in running.items()}
+
+def fleet_release(capacities,running,completed):
+    worker_fleet(capacities,running)
+    if not isinstance(completed,dict) or not completed.keys()<=running.keys() or any(type(n) is not int or not 0<=n<=running[k] for k,n in completed.items()): raise ValueError('Invalid completion')
+    return {k:n-completed.get(k,0) for k,n in running.items()}
+
+def fleet_round_robin_plan(capacities,running,pending):
+    allocated=fleet_round_robin(capacities,running,pending)
+    return {'allocated':allocated,'running':fleet_apply_allocation(capacities,running,allocated),'unallocated':pending-sum(allocated.values())}

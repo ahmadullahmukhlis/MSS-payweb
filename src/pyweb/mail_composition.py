@@ -157,3 +157,43 @@ class Mail:
         return tuple({'filename':part.get_filename(),'content_type':part.get_content_type(),
                       'bytes':len(part.get_payload(decode=True) or b'')}
                      for part in self.message.iter_attachments())
+
+    def remove_to(self,*values):
+        remove=set(map(_address,values)); remaining=tuple(v for v in self.to_addresses() if v not in remove)
+        if remaining: return self.to(*remaining)
+        return self.clear_to()
+
+    def remove_cc(self,*values):
+        remove=set(map(_address,values)); remaining=tuple(v for v in self.cc_addresses() if v not in remove)
+        if remaining: return self.cc(*remaining)
+        return self.clear_cc()
+
+    def remove_bcc(self,*values):
+        remove=set(map(_address,values))
+        return self.bcc(*(v for v in self.bcc_addresses() if v not in remove))
+
+    def clear_to(self):
+        if 'To' in self.message: del self.message['To']
+        return self
+
+    def clear_cc(self):
+        if 'Cc' in self.message: del self.message['Cc']
+        return self
+
+    def clear_bcc(self):
+        self._bcc=[]
+        return self
+
+    def has_recipient(self,value):
+        return _address(value) in self.recipients()
+
+    def recipient_count(self):
+        return len(self.recipients())
+
+    def enforce_recipient_budget(self,maximum):
+        if type(maximum) is not int or not 1<=maximum<=300: raise ValueError('Invalid recipient limit')
+        if self.recipient_count()>maximum: raise ValueError('Recipient limit exceeded')
+        return self
+
+    def public_recipient_count(self):
+        return len(set((*self.to_addresses(),*self.cc_addresses())))

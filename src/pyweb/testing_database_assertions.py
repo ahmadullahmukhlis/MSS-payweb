@@ -126,3 +126,61 @@ class DatabaseAssertions:
         stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),self._column(column).in_(values))
         if self.session.scalar(stmt): raise AssertionError('Unexpected database values')
         return self
+
+    def assert_exists_once(self,match):
+        return self.assert_count(1,match)
+
+    def assert_count_between(self,minimum,maximum,match=None):
+        if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum: raise ValueError('Invalid count interval')
+        if not minimum<=self._count({} if match is None else match)<=maximum: raise AssertionError('Database count outside interval')
+        return self
+
+    def assert_null_count(self,column,expected,match=None):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid count')
+        stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),self._column(column).is_(None))
+        if self.session.scalar(stmt)!=expected: raise AssertionError('Unexpected null count')
+        return self
+
+    def assert_nonnull_count(self,column,expected,match=None):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid count')
+        stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),self._column(column).is_not(None))
+        if self.session.scalar(stmt)!=expected: raise AssertionError('Unexpected nonnull count')
+        return self
+
+    def assert_all_null(self,column,match=None):
+        return self.assert_nonnull_count(column,0,match)
+
+    def assert_all_between(self,column,lower,upper,match=None):
+        if lower>upper: raise ValueError('Invalid interval')
+        from sqlalchemy import or_
+        col=self._column(column)
+        stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),or_(col.is_(None),col<lower,col>upper))
+        if self.session.scalar(stmt): raise AssertionError('Values outside interval')
+        return self
+
+    def assert_has_values(self,column,values,match=None):
+        if not isinstance(values,(list,tuple)) or len(values)>1000: raise ValueError('Invalid values')
+        col=self._column(column);conditions=self._conditions({} if match is None else match)
+        for value in values:
+            if not self.session.scalar(select(func.count()).select_from(self.model).where(*conditions,col==value)): raise AssertionError('Missing expected value')
+        return self
+
+    def assert_distinct_values(self,column,values,match=None):
+        if not isinstance(values,(list,tuple)) or len(values)>1000: raise ValueError('Invalid expected values')
+        stmt=select(self._column(column)).where(*self._conditions({} if match is None else match)).distinct().limit(len(values)+1)
+        if set(self.session.scalars(stmt))!=set(values): raise AssertionError('Unexpected distinct values')
+        return self
+
+    def assert_row(self,match,expected):
+        if not isinstance(expected,Mapping) or not expected or len(expected)>100: raise ValueError('Invalid expected fields')
+        stmt=select(*(self._column(k) for k in expected)).where(*self._conditions(match)).limit(2)
+        rows=self.session.execute(stmt).all()
+        if len(rows)!=1 or tuple(rows[0])!=tuple(expected.values()): raise AssertionError('Expected one matching row')
+        return self
+
+    def assert_composite_unique(self,columns,match=None):
+        if not isinstance(columns,(list,tuple)) or not 1<=len(columns)<=100 or len(set(columns))!=len(columns): raise ValueError('Invalid column selection')
+        cols=tuple(self._column(c) for c in columns)
+        stmt=select(*cols).where(*self._conditions({} if match is None else match)).group_by(*cols).having(func.count()>1).limit(1)
+        if self.session.execute(stmt).first() is not None: raise AssertionError('Duplicate composite values')
+        return self

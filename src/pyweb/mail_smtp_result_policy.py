@@ -87,3 +87,41 @@ def smtp_sendmail_outcomes(recipients,refusals):
 
 def smtp_outcome_counts(responses):
     return smtp_recipient_report(responses)['counts']
+
+def smtp_accepted_recipients(responses):
+    return recipient_outcomes(responses)['accepted']
+
+def smtp_retry_recipients(responses):
+    return recipient_outcomes(responses)['retry']
+
+def smtp_failed_recipients(responses):
+    return recipient_outcomes(responses)['failed']
+
+def smtp_pending_recipients(responses):
+    return recipient_outcomes(responses)['intermediate']
+
+def smtp_accepted_ratio(responses):
+    from fractions import Fraction
+    accepted=smtp_accepted_recipients(responses)
+    return Fraction(len(accepted),len(responses)) if responses else None
+
+def smtp_select_responses(responses,recipients):
+    recipient_outcomes(responses)
+    if not isinstance(recipients,(tuple,list)) or len(recipients)>1000 or any(not isinstance(k,str) or k not in responses for k in recipients): raise ValueError('Invalid recipient selection')
+    return {k:responses[k] for k in recipients}
+
+def smtp_retry_responses(responses):
+    return smtp_select_responses(responses,list(smtp_retry_recipients(responses)))
+
+def smtp_require_final(responses):
+    if smtp_pending_recipients(responses): raise ValueError('Intermediate response remains')
+    return dict(responses)
+
+def smtp_retry_merge_report(previous,current):
+    merged=smtp_merge_retry_results(previous,current)
+    return {'responses':merged,'report':smtp_recipient_report(merged)}
+
+def smtp_failure_budget(responses,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid failure budget')
+    if len(smtp_failed_recipients(responses))>maximum: raise RuntimeError('Permanent failure budget exceeded')
+    return dict(responses)

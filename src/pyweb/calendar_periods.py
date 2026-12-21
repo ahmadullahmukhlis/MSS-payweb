@@ -179,3 +179,52 @@ def year_ranges(start, end):
         if last == end:
             break
         cursor = last + timedelta(days=1)
+
+def business_dates(start,end,holidays=(),weekdays=(0,1,2,3,4)):
+    days=dates_between(_date_only(start),_date_only(end))
+    holidays=frozenset(holidays)
+    return tuple(day for day in days if is_business_day(day,holidays,weekdays))
+
+def business_day_on_or_after(day,holidays=(),weekdays=(0,1,2,3,4)):
+    holidays=frozenset(holidays)
+    return day if is_business_day(day,holidays,weekdays) else next_business_day(day,holidays,weekdays)
+
+def business_day_on_or_before(day,holidays=(),weekdays=(0,1,2,3,4)):
+    holidays=frozenset(holidays)
+    return day if is_business_day(day,holidays,weekdays) else previous_business_day(day,holidays,weekdays)
+
+def business_month_bounds(day,holidays=(),weekdays=(0,1,2,3,4)):
+    rows=business_dates(month_start(_date_only(day)),month_end(day),holidays,weekdays)
+    return (rows[0],rows[-1]) if rows else None
+
+def business_quarter_count(day,holidays=(),weekdays=(0,1,2,3,4)):
+    return len(business_dates(quarter_start(_date_only(day)),quarter_end(day),holidays,weekdays))
+
+def business_due_date(day,count,holidays=(),weekdays=(0,1,2,3,4)):
+    if type(count) is not int or not 0<=count<=3660:
+        raise ValueError("Invalid deadline offset")
+    holidays=frozenset(holidays)
+    anchor=business_day_on_or_after(day,holidays,weekdays)
+    return shift_business_days(anchor,count,holidays,weekdays)
+
+def date_overlap(left_start,left_end,right_start,right_end):
+    a,b,c,d=map(_date_only,(left_start,left_end,right_start,right_end))
+    if a>b or c>d:
+        raise ValueError("Reversed date range")
+    first,last=max(a,c),min(b,d)
+    return (first,last) if first<=last else None
+
+def fiscal_month(day,start_month=1):
+    start=fiscal_year_start(day,start_month)
+    return calendar_month_difference(start,day)+1
+
+def fiscal_period_key(day,start_month=1):
+    start=fiscal_year_start(day,start_month)
+    return (start.year,fiscal_month(day,start_month))
+
+def nth_weekday(year,month,weekday,occurrence):
+    if any(type(v) is not int for v in (year,month,weekday,occurrence)) or not 0<=weekday<=6 or not 1<=occurrence<=5:
+        raise ValueError("Invalid weekday occurrence")
+    first=date(year,month,1)
+    number=1+(weekday-first.weekday())%7+7*(occurrence-1)
+    return date(year,month,number) if number<=days_in_month(first) else None

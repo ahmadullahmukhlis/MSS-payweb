@@ -60,3 +60,52 @@ def map_scalar(query,column,transform,*,default=None):
     if not callable(transform):raise TypeError("Expected transform")
     result=scalar_or_missing(query,column)
     return transform(result["value"]) if result["found"] else default
+
+def scalar_is_missing(query,column):
+    return not scalar_exists(query,column)
+
+def scalar_has_value(query,column):
+    return scalar_state(scalar_or_missing(query,column))=='value'
+
+def assert_scalar_missing(query,column):
+    if not scalar_is_missing(query,column): raise AssertionError('Expected missing row')
+    return True
+
+def assert_scalar_null(query,column):
+    if not scalar_is_null(query,column): raise AssertionError('Expected null value')
+    return True
+
+def assert_scalar_equals(query,column,expected):
+    if not scalar_matches(query,column,expected): raise AssertionError('Unexpected scalar')
+    return True
+
+def scalar_require_state(query,column,state):
+    if state not in ('missing','null','value'): raise ValueError('Invalid state')
+    result=scalar_or_missing(query,column)
+    if scalar_state(result)!=state: raise ValueError('Unexpected scalar state')
+    return result
+
+def scalar_map_nonnull(query,column,transform,*,default=None):
+    from .orm_tools import sync_call
+    if not callable(transform): raise TypeError('Expected transform')
+    result=scalar_or_missing(query,column)
+    return sync_call(transform,result['value']) if scalar_state(result)=='value' else default
+
+def scalar_or_else(query,column,fallback):
+    from .orm_tools import sync_call
+    if not callable(fallback): raise TypeError('Expected fallback')
+    result=scalar_or_missing(query,column)
+    return result['value'] if result['found'] else sync_call(fallback)
+
+def scalar_compare(query,column,predicate):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    result=scalar_or_missing(query,column)
+    return result['found'] and sync_call(predicate,result['value']) is True
+
+def scalar_batch_report(queries,column,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid query budget')
+    rows=tuple(islice(queries,maximum+1))
+    if len(rows)>maximum: raise ValueError('Too many queries')
+    return tuple(scalar_report(q,column) for q in rows)
