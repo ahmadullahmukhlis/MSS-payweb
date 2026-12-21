@@ -74,6 +74,46 @@ class Search:
             raise ValueError("Search requires a bounded nonempty term")
         return self.model.query(session).filter(or_(*(attr.icontains(text,autoescape=True) for attr in self._columns)))
 
+    def query_all(self,session,terms):
+        from sqlalchemy import and_
+        if not isinstance(terms,(tuple,list)) or not 1<=len(terms)<=20 or any(not isinstance(t,str) or not t.strip() or len(t)>4096 for t in terms): raise ValueError('Invalid terms')
+        return self.model.query(session).filter(and_(*(or_(*(a.icontains(t,autoescape=True) for a in self._columns)) for t in terms)))
+
+    def query_any(self,session,terms):
+        if not isinstance(terms,(tuple,list)) or not 1<=len(terms)<=20 or any(not isinstance(t,str) or not t.strip() or len(t)>4096 for t in terms): raise ValueError('Invalid terms')
+        return self.model.query(session).filter(or_(*(a.icontains(t,autoescape=True) for a in self._columns for t in terms)))
+
+    def in_fields(self,*fields):
+        if not fields or not set(fields)<=set(self.fields): raise ValueError('Unknown search field')
+        return Search(self.model,fields)
+
+    def exact(self,session,text):
+        if not isinstance(text,str) or not text.strip() or len(text)>4096: raise ValueError('Invalid search term')
+        from sqlalchemy import func
+        return self.model.query(session).filter(or_(*(func.lower(a)==text.lower() for a in self._columns)))
+
+    def prefix(self,session,text):
+        if not isinstance(text,str) or not text.strip() or len(text)>4096: raise ValueError('Invalid search term')
+        return self.model.query(session).filter(or_(*(a.istartswith(text,autoescape=True) for a in self._columns)))
+
+    def suffix(self,session,text):
+        if not isinstance(text,str) or not text.strip() or len(text)>4096: raise ValueError('Invalid search term')
+        return self.model.query(session).filter(or_(*(a.iendswith(text,autoescape=True) for a in self._columns)))
+
+    def exclude(self,session,text):
+        from sqlalchemy import and_,func
+        if not isinstance(text,str) or not text.strip() or len(text)>4096: raise ValueError('Invalid search term')
+        return self.model.query(session).filter(and_(*(or_(a.is_(None),~a.icontains(text,autoescape=True)) for a in self._columns)))
+
+    def count(self,session,text):
+        return self.query(session,text).count()
+
+    def page(self,session,text,*,page=1,per_page=20):
+        return self.query(session,text).page(page=page,per_page=per_page)
+
+    def exists(self,session,text):
+        return self.query(session,text).exists()
+
 class RolePolicy:
     def __init__(self,permissions):
         from collections.abc import Mapping
