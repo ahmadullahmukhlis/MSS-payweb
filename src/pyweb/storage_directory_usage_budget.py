@@ -61,3 +61,59 @@ def require_directory_capacity(storage,directory=None,*,size,scan_limit=10000,ma
     if not can_accept_file(result,size,max_bytes=max_bytes,max_files=max_files):raise ValueError("Insufficient directory capacity")
     return result
 
+
+def quota_projection(result,*,added_bytes,added_files=1):
+    row=validate_usage(result)
+    if row['truncated'] or any(type(v) is not int or v<0 for v in (added_bytes,added_files)):raise ValueError('Invalid quota projection')
+    return {'files':row['files']+added_files,'bytes':row['bytes']+added_bytes,'truncated':False}
+
+
+def quota_batch_projection(result,sizes):
+    from itertools import islice
+    rows=tuple(islice(sizes,1001))
+    if len(rows)>1000 or any(type(v) is not int or v<0 for v in rows):raise ValueError('Invalid batch')
+    return quota_projection(result,added_bytes=sum(rows),added_files=len(rows))
+
+
+def quota_batch_admission(result,sizes,*,max_bytes,max_files):
+    return quota_status(quota_batch_projection(result,sizes),max_bytes=max_bytes,max_files=max_files)
+
+
+def quota_replacement(result,old_size,new_size):
+    row=validate_usage(result)
+    if row['truncated'] or any(type(v) is not int or v<0 for v in (old_size,new_size)) or row['files']<1 or old_size>row['bytes']:raise ValueError('Invalid replacement')
+    return {**row,'bytes':row['bytes']-old_size+new_size}
+
+
+def quota_release(result,size):
+    row=validate_usage(result)
+    if row['truncated'] or type(size) is not int or not 0<=size<=row['bytes'] or row['files']<1:raise ValueError('Invalid release')
+    return {**row,'files':row['files']-1,'bytes':row['bytes']-size}
+
+
+def quota_utilization(result,*,max_bytes,max_files):
+    status=quota_status(result,max_bytes=max_bytes,max_files=max_files)
+    return {'bytes':None if result['truncated'] or not max_bytes else result['bytes']/max_bytes,'files':None if result['truncated'] or not max_files else result['files']/max_files,**status}
+
+
+def quota_require_batch(result,sizes,*,max_bytes,max_files):
+    projected=quota_batch_projection(result,sizes)
+    return require_quota(projected,max_bytes=max_bytes,max_files=max_files)
+
+
+def quota_fleet_report(results,limits):
+    if not isinstance(results,dict) or not isinstance(limits,dict) or results.keys()!=limits.keys() or len(results)>100:raise ValueError('Invalid quota inventory')
+    return {k:quota_utilization(v,**limits[k]) for k,v in results.items()}
+
+
+def quota_write_new(storage,name,data,*,lock,max_bytes,max_files):
+    if not isinstance(data,bytes):raise TypeError('Expected bytes')
+    with lock:
+        usage=directory_usage(storage,max_files=max(1,min(max_files,100000)))
+        require_quota(quota_projection(usage,added_bytes=len(data)),max_bytes=max_bytes,max_files=max_files)
+        return storage.put_stream(name,[data],max_bytes=len(data),overwrite=False)
+
+
+def quota_admission_rule(*,max_bytes,max_files):
+    quota_status({'files':0,'bytes':0,'truncated':False},max_bytes=max_bytes,max_files=max_files)
+    return lambda result,size:can_accept_file(result,size,max_bytes=max_bytes,max_files=max_files)
