@@ -51,3 +51,53 @@ def negotiate_language(header,available):return _choose(header,available,languag
 def negotiate_encoding(header,available):return _choose(header,available,encoding_quality)
 def accepts_media(header,media):return media_quality(header,media)>0
 def accepts_language(header,language):return language_quality(header,language)>0
+
+def _report(header,available,quality):
+    if header is not None and (not isinstance(header,str) or len(header)>8192): raise ValueError('Invalid header')
+    if not isinstance(available,(list,tuple)) or len(available)>100 or any(not isinstance(v,str) or not 1<=len(v)<=256 for v in available) or len(set(available))!=len(available): raise ValueError('Invalid choices')
+    return {v:quality(header,v) for v in available}
+
+def _rank(header,available,quality):
+    report=_report(header,available,quality)
+    return tuple(v for v in sorted(report,key=report.get,reverse=True) if report[v]>0)
+
+def _require(ranked):
+    from fastapi import HTTPException
+    if not ranked: raise HTTPException(406,'No acceptable representation')
+    return ranked[0]
+
+def rank_media(header,available):
+    return _rank(header,available,media_quality)
+
+def rank_languages(header,available):
+    return _rank(header,available,language_quality)
+
+def rank_encodings(header,available):
+    return _rank(header,available,encoding_quality)
+
+def media_report(header,available):
+    return _report(header,available,media_quality)
+
+def language_report(header,available):
+    return _report(header,available,language_quality)
+
+def encoding_report(header,available):
+    return _report(header,available,encoding_quality)
+
+def require_media(header,available):
+    return _require(rank_media(header,available))
+
+def require_language(header,available):
+    return _require(rank_languages(header,available))
+
+def require_encoding(header,available):
+    return _require(rank_encodings(header,available))
+
+def negotiate_variant(headers,variants):
+    if not isinstance(headers,dict) or not isinstance(variants,(tuple,list)) or not 1<=len(variants)<=100: raise ValueError('Invalid variant selection')
+    scores=[]
+    for i,v in enumerate(variants):
+        if not isinstance(v,dict) or set(v)!={'media','language','encoding'}: raise ValueError('Invalid variant')
+        score=media_quality(headers.get('accept'),v['media'])*language_quality(headers.get('accept-language'),v['language'])*encoding_quality(headers.get('accept-encoding'),v['encoding'])
+        if score>0: scores.append((score,-i,v))
+    return dict(max(scores)[2]) if scores else None
