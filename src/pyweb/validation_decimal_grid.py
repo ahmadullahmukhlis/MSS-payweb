@@ -102,3 +102,45 @@ def require_grid(value, **policy):
     if not on_grid(value,**policy):
         raise ValueError("Value outside decimal grid")
     return _bounded(value)
+
+def grid_first(**policy):
+    o,s,a,b=_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))
+    return o+a*s if a<=b else None
+
+def grid_last(**policy):
+    o,s,a,b=_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))
+    return o+b*s if a<=b else None
+
+def grid_contains_all(values,**policy):
+    return not grid_invalid_indices(values,**policy)
+
+def grid_valid_indices(values,**policy):
+    bad=set(grid_invalid_indices(values,**policy))
+    return tuple(i for i in range(len(values)) if i not in bad)
+
+def grid_clamp_nearest(value,*,minimum,maximum,step,anchor=None,ties='lower'):
+    o,s,a,b=_grid_bounds(minimum,maximum,step,anchor)
+    if a>b: raise ValueError('Empty grid')
+    v=grid_nearest(value,anchor=minimum if anchor is None else anchor,step=step,ties=ties)
+    return min(o+b*s,max(o+a*s,v))
+
+def grid_position(value,**policy):
+    v=require_grid(value,**policy);o,s,a,b=_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))
+    return int((v-o)/s)-a
+
+def grid_at_position(position,**policy):
+    o,s,a,b=_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))
+    if type(position) is not int or not 0<=position<=b-a: raise IndexError(position)
+    return o+(a+position)*s
+
+def grid_next(value,**policy):
+    i=grid_position(value,**policy)+1
+    return grid_at_position(i,**policy) if i<grid_count(**policy) else None
+
+def grid_previous(value,**policy):
+    i=grid_position(value,**policy)-1
+    return grid_at_position(i,**policy) if i>=0 else None
+
+def grid_batch_report(values,**policy):
+    bad=grid_invalid_indices(values,**policy)
+    return {'count':len(values),'invalid':bad,'valid':len(values)-len(bad)}
