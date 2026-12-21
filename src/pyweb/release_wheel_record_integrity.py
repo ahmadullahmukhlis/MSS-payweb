@@ -39,3 +39,44 @@ def verify_record(path,*,max_bytes=536870912,max_members=20000,max_record_bytes=
             if digest!=expected or size!=str(count):raise ValueError("RECORD integrity mismatch")
         if seen!=set(files):raise ValueError("Unrecorded wheel files")
         return len(seen)
+
+def verified_record_inventory(path,**limits):
+    verify_record(path,**limits)
+    with zipfile.ZipFile(path) as z:
+        return {e.filename:e.file_size for e in z.infolist() if not e.is_dir()}
+
+def wheel_file_names(path,**limits):
+    return tuple(sorted(verified_record_inventory(path,**limits)))
+
+def wheel_payload_bytes(path,**limits):
+    return sum(v for k,v in verified_record_inventory(path,**limits).items() if not k.endswith('.dist-info/RECORD'))
+
+def wheel_record_name(path,**limits):
+    return next(k for k in verified_record_inventory(path,**limits) if k.endswith('.dist-info/RECORD'))
+
+def wheel_missing_members(path,required,**limits):
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(k,str) for k in required): raise ValueError('Invalid members')
+    actual=verified_record_inventory(path,**limits)
+    return tuple(k for k in dict.fromkeys(required) if k not in actual)
+
+def wheel_require_members(path,required,**limits):
+    if wheel_missing_members(path,required,**limits): raise ValueError('Missing wheel members')
+    return True
+
+def wheel_extension_counts(path,**limits):
+    from collections import Counter
+    return dict(Counter(PurePosixPath(k).suffix for k in wheel_file_names(path,**limits)))
+
+def wheel_largest_members(path,*,limit=10,**limits):
+    if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid limit')
+    return tuple(sorted(verified_record_inventory(path,**limits).items(),key=lambda r:(-r[1],r[0]))[:limit])
+
+def wheel_inventory_diff(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict): raise ValueError('Invalid inventory')
+    return {'added':tuple(sorted(after.keys()-before.keys())),'removed':tuple(sorted(before.keys()-after.keys())),'size_changed':tuple(sorted(k for k in before.keys()&after.keys() if before[k]!=after[k]))}
+
+def wheel_release_report(path,*,required=(),**limits):
+    inventory=verified_record_inventory(path,**limits)
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(k,str) for k in required): raise ValueError('Invalid required members')
+    missing=tuple(k for k in dict.fromkeys(required) if k not in inventory)
+    return {'files':len(inventory),'missing':missing,'ready':not missing}
