@@ -84,3 +84,47 @@ class MessageBag:
     def format(self,template='{field}: {message}'):
         if not isinstance(template,str) or len(template)>1024: raise ValueError('Invalid format')
         return [template.replace('{field}',k).replace('{message}',v) for k,items in self._messages.items() for v in items]
+
+    def remove(self,field,message):
+        return MessageBag({k:[m for m in v if k!=field or m!=message] for k,v in self._messages.items()})
+
+    def replace(self,field,messages):
+        return MessageBag({**self.as_dict(),field:messages})
+
+    def rename(self,field,new):
+        if not self.has(field): raise KeyError(field)
+        if new!=field and self.has(new): raise ValueError('Duplicate field')
+        return MessageBag({new if k==field else k:v for k,v in self._messages.items()})
+
+    def map_messages(self,callback):
+        from .orm_tools import sync_call
+        return MessageBag({k:[sync_call(callback,k,m) for m in v] for k,v in self._messages.items()})
+
+    def filter_messages(self,predicate):
+        from .orm_tools import sync_call
+        return MessageBag({k:[m for m in v if sync_call(predicate,k,m) is True] for k,v in self._messages.items()})
+
+    def unique_messages(self):
+        return tuple(dict.fromkeys(self.all()))
+
+    def flatten(self):
+        return tuple((k,m) for k,v in self._messages.items() for m in v)
+
+    @classmethod
+    def from_pairs(cls,pairs):
+        from itertools import islice
+        rows=tuple(islice(pairs,5001))
+        if len(rows)>5000: raise ValueError('Too many messages')
+        result={}
+        for field,message in rows:
+            if not isinstance(field,str): raise ValueError('Invalid field')
+            result.setdefault(field,[]).append(message)
+        return cls(result)
+
+    def field_summary(self):
+        return {k:{'count':len(v),'first':v[0]} for k,v in self._messages.items()}
+
+    def unprefix(self,prefix):
+        if not isinstance(prefix,str) or not prefix: raise ValueError('Invalid prefix')
+        marker=prefix+'.'
+        return MessageBag({k[len(marker):]:v for k,v in self._messages.items() if k.startswith(marker)})
