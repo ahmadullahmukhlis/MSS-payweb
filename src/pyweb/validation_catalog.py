@@ -131,7 +131,69 @@ def _https_origin(value):
         return u.scheme=="https" and bool(u.hostname) and u.username is None and u.password is None and not u.path and not u.netloc.endswith(":") and (u.port is None or 1<=u.port<=65535)
     except ValueError:return False
 
+
+def _valid_week_date(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{4}-W[0-9]{2}-[1-7]",value):
+        return False
+    try:
+        date.fromisocalendar(int(value[:4]),int(value[6:8]),int(value[-1]))
+        return True
+    except ValueError:
+        return False
+
+def _valid_iso_time(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?",value):
+        return False
+    from datetime import time
+    try:
+        time.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+def _valid_semver(value):
+    if not isinstance(value,str) or len(value)>256:
+        return False
+    match=re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?",value)
+    return bool(match) and all(not (part.isdigit() and len(part)>1 and part.startswith("0")) for part in (match.group(4) or "").split("."))
+
+def _valid_iban_checksum(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}",value):
+        return False
+    # Syntax and checksum only; country-specific account validation is separate.
+    if not 2<=int(value[2:4])<=98:
+        return False
+    remainder=0
+    for char in value[4:]+value[:4]:
+        digits=char if char.isdigit() else str(ord(char)-55)
+        for digit in digits:
+            remainder=(remainder*10+int(digit))%97
+    return remainder==1
+
+def _valid_luhn(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9]{2,64}",value):
+        return False
+    total=0
+    for index,char in enumerate(reversed(value)):
+        number=int(char)*(2 if index%2 else 1)
+        total+=number-9 if number>9 else number
+    return total%10==0
+
+def _valid_isbn13(value):
+    return isinstance(value,str) and bool(re.fullmatch(r"97[89][0-9]{10}",value)) and sum(int(char)*(1 if index%2==0 else 3) for index,char in enumerate(value))%10==0
+
+
 RULES={
+    'ascii_printable': (False, lambda v,d,p: isinstance(v,str) and bool(v) and all(32<=ord(c)<=126 for c in v)),
+    'http_header_name': (False, lambda v,d,p: isinstance(v,str) and bool(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}",v))),
+    'iso_week_date': (False, lambda v,d,p: _valid_week_date(v)),
+    'iso_time': (False, lambda v,d,p: _valid_iso_time(v)),
+    'semver_syntax': (False, lambda v,d,p: _valid_semver(v)),
+    'iban_checksum': (False, lambda v,d,p: _valid_iban_checksum(v)),
+    'luhn_checksum': (False, lambda v,d,p: _valid_luhn(v)),
+    'isbn13_checksum': (False, lambda v,d,p: _valid_isbn13(v)),
+    'latitude': (False, lambda v,d,p: _number(v) is not None and -90<=_number(v)<=90),
+    'longitude': (False, lambda v,d,p: _number(v) is not None and -180<=_number(v)<=180),
     'base64_canonical': (False, lambda v,d,p: _canonical_base64(v)),
     'base64url_canonical': (False, lambda v,d,p: _canonical_base64url(v)),
     'https_origin': (False, lambda v,d,p: _https_origin(v)),
