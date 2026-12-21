@@ -8,3 +8,66 @@ def byte_quantity(value):
     result=int(m[1])*units[m[2]]
     if result>2**63-1: raise ValueError("Quantity exceeds limit")
     return result
+
+
+def quantity_range(value,*,minimum=0,maximum=2**63-1):
+    lo,hi=map(byte_quantity,(minimum,maximum));n=byte_quantity(value)
+    if not lo<=n<=hi: raise ValueError('Quantity outside bounds')
+    return n
+
+
+def format_quantity(value,*,binary=True):
+    if type(binary) is not bool: raise ValueError('Expected unit flag')
+    n=byte_quantity(value);base=1024 if binary else 1000
+    units=('B','KiB','MiB','GiB','TiB') if binary else ('B','KB','MB','GB','TB')
+    for i in range(4,0,-1):
+        if n and n%base**i==0: return f'{n//base**i}{units[i]}'
+    return f'{n}B'
+
+
+def quantity_sum(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected quantities')
+    rows=tuple(islice(values,1001))
+    if len(rows)>1000: raise ValueError('Quantity count exceeded')
+    return byte_quantity(sum(map(byte_quantity,rows)))
+
+
+def quantity_remaining(maximum,used):
+    return max(0,byte_quantity(maximum)-byte_quantity(used))
+
+
+def quantity_fits(maximum,used,requested):
+    return byte_quantity(used)+byte_quantity(requested)<=byte_quantity(maximum)
+
+
+def quantity_fields(values,fields):
+    from collections.abc import Mapping
+    if not isinstance(values,Mapping) or not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields): raise ValueError('Invalid quantity fields')
+    return {k:byte_quantity(values[k]) for k in fields}
+
+
+def quantity_chunks(value,chunk_size):
+    n,step=map(byte_quantity,(value,chunk_size))
+    if not step: raise ValueError('Positive chunk required')
+    return -(-n//step)
+
+
+def quantity_align(value,block_size,*,up=True):
+    if type(up) is not bool: raise ValueError('Invalid direction')
+    n,step=map(byte_quantity,(value,block_size))
+    if not step: raise ValueError('Positive block required')
+    return byte_quantity((-(-n//step) if up else n//step)*step)
+
+
+def quantity_ratio(used,total):
+    from fractions import Fraction
+    n,d=map(byte_quantity,(used,total))
+    return Fraction(n,d) if d else None
+
+
+def quantity_partition(value,parts):
+    n=byte_quantity(value)
+    if type(parts) is not int or not 1<=parts<=10000: raise ValueError('Invalid partition count')
+    q,rem=divmod(n,parts)
+    return tuple(q+(i<rem) for i in range(parts))
