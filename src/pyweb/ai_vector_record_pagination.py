@@ -58,3 +58,53 @@ def filter_record_lengths(db,collection,*,minimum=0,maximum=1000000,**options):
     if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum:raise ValueError("Invalid length bounds")
     result=collect_records(db,collection,**options)
     return {"items":[row for row in result["items"] if minimum<=row["characters"]<=maximum],"next_cursor":result["next_cursor"]}
+
+def page_first_id(page,after=''):
+    return next(iter(page_ids(validate_page(page,after))),None)
+
+def page_last_id(page,after=''):
+    rows=page_ids(validate_page(page,after))
+    return rows[-1] if rows else None
+
+def page_is_complete(page):
+    return validate_page(page)['next_cursor'] is None
+
+def page_character_bounds(page):
+    values=[r['characters'] for r in validate_page(page)['items']]
+    return (min(values),max(values)) if values else None
+
+def page_character_average(page):
+    from fractions import Fraction
+    rows=validate_page(page)['items']
+    return Fraction(sum(r['characters'] for r in rows),len(rows)) if rows else None
+
+def page_select_ids(page,identities):
+    rows=validate_page(page)['items']
+    if not isinstance(identities,(tuple,list)) or len(identities)>500 or any(not isinstance(v,str) for v in identities): raise ValueError('Invalid identities')
+    return tuple(dict(v) for v in rows if v['id'] in identities)
+
+def page_require_character_budget(page,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid character budget')
+    page=validate_page(page)
+    if page_characters(page)>maximum: raise ValueError('Character budget exceeded')
+    return page
+
+def page_merge_metadata(pages,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100: raise ValueError('Invalid page budget')
+    rows=tuple(islice(pages,maximum+1))
+    if not 1<=len(rows)<=maximum: raise ValueError('Invalid page count')
+    after='';items=[]
+    for i,page in enumerate(rows):
+        if i and after is None: raise ValueError('Page follows terminal cursor')
+        page=validate_page(page,after);items.extend(dict(v) for v in page['items']);after=page['next_cursor']
+    return {'items':items,'next_cursor':after}
+
+def page_inventory_report(pages,**options):
+    result=page_merge_metadata(pages,**options)
+    return {'count':len(result['items']),'characters':page_characters(result),'complete':result['next_cursor'] is None}
+
+def page_require_complete_inventory(pages,**options):
+    result=page_merge_metadata(pages,**options)
+    if result['next_cursor'] is not None: raise ValueError('Incomplete inventory')
+    return result['items']
