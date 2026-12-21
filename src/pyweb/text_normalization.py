@@ -57,3 +57,38 @@ def byte_offsets(value):
     offsets=[0]
     for char in value:offsets.append(offsets[-1]+utf8_length(char))
     return tuple(offsets)
+
+def normalize_space_separators(value):
+    return ''.join(' ' if unicodedata.category(c)=='Zs' else c for c in value)
+
+def strip_zero_width_spaces(value):
+    return value.replace('\u200b','').removeprefix('\ufeff')
+
+def strip_line_trailing_space(value):
+    return '\n'.join(line.rstrip(' \t') for line in normalize_newlines(value).split('\n'))
+
+def dedent_text(value):
+    import textwrap
+    return textwrap.dedent(normalize_newlines(value))
+
+def strip_blank_edges(value):
+    lines=normalize_newlines(value).split('\n')
+    first=next((i for i,line in enumerate(lines) if line.strip()),len(lines))
+    last=next((i for i,line in enumerate(reversed(lines)) if line.strip()),len(lines))
+    return '\n'.join(lines[first:len(lines)-last])
+
+def unicode_name_inventory(value):
+    return tuple(unicodedata.name(c,None) for c in value)
+
+def unicode_scriptless_ascii(value):
+    return ''.join(c for c in unicodedata.normalize('NFKD',value) if c.isascii())
+
+def casefold_contains(value,needle):
+    return casefold_text(needle) in casefold_text(value)
+
+def normalize_for_lookup(value):
+    return collapse_whitespace(nfkc(value).casefold())
+
+def utf8_prefix_and_rest(value, maximum):
+    prefix=truncate_utf8(value,maximum)
+    return prefix,value[len(prefix):]
