@@ -81,3 +81,44 @@ class JsonCache:
     def forget_many(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
         return {key:self.forget(key) for key in keys}
+
+    def get_field(self,key,field,default=None):
+        if not isinstance(field,str): raise TypeError('Expected field')
+        return self.get_object(key).get(field,default)
+
+    def require_field(self,key,field):
+        return self.get_object(key)[field]
+
+    def get_index(self,key,index):
+        if type(index) is not int: raise TypeError('Expected index')
+        return self.get_array(key)[index]
+
+    def put_object(self,key,value,ttl=60):
+        if not isinstance(value,dict): raise ValueError('Expected object')
+        return self.put(key,value,ttl)
+
+    def put_array(self,key,value,ttl=60):
+        if not isinstance(value,list): raise ValueError('Expected array')
+        return self.put(key,value,ttl)
+
+    def digest(self,key):
+        import hashlib
+        from .json_serialization import json_digest
+        if not self.contains(key): raise KeyError(key)
+        return json_digest(self.get(key))
+
+    def matches(self,key,expected):
+        from .json_serialization import json_digest
+        return self.contains(key) and self.digest(key)==json_digest(expected)
+
+    def select_fields(self,key,fields):
+        if not isinstance(fields,(tuple,list)) or len(fields)>1000 or any(not isinstance(f,str) for f in fields): raise ValueError('Invalid field selection')
+        value=self.get_object(key)
+        return {f:value[f] for f in fields if f in value}
+
+    def copy(self,key,target,*,ttl=60):
+        if not self.contains(key): raise KeyError(key)
+        return self.put(target,self.get(key),ttl)
+
+    def with_budget(self,max_bytes):
+        return JsonCache(self.cache,max_bytes=max_bytes)
