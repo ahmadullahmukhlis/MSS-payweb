@@ -87,3 +87,49 @@ def replace(values):
     from collections.abc import Mapping
     if not isinstance(values,Mapping) or len(values)>100: raise ValueError('Invalid context mapping')
     _context.set(MappingProxyType({_key(k):v for k,v in values.items()}))
+
+def count():
+    return len(snapshot())
+
+def has_all(*names):
+    selected=tuple(map(_key,names))
+    return all(k in snapshot() for k in selected)
+
+def has_any(*names):
+    selected=tuple(map(_key,names))
+    return any(k in snapshot() for k in selected)
+
+def missing_keys(*names):
+    selected=tuple(map(_key,names))
+    state=snapshot()
+    return tuple(k for k in selected if k not in state)
+
+def set_defaults(values):
+    from collections.abc import Mapping
+    if not isinstance(values,Mapping) or len(values)>100: raise ValueError('Invalid context mapping')
+    checked={_key(k):v for k,v in values.items()}
+    state=snapshot(); added=tuple(k for k in checked if k not in state)
+    state.update({k:checked[k] for k in added}); _context.set(MappingProxyType(state))
+    return added
+
+def swap(key,value):
+    state=snapshot(); key=_key(key)
+    if key not in state: raise KeyError(key)
+    old=state[key];state[key]=value;_context.set(MappingProxyType(state))
+    return old
+
+def compare_and_set(key,expected,value):
+    key=_key(key);state=snapshot()
+    if key not in state or type(state[key]) is not type(expected) or state[key]!=expected: return False
+    state[key]=value;_context.set(MappingProxyType(state));return True
+
+def pull_selected(*names):
+    selected=tuple(dict.fromkeys(map(_key,names)));state=snapshot()
+    result={k:state.pop(k) for k in selected if k in state};_context.set(MappingProxyType(state));return result
+
+def require_all(*names):
+    state=snapshot();selected=tuple(map(_key,names))
+    return {k:state[k] for k in selected}
+
+def is_empty():
+    return not snapshot()
