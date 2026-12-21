@@ -164,3 +164,56 @@ class HttpClients:
 
     def registered_factory(self,name):
         with self._lock: return self._factories[_name(name)]
+
+def http_service_selection(registry,names):
+    return registry.require_names(names)
+
+def http_service_policy(registry,allowed):
+    return frozenset(http_service_selection(registry,allowed))
+
+def http_service_authorize(registry,names,*,actor,authorize):
+    from .orm_tools import sync_call
+    names=http_service_selection(registry,names)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name) is not True for name in names):raise PermissionError("HTTP service denied")
+    return names
+
+def http_service_resolve(registry,name,*,actor,authorize):
+    http_service_authorize(registry,[name],actor=actor,authorize=authorize)
+    return registry.client(name)
+
+def http_service_warm_authorized(registry,names,*,actor,authorize):
+    return registry.warm(http_service_authorize(registry,names,actor=actor,authorize=authorize))
+
+def http_service_contract(registry,required):
+    if not isinstance(required,dict) or not 1<=len(required)<=100 or any(not callable(v) for v in required.values()):raise ValueError("Invalid service contracts")
+    http_service_selection(registry,list(required))
+    return dict(required)
+
+def http_service_validate(registry,required):
+    from .orm_tools import sync_call
+    required=http_service_contract(registry,required)
+    return {name:sync_call(check,registry.client(name)) is True for name,check in required.items()}
+
+def http_service_require(registry,required):
+    result=http_service_validate(registry,required)
+    if not all(result.values()):raise RuntimeError("HTTP service contract failed")
+    return result
+
+def http_service_scope(factories):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        registry=HttpClients();registry.register_many(factories)
+        try:yield registry
+        finally:registry.close_all()
+    return scope()
+
+def http_service_dependency(registry,name,authorize,current_user):
+    from fastapi import Depends,HTTPException
+    http_service_selection(registry,[name])
+    if not callable(authorize) or not callable(current_user):raise TypeError("Expected callbacks")
+    def dependency(user=Depends(current_user)):
+        if user is None:raise HTTPException(401,"Authentication required")
+        try:return http_service_resolve(registry,name,actor=user,authorize=authorize)
+        except PermissionError:raise HTTPException(403,"HTTP service denied") from None
+    return dependency

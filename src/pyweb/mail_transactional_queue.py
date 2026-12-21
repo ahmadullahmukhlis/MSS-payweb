@@ -119,3 +119,62 @@ def send_batch(mail,messages,*,session,actor,authorize,**limits):
 def deliver_checked(mail,payload):
     return mail.deliver(prepare_message(**payload))
 
+def mail_schedule_entry(message,delay=0):
+    if type(delay) is not int or not 0<=delay<=2592000:raise ValueError("Invalid delay")
+    return {"message":prepare_message(**message),"delay":delay}
+
+def mail_schedule_plan(entries,*,maximum=100,max_bytes=1048576):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100 or type(max_bytes) is not int or not 1<=max_bytes<=16777216:raise ValueError("Invalid budget")
+    entries=tuple(islice(entries,maximum+1))
+    if len(entries)>maximum:raise ValueError("Batch exceeds limit")
+    result=[];total=0
+    for entry in entries:
+        if not isinstance(entry,dict) or set(entry)!={"message","delay"}:raise ValueError("Invalid entry")
+        row=mail_schedule_entry(**entry);total+=message_bytes(row["message"])
+        if total>max_bytes:raise ValueError("Batch exceeds budget")
+        result.append(row)
+    return tuple(result)
+
+def mail_schedule_authorize(entries,actor,authorize):
+    from .orm_tools import sync_call
+    rows=mail_schedule_plan(entries)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["message"]["sender"],r["message"]["recipient"]) is not True for r in rows):raise PermissionError("Mail denied")
+    return rows
+
+def mail_schedule_digest(entries):
+    import hashlib,json
+    rows=mail_schedule_plan(entries)
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+def mail_schedule_report(entries):
+    rows=mail_schedule_plan(entries)
+    return {"count":len(rows),"bytes":sum(message_bytes(r["message"]) for r in rows),"delayed":sum(r["delay"]>0 for r in rows),"digest":mail_schedule_digest(rows)}
+
+def mail_schedule_dispatch(mail,entries,*,session,actor,authorize):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    rows=mail_schedule_authorize(entries,actor,authorize)
+    with session.begin_nested():return tuple(mail.send(**r["message"],session=session,delay=r["delay"]) for r in rows)
+
+def mail_schedule_confirmed(mail,entries,*,session,actor,authorize,expected):
+    import hmac
+    rows=mail_schedule_plan(entries)
+    if not isinstance(expected,str) or len(expected)!=64 or not hmac.compare_digest(mail_schedule_digest(rows),expected):raise ValueError("Mail plan changed")
+    return mail_schedule_dispatch(mail,rows,session=session,actor=actor,authorize=authorize)
+
+def mail_schedule_transaction(db,mail,entries,*,actor,authorize):
+    rows=mail_schedule_plan(entries)
+    with db.transaction() as s:return mail_schedule_dispatch(mail,rows,session=s,actor=actor,authorize=authorize)
+
+def mail_schedule_select(entries,recipients):
+    rows=mail_schedule_plan(entries)
+    if not isinstance(recipients,(tuple,list)) or len(recipients)>100 or any(not isinstance(v,str) for v in recipients):raise ValueError("Invalid recipients")
+    return tuple(r for r in rows if r["message"]["recipient"] in recipients)
+
+def mail_schedule_unique(entries):
+    rows=mail_schedule_plan(entries)
+    digests=set();result=[]
+    for row in rows:
+        digest=mail_schedule_digest([row])
+        if digest not in digests:digests.add(digest);result.append(row)
+    return tuple(result)

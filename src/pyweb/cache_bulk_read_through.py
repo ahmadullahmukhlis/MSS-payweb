@@ -107,3 +107,64 @@ class BulkCache:
     def replace_many(self,values,ttl=60):
         keys=self.validate_keys(list(values))
         return {k:self.cache.replace(k,values[k],ttl) for k in keys}
+
+def bulk_ttl_policy(ttl):
+    if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid TTL")
+    return ttl
+
+def bulk_validate_values(values,keys,validate):
+    from .orm_tools import sync_call
+    if not callable(validate) or not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid cache values")
+    if any(sync_call(validate,k,values[k]) is not True for k in keys):raise ValueError("Cache value rejected")
+    return values
+
+def bulk_scoped_keys(bulk,namespace,keys):
+    import hashlib,json
+    if not isinstance(namespace,str) or not 1<=len(namespace)<=128:raise ValueError("Invalid namespace")
+    return {k:"bulk:"+hashlib.sha256(json.dumps([namespace,k],separators=(",",":")).encode()).hexdigest() for k in bulk.validate_keys(keys)}
+
+def bulk_scoped_read(bulk,namespace,keys,loader,*,validate,ttl=60):
+    from .orm_tools import sync_call
+    ttl=bulk_ttl_policy(ttl);mapping=bulk_scoped_keys(bulk,namespace,keys)
+    reverse={v:k for k,v in mapping.items()}
+    def load(missing):
+        originals=tuple(reverse[k] for k in missing)
+        values=bulk_validate_values(sync_call(loader,originals),originals,validate)
+        return {mapping[k]:v for k,v in values.items()}
+    results=bulk.get_many(mapping.values(),load,ttl=ttl)
+    values={k:results[v] for k,v in mapping.items()}
+    return bulk_validate_values(values,tuple(mapping),validate)
+
+def bulk_authorized_read(bulk,namespace,keys,loader,*,actor,authorize,validate,ttl=60):
+    from .orm_tools import sync_call
+    keys=bulk.validate_keys(keys)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in keys):raise PermissionError("Cache read denied")
+    return bulk_scoped_read(bulk,namespace,keys,loader,validate=validate,ttl=ttl)
+
+def bulk_scoped_forget(bulk,namespace,keys):
+    mapping=bulk_scoped_keys(bulk,namespace,keys)
+    return {k:bulk.cache.forget(v) for k,v in mapping.items()}
+
+def bulk_selective_refresh(bulk,keys,loader,predicate,*,validate,ttl=60):
+    from .orm_tools import sync_call
+    ttl=bulk_ttl_policy(ttl);keys=bulk.validate_keys(keys)
+    hits=bulk.cached_entries(keys)
+    selected=tuple(k for k in keys if k not in hits or sync_call(predicate,k,hits[k]) is True)
+    if selected:
+        values=bulk_validate_values(sync_call(loader,selected),selected,validate)
+        bulk.put_many(values,ttl=ttl);hits.update(values)
+    return {k:hits[k] for k in keys}
+
+def bulk_refresh_report(bulk,keys,loader,*,validate,ttl=60):
+    from .orm_tools import sync_call
+    ttl=bulk_ttl_policy(ttl);keys=bulk.validate_keys(keys)
+    values=bulk_validate_values(sync_call(loader,keys),keys,validate)
+    bulk.put_many(values,ttl=ttl)
+    return {"count":len(keys),"keys":keys}
+
+def bulk_invalid_keys(bulk,keys,validate):
+    from .orm_tools import sync_call
+    return tuple(k for k,v in bulk.cached_entries(keys).items() if sync_call(validate,k,v) is not True)
+
+def bulk_purge_invalid(bulk,keys,validate):
+    return bulk.forget_many(bulk_invalid_keys(bulk,keys,validate))

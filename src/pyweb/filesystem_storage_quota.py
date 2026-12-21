@@ -88,3 +88,63 @@ def _quota_total(sizes):
     if len(rows)>1000 or any(type(v) is not int or v<0 for v in rows):
         raise ValueError("Invalid object sizes")
     return sum(rows)
+
+class QuotaReservations:
+    """Process-local quota accounting; shared deployments require a durable backend."""
+    def __init__(self,quota):
+        from threading import RLock
+        if not isinstance(quota,StorageQuota):raise TypeError("Expected quota")
+        self._quota=quota;self._reservations={};self._guard=RLock()
+
+    def pending(self):
+        with self._guard:return sum(self._reservations.values())
+
+    def remaining(self):
+        with self._guard:return max(0,self._quota.remaining-self.pending())
+
+    def reserve(self,size):
+        import secrets
+        if type(size) is not int or size<1:raise ValueError("Invalid size")
+        with self._guard:
+            if size>self.remaining():raise ValueError("Quota exceeded")
+            token=secrets.token_hex(16)
+            while token in self._reservations:token=secrets.token_hex(16)
+            self._reservations[token]=size;return token
+
+    def commit(self,token,actual_size):
+        with self._guard:
+            maximum=self._reservations[token]
+            if type(actual_size) is not int or not 0<=actual_size<=maximum:raise ValueError("Reservation exceeded")
+            self._quota=self._quota.reserve(actual_size)
+            del self._reservations[token];return self._quota
+
+    def cancel(self,token):
+        with self._guard:return self._reservations.pop(token,None) is not None
+
+    def release(self,size):
+        with self._guard:
+            self._quota=self._quota.release(size);return self._quota
+
+    def resize(self,limit):
+        with self._guard:
+            candidate=self._quota.resize(limit)
+            if candidate.exceeded or self.pending()>candidate.remaining:raise ValueError("Outstanding reservations exceed quota")
+            self._quota=candidate;return candidate
+
+    def scope(self,size):
+        from contextlib import contextmanager
+        @contextmanager
+        def reservation():
+            token=self.reserve(size)
+            try:yield token
+            finally:self.cancel(token)
+        return reservation()
+
+    def write(self,size,writer):
+        from .orm_tools import sync_call
+        with self.scope(size) as token:
+            actual=sync_call(writer,size)
+            return self.commit(token,actual)
+
+    def report(self):
+        with self._guard:return {**self._quota.report(),"pending":self.pending(),"available":self.remaining(),"reservations":len(self._reservations)}

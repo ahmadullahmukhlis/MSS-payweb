@@ -175,3 +175,51 @@ def window_batch_report(windows,estimates,now):
 def window_next_dispatch(windows,estimates,now):
     rows=window_estimated_batch(windows,estimates,now)
     return min((v["dispatch_at"] for v in rows.values() if v["dispatch_at"] is not None),default=None)
+
+def window_plan_validate(plan,windows,estimates,now):
+    window_estimated_batch(windows,estimates,now)
+    if not isinstance(plan,dict) or set(plan)!={'scheduled','rejected'} or not isinstance(plan['scheduled'],(list,tuple)) or not isinstance(plan['rejected'],(list,tuple)): raise ValueError('Invalid plan')
+    seen=set();cursor=now.astimezone(timezone.utc)
+    for row in plan['scheduled']:
+        if not isinstance(row,dict) or set(row)!={'job','start','finish'}: raise ValueError('Invalid scheduled row')
+        key=row['job'];start=row['start'];finish=row['finish']
+        if key not in windows or key in seen or not isinstance(start,datetime) or not isinstance(finish,datetime) or start.utcoffset() is None or finish.utcoffset() is None or start<cursor or not windows[key].fits(start,estimates[key]) or finish.astimezone(timezone.utc)-start.astimezone(timezone.utc)!=estimates[key]: raise ValueError('Invalid schedule')
+        seen.add(key);cursor=finish.astimezone(timezone.utc)
+    for key in plan['rejected']:
+        if key not in windows or key in seen: raise ValueError('Invalid rejected job')
+        seen.add(key)
+    if seen!=windows.keys(): raise ValueError('Incomplete schedule')
+    return plan
+
+def window_plan_job_ids(plan):
+    return tuple(row['job'] for row in plan['scheduled'])
+
+def window_plan_finish(plan,now):
+    return plan['scheduled'][-1]['finish'] if plan['scheduled'] else now
+
+def window_plan_busy_seconds(plan):
+    return sum((row['finish']-row['start']).total_seconds() for row in plan['scheduled'])
+
+def window_plan_idle_seconds(plan,now):
+    return (window_plan_finish(plan,now)-now).total_seconds()-window_plan_busy_seconds(plan)
+
+def window_plan_slacks(plan,windows):
+    return {row['job']:(windows[row['job']].deadline.astimezone(timezone.utc)-row['finish'].astimezone(timezone.utc)).total_seconds() for row in plan['scheduled']}
+
+def window_plan_require_complete(plan,windows,estimates,now):
+    window_plan_validate(plan,windows,estimates,now)
+    if plan['rejected']: raise ValueError('Jobs rejected')
+    return plan
+
+def window_plan_utilization(plan,now):
+    from fractions import Fraction
+    elapsed=(window_plan_finish(plan,now)-now)//timedelta(microseconds=1)
+    busy=sum((r['finish']-r['start'])//timedelta(microseconds=1) for r in plan['scheduled'])
+    return Fraction(busy,elapsed) if elapsed else None
+
+def window_plan_report(plan,windows,estimates,now):
+    window_plan_validate(plan,windows,estimates,now)
+    return {'scheduled':len(plan['scheduled']),'rejected':len(plan['rejected']),'busy_seconds':window_plan_busy_seconds(plan),'idle_seconds':window_plan_idle_seconds(plan,now),'finish':window_plan_finish(plan,now)}
+
+def window_verified_serial_plan(windows,estimates,now):
+    return window_plan_validate(window_serial_plan(windows,estimates,now),windows,estimates,now)

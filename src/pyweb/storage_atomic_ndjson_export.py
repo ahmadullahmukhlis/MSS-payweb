@@ -146,3 +146,44 @@ def export_snapshot_response(records,**limits):
     from starlette.responses import Response
     row=export_snapshot(records,**limits)
     return Response(row['data'],media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+def export_schema(fields,*,required=()):
+    if not isinstance(fields,dict) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k or v not in (str,int,float,bool,list,dict,type(None)) for k,v in fields.items()) or not isinstance(required,(tuple,list)) or not set(required)<=fields.keys(): raise ValueError('Invalid schema')
+    return {'fields':dict(fields),'required':tuple(dict.fromkeys(required))}
+
+def export_validate_schema(record,schema):
+    if not isinstance(schema,dict) or set(schema)!={'fields','required'}: raise ValueError('Invalid schema')
+    schema=export_schema(**schema);record=validate_export_record(record)
+    if not set(schema['required'])<=record.keys() or any(k not in schema['fields'] or type(v) is not schema['fields'][k] for k,v in record.items()): raise ValueError('Record schema mismatch')
+    return dict(record)
+
+def export_typed_records(records,schema):
+    schema=export_schema(**schema)
+    for row in records: yield export_validate_schema(row,schema)
+
+def export_typed_manifest(records,schema,**limits):
+    return export_manifest(export_typed_records(records,schema),**limits)
+
+def export_typed_bytes(records,schema,**limits):
+    return encode_records(export_typed_records(records,schema),**limits)
+
+def export_typed_unique(records,schema,identity):
+    return export_unique_records(export_typed_records(records,schema),identity)
+
+def export_typed_write(storage,name,records,schema,*,overwrite=False,max_rows=10000,max_bytes=10485760,max_line=65536):
+    if type(overwrite) is not bool: raise ValueError('Invalid overwrite policy')
+    chunks=bounded_records(export_typed_records(records,schema),max_rows=max_rows,max_bytes=max_bytes,max_line=max_line)
+    return storage.put_stream(name,chunks,max_bytes=max_bytes,overwrite=overwrite)
+
+def export_schema_document(schema):
+    row=export_schema(**schema)
+    return {'fields':{k:v.__name__ for k,v in row['fields'].items()},'required':list(row['required'])}
+
+def export_schema_from_document(document):
+    types={v.__name__:v for v in (str,int,float,bool,list,dict,type(None))}
+    if not isinstance(document,dict) or set(document)!={'fields','required'} or not isinstance(document['fields'],dict) or any(not isinstance(v,str) or v not in types for v in document['fields'].values()): raise ValueError('Invalid schema document')
+    return export_schema({k:types[v] for k,v in document['fields'].items()},required=document['required'])
+
+def export_schema_digest(schema):
+    import hashlib
+    return hashlib.sha256(json.dumps(export_schema_document(schema),sort_keys=True,separators=(',',':')).encode()).hexdigest()

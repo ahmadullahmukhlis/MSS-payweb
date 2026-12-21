@@ -87,3 +87,58 @@ def install_request_correlation(app,*,trust_inbound=False):
     if type(trust_inbound) is not bool:raise ValueError('Invalid trust policy')
     app.add_middleware(correlation_middleware,trust_inbound=trust_inbound)
     return app
+
+def request_id_valid(value):
+    if value is None: return False
+    try: request_id(value);return True
+    except ValueError: return False
+
+def request_id_scope_value(scope):
+    value=scope.get('state',{}).get('request_id')
+    if not request_id_valid(value): raise RuntimeError('Missing request ID')
+    return value
+
+def request_id_inbound_values(scope):
+    from itertools import islice
+    rows=tuple(islice(scope.get('headers',()),1001))
+    if len(rows)>1000: raise ValueError('Header budget exceeded')
+    return tuple(v.decode('ascii') for k,v in rows if k.lower()==b'x-request-id')
+
+def request_id_select(scope,*,authorize=None):
+    if authorize is not None and not callable(authorize): raise TypeError('Expected trust callback')
+    if authorize is None or authorize(scope) is not True: return {'id':request_id(),'source':'generated'}
+    try:
+        rows=request_id_inbound_values(scope)
+        if len(rows)==1 and request_id_valid(rows[0]): return {'id':rows[0],'source':'trusted'}
+    except (ValueError,UnicodeError): pass
+    return {'id':request_id(),'source':'generated'}
+
+def request_id_context(scope,fields=None):
+    if fields is not None and not isinstance(fields,dict): raise TypeError('Expected fields')
+    return {**(fields or {}),'request_id':request_id_scope_value(scope)}
+
+def request_id_trusted_middleware(app,*,authorize=None):
+    if not callable(app) or authorize is not None and not callable(authorize): raise TypeError('Invalid middleware')
+    async def wrapped(scope,receive,send):
+        if scope['type']!='http': return await app(scope,receive,send)
+        row=request_id_select(scope,authorize=authorize);current=request_id_scope(scope,row['id']);current['state']['request_id_source']=row['source']
+        async def output(message): await send(request_id_message(message,row['id']))
+        return await app(current,receive,output)
+    return wrapped
+
+def request_id_install_trusted(app,*,authorize=None):
+    if authorize is not None and not callable(authorize): raise TypeError('Expected trust callback')
+    app.add_middleware(request_id_trusted_middleware,authorize=authorize)
+    return app
+
+def request_id_response_value(response):
+    value=response.headers.get('X-Request-ID')
+    if not request_id_valid(value): raise ValueError('Invalid response request ID')
+    return value
+
+def request_id_require_response(response,expected):
+    if not request_id_valid(expected) or request_id_response_value(response)!=expected: raise ValueError('Request ID mismatch')
+    return expected
+
+def request_id_header_consistency(scope,response):
+    return request_id_scope_value(scope)==request_id_response_value(response)

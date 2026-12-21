@@ -165,3 +165,61 @@ def fleet_release(capacities,running,completed):
 def fleet_round_robin_plan(capacities,running,pending):
     allocated=fleet_round_robin(capacities,running,pending)
     return {'allocated':allocated,'running':fleet_apply_allocation(capacities,running,allocated),'unallocated':pending-sum(allocated.values())}
+
+class CapacityReservations:
+    """Process-local admission control; distributed deployments need a shared store."""
+    def __init__(self,capacity):
+        from threading import RLock
+        if not isinstance(capacity,WorkerCapacity):raise TypeError("Expected capacity")
+        self.capacity=capacity;self._leases={};self._lock=RLock()
+
+    def running(self):
+        with self._lock:return sum(self._leases.values())
+
+    def available(self):
+        with self._lock:return self.capacity.available(self.running())
+
+    def acquire(self,slots=1):
+        import secrets
+        if type(slots) is not int or slots<1:raise ValueError("Invalid slots")
+        with self._lock:
+            if slots>self.available():return None
+            token=secrets.token_hex(16)
+            while token in self._leases:token=secrets.token_hex(16)
+            self._leases[token]=slots
+            return token
+
+    def release(self,token):
+        with self._lock:return self._leases.pop(token,None) is not None
+
+    def resize(self,capacity):
+        if not isinstance(capacity,WorkerCapacity):raise TypeError("Expected capacity")
+        with self._lock:
+            if capacity.usable()<self.running():raise RuntimeError("Capacity below reservations")
+            self.capacity=capacity
+            return capacity
+
+    def require_acquire(self,slots=1):
+        token=self.acquire(slots)
+        if token is None:raise RuntimeError("Insufficient worker capacity")
+        return token
+
+    def lease(self,slots=1):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            token=self.require_acquire(slots)
+            try:yield token
+            finally:self.release(token)
+        return scope()
+
+    def execute(self,callback,*args,slots=1,**kwargs):
+        from .orm_tools import sync_call
+        with self.lease(slots):return sync_call(callback,*args,**kwargs)
+
+    def report(self):
+        with self._lock:
+            return {**self.capacity.as_dict(),"running":self.running(),"available":self.available(),"reservations":len(self._leases)}
+
+    def owns(self,token):
+        with self._lock:return token in self._leases

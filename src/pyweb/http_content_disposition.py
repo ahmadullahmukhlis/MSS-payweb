@@ -59,3 +59,58 @@ def download_response(data,filename,*,media_type='application/octet-stream',maxi
     from starlette.responses import Response
     if not isinstance(data,bytes) or type(maximum) is not int or maximum<0 or len(data)>maximum: raise ValueError('Invalid download budget')
     return Response(data,media_type=media_type,headers=disposition_headers(filename))
+
+def parse_disposition(value):
+    import re
+    from urllib.parse import unquote_to_bytes
+    if not isinstance(value,str) or len(value)>4096 or any(ord(c)<32 or ord(c)>126 for c in value): raise ValueError('Invalid disposition')
+    match=re.fullmatch(r'(attachment|inline); filename="([A-Za-z0-9._ -]+)"; filename\*=UTF-8\x27\x27([A-Za-z0-9_.~%\-]+)',value)
+    if not match: raise ValueError('Unsupported disposition format')
+    kind,fallback,encoded=match.groups()
+    if re.search(r'%(?![a-fA-F0-9]{2})',encoded): raise ValueError('Invalid percent encoding')
+    try: filename=unquote_to_bytes(encoded).decode('utf-8')
+    except UnicodeError: raise ValueError('Invalid filename encoding') from None
+    download_filename(filename)
+    if fallback!=filename_fallback(filename): raise ValueError('Inconsistent filename fallback')
+    return {'kind':kind,'filename':filename,'fallback':fallback}
+
+def disposition_filename(value):
+    return parse_disposition(value)['filename']
+
+def disposition_kind(value):
+    return parse_disposition(value)['kind']
+
+def require_attachment(value):
+    row=parse_disposition(value)
+    if row['kind']!='attachment': raise ValueError('Attachment required')
+    return row['filename']
+
+def filename_extension(filename):
+    from pathlib import PurePosixPath
+    return PurePosixPath(download_filename(filename)).suffix.lower().lstrip('.')
+
+def filename_require_extension(filename,extensions):
+    import re
+    if not isinstance(extensions,(list,tuple)) or not 1<=len(extensions)<=100 or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9]{1,16}',v) for v in extensions): raise ValueError('Invalid extension policy')
+    if filename_extension(filename) not in {v.lower() for v in extensions}: raise ValueError('Extension denied')
+    return filename
+
+def filename_normalized(filename,*,maximum=255):
+    return filename_byte_budget(unicodedata.normalize('NFC',download_filename(filename)),maximum=maximum)
+
+def disposition_from_headers(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected headers')
+    rows=tuple(islice(values,2))
+    if len(rows)>1: raise ValueError('Ambiguous disposition')
+    return parse_disposition(rows[0]) if rows else None
+
+def disposition_require_filename(value,expected):
+    row=parse_disposition(value)
+    if row['filename']!=download_filename(expected): raise ValueError('Unexpected filename')
+    return row
+
+def safe_attachment_response(data,filename,*,extensions,media_type='application/octet-stream',maximum=10485760):
+    filename_require_extension(filename,extensions);filename_byte_budget(filename)
+    response=download_response(data,filename,media_type=media_type,maximum=maximum);response.headers['Cache-Control']='no-store'
+    return response

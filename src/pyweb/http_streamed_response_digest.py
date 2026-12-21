@@ -152,3 +152,62 @@ def verified_manifest_write(chunks,expected,write,*,max_bytes=104857600,max_chun
         stage.seek(0)
         for chunk in iter(lambda:stage.read(65536),b""):write(chunk)
     return total
+
+def content_manifest(manifest):
+    v=manifest_validate(manifest)
+    return {'bytes':v['bytes'],'sha256':v['sha256']}
+
+def content_matches(left,right):
+    a,b=map(content_manifest,(left,right))
+    return a['bytes']==b['bytes'] and hmac.compare_digest(a['sha256'],b['sha256'])
+
+def require_content_match(actual,expected):
+    if not content_matches(actual,expected): raise ValueError('Content mismatch')
+    return manifest_validate(actual)
+
+def verify_content_report(chunks,expected,*,max_bytes=104857600,max_chunks=100000):
+    row=manifest_validate(expected);manifest_require_budget({**row,'chunks':0},max_bytes=max_bytes,max_chunks=max_chunks)
+    return require_content_match(download_manifest(chunks,max_bytes=max_bytes,max_chunks=max_chunks),row)
+
+def content_manifest_json(manifest):
+    import json
+    return json.dumps(content_manifest(manifest),sort_keys=True,separators=(',',':'))
+
+def content_verify_file(path,expected,**options):
+    return require_content_match(manifest_from_file(path,**options),expected)
+
+def verified_content_write(chunks,expected,write,*,max_bytes=104857600,max_chunks=100000):
+    expected=manifest_validate(expected);manifest_require_budget({**expected,'chunks':0},max_bytes=max_bytes,max_chunks=max_chunks)
+    if not callable(write): raise TypeError('Expected writer')
+    with SpooledTemporaryFile(max_size=1048576,mode='w+b') as stage:
+        h=hashlib.sha256();size=count=0
+        for chunk in bounded_download(chunks,max_bytes=min(max_bytes,expected['bytes']),max_chunks=max_chunks):
+            stage.write(chunk);h.update(chunk);size+=len(chunk);count+=1
+        require_content_match({'bytes':size,'chunks':count,'sha256':h.hexdigest()},expected)
+        stage.seek(0)
+        for chunk in iter(lambda:stage.read(65536),b''): write(chunk)
+    return size
+
+def verified_content_atomic(path,chunks,expected,*,max_bytes=104857600,max_chunks=100000,overwrite=False):
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    import os
+    if type(overwrite) is not bool: raise ValueError('Invalid overwrite policy')
+    target=Path(path);temp=None
+    try:
+        with NamedTemporaryFile(dir=target.parent,prefix='.content-',delete=False) as stage:
+            temp=stage.name;size=verified_content_write(chunks,expected,stage.write,max_bytes=max_bytes,max_chunks=max_chunks)
+            stage.flush();os.fsync(stage.fileno())
+        if overwrite: os.replace(temp,target);temp=None
+        else: os.link(temp,target)
+        return size
+    finally:
+        if temp is not None: os.unlink(temp)
+
+def content_manifest_changes(before,after):
+    a,b=map(content_manifest,(before,after))
+    return {'size_delta':b['bytes']-a['bytes'],'digest_changed':not hmac.compare_digest(a['sha256'],b['sha256'])}
+
+def require_content_size(manifest,*,size):
+    if type(size) is not int or size<0 or content_manifest(manifest)['bytes']!=size: raise ValueError('Content size mismatch')
+    return manifest_validate(manifest)

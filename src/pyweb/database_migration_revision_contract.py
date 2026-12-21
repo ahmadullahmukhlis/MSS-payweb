@@ -96,3 +96,55 @@ def revision_batch_report(databases,expected):
     for value in expected.values():
         if not validate_revisions(value): raise ValueError('Expected revisions required')
     return {k:revision_report(v,expected[k]) for k,v in databases.items()}
+
+def revision_fleet_policy(expected,*,optional=()):
+    if not isinstance(expected,dict) or not 1<=len(expected)<=100 or any(not isinstance(k,str) or not k for k in expected):raise ValueError("Invalid expected database revisions")
+    if not isinstance(optional,(tuple,list)) or not set(optional)<=expected.keys():raise ValueError("Invalid optional databases")
+    rows={k:tuple(sorted(validate_revisions(v))) for k,v in expected.items()}
+    if any(not v for v in rows.values()):raise ValueError("Expected revisions required")
+    return {"expected":rows,"optional":tuple(dict.fromkeys(optional))}
+
+def revision_fleet_probe(databases,policy):
+    policy=revision_fleet_policy(**policy)
+    if not isinstance(databases,dict) or databases.keys()!=policy["expected"].keys():raise ValueError("Database inventory mismatch")
+    rows={}
+    for name,db in databases.items():
+        try:rows[name]=revision_report(db,policy["expected"][name])
+        except Exception as exc:rows[name]={"matches":False,"error":type(exc).__name__}
+    return rows
+
+def revision_fleet_evaluate(policy,reports):
+    policy=revision_fleet_policy(**policy)
+    if reports.keys()!=policy["expected"].keys():raise ValueError("Report inventory mismatch")
+    failed=tuple(k for k,v in reports.items() if v.get("matches") is not True)
+    return {"ready":all(k in policy["optional"] for k in failed),"failed":failed,"reports":reports}
+
+def revision_fleet_report(databases,policy):
+    return revision_fleet_evaluate(policy,revision_fleet_probe(databases,policy))
+
+def revision_fleet_require(databases,policy):
+    report=revision_fleet_report(databases,policy)
+    if not report["ready"]:raise RuntimeError("Migration release gate failed")
+    return report
+
+def revision_fleet_health(report):
+    return {"ready":report["ready"],"failed":list(report["failed"])}
+
+def revision_fleet_response(report):
+    from starlette.responses import JSONResponse
+    return JSONResponse(revision_fleet_health(report),status_code=200 if report["ready"] else 503)
+
+def revision_fleet_endpoint(databases,policy):
+    policy=revision_fleet_policy(**policy)
+    def endpoint():return revision_fleet_response(revision_fleet_report(databases,policy))
+    return endpoint
+
+def revision_fleet_changes(previous,current):
+    a,b=revision_fleet_policy(**previous),revision_fleet_policy(**current)
+    return {"added":tuple(k for k in b["expected"] if k not in a["expected"]),"removed":tuple(k for k in a["expected"] if k not in b["expected"]),"changed":tuple(k for k in a["expected"] if k in b["expected"] and a["expected"][k]!=b["expected"][k]),"optional_changed":a["optional"]!=b["optional"]}
+
+def revision_fleet_startup(databases,policy,callback):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected startup callback")
+    report=revision_fleet_require(databases,policy)
+    return sync_call(callback,report)

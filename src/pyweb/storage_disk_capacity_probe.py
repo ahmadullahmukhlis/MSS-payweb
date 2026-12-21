@@ -110,3 +110,53 @@ def capacity_write_plan(results,objects,*,reserve=0):
     if not isinstance(objects,dict) or len(objects)>1000 or any(not isinstance(k,str) or not k for k in objects): raise ValueError('Invalid object inventory')
     plan=capacity_allocation(results,objects.values(),reserve=reserve)
     return dict(zip(objects,plan['disks'],strict=True))
+
+def capacity_validate_plan(results,objects,plan,*,reserve=0):
+    if not isinstance(results,dict) or len(results)>100 or not isinstance(objects,dict) or len(objects)>1000 or not isinstance(plan,dict) or plan.keys()!=objects.keys(): raise ValueError('Invalid write plan')
+    state={k:dict(validate_capacity(v)) for k,v in results.items()}
+    for key,size in objects.items():
+        disk=plan[key]
+        if disk not in state or state[disk]['ready'] is not True: raise ValueError('Unavailable disk')
+        state[disk]=capacity_project(state[disk],size,reserve=reserve)
+    return state
+
+def capacity_plan_bytes(objects,plan):
+    if not isinstance(objects,dict) or not isinstance(plan,dict) or plan.keys()!=objects.keys() or len(objects)>1000 or any(type(v) is not int or v<0 for v in objects.values()) or any(not isinstance(v,str) or not v for v in plan.values()): raise ValueError('Invalid plan')
+    result={}
+    for k,n in objects.items(): result[plan[k]]=result.get(plan[k],0)+n
+    return result
+
+def capacity_plan_objects(objects,plan):
+    capacity_plan_bytes(objects,plan);result={}
+    for k,disk in plan.items(): result.setdefault(disk,[]).append(k)
+    return {k:tuple(v) for k,v in result.items()}
+
+def capacity_plan_report(results,objects,plan,*,reserve=0):
+    remaining=capacity_validate_plan(results,objects,plan,reserve=reserve)
+    return {'bytes_by_disk':capacity_plan_bytes(objects,plan),'remaining':remaining,'objects':len(objects)}
+
+def capacity_verified_write_plan(results,objects,*,reserve=0):
+    plan=capacity_write_plan(results,objects,reserve=reserve)
+    capacity_validate_plan(results,objects,plan,reserve=reserve)
+    return plan
+
+def capacity_ready_disks(results):
+    if not isinstance(results,dict) or len(results)>100: raise ValueError('Invalid disk inventory')
+    return tuple(sorted(k for k,v in results.items() if validate_capacity(v)['ready']))
+
+def capacity_fleet_usable(results,*,reserve=0):
+    ready=capacity_ready_disks(results)
+    return sum(usable_after_reserve(results[k],reserve) for k in ready)
+
+def capacity_plan_minimum_free(results,objects,plan,*,reserve=0):
+    remaining=capacity_validate_plan(results,objects,plan,reserve=reserve)
+    return min((v['free'] for v in remaining.values()),default=None)
+
+def capacity_require_disk_set(results,names):
+    if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(v,str) for v in names): raise ValueError('Invalid disk selection')
+    if not set(names)<=set(capacity_ready_disks(results)): raise OSError('Required disk unavailable')
+    return tuple(dict.fromkeys(names))
+
+def capacity_plan_delta(results,objects,plan,*,reserve=0):
+    after=capacity_validate_plan(results,objects,plan,reserve=reserve)
+    return {k:capacity_changes(v,after[k]) for k,v in results.items()}

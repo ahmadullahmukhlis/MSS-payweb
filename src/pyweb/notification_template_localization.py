@@ -61,3 +61,69 @@ class LocalizedNotifications:
     def render_batch(self,locale,messages):
         if not isinstance(messages,(list,tuple)) or not 1<=len(messages)<=32:raise ValueError("Invalid message batch")
         return tuple(self.render_preferred(locale,name,values) for name,values in messages)
+
+def localized_template_requirements(catalog,requirements):
+    if not isinstance(requirements,dict) or not 1<=len(requirements)<=1000:raise ValueError("Invalid template requirements")
+    result={}
+    for name,fields in requirements.items():
+        if not isinstance(name,str) or not name or not isinstance(fields,(list,tuple)) or len(fields)>256 or any(not isinstance(k,str) or not k for k in fields) or len(fields)!=len(set(fields)):raise ValueError("Invalid template contract")
+        if name not in catalog.catalog[catalog.fallback]:raise ValueError("Unknown fallback template")
+        result[name]=frozenset(fields)
+    return result
+
+def localized_template_variables(catalog,locale,name):
+    from jinja2 import meta
+    resolved,source=catalog.resolve_template(locale,name)
+    return resolved,frozenset(meta.find_undeclared_variables(catalog.environment.parse(source)))
+
+def localized_contract_report(catalog,requirements,locales):
+    rules=localized_template_requirements(catalog,requirements)
+    if not isinstance(locales,(list,tuple)) or not 1<=len(locales)<=64:raise ValueError("Invalid locales")
+    normalized=tuple(Translator._locale(v) for v in locales)
+    if len(normalized)!=len(set(normalized)):raise ValueError("Duplicate locale")
+    report={}
+    for locale in normalized:
+        report[locale]={}
+        for name,fields in rules.items():
+            try:resolved,actual=localized_template_variables(catalog,locale,name)
+            except KeyError:report[locale][name]={"missing":True};continue
+            report[locale][name]={"resolved":resolved,"fallback":resolved!=locale,"missing_fields":tuple(sorted(fields-actual)),"extra_fields":tuple(sorted(actual-fields))}
+    return report
+
+def localized_contract_ready(report,*,allow_fallback=False):
+    if type(allow_fallback) is not bool:raise ValueError("Invalid fallback policy")
+    return all(not row.get("missing") and not row.get("missing_fields") and not row.get("extra_fields") and (allow_fallback or not row.get("fallback")) for locale in report.values() for row in locale.values())
+
+def localized_require_contract(catalog,requirements,locales,*,allow_fallback=False):
+    report=localized_contract_report(catalog,requirements,locales)
+    if not localized_contract_ready(report,allow_fallback=allow_fallback):raise ValueError("Template contract failed")
+    return report
+
+def localized_render_checked(catalog,locale,name,values,requirements,*,allow_fallback=False):
+    rules=localized_template_requirements(catalog,requirements)
+    if name not in rules or not isinstance(values,Mapping) or set(values)!=rules[name]:raise ValueError("Template context mismatch")
+    localized_require_contract(catalog,{name:tuple(rules[name])},[locale],allow_fallback=allow_fallback)
+    return catalog.render(locale,name,values)
+
+def localized_render_documents(catalog,messages,requirements,*,maximum=100,allow_fallback=False):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid message budget")
+    rows=tuple(islice(messages,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,dict) or set(v)!={"locale","name","values"} for v in rows):raise ValueError("Invalid messages")
+    return tuple(localized_render_checked(catalog,**row,requirements=requirements,allow_fallback=allow_fallback) for row in rows)
+
+def localized_catalog_digest(catalog):
+    import hashlib,json
+    raw=json.dumps({"catalog":catalog.catalog,"fallback":catalog.fallback,"autoescape":catalog.environment.autoescape},sort_keys=True,ensure_ascii=False,separators=(",",":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+def localized_catalog_changes(previous,current):
+    a={(locale,name):source for locale,rows in previous.catalog.items() for name,source in rows.items()}
+    b={(locale,name):source for locale,rows in current.catalog.items() for name,source in rows.items()}
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])),"fallback_changed":previous.fallback!=current.fallback}
+
+def localized_release_gate(catalog,requirements,locales,expected,*,allow_fallback=False):
+    import hmac
+    report=localized_require_contract(catalog,requirements,locales,allow_fallback=allow_fallback)
+    if not isinstance(expected,str) or not hmac.compare_digest(localized_catalog_digest(catalog),expected):raise ValueError("Catalog changed")
+    return report
