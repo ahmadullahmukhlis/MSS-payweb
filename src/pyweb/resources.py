@@ -44,3 +44,60 @@ class Resource:
         if len(data) > meta['per_page'] or len(data) > max(0, meta['total'] - (meta['page'] - 1) * meta['per_page']):
             raise ValueError('Invalid page size')
         return {'data': data, 'meta': meta}
+
+    @classmethod
+    def one_or_null(cls,value):
+        return {'data':None if value is None else cls.item(value)}
+
+    @classmethod
+    def keyed_collection(cls,values):
+        if not isinstance(values,Mapping) or any(not isinstance(k,str) for k in values): raise TypeError('Expected named resources')
+        return {'data':{key:cls.item(value) for key,value in values.items()}}
+
+    @classmethod
+    def bounded_collection(cls,values,*,limit=100):
+        from itertools import islice
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid collection limit')
+        selected=list(islice(values,limit+1))
+        if len(selected)>limit: raise ValueError('Resource collection exceeds limit')
+        return cls.collection(selected)
+
+    @classmethod
+    def one_with_meta(cls,value,*,meta):
+        if not isinstance(meta,Mapping): raise TypeError('Expected metadata')
+        from copy import deepcopy
+        return {**cls.one(value),'meta':deepcopy(dict(meta))}
+
+    @classmethod
+    def collection_with_meta(cls,values,*,meta):
+        if not isinstance(meta,Mapping): raise TypeError('Expected metadata')
+        from copy import deepcopy
+        return {**cls.collection(values),'meta':deepcopy(dict(meta))}
+
+    @classmethod
+    def sparse_item(cls,value,fields):
+        if not isinstance(fields,(list,tuple)) or any(not isinstance(k,str) for k in fields) or len(set(fields))!=len(fields): raise ValueError('Invalid field selection')
+        item=cls.item(value)
+        if not set(fields)<=set(item): raise ValueError('Unknown public field')
+        return {key:item[key] for key in fields}
+
+    @classmethod
+    def sparse_collection(cls,values,fields):
+        return {'data':[cls.sparse_item(value,fields) for value in values]}
+
+    @classmethod
+    def collection_counted(cls,values):
+        result=cls.collection(values)
+        result['meta']={'count':len(result['data'])}
+        return result
+
+    @classmethod
+    def from_simple_page(cls,result):
+        if not isinstance(result,Mapping) or type(result.get('page')) is not int or result['page']<1 or type(result.get('per_page')) is not int or not 1<=result['per_page']<=100 or type(result.get('has_more')) is not bool: raise ValueError('Invalid simple page')
+        data=cls.bounded_collection(result['data'],limit=result['per_page'])['data']
+        return {'data':data,'meta':{k:result[k] for k in ('page','per_page','has_more')}}
+
+    @classmethod
+    def ndjson(cls,values):
+        from .json_serialization import dumps
+        for value in values: yield dumps(cls.item(value))+'\n'
