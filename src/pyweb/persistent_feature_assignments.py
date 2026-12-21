@@ -81,3 +81,50 @@ class Assignments:
         self.validate(feature,subject)
         with self.db.transaction() as s:
             return bool(s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.subject==subject)).rowcount)
+
+    def defined(self,feature,subject):
+        return feature in self.get_many(subject,[feature])
+
+    def subject_count(self,feature,*,enabled=None):
+        from sqlalchemy import func
+        self.validate(feature,'validation')
+        if enabled is not None and type(enabled) is not bool: raise ValueError('Invalid state')
+        stmt=select(func.count()).select_from(FeatureAssignment).where(FeatureAssignment.feature==feature)
+        if enabled is not None: stmt=stmt.where(FeatureAssignment.enabled==enabled)
+        with self.db.transaction() as s: return s.scalar(stmt)
+
+    def feature_count(self,subject):
+        from sqlalchemy import func
+        self.validate('validation',subject)
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(FeatureAssignment).where(FeatureAssignment.subject==subject))
+
+    def subjects(self,feature,*,after=None,limit=100):
+        self.validate(feature,after if after is not None else 'validation')
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid page')
+        stmt=select(FeatureAssignment.subject).where(FeatureAssignment.feature==feature)
+        if after is not None: stmt=stmt.where(FeatureAssignment.subject>after)
+        with self.db.transaction() as s: return tuple(s.scalars(stmt.order_by(FeatureAssignment.subject).limit(limit)))
+
+    def clear_subject(self,subject):
+        self.validate('validation',subject)
+        with self.db.transaction() as s: return s.execute(delete(FeatureAssignment).where(FeatureAssignment.subject==subject)).rowcount
+
+    def clear_feature(self,feature):
+        self.validate(feature,'validation')
+        with self.db.transaction() as s: return s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature)).rowcount
+
+    def compare_and_set(self,feature,subject,expected,enabled):
+        from sqlalchemy import update
+        self.validate(feature,subject)
+        if type(expected) is not bool or type(enabled) is not bool: raise ValueError('Expected boolean')
+        with self.db.transaction() as s: return s.execute(update(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.subject==subject,FeatureAssignment.enabled==expected).values(enabled=enabled)).rowcount==1
+
+    def enabled_features(self,subject,*,limit=100):
+        return tuple(row['feature'] for row in self.page(subject,enabled=True,limit=limit)['data'])
+
+    def disabled_features(self,subject,*,limit=100):
+        return tuple(row['feature'] for row in self.page(subject,enabled=False,limit=limit)['data'])
+
+    def missing(self,subject,features):
+        present=self.get_many(subject,features)
+        return tuple(name for name in features if name not in present)
