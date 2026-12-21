@@ -115,3 +115,43 @@ def expiry_read_or_refresh(window,now,value,refresh,*,allow_stale=True):
     if not callable(refresh): raise TypeError('Expected refresh callback')
     policy=window.read_policy(now,allow_stale=allow_stale)
     return value if policy['serve'] else sync_call(refresh)
+
+def expiry_total_lifetime(window):
+    return window.fresh+window.stale
+
+def expiry_staleness(window,now):
+    window.state(now)
+    return max(timedelta(0),now.astimezone(timezone.utc)-window.fresh_until)
+
+def expiry_renew_many(windows,now):
+    expiry_inventory(windows,now)
+    return {k:v.renew(now) for k,v in windows.items()}
+
+def expiry_state_counts(windows,now):
+    from collections import Counter
+    counts=Counter(expiry_inventory(windows,now).values())
+    return {k:counts[k] for k in ('fresh','stale','expired')}
+
+def expiry_select_state(windows,now,state):
+    if state not in ('fresh','stale','expired'): raise ValueError('Invalid expiry state')
+    return tuple(k for k,v in expiry_inventory(windows,now).items() if v==state)
+
+def expiry_earliest_deadline(windows,now):
+    expiry_inventory(windows,now)
+    return min((v.expires_at for v in windows.values() if not v.expired(now)),default=None)
+
+def expiry_cap_many(windows,deadline):
+    expiry_inventory(windows,deadline)
+    return {k:expiry_cap(v,deadline) for k,v in windows.items()}
+
+def expiry_ttl_inventory(windows,now):
+    expiry_inventory(windows,now)
+    return {k:expiry_ttl_seconds(v,now) for k,v in windows.items()}
+
+def expiry_can_serve(window,now,*,allow_stale=True):
+    return window.read_policy(now,allow_stale=allow_stale)['serve']
+
+def expiry_read_inventory(windows,now,*,allow_stale=True):
+    expiry_inventory(windows,now)
+    if type(allow_stale) is not bool: raise ValueError('Invalid stale policy')
+    return {k:v.read_policy(now,allow_stale=allow_stale) for k,v in windows.items()}
