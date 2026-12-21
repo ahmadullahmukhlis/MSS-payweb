@@ -12,3 +12,71 @@ def apply_scopes(statement, registry, requested, *, maximum=20):
         if not isinstance(statement,Select):
             raise TypeError("Scope must return a statement")
     return statement
+
+
+def scope_registry(registry):
+    if not isinstance(registry,Mapping) or len(registry)>100 or any(not isinstance(k,str) or not k.isidentifier() or not callable(v) for k,v in registry.items()): raise ValueError('Invalid scopes')
+    return dict(registry)
+
+
+def scope_defaults(registry,requested,defaults):
+    rows=scope_registry(registry)
+    if not isinstance(requested,Mapping) or not isinstance(defaults,Mapping) or not (requested.keys()|defaults.keys())<=rows.keys(): raise ValueError('Unknown scopes')
+    return {**defaults,**requested}
+
+
+def scope_restrict(registry,names):
+    rows=scope_registry(registry)
+    if not isinstance(names,(list,tuple,set,frozenset)) or not set(names)<=rows.keys(): raise ValueError('Unknown scopes')
+    return {k:v for k,v in rows.items() if k in names}
+
+
+def scope_compose(*registries):
+    if not 1<=len(registries)<=20: raise ValueError('Invalid registry count')
+    result={}
+    for registry in registries:
+        rows=scope_registry(registry)
+        if result.keys()&rows.keys(): raise ValueError('Duplicate scope')
+        result.update(rows)
+    return scope_registry(result)
+
+
+def scope_chain(*scopes):
+    from sqlalchemy.sql import Select
+    from .orm_tools import sync_call
+    if not 1<=len(scopes)<=20 or any(not callable(v) for v in scopes): raise ValueError('Invalid scopes')
+    def run(statement,value):
+        for scope in scopes:
+            statement=sync_call(scope,statement,value)
+            if not isinstance(statement,Select): raise TypeError('Expected Select')
+        return statement
+    return run
+
+
+def scope_when(predicate,scope):
+    from .orm_tools import sync_call
+    if not callable(predicate) or not callable(scope): raise TypeError('Expected callbacks')
+    return lambda statement,value:sync_call(scope,statement,value) if sync_call(predicate,value) is True else statement
+
+
+def scope_validate_values(registry,requested,rules):
+    from .orm_tools import sync_call
+    rows=scope_registry(registry)
+    if not isinstance(requested,Mapping) or not isinstance(rules,Mapping) or not requested.keys()<=rows.keys() or any(k not in rows or not callable(v) for k,v in rules.items()): raise ValueError('Invalid scope values')
+    if any(k in rules and sync_call(rules[k],v) is not True for k,v in requested.items()): raise ValueError('Invalid scope value')
+    return dict(requested)
+
+
+def scope_query_checked(statement,registry,requested,rules):
+    return apply_scopes(statement,registry,scope_validate_values(registry,requested,rules))
+
+
+def scope_authorized(statement,registry,requested,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or not isinstance(requested,Mapping) or any(sync_call(authorize,actor,k,v) is not True for k,v in requested.items()): raise PermissionError('Scope denied')
+    return apply_scopes(statement,registry,requested)
+
+
+def scope_changes(before,after):
+    a,b=map(scope_registry,(before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k] is not b[k])}
