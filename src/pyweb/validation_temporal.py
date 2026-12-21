@@ -64,3 +64,41 @@ def maximum_age(birth,today,years):
     if type(years) is not int or years<0:raise ValueError("Invalid age")
     b,t=_date(birth),_date(today)
     return b<=t and not minimum_age(b,t,years+1)
+
+def same_date(left,right):
+    return _date(left)==_date(right)
+
+def same_instant(left,right):
+    return _instant(left)==_instant(right)
+
+def same_month(left,right):
+    a,b=_date(left),_date(right)
+    return (a.year,a.month)==(b.year,b.month)
+
+def same_iso_week(left,right):
+    return _date(left).isocalendar()[:2]==_date(right).isocalendar()[:2]
+
+def is_month_start(value):
+    return _date(value).day==1
+
+def is_month_end(value):
+    from calendar import monthrange
+    d=_date(value)
+    return d.day==monthrange(d.year,d.month)[1]
+
+def is_weekend(value,days=(5,6)):
+    if not isinstance(days,(tuple,list)) or not days or any(type(d) is not int or not 0<=d<=6 for d in days): raise ValueError('Invalid weekend days')
+    return weekday_allowed(value,days)
+
+def date_span_between(start,end,minimum,maximum):
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum: raise ValueError('Invalid span')
+    return minimum<=day_distance(start,end)<=maximum
+
+def instant_half_open(value,start,end):
+    a,b,x=_instant(start),_instant(end),_instant(value)
+    if a>=b: raise ValueError('Invalid interval')
+    return a<=x<b
+
+def age_between(birth,today,minimum,maximum):
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum: raise ValueError('Invalid age range')
+    return minimum_age(birth,today,minimum) and maximum_age(birth,today,maximum)
