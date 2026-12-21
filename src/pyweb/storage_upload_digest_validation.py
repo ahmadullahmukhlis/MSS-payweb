@@ -125,3 +125,69 @@ def put_with_report(storage,name,chunks,expected,*,max_bytes,max_chunks=100000,e
     result=storage.put_stream(name,observed(),max_bytes=max_bytes)
     return {"result":result,"bytes":size,"chunks":count,"sha256":expected}
 
+
+def upload_bytes_manifest(data,*,maximum=1048576):
+    if not isinstance(data,bytes): raise TypeError('Expected bytes')
+    return upload_manifest([data],max_bytes=maximum)
+
+
+def upload_expected_manifest(expected,size,*,maximum=1048576):
+    validate_sha256(expected);validate_limits(maximum,1)
+    if type(size) is not int or not 0<=size<=maximum: raise ValueError('Invalid upload size')
+    return {'sha256':expected,'bytes':size}
+
+
+def upload_matches(data,expected,*,maximum=1048576):
+    if not isinstance(expected,dict) or set(expected)!={'bytes','sha256'}: raise ValueError('Invalid expected manifest')
+    row=upload_expected_manifest(expected['sha256'],expected['bytes'],maximum=maximum)
+    return verify_manifest(upload_bytes_manifest(data,maximum=maximum),row['sha256'],expected_size=row['bytes'])
+
+
+def upload_require_bytes(data,expected,*,maximum=1048576):
+    if not upload_matches(data,expected,maximum=maximum): raise ValueError('Upload integrity mismatch')
+    return data
+
+
+def upload_stage(chunks,expected,*,maximum=1048576,max_chunks=10000):
+    if not isinstance(expected,dict) or set(expected)!={'bytes','sha256'}: raise ValueError('Invalid manifest')
+    row=upload_expected_manifest(expected['sha256'],expected['bytes'],maximum=maximum)
+    return b''.join(verified_upload_chunks(chunks,row['sha256'],max_bytes=maximum,max_chunks=max_chunks,expected_size=row['bytes']))
+
+
+def upload_authorized(storage,name,chunks,expected,*,actor,authorize,maximum=1048576):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Upload denied')
+    data=upload_stage(chunks,expected,maximum=maximum)
+    return storage.put_stream(name,[data],max_bytes=maximum,overwrite=False)
+
+
+def upload_batch_stage(entries,*,maximum=1048576,max_total=16777216):
+    validate_limits(max_total,100)
+    if not isinstance(entries,(list,tuple)) or len(entries)>100: raise ValueError('Invalid batch')
+    result={};total=0
+    for name,chunks,expected in entries:
+        if not isinstance(name,str) or not name or name in result: raise ValueError('Invalid name')
+        data=upload_stage(chunks,expected,maximum=min(maximum,max_total-total));result[name]=data;total+=len(data)
+    return result
+
+
+def upload_batch_report(entries,**limits):
+    rows=upload_batch_stage(entries,**limits)
+    return {'objects':len(rows),'bytes':sum(map(len,rows.values())),'manifests':{k:upload_bytes_manifest(v,maximum=len(v)) for k,v in rows.items()}}
+
+
+def upload_stream_chunks(stream,*,maximum=1048576,chunk_size=65536):
+    validate_limits(maximum,1)
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
+    total=0
+    while True:
+        size=min(chunk_size,maximum-total+1);data=stream.read(size)
+        if not isinstance(data,bytes) or len(data)>size: raise IOError('Invalid stream')
+        if not data: return
+        total+=len(data)
+        if total>maximum: raise ValueError('Upload exceeds budget')
+        yield data
+
+
+def upload_stream_verified(stream,expected,*,maximum=1048576):
+    return upload_stage(upload_stream_chunks(stream,maximum=maximum),expected,maximum=maximum)
