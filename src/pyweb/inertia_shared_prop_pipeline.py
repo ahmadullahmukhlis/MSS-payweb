@@ -114,3 +114,89 @@ def require_allowed_props(pipeline,request,names):
     values=pipeline(request)
     if not values.keys()<=set(names):raise ValueError("Unexpected shared prop")
     return values
+
+
+def validated_provider(provider,validators,*,required=()):
+    from .orm_tools import sync_call
+    if not callable(provider) or not isinstance(validators,dict) or len(validators)>256 or any(not key(n) or not callable(v) for n,v in validators.items()) or not isinstance(required,(tuple,list)) or not set(required)<=validators.keys(): raise ValueError('Invalid provider contract')
+    checks=dict(validators);required=tuple(required)
+    def resolve(request):
+        values=sync_call(provider,request)
+        if not isinstance(values,dict) or not set(required)<=values.keys() or not values.keys()<=checks.keys(): raise ValueError('Shared prop schema mismatch')
+        if any(sync_call(checks[k],v) is not True for k,v in values.items()): raise ValueError('Invalid shared prop')
+        return values
+    return resolve
+
+
+def default_provider(values):
+    from copy import deepcopy
+    if not isinstance(values,dict) or len(values)>256 or any(not key(k) for k in values): raise ValueError('Invalid static shared props')
+    snapshot=deepcopy(values)
+    return lambda request:deepcopy(snapshot)
+
+
+def transform_provider(provider,transforms):
+    from .orm_tools import sync_call
+    if not callable(provider) or not isinstance(transforms,dict) or len(transforms)>256 or any(not key(k) or not callable(v) for k,v in transforms.items()): raise ValueError('Invalid transforms')
+    transforms=dict(transforms)
+    def resolve(request):
+        values=SharedProps([provider])(request)
+        return {k:sync_call(transforms[k],v) if k in transforms else v for k,v in values.items()}
+    return resolve
+
+
+def exclude_provider(provider,names):
+    if not callable(provider) or not isinstance(names,(tuple,list)) or len(names)>256 or any(not key(k) for k in names): raise ValueError('Invalid exclusions')
+    excluded=frozenset(names)
+    return lambda request:{k:v for k,v in SharedProps([provider])(request).items() if k not in excluded}
+
+
+def rename_provider(provider,aliases):
+    if not callable(provider) or not isinstance(aliases,dict) or len(aliases)>256 or any(not key(k) or not key(v) for k,v in aliases.items()): raise ValueError('Invalid aliases')
+    aliases=dict(aliases)
+    def resolve(request):
+        result={}
+        for k,v in SharedProps([provider])(request).items():
+            name=aliases.get(k,k)
+            if name in result: raise ValueError('Duplicate alias')
+            result[name]=v
+        return result
+    return resolve
+
+
+def authorized_provider(provider,authorize):
+    from .orm_tools import sync_call
+    if not callable(provider) or not callable(authorize): raise TypeError('Expected callbacks')
+    def resolve(request):
+        if sync_call(authorize,request) is not True: return {}
+        return SharedProps([provider])(request)
+    return resolve
+
+
+def bounded_json_provider(provider,*,max_bytes=65536):
+    import json
+    if not callable(provider) or type(max_bytes) is not int or not 1<=max_bytes<=1048576: raise ValueError('Invalid provider budget')
+    def resolve(request):
+        values=SharedProps([provider])(request)
+        if len(json.dumps(values,allow_nan=False,separators=(',',':')).encode())>max_bytes: raise ValueError('Shared props exceed budget')
+        return values
+    return resolve
+
+
+def fallback_provider(provider,defaults):
+    fallback=default_provider(defaults)
+    if not callable(provider): raise TypeError('Expected provider')
+    return lambda request:{**fallback(request),**SharedProps([provider])(request)}
+
+
+def provider_contract_report(provider,request,*,allowed,required=()):
+    if not isinstance(allowed,(tuple,list)) or not isinstance(required,(tuple,list)) or any(not key(k) for k in (*allowed,*required)) or not set(required)<=set(allowed): raise ValueError('Invalid provider contract')
+    values=SharedProps([provider])(request)
+    return {'missing':tuple(sorted(set(required)-values.keys())),'unexpected':tuple(sorted(values.keys()-set(allowed)))}
+
+
+def merge_page_props(pipeline,request,props):
+    if not isinstance(pipeline,SharedProps) or not isinstance(props,dict) or any(not key(k) for k in props): raise ValueError('Invalid page props')
+    shared=pipeline(request)
+    if shared.keys()&props.keys() or len(shared)+len(props)>pipeline.max_props: raise ValueError('Page prop collision or budget exceeded')
+    return {**shared,**props}
