@@ -757,3 +757,49 @@ class LazyCollection:
                 if i>=maximum: raise ValueError('Collection exceeds budget')
                 yield value
         return LazyCollection(items())
+
+    def where_strict(self, key, expected):
+        missing = object()
+        return self.filter(lambda row: (value := data_get(row, key, missing)) is not missing and type(value) is type(expected) and value == expected)
+
+    def where_present(self, key):
+        missing = object()
+        return self.filter(lambda row: data_get(row, key, missing) is not missing)
+
+    def where_missing(self, key):
+        missing = object()
+        return self.filter(lambda row: data_get(row, key, missing) is missing)
+
+    def zip_longest(self, *sources, fillvalue=None):
+        from itertools import zip_longest
+        return LazyCollection(zip_longest(self, *sources, fillvalue=fillvalue))
+
+    def search(self, predicate, default=None):
+        return next((i for i, value in enumerate(self) if predicate(value)), default)
+
+    def first_where(self, key, expected, default=None):
+        missing = object()
+        return self.first(lambda row: (value := data_get(row,key,missing)) is not missing and value == expected, default=default)
+
+    def count_where(self, predicate):
+        return sum(1 for value in self if predicate(value))
+
+    def contains_strict(self, expected):
+        return any(type(value) is type(expected) and value == expected for value in self)
+
+    def chain_map(self, *callbacks):
+        if any(not callable(callback) for callback in callbacks):
+            raise TypeError('Expected callable transformations')
+        result = self
+        for callback in callbacks:
+            result = result.map(callback)
+        return result
+
+    def reduce_while(self, callback, predicate, initial):
+        from .orm_tools import sync_call
+        result = initial
+        for item in self:
+            if not sync_call(predicate, result, item):
+                break
+            result = sync_call(callback, result, item)
+        return result
