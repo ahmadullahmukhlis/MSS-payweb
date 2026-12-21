@@ -77,3 +77,47 @@ class MemoScope:
         result=MemoScope(limit=self.limit)
         result.values=dict(self.values)
         return result
+
+    def set(self,key,value):
+        if key in self._loading: raise RuntimeError('Recursive memoization')
+        if key not in self.values and self.remaining()<1: raise RuntimeError('Memoization capacity exceeded')
+        self.values[key]=value
+        return value
+
+    def set_many(self,values):
+        if not isinstance(values,dict) or len(values)>self.limit: raise ValueError('Invalid values')
+        if values.keys()&self._loading: raise RuntimeError('Recursive memoization')
+        if len(values.keys()-self.values.keys())>self.remaining(): raise RuntimeError('Memoization capacity exceeded')
+        self.values.update(values);return len(values)
+
+    def add(self,key,value):
+        if key in self.values: return False
+        self.set(key,value);return True
+
+    def require(self,key):
+        return self.values[key]
+
+    def get_many(self,keys,default=None):
+        if not isinstance(keys,(tuple,list)) or len(keys)>self.limit: raise ValueError('Invalid key selection')
+        return {key:self.get(key,default) for key in keys}
+
+    def missing(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>self.limit: raise ValueError('Invalid key selection')
+        return tuple(k for k in dict.fromkeys(keys) if k not in self.values)
+
+    def compare_and_swap(self,key,expected,value):
+        if key in self._loading: raise RuntimeError('Recursive memoization')
+        if key not in self.values or type(self.values[key]) is not type(expected) or self.values[key]!=expected: return False
+        self.values[key]=value;return True
+
+    def update(self,key,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        if key in self._loading: raise RuntimeError('Recursive memoization')
+        return self.set(key,sync_call(callback,self.require(key)))
+
+    def count(self):
+        return len(self.values)
+
+    def is_full(self):
+        return self.remaining()==0
