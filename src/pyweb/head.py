@@ -32,6 +32,67 @@ class Head:
 
     twitter: dict = field(default_factory=dict)
 
+    def with_title(self,value):
+        _text(value)
+        self.title=value
+        return self
+
+    def with_description(self,value):
+        _text(value)
+        self.description=value
+        return self
+
+    def with_canonical(self,url):
+        self.canonical=_url(url)
+        return self
+
+    def no_index(self):
+        self.robots='noindex, nofollow'
+        return self
+
+    def with_open_graph(self,key,value):
+        import re
+        if not isinstance(key,str) or not re.fullmatch(r'[a-z][a-z0-9_:.-]{0,63}',key): raise ValueError('Invalid Open Graph key')
+        _text(value)
+        if key in ('url','image','image:url','video','audio'): _url(value)
+        self.open_graph[key]=value
+        return self
+
+    def with_twitter(self,key,value):
+        from dataclasses import replace
+        candidate=replace(self,twitter={**self.twitter,key:value})
+        candidate.render()
+        self.twitter=candidate.twitter
+        return self
+
+    def with_alternate(self,language,url):
+        import re
+        if not isinstance(language,str) or not re.fullmatch(r'[A-Za-z0-9-]{1,35}',language): raise ValueError('Invalid language')
+        self.alternate[language]=_url(url)
+        return self
+
+    def with_structured_data(self,value):
+        from dataclasses import replace
+        from copy import deepcopy
+        candidate=replace(self,structured_data=[*self.structured_data,deepcopy(value)])
+        candidate.render()
+        self.structured_data=candidate.structured_data
+        return self
+
+    def with_preload(self,url,kind):
+        from dataclasses import replace
+        candidate=replace(self,preload=[*self.preload,(url,kind)])
+        candidate.render()
+        self.preload=candidate.preload
+        return self
+
+    def with_preconnect(self,url):
+        from dataclasses import replace
+        candidate=replace(self,preconnect=[*self.preconnect,url])
+        candidate.render()
+        self.preconnect=candidate.preconnect
+        return self
+
     def render(self):
         tags = []
         if self.title:
