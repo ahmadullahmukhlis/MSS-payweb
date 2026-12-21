@@ -128,3 +128,43 @@ def deferred_provider(groups):
 def deferred_selection_report(groups,names):
     rows=validate_groups(groups);selection=select_props(rows,names)
     return {'groups':tuple(selection),'props':tuple(n for values in selection.values() for n in values),'excluded':tuple(n for n in prop_groups(rows) if n not in names)}
+
+def deferred_group_count(groups):
+    return len(group_names(groups))
+
+def deferred_prop_count(groups):
+    return len(prop_groups(groups))
+
+def deferred_group_for(groups,name):
+    return prop_groups(groups)[name]
+
+def deferred_missing_props(groups,names):
+    if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(n,str) or not key(n) for n in names): raise ValueError('Invalid props')
+    actual=prop_groups(groups)
+    return tuple(n for n in dict.fromkeys(names) if n not in actual)
+
+def deferred_loader(groups,name):
+    prepared=validate_groups(groups)
+    return prepared[deferred_group_for(prepared,name)][name]
+
+def deferred_replace_loader(groups,name,loader):
+    if not callable(loader): raise ValueError('Expected loader')
+    prepared=validate_groups(groups);prepared[deferred_group_for(prepared,name)][name]=loader
+    return validate_groups(prepared)
+
+def deferred_group_sizes(groups):
+    return {k:len(v) for k,v in group_inventory(groups).items()}
+
+def deferred_require_group_size(groups,maximum):
+    if type(maximum) is not int or not 1<=maximum<=100: raise ValueError('Invalid size')
+    prepared=validate_groups(groups)
+    if any(len(v)>maximum for v in prepared.values()): raise ValueError('Group size exceeded')
+    return prepared
+
+def deferred_loader_changes(previous,current):
+    a,b=map(validate_groups,(previous,current));old,new=prop_groups(a),prop_groups(b)
+    return {**group_changes(a,b),'replaced':tuple(sorted(n for n in old.keys()&new.keys() if a[old[n]][n] is not b[new[n]][n]))}
+
+def deferred_resolve_report(groups,names):
+    values=resolve_deferred_props(groups,names)
+    return {'values':values,'selection':deferred_selection_report(groups,names)}
