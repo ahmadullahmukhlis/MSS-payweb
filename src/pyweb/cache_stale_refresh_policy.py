@@ -132,3 +132,45 @@ def freshness_report(stale,keys):
     from collections import Counter
     rows=lookup_many(stale,keys)
     return {"count":len(rows),"states":dict(Counter(s for s,v in rows.values()))}
+
+def fresh_keys(stale,keys):
+    return tuple(k for k,(s,v) in lookup_many(stale,keys).items() if s=='fresh')
+
+def stale_keys(stale,keys):
+    return tuple(k for k,(s,v) in lookup_many(stale,keys).items() if s=='stale')
+
+def missing_cache_keys(stale,keys):
+    return tuple(k for k,(s,v) in lookup_many(stale,keys).items() if s=='miss')
+
+def refresh_candidates(stale,keys):
+    return tuple(k for k,(s,v) in lookup_many(stale,keys).items() if s!='fresh')
+
+def serve_inventory(stale,keys,*,allow_stale=True):
+    if type(allow_stale) is not bool: raise ValueError('Invalid stale policy')
+    return {k:v for k,(s,v) in lookup_many(stale,keys).items() if s=='fresh' or (allow_stale and s=='stale')}
+
+def lifetime_inventory(stale,keys):
+    lookup_many(stale,keys)
+    return {k:remaining_lifetime(stale,k) for k in dict.fromkeys(keys)}
+
+def refresh_inventory_report(stale,keys):
+    rows=lookup_many(stale,keys)
+    return {'fresh':tuple(k for k,(s,v) in rows.items() if s=='fresh'),'stale':tuple(k for k,(s,v) in rows.items() if s=='stale'),'missing':tuple(k for k,(s,v) in rows.items() if s=='miss')}
+
+def refresh_selected(stale,loaders,*,fresh_seconds,stale_seconds):
+    from .orm_tools import sync_call
+    validate_lifetimes(fresh_seconds,stale_seconds)
+    if not isinstance(loaders,dict) or len(loaders)>100 or any(not isinstance(k,str) or not k or not callable(fn) for k,fn in loaders.items()): raise ValueError('Invalid loaders')
+    keys=refresh_candidates(stale,list(loaders))
+    values={k:sync_call(loaders[k]) for k in keys}
+    for k,v in values.items(): put_checked(stale,k,v,fresh_seconds=fresh_seconds,stale_seconds=stale_seconds)
+    return values
+
+def require_fresh_inventory(stale,keys):
+    rows=lookup_many(stale,keys)
+    if any(s!='fresh' for s,v in rows.values()): raise LookupError('Fresh cache value required')
+    return {k:v for k,(s,v) in rows.items()}
+
+def record_remaining(record,now):
+    state=record_status(record,now)
+    return {'state':state,'fresh':max(0,record['fresh_until']-now) if record else 0,'total':max(0,record['expires']-now) if record else 0}
