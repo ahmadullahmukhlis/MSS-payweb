@@ -46,3 +46,62 @@ def history_window_report(messages,*,max_bytes=16384,max_messages=32,maximum=256
         "remaining_bytes":max_bytes-used,"remaining_messages":max_messages-len(selected),
         "system_retained":selected[0]["role"]=="system",
         "latest_turn_complete":selected[-1]["role"]=="assistant"}}
+
+
+def split_history(messages,*,maximum=256):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid history budget')
+    rows=tuple(islice(messages,maximum+1))
+    if not 1<=len(rows)<=maximum: raise ValueError('Invalid history')
+    history_window(rows,max_bytes=1048576,max_messages=maximum,maximum=maximum)
+    system=dict(rows[0]) if rows[0]['role']=='system' else None
+    start=1 if system else 0
+    return system,tuple(tuple(dict(v) for v in rows[i:i+2]) for i in range(start,len(rows),2))
+
+
+def history_turn_count(messages,**limits):
+    return len(split_history(messages,**limits)[1])
+
+
+def history_complete(messages,**limits):
+    _,turns=split_history(messages,**limits)
+    return len(turns[-1])==2
+
+
+def latest_turn(messages,**limits):
+    return split_history(messages,**limits)[1][-1]
+
+
+def append_user_turn(messages,content,**limits):
+    system,turns=split_history(messages,maximum=limits.get('maximum',256))
+    if len(turns[-1])!=2 or not isinstance(content,str) or not content.strip(): raise ValueError('Invalid new user turn')
+    return history_window(([system] if system else [])+[r for t in turns for r in t]+[{'role':'user','content':content}],**limits)
+
+
+def append_assistant_turn(messages,content,**limits):
+    system,turns=split_history(messages,maximum=limits.get('maximum',256))
+    if len(turns[-1])!=1 or not isinstance(content,str): raise ValueError('No pending user turn')
+    return history_window(([system] if system else [])+[r for t in turns for r in t]+[{'role':'assistant','content':content}],**limits)
+
+
+def replace_system_message(messages,content,**limits):
+    _,turns=split_history(messages,maximum=limits.get('maximum',256))
+    if content is not None and not isinstance(content,str): raise ValueError('Invalid system message')
+    prefix=[] if content is None else [{'role':'system','content':content}]
+    return history_window(prefix+[r for t in turns for r in t],**limits)
+
+
+def history_last_turns(messages,count,**limits):
+    if type(count) is not int or not 1<=count<=500: raise ValueError('Invalid turn count')
+    system,turns=split_history(messages,maximum=limits.get('maximum',256))
+    return history_window(([system] if system else [])+[r for t in turns[-count:] for r in t],**limits)
+
+
+def history_content_free_report(messages,**limits):
+    system,turns=split_history(messages,**limits)
+    return {'system':system is not None,'turns':len(turns),'complete':sum(len(t)==2 for t in turns),'pending':len(turns[-1])==1}
+
+
+def history_for_completion(messages,**limits):
+    rows=history_window(messages,**limits)
+    if rows[-1]['role']!='user': raise ValueError('Completion requires pending user turn')
+    return rows
