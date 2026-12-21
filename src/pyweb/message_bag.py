@@ -128,3 +128,73 @@ class MessageBag:
         if not isinstance(prefix,str) or not prefix: raise ValueError('Invalid prefix')
         marker=prefix+'.'
         return MessageBag({k[len(marker):]:v for k,v in self._messages.items() if k.startswith(marker)})
+
+    def fields_with_message(self, message):
+        return tuple(k for k, v in self._messages.items() if message in v)
+
+    def intersection(self, other):
+        if not isinstance(other, MessageBag):
+            raise TypeError("Expected MessageBag")
+        return MessageBag({k: [m for m in v if m in other.get(k)]
+                           for k, v in self._messages.items()})
+
+    def subtract(self, other):
+        if not isinstance(other, MessageBag):
+            raise TypeError("Expected MessageBag")
+        return MessageBag({k: [m for m in v if m not in other.get(k)]
+                           for k, v in self._messages.items()})
+
+    def limit_per_field(self, maximum):
+        if type(maximum) is not int or maximum < 0:
+            raise ValueError("Invalid message limit")
+        return MessageBag({k: v[:maximum] for k, v in self._messages.items()})
+
+    def limit_total(self, maximum):
+        if type(maximum) is not int or maximum < 0:
+            raise ValueError("Invalid message limit")
+        from itertools import islice
+        return MessageBag.from_pairs(islice(self.flatten(), maximum))
+
+    def group_by_root(self):
+        """Group dotted field paths without discarding their original names."""
+        groups = {}
+        for k, v in self._messages.items():
+            groups.setdefault(k.split(".", 1)[0], {})[k] = v
+        return {k: MessageBag(v) for k, v in groups.items()}
+
+    def map_fields(self, callback):
+        from .orm_tools import sync_call
+        result = {}
+        for field, messages in self._messages.items():
+            key = sync_call(callback, field)
+            if not isinstance(key, str) or not key:
+                raise ValueError("Invalid mapped field")
+            result.setdefault(key, []).extend(messages)
+        return MessageBag(result)
+
+    def filter_fields(self, predicate):
+        from .orm_tools import sync_call
+        result = {}
+        for key, messages in self._messages.items():
+            match = sync_call(predicate, key, messages)
+            if type(match) is not bool:
+                raise TypeError("Expected boolean predicate")
+            if match:
+                result[key] = messages
+        return MessageBag(result)
+
+    def to_json(self, *, maximum=65536):
+        import json
+        if type(maximum) is not int or not 1 <= maximum <= 1048576:
+            raise ValueError("Invalid byte budget")
+        raw = json.dumps(self.as_dict(), ensure_ascii=False, separators=(",", ":"))
+        if len(raw.encode("utf-8")) > maximum:
+            raise ValueError("Message JSON exceeds budget")
+        return raw
+
+    @classmethod
+    def from_validation_error(cls, error):
+        from .validation import ValidationError
+        if not isinstance(error, ValidationError):
+            raise TypeError("Expected ValidationError")
+        return cls(error.errors)
