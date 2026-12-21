@@ -56,3 +56,59 @@ def select_allowed(query,names,allowed):
     selection=validate_selection(query,names)
     if not set(selection)<=set(validate_selection(query,allowed)):raise ValueError("Column selection outside allowlist")
     return select_columns(query,selection)
+
+def primary_column_names(query):
+    mapper=inspect(query.model)
+    return tuple(mapper.get_property_by_column(c).key for c in mapper.primary_key)
+
+def nullable_column_names(query):
+    return tuple(v.key for v in inspect(query.model).column_attrs if all(getattr(c,"nullable",False) for c in v.columns))
+
+def projection_selection(query,requested,*,allowed,required=()):
+    if not isinstance(required,(list,tuple)) or len(required)>100 or len(set(required))!=len(required): raise ValueError("Invalid required columns")
+    if not isinstance(requested,(list,tuple)) or len(requested)>100 or len(set(requested))!=len(requested): raise ValueError("Invalid requested columns")
+    names=validate_selection(query,tuple(dict.fromkeys((*required,*requested))))
+    if not set(names)<=set(validate_selection(query,allowed)): raise ValueError("Projection outside allowlist")
+    return names
+
+def projection_statement(query,names,*,limit=1000):
+    names=validate_selection(query,names)
+    if type(limit) is not int or not 1<=limit<=10000: raise ValueError("Invalid row limit")
+    stmt=query._select().with_only_columns(*(getattr(query.model,n).label(n) for n in names),maintain_column_froms=True)
+    clause=stmt._limit_clause
+    value=getattr(clause,"value",None)
+    if clause is not None and (type(value) is not int or value<0): raise ValueError("Expected literal limit")
+    return stmt.limit(min(value,limit+1) if clause is not None else limit+1)
+
+def projection_rows(query,names,*,limit=1000):
+    rows=query.session.execute(projection_statement(query,names,limit=limit)).mappings().all()
+    if len(rows)>limit: raise ValueError("Row budget exceeded")
+    return [dict(row) for row in rows]
+
+def projection_allowed_rows(query,requested,*,allowed,required=(),limit=1000):
+    return projection_rows(query,projection_selection(query,requested,allowed=allowed,required=required),limit=limit)
+
+def projection_authorized_rows(query,requested,*,allowed,required=(),actor,authorize,limit=1000):
+    from .orm_tools import sync_call
+    names=projection_selection(query,requested,allowed=allowed,required=required)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in names): raise PermissionError("Projection denied")
+    return projection_rows(query,names,limit=limit)
+
+def projection_require_nonnull(query,names,*,limit=1000):
+    rows=projection_rows(query,names,limit=limit)
+    if any(v is None for row in rows for v in row.values()): raise ValueError("Null projection value")
+    return rows
+
+def projection_keyed(query,key,names,*,limit=1000):
+    names=validate_selection(query,tuple(dict.fromkeys((key,*names))))
+    result={}
+    for row in projection_rows(query,names,limit=limit):
+        value=row[key]
+        if value is None or value in result: raise ValueError("Invalid or duplicate key")
+        result[value]=row
+    return result
+
+def projection_transform(query,names,callback,*,limit=1000):
+    from .orm_tools import sync_call
+    if not callable(callback): raise TypeError("Expected callback")
+    return [sync_call(callback,row) for row in projection_rows(query,names,limit=limit)]
