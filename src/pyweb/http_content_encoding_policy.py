@@ -116,3 +116,88 @@ def decoded_digest(data,encoding,*,maximum=1048576):
 def decode_body_report(data,encoding,*,maximum=1048576):
     decoded=decode_body(data,encoding,maximum=maximum)
     return {'encoding':require_single_encoding(encoding,supported=('identity','gzip')),'encoded_bytes':len(data),'decoded_bytes':len(decoded)}
+
+def accept_encoding_weights(value):
+    from decimal import Decimal
+    if not isinstance(value,str) or len(value)>4096:
+        raise ValueError("Invalid Accept-Encoding")
+    weights={}
+    if not value.strip():return weights
+    for item in value.split(","):
+        fields=[part.strip() for part in item.split(";")]
+        name=fields[0].lower()
+        if not re.fullmatch(r"[a-z0-9_-]+|\*",name) or name in weights or len(fields)>2 or len(weights)>=32:
+            raise ValueError("Invalid encoding preference")
+        weight=Decimal(1)
+        if len(fields)==2:
+            match=re.fullmatch(r"q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)",fields[1],re.I)
+            if not match:raise ValueError("Invalid encoding weight")
+            weight=Decimal(match[1])
+        weights[name]=weight
+    return weights
+
+
+def accept_encoding_quality(weights,encoding):
+    from decimal import Decimal
+    if encoding in weights:return weights[encoding]
+    if encoding=="identity":return Decimal(0) if weights.get("*")==0 else Decimal(1)
+    return weights.get("*",Decimal(0))
+
+
+def acceptable_encodings(value,*,supported=("gzip","identity")):
+    from decimal import Decimal
+    supported=tuple(dict.fromkeys(supported))
+    if not supported or any(v not in ("gzip","identity") for v in supported):raise ValueError("Unsupported encoder")
+    weights=accept_encoding_weights(value) if value is not None else None
+    scores={v:(Decimal(1) if weights is None else accept_encoding_quality(weights,v)) for v in supported}
+    return tuple(sorted((v for v in supported if scores[v]>0),key=lambda v:-scores[v]))
+
+
+def negotiate_encoding(value,*,supported=("gzip","identity")):
+    options=acceptable_encodings(value,supported=supported)
+    return options[0] if options else None
+
+
+def require_acceptable_encoding(value,*,supported=("gzip","identity")):
+    choice=negotiate_encoding(value,supported=supported)
+    if choice is None:raise ValueError("No acceptable encoding")
+    return choice
+
+
+def encoding_vary(value):
+    if not isinstance(value,str):raise ValueError("Invalid Vary")
+    names=[v.strip() for v in value.split(",") if v.strip()]
+    if "*" in names:return "*"
+    if not any(v.lower()=="accept-encoding" for v in names):names.append("Accept-Encoding")
+    return ", ".join(names)
+
+
+def negotiated_body(data,accept,*,maximum=1048576,minimum=256):
+    if type(minimum) is not int or minimum<0:raise ValueError("Invalid threshold")
+    data=decode_body(data,"identity",maximum=maximum)
+    choice=require_acceptable_encoding(accept)
+    if choice=="gzip" and len(data)<minimum and "identity" in acceptable_encodings(accept):
+        choice="identity"
+    return encode_body(data,choice,maximum=maximum),choice
+
+
+def negotiated_headers(headers,encoding,size):
+    if encoding not in ("identity","gzip") or type(size) is not int or size<0:raise ValueError("Invalid representation")
+    result={k:v for k,v in headers.items() if k.lower() not in {"content-length","content-encoding","vary","etag","content-md5","digest","content-digest","repr-digest"}}
+    vary=", ".join(v for k,v in headers.items() if k.lower()=="vary")
+    result.update({"Content-Length":str(size),"Vary":encoding_vary(vary)})
+    if encoding!="identity":result["Content-Encoding"]=encoding
+    return result
+
+
+def encode_negotiated_response(data,accept,headers=None,*,maximum=1048576,minimum=256):
+    headers=headers or {}
+    if any(k.lower() in {"content-range","content-encoding"} for k in headers):
+        raise ValueError("Already encoded or partial response")
+    body,kind=negotiated_body(data,accept,maximum=maximum,minimum=minimum)
+    return body,negotiated_headers(headers,kind,len(body))
+
+
+def negotiation_report(value):
+    options=acceptable_encodings(value)
+    return {"acceptable":options,"selected":options[0] if options else None}
