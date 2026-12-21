@@ -60,3 +60,56 @@ class TaskRegistry:
     def registration_report(self):
         return {"count":len(self.tasks),"tasks":self.inventory(),"groups":self.interval_groups()}
 
+
+def registry_capacity(registry):
+    if not isinstance(registry,TaskRegistry): raise TypeError('Expected registry')
+    return registry.max_tasks-len(registry.tasks)
+
+
+def registry_contains(registry,names):
+    rows=tuple(islice(names,1001))
+    if len(rows)>1000 or any(not isinstance(n,str) for n in rows): raise ValueError('Invalid names')
+    return {n:registry.has_task(n) for n in rows}
+
+
+def registry_diff(previous,current):
+    before=previous.inventory();after=current.inventory()
+    return {'added':tuple(sorted(after.keys()-before.keys())),'removed':tuple(sorted(before.keys()-after.keys())),'changed':tuple(sorted(n for n in before.keys()&after.keys() if before[n]!=after[n]))}
+
+
+def registry_due_rate(registry):
+    from fractions import Fraction
+    return sum((Fraction(1,seconds) for seconds in registry.inventory().values()),Fraction())
+
+
+def registry_interval_bounds(registry):
+    rows=tuple(registry.inventory().values())
+    return (min(rows),max(rows)) if rows else None
+
+
+def registry_prefix(registry,prefix):
+    if not isinstance(prefix,str): raise ValueError('Expected prefix')
+    return tuple(n for n in registry.task_names() if n.startswith(prefix))
+
+
+def registry_validate_plan(registry,entries):
+    rows=registry.validate_batch(entries)
+    if len(rows)>registry_capacity(registry) or any(len(n)>200 or not n.strip() or s>2**31-1 for n,s,_ in rows): raise ValueError('Invalid task plan')
+    return rows
+
+
+def registry_register_plan(registry,entries):
+    rows=registry_validate_plan(registry,entries)
+    return registry.register_batch(rows)
+
+
+def registry_require_capacity(registry,count):
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    if count>registry_capacity(registry): raise RuntimeError('Task capacity exceeded')
+    return registry
+
+
+def registry_json_report(registry):
+    import json
+    return json.dumps({**registry.registration_report(),'remaining_capacity':registry_capacity(registry)},sort_keys=True)
+
