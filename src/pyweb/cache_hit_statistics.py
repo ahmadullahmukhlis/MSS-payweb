@@ -69,3 +69,51 @@ class CacheStatistics:
         if not isinstance(other,CacheStatistics) or not self.total or not other.total: raise ValueError('Nonempty samples required')
         a=self.hits*other.total;b=other.hits*self.total
         return (a>b)-(a<b)
+
+
+def statistics_inventory(rows):
+    if not isinstance(rows,dict) or len(rows)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,CacheStatistics) for k,v in rows.items()): raise ValueError('Invalid statistics inventory')
+    return dict(rows)
+
+
+def statistics_global(rows):
+    return CacheStatistics.combine(statistics_inventory(rows).values())
+
+
+def statistics_rates(rows):
+    return {k:v.hit_rate for k,v in statistics_inventory(rows).items()}
+
+
+def statistics_below_target(rows,target,*,min_samples=1):
+    CacheStatistics().meets_target(target,min_samples=min_samples)
+    return tuple(k for k,v in statistics_inventory(rows).items() if v.total>=min_samples and not v.meets_target(target,min_samples=min_samples))
+
+
+def statistics_low_samples(rows,minimum):
+    if type(minimum) is not int or minimum<1: raise ValueError('Invalid minimum')
+    return tuple(k for k,v in statistics_inventory(rows).items() if v.total<minimum)
+
+
+def statistics_rank(rows,*,min_samples=1):
+    if type(min_samples) is not int or min_samples<1: raise ValueError('Invalid minimum')
+    return tuple(k for k,v in sorted(statistics_inventory(rows).items(),key=lambda item:(-item[1].hit_rate if item[1].total else 0,item[0])) if v.total>=min_samples)
+
+
+def statistics_fleet_delta(previous,current):
+    a,b=map(statistics_inventory,(previous,current))
+    if not a.keys()<=b.keys(): raise ValueError('Missing counters')
+    return {k:v.delta(a.get(k,CacheStatistics())) for k,v in b.items()}
+
+
+def statistics_documents(rows):
+    return {k:{'hits':v.hits,'misses':v.misses} for k,v in statistics_inventory(rows).items()}
+
+
+def statistics_from_documents(rows):
+    if not isinstance(rows,dict) or len(rows)>1000: raise ValueError('Invalid documents')
+    return statistics_inventory({k:CacheStatistics.from_dict(v) for k,v in rows.items()})
+
+
+def statistics_slo_report(rows,target,*,min_samples=1):
+    rows=statistics_inventory(rows)
+    return {'global':statistics_global(rows).as_dict(),'below_target':statistics_below_target(rows,target,min_samples=min_samples),'insufficient':statistics_low_samples(rows,min_samples)}
