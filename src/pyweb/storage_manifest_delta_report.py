@@ -68,3 +68,64 @@ def delta_merge(base,left,right,**options):
         for k in d['removed']: result.pop(k,None)
         for k in (*d['added'],*d['changed']): result[k]=current[k].copy()
     return result
+
+
+def manifest_inventory(rows,*,maximum=1000):
+    manifest_delta({},rows,maximum=maximum)
+    return {k:dict(v) for k,v in rows.items()}
+
+
+def manifest_bytes(rows,*,maximum=1000):
+    return sum(v['size'] for v in manifest_inventory(rows,maximum=maximum).values())
+
+
+def manifest_digest(rows,*,maximum=1000):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(manifest_inventory(rows,maximum=maximum),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def manifest_select(rows,names,*,maximum=1000):
+    rows=manifest_inventory(rows,maximum=maximum)
+    if not isinstance(names,(list,tuple)) or len(names)>maximum or len(set(names))!=len(names) or not set(names)<=rows.keys():raise ValueError('Invalid selection')
+    return {k:rows[k] for k in names}
+
+
+def manifest_prefix(rows,prefix,*,maximum=1000):
+    if not isinstance(prefix,str):raise TypeError('Expected prefix')
+    return {k:v for k,v in manifest_inventory(rows,maximum=maximum).items() if k.startswith(prefix)}
+
+
+def manifest_transfer_chunks(before,after,*,max_batch_bytes,maximum=1000):
+    if type(max_batch_bytes) is not int or max_batch_bytes<1:raise ValueError('Invalid batch budget')
+    names=delta_uploads(before,after,maximum=maximum);result=[];batch=[];size=0
+    for k in names:
+        n=after[k]['size']
+        if n>max_batch_bytes:raise ValueError('Object exceeds batch budget')
+        if batch and (size+n>max_batch_bytes or len(batch)>=100):result.append(tuple(batch));batch=[];size=0
+        batch.append(k);size+=n
+    if batch:result.append(tuple(batch))
+    return tuple(result)
+
+
+def manifest_duplicate_content(rows,*,maximum=1000):
+    groups={}
+    for k,v in manifest_inventory(rows,maximum=maximum).items():groups.setdefault((v['size'],v['sha256']),[]).append(k)
+    return tuple(tuple(sorted(v)) for v in groups.values() if len(v)>1)
+
+
+def manifest_require_unchanged(before,after,protected,*,maximum=1000):
+    d=manifest_delta(before,after,maximum=maximum)
+    if not isinstance(protected,(list,tuple)) or len(protected)>maximum or set(protected)&set((*d['changed'],*d['removed'])):raise ValueError('Protected object changed')
+    return d
+
+
+def manifest_transfer_report(before,after,*,max_batch_bytes,maximum=1000):
+    chunks=manifest_transfer_chunks(before,after,max_batch_bytes=max_batch_bytes,maximum=maximum)
+    return {'batches':chunks,'bytes':tuple(sum(after[k]['size'] for k in v) for v in chunks),'remove':delta_removals(before,after,maximum=maximum)}
+
+
+def manifest_require_digest(rows,expected,*,maximum=1000):
+    import hmac
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected):raise ValueError('Invalid digest')
+    if not hmac.compare_digest(manifest_digest(rows,maximum=maximum),expected):raise ValueError('Manifest mismatch')
+    return manifest_inventory(rows,maximum=maximum)
