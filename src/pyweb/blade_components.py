@@ -42,3 +42,48 @@ class Components:
         result=template.render(**props,slots=slots,attrs=attributes({} if attrs is None else attrs))
         if len(result.encode())>1048576: raise ValueError("Component output too large")
         return Markup(result)
+
+
+class AttributeBag:
+    """Immutable, restricted HTML attributes for trusted component templates."""
+    def __init__(self,values=None):
+        values={} if values is None else values
+        attributes(values)
+        self._values=dict(values)
+
+    def all(self):
+        return dict(self._values)
+
+    def get(self,key,default=None):
+        return self._values.get(key,default)
+
+    def has(self,key):
+        return key in self._values
+
+    def only(self,*keys):
+        return AttributeBag({key:self._values[key] for key in keys if key in self._values})
+
+    def except_keys(self,*keys):
+        return AttributeBag({key:value for key,value in self._values.items() if key not in keys})
+
+    def merge(self,defaults):
+        attributes(defaults)
+        values={**defaults,**self._values}
+        if 'class' in defaults and 'class' in self._values:
+            values['class']=' '.join(dict.fromkeys((defaults['class']+' '+self._values['class']).split()))
+        return AttributeBag(values)
+
+    def with_value(self,key,value):
+        return AttributeBag({**self._values,key:value})
+
+    def add_class(self,*names):
+        if any(not isinstance(name,str) for name in names): raise TypeError('Expected class strings')
+        classes=' '.join(dict.fromkeys((' '.join([self.get('class',''),*names])).split()))
+        return self.with_value('class',classes)
+
+    def where_starts_with(self,prefix):
+        if not isinstance(prefix,str) or not prefix: raise ValueError('Invalid prefix')
+        return AttributeBag({k:v for k,v in self._values.items() if k.startswith(prefix)})
+
+    def render(self):
+        return attributes(self._values)
