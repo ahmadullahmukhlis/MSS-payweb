@@ -79,3 +79,47 @@ def problem_with_trace(status,title,trace_id):
     import re
     if not isinstance(trace_id,str) or not re.fullmatch(r"[a-f0-9]{32}",trace_id):raise ValueError("Invalid trace ID")
     return problem(status,title,extensions={"trace_id":trace_id})
+
+import re
+
+def _coded_problem(status,title,code):
+    if code is not None and (not isinstance(code,str) or not re.fullmatch(r'[a-z][a-z0-9_]{0,63}',code)): raise ValueError('Invalid code')
+    return problem(status,title,extensions={} if code is None else {'code':code})
+
+def bad_request_problem(code=None):
+    return _coded_problem(400,'Bad request',code)
+
+def gone_problem(code=None):
+    return _coded_problem(410,'Resource gone',code)
+
+def payload_too_large_problem(max_bytes=None):
+    if max_bytes is not None and (type(max_bytes) is not int or max_bytes<1): raise ValueError('Invalid size')
+    return problem(413,'Payload too large',extensions={} if max_bytes is None else {'max_bytes':max_bytes})
+
+def unsupported_media_problem(available):
+    if not isinstance(available,(tuple,list)) or not 1<=len(available)<=32 or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+',v) for v in available): raise ValueError('Invalid media selection')
+    return problem(415,'Unsupported media type',extensions={'supported_media':list(available)})
+
+def not_acceptable_problem(available):
+    if not isinstance(available,(tuple,list)) or len(available)>32 or any(not isinstance(v,str) or not 1<=len(v)<=128 for v in available): raise ValueError('Invalid representations')
+    return problem(406,'Not acceptable',extensions={'available':list(available)})
+
+def locked_problem(code=None):
+    return _coded_problem(423,'Resource locked',code)
+
+def dependency_problem(code=None):
+    return _coded_problem(424,'Failed dependency',code)
+
+def gateway_timeout_problem():
+    return problem(504,'Gateway timeout')
+
+def range_problem(size):
+    from .http_range import unsatisfied_range
+    response=problem(416,'Range not satisfiable');response.headers['Content-Range']=unsatisfied_range(size);return response
+
+def problem_from_status(status):
+    from http import HTTPStatus
+    if type(status) is not int or not 400<=status<=599: raise ValueError('Invalid error status')
+    try: title=HTTPStatus(status).phrase
+    except ValueError: title='Request failed'
+    return problem(status,title)
