@@ -77,3 +77,78 @@ def verify_download_report(chunks,expected,*,max_bytes=104857600,max_chunks=1000
     validate_digest(expected)
     return require_manifest_digest(download_manifest(chunks,max_bytes=max_bytes,max_chunks=max_chunks),expected)
 
+def manifest_validate(manifest):
+    if not isinstance(manifest,dict) or set(manifest)!={"bytes","chunks","sha256"}:
+        raise ValueError("Invalid manifest")
+    if any(type(manifest[k]) is not int or manifest[k]<0 for k in ("bytes","chunks")):
+        raise ValueError("Invalid manifest counts")
+    validate_digest(manifest["sha256"])
+    return dict(manifest)
+
+
+def manifest_matches(actual,expected):
+    a,b=manifest_validate(actual),manifest_validate(expected)
+    return a["bytes"]==b["bytes"] and a["chunks"]==b["chunks"] and hmac.compare_digest(a["sha256"],b["sha256"])
+
+
+def manifest_require(actual,expected):
+    if not manifest_matches(actual,expected):raise ValueError("Manifest mismatch")
+    return actual
+
+
+def manifest_from_bytes(data):
+    if not isinstance(data,bytes):raise TypeError("Expected bytes")
+    return download_manifest([data],max_bytes=len(data))
+
+
+def manifest_from_file(path,*,chunk_size=65536,max_bytes=104857600,max_chunks=100000):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid chunk size")
+    with open(path,"rb") as stream:
+        return download_manifest(iter(lambda:stream.read(chunk_size),b""),max_bytes=max_bytes,max_chunks=max_chunks)
+
+
+def manifest_verify_file(path,expected,**options):
+    return manifest_require(manifest_from_file(path,**options),expected)
+
+
+def verified_atomic_download(path,chunks,expected,*,max_bytes=104857600,max_chunks=100000):
+    import os
+    from pathlib import Path
+    from tempfile import NamedTemporaryFile
+    validate_digest(expected)
+    target=Path(path);temporary=None
+    try:
+        with NamedTemporaryFile(dir=target.parent,prefix=".download-",delete=False) as stage:
+            temporary=stage.name
+            total=verify_download(chunks,expected,stage.write,max_bytes=max_bytes,max_chunks=max_chunks)
+            stage.flush();os.fsync(stage.fileno())
+        os.replace(temporary,target);temporary=None
+        return total
+    finally:
+        if temporary is not None:
+            os.unlink(temporary)
+
+
+def manifest_budget_report(manifest,*,max_bytes,max_chunks):
+    row=manifest_validate(manifest);validate_budget(max_bytes,max_chunks)
+    return {"fits":row["bytes"]<=max_bytes and row["chunks"]<=max_chunks,
+            "remaining_bytes":max(0,max_bytes-row["bytes"]),"remaining_chunks":max(0,max_chunks-row["chunks"])}
+
+
+def manifest_require_budget(manifest,*,max_bytes,max_chunks):
+    if not manifest_budget_report(manifest,max_bytes=max_bytes,max_chunks=max_chunks)["fits"]:
+        raise ValueError("Manifest exceeds budget")
+    return manifest
+
+
+def verified_manifest_write(chunks,expected,write,*,max_bytes=104857600,max_chunks=100000):
+    row=manifest_validate(expected);manifest_require_budget(row,max_bytes=max_bytes,max_chunks=max_chunks)
+    if not callable(write):raise TypeError("Expected writer")
+    with SpooledTemporaryFile(max_size=1048576,mode="w+b") as stage:
+        digest=hashlib.sha256();total=count=0
+        for chunk in bounded_download(chunks,max_bytes=max_bytes,max_chunks=max_chunks):
+            stage.write(chunk);digest.update(chunk);total+=len(chunk);count+=1
+        manifest_require({"bytes":total,"chunks":count,"sha256":digest.hexdigest()},row)
+        stage.seek(0)
+        for chunk in iter(lambda:stage.read(65536),b""):write(chunk)
+    return total
