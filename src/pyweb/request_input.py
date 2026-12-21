@@ -147,3 +147,54 @@ class RequestInput:
 
     def nested(self,key):
         return RequestInput(self.mapping(key))
+
+    def strict_integer(self,key):
+        value=self.required(key)
+        if type(value) is not int: raise ValueError('Expected integer')
+        return value
+
+    def strict_boolean(self,key):
+        value=self.required(key)
+        if type(value) is not bool: raise ValueError('Expected boolean')
+        return value
+
+    def ip_address(self,key):
+        from ipaddress import ip_address
+        value=self.string(key)
+        if '%' in value: raise ValueError('Scoped addresses are unsupported')
+        return ip_address(value)
+
+    def ip_network(self,key):
+        from ipaddress import ip_network
+        value=self.string(key)
+        if '/' not in value or '%' in value: raise ValueError('Expected network CIDR')
+        return ip_network(value,strict=True)
+
+    def clock_time(self,key):
+        from datetime import time
+        import re
+        value=self.string(key)
+        if not re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?',value): raise ValueError('Expected local ISO time')
+        return time.fromisoformat(value)
+
+    def nonempty_string(self,key,*,maximum=4096):
+        return self.trimmed(key,minimum=1,maximum=maximum)
+
+    def integer_array(self,key,*,maximum=1000):
+        values=self.required(key)
+        if type(maximum) is not int or not 0<=maximum<=1000 or not isinstance(values,list) or len(values)>maximum or any(type(x) is not int for x in values): raise ValueError('Invalid integer array')
+        return values
+
+    def boolean_array(self,key,*,maximum=1000):
+        values=self.required(key)
+        if type(maximum) is not int or not 0<=maximum<=1000 or not isinstance(values,list) or len(values)>maximum or any(type(x) is not bool for x in values): raise ValueError('Invalid boolean array')
+        return values
+
+    def nested_array(self,key,*,maximum=100):
+        return tuple(RequestInput(row) for row in self.record_array(key,maximum=maximum))
+
+    def relative_path(self,key):
+        from pathlib import PurePosixPath
+        value=self.string(key)
+        if not value or len(value)>1024 or any(c in value for c in (chr(92),':')) or any(ord(c)<32 or ord(c)==127 for c in value) or any(p in ('','.','..') for p in value.split('/')): raise ValueError('Invalid relative path')
+        return PurePosixPath(value)
