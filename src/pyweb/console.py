@@ -241,7 +241,46 @@ class Console:
         results=[]
         for name,args in items:
             result=self.capture(name,args);results.append(result)
-            if stop_on_failure and result.exit_code!=0: break
+            if stop_on_failure and result.code!=0: break
+        return tuple(results)
+
+    def canonical_name(self,name):
+        return self.command(name).name
+
+    def is_alias(self,name):
+        return self.has(name) and self.canonical_name(name)!=name
+
+    def command_count(self):
+        return len(self.names())
+
+    def alias_count(self):
+        return len(self.names(include_aliases=True))-self.command_count()
+
+    def namespace_commands(self,namespace):
+        if not isinstance(namespace,str) or not re.fullmatch(r'[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)*',namespace): raise ValueError('Invalid namespace')
+        return tuple(n for n in self.names() if n.startswith(namespace+':'))
+
+    def alias_catalog(self):
+        return {name:self.canonical_name(name) for name in self.names(include_aliases=True) if self.is_alias(name)}
+
+    def description(self,name):
+        return self.command(name).description
+
+    def unregister_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) for n in names): raise ValueError('Invalid command selection')
+        return sum(self.unregister(n) for n in names)
+
+    def clear(self):
+        count=self.command_count()
+        self.commands.clear()
+        return count
+
+    def call_many(self,items,*,stop_on_failure=True):
+        if type(stop_on_failure) is not bool or not isinstance(items,(list,tuple)) or not 1<=len(items)<=32 or any(not isinstance(item,(list,tuple)) or len(item)!=2 or not self.has(item[0]) or not isinstance(item[1],(list,tuple)) or any(not isinstance(a,str) for a in item[1]) for item in items): raise ValueError('Invalid command batch')
+        results=[]
+        for name,args in items:
+            code=self.call(name,args); results.append(code)
+            if stop_on_failure and code!=0: break
         return tuple(results)
 
 def generate_command(name,root="."):
