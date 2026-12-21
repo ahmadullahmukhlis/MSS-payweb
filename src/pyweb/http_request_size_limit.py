@@ -111,3 +111,67 @@ class StrictRequestSizeLimit(RequestSizeLimit):
             return await JSONResponse({"detail":"Invalid request body"},status_code=400)(scope,receive,send)
         if body is not None:return await self.app(scope,replay_body(body,receive),send)
 
+def validate_message_budget(value):
+    if type(value) is not int or not 1<=value<=100000:raise ValueError("Invalid message budget")
+    return value
+
+
+def request_body_policy(max_bytes,max_messages=10000):
+    return {"max_bytes":validate_body_budget(max_bytes),"max_messages":validate_message_budget(max_messages)}
+
+
+def request_policy_table(routes):
+    if not isinstance(routes,dict) or len(routes)>1000:raise ValueError("Invalid route inventory")
+    result={}
+    for key,policy in routes.items():
+        if not isinstance(key,tuple) or len(key)!=2 or key[0] not in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS") or not isinstance(key[1],str) or not key[1].startswith("/"):
+            raise ValueError("Invalid route key")
+        if not isinstance(policy,dict) or set(policy)!={"max_bytes","max_messages"}:raise ValueError("Invalid route policy")
+        result[key]=request_body_policy(**policy)
+    return result
+
+
+def request_policy_resolve(routes,method,path,*,default):
+    default=request_body_policy(**default)
+    return request_policy_table(routes).get((method,path),default)
+
+
+def request_scope_policy(scope,routes,*,default):
+    if scope.get("type")!="http":raise ValueError("Expected HTTP scope")
+    return request_policy_resolve(routes,scope.get("method"),scope.get("path"),default=default)
+
+
+def request_policy_report(scope,routes,*,default):
+    policy=request_scope_policy(scope,routes,default=default)
+    length=content_length(scope.get("headers",()))
+    return {**policy,"declared_bytes":length,"fits":length is None or length<=policy["max_bytes"]}
+
+
+def request_policy_restrict(policy,ceiling):
+    left=request_body_policy(**policy);right=request_body_policy(**ceiling)
+    return {key:min(left[key],right[key]) for key in left}
+
+
+def request_policy_overrides(routes,*,ceiling):
+    return {key:request_policy_restrict(policy,ceiling) for key,policy in request_policy_table(routes).items()}
+
+
+def request_policy_middleware(app,routes,*,default,ceiling=None):
+    if not callable(app):raise TypeError("Expected application")
+    default=request_body_policy(**default)
+    table=request_policy_table(routes)
+    if ceiling is not None:
+        default=request_policy_restrict(default,ceiling);table=request_policy_overrides(table,ceiling=ceiling)
+    async def middleware(scope,receive,send):
+        if scope.get("type")!="http":return await app(scope,receive,send)
+        policy=table.get((scope.get("method"),scope.get("path")),default)
+        return await StrictRequestSizeLimit(app,**policy)(scope,receive,send)
+    return middleware
+
+
+def request_policy_install(app,routes,*,default,ceiling=None):
+    table=request_policy_table(routes);default=request_body_policy(**default)
+    if ceiling is not None:
+        default=request_policy_restrict(default,ceiling);table=request_policy_overrides(table,ceiling=ceiling)
+    app.add_middleware(request_policy_middleware,routes=table,default=default)
+    return table
