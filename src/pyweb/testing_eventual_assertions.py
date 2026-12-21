@@ -105,3 +105,79 @@ async def assert_eventually_true_async(predicate,**options):
         if value is not True:raise AssertionError("Condition is not true")
         return value
     return await eventually_async(check,**options)
+
+
+async def assert_eventually_equal_async(read,expected,**options):
+    async def check():
+        value=await read()
+        if value!=expected: raise AssertionError('Unexpected value')
+        return value
+    return await eventually_async(check,**options)
+
+
+async def assert_eventually_contains_async(read,item,**options):
+    async def check():
+        v=await read()
+        if item not in v: raise AssertionError('Item absent')
+        return v
+    return await eventually_async(check,**options)
+
+
+async def assert_eventually_count_async(read,count,**options):
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    async def size(): return len(await read())
+    return await assert_eventually_equal_async(size,count,**options)
+
+
+async def assert_eventually_greater_async(read,minimum,**options):
+    async def check():
+        v=await read()
+        if not v>minimum: raise AssertionError('Value below threshold')
+        return v
+    return await eventually_async(check,**options)
+
+
+async def eventually_all_async(assertions,**options):
+    if not isinstance(assertions,(tuple,list)) or not 1<=len(assertions)<=100 or any(not callable(a) for a in assertions): raise ValueError('Invalid assertions')
+    async def check(): return tuple([await a() for a in assertions])
+    return await eventually_async(check,**options)
+
+
+async def poll_samples_async(read,count,*,interval=.05):
+    if not callable(read) or type(count) is not int or not 1<=count<=1000 or type(interval) not in (int,float) or not math.isfinite(interval) or not 0<=interval<=10: raise ValueError('Invalid sampling policy')
+    rows=[]
+    for i in range(count):
+        if i: await asyncio.sleep(interval)
+        rows.append(await read())
+    return tuple(rows)
+
+
+async def assert_stable_async(read,expected,count,**options):
+    rows=await poll_samples_async(read,count,**options)
+    if any(v!=expected for v in rows): raise AssertionError('Value changed')
+    return rows
+
+
+async def assert_monotonic_async(read,count,*,strict=False,**options):
+    if type(strict) is not bool: raise ValueError('Invalid monotonic policy')
+    rows=await poll_samples_async(read,count,**options)
+    if any(not (a<b if strict else a<=b) for a,b in zip(rows,rows[1:])): raise AssertionError('Samples not monotonic')
+    return rows
+
+
+async def assert_eventually_missing_async(read,item,**options):
+    async def check():
+        rows=await read()
+        if item in rows: raise AssertionError('Unexpected item')
+        return rows
+    return await eventually_async(check,**options)
+
+
+async def assert_eventually_predicate_async(read,predicate,**options):
+    if not callable(read) or not callable(predicate): raise TypeError('Expected callbacks')
+    from .orm_tools import sync_call
+    async def check():
+        v=await read()
+        if sync_call(predicate,v) is not True: raise AssertionError('Predicate failed')
+        return v
+    return await eventually_async(check,**options)
