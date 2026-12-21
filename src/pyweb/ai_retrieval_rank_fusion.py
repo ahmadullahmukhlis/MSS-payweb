@@ -91,3 +91,39 @@ def fusion_authorized(rankings,*,actor,authorize,limit=10,constant=60,weights=No
     if actor is None or not callable(authorize): raise PermissionError('Retrieval denied')
     rows=ranking_inventory(rankings);accepted={k for k in rank_positions(rows) if sync_call(authorize,actor,k) is True}
     return fuse_rankings([tuple(k for k in row if k in accepted) for row in rows],limit=limit,constant=constant,weights=weights)
+
+def rank_source_count(rankings):
+    return len(ranking_inventory(rankings))
+
+def rank_candidate_ids(rankings):
+    return tuple(sorted(rank_positions(rankings)))
+
+def rank_unique_candidates(rankings):
+    return tuple(sorted(k for k,v in rank_source_counts(rankings).items() if v==1))
+
+def rank_missing_sources(rankings,identity):
+    rows=ranking_inventory(rankings)
+    if not isinstance(identity,str) or not identity: raise ValueError('Invalid identity')
+    return tuple(i for i,row in enumerate(rows) if identity not in row)
+
+def rank_mean_positions(rankings):
+    return {k:Fraction(sum(v.values()),len(v)) for k,v in rank_positions(rankings).items()}
+
+def rank_worst_positions(rankings):
+    return {k:max(v.values()) for k,v in rank_positions(rankings).items()}
+
+def rank_coverage(rankings):
+    rows=ranking_inventory(rankings)
+    return {k:Fraction(v,len(rows)) for k,v in rank_source_counts(rows).items()}
+
+def rank_intersection(rankings):
+    rows=ranking_inventory(rankings)
+    return tuple(sorted(set.intersection(*(set(row) for row in rows))))
+
+def rank_prefix_inventory(rankings,count):
+    if type(count) is not int or not 1<=count<=1000: raise ValueError('Invalid prefix')
+    return tuple(row[:count] for row in ranking_inventory(rankings))
+
+def fusion_consensus_report(rankings,*,minimum=2,limit=10,constant=60,weights=None):
+    rows=ranking_inventory(rankings);selected=fuse_consensus(rows,minimum=minimum,limit=limit,constant=constant,weights=weights)
+    return {'candidates':len(rank_positions(rows)),'consensus':rank_consensus(rows,minimum=minimum),'selected':selected}
