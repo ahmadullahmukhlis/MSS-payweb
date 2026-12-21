@@ -109,3 +109,33 @@ class Stringable:
         result=sync_call(action,self)
         if not isinstance(result,Stringable): raise TypeError('Expected Stringable')
         return result
+
+    def starts_with(self, prefixes):
+        return Str.starts_with(self.value, prefixes)
+
+    def ends_with(self, suffixes):
+        return Str.ends_with(self.value, suffixes)
+
+    def contains_all(self, needles):
+        return Str.contains_all(self.value, needles)
+
+    def is_match(self, pattern):
+        return Str.is_match(self.value, pattern)
+
+    def word_count(self):
+        return Str.word_count(self.value)
+
+    def is_ascii(self):
+        return Str.is_ascii(self.value)
+
+    def length(self):
+        return len(self.value)
+
+    def byte_length(self):
+        return len(self.value.encode('utf-8'))
+
+    def ascii_fold(self):
+        return Stringable(Str.ascii_fold(self.value))
+
+    def headline(self):
+        return Stringable(Str.headline(self.value))
