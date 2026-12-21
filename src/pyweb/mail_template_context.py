@@ -147,3 +147,59 @@ def context_renderer(schema,*,subject,body,html=False,max_bytes=65536):
     row=context_schema(**schema);required=set((*row['required'],*row['optional']))
     if not set((*context_template_fields(subject),*context_template_fields(body)))<=required: raise ValueError('Template references unknown context')
     return lambda values:context_render_message(subject,body,context_apply_schema(values,row),html=html,max_bytes=max_bytes)
+
+def template_definition(subject,body,schema,*,html=False,max_bytes=65536):
+    if type(html) is not bool or type(max_bytes) is not int or not 1<=max_bytes<=1048576: raise ValueError("Invalid template policy")
+    schema=context_schema(**schema)
+    context_renderer(schema,subject=subject,body=body,html=html,max_bytes=max_bytes)
+    return {"subject":subject,"body":body,"schema":schema,"html":html,"max_bytes":max_bytes}
+
+def template_registry(templates):
+    if not isinstance(templates,dict) or len(templates)>100 or any(not isinstance(k,str) or not k or len(k)>128 for k in templates): raise ValueError("Invalid template inventory")
+    return {k:template_definition(**v) for k,v in templates.items()}
+
+def template_registry_fields(templates):
+    return {k:tuple(dict.fromkeys((*context_template_fields(v["subject"]),*context_template_fields(v["body"])))) for k,v in template_registry(templates).items()}
+
+def template_render_named(templates,name,values):
+    row=template_registry(templates)[name]
+    return context_renderer(row["schema"],subject=row["subject"],body=row["body"],html=row["html"],max_bytes=row["max_bytes"])(values)
+
+def template_render_batch(templates,entries,*,maximum=100,max_total=1048576):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or type(max_total) is not int or not 1<=max_total<=10485760: raise ValueError("Invalid render budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum: raise ValueError("Too many messages")
+    templates=template_registry(templates)
+    result=[];size=0
+    for name,values in rows:
+        row=template_render_named(templates,name,values)
+        size+=len(row["subject"].encode())+len(row["body"].encode())
+        if size>max_total: raise ValueError("Rendered batch exceeds budget")
+        result.append(row)
+    return tuple(result)
+
+def template_registry_merge(left,right):
+    a,b=template_registry(left),template_registry(right)
+    if a.keys()&b.keys(): raise ValueError("Duplicate template")
+    return template_registry({**a,**b})
+
+def template_registry_select(templates,names):
+    rows=template_registry(templates)
+    if not isinstance(names,(list,tuple)) or len(names)>100: raise ValueError("Invalid selection")
+    return {k:rows[k] for k in dict.fromkeys(names)}
+
+def template_registry_changes(before,after):
+    a,b=template_registry(before),template_registry(after)
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def template_context_report(templates,name,values):
+    row=template_registry(templates)[name]
+    errors=context_schema_errors(values,row["schema"])
+    fields=template_registry_fields({name:row})[name]
+    effective={**row["schema"]["defaults"],**values}
+    return {**errors,"unresolved":context_missing(effective,fields)}
+
+def template_digest(templates,name):
+    from .json_serialization import json_digest
+    return json_digest(template_registry(templates)[name])
