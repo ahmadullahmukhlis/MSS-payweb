@@ -198,3 +198,41 @@ class RequestInput:
         value=self.string(key)
         if not value or len(value)>1024 or any(c in value for c in (chr(92),':')) or any(ord(c)<32 or ord(c)==127 for c in value) or any(p in ('','.','..') for p in value.split('/')): raise ValueError('Invalid relative path')
         return PurePosixPath(value)
+
+    def keys(self):
+        return tuple(self._values)
+
+    def missing_keys(self, *keys):
+        return tuple(key for key in keys if not self.has(key))
+
+    def filled_all(self, *keys):
+        return all(self.filled(key) for key in keys)
+
+    def filled_any(self, *keys):
+        return any(self.filled(key) for key in keys)
+
+    def is_empty(self):
+        return not self._values
+
+    def count(self):
+        return len(self._values)
+
+    def has_path(self, key):
+        from .collections import data_get
+        missing=object()
+        return data_get(self._values,key,missing) is not missing
+
+    def required_path(self, key):
+        from .collections import data_get
+        missing=object()
+        value=data_get(self._values,key,missing)
+        if value is missing: raise KeyError(key)
+        return deepcopy(value)
+
+    def with_defaults(self, defaults):
+        fallback=RequestInput(defaults)
+        return RequestInput({**fallback.all(),**self.all()})
+
+    def project_paths(self, *paths):
+        if len(paths)>1000 or any(not isinstance(path,str) or not path for path in paths): raise ValueError('Invalid path selection')
+        return {path:self.required_path(path) for path in dict.fromkeys(paths) if self.has_path(path)}
