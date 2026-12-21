@@ -54,3 +54,77 @@ def require_group_props(groups,required):
     missing=set(required)-prop_groups(groups).keys()
     if missing:raise ValueError("Required deferred prop missing")
     return compose_groups(groups)
+
+
+def add_deferred_prop(groups,group,name,loader):
+    rows=validate_groups(groups)
+    if name in prop_groups(rows): raise ValueError('Duplicate deferred prop')
+    rows.setdefault(group,{})[name]=loader
+    return validate_groups(rows)
+
+
+def remove_deferred_prop(groups,name):
+    rows=validate_groups(groups);source=prop_groups(rows).get(name)
+    if source is None: raise KeyError(name)
+    del rows[source][name]
+    if not rows[source]: del rows[source]
+    return validate_groups(rows) if rows else {}
+
+
+def move_deferred_prop(groups,name,target):
+    rows=validate_groups(groups);source=prop_groups(rows).get(name)
+    if source is None: raise KeyError(name)
+    if source==target: return rows
+    loader=rows[source].pop(name)
+    if not rows[source]: del rows[source]
+    rows.setdefault(target,{})[name]=loader
+    return validate_groups(rows)
+
+
+def rename_deferred_group(groups,old,new):
+    rows=validate_groups(groups)
+    if old not in rows: raise KeyError(old)
+    if old!=new and new in rows: raise ValueError('Duplicate group')
+    return validate_groups({new if k==old else k:v for k,v in rows.items()})
+
+
+def merge_deferred_groups(*groups,max_total=100):
+    if not 1<=len(groups)<=32: raise ValueError('Invalid group count')
+    result={};seen=set()
+    for item in groups:
+        for group,loaders in validate_groups(item,max_total=max_total).items():
+            if seen&loaders.keys(): raise ValueError('Duplicate deferred prop')
+            seen.update(loaders);result.setdefault(group,{}).update(loaders)
+    return validate_groups(result,max_total=max_total)
+
+
+def map_deferred_loader(groups,name,transform):
+    from .orm_tools import sync_call
+    if not callable(transform): raise TypeError('Expected transform')
+    rows=validate_groups(groups);source=prop_groups(rows).get(name)
+    if source is None: raise KeyError(name)
+    loader=rows[source][name]
+    rows[source][name]=lambda:sync_call(transform,sync_call(loader))
+    return validate_groups(rows)
+
+
+def resolve_deferred_group(groups,group):
+    from .orm_tools import sync_call
+    rows=validate_groups(groups)
+    return {name:sync_call(loader) for name,loader in rows[group].items()}
+
+
+def resolve_deferred_props(groups,names):
+    from .orm_tools import sync_call
+    rows=select_props(groups,names)
+    return {name:sync_call(loader) for loaders in rows.values() for name,loader in loaders.items()}
+
+
+def deferred_provider(groups):
+    rows=validate_groups(groups)
+    return lambda request:compose_groups(rows)
+
+
+def deferred_selection_report(groups,names):
+    rows=validate_groups(groups);selection=select_props(rows,names)
+    return {'groups':tuple(selection),'props':tuple(n for values in selection.values() for n in values),'excluded':tuple(n for n in prop_groups(rows) if n not in names)}
