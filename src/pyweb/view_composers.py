@@ -121,3 +121,52 @@ class ViewComposers:
             count=sum(map(len,self._composers.values()))
             self._composers.clear()
             return count
+
+    def share_if_missing(self,key,value):
+        data=deepcopy(_data({key:value}))
+        with self._lock:
+            if key in self._shared: return False
+            self._shared.update(data)
+            return True
+
+    def replace_shared(self,values):
+        data=deepcopy(_data(values))
+        with self._lock: self._shared=data
+        return self
+
+    def pull_shared(self,key,default=None):
+        with self._lock: return deepcopy(self._shared.pop(key,default))
+
+    def clear_shared(self):
+        with self._lock:
+            count=len(self._shared)
+            self._shared.clear()
+            return count
+
+    def shared_only(self,*keys):
+        with self._lock: return deepcopy({key:self._shared[key] for key in keys if key in self._shared})
+
+    def shared_except(self,*keys):
+        with self._lock: return deepcopy({key:value for key,value in self._shared.items() if key not in keys})
+
+    def composer_if_missing(self,name,callback):
+        if name!='*': _view(name)
+        if not callable(callback): raise TypeError('Expected callback')
+        with self._lock:
+            if self.has_composer(name,callback): return False
+            self.composer(name,callback)
+            return True
+
+    def effective_composer_count(self,name):
+        _view(name)
+        with self._lock: return len(self._composers.get('*',()))+len(self._composers.get(name,()))
+
+    def render_many(self,items):
+        if not isinstance(items,(list,tuple)) or len(items)>100: raise ValueError('Invalid view batch')
+        checked=[(_view(name),_data(data)) for name,data in items]
+        return tuple(self.render(name,**data) for name,data in checked)
+
+    def context_only(self,name,keys,values=None):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid view projection')
+        data=self.context(name,values)
+        return {key:data[key] for key in keys if key in data}
