@@ -109,3 +109,72 @@ def blocked_jobs(graph,failed):
 def dependency_report(graph):
     g=normalized_graph(graph)
     return {'jobs':len(g),'edges':sum(map(len,g.values())),'layers':dependency_layers(g),'roots':root_jobs(g),'terminals':terminal_jobs(g)}
+
+
+def execution_states(graph,*,completed=(),running=(),failed=()):
+    g=normalized_graph(graph)
+    if any(not isinstance(v,(list,tuple,set,frozenset)) for v in (completed,running,failed)): raise ValueError('Invalid state inventory')
+    a,b,c=map(set,(completed,running,failed))
+    if not (a|b|c)<=g.keys() or a&b or a&c or b&c or any(not set(g[k])<=a for k in a|b|c): raise ValueError('Inconsistent job state')
+    blocked=set(blocked_jobs(g,c));ready=set(ready_jobs(g,a))-b-c
+    return {k:'completed' if k in a else 'running' if k in b else 'failed' if k in c else 'blocked' if k in blocked else 'ready' if k in ready else 'waiting' for k in dependency_order(g)}
+
+
+def execution_counts(graph,**state):
+    from collections import Counter
+    return dict(Counter(execution_states(graph,**state).values()))
+
+
+def dispatch_candidates(graph,*,capacity,completed=(),running=(),failed=()):
+    if type(capacity) is not int or capacity<0: raise ValueError('Invalid capacity')
+    rows=execution_states(graph,completed=completed,running=running,failed=failed)
+    return tuple(k for k,v in rows.items() if v=='ready')[:max(0,capacity-len(running))]
+
+
+def critical_path(graph,durations):
+    g=normalized_graph(graph)
+    if not isinstance(durations,Mapping) or durations.keys()!=g.keys() or any(type(v) is not int or not 0<=v<=2**31-1 for v in durations.values()): raise ValueError('Invalid durations')
+    ends={};paths={}
+    for k in dependency_order(g):
+        parent=max(g[k],key=lambda p:ends[p],default=None)
+        ends[k]=durations[k]+(ends[parent] if parent is not None else 0)
+        paths[k]=(*(paths[parent] if parent is not None else ()),k)
+    last=max(ends,key=ends.get,default=None)
+    return {'duration':ends[last],'jobs':paths[last]} if last is not None else {'duration':0,'jobs':()}
+
+
+def job_depths(graph):
+    g=normalized_graph(graph);result={}
+    for k in dependency_order(g): result[k]=max((result[d]+1 for d in g[k]),default=0)
+    return result
+
+
+def job_subgraph(graph,targets):
+    g=normalized_graph(graph)
+    if not isinstance(targets,(list,tuple)) or len(targets)>1000 or not set(targets)<=g.keys(): raise ValueError('Invalid targets')
+    keep=set(targets)
+    for k in reversed(dependency_order(g)):
+        if k in keep: keep.update(g[k])
+    return {k:g[k] for k in dependency_order(g) if k in keep}
+
+
+def job_graph_changes(before,after):
+    a,b=map(normalized_graph,(before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and set(a[k])!=set(b[k]))}
+
+
+def append_job(graph,name,dependencies=()):
+    g=normalized_graph(graph)
+    if name in g: raise ValueError('Duplicate job')
+    return normalized_graph({**g,name:dependencies})
+
+
+def remove_terminal_job(graph,name):
+    g=normalized_graph(graph)
+    if name not in terminal_jobs(g): raise ValueError('Not a terminal job')
+    return {k:v for k,v in g.items() if k!=name}
+
+
+def graph_completion_report(graph,**state):
+    rows=execution_states(graph,**state);count=sum(v=='completed' for v in rows.values())
+    return {'total':len(rows),'completed':count,'finished':all(v in ('completed','failed','blocked') for v in rows.values()),'successful':all(v=='completed' for v in rows.values())}
