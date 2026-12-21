@@ -21,3 +21,54 @@ def on_grid(value, *, minimum, maximum, step, anchor=None):
     origin = lo if anchor is None else _bounded(anchor)
     current = _bounded(value)
     return lo <= current <= hi and (current - origin) % stride == 0
+
+def grid_points(*,minimum,maximum,step,anchor=None,limit=1000):
+    lo,hi,stride=map(_bounded,(minimum,maximum,step));origin=lo if anchor is None else _bounded(anchor)
+    if lo>hi or stride<=0 or type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid grid')
+    first=-((origin-lo)//stride);last=(hi-origin)//stride
+    if last-first+1>limit: raise ValueError('Grid exceeds budget')
+    return tuple(origin+i*stride for i in range(first,last+1))
+
+def grid_index(value,*,anchor,step):
+    origin,stride,current=map(_bounded,(anchor,step,value))
+    if stride<=0: raise ValueError('Invalid step')
+    index=(current-origin)/stride
+    if index.denominator!=1: raise ValueError('Value is off grid')
+    return int(index)
+
+def grid_floor(value,*,anchor=0,step):
+    a,s,v=map(_bounded,(anchor,step,value))
+    if s<=0: raise ValueError('Invalid step')
+    return a+((v-a)//s)*s
+
+def grid_ceil(value,*,anchor=0,step):
+    a,s,v=map(_bounded,(anchor,step,value))
+    if s<=0: raise ValueError('Invalid step')
+    return a-((a-v)//s)*s
+
+def grid_nearest(value,*,anchor=0,step,ties='lower'):
+    if ties not in ('lower','upper'): raise ValueError('Invalid tie policy')
+    v=_bounded(value);lo=grid_floor(value,anchor=anchor,step=step);hi=grid_ceil(value,anchor=anchor,step=step)
+    return hi if hi-v<v-lo or (hi-v==v-lo and ties=='upper') else lo
+
+def grid_distance(value,*,anchor=0,step):
+    return abs(_bounded(value)-grid_nearest(value,anchor=anchor,step=step))
+
+def grid_count(*,minimum,maximum,step,anchor=None):
+    lo,hi,s=map(_bounded,(minimum,maximum,step));a=lo if anchor is None else _bounded(anchor)
+    if lo>hi or s<=0: raise ValueError('Invalid grid')
+    return max(0,(hi-a)//s+(a-lo)//s+1)
+
+def grid_value(index,*,anchor=0,step):
+    if type(index) is not int or abs(index)>10**128: raise ValueError('Invalid index')
+    a,s=map(_bounded,(anchor,step))
+    if s<=0: raise ValueError('Invalid step')
+    return a+index*s
+
+def grid_invalid_indices(values,**policy):
+    if not isinstance(values,(list,tuple)) or len(values)>1000: raise ValueError('Invalid batch')
+    return tuple(i for i,v in enumerate(values) if not on_grid(v,**policy))
+
+def require_grid(value,**policy):
+    if not on_grid(value,**policy): raise ValueError('Value outside decimal grid')
+    return _bounded(value)
