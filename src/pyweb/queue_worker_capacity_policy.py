@@ -61,3 +61,56 @@ class WorkerCapacity:
     def from_dict(cls,value):
         if not isinstance(value,dict) or set(value)!={'slots','reserved'}: raise ValueError('Invalid capacity document')
         return cls(**value)
+
+
+def worker_fleet(capacities,running):
+    if not isinstance(capacities,dict) or not isinstance(running,dict) or capacities.keys()!=running.keys() or len(capacities)>1000 or any(not isinstance(v,WorkerCapacity) for v in capacities.values()): raise ValueError('Invalid fleet')
+    return {k:v.available(running[k]) for k,v in capacities.items()}
+
+
+def fleet_capacity(capacities,running):
+    return sum(worker_fleet(capacities,running).values())
+
+
+def fleet_allocate(capacities,running,pending):
+    if type(pending) is not int or pending<0: raise ValueError('Invalid demand')
+    slots=worker_fleet(capacities,running);result={}
+    for k in sorted(slots,key=lambda k:(-slots[k],k)):
+        result[k]=min(pending,slots[k]);pending-=result[k]
+    return result
+
+
+def fleet_report(capacities,running,pending):
+    allocated=fleet_allocate(capacities,running,pending)
+    return {'available':fleet_capacity(capacities,running),'allocated':allocated,'unallocated':pending-sum(allocated.values())}
+
+
+def fleet_utilization(capacities,running):
+    worker_fleet(capacities,running);usable=sum(v.usable() for v in capacities.values())
+    return sum(running.values())/usable if usable else None
+
+
+def fleet_saturated(capacities,running):
+    return tuple(k for k,v in worker_fleet(capacities,running).items() if not v)
+
+
+def fleet_overcommit(capacities,running):
+    worker_fleet(capacities,running)
+    return {k:v.overcommitted(running[k]) for k,v in capacities.items()}
+
+
+def fleet_reserve(capacities,reservations):
+    if not isinstance(capacities,dict) or not isinstance(reservations,dict) or not reservations.keys()<=capacities.keys(): raise ValueError('Invalid reservations')
+    return {k:v.with_reserved(reservations.get(k,v.reserved)) for k,v in capacities.items()}
+
+
+def fleet_scale_requirement(capacities,running,pending,*,slots_per_worker):
+    if type(slots_per_worker) is not int or slots_per_worker<1: raise ValueError('Invalid worker size')
+    remaining=fleet_report(capacities,running,pending)['unallocated']
+    return -(-remaining//slots_per_worker)
+
+
+def fleet_require_capacity(capacities,running,pending):
+    row=fleet_report(capacities,running,pending)
+    if row['unallocated']: raise RuntimeError('Fleet capacity insufficient')
+    return row['allocated']
