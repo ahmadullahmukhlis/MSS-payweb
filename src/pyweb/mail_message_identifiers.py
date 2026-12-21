@@ -87,3 +87,73 @@ def apply_reply_headers(message, parent, *, maximum=50):
     message["In-Reply-To"]=identifier
     message["References"]=references
     return message
+
+def read_reply_id(message):
+    values=message.get_all("In-Reply-To",[])
+    if not values:return None
+    if len(values)!=1:raise ValueError("Ambiguous parent")
+    return canonical_message_id(str(values[0]))
+
+
+def thread_record(message):
+    identifier=read_message_id(message)
+    parent=read_reply_id(message)
+    references=read_references(message)
+    if identifier==parent or identifier in references:
+        raise ValueError("Self reference")
+    return {"id":identifier,"parent":parent,"references":references}
+
+
+def thread_index(messages,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid budget")
+    rows=tuple(islice(messages,maximum+1))
+    if len(rows)>maximum:raise ValueError("Thread budget exceeded")
+    result={}
+    for message in rows:
+        row=thread_record(message)
+        if row["id"] in result:raise ValueError("Duplicate message")
+        result[row["id"]]=row
+    return result
+
+
+def thread_ancestors(index,identifier):
+    identifier=canonical_message_id(identifier)
+    if identifier not in index:raise KeyError(identifier)
+    seen={identifier}; result=[]
+    parent=index[identifier]["parent"]
+    while parent is not None:
+        if parent in seen:raise ValueError("Thread cycle")
+        seen.add(parent);result.append(parent)
+        parent=index[parent]["parent"] if parent in index else None
+    return tuple(result)
+
+
+def thread_validate(index):
+    for identifier in index:thread_ancestors(index,identifier)
+    return index
+
+
+def thread_roots(index):
+    thread_validate(index)
+    return tuple(identifier for identifier,row in index.items() if row["parent"] is None)
+
+
+def thread_orphans(index):
+    thread_validate(index)
+    return tuple(identifier for identifier,row in index.items() if row["parent"] is not None and row["parent"] not in index)
+
+
+def thread_children(index,parent):
+    parent=canonical_message_id(parent)
+    return tuple(identifier for identifier,row in index.items() if row["parent"]==parent)
+
+
+def thread_depth(index,identifier):
+    return len(thread_ancestors(index,identifier))
+
+
+def thread_report(messages,*,maximum=1000):
+    index=thread_validate(thread_index(messages,maximum=maximum))
+    return {"messages":len(index),"roots":thread_roots(index),"orphans":thread_orphans(index),
+            "max_depth":max((thread_depth(index,k) for k in index),default=0)}
