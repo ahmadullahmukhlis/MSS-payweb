@@ -37,3 +37,44 @@ def vary_header(*names):
     if any(not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+",n) for n in names):raise ValueError("Invalid header name")
     if "*" in names:return "*"
     return ", ".join(dict.fromkeys(n.lower() for n in names))
+
+def no_store_private():
+    return 'private, no-store'
+
+def revalidate_cache(seconds,*,public=False):
+    if type(public) is not bool: raise TypeError('Expected boolean')
+    return (public_cache if public else private_cache)(seconds)+', must-revalidate'
+
+def proxy_revalidate_cache(seconds):
+    return public_cache(seconds)+', proxy-revalidate'
+
+def cache_max_age(header,*,shared=False):
+    if type(shared) is not bool: raise TypeError('Expected boolean')
+    fields=parse_directives(header)
+    value=fields.get('s-maxage',fields.get('max-age')) if shared else fields.get('max-age')
+    return None if value is None else age_seconds(value)
+
+def cache_is_storable(header,*,shared=False):
+    if type(shared) is not bool: raise TypeError('Expected boolean')
+    fields=parse_directives(header)
+    return 'no-store' not in fields and not (shared and 'private' in fields)
+
+def cache_requires_revalidation(header,*,shared=False):
+    if type(shared) is not bool: raise TypeError('Expected boolean')
+    fields=parse_directives(header)
+    return 'no-cache' in fields or 'must-revalidate' in fields or shared and ('proxy-revalidate' in fields or 's-maxage' in fields)
+
+def cache_remaining(header,age,*,shared=False):
+    _seconds(age);maximum=cache_max_age(header,shared=shared)
+    return None if maximum is None else freshness_remaining(maximum,age)
+
+def cache_is_fresh(header,age,*,shared=False):
+    remaining=cache_remaining(header,age,shared=shared)
+    return cache_is_storable(header,shared=shared) and 'no-cache' not in parse_directives(header) and remaining is not None and remaining>0
+
+def vary_merge(value,*names):
+    if not isinstance(value,str) or len(value)>8192: raise ValueError('Invalid Vary')
+    return vary_header(*(v.strip() for v in value.split(',') if v.strip()),*names)
+
+def cache_report(header,age,*,shared=False):
+    return {'storable':cache_is_storable(header,shared=shared),'remaining':cache_remaining(header,age,shared=shared),'fresh':cache_is_fresh(header,age,shared=shared),'revalidate':cache_requires_revalidation(header,shared=shared)}
