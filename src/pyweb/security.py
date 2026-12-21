@@ -111,6 +111,54 @@ class Signer:
             return value
         except (ValueError,TypeError,UnicodeError,RecursionError): raise ValueError('Invalid or expired signature') from None
 
+    def sign_many(self,values,*,ttl=300):
+        if not isinstance(values,(tuple,list)) or len(values)>100: raise ValueError('Invalid signing batch')
+        return tuple(self.sign(value,ttl=ttl) for value in values)
+
+    def verify_many(self,tokens):
+        if not isinstance(tokens,(tuple,list)) or len(tokens)>100: raise ValueError('Invalid token batch')
+        return tuple(self.verify(token) for token in tokens)
+
+    def sign_many_for(self,purpose,values,*,ttl=300):
+        if not isinstance(values,(tuple,list)) or not 1<=len(values)<=100: raise ValueError('Invalid signing batch')
+        return tuple(self.sign_for(purpose,value,ttl=ttl) for value in values)
+
+    def verify_many_for(self,purpose,tokens):
+        if not isinstance(tokens,(tuple,list)) or not 1<=len(tokens)<=100: raise ValueError('Invalid token batch')
+        return tuple(self.verify_for(purpose,token) for token in tokens)
+
+    def verify_expected(self,token,expected,*,purpose=None):
+        from .json_serialization import json_equal
+        value=self.verify(token) if purpose is None else self.verify_for(purpose,token)
+        if not json_equal(value,expected): raise ValueError('Unexpected signed value')
+        return value
+
+    def verify_field(self,purpose,token,key,expected):
+        from .json_serialization import json_equal
+        value=self.verify_for(purpose,token)
+        if not isinstance(value,dict) or key not in value or not json_equal(value[key],expected): raise ValueError('Unexpected signed field')
+        return value
+
+    def verify_object(self,purpose,token):
+        value=self.verify_for(purpose,token)
+        if not isinstance(value,dict): raise ValueError('Expected signed object')
+        return value
+
+    def verify_array(self,purpose,token):
+        value=self.verify_for(purpose,token)
+        if not isinstance(value,list): raise ValueError('Expected signed array')
+        return value
+
+    def validate_many(self,tokens,*,purpose=None):
+        if not isinstance(tokens,(tuple,list)) or len(tokens)>100: raise ValueError('Invalid token batch')
+        return tuple(self.is_valid(token,purpose=purpose) for token in tokens)
+
+    def verify_allowed_fields(self,purpose,token,fields):
+        if not isinstance(fields,(tuple,list)) or not fields or any(not isinstance(k,str) for k in fields) or len(set(fields))!=len(fields): raise ValueError('Invalid fields')
+        value=self.verify_object(purpose,token)
+        if not value.keys()<=set(fields): raise ValueError('Unexpected signed fields')
+        return value
+
 class BrowserSession(Model):
     __tablename__='browser_sessions'
     digest:Mapped[str]=mapped_column(String(64),primary_key=True)
