@@ -54,6 +54,53 @@ class Maintenance:
         except FileNotFoundError:return {"active":False}
         except (OSError,ValueError,KeyError,TypeError,RecursionError):return {"active":True,"retry_after":60}
 
+    def is_up(self):
+        return not self.is_down()
+
+    def retry_after(self):
+        return self.status().get('retry_after')
+
+    def status_at(self,when):
+        from datetime import datetime
+        if not isinstance(when,datetime) or when.tzinfo is None or when.utcoffset() is None: raise ValueError('Aware datetime required')
+        return self.status(now=when.timestamp())
+
+    def is_down_at(self,when):
+        return self.status_at(when)['active']
+
+    def down_until(self,when,retry_after=60):
+        from datetime import datetime,timezone
+        from math import ceil
+        if not isinstance(when,datetime) or when.tzinfo is None or when.utcoffset() is None: raise ValueError('Aware datetime required')
+        duration=ceil((when-datetime.now(timezone.utc)).total_seconds())
+        if not 1<=duration<=604800: raise ValueError('Invalid maintenance deadline')
+        self.down(retry_after=retry_after,duration=duration)
+
+    def response_headers(self):
+        state=self.status()
+        return {'Retry-After':str(state['retry_after']),'Cache-Control':'no-store'} if state['active'] else {}
+
+    def http_response(self,method='GET'):
+        from starlette.responses import JSONResponse,Response
+        state=self.status()
+        if not state['active']: return None
+        headers={'Retry-After':str(state['retry_after']),'Cache-Control':'no-store'}
+        if method.upper()=='HEAD': return Response(status_code=503,headers=headers)
+        return JSONResponse({'message':'Service unavailable'},status_code=503,headers=headers)
+
+    def require_up(self):
+        if self.is_down():
+            from starlette.exceptions import HTTPException
+            raise HTTPException(status_code=503,detail='Service unavailable',headers=self.response_headers())
+
+    def websocket_close(self):
+        if self.is_down(): return {'type':'websocket.close','code':1013}
+        return None
+
+    def status_payload(self):
+        state=self.status()
+        return {'available':not state['active'],'retry_after':state.get('retry_after')}
+
 class MaintenanceMiddleware:
     def __init__(self,app,maintenance):
         self.app=app;self.maintenance=maintenance
