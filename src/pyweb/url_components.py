@@ -74,3 +74,53 @@ def origin_allowed(url,allowed):
 
 def without_query(url):
     return urlunsplit(urlsplit(url)._replace(query=""))
+
+def query_first(url, key, default=None):
+    return next((v for k,v in strict_query_pairs(url) if k==key),default)
+
+def query_last(url, key, default=None):
+    return next((v for k,v in reversed(strict_query_pairs(url)) if k==key),default)
+
+def query_has(url, key):
+    return any(k==key for k,v in strict_query_pairs(url))
+
+def query_all_keys(url):
+    return tuple(dict.fromkeys(k for k,v in strict_query_pairs(url)))
+
+def query_grouped(url):
+    result={}
+    for key,value in strict_query_pairs(url):
+        result.setdefault(key,[]).append(value)
+    return result
+
+def query_reject_keys(url, names):
+    names=frozenset(names)
+    parts=urlsplit(url)
+    return urlunsplit(parts._replace(query=urlencode([(k,v) for k,v in strict_query_pairs(url) if k not in names])))
+
+def query_rename(url, old, new):
+    if not isinstance(new,str) or not new: raise ValueError('Expected nonempty query name')
+    pairs=strict_query_pairs(url)
+    if old!=new and any(k==new for k,v in pairs) and any(k==old for k,v in pairs):
+        raise ValueError('Query rename collision')
+    return urlunsplit(urlsplit(url)._replace(query=urlencode([(new if k==old else k,v) for k,v in pairs])))
+
+def query_map_values(url, key, callback):
+    pairs=[]
+    for name,value in strict_query_pairs(url):
+        updated=callback(value) if name==key else value
+        if not isinstance(updated,str): raise TypeError('Expected query string')
+        pairs.append((name,updated))
+    return urlunsplit(urlsplit(url)._replace(query=urlencode(pairs)))
+
+def query_unique_pairs(url):
+    return tuple(dict.fromkeys(strict_query_pairs(url)))
+
+def query_defaults(url, **defaults):
+    pairs=strict_query_pairs(url)
+    existing={k for k,v in pairs}
+    for key,value in defaults.items():
+        if key not in existing:
+            if not isinstance(value,str): raise TypeError('Expected query string')
+            pairs.append((key,value))
+    return urlunsplit(urlsplit(url)._replace(query=urlencode(pairs)))
