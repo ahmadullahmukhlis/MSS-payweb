@@ -116,3 +116,54 @@ def bounded_page(items,size):
     if size>1000:raise ValueError("Page size exceeds budget")
     rows=list(islice(items,size+1))
     return rows[:size],len(rows)>size
+
+def cursor_url(url,cursor,parameter='cursor'):
+    if not isinstance(url,str) or len(url)>8192 or any(ord(c)<32 or ord(c)==127 for c in url): raise ValueError('Invalid URL')
+    if not isinstance(parameter,str) or not parameter or len(parameter)>80 or not parameter.isascii() or not parameter.replace('_','').isalnum(): raise ValueError('Invalid cursor parameter')
+    if cursor is not None and (not isinstance(cursor,str) or not 1<=len(cursor)<=4096 or any(ord(c)<32 or ord(c)==127 for c in cursor)): raise ValueError('Invalid cursor')
+    p=urlsplit(url)
+    pairs=[(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True,max_num_fields=500) if k!=parameter]
+    if cursor is not None: pairs.append((parameter,cursor))
+    return urlunsplit(p._replace(query=urlencode(pairs)))
+
+def without_cursor_query(url,parameter='cursor'):
+    return cursor_url(url,None,parameter)
+
+def cursor_query_value(values,parameter='cursor'):
+    found=[v for k,v in values if k==parameter]
+    if not found: return None
+    if len(found)!=1: raise ValueError('Duplicate cursor')
+    cursor_url('/',found[0],parameter)
+    if found[0] is None: raise ValueError('Invalid cursor')
+    return found[0]
+
+def cursor_navigation(url,*,previous=None,next_cursor=None,parameter='cursor'):
+    return {'first':cursor_url(url,None,parameter),'prev':cursor_url(url,previous,parameter) if previous is not None else None,'next':cursor_url(url,next_cursor,parameter) if next_cursor is not None else None}
+
+def cursor_metadata(size,*,previous=None,next_cursor=None):
+    if type(size) is not int or not 1<=size<=1000: raise ValueError('Invalid page size')
+    for value in (previous,next_cursor): cursor_url('/',value)
+    return {'per_page':size,'previous_cursor':previous,'next_cursor':next_cursor,'has_more':next_cursor is not None}
+
+def cursor_resource(items,size,url,serialize,*,previous=None,next_cursor=None,parameter='cursor'):
+    from itertools import islice
+    meta=cursor_metadata(size,previous=previous,next_cursor=next_cursor)
+    rows=list(islice(items,size+1))
+    if len(rows)>size: raise ValueError('Page exceeds size')
+    return {'data':[serialize(x) for x in rows],'meta':meta,'links':cursor_navigation(url,previous=previous,next_cursor=next_cursor,parameter=parameter)}
+
+def cursor_link_header(url,*,previous=None,next_cursor=None,parameter='cursor'):
+    return link_header(cursor_navigation(url,previous=previous,next_cursor=next_cursor,parameter=parameter))
+
+def page_size_query_value(values,parameter='per_page',default=20,maximum=100):
+    if type(default) is not int or type(maximum) is not int or not 1<=default<=maximum<=1000: raise ValueError('Invalid page size limits')
+    value=page_query_value(values,parameter,default)
+    if value>maximum: raise ValueError('Page size exceeds maximum')
+    return value
+
+def compact_numbered_links(url,page,last,radius=2,*,parameter='page'):
+    return [None if n is None else {'page':n,'url':page_url(url,n,parameter),'active':n==page} for n in compact_page_numbers(page,last,radius)]
+
+def page_size_url(url,size,*,parameter='per_page',page_parameter='page'):
+    if type(size) is not int or not 1<=size<=1000 or parameter==page_parameter: raise ValueError('Invalid page size')
+    return page_url(without_page_query(url,page_parameter),size,parameter)
