@@ -72,3 +72,40 @@ class Clock:
             yield self
         finally:
             self.reset(token)
+
+    def epoch_milliseconds(self):
+        return int(self.now().timestamp()*1000)
+
+    def iso_now(self,zone=timezone.utc):
+        return self.now(zone).isoformat()
+
+    def seconds_since(self,instant):
+        return (self.now()-_aware(instant)).total_seconds()
+
+    def seconds_until(self,instant):
+        return -self.seconds_since(instant)
+
+    def has_passed(self,instant):
+        return self.seconds_since(instant)>=0
+
+    def deadline(self,delta):
+        if not isinstance(delta,timedelta) or delta<timedelta(0): raise ValueError('Expected nonnegative duration')
+        return self.now()+delta
+
+    def advance_seconds(self,seconds):
+        import math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds): raise ValueError('Invalid seconds')
+        return self.advance(timedelta(seconds=seconds))
+
+    def fork(self):
+        value=self.now()
+        return Clock(lambda:value)
+
+    def travel_seconds(self,seconds):
+        import math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds): raise ValueError('Invalid seconds')
+        return self.travel(timedelta(seconds=seconds))
+
+    def snapshot(self,zone=timezone.utc):
+        value=self.now(zone)
+        return {'iso':value.isoformat(),'timestamp':value.timestamp(),'frozen':self.frozen()}
