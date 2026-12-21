@@ -59,3 +59,44 @@ class JobContract:
         if len(json.dumps(result,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8"))>max_bytes:
             raise ValueError("Job payload exceeds budget")
         return result
+
+    def payload_fields(self):
+        return tuple(self.schema.model_fields)
+
+    def optional_payload_fields(self):
+        required=set(self.required_payload_fields())
+        return tuple(k for k in self.payload_fields() if k not in required)
+
+    def payload_errors(self,payload):
+        from pydantic import ValidationError
+        try: self.validate_payload(payload)
+        except ValidationError as exc: return tuple({'location':e['loc'],'type':e['type']} for e in exc.errors(include_input=False,include_context=False,include_url=False))
+        return ()
+
+    def payload_valid(self,payload):
+        return not self.payload_errors(payload)
+
+    def payload_invalid(self,payload):
+        return not self.payload_valid(payload)
+
+    def payload_size(self,payload):
+        import json
+        return len(json.dumps(self.serialize_payload(payload),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8'))
+
+    def payload_digest(self,payload):
+        from .json_serialization import json_digest
+        return json_digest(self.serialize_payload(payload))
+
+    def prepare_bounded_job(self,payload,*,max_bytes=1048576):
+        return self.name,self.validate_bounded(payload,max_bytes=max_bytes)
+
+    def prepare_bounded_jobs(self,payloads,*,maximum=100,max_bytes=1048576):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(payloads,(str,bytes,dict)): raise ValueError('Invalid group budget')
+        rows=list(islice(payloads,maximum+1))
+        if not 1<=len(rows)<=maximum: raise ValueError('Invalid group size')
+        return [self.prepare_bounded_job(p,max_bytes=max_bytes) for p in rows]
+
+    def dispatch_bounded_batch(self,payloads,*,maximum=100,max_bytes=1048576,session=None):
+        jobs=self.prepare_bounded_jobs(payloads,maximum=maximum,max_bytes=max_bytes)
+        return self.queue.batch(jobs,session=session)
