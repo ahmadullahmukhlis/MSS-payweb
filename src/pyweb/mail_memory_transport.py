@@ -62,3 +62,40 @@ class MemoryTransport:
 
     def remaining_capacity(self):
         return self.capacity-len(self)
+
+    def matching_recipient(self,address):
+        return tuple(m for m in self.messages() if any(a.addr_spec==address for h in ('To','Cc','Bcc') for value in m.get_all(h,[]) for a in value.addresses))
+
+    def matching_sender(self,address):
+        return tuple(m for m in self.messages() if any(a.addr_spec==address for value in m.get_all('From',[]) for a in value.addresses))
+
+    def assert_subject_sequence(self,*subjects):
+        if self.subjects()!=subjects: raise AssertionError('Unexpected subject sequence')
+
+    def assert_body_contains(self,subject,text):
+        if not isinstance(text,str): raise TypeError('Expected text')
+        for m in self.matching_subject(subject):
+            part=m.get_body(preferencelist=('plain',))
+            if part is not None and text in part.get_content(): return
+        raise AssertionError('Expected body text not found')
+
+    def assert_attachment(self,subject,filename):
+        if not any(part.get_filename()==filename for m in self.matching_subject(subject) for part in m.iter_attachments()): raise AssertionError('Expected attachment not found')
+
+    def total_bytes(self):
+        with self._lock: return sum(map(len,self._messages))
+
+    def checkpoint(self):
+        with self._lock: return len(self._messages)
+
+    def since(self,index):
+        with self._lock:
+            if type(index) is not int or not 0<=index<=len(self._messages): raise ValueError('Invalid checkpoint')
+            rows=tuple(self._messages[index:])
+        return tuple(BytesParser(policy=policy.default).parsebytes(v) for v in rows)
+
+    def assert_empty(self):
+        self.assert_count(0)
+
+    def report(self):
+        with self._lock: return {'count':len(self._messages),'capacity':self.capacity,'bytes':sum(map(len,self._messages))}
