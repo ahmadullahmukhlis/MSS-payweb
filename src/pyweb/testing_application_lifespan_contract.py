@@ -105,3 +105,68 @@ async def assert_cleanup_on_error(app,callback,cleanup,*,error_type=RuntimeError
 async def lifespan_cycle_report(app,*,cycles=2,keys=()):
     rows=await repeat_lifespan(app,cycles=cycles,keys=keys)
     return {"cycles":len(rows),"state_keys":tuple(tuple(sorted(r)) for r in rows)}
+
+
+def lifespan_state_app(app,state):
+    validate_application(app);values=lifespan_state(state)
+    async def wrapped(scope,receive,send):
+        if scope['type'] in ('http','websocket'):scope={**scope,'state':{**values,**scope.get('state',{})}}
+        await app(scope,receive,send)
+    return wrapped
+
+
+def lifespan_state_subset(state,keys):
+    rows=lifespan_state(state)
+    if not isinstance(keys,(list,tuple)) or len(keys)>100 or not set(keys)<=rows.keys():raise ValueError('Invalid state selection')
+    return {k:rows[k] for k in keys}
+
+
+def lifespan_state_changes(before,after):
+    a,b=map(lifespan_state,(before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k]!=b[k])}
+
+
+def lifespan_state_require_absent(state,keys):
+    rows=lifespan_state(state)
+    if not isinstance(keys,(list,tuple)) or set(keys)&rows.keys():raise AssertionError('Unexpected state key')
+    return rows
+
+
+def lifespan_state_client(app,*,expected_state=None):
+    import httpx
+    @asynccontextmanager
+    async def scope():
+        async with test_lifespan(app,expected_state=expected_state) as state:
+            values=lifespan_state(state)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=lifespan_state_app(app,values)),base_url='http://test') as client:yield client,values
+    return scope()
+
+
+async def lifespan_state_request(app,path,*,expected_state=None):
+    if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or '\\' in path or '#' in path:raise ValueError('Invalid path')
+    async with lifespan_state_client(app,expected_state=expected_state) as (client,state):return await client.get(path)
+
+
+async def lifespan_state_callback(app,callback,*,expected_state=None):
+    import inspect
+    if not callable(callback):raise TypeError('Expected callback')
+    async with lifespan_state_client(app,expected_state=expected_state) as (client,state):
+        result=callback(client,state)
+        return await result if inspect.isawaitable(result) else result
+
+
+async def lifespan_state_assert_response(app,path,expected,*,expected_state=None):
+    response=await lifespan_state_request(app,path,expected_state=expected_state)
+    if response.status_code!=200 or response.json()!=expected:raise AssertionError('Unexpected lifespan response')
+    return response
+
+
+async def lifespan_state_cycle_requests(app,path,*,cycles=2):
+    validate_cycles(cycles)
+    return tuple([await lifespan_state_request(app,path) for _ in range(cycles)])
+
+
+async def lifespan_state_isolation(app,path,*,cycles=2):
+    rows=await lifespan_state_cycle_requests(app,path,cycles=cycles)
+    if any(v.status_code!=200 for v in rows):raise AssertionError('Cycle request failed')
+    return tuple(v.json() for v in rows)
