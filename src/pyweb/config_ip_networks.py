@@ -76,3 +76,59 @@ def network_address_count(values):
 def network_fields(values,fields):
     if not isinstance(values,dict) or not isinstance(fields,(tuple,list)) or len(fields)>1000: raise ValueError('Invalid network fields')
     return {k:network_strings(values[k]) for k in fields}
+
+
+def network_version_groups(values):
+    rows=parse_networks(values)
+    return {v:tuple(str(n) for n in rows if n.version==v) for v in (4,6)}
+
+
+def network_match(address,values):
+    ip=ip_address(address);rows=[n for n in parse_networks(values) if n.version==ip.version and ip in n]
+    return str(max(rows,key=lambda n:n.prefixlen)) if rows else None
+
+
+def network_require_match(address,values):
+    row=network_match(address,values)
+    if row is None: raise PermissionError('Address denied')
+    return row
+
+
+def network_batch_addresses(addresses,values,*,maximum=1000):
+    from itertools import islice
+    if isinstance(addresses,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid address budget')
+    rows=tuple(islice(addresses,maximum+1));nets=parse_networks(values)
+    if len(rows)>maximum: raise ValueError('Address budget exceeded')
+    return tuple(address_in_networks(v,nets) for v in rows)
+
+
+def network_policy_report(address,*,allowed,denied=()):
+    a,b=network_match(address,allowed),network_match(address,denied)
+    return {'allowed':a is not None and b is None,'allow_match':a,'deny_match':b}
+
+
+def network_is_subset(requested,allowed):
+    return not network_exclude(requested,allowed)
+
+
+def network_restrict(requested,allowed):
+    rows=network_strings(requested)
+    if not network_is_subset(rows,allowed): raise PermissionError('Network expansion denied')
+    return rows
+
+
+def network_policy_changes(before,after):
+    a,b=map(collapse_networks,(before,after))
+    return {'added':network_exclude(b,a),'removed':network_exclude(a,b)}
+
+
+def network_subnets(value,prefix,*,maximum=1024):
+    from itertools import islice
+    n,=parse_networks([value])
+    if type(prefix) is not int or not n.prefixlen<=prefix<=n.max_prefixlen or type(maximum) is not int or not 1<=maximum<=1024 or 2**(prefix-n.prefixlen)>maximum: raise ValueError('Subnet budget exceeded')
+    return (str(n),) if prefix==n.prefixlen else tuple(str(v) for v in n.subnets(new_prefix=prefix))
+
+
+def network_policy_callback(allowed,*,denied=()):
+    a,b=network_strings(allowed),network_strings(denied)
+    return lambda address:network_policy_report(address,allowed=a,denied=b)['allowed']
