@@ -131,3 +131,54 @@ def dispatch_first_matching(registry,event,payload):
     from .orm_tools import sync_call
     rows=subscription_route(registry,event)
     return (rows[0][0],sync_call(rows[0][1],payload)) if rows else None
+
+def subscription_require_match(patterns,event):
+    rows=ordered_subscriptions(patterns,event)
+    if not rows: raise LookupError('No subscription')
+    return rows
+
+def subscription_require_unique_best(patterns,event):
+    rows=subscription_require_match(patterns,event)
+    if len(rows)>1 and subscription_specificity(rows[0])==subscription_specificity(rows[1]): raise ValueError('Ambiguous subscription')
+    return rows[0]
+
+def subscription_require_coverage(patterns,events):
+    rows=subscription_coverage(patterns,events)
+    if any(not v for v in rows.values()): raise LookupError('Uncovered event')
+    return rows
+
+def subscription_dispatch_isolated(registry,event,payload):
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    out=[]
+    for pattern,handler in subscription_route(registry,event):
+        try: result=sync_call(handler,deepcopy(payload))
+        except Exception as exc: out.append({'pattern':pattern,'ok':False,'error_type':type(exc).__name__})
+        else: out.append({'pattern':pattern,'ok':True,'result':result})
+    return tuple(out)
+
+def subscription_delivery_failures(report):
+    return tuple(v['pattern'] for v in report if v['ok'] is False)
+
+def subscription_delivery_successes(report):
+    return tuple(v['pattern'] for v in report if v['ok'] is True)
+
+def subscription_delivery_report(report):
+    return {'count':len(report),'failed':subscription_delivery_failures(report),'successful':subscription_delivery_successes(report)}
+
+def subscription_dispatch_unique(registry,event,payload):
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    subscription_route(registry,event);pattern=subscription_require_unique_best(registry,event)
+    return pattern,sync_call(registry[pattern],deepcopy(payload))
+
+def subscription_dispatch_isolated_authorized(registry,event,payload,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=subscription_route(registry,event)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,event,p) is not True for p,_ in rows): raise PermissionError('Delivery denied')
+    return subscription_dispatch_isolated(dict(rows),event,payload)
+
+def subscription_require_delivery(report):
+    summary=subscription_delivery_report(report)
+    if not summary['count'] or summary['failed']: raise RuntimeError('Subscription delivery incomplete')
+    return summary
