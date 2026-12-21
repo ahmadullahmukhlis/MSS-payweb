@@ -1,28 +1,63 @@
-name: Publish reviewed release
-on: workflow_dispatch
+name: Build and Publish to PyPI
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
 permissions:
   contents: read
+
+concurrency:
+  group: pypi-publish
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: '3.13'}
-      - run: pip install -e '.[test]' build twine
-      - run: python -m pytest -q
-      - run: python -m build && python -m twine check dist/*
-      - uses: actions/upload-artifact@v4
-        with: {name: reviewed-distributions, path: 'dist/*'}
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Run tests
+        run: uv run --python 3.11 --extra test pytest -q
+
+      - name: Build package
+        run: uv build --python 3.11
+
+      - name: Validate distributions
+        run: uvx --python 3.11 twine check dist/*
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: pypi-distributions
+          path: dist/
+          if-no-files-found: error
+
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mss-pyweb/
     permissions:
       id-token: write
       contents: read
     steps:
-      - uses: actions/download-artifact@v4
-        with: {name: reviewed-distributions, path: dist}
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: pypi-distributions
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
