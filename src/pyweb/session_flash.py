@@ -137,3 +137,89 @@ class SessionFlash:
                     result[name] = json.loads(row.value)
                     s.delete(row)
             return result
+
+
+    def _selection(self,names):
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=32:
+            raise ValueError('Expected 1 to 32 flash keys')
+        for name in names: self._key('',name)
+        if len(set(names))!=len(names): raise ValueError('Duplicate flash key')
+        return tuple(names)
+
+    def _encode_value(self,value):
+        data=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+        if len(data.encode('utf-8'))>8192: raise ValueError('Flash value too large')
+        return data
+
+    def has(self,request,name):
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            return s.get(FlashEntry,self._key(sid,name)) is not None
+
+    def peek_many(self,request,names):
+        names=self._selection(names)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            keys={name:self._key(sid,name) for name in names}
+            rows={row.key:row.value for row in s.scalars(select(FlashEntry).where(
+                FlashEntry.session_id==sid,FlashEntry.key.in_(keys.values())))}
+            return {name:json.loads(rows[key]) for name,key in keys.items() if key in rows}
+
+    def existing_names(self,request,names):
+        return tuple(self.peek_many(request,names))
+
+    def missing_names(self,request,names):
+        names=self._selection(names)
+        present=self.peek_many(request,names)
+        return tuple(name for name in names if name not in present)
+
+    def count(self,request):
+        from sqlalchemy import func
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            return s.scalar(select(func.count()).select_from(FlashEntry).where(FlashEntry.session_id==sid))
+
+    def clear(self,request):
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            return s.execute(delete(FlashEntry).where(FlashEntry.session_id==sid)).rowcount
+
+    def forget_many(self,request,names):
+        names=self._selection(names)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            return s.execute(delete(FlashEntry).where(FlashEntry.session_id==sid,
+                FlashEntry.key.in_([self._key(sid,name) for name in names]))).rowcount
+
+    def put_if_missing(self,request,name,value):
+        data=self._encode_value(value)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            key=self._key(sid,name)
+            if s.get(FlashEntry,key) is not None: return False
+            s.add(FlashEntry(key=key,session_id=sid,value=data))
+            return True
+
+    def compare_and_swap(self,request,name,expected,value):
+        from .json_serialization import json_equal
+        data=self._encode_value(value)
+        self._encode_value(expected)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            row=s.get(FlashEntry,self._key(sid,name))
+            if row is None or not json_equal(json.loads(row.value),expected): return False
+            row.value=data
+            return True
+
+    def pull_first(self,request,names):
+        if request.method!='GET': raise HTTPException(405,'Flash reads require GET')
+        names=self._selection(names)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            for name in names:
+                row=s.get(FlashEntry,self._key(sid,name))
+                if row is not None:
+                    value=json.loads(row.value)
+                    s.delete(row)
+                    return name,value
+            return None
