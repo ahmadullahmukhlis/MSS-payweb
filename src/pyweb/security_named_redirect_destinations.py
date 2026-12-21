@@ -27,3 +27,67 @@ class RedirectDestinations:
         query=urlencode([(k,params[k]) for k in fields if k in params])
         if len(query)>2048: raise ValueError("Redirect query too large")
         return urlunsplit(p._replace(query=query))
+
+
+def redirect_catalog(registry):
+    if not isinstance(registry,RedirectDestinations):raise TypeError('Expected destinations')
+    return tuple(sorted(registry.destinations))
+
+
+def redirect_allowed_fields(registry,name):
+    if name not in redirect_catalog(registry):raise ValueError('Unknown destination')
+    return registry.destinations[name][1]
+
+
+def redirect_parameter_schema(registry,name,params,*,required=()):
+    fields=redirect_allowed_fields(registry,name)
+    if not isinstance(required,(list,tuple)) or not set(required)<=set(fields) or not isinstance(params,dict) or not set(required)<=params.keys():raise ValueError('Missing redirect parameters')
+    registry.resolve(name,params)
+    return dict(params)
+
+
+def redirect_destination_response(registry,name,params=None,*,status=303):
+    from starlette.responses import RedirectResponse
+    if type(status) is not int or status not in (302,303,307,308):raise ValueError('Invalid redirect status')
+    return RedirectResponse(registry.resolve(name,params),status_code=status,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
+
+
+def redirect_authorized(registry,name,params=None,*,actor,authorize,status=303):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True:raise PermissionError('Redirect denied')
+    return redirect_destination_response(registry,name,params,status=status)
+
+
+def redirect_catalog_subset(registry,names,policy):
+    if not isinstance(names,(list,tuple)) or not names or len(names)!=len(set(names)) or not set(names)<=set(redirect_catalog(registry)):raise ValueError('Invalid selection')
+    return RedirectDestinations(policy,{k:(registry.resolve(k),redirect_allowed_fields(registry,k)) for k in names})
+
+
+def redirect_registry_merge(policy,*registries):
+    if not 1<=len(registries)<=16:raise ValueError('Invalid registry count')
+    rows={}
+    for registry in registries:
+        for name in redirect_catalog(registry):
+            if name in rows:raise ValueError('Duplicate destination')
+            rows[name]=(registry.resolve(name),redirect_allowed_fields(registry,name))
+    return RedirectDestinations(policy,rows)
+
+
+def redirect_registry_changes(before,after):
+    a,b=map(lambda v:set(redirect_catalog(v)),(before,after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'changed':tuple(sorted(k for k in a&b if before.destinations[k]!=after.destinations[k]))}
+
+
+def redirect_dependency(registry,name,*,required=()):
+    from fastapi import Request,HTTPException
+    redirect_allowed_fields(registry,name)
+    async def dependency(request:Request):
+        pairs=request.query_params.multi_items()
+        if len(pairs)>20 or len(dict(pairs))!=len(pairs):raise HTTPException(400,'Invalid redirect parameters')
+        try:return redirect_destination_response(registry,name,redirect_parameter_schema(registry,name,dict(pairs),required=required))
+        except ValueError:raise HTTPException(400,'Invalid redirect parameters') from None
+    return dependency
+
+
+def redirect_catalog_report(registry):
+    return {k:{'fields':redirect_allowed_fields(registry,k)} for k in redirect_catalog(registry)}
