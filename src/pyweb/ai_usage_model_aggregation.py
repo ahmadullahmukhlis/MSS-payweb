@@ -24,3 +24,56 @@ def aggregate_usage(results,*,maximum=1000,max_models=100,max_total_tokens=None,
         if max_model_tokens is not None and bucket["total_tokens"]>max_model_tokens:
             raise ValueError("Model token ceiling exceeded")
     return {"models":dict(sorted(totals.items())),"calls":len(rows),"total_tokens":sum(r["total_tokens"] for r in totals.values())}
+
+
+def usage_totals(results,**limits):
+    report=aggregate_usage(results,**limits)
+    return {key:sum(v[key] for v in report['models'].values()) for key in ('input_tokens','output_tokens','total_tokens','calls')}
+
+
+def usage_model_names(results,**limits):
+    return tuple(aggregate_usage(results,**limits)['models'])
+
+
+def usage_by_model(results,model,**limits):
+    return aggregate_usage(results,**limits)['models'].get(model,{'calls':0,'input_tokens':0,'output_tokens':0,'total_tokens':0})
+
+
+def usage_top_models(results,*,limit=10,**limits):
+    if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid limit')
+    models=aggregate_usage(results,**limits)['models']
+    return tuple(sorted(models,key=lambda m:(-models[m]['total_tokens'],m))[:limit])
+
+
+def usage_output_ratio(results,**limits):
+    totals=usage_totals(results,**limits)
+    return totals['output_tokens']/totals['total_tokens'] if totals['total_tokens'] else None
+
+
+def usage_budget_remaining(results,*,budget,**limits):
+    if type(budget) is not int or not 0<=budget<=10**13: raise ValueError('Invalid budget')
+    return max(0,budget-aggregate_usage(results,**limits)['total_tokens'])
+
+
+def usage_budget_status(results,*,budget,**limits):
+    if type(budget) is not int or not 0<=budget<=10**13: raise ValueError('Invalid budget')
+    used=aggregate_usage(results,**limits)['total_tokens']
+    return {'used':used,'remaining':max(0,budget-used),'overage':max(0,used-budget),'within_budget':used<=budget}
+
+
+def usage_model_budget_status(results,budgets,**limits):
+    if not isinstance(budgets,dict) or len(budgets)>1000 or any(not isinstance(k,str) or type(v) is not int or not 0<=v<=10**13 for k,v in budgets.items()): raise ValueError('Invalid model budgets')
+    models=aggregate_usage(results,**limits)['models']
+    return {m:{'used':models.get(m,{}).get('total_tokens',0),'budget':cap,'within_budget':models.get(m,{}).get('total_tokens',0)<=cap} for m,cap in sorted(budgets.items())}
+
+
+def usage_average_per_call(results,**limits):
+    from fractions import Fraction
+    v=usage_totals(results,**limits)
+    return Fraction(v['total_tokens'],v['calls']) if v['calls'] else None
+
+
+def usage_json_report(results,**limits):
+    import json
+    return json.dumps(aggregate_usage(results,**limits),sort_keys=True,separators=(',',':'))
+
