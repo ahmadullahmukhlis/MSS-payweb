@@ -1,0 +1,72 @@
+"""Named trusted HTTP service factories; only the registry owns its created clients."""
+from threading import RLock
+import re
+from .http_client import ServiceHttp
+
+def _name(name):
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,79}',name): raise ValueError('Invalid service name')
+    return name
+
+class HttpClients:
+    def __init__(self):
+        self._factories={}
+        self._clients={}
+        self._lock=RLock()
+
+    def register(self,name,factory):
+        name=_name(name)
+        if not callable(factory): raise TypeError('Expected HTTP client factory')
+        with self._lock:
+            if name in self._factories: raise ValueError('Duplicate HTTP service')
+            self._factories[name]=factory
+        return self
+
+    def has(self,name):
+        with self._lock: return _name(name) in self._factories
+
+    def names(self):
+        with self._lock: return tuple(self._factories)
+
+    def resolved(self,name):
+        with self._lock: return _name(name) in self._clients
+
+    def client(self,name):
+        name=_name(name)
+        with self._lock:
+            if name not in self._clients:
+                client=self._factories[name]()
+                if not isinstance(client,ServiceHttp): raise TypeError('Expected ServiceHttp')
+                self._clients[name]=client
+            return self._clients[name]
+
+    def warm(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or len(set(names))!=len(names): raise ValueError('Invalid service selection')
+        with self._lock:
+            if any(not self.has(name) for name in names): raise KeyError('Unknown service')
+            return {name:self.client(name) for name in names}
+
+    def close(self,name):
+        with self._lock:
+            client=self._clients.pop(_name(name),None)
+            if client is None: return False
+            client.close()
+            return True
+
+    def unregister(self,name):
+        with self._lock:
+            name=_name(name)
+            if name not in self._factories: return False
+            self.close(name)
+            del self._factories[name]
+            return True
+
+    def close_all(self):
+        with self._lock:
+            errors=[]
+            for name in tuple(self._clients):
+                try: self.close(name)
+                except Exception as exc: errors.append(exc)
+            if errors: raise ExceptionGroup('Failed to close HTTP clients',errors)
+
+    def catalog(self):
+        with self._lock: return {name:{'resolved':name in self._clients} for name in self._factories}
