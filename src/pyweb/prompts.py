@@ -148,6 +148,83 @@ class Prompts:
         raise PromptCancelled('Too many invalid attempts')
 
 
+    def integer(self, label, *, minimum=None, maximum=None, default=_MISSING):
+        if any(v is not None and type(v) is not int for v in (minimum,maximum)) or (minimum is not None and maximum is not None and minimum>maximum): raise ValueError('Invalid integer bounds')
+        def parse(value):
+            if type(value) is int: result=value
+            elif isinstance(value,str) and re.fullmatch(r'[+-]?[0-9]{1,100}',value.strip()): result=int(value)
+            else: raise ValueError('Expected integer')
+            if minimum is not None and result<minimum or maximum is not None and result>maximum: raise ValueError('Integer out of range')
+            return result
+        return self._ask(label,parse,default)
+
+    def decimal(self, label, *, default=_MISSING):
+        from decimal import Decimal, InvalidOperation
+        def parse(value):
+            if not isinstance(value,(str,Decimal,int)) or isinstance(value,bool): raise ValueError('Expected decimal')
+            try: result=Decimal(value)
+            except InvalidOperation: raise ValueError('Invalid decimal') from None
+            if not result.is_finite(): raise ValueError('Expected finite decimal')
+            return result
+        return self._ask(label,parse,default)
+
+    def date(self, label, *, default=_MISSING):
+        from datetime import date
+        def parse(value):
+            if type(value) is date: return value
+            if not isinstance(value,str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}',value): raise ValueError('Expected YYYY-MM-DD')
+            return date.fromisoformat(value)
+        return self._ask(label,parse,default)
+
+    def time(self, label, *, default=_MISSING):
+        from datetime import time
+        def parse(value):
+            if type(value) is time and value.tzinfo is None: return value
+            if not isinstance(value,str) or not re.fullmatch(r'[0-9]{2}:[0-9]{2}',value): raise ValueError('Expected HH:MM')
+            return time.fromisoformat(value)
+        return self._ask(label,parse,default)
+
+    def email(self, label, *, default=_MISSING):
+        def parse(value):
+            if not isinstance(value,str) or len(value)>254 or not re.fullmatch(r'[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+',value): raise ValueError('Expected email syntax')
+            return value
+        return self._ask(label,parse,default)
+
+    def port(self, label, *, default=_MISSING):
+        return self.integer(label,minimum=1,maximum=65535,default=default)
+
+    def url(self, label, *, default=_MISSING):
+        from urllib.parse import urlsplit
+        def parse(value):
+            if not isinstance(value,str) or any(c.isspace() or ord(c)<32 or c==chr(92) for c in value): raise ValueError('Invalid URL')
+            parts=urlsplit(value)
+            if parts.scheme not in ('http','https') or not parts.hostname or parts.username is not None or parts.password is not None or (parts.port is not None and not 1<=parts.port<=65535): raise ValueError('Invalid HTTP URL')
+            return value
+        return self._ask(label,parse,default)
+
+    def ip_address(self, label, *, default=_MISSING):
+        from ipaddress import ip_address
+        def parse(value):
+            if not isinstance(value,str): raise ValueError('Expected IP address')
+            return str(ip_address(value))
+        return self._ask(label,parse,default)
+
+    def uuid(self, label, *, default=_MISSING):
+        from uuid import UUID
+        def parse(value):
+            if isinstance(value,UUID): return value
+            if not isinstance(value,str): raise ValueError('Expected UUID')
+            return UUID(value)
+        return self._ask(label,parse,default)
+
+    def timezone(self, label, *, default=_MISSING):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        def parse(value):
+            if not isinstance(value,str): raise ValueError('Expected timezone name')
+            try: return ZoneInfo(value).key
+            except (ZoneInfoNotFoundError,ValueError): raise ValueError('Unknown timezone') from None
+        return self._ask(label,parse,default)
+
 def project_wizard(prompts, create, frontends):
     name = prompts.text('Project name', validate=lambda value: re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', value) is not None)
     frontend = prompts.select('Frontend', {kind: kind for kind in frontends}, default='html')
