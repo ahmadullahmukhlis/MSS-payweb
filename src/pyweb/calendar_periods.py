@@ -98,3 +98,84 @@ def quarter_ranges(start,end):
         if last==end:
             break
         cursor=last+timedelta(days=1)
+
+
+def add_years(day, count):
+    """Shift a date by years, clamping leap-day to the last valid day."""
+    if type(count) is not int:
+        raise TypeError("Expected integer")
+    return add_months(_date_only(day), count * 12)
+
+
+def is_weekend(day, weekdays=(5, 6)):
+    """Test membership in a configurable weekend."""
+    days = tuple(weekdays)
+    if not days or any(type(value) is not int or not 0 <= value <= 6 for value in days):
+        raise ValueError("Invalid weekend")
+    return _date_only(day).weekday() in days
+
+
+def day_of_year(day):
+    return _date_only(day).timetuple().tm_yday
+
+
+def days_in_month(day):
+    day = _date_only(day)
+    return calendar.monthrange(day.year, day.month)[1]
+
+
+def days_in_year(day):
+    return 366 if calendar.isleap(_date_only(day).year) else 365
+
+
+def iso_week_bounds(year, week):
+    """Return the Monday and Sunday of an ISO week."""
+    if type(year) is not int or type(week) is not int:
+        raise TypeError("Expected integer ISO year and week")
+    return date.fromisocalendar(year, week, 1), date.fromisocalendar(year, week, 7)
+
+
+def calendar_month_difference(start, end):
+    """Return signed calendar month distance, ignoring day-of-month."""
+    start, end = _date_only(start), _date_only(end)
+    return (end.year - start.year) * 12 + end.month - start.month
+
+
+def week_of_month(day, first_weekday=0):
+    """One-based week row in a calendar with a configurable first weekday."""
+    day = _date_only(day)
+    if type(first_weekday) is not int or not 0 <= first_weekday <= 6:
+        raise ValueError("Invalid first weekday")
+    padding = (month_start(day).weekday() - first_weekday) % 7
+    return (padding + day.day - 1) // 7 + 1
+
+
+def week_ranges(start, end, first_weekday=0):
+    """Yield inclusive intersections with calendar weeks."""
+    start, end = _date_only(start), _date_only(end)
+    if type(first_weekday) is not int or not 0 <= first_weekday <= 6:
+        raise ValueError("Invalid first weekday")
+    if not 0 <= (end - start).days <= 3660:
+        raise ValueError("Invalid date span")
+    cursor = start
+    while cursor <= end:
+        remaining = 6 - (cursor.weekday() - first_weekday) % 7
+        last = cursor + timedelta(days=min(remaining, (end - cursor).days))
+        yield cursor, last
+        if last == end:
+            break
+        cursor = last + timedelta(days=1)
+
+
+def year_ranges(start, end):
+    """Yield inclusive intersections with calendar years."""
+    start, end = _date_only(start), _date_only(end)
+    if not 0 <= (end - start).days <= 3660:
+        raise ValueError("Invalid date span")
+    cursor = start
+    while cursor <= end:
+        last = min(year_end(cursor), end)
+        yield cursor, last
+        if last == end:
+            break
+        cursor = last + timedelta(days=1)
