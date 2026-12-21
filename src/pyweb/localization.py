@@ -389,3 +389,33 @@ class LocaleContext:
 
     def source(self,key):
         return self.translator.source_locale(key,locale=self.current())
+
+    def keys(self,*,prefix=None):
+        return self.translator.keys(self.current(),prefix=prefix)
+
+    def catalog(self):
+        return self.translator.effective_catalog(self.current())
+
+    def get_many(self,keys,**parameters):
+        return self.translator.get_many(keys,locale=self.current(),**parameters)
+
+    def get_many_exact(self,keys,**parameters):
+        return self.translator.get_many_exact(keys,locale=self.current(),**parameters)
+
+    def get_many_strict(self,keys,**parameters):
+        return self.translator.get_many_strict(keys,locale=self.current(),**parameters)
+
+    def has_many(self,keys,*,fallback=True):
+        return self.translator.has_many(keys,locale=self.current(),fallback=fallback)
+
+    def source_locales(self,keys):
+        return self.translator.source_locales(keys,locale=self.current())
+
+    def parameters(self,key):
+        return self.translator.parameters(key,locale=self.current())
+
+    def missing_many(self,keys,*,fallback=True):
+        return self.translator.missing_many(keys,locale=self.current(),fallback=fallback)
+
+    def present_many(self,keys,*,fallback=True):
+        return self.translator.present_many(keys,locale=self.current(),fallback=fallback)
