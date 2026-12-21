@@ -77,3 +77,79 @@ def subscribe_batch(policy,user,channels,subscribe,unsubscribe,*,maximum=32):
         if len(errors)>1: raise ExceptionGroup('Subscription rollback failed',errors)
         raise
     return tuple(completed)
+
+
+def subscription_plan(policy,user,current,requested,*,maximum=32):
+    if user is None: raise PermissionError('Authentication required')
+    return authorized_subscription_changes(policy,user,current,requested,maximum=maximum)
+
+
+def subscription_plan_size(plan):
+    if not isinstance(plan,dict) or set(plan)!={'join','leave','keep'}: raise ValueError('Invalid plan')
+    rows={k:channel_inventory(v,maximum=100) for k,v in plan.items()}
+    if sum(map(len,rows.values()))!=len(set(v for group in rows.values() for v in group)): raise ValueError('Overlapping plan')
+    return {k:len(v) for k,v in rows.items()}
+
+
+def subscription_apply(policy,user,current,requested,subscribe,unsubscribe,*,maximum=32):
+    from .orm_tools import sync_call
+    if not callable(subscribe) or not callable(unsubscribe): raise TypeError('Callbacks required')
+    plan=subscription_plan(policy,user,current,requested,maximum=maximum);done=[]
+    try:
+        for channel in plan['leave']:
+            sync_call(unsubscribe,channel);done.append((channel,subscribe))
+        for channel in plan['join']:
+            sync_call(subscribe,channel);done.append((channel,unsubscribe))
+    except Exception as exc:
+        errors=[exc]
+        for channel,undo in reversed(done):
+            try:
+                if undo is subscribe and not policy(user,channel): continue
+                sync_call(undo,channel)
+            except Exception as rollback: errors.append(rollback)
+        if len(errors)>1: raise ExceptionGroup('Subscription rollback failed',errors)
+        raise
+    return channel_inventory(requested,maximum=maximum) if isinstance(requested,(tuple,list)) else tuple((*plan['keep'],*plan['join']))
+
+
+def subscription_remove(current,removed,*,maximum=32):
+    a,b=(channel_inventory(v,maximum=maximum) for v in (current,removed))
+    if not set(b)<=set(a): raise ValueError('Unknown subscription')
+    return tuple(k for k in a if k not in b)
+
+
+def subscription_replace(policy,user,current,old,new,*,maximum=32):
+    rows=channel_inventory(current,maximum=maximum)
+    if old not in rows or new in rows and new!=old: raise ValueError('Invalid replacement')
+    return authorize_channels(policy,user,tuple(new if v==old else v for v in rows),maximum=maximum)
+
+
+def subscription_groups(policy,user,groups,*,maximum=32):
+    if not isinstance(groups,dict) or len(groups)>32: raise ValueError('Invalid groups')
+    rows={k:channel_inventory(v,maximum=maximum) for k,v in groups.items()};all_channels=tuple(dict.fromkeys(v for group in rows.values() for v in group))
+    if all_channels: authorize_channels(policy,user,all_channels,maximum=maximum)
+    return rows
+
+
+def subscription_reconcile(policy,user,current,unsubscribe,*,maximum=32):
+    from .orm_tools import sync_call
+    if not callable(unsubscribe): raise TypeError('Callback required')
+    rows=channel_inventory(current,maximum=maximum);allowed=authorized_channel_filter(policy,user,rows,maximum=maximum)
+    for channel in rows:
+        if channel not in allowed: sync_call(unsubscribe,channel)
+    return allowed
+
+
+def subscription_required(policy,user,current,required,*,maximum=32):
+    rows=channel_inventory(required,maximum=maximum)
+    return tuple(require_subscription(policy,user,v,current,maximum=maximum) for v in rows)
+
+
+def subscription_available(policy,user,current,candidates,*,maximum=32):
+    rows=channel_inventory(current,maximum=maximum);allowed=authorized_channel_filter(policy,user,candidates,maximum=maximum)
+    return tuple(v for v in allowed if v not in rows)[:maximum-len(rows)]
+
+
+def subscription_policy_report(policy,user,current,requested,*,maximum=32):
+    rows=channel_inventory(requested,maximum=maximum);report=subscription_report(policy,user,rows,maximum=maximum)
+    return {**report,'changes':subscription_changes(current,report['allowed'],maximum=maximum)}
