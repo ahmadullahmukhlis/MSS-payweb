@@ -64,3 +64,58 @@ class ScopePolicy:
     def scope_change(self,previous,current):
         previous=self.request(previous);current=self.request(current)
         return {"added":tuple(sorted(current-previous)),"removed":tuple(sorted(previous-current)),"retained":tuple(sorted(previous & current))}
+
+    def with_defaults(self,defaults):
+        return ScopePolicy(self.allowed,defaults=defaults)
+
+    def intersect(self,other):
+        if not isinstance(other,ScopePolicy): raise TypeError("Expected scope policy")
+        return ScopePolicy(self.allowed & other.allowed,defaults=self.defaults & other.defaults)
+
+    def revoke(self,granted,removed):
+        grant=self.request(granted)
+        removed=self.request(removed)
+        return " ".join(sorted(grant-removed))
+
+    def delegate(self,granted,requested):
+        grant=self.request(granted)
+        return self.consent(grant,requested)
+
+    def permits_any(self,granted,required):
+        granted=self.parse(granted)
+        required=self.parse(required)
+        return granted<=self.allowed and required<=self.allowed and bool(granted & required)
+
+    def require_any(self,granted,required):
+        if not self.permits_any(granted,required): raise PermissionError("Insufficient scope")
+        return True
+
+    def grant_report(self,granted,required):
+        granted=self.request(granted)
+        required=self.request(required)
+        return {"granted":tuple(sorted(granted)),"missing":tuple(sorted(required-granted)),"permitted":required<=granted}
+
+    def scope_dependency(self,resolve,required):
+        from fastapi import Request,HTTPException
+        from .orm_tools import sync_call
+        required=self.request(required)
+        if not callable(resolve): raise TypeError("Expected scope resolver")
+        def dependency(request:Request):
+            granted=sync_call(resolve,request)
+            if granted is None: raise HTTPException(401,"Authentication required",headers={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"})
+            try: self.require_scopes(granted,required)
+            except (ValueError,PermissionError,TypeError): raise HTTPException(403,"Insufficient scope",headers={"Cache-Control":"no-store"}) from None
+            return self.request(granted)
+        return dependency
+
+    def grant_guard(self,required,handler):
+        from .orm_tools import sync_call
+        required=self.request(required)
+        if not callable(handler): raise TypeError("Expected handler")
+        def invoke(granted,*args,**kwargs):
+            self.require_scopes(granted,required)
+            return sync_call(handler,*args,**kwargs)
+        return invoke
+
+    def scope_catalog(self):
+        return tuple({"scope":s,"default":s in self.defaults} for s in self.allowed_scopes())
