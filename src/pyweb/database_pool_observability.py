@@ -59,3 +59,49 @@ def pool_summary(snapshots):
     reports={name:pool_report(value) for name,value in snapshots.items()}
     return {"pools":reports,"saturated":tuple(sorted(n for n,r in reports.items() if r["saturated"] is True)),"unknown":tuple(sorted(n for n,r in reports.items() if r["saturated"] is None))}
 
+def pool_headroom(snapshot):
+    size,used=pool_capacity(snapshot),checked_out(snapshot)
+    return None if size is None or used is None else max(0,size-used)
+
+def pool_checkout_budget(snapshot,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError("Invalid checkout budget")
+    used=checked_out(snapshot)
+    return {"ready":used is not None and used<=maximum,"used":used,"remaining":None if used is None else max(0,maximum-used)}
+
+def pool_overflow_budget(snapshot,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError("Invalid overflow budget")
+    used=overflow_connections(snapshot)
+    return {"ready":used is not None and used<=maximum,"overflow":used}
+
+def pool_inventory(databases):
+    if not isinstance(databases,dict) or not 1<=len(databases)<=100 or any(not isinstance(k,str) or not k for k in databases): raise ValueError("Invalid database inventory")
+    return {k:pool_snapshot(v) for k,v in databases.items()}
+
+def pool_total_capacity(snapshots):
+    pool_summary(snapshots)
+    values=[pool_capacity(v) for v in snapshots.values()]
+    return sum(values) if all(v is not None for v in values) else None
+
+def pool_total_checked_out(snapshots):
+    pool_summary(snapshots)
+    values=[checked_out(v) for v in snapshots.values()]
+    return sum(values) if all(v is not None for v in values) else None
+
+def pool_fleet_utilization(snapshots):
+    capacity,used=pool_total_capacity(snapshots),pool_total_checked_out(snapshots)
+    return used/capacity if capacity and used is not None else None
+
+def pool_fleet_changes(previous,current):
+    pool_summary(previous);pool_summary(current)
+    return {"added":tuple(k for k in current if k not in previous),"removed":tuple(k for k in previous if k not in current),"changes":{k:pool_changes(previous[k],current[k]) for k in previous if k in current}}
+
+def pool_threshold_report(snapshots,limits):
+    import math
+    pool_summary(snapshots)
+    if not isinstance(limits,dict) or not set(limits)<=set(snapshots) or any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in limits.values()): raise ValueError("Invalid pool thresholds")
+    rows={k:pool_utilization(snapshots[k]) for k in limits}
+    return {"ready":all(rows[k] is not None and rows[k]<=v for k,v in limits.items()),"utilization":rows}
+
+def pool_operational_report(databases,limits):
+    snapshots=pool_inventory(databases)
+    return {**pool_summary(snapshots),"fleet_utilization":pool_fleet_utilization(snapshots),"thresholds":pool_threshold_report(snapshots,limits)}
