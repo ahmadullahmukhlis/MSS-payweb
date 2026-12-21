@@ -122,3 +122,44 @@ class MiddlewareRegistry:
         count=len(self._factories)+len(self._groups)
         self._groups.clear();self._factories.clear()
         return count
+
+    def prepend_to_group(self,name,*members):
+        return self.replace_group(name,_selection(members)+self.members(name))
+
+    def append_to_group(self,name,*members):
+        return self.replace_group(name,self.members(name)+_selection(members))
+
+    def remove_group_members(self,name,*members):
+        selected=set(_selection(members))
+        return self.replace_group(name,tuple(m for m in self.members(name) if m not in selected))
+
+    def insert_before(self,name,target,*members):
+        existing=self.members(name)
+        position=existing.index(_name(target))
+        return self.replace_group(name,existing[:position]+_selection(members)+existing[position:])
+
+    def insert_after(self,name,target,*members):
+        existing=self.members(name)
+        position=existing.index(_name(target))+1
+        return self.replace_group(name,existing[:position]+_selection(members)+existing[position:])
+
+    def replace_member(self,name,old,new):
+        old,new=_name(old),_name(new)
+        existing=self.members(name)
+        if old not in existing: raise KeyError(old)
+        return self.replace_group(name,tuple(new if m==old else m for m in existing))
+
+    def group_contains(self,name,middleware):
+        self.members(name)
+        return _name(middleware) in self.expand([name])
+
+    def group_size(self,name):
+        self.members(name)
+        return len(self.expand([name]))
+
+    def expanded_catalog(self):
+        return {name:self.expand([name]) for name in self.groups()}
+
+    def groups_containing(self,middleware):
+        middleware=_name(middleware)
+        return tuple(name for name in self.groups() if self.group_contains(name,middleware))
