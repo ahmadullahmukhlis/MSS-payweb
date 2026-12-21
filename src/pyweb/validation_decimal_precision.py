@@ -107,3 +107,57 @@ def sum_fixed(values,*,precision,scale):
     _precision_policy(precision,scale)
     total=sum(to_minor_units(v,precision=precision,scale=scale) for v in precision_batch(values,precision=precision,scale=scale))
     return from_minor_units(total,precision=precision,scale=scale)
+
+
+def add_fixed(left,right,*,precision,scale):
+    a,b=(to_minor_units(v,precision=precision,scale=scale) for v in (left,right))
+    return from_minor_units(a+b,precision=precision,scale=scale)
+
+
+def subtract_fixed(left,right,*,precision,scale):
+    a,b=(to_minor_units(v,precision=precision,scale=scale) for v in (left,right))
+    return from_minor_units(a-b,precision=precision,scale=scale)
+
+
+def multiply_fixed(value,multiplier,*,precision,scale):
+    if type(multiplier) is not int or abs(multiplier)>10**100: raise ValueError('Invalid multiplier')
+    return from_minor_units(to_minor_units(value,precision=precision,scale=scale)*multiplier,precision=precision,scale=scale)
+
+
+def divide_fixed_exact(value,divisor,*,precision,scale):
+    if type(divisor) is not int or divisor==0: raise ValueError('Invalid divisor')
+    units=to_minor_units(value,precision=precision,scale=scale);q,remainder=divmod(units,divisor)
+    if remainder: raise ValueError('Division loses precision')
+    return from_minor_units(q,precision=precision,scale=scale)
+
+
+def allocate_fixed(value,parts,*,precision,scale):
+    if type(parts) is not int or not 1<=parts<=10000: raise ValueError('Invalid allocation size')
+    units=to_minor_units(value,precision=precision,scale=scale);base,extra=divmod(abs(units),parts);sign=-1 if units<0 else 1
+    return tuple(from_minor_units(sign*(base+int(i<extra)),precision=precision,scale=scale) for i in range(parts))
+
+
+def fixed_range(value,minimum,maximum,*,precision,scale):
+    a,b,c=(to_minor_units(v,precision=precision,scale=scale) for v in (value,minimum,maximum))
+    if b>c: raise ValueError('Reversed range')
+    return b<=a<=c
+
+
+def require_fixed_range(value,minimum,maximum,*,precision,scale):
+    if not fixed_range(value,minimum,maximum,precision=precision,scale=scale): raise ValueError('Outside decimal range')
+    return quantize_precision(value,precision=precision,scale=scale)
+
+
+def fixed_fields(values,schema):
+    if not isinstance(values,dict) or not isinstance(schema,dict) or len(schema)>1000 or not schema.keys()<=values.keys(): raise ValueError('Invalid decimal schema')
+    return {k:quantize_precision(values[k],**policy) for k,policy in schema.items()}
+
+
+def fixed_rule(*,precision,scale):
+    _precision_policy(precision,scale)
+    return lambda v:valid_precision(v,precision=precision,scale=scale)
+
+
+def fixed_minor_total(values,*,precision,scale):
+    rows=precision_batch(values,precision=precision,scale=scale)
+    return sum(to_minor_units(v,precision=precision,scale=scale) for v in rows)
