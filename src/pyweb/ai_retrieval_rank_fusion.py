@@ -26,3 +26,68 @@ def fuse_rankings(rankings,*,limit=10,constant=60,maximum=1000,weights=None):
         for rank,key in enumerate(rows,1):
             totals[key]=totals.get(key,Fraction(0))+Fraction(weight,constant+rank)
     return [{"id":k,"score":float(totals[k])} for k in sorted(totals,key=lambda k:(-totals[k],k))[:limit]]
+
+
+def ranking_inventory(rankings,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000 or isinstance(rankings,(str,bytes)): raise ValueError('Invalid ranking policy')
+    sources=tuple(islice(rankings,17))
+    if not 1<=len(sources)<=16: raise ValueError('Invalid source count')
+    rows=[]
+    for source in sources:
+        if isinstance(source,(str,bytes)): raise ValueError('Expected ranking')
+        row=tuple(islice(source,maximum+1))
+        if len(row)>maximum or any(not isinstance(k,str) or not 1<=len(k)<=256 for k in row) or len(set(row))!=len(row): raise ValueError('Invalid ranking')
+        rows.append(row)
+    return tuple(rows)
+
+
+def rank_positions(rankings):
+    rows=ranking_inventory(rankings);result={}
+    for i,row in enumerate(rows):
+        for rank,key in enumerate(row,1): result.setdefault(key,{})[i]=rank
+    return result
+
+
+def rank_source_counts(rankings):
+    return {k:len(v) for k,v in rank_positions(rankings).items()}
+
+
+def rank_consensus(rankings,*,minimum=2):
+    rows=ranking_inventory(rankings)
+    if type(minimum) is not int or not 1<=minimum<=len(rows): raise ValueError('Invalid consensus')
+    return tuple(sorted(k for k,n in rank_source_counts(rows).items() if n>=minimum))
+
+
+def fuse_consensus(rankings,*,minimum=2,limit=10,constant=60,weights=None):
+    rows=ranking_inventory(rankings);accepted=set(rank_consensus(rows,minimum=minimum))
+    # Preserve original ranks by computing the scores before filtering.
+    if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid fusion limit')
+    positions=rank_positions(rows);weights=[1]*len(rows) if weights is None else tuple(weights)
+    fuse_rankings(rows,limit=1,constant=constant,weights=weights)
+    scores={k:sum((Fraction(weights[i],constant+rank) for i,rank in positions[k].items()),Fraction(0)) for k in accepted}
+    return [{'id':k,'score':float(scores[k])} for k in sorted(scores,key=lambda k:(-scores[k],k))[:limit] if scores[k]>0]
+
+
+def rank_overlap(left,right):
+    a,b=map(set,ranking_inventory([left,right]));return len(a&b)/len(a|b) if a or b else 1.0
+
+
+def rank_pairwise_overlap(rankings):
+    rows=ranking_inventory(rankings)
+    return {(i,j):rank_overlap(a,b) for i,a in enumerate(rows) for j,b in enumerate(rows) if i<j}
+
+
+def rank_best_positions(rankings):
+    return {k:min(v.values()) for k,v in rank_positions(rankings).items()}
+
+
+def fusion_report(rankings,*,limit=10,constant=60,weights=None):
+    rows=ranking_inventory(rankings);hits=fuse_rankings(rows,limit=limit,constant=constant,weights=weights);positions=rank_positions(rows)
+    return {'sources':len(rows),'candidates':len(positions),'results':[dict(hit,ranks=positions[hit['id']]) for hit in hits]}
+
+
+def fusion_authorized(rankings,*,actor,authorize,limit=10,constant=60,weights=None):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize): raise PermissionError('Retrieval denied')
+    rows=ranking_inventory(rankings);accepted={k for k in rank_positions(rows) if sync_call(authorize,actor,k) is True}
+    return fuse_rankings([tuple(k for k in row if k in accepted) for row in rows],limit=limit,constant=constant,weights=weights)
