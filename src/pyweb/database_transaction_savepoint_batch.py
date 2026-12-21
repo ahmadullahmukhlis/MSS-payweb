@@ -59,3 +59,56 @@ def retry_rejected_batch(session,items,results,handler,*,limit=100):
     retried=process_batch(session,selected,handler,limit=limit)
     original=rejected_indices(results)
     return [{"index":original[r["index"]],"accepted":r["accepted"]} for r in validate_results(retried)]
+
+def merge_batch_retry(previous,retried):
+    rows=[dict(v) for v in validate_results(previous)]
+    if not isinstance(retried,(list,tuple)) or len(retried)>len(rows): raise ValueError("Invalid retry results")
+    seen=set()
+    for row in retried:
+        if not isinstance(row,dict) or set(row)!={"index","accepted"} or type(row["index"]) is not int or not 0<=row["index"]<len(rows) or type(row["accepted"]) is not bool or row["index"] in seen or rows[row["index"]]["accepted"]: raise ValueError("Invalid retry result")
+        seen.add(row["index"]);rows[row["index"]]=dict(row)
+    return rows
+
+def batch_retry_report(previous,retried):
+    rows=merge_batch_retry(previous,retried)
+    return {"results":rows,"summary":batch_summary(rows)}
+
+def batch_acceptance_ratio(results):
+    rows=validate_results(results)
+    return len(accepted_indices(rows))/len(rows) if rows else None
+
+def batch_require_ratio(results,minimum):
+    import math
+    if type(minimum) not in (int,float) or not math.isfinite(minimum) or not 0<=minimum<=1: raise ValueError("Invalid ratio")
+    ratio=batch_acceptance_ratio(results)
+    if ratio is None or ratio<minimum: raise RuntimeError("Acceptance below target")
+    return results
+
+def batch_rejected_plan(items,results):
+    values=rejected_items(items,results)
+    return tuple(zip(rejected_indices(results),values))
+
+def batch_selected(items,indices):
+    if not isinstance(items,(list,tuple)) or len(items)>1000 or not isinstance(indices,(list,tuple)) or len(indices)>1000 or len(set(indices))!=len(indices) or any(type(i) is not int or not 0<=i<len(items) for i in indices): raise ValueError("Invalid selection")
+    return tuple(items[i] for i in indices)
+
+def process_selected_batch(session,items,indices,handler,*,limit=100):
+    selected=batch_selected(items,indices)
+    if not callable(handler): raise TypeError("Expected handler")
+    rows=process_batch(session,selected,handler,limit=limit)
+    return [{"index":indices[r["index"]],"accepted":r["accepted"]} for r in rows]
+
+def retry_authorized_batch(session,items,results,handler,*,actor,authorize,limit=100):
+    from .orm_tools import sync_call
+    plan=batch_rejected_plan(items,results)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,i,item) is not True for i,item in plan): raise PermissionError("Retry denied")
+    return retry_rejected_batch(session,items,results,handler,limit=limit)
+
+def process_ratio_batch(session,items,handler,minimum,*,limit=100):
+    if not session.in_transaction(): raise RuntimeError("Active transaction required")
+    if not callable(handler): raise TypeError("Expected handler")
+    session.flush()
+    with session.begin_nested(): return batch_require_ratio(process_batch(session,items,handler,limit=limit),minimum)
+
+def batch_result_documents(results):
+    return tuple({"index":r["index"],"accepted":r["accepted"]} for r in validate_results(results))
