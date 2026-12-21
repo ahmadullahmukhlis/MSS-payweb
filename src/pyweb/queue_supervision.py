@@ -98,6 +98,56 @@ class WorkerRegistry:
             return s.execute(delete(Worker).where(Worker.expires<cutoff)).rowcount
 
 
+    def get(self,worker):
+        now=int(time.time())
+        with self.db.transaction() as s:
+            row=s.get(Worker,_id(worker))
+            if row is None: return None
+            return {'id':row.id,'state':'stale' if row.state!='stopped' and row.expires<=now else row.state,'pause_requested':row.paused,'last_seen':row.seen,'started':row.started,'expires':row.expires}
+
+    def exists(self,worker):
+        return self.get(worker) is not None
+
+    def active(self,worker):
+        row=self.get(worker)
+        return row is not None and row['state'] in ('idle','busy','paused')
+
+    def pause_many(self,workers,paused=True):
+        if not isinstance(workers,(tuple,list)) or not 1<=len(workers)<=100 or type(paused) is not bool: raise ValueError('Invalid worker selection')
+        ids=tuple(map(_id,workers))
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate worker')
+        with self.db.transaction() as s: return s.execute(update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(paused=paused)).rowcount
+
+    def resume(self,worker):
+        return self.pause(worker,False)
+
+    def requested_pause_count(self):
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Worker).where(Worker.paused.is_(True),Worker.state!='stopped',Worker.expires>int(time.time())))
+
+    def state_count(self,state):
+        if state not in ('idle','busy','paused','stale','stopped'): raise ValueError('Unknown worker state')
+        return self.summary()['states'][state]
+
+    def page(self,*,after=None,limit=100):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid page size')
+        stmt=select(Worker).order_by(Worker.id).limit(limit+1)
+        if after is not None: stmt=stmt.where(Worker.id>_id(after))
+        now=int(time.time())
+        with self.db.transaction() as s:
+            rows=list(s.scalars(stmt));data=[{'id':r.id,'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,'pause_requested':r.paused,'last_seen':r.seen} for r in rows[:limit]]
+        return {'data':data,'next_after':data[-1]['id'] if len(rows)>limit else None}
+
+    def stale_ids(self,*,limit=100):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid limit')
+        with self.db.transaction() as s: return tuple(s.scalars(select(Worker.id).where(Worker.state!='stopped',Worker.expires<=int(time.time())).order_by(Worker.id).limit(limit)))
+
+    def prune_stopped(self,*,days=7,limit=100):
+        if type(days) is not int or not 1<=days<=365 or type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid retention')
+        cutoff=int(time.time())-days*86400
+        with self.db.transaction() as s:
+            ids=select(Worker.id).where(Worker.state=='stopped',Worker.expires<cutoff).order_by(Worker.id).limit(limit)
+            return s.execute(delete(Worker).where(Worker.id.in_(ids),Worker.state=='stopped',Worker.expires<cutoff)).rowcount
+
 class SupervisedWorker:
     """One worker registration per run; pauses never interrupt a handler."""
     def __init__(self, queue, ttl=30):
