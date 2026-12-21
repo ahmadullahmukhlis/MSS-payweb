@@ -52,3 +52,55 @@ def sliding_windows(items,size,*,stride=1,partial=False):
         if stride>removed:
             for _ in islice(it,stride-removed):pass
         window.extend(islice(it,size-len(window)))
+
+
+def batch_exact(items,size):
+    for group in batched(items,size):
+        if len(group)!=size: raise ValueError('Incomplete batch')
+        yield group
+
+
+def batch_padded(items,size,*,fill=None):
+    for group in batched(items,size): yield group+(fill,)*(size-len(group))
+
+
+def window_transform(items,size,callback,*,stride=1,partial=False):
+    if not callable(callback): raise TypeError('Expected callback')
+    for row in sliding_windows(items,size,stride=stride,partial=partial): yield callback(row)
+
+
+def window_sum(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,sum,stride=stride,partial=partial)
+
+
+def window_average(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,lambda row:sum(row)/len(row),stride=stride,partial=partial)
+
+
+def split_at(items,count):
+    if type(count) is not int or not 0<=count<=100000: raise ValueError('Invalid split')
+    it=iter(items)
+    return tuple(islice(it,count)),it
+
+
+def take_every(items,step,*,offset=0):
+    if type(step) is not int or step<1 or type(offset) is not int or offset<0: raise ValueError('Invalid stride')
+    return islice(items,offset,None,step)
+
+
+def batch_indexed(items,size,*,start=0):
+    if type(start) is not int or start<0: raise ValueError('Invalid starting index')
+    return enumerate(batched(items,size),start)
+
+
+def stream_zip_longest(*sources,fill=None):
+    from itertools import zip_longest
+    if not 1<=len(sources)<=100: raise ValueError('Invalid source count')
+    return zip_longest(*sources,fillvalue=fill)
+
+
+def bounded_collect(items,*,maximum=10000):
+    if type(maximum) is not int or not 0<=maximum<=1000000: raise ValueError('Invalid collection budget')
+    rows=list(islice(items,maximum+1))
+    if len(rows)>maximum: raise ValueError('Collection exceeds budget')
+    return rows
