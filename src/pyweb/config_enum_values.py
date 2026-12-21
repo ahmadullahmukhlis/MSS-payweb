@@ -19,3 +19,55 @@ def enum_name(enum_type,value,*,case_sensitive=True):
     matches=[member for name,member in enum_type.__members__.items() if name.casefold()==value.casefold()]
     if len(matches)!=1:raise ValueError("Unknown or ambiguous enum name")
     return matches[0]
+
+
+def enum_members(enum_type,*,aliases=False):
+    if not isinstance(enum_type,type) or not issubclass(enum_type,Enum) or type(aliases) is not bool: raise ValueError('Invalid enum policy')
+    return dict(enum_type.__members__) if aliases else {m.name:m for m in enum_type}
+
+
+def enum_choices(enum_type):
+    return tuple(m.value for m in enum_members(enum_type).values())
+
+
+def enum_names(enum_type,*,aliases=False):
+    return tuple(enum_members(enum_type,aliases=aliases))
+
+
+def parse_enum(enum_type,value,*,by='value',case_sensitive=True):
+    if type(case_sensitive) is not bool or by not in ('name','value'): raise ValueError('Invalid enum mode')
+    return enum_name(enum_type,value,case_sensitive=case_sensitive) if by=='name' else enum_value(enum_type,value,case_sensitive=case_sensitive)
+
+
+def enum_batch(enum_type,values,*,by='value',case_sensitive=True,distinct=False):
+    if not isinstance(values,(list,tuple)) or len(values)>1000 or type(distinct) is not bool: raise ValueError('Invalid enum batch')
+    rows=tuple(parse_enum(enum_type,v,by=by,case_sensitive=case_sensitive) for v in values)
+    if distinct and len(set(rows))!=len(rows): raise ValueError('Duplicate enum member')
+    return rows
+
+
+def enum_or_default(enum_type,value,default,**options):
+    fallback=parse_enum(enum_type,default,**options)
+    return fallback if value is None else parse_enum(enum_type,value,**options)
+
+
+def enum_fields(values,schema):
+    if not isinstance(values,dict) or not isinstance(schema,dict) or len(schema)>1000: raise ValueError('Invalid enum schema')
+    return {k:parse_enum(t,values[k]) for k,t in schema.items()}
+
+
+def enum_require(enum_type,value,allowed,**options):
+    if not isinstance(allowed,(list,tuple,set,frozenset)) or not allowed or len(allowed)>1000: raise ValueError('Invalid allowed members')
+    choices={parse_enum(enum_type,v,**options) for v in allowed};member=parse_enum(enum_type,value,**options)
+    if member not in choices: raise ValueError('Enum member not allowed')
+    return member
+
+
+def enum_alias_map(enum_type,aliases,value):
+    members=enum_members(enum_type)
+    if not isinstance(aliases,dict) or len(aliases)>1000 or any(not isinstance(k,str) or not k or v not in members for k,v in aliases.items()): raise ValueError('Invalid enum aliases')
+    return members[aliases[value]] if isinstance(value,str) and value in aliases else enum_value(enum_type,value)
+
+
+def enum_document(enum_type):
+    return tuple({'name':n,'value':m.value,'aliases':tuple(k for k,v in enum_members(enum_type,aliases=True).items() if v is m and k!=n)} for n,m in enum_members(enum_type).items())
