@@ -114,3 +114,44 @@ def expiry_dispatch(expiry,now,send,defer,*,estimate=timedelta(0)):
     candidate=expiry_delivery_at(expiry,now,estimate=estimate)
     if candidate is None: return None
     return sync_call(send) if expiry.active(now) else sync_call(defer,candidate)
+
+def expiry_batch_waiting(expiries,now):
+    return tuple(k for k,v in expiry_batch_states(expiries,now).items() if v=='waiting')
+
+def expiry_remaining_inventory(expiries,now):
+    expiry_batch_states(expiries,now)
+    return {k:v.remaining(now) for k,v in expiries.items()}
+
+def expiry_delivery_inventory(expiries,now,*,estimate=timedelta(0)):
+    expiry_batch_states(expiries,now)
+    return {k:expiry_delivery_at(v,now,estimate=estimate) for k,v in expiries.items()}
+
+def expiry_retry_inventory(expiries,now,delay,*,estimate=timedelta(0)):
+    expiry_batch_states(expiries,now)
+    return {k:expiry_retry_at(v,now,delay,estimate=estimate) for k,v in expiries.items()}
+
+def expiry_expiring_within(expiries,now,window):
+    if not isinstance(window,timedelta) or window<timedelta(0): raise ValueError('Invalid window')
+    return tuple(k for k in expiry_batch_active(expiries,now) if expiries[k].remaining(now)<=window)
+
+def expiry_require_active(expiries,now,*,estimate=timedelta(0)):
+    active=expiry_batch_active(expiries,now,estimate=estimate)
+    if len(active)!=len(expiries): raise RuntimeError('Notification not deliverable')
+    return active
+
+def expiry_inventory_document(expiries):
+    if not isinstance(expiries,dict) or len(expiries)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,NotificationExpiry) for k,v in expiries.items()): raise ValueError('Invalid inventory')
+    return {k:v.as_dict() for k,v in expiries.items()}
+
+def expiry_inventory_from_document(document):
+    if not isinstance(document,dict) or len(document)>1000 or any(not isinstance(k,str) or not k for k in document): raise ValueError('Invalid document')
+    return {k:NotificationExpiry.from_dict(v) for k,v in document.items()}
+
+def expiry_dispatch_plan(expiries,now,*,estimate=timedelta(0)):
+    states=expiry_batch_states(expiries,now);candidates=expiry_delivery_inventory(expiries,now,estimate=estimate)
+    return {'send':tuple(k for k,v in candidates.items() if v is not None and states[k]=='active'),'defer':{k:v for k,v in candidates.items() if v is not None and states[k]=='waiting'},'drop':tuple(k for k,v in candidates.items() if v is None)}
+
+def expiry_latest_delivery(expiry,estimate):
+    if not isinstance(expiry,NotificationExpiry) or not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
+    latest=expiry.expires_at-estimate-timedelta(microseconds=1)
+    return latest if latest>=expiry.created_at else None
