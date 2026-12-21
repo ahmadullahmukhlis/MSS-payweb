@@ -75,3 +75,47 @@ class ResourceResponse:
     def vary_payload(self,payload,*headers):
         from .http_cache_policy import vary_header
         return self.response(payload,headers={"Vary":vary_header(*headers)})
+
+    def item_response(self,value,*,status=200,headers=None):
+        return self.response(self.item(value),status,headers)
+
+    def one_response(self,value,*,status=200,headers=None):
+        return self.response(self.one(value),status,headers)
+
+    def collection_response(self,values,*,status=200,headers=None):
+        return self.response(self.collection(values),status,headers)
+
+    def paginated_response(self,query,*,page=1,per_page=20,headers=None):
+        return self.response(self.paginated(query,page=page,per_page=per_page),headers=headers)
+
+    def one_if_present(self,value):
+        if value is None: return self.problem(404,'Not found')
+        return self.one_response(value)
+
+    def collection_with_count(self,values):
+        payload=self.collection(values)
+        return self.response(self.with_meta(payload,{'count':len(payload['data'])}))
+
+    def validation_problem(self,errors,*,status=422):
+        if not isinstance(errors,dict) or not errors or any(not isinstance(k,str) or not isinstance(v,(list,tuple)) or not v or any(not isinstance(m,str) for m in v) for k,v in errors.items()) or status not in (400,422): raise ValueError('Invalid validation errors')
+        return JSONResponse({'type':'about:blank','title':'Validation failed','status':status,'errors':errors},status_code=status,media_type='application/problem+json')
+
+    def private_payload(self,payload,*,status=200):
+        return self.response(payload,status,{'Cache-Control':'private, no-store'})
+
+    def with_etag(self,payload,*,weak=False):
+        from .http_conditional import weak_etag,strong_etag
+        if type(weak) is not bool: raise ValueError('Invalid weak flag')
+        result=self.response(payload)
+        result.headers['ETag']=(weak_etag if weak else strong_etag)(result.body)
+        return result
+
+    def conditional_payload(self,payload,method,headers):
+        from .http_conditional import conditional_status
+        from starlette.responses import Response
+        result=self.with_etag(payload)
+        status=conditional_status(method,headers,result.headers['etag'])
+        if status==304: return Response(status_code=304,headers={'ETag':result.headers['etag']})
+        if status==412: return self.problem(412,'Precondition failed')
+        if method.upper()=='HEAD': return Response(status_code=200,headers=dict(result.headers))
+        return result
