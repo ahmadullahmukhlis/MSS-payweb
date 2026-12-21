@@ -76,3 +76,64 @@ def heartbeat_require_alive(heartbeats,now,required):
 def heartbeat_fleet_report(heartbeats,now):
     rows=heartbeat_inventory(heartbeats);alive=tuple(k for k,v in rows.items() if v.is_alive(now))
     return {'workers':len(rows),'alive':alive,'expired':tuple(k for k in rows if k not in alive),'next_expiration':heartbeat_next_expiration(rows.values(),now)}
+
+class HeartbeatRegistry:
+    """Process-local registry; use an external backend for distributed workers."""
+    def __init__(self,*,maximum=1000):
+        from threading import RLock
+        if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid worker capacity")
+        self._maximum=maximum;self._rows={};self._lock=RLock()
+
+    def register(self,heartbeat):
+        heartbeat=heartbeat_from_document(heartbeat_document(heartbeat))
+        with self._lock:
+            prior=self._rows.get(heartbeat.worker_id)
+            if prior is not None and heartbeat.last_seen<prior.last_seen:raise ValueError("Heartbeat moved backward")
+            if prior is None and len(self._rows)>=self._maximum:raise OverflowError("Worker capacity exceeded")
+            self._rows[heartbeat.worker_id]=heartbeat
+        return heartbeat
+
+    def renew_worker(self,worker_id,now):
+        with self._lock:
+            row=self._rows[worker_id]
+            return self.register(row.renew(now))
+
+    def get_worker(self,worker_id):
+        with self._lock:return self._rows.get(worker_id)
+
+    def unregister(self,worker_id,*,expected_last_seen):
+        with self._lock:
+            row=self._rows.get(worker_id)
+            if row is None or row.last_seen!=expected_last_seen:return False
+            del self._rows[worker_id];return True
+
+    def snapshot(self):
+        with self._lock:return tuple(self._rows.values())
+
+    def report(self,now):
+        return heartbeat_fleet_report(self.snapshot(),now)
+
+    def prune(self,now):
+        with self._lock:
+            keys=heartbeat_expired(self._rows.values(),now)
+            for key in keys:del self._rows[key]
+            return keys
+
+    def export(self):
+        return tuple(heartbeat_document(row) for row in self.snapshot())
+
+    def restore(self,documents):
+        from itertools import islice
+        rows=tuple(islice(documents,self._maximum+1))
+        if len(rows)>self._maximum:raise OverflowError("Worker capacity exceeded")
+        inventory=heartbeat_inventory(heartbeat_from_document(row) for row in rows)
+        with self._lock:
+            for key,row in inventory.items():
+                if key in self._rows and row.last_seen<self._rows[key].last_seen:raise ValueError("Heartbeat moved backward")
+            merged={**self._rows,**inventory}
+            if len(merged)>self._maximum:raise OverflowError("Worker capacity exceeded")
+            self._rows=merged
+        return len(inventory)
+
+    def require_alive(self,now,required):
+        return heartbeat_require_alive(self.snapshot(),now,required)
