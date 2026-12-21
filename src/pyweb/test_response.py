@@ -109,3 +109,40 @@ class TestResponse:
         directives={v.strip().lower() for v in self.response.headers.get('cache-control','').split(',')}
         if 'no-store' not in directives or 'public' in directives: raise AssertionError('Expected non-storable response')
         return self
+
+    def assert_ok(self):
+        return self.assert_status(200)
+
+    def assert_created(self):
+        return self.assert_status(201)
+
+    def assert_unauthorized(self):
+        return self.assert_status(401)
+
+    def assert_forbidden(self):
+        return self.assert_status(403)
+
+    def assert_not_found(self):
+        return self.assert_status(404)
+
+    def assert_unprocessable(self):
+        return self.assert_status(422)
+
+    def assert_too_many_requests(self):
+        return self.assert_status(429)
+
+    def assert_header_values(self,name,expected):
+        if not isinstance(expected,(list,tuple)) or any(not isinstance(v,str) for v in expected): raise ValueError('Expected header values')
+        if self.response.headers.get_list(name)!=list(expected): raise AssertionError('Unexpected header values')
+        return self
+
+    def assert_json_missing_item(self,path,unexpected):
+        try: value=pointer_get(self._json(),path)
+        except KeyError: raise AssertionError('Missing JSON path') from None
+        if not isinstance(value,list) or any(json_equal(v,unexpected) for v in value): raise AssertionError('Unexpected JSON item or type')
+        return self
+
+    def assert_body_length(self,length):
+        if type(length) is not int or length<0: raise ValueError('Invalid body length')
+        if len(self.response.content)!=length: raise AssertionError('Unexpected body length')
+        return self
