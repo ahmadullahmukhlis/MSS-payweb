@@ -21,6 +21,39 @@ class SharedProps:
             result.update(values)
         return result
 
+    def count(self):
+        return len(self.providers)
+
+    def append(self,*providers):
+        return SharedProps((*self.providers,*providers),max_providers=256,max_props=self.max_props)
+
+    def prepend(self,*providers):
+        return SharedProps((*providers,*self.providers),max_providers=256,max_props=self.max_props)
+
+    def without(self,provider):
+        return SharedProps(tuple(v for v in self.providers if v is not provider),max_providers=256,max_props=self.max_props)
+
+    def with_budget(self,max_props):
+        return SharedProps(self.providers,max_providers=256,max_props=max_props)
+
+    def when(self,predicate,provider):
+        return self.append(conditional_provider(predicate,provider))
+
+    def namespace(self,name,provider):
+        return self.append(namespace_provider(name,provider))
+
+    def only(self,request,names):
+        if not isinstance(names,(list,tuple)) or len(names)>256 or any(not key(n) for n in names): raise ValueError('Invalid names')
+        values=self(request)
+        return {n:values[n] for n in names if n in values}
+
+    def except_props(self,request,names):
+        if not isinstance(names,(list,tuple)) or len(names)>256 or any(not key(n) for n in names): raise ValueError('Invalid names')
+        return {k:v for k,v in self(request).items() if k not in names}
+
+    def require(self,request,*names):
+        return require_props(self,request,names)
+
 def validate_providers(providers):
     from itertools import islice
     rows=tuple(islice(providers,101))
