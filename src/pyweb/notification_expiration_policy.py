@@ -62,3 +62,55 @@ class NotificationExpiry:
     def delivery_state(self,now):
         if now.utcoffset() is None: raise ValueError('Timezone required')
         return 'waiting' if now.astimezone(timezone.utc)<self.created_at.astimezone(timezone.utc) else 'expired' if self.expired(now) else 'active'
+
+
+def expiry_delivery_at(expiry,now,*,estimate=timedelta(0)):
+    expiry.delivery_state(now);candidate=max(expiry.created_at.astimezone(timezone.utc),now.astimezone(timezone.utc))
+    return candidate if expiry.can_deliver(candidate,estimate) else None
+
+
+def expiry_retry_at(expiry,now,delay,*,estimate=timedelta(0)):
+    if not isinstance(delay,timedelta) or delay<timedelta(0): raise ValueError('Invalid delay')
+    expiry.delivery_state(now)
+    return expiry_delivery_at(expiry,now.astimezone(timezone.utc)+delay,estimate=estimate)
+
+
+def expiry_batch_states(expiries,now):
+    if not isinstance(expiries,dict) or len(expiries)>1000 or any(not isinstance(v,NotificationExpiry) for v in expiries.values()): raise ValueError('Invalid expiries')
+    return {k:v.delivery_state(now) for k,v in expiries.items()}
+
+
+def expiry_batch_active(expiries,now,*,estimate=timedelta(0)):
+    expiry_batch_states(expiries,now)
+    return tuple(k for k,v in expiries.items() if v.can_deliver(now,estimate))
+
+
+def expiry_batch_purge(expiries,now):
+    return tuple(k for k,v in expiry_batch_states(expiries,now).items() if v=='expired')
+
+
+def expiry_delivery_order(expiries,now,*,estimate=timedelta(0)):
+    return tuple(sorted(expiry_batch_active(expiries,now,estimate=estimate),key=lambda k:expiries[k].expires_at))
+
+
+def expiry_earliest_deadline(expiries,now):
+    rows=expiry_batch_active(expiries,now)
+    return min((expiries[k].expires_at for k in rows),default=None)
+
+
+def expiry_limit_batch(expiries,deadline):
+    expiry_batch_states(expiries,deadline)
+    return {k:v.limit(deadline) for k,v in expiries.items() if v.created_at.astimezone(timezone.utc)<deadline.astimezone(timezone.utc)}
+
+
+def expiry_delivery_report(expiries,now):
+    from collections import Counter
+    return dict(Counter(expiry_batch_states(expiries,now).values()))
+
+
+def expiry_dispatch(expiry,now,send,defer,*,estimate=timedelta(0)):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(defer): raise TypeError('Callbacks required')
+    candidate=expiry_delivery_at(expiry,now,estimate=estimate)
+    if candidate is None: return None
+    return sync_call(send) if expiry.active(now) else sync_call(defer,candidate)
