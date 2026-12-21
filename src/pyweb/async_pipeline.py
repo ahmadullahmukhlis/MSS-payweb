@@ -64,3 +64,69 @@ class AsyncPipeline:
             return await self.run(value,destination)
         finally:
             await _invoke(cleanup)
+
+    def transform(self,callback):
+        if not callable(callback): raise TypeError('Expected callback')
+        async def step(value,proceed): return await proceed(await _invoke(callback,value))
+        return self.append(step)
+
+    def transform_result(self,callback):
+        if not callable(callback): raise TypeError('Expected callback')
+        async def step(value,proceed): return await _invoke(callback,await proceed(value))
+        return self.append(step)
+
+    def authorize(self,callback):
+        if not callable(callback): raise TypeError('Expected callback')
+        async def step(value,proceed):
+            if await _invoke(callback,value) is not True: raise PermissionError('Pipeline denied')
+            return await proceed(value)
+        return self.append(step)
+
+    def conditional(self,predicate,middleware):
+        if not callable(predicate) or not callable(middleware): raise TypeError('Expected callbacks')
+        async def step(value,proceed):
+            decision=await _invoke(predicate,value)
+            if type(decision) is not bool: raise TypeError('Expected boolean')
+            return await _invoke(middleware,value,proceed) if decision else await proceed(value)
+        return self.append(step)
+
+    def tap(self,callback):
+        if not callable(callback): raise TypeError('Expected callback')
+        async def step(value,proceed):
+            await _invoke(callback,value)
+            return await proceed(value)
+        return self.append(step)
+
+    def recover(self,exceptions,callback):
+        if not isinstance(exceptions,tuple) or not exceptions or any(not isinstance(e,type) or not issubclass(e,Exception) for e in exceptions) or not callable(callback): raise TypeError('Invalid recovery')
+        async def step(value,proceed):
+            try: return await proceed(value)
+            except exceptions as exc: return await _invoke(callback,exc)
+        return self.append(step)
+
+    def timeout(self,seconds):
+        import asyncio,math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300: raise ValueError('Invalid timeout')
+        async def step(value,proceed):
+            async with asyncio.timeout(seconds): return await proceed(value)
+        return self.append(step)
+
+    async def run_many(self,values,destination,*,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch budget')
+        items=tuple(islice(values,maximum+1))
+        if len(items)>maximum: raise ValueError('Pipeline batch exceeds budget')
+        return tuple([await self.run(v,destination) for v in items])
+
+    async def run_settled(self,values,destination,*,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch budget')
+        items=tuple(islice(values,maximum+1))
+        if len(items)>maximum: raise ValueError('Pipeline batch exceeds budget')
+        results=[];errors={}
+        for i,v in enumerate(items):
+            try: results.append((i,await self.run(v,destination)))
+            except Exception as exc: errors[i]=exc
+        return {'results':tuple(results),'errors':errors}
+
+    def compose(self,other):
+        if not isinstance(other,AsyncPipeline): raise TypeError('Expected AsyncPipeline')
+        return self.append(*other.steps)
