@@ -50,6 +50,52 @@ class Config:
             value = value[part]
         return copy.deepcopy(value)
 
+    def has(self,key):
+        value=self._values
+        for part in key.split('.'):
+            if not isinstance(value,dict) or part not in value: return False
+            value=value[part]
+        return True
+
+    def require(self,key):
+        if not self.has(key): raise KeyError(key)
+        return self.get(key)
+
+    def get_many(self,keys):
+        if isinstance(keys,str): raise TypeError('Expected keys')
+        return {key:self.get(key) for key in keys}
+
+    def has_all(self,keys):
+        if isinstance(keys,str): raise TypeError('Expected keys')
+        return all(self.has(key) for key in keys)
+
+    def has_any(self,keys):
+        if isinstance(keys,str): raise TypeError('Expected keys')
+        return any(self.has(key) for key in keys)
+
+    def namespaces(self):
+        return tuple(self._values)
+
+    def integer(self,key):
+        value=self.require(key)
+        if type(value) is not int: raise TypeError('Expected integer configuration')
+        return value
+
+    def boolean(self,key):
+        value=self.require(key)
+        if type(value) is not bool: raise TypeError('Expected boolean configuration')
+        return value
+
+    def string(self,key):
+        value=self.require(key)
+        if not isinstance(value,str): raise TypeError('Expected string configuration')
+        return value
+
+    def array(self,key):
+        value=self.require(key)
+        if not isinstance(value,list): raise TypeError('Expected array configuration')
+        return value
+
     @classmethod
     def build(cls, root='.'):
         values = cls.load(root, cached=False)._values
