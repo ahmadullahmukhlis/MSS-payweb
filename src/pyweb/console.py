@@ -45,6 +45,59 @@ class CommandResult:
             raise AssertionError("Command output contained unexpected text")
         return self
 
+    def assert_output_lines(self, lines, *, stderr=False):
+        if not isinstance(lines,(list,tuple)) or any(not isinstance(line,str) for line in lines): raise TypeError('Expected output lines')
+        if (self.stderr if stderr else self.stdout).splitlines()!=list(lines): raise AssertionError('Unexpected output lines')
+        return self
+
+    def assert_output_order(self, *parts, stderr=False):
+        actual=self.stderr if stderr else self.stdout
+        cursor=0
+        for part in parts:
+            if not isinstance(part,str) or not part: raise ValueError('Expected nonempty output fragment')
+            index=actual.find(part,cursor)
+            if index<0: raise AssertionError('Missing ordered output fragment')
+            cursor=index+len(part)
+        return self
+
+    def assert_output_count(self, part, count, *, stderr=False):
+        if not isinstance(part,str) or not part or type(count) is not int or count<0: raise ValueError('Invalid output count')
+        if (self.stderr if stderr else self.stdout).count(part)!=count: raise AssertionError('Unexpected output count')
+        return self
+
+    def assert_output_starts_with(self, prefix, *, stderr=False):
+        if not (self.stderr if stderr else self.stdout).startswith(prefix): raise AssertionError('Unexpected output prefix')
+        return self
+
+    def assert_output_ends_with(self, suffix, *, stderr=False):
+        if not (self.stderr if stderr else self.stdout).endswith(suffix): raise AssertionError('Unexpected output suffix')
+        return self
+
+    def assert_output_matches(self, pattern, *, stderr=False):
+        if re.search(pattern,self.stderr if stderr else self.stdout) is None: raise AssertionError('Output pattern did not match')
+        return self
+
+    def assert_output_not_matches(self, pattern, *, stderr=False):
+        if re.search(pattern,self.stderr if stderr else self.stdout) is not None: raise AssertionError('Unexpected output pattern')
+        return self
+
+    def assert_json_output(self, expected, *, stderr=False):
+        from .json_serialization import strict_loads, json_equal
+        try: actual=strict_loads(self.stderr if stderr else self.stdout)
+        except ValueError: raise AssertionError('Expected JSON output') from None
+        if not json_equal(actual,expected): raise AssertionError('Unexpected JSON output')
+        return self
+
+    def assert_line_count(self, expected, *, stderr=False):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid line count')
+        if len((self.stderr if stderr else self.stdout).splitlines())!=expected: raise AssertionError('Unexpected line count')
+        return self
+
+    def assert_exit_code_in(self, codes):
+        if not isinstance(codes,(tuple,list,set,frozenset)) or not codes or any(type(code) is not int or not 0<=code<=255 for code in codes): raise ValueError('Invalid exit codes')
+        if self.code not in codes: raise AssertionError('Unexpected exit code')
+        return self
+
 class Command:
     name=""
     description=""
