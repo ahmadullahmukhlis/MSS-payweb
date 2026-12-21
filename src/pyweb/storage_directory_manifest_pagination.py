@@ -3,7 +3,7 @@ def inventory_page(storage,directory=None,*,after=None,limit=100,recursive=True,
     for value in (after,prefix):
         if value is not None and (not isinstance(value,str) or len(value)>4096 or any(ord(c)<32 or ord(c)==127 for c in value)):raise ValueError("Invalid inventory filter")
     names=storage.files(directory) if recursive else storage.files(directory,recursive=False)
-    selected=[name for name in names if (after is None or name>after) and (prefix is None or name.startswith(prefix))][:limit+1]
+    selected=[name for name in sorted(names) if (after is None or name>after) and (prefix is None or name.startswith(prefix))][:limit+1]
     entries=[{**storage.metadata(name),"name":name} for name in selected[:limit]]
     return {"entries":entries,"next_cursor":selected[limit-1] if len(selected)>limit else None}
 
@@ -65,3 +65,72 @@ def inventory_summary(storage,directory=None,**filters):
         if type(size) is not int or size<0:raise ValueError("Invalid file size")
         total+=size
     return {"count":len(names),"bytes":total,"extensions":dict(Counter(PurePosixPath(n).suffix.lower() for n in names))}
+
+
+def inventory_cursor_names(names,*,after=None,limit=100):
+    from itertools import islice
+    if type(limit) is not int or not 1<=limit<=1000 or after is not None and not isinstance(after,str):raise ValueError('Invalid cursor')
+    rows=tuple(islice(names,100001))
+    if len(rows)>100000 or any(not isinstance(v,str) or not v for v in rows) or len(set(rows))!=len(rows):raise ValueError('Invalid names')
+    selected=tuple(v for v in sorted(rows) if after is None or v>after)[:limit+1]
+    return {'names':selected[:limit],'next_cursor':selected[limit-1] if len(selected)>limit else None}
+
+
+def inventory_cursor_pages(names,*,limit=100):
+    from itertools import islice
+    rows=tuple(islice(names,100001));cursor=None
+    while True:
+        page=inventory_cursor_names(rows,after=cursor,limit=limit)
+        if not page['names']:return
+        yield page
+        cursor=page['next_cursor']
+        if cursor is None:return
+
+
+def inventory_page_checked(storage,directory=None,*,after=None,limit=100,maximum=10000):
+    page=inventory_cursor_names(inventory_names(storage,directory,maximum=maximum),after=after,limit=limit)
+    return {'entries':list(inventory_metadata(storage,page['names'])),'next_cursor':page['next_cursor']}
+
+
+def inventory_page_authorized(storage,directory=None,*,actor,authorize,after=None,limit=100,maximum=10000):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError('Inventory denied')
+    rows=inventory_names(storage,directory,maximum=maximum);page=inventory_cursor_names((k for k in rows if sync_call(authorize,actor,k) is True),after=after,limit=limit)
+    return {'entries':list(inventory_metadata(storage,page['names'])),'next_cursor':page['next_cursor']}
+
+
+def inventory_page_sizes(page):
+    if not isinstance(page,dict) or not isinstance(page.get('entries'),list) or len(page['entries'])>1000 or any(type(v.get('size')) is not int or v['size']<0 for v in page['entries']):raise ValueError('Invalid page')
+    return {'count':len(page['entries']),'bytes':sum(v['size'] for v in page['entries']),'has_more':page.get('next_cursor') is not None}
+
+
+def inventory_name_changes(before,after):
+    a,b=(set(inventory_names(v)) for v in (before,after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+
+def inventory_size_filter(storage,directory=None,*,minimum=0,maximum_size=2**63-1,maximum=10000):
+    if type(minimum) is not int or type(maximum_size) is not int or not 0<=minimum<=maximum_size:raise ValueError('Invalid size filter')
+    result=[]
+    for k in inventory_names(storage,directory,maximum=maximum):
+        row=storage.metadata(k);size=row['size']
+        if type(size) is not int or size<0:raise ValueError('Invalid size')
+        if minimum<=size<=maximum_size:result.append(k)
+    return tuple(result)
+
+
+def inventory_group_extensions(storage,directory=None,*,maximum=10000):
+    from pathlib import PurePosixPath
+    result={}
+    for k in inventory_names(storage,directory,maximum=maximum):result.setdefault(PurePosixPath(k).suffix.lower(),[]).append(k)
+    return {k:tuple(v) for k,v in result.items()}
+
+
+def inventory_page_json(storage,directory=None,**options):
+    import json
+    return json.dumps(inventory_page_checked(storage,directory,**options),allow_nan=False,sort_keys=True)
+
+
+def inventory_page_response(storage,directory=None,**options):
+    from starlette.responses import JSONResponse
+    return JSONResponse(inventory_page_authorized(storage,directory,**options),headers={'Cache-Control':'no-store'})
