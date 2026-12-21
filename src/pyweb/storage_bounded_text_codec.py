@@ -99,3 +99,56 @@ class TextDisk:
     def put_normalized(self,name,text,*,overwrite=True):
         if not isinstance(text,str): raise TypeError('Expected text')
         return self.put(name,text.replace('\r\n','\n').replace('\r','\n'),overwrite=overwrite)
+
+    def encode_checked(self,text):
+        if not isinstance(text,str): raise TypeError('Expected text')
+        if len(text)>self.max_bytes: raise ValueError('Text exceeds limit')
+        raw=text.encode('utf-8')
+        if len(raw)>self.max_bytes: raise ValueError('Text exceeds limit')
+        return raw
+
+    def text_report(self,name):
+        import hashlib
+        raw=self.encode_checked(self.get(name));text=raw.decode('utf-8')
+        return {'bytes':len(raw),'characters':len(text),'lines':len(text.splitlines()),'sha256':hashlib.sha256(raw).hexdigest()}
+
+    def require_digest(self,name,expected):
+        import hmac,re
+        if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid digest')
+        text=self.get(name);import hashlib
+        if not hmac.compare_digest(hashlib.sha256(self.encode_checked(text)).hexdigest(),expected): raise ValueError('Text digest mismatch')
+        return text
+
+    def put_verified(self,name,text,expected,*,overwrite=True):
+        import hashlib,hmac,re
+        raw=self.encode_checked(text)
+        if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),expected): raise ValueError('Text digest mismatch')
+        return self.put(name,text,overwrite=overwrite)
+
+    def text_prefix(self,name,count):
+        if type(count) is not int or not 0<=count<=self.max_bytes: raise ValueError('Invalid character count')
+        return self.get(name)[:count]
+
+    def text_suffix(self,name,count):
+        if type(count) is not int or not 0<=count<=self.max_bytes: raise ValueError('Invalid character count')
+        return self.get(name)[-count:] if count else ''
+
+    def read_required_lines(self,name,*,minimum=1,maximum=1000):
+        if any(type(v) is not int for v in (minimum,maximum)) or not 0<=minimum<=maximum<=100000: raise ValueError('Invalid line budget')
+        lines=self.get_lines(name)
+        if not minimum<=len(lines)<=maximum: raise ValueError('Line budget exceeded')
+        return lines
+
+    def text_manifest(self,names,*,max_total=1048576):
+        import hashlib
+        return {k:hashlib.sha256(v.encode('utf-8')).hexdigest() for k,v in self.read_many(names,max_total=max_total).items()}
+
+    def verify_manifest(self,manifest,*,max_total=1048576):
+        import hmac,re
+        if not isinstance(manifest,dict) or len(manifest)>100 or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for k,v in manifest.items()): raise ValueError('Invalid manifest')
+        actual=self.text_manifest(list(manifest),max_total=max_total)
+        if any(not hmac.compare_digest(v,manifest[k]) for k,v in actual.items()): raise ValueError('Manifest mismatch')
+        return actual
+
+    def copy_verified(self,source,destination,expected,*,overwrite=False):
+        return self.put_verified(destination,self.require_digest(source,expected),expected,overwrite=overwrite)
