@@ -242,6 +242,42 @@ class Validator:
         from .request_input import RequestInput
         return RequestInput(self.validate(data))
 
+
+    def has_field(self,field):
+        return isinstance(field,str) and field in self.fields
+
+    def field_count(self):
+        return len(self.fields)
+
+    def rule_count(self,field):
+        return len(self.fields[field][3])
+
+    def bail_enabled(self,field):
+        if field not in self.fields: raise KeyError(field)
+        return self.stop_on_first or field in self.bail_fields
+
+    def error_fields(self,data):
+        return tuple(self.errors_for(data))
+
+    def error_count(self,data):
+        return sum(len(messages) for messages in self.errors_for(data).values())
+
+    def first_error(self,data,default=None):
+        return next((messages[0] for messages in self.errors_for(data).values() if messages),default)
+
+    def field_errors(self,data,field):
+        return tuple(self.errors_for(data).get(field,()))
+
+    def validate_result(self,data):
+        try: return {'valid':True,'data':self.validate(data),'errors':{}}
+        except ValidationError as exc: return {'valid':False,'data':None,'errors':{k:list(v) for k,v in exc.errors.items()}}
+
+    def validate_or_else(self,data,fallback):
+        from .orm_tools import sync_call
+        if not callable(fallback): raise TypeError('Expected fallback callback')
+        try: return self.validate(data)
+        except ValidationError as exc: return sync_call(fallback,{k:list(v) for k,v in exc.errors.items()})
+
     def validate_http(self, data):
         try:
             return self.validate(data)
