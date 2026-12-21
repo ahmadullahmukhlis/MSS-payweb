@@ -50,3 +50,54 @@ def age_from_headers(date_value,age_value,*,now):
 
 def age_report(max_age,age):
     return {'age':age,'fresh':is_fresh(max_age,age),'remaining':freshness_remaining(max_age,age),'staleness':staleness(max_age,age)}
+
+
+def freshness_deadline(date,max_age):
+    from datetime import timedelta
+    freshness_remaining(max_age,0)
+    if date.utcoffset() is None:raise ValueError('Aware date required')
+    return date.astimezone(timezone.utc)+timedelta(seconds=max_age)
+
+
+def age_header_value(date,now,age=0):
+    return age_header(cache_age(date,now,age))
+
+
+def age_response(response,date,now,age=0):
+    response.headers['Age']=age_header_value(date,now,age)
+    return response
+
+
+def age_from_response(response,*,now):
+    dates=response.headers.getlist('date');ages=response.headers.getlist('age')
+    if len(dates)!=1 or len(ages)>1:raise ValueError('Ambiguous cache metadata')
+    return cache_age(parse_http_date(dates[0]),now,parse_age(ages[0]) if ages else 0)
+
+
+def freshness_state(max_age,age,*,stale_while_revalidate=0):
+    remaining=freshness_remaining(max_age,age);freshness_remaining(stale_while_revalidate,0)
+    return 'fresh' if remaining>0 else 'stale' if age<max_age+stale_while_revalidate else 'expired'
+
+
+def cache_age_decision(max_age,age,*,stale_while_revalidate=0):
+    state=freshness_state(max_age,age,stale_while_revalidate=stale_while_revalidate)
+    return {**age_report(max_age,age),'state':state,'serve':state!='expired','revalidate':state!='fresh'}
+
+
+def cache_age_inventory(entries,*,now):
+    if not isinstance(entries,dict) or len(entries)>1000:raise ValueError('Invalid entries')
+    return {k:cache_age(v['date'],now,v.get('age',0)) for k,v in entries.items()}
+
+
+def cache_age_expired(entries,*,now):
+    ages=cache_age_inventory(entries,now=now)
+    return tuple(k for k,v in ages.items() if not is_fresh(entries[k]['max_age'],v))
+
+
+def cache_age_report(entries,*,now):
+    ages=cache_age_inventory(entries,now=now)
+    return {k:cache_age_decision(entries[k]['max_age'],v,stale_while_revalidate=entries[k].get('stale_while_revalidate',0)) for k,v in ages.items()}
+
+
+def cache_age_revalidate(response,*,now,max_age,stale_while_revalidate=0):
+    return cache_age_decision(max_age,age_from_response(response,now=now),stale_while_revalidate=stale_while_revalidate)
