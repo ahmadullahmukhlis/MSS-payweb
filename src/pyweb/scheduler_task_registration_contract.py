@@ -113,3 +113,41 @@ def registry_json_report(registry):
     import json
     return json.dumps({**registry.registration_report(),'remaining_capacity':registry_capacity(registry)},sort_keys=True)
 
+def registry_task_count(registry):
+    return len(registry.inventory())
+
+def registry_is_full(registry):
+    return registry_capacity(registry)==0
+
+def registry_has_all(registry,names):
+    return all(registry_contains(registry,names).values())
+
+def registry_has_any(registry,names):
+    return any(registry_contains(registry,names).values())
+
+def registry_select(registry,names):
+    selected=registry_contains(registry,names);inventory=registry.inventory()
+    return {k:inventory[k] for k,v in selected.items() if v}
+
+def registry_interval_counts(registry):
+    return {k:len(v) for k,v in registry.interval_groups().items()}
+
+def registry_missing_plan(registry,expected):
+    if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or type(v) is not int or not 1<=v<=2**31-1 for k,v in expected.items()): raise ValueError('Invalid expected inventory')
+    return {k:v for k,v in expected.items() if not registry.has_task(k)}
+
+def registry_require_intervals(registry,expected):
+    registry_missing_plan(registry,expected)
+    if registry.interval_mismatches(expected): raise RuntimeError('Schedule inventory mismatch')
+    return registry
+
+def registry_plan_report(registry,entries):
+    rows=registry_validate_plan(registry,entries)
+    return {'names':tuple(n for n,_,_ in rows),'intervals':{n:s for n,s,_ in rows},'remaining_capacity':registry_capacity(registry)-len(rows)}
+
+def registry_register_missing(registry,expected,callbacks):
+    missing=registry_missing_plan(registry,expected)
+    if not isinstance(callbacks,dict) or not missing.keys()<=callbacks.keys() or any(not callable(callbacks[k]) for k in missing): raise ValueError('Invalid callbacks')
+    existing={k:v for k,v in expected.items() if k not in missing}
+    registry_require_intervals(registry,existing)
+    return registry_register_plan(registry,[(k,v,callbacks[k]) for k,v in missing.items()]) if missing else ()
