@@ -58,3 +58,38 @@ class HttpFake:
 
     def clear_requests(self):
         self.requests.clear()
+
+    def pending_count(self):
+        return sum(len(rows) for rows in self.routes.values())
+
+    def pending_routes(self):
+        return tuple((method,url,len(rows)) for (method,url),rows in self.routes.items() if rows)
+
+    def assert_nothing_sent(self):
+        if self.requests: raise AssertionError('Unexpected requests')
+
+    def assert_total(self,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if len(self.requests)!=count: raise AssertionError('Unexpected total requests')
+
+    def first_request(self,method=None,path=None):
+        rows=self.matching_requests(method,path)
+        if not rows: raise AssertionError('No matching request')
+        return rows[0]
+
+    def assert_query(self,method,path,expected):
+        if tuple(self.last_request(method,path).url.params.multi_items())!=tuple(expected): raise AssertionError('Unexpected query')
+
+    def assert_body(self,method,path,expected):
+        if self.last_request(method,path).content!=expected: raise AssertionError('Unexpected body')
+
+    def assert_header_missing(self,method,path,name):
+        if name in self.last_request(method,path).headers: raise AssertionError('Unexpected header')
+
+    def assert_only_paths(self,*paths):
+        if set(r.url.path for r in self.requests)-set(paths): raise AssertionError('Unexpected request paths')
+
+    def clear_responses(self):
+        count=self.pending_count()
+        self.routes.clear()
+        return count
