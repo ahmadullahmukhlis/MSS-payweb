@@ -57,3 +57,50 @@ def reconciliation_report(expected,actual,*,limit=10000):
     result=bounded_reconcile(expected,actual,limit=limit)
     return {"result":result,"summary":reconciliation_summary(result)}
 
+def exception_index(result):
+    rows=result['exceptions'];return {r['reference']:dict(r) for r in rows}
+
+def exception_count(result):
+    return len(result['exceptions'])
+
+def reference_count(result):
+    return len(result['matched'])+exception_count(result)
+
+def match_ratio(result):
+    from fractions import Fraction
+    count=reference_count(result)
+    return Fraction(len(result['matched']),count) if count else None
+
+def exception_categories(result):
+    return {'missing':missing_references(result),'unexpected':unexpected_references(result),'amount':amount_mismatches(result),'currency':currency_mismatches(result)}
+
+def exception_absolute_differences(result):
+    totals=defaultdict(int)
+    for row in result['exceptions']:
+        a,b=row['expected'],row['actual']
+        if a is not None and b is not None and a[0]==b[0]: totals[a[0]]+=abs(a[1]-b[1])
+        else:
+            if a is not None: totals[a[0]]+=abs(a[1])
+            if b is not None: totals[b[0]]+=abs(b[1])
+    return dict(sorted(totals.items()))
+
+def exception_require_budget(result,limits):
+    if not isinstance(limits,dict) or any(type(v) is not int or v<0 for v in limits.values()): raise ValueError('Invalid budget')
+    actual=exception_absolute_differences(result)
+    if any(v>limits.get(k,0) for k,v in actual.items()): raise ValueError('Reconciliation budget exceeded')
+    return actual
+
+def exception_currency_report(result,currency):
+    if not isinstance(currency,str) or len(currency)!=3 or not currency.isascii() or not currency.isalpha(): raise ValueError('Invalid currency')
+    currency=currency.upper()
+    return tuple(row['reference'] for row in result['exceptions'] if any(v is not None and v[0]==currency for v in (row['expected'],row['actual'])))
+
+def reconciliation_require_match_ratio(result,minimum):
+    if type(minimum) not in (int,float) or not 0<=minimum<=1: raise ValueError('Invalid ratio')
+    ratio=match_ratio(result)
+    if ratio is None or ratio<minimum: raise ValueError('Insufficient matches')
+    return ratio
+
+def reconciliation_audit(expected,actual,*,limit=10000):
+    result=bounded_reconcile(expected,actual,limit=limit)
+    return {'summary':reconciliation_summary(result),'absolute_differences':exception_absolute_differences(result),'categories':exception_categories(result)}
