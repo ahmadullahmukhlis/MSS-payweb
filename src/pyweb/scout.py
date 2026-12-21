@@ -139,3 +139,52 @@ class MeiliEngine:
             remaining=deadline-time.monotonic()
             if remaining<=0:raise TimeoutError("Search task still pending")
             time.sleep(min(interval,remaining))
+
+    def get_documents(self,identities,*,fields=None):
+        if not isinstance(identities,(tuple,list)) or not 1<=len(identities)<=100: raise ValueError('Invalid document selection')
+        ids=tuple(map(_key,identities))
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate identities')
+        return {i:self.get_document(i,fields=fields) for i in ids}
+
+    def search_ids(self,term,*,limit=20,offset=0):
+        return tuple(_key(row['id']) for row in self.search(term,limit=limit,offset=offset,fields=['id']))
+
+    def search_first(self,term,*,fields=None):
+        return next(iter(self.search(term,limit=1,fields=fields)),None)
+
+    def search_count_estimate(self,term):
+        return self.search_page(term,limit=1,fields=['id'])['estimated_total']
+
+    def search_exists(self,term):
+        return self.search_first(term,fields=['id']) is not None
+
+    def search_batches(self,terms,*,limit=20,fields=None):
+        if not isinstance(terms,(list,tuple)) or not 1<=len(terms)<=20 or any(not isinstance(t,str) or not t.strip() or len(t.encode())>1024 for t in terms): raise ValueError('Invalid search batch')
+        return tuple(self.search(t,limit=limit,fields=fields) for t in terms)
+
+    def index_document(self,document):
+        return self.index_documents([document])
+
+    def index_chunks(self,documents,*,size=100,maximum=1000):
+        from itertools import islice
+        if type(size) is not int or not 1<=size<=500 or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid indexing budget')
+        rows=list(islice(documents,maximum+1))
+        if len(rows)>maximum: raise ValueError('Too many documents')
+        if any(not isinstance(row,dict) or 'id' not in row or set(row)-self.fields for row in rows): raise ValueError('Invalid documents')
+        ids=[_key(row['id']) for row in rows]
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate document identifiers')
+        batches=[rows[i:i+size] for i in range(0,len(rows),size)]
+        if any(len(json.dumps(b,allow_nan=False).encode())>1048576 for b in batches): raise ValueError('Index batch too large')
+        return tuple(self.index_documents(b) for b in batches)
+
+    def delete_chunks(self,identities,*,size=100,maximum=1000):
+        from itertools import islice
+        if type(size) is not int or not 1<=size<=500 or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid delete budget')
+        ids=tuple(map(_key,islice(identities,maximum+1)))
+        if len(ids)>maximum or len(set(ids))!=len(ids): raise ValueError('Invalid delete selection')
+        return tuple(self.delete_documents(ids[i:i+size]) for i in range(0,len(ids),size))
+
+    def wait_success(self,uid,**options):
+        status=self.wait_task(uid,**options)
+        if status!='succeeded': raise RuntimeError('Search task did not succeed')
+        return True
