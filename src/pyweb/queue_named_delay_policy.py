@@ -92,3 +92,45 @@ def dispatch_at(admission,actor,name,target,*,now,payload=None,session=None):
     if not isinstance(admission,ScheduledAdmission): raise TypeError('Scheduled admission required')
     lo,hi=admission.delay_bounds(name)
     return admission.dispatch(actor,name,payload,delay=delay_at(JobDelay(lo,hi),target,now=now),session=session)
+
+def delay_width(rule):
+    rule=validated_delay(rule)
+    return rule.maximum-rule.minimum
+
+def delay_clamp(rule,seconds):
+    rule=validated_delay(rule)
+    if type(seconds) is not int: raise ValueError('Invalid delay')
+    return max(rule.minimum,min(rule.maximum,seconds))
+
+def delay_contains(outer,inner):
+    outer,inner=map(validated_delay,(outer,inner))
+    return outer.minimum<=inner.minimum and inner.maximum<=outer.maximum
+
+def delay_rule_report(rule,seconds):
+    rule=validated_delay(rule)
+    if type(seconds) is not int: raise ValueError('Invalid delay')
+    return {'allowed':delay_permits(rule,seconds),'minimum':rule.minimum,'maximum':rule.maximum,'requested':seconds}
+
+def delay_registry_document(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=200 or any(not isinstance(k,str) or not k for k in rules): raise ValueError('Invalid registry')
+    return {k:delay_document(v) for k,v in rules.items()}
+
+def delay_registry_changes(before,after):
+    a,b=map(delay_registry_document,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def delay_plan_earliest(rules):
+    return {k:v['minimum'] for k,v in delay_registry_document(rules).items()}
+
+def delay_plan_latest(rules):
+    return {k:v['maximum'] for k,v in delay_registry_document(rules).items()}
+
+def delay_target_plan(rules,targets,*,now):
+    delay_registry_document(rules)
+    if not isinstance(targets,dict) or not targets.keys()<=rules.keys(): raise ValueError('Invalid targets')
+    return {k:delay_at(rules[k],v,now=now) for k,v in targets.items()}
+
+def delay_plan_report(rules,requests):
+    delay_registry_document(rules)
+    if not isinstance(requests,dict) or len(requests)>200 or any(not isinstance(k,str) or type(v) is not int for k,v in requests.items()): raise ValueError('Invalid requests')
+    return {'allowed':{k:v for k,v in requests.items() if k in rules and delay_permits(rules[k],v)},'denied':tuple(k for k,v in requests.items() if k not in rules or not delay_permits(rules[k],v))}
