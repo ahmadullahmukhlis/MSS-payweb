@@ -109,3 +109,101 @@ def strict_lines(text,*,max_records=1000,max_bytes=1048576):
 
 def encoded_json_size(value):
     return len(dumps(value).encode("utf-8"))
+
+
+def pointer_join(*tokens):
+    if any(not isinstance(token,str) for token in tokens):
+        raise TypeError("Expected pointer tokens")
+    return "".join("/"+pointer_escape(token) for token in tokens)
+
+def pointer_parent(pointer):
+    tokens=pointer_tokens(pointer)
+    if not tokens: raise ValueError("Root pointer has no parent")
+    return pointer_join(*tokens[:-1])
+
+def pointer_depth(pointer):
+    return len(pointer_tokens(pointer))
+
+def _pointer_index(token,length,*,allow_end=False):
+    if allow_end and token=="-": return length
+    if not token.isascii() or not token.isdigit() or len(token)>12 or (len(token)>1 and token[0]=="0"):
+        raise KeyError(token)
+    index=int(token)
+    if index>=length+int(allow_end): raise KeyError(token)
+    return index
+
+def _pointer_change(document,pointer,operation,value=None):
+    tokens=pointer_tokens(pointer)
+    if not tokens:
+        if operation=="remove": raise ValueError("Cannot remove the root document")
+        return json_clone(value)
+    result=json_clone(document)
+    parent=pointer_get(result,pointer_join(*tokens[:-1]))
+    key=tokens[-1]
+    if isinstance(parent,dict):
+        if operation!="add" and key not in parent: raise KeyError(key)
+        if operation=="remove": del parent[key]
+        else: parent[key]=json_clone(value)
+    elif isinstance(parent,list):
+        index=_pointer_index(key,len(parent),allow_end=operation=="add")
+        if operation=="add": parent.insert(index,json_clone(value))
+        elif operation=="replace": parent[index]=json_clone(value)
+        else: del parent[index]
+    else: raise KeyError(key)
+    return result
+
+def pointer_add(document,pointer,value):
+    """Return a new document with a member added or an array item inserted."""
+    return _pointer_change(document,pointer,"add",value)
+
+def pointer_replace(document,pointer,value):
+    return _pointer_change(document,pointer,"replace",value)
+
+def pointer_remove(document,pointer):
+    return _pointer_change(document,pointer,"remove")
+
+def pointer_copy(document,source,destination):
+    return pointer_add(document,destination,pointer_get(document,source))
+
+def pointer_move(document,source,destination):
+    source_tokens=pointer_tokens(source)
+    dest_tokens=pointer_tokens(destination)
+    value=pointer_get(document,source)
+    if source_tokens==dest_tokens: return json_clone(document)
+    if dest_tokens[:len(source_tokens)]==source_tokens:
+        raise ValueError("Cannot move a value into its descendant")
+    return pointer_add(pointer_remove(document,source),destination,value)
+
+def pointer_test(document,pointer,value):
+    """Test strict JSON equality, distinguishing booleans from numbers."""
+    return json_equal(pointer_get(document,pointer),value)
+
+def apply_json_patch(document,operations,*,max_operations=100,max_bytes=1048576):
+    """Apply a bounded patch atomically to a detached document.
+    
+    Root removal is unsupported. Failed tests raise ValueError.
+    """
+    if type(max_operations) is not int or not 1<=max_operations<=1000:
+        raise ValueError("Invalid patch operation budget")
+    if type(max_bytes) is not int or not 1<=max_bytes<=16*1048576:
+        raise ValueError("Invalid patch byte budget")
+    if not isinstance(operations,list) or len(operations)>max_operations:
+        raise ValueError("Invalid patch operations")
+    if encoded_json_size(document)>max_bytes or encoded_json_size(operations)>max_bytes:
+        raise ValueError("Patch byte budget exceeded")
+    result=json_clone(document)
+    for operation in operations:
+        if not isinstance(operation,dict) or "op" not in operation or "path" not in operation:
+            raise ValueError("Invalid patch operation")
+        name,path=operation["op"],operation["path"]
+        if name=="add": result=pointer_add(result,path,operation["value"])
+        elif name=="replace": result=pointer_replace(result,path,operation["value"])
+        elif name=="remove": result=pointer_remove(result,path)
+        elif name=="copy": result=pointer_copy(result,operation["from"],path)
+        elif name=="move": result=pointer_move(result,operation["from"],path)
+        elif name=="test":
+            if not pointer_test(result,path,operation["value"]):
+                raise ValueError("Patch test failed")
+        else: raise ValueError("Unknown patch operation")
+        if encoded_json_size(result)>max_bytes: raise ValueError("Patch byte budget exceeded")
+    return result
