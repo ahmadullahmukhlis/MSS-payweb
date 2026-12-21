@@ -61,3 +61,43 @@ def public_readiness_response(report):
     from starlette.responses import JSONResponse
     ready=not failed_required(report)
     return JSONResponse({"status":"ok" if ready else "unavailable"},status_code=200 if ready else 503,headers={"Cache-Control":"no-store"})
+
+def probe_names(report):
+    return tuple(report['probes'])
+
+def probe_required_names(report):
+    return tuple(k for k,v in report['probes'].items() if v['required'])
+
+def probe_optional_names(report):
+    return tuple(k for k,v in report['probes'].items() if not v['required'])
+
+def probe_latency_report(report):
+    import math
+    rows=report['probes']
+    if any(type(v['seconds']) not in (int,float) or not math.isfinite(v['seconds']) or v['seconds']<0 for v in rows.values()): raise ValueError('Invalid latency')
+    return {k:v['seconds'] for k,v in rows.items()}
+
+def probe_total_seconds(report):
+    import math
+    return math.fsum(probe_latency_report(report).values())
+
+def probe_slowest(report):
+    rows=probe_latency_report(report)
+    return min(rows,key=lambda k:(-rows[k],k)) if rows else None
+
+def probe_latency_exceeded(report,maximum):
+    maximum=validate_latency_limit(maximum)
+    return tuple(k for k,v in probe_latency_report(report).items() if v>maximum)
+
+def probe_require_latency(report,maximum,*,required_only=True):
+    if type(required_only) is not bool: raise ValueError('Invalid policy')
+    exceeded=probe_latency_exceeded(report,maximum);required=set(probe_required_names(report))
+    if any(not required_only or k in required for k in exceeded): raise RuntimeError('Probe latency exceeded')
+    return True
+
+def probe_readiness_changes(previous,current):
+    a,b=(v['probes'] for v in (previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]['ready']!=b[k]['ready']))}
+
+def probe_diagnostics(report):
+    return {**readiness_summary(report),'total_seconds':probe_total_seconds(report),'slowest':probe_slowest(report)}
