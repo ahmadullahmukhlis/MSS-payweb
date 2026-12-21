@@ -77,6 +77,60 @@ class SignedURLs:
         except (ValueError,TypeError,UnicodeError,OverflowError,RecursionError):
             raise ValueError('Invalid or expired signed URL') from None
 
+    def verify_url(self,url,*,method='GET'):
+        from urllib.parse import urlsplit
+        if not isinstance(url,str) or not url.startswith('/') or url.startswith('//') or any(ord(c)<33 or ord(c)==127 for c in url) or len(url)>18000: raise ValueError('Invalid signed URL')
+        parts=urlsplit(url)
+        if parts.scheme or parts.netloc or parts.fragment: raise ValueError('Expected relative signed URL')
+        return self.verify(parts.path,parts.query,method=method)
+
+    def valid(self,url,*,method='GET'):
+        try: self.verify_url(url,method=method)
+        except ValueError: return False
+        return True
+
+    def verify_expected(self,url,expected,*,method='GET'):
+        if not isinstance(expected,Mapping): raise TypeError('Expected parameter mapping')
+        params=self.verify_url(url,method=method)
+        if params!=dict(expected): raise ValueError('Signed parameters do not match')
+        return params
+
+    def verify_path(self,url,path,*,method='GET'):
+        from urllib.parse import urlsplit
+        params=self.verify_url(url,method=method)
+        if urlsplit(url).path!=_path(path): raise ValueError('Signed path does not match')
+        return params
+
+    def verify_parameter(self,url,name,expected,*,method='GET'):
+        params=self.verify_url(url,method=method)
+        if not isinstance(expected,str) or name not in params or params[name]!=expected: raise ValueError('Signed parameter does not match')
+        return params
+
+    def temporary_many(self,requests,*,ttl=300):
+        if not isinstance(requests,(tuple,list)) or not 1<=len(requests)<=100: raise ValueError('Invalid link batch')
+        return tuple(self.temporary(path,params,ttl=ttl) for path,params in requests)
+
+    def verify_many(self,urls,*,method='GET'):
+        if not isinstance(urls,(tuple,list)) or not 1<=len(urls)<=100: raise ValueError('Invalid link batch')
+        return tuple(self.verify_url(url,method=method) for url in urls)
+
+    def temporary_route(self,router,name,*,path_params=None,query=None,ttl=300):
+        if path_params is not None and not isinstance(path_params,Mapping): raise TypeError('Expected path parameters')
+        return self.temporary(str(router.url_path_for(name,**(path_params or {}))),query,ttl=ttl)
+
+    def temporary_from_query(self,path,query,*,ttl=300):
+        if not isinstance(query,str) or len(query)>2048 or not query.isascii() or re.search(r'%(?![0-9A-Fa-f]{2})',query): raise ValueError('Invalid query')
+        pairs=_pairs(parse_qsl(query,keep_blank_values=True,strict_parsing=True,max_num_fields=20,errors='strict'))
+        return self.temporary(path,dict(pairs),ttl=ttl)
+
+    def require_parameter(self,name,expected):
+        if not isinstance(name,str) or not KEY.fullmatch(name) or name==SIGNATURE or not isinstance(expected,str): raise ValueError('Invalid signed parameter requirement')
+        def dependency(request:Request):
+            params=self.require(request)
+            if params.get(name)!=expected: raise HTTPException(403,'Invalid signed URL',headers={'Cache-Control':'no-store'})
+            return params
+        return dependency
+
     def require(self,request:Request):
         """FastAPI dependency; validates raw path spelling and raw query bytes."""
         try:
