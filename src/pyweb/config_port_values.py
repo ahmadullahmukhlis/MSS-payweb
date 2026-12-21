@@ -87,3 +87,56 @@ def allocate_ports(spec,*,used=(),count=1):
     free=[p for p in parse_port_spec(spec,maximum=65535) if p not in set(map(parse_port,rows))]
     if len(free)<count: raise ValueError('Insufficient free ports')
     return tuple(free[:count])
+
+
+def port_union(*specs):
+    if not 1<=len(specs)<=32: raise ValueError('Invalid specifications')
+    return tuple(sorted({p for spec in specs for p in parse_port_spec(spec,maximum=65535)}))
+
+
+def port_spec_contains(outer,inner):
+    return set(parse_port_spec(inner,maximum=65535))<=set(parse_port_spec(outer,maximum=65535))
+
+
+def port_spec_report(spec):
+    rows=parse_port_spec(spec,maximum=65535)
+    return {'count':len(rows),'first':min(rows),'last':max(rows),'canonical':format_port_spec(rows)}
+
+
+def port_service_mapping(values):
+    if not isinstance(values,dict) or len(values)>1000 or any(not isinstance(k,str) or not k for k in values): raise ValueError('Invalid service mapping')
+    return {k:parse_port(v) for k,v in values.items()}
+
+
+def port_service_conflicts(values):
+    rows=port_service_mapping(values);groups={}
+    for k,v in rows.items(): groups.setdefault(v,[]).append(k)
+    return {k:tuple(v) for k,v in groups.items() if len(v)>1}
+
+
+def require_unique_service_ports(values):
+    rows=port_service_mapping(values)
+    if port_service_conflicts(rows): raise ValueError('Conflicting service ports')
+    return rows
+
+
+def port_assign_services(names,spec,*,used=()):
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=1000 or any(not isinstance(k,str) or not k for k in names) or len(set(names))!=len(names): raise ValueError('Invalid services')
+    return dict(zip(names,allocate_ports(spec,used=used,count=len(names)),strict=True))
+
+
+def port_policy_services(values,spec):
+    rows=require_unique_service_ports(values);allowed=set(parse_port_spec(spec,maximum=65535))
+    if not set(rows.values())<=allowed: raise ValueError('Port outside policy')
+    return rows
+
+
+def port_service_changes(before,after):
+    a,b=map(port_service_mapping,(before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':{k:(a[k],b[k]) for k in a if k in b and a[k]!=b[k]}}
+
+
+def port_service_defaults(values,defaults,*,allowed=None):
+    if not isinstance(values,dict) or not isinstance(defaults,dict) or not values.keys()<=defaults.keys(): raise ValueError('Invalid overrides')
+    rows=require_unique_service_ports({**defaults,**values})
+    return rows if allowed is None else port_policy_services(rows,allowed)
