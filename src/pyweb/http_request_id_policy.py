@@ -22,3 +22,68 @@ class RequestIdMiddleware:
                 message={**message,"headers":headers+[(b"x-request-id",identifier.encode("ascii"))]}
             await send(message)
         await self.app(scope,receive,wrapped)
+
+
+def request_id_header(values,*,trust=False):
+    from itertools import islice
+    if type(trust) is not bool or isinstance(values,(str,bytes)): raise ValueError('Invalid request ID policy')
+    rows=tuple(islice(values,2))
+    if not trust:return request_id()
+    if len(rows)>1:raise ValueError('Ambiguous request ID')
+    return request_id(rows[0]) if rows else request_id()
+
+
+def request_id_from_scope(scope,*,trust=False):
+    from itertools import islice
+    rows=tuple(islice(scope.get('headers',()),1001))
+    if len(rows)>1000:raise ValueError('Header budget exceeded')
+    return request_id_header((v.decode('ascii') for k,v in rows if k.lower()==b'x-request-id') if trust else (),trust=trust)
+
+
+def current_request_id(request):
+    value=getattr(request.state,'request_id',None)
+    if value is None:raise RuntimeError('Request ID middleware required')
+    return request_id(value)
+
+
+def request_id_response(response,identifier):
+    response.headers['X-Request-ID']=request_id(identifier)
+    return response
+
+
+def request_id_headers(identifier,headers=None):
+    if headers is not None and not isinstance(headers,dict):raise TypeError('Expected headers')
+    return {**{k:v for k,v in (headers or {}).items() if k.lower()!='x-request-id'},'X-Request-ID':request_id(identifier)}
+
+
+def request_id_log_context(request,fields=None):
+    if fields is not None and not isinstance(fields,dict):raise TypeError('Expected fields')
+    return {**(fields or {}),'request_id':current_request_id(request)}
+
+
+def request_id_message(message,identifier):
+    identifier=request_id(identifier)
+    if message.get('type')!='http.response.start':return message
+    return {**message,'headers':[(k,v) for k,v in message.get('headers',[]) if k.lower()!=b'x-request-id']+[(b'x-request-id',identifier.encode('ascii'))]}
+
+
+def request_id_scope(scope,identifier):
+    identifier=request_id(identifier)
+    return {**scope,'state':{**scope.get('state',{}),'request_id':identifier}}
+
+
+def correlation_middleware(app,*,trust_inbound=False):
+    if type(trust_inbound) is not bool:raise ValueError('Invalid trust policy')
+    async def wrapped(scope,receive,send):
+        if scope['type']!='http':return await app(scope,receive,send)
+        try:identifier=request_id_from_scope(scope,trust=trust_inbound)
+        except (ValueError,UnicodeError):identifier=request_id()
+        async def response_send(message):await send(request_id_message(message,identifier))
+        await app(request_id_scope(scope,identifier),receive,response_send)
+    return wrapped
+
+
+def install_request_correlation(app,*,trust_inbound=False):
+    if type(trust_inbound) is not bool:raise ValueError('Invalid trust policy')
+    app.add_middleware(correlation_middleware,trust_inbound=trust_inbound)
+    return app
