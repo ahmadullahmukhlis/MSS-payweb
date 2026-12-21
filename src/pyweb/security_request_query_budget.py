@@ -74,3 +74,74 @@ def install_query_budget(app,**options):
     query_status(b"",**options)
     app.add_middleware(StrictQueryBudget,**options)
     return app
+
+
+def query_key_policy(allowed,*,required=(),repeatable=()):
+    if any(not isinstance(v,(tuple,list,set,frozenset)) or len(v)>1000 or any(not isinstance(k,str) or not k for k in v) for v in (allowed,required,repeatable)):raise ValueError('Invalid query schema')
+    a,b,c=map(frozenset,(allowed,required,repeatable))
+    if not b|c<=a:raise ValueError('Unknown schema field')
+    return a,b,c
+
+
+def query_schema_parse(query,allowed,*,required=(),repeatable=(),**limits):
+    a,b,c=query_key_policy(allowed,required=required,repeatable=repeatable);pairs=parse_query(query,**limits);counts=query_counts(pairs)
+    if not counts.keys()<=a or not b<=counts.keys() or any(n>1 and k not in c for k,n in counts.items()):raise ValueError('Query schema mismatch')
+    return pairs
+
+
+def query_schema_values(query,allowed,*,required=(),repeatable=(),**limits):
+    pairs=query_schema_parse(query,allowed,required=required,repeatable=repeatable,**limits);result={}
+    for k,v in pairs:
+        if k in repeatable:result.setdefault(k,[]).append(v)
+        else:result[k]=v
+    return result
+
+
+def query_schema_status(query,allowed,**options):
+    if len(query)>options.get('max_bytes',8192):return 414
+    try:query_schema_parse(query,allowed,**options)
+    except (ValueError,UnicodeError):return 400
+    return None
+
+
+def query_schema_report(query,allowed,**options):
+    status=query_schema_status(query,allowed,**options)
+    return {**query_metrics(query),'status':status,'accepted':status is None}
+
+
+def query_schema_dependency(allowed,**options):
+    from fastapi import Request,HTTPException
+    query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()))
+    async def check(request:Request):
+        raw=request.scope.get('query_string',b'');status=query_schema_status(raw,allowed,**options)
+        if status:raise HTTPException(status,'Invalid query',headers={'Cache-Control':'no-store'})
+        return query_schema_values(raw,allowed,**options)
+    return check
+
+
+def query_schema_middleware(app,allowed,**options):
+    query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()))
+    async def wrapped(scope,receive,send):
+        if scope.get('type')=='http':
+            status=query_schema_status(scope.get('query_string',b''),allowed,**options)
+            if status:return await PlainTextResponse('Invalid query',status_code=status,headers={'Cache-Control':'no-store'})(scope,receive,send)
+        await app(scope,receive,send)
+    return wrapped
+
+
+def query_schema_transform(query,allowed,transforms,**options):
+    from .orm_tools import sync_call
+    values=query_schema_values(query,allowed,**options)
+    if not isinstance(transforms,dict) or not transforms.keys()<=set(allowed) or any(not callable(v) for v in transforms.values()):raise ValueError('Invalid transforms')
+    return {k:sync_call(transforms[k],v) if k in transforms else v for k,v in values.items()}
+
+
+def query_schema_restrict(allowed,requested,*,required=()):
+    a,b,_=query_key_policy(allowed,required=required)
+    if not isinstance(requested,(list,tuple)) or not b<=set(requested)<=a:raise ValueError('Invalid restriction')
+    return tuple(dict.fromkeys(requested))
+
+
+def query_schema_factory(allowed,**options):
+    a,b,c=query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()));limits={k:v for k,v in options.items() if k not in ('required','repeatable')}
+    return lambda query:query_schema_values(query,a,required=b,repeatable=c,**limits)
