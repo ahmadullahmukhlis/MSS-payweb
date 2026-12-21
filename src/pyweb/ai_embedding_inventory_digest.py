@@ -36,3 +36,59 @@ def verify_embedding_digest(records,expected,*,dimension,maximum=1000,max_bytes=
     if actual["count"]!=expected["count"] or not hmac.compare_digest(actual["sha256"],expected["sha256"]):
         raise ValueError("Embedding inventory mismatch")
     return actual
+
+
+def embedding_inventory(records,*,dimension,maximum=1000,max_bytes=1048576):
+    from copy import deepcopy
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError('Invalid inventory limit')
+    rows=tuple(islice(records,maximum+1));embedding_digest(rows,dimension=dimension,maximum=maximum,max_bytes=max_bytes)
+    return {v['id']:deepcopy(v) for v in rows}
+
+
+def embedding_record_digests(records,*,dimension,maximum=1000,max_bytes=1048576):
+    rows=embedding_inventory(records,dimension=dimension,maximum=maximum,max_bytes=max_bytes)
+    return {k:embedding_digest([v],dimension=dimension,max_bytes=max_bytes)['sha256'] for k,v in rows.items()}
+
+
+def embedding_inventory_delta(before,after,**limits):
+    a,b=(embedding_record_digests(v,**limits) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])),'unchanged':tuple(sorted(k for k in a.keys()&b.keys() if a[k]==b[k]))}
+
+
+def embedding_inventory_subset(records,identities,**limits):
+    rows=embedding_inventory(records,**limits)
+    if not isinstance(identities,(list,tuple)) or len(set(identities))!=len(identities) or not set(identities)<=rows.keys():raise ValueError('Invalid selection')
+    return tuple(rows[k] for k in identities)
+
+
+def embedding_inventory_merge(left,right,**limits):
+    a,b=(embedding_inventory(v,**limits) for v in (left,right))
+    if a.keys()&b.keys():raise ValueError('Duplicate identity')
+    return tuple(embedding_inventory((*a.values(),*b.values()),**limits).values())
+
+
+def embedding_inventory_manifest(records,**limits):
+    rows=embedding_inventory(records,**limits)
+    return {'inventory':embedding_digest(rows.values(),**limits),'records':embedding_record_digests(rows.values(),**limits)}
+
+
+def embedding_verify_manifest(records,manifest,**limits):
+    if not isinstance(manifest,dict) or set(manifest)!={'inventory','records'}:raise ValueError('Invalid manifest')
+    actual=embedding_inventory_manifest(records,**limits)
+    if actual!=manifest:raise ValueError('Inventory mismatch')
+    return actual['inventory']
+
+
+def embedding_manifest_json(records,**limits):
+    return json.dumps(embedding_inventory_manifest(records,**limits),sort_keys=True,separators=(',',':'))
+
+
+def embedding_manifest_changes(before,after,**limits):
+    delta=embedding_inventory_delta(before,after,**limits)
+    return {'upsert':tuple(sorted((*delta['added'],*delta['changed']))),'delete':delta['removed'],'unchanged':delta['unchanged']}
+
+
+def embedding_manifest_require_no_removals(before,after,**limits):
+    plan=embedding_manifest_changes(before,after,**limits)
+    if plan['delete']:raise ValueError('Unexpected embedding removals')
+    return plan
