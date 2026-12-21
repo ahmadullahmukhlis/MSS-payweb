@@ -70,3 +70,54 @@ class ViewComposers:
         with self._lock:
             self._shared.clear()
             self._composers.clear()
+
+    def has_shared(self,key):
+        with self._lock: return key in self._shared
+
+    def shared_keys(self):
+        with self._lock: return tuple(self._shared)
+
+    def shared_value(self,key,default=None):
+        with self._lock: return deepcopy(self._shared.get(key,default))
+
+    def forget_shared_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>100 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid shared keys')
+        with self._lock: return sum(self.forget_shared(k) for k in dict.fromkeys(keys))
+
+    def composer_count(self,name):
+        if name!='*': _view(name)
+        with self._lock: return len(self._composers.get(name,()))
+
+    def has_composer(self,name,callback=None):
+        if name!='*': _view(name)
+        with self._lock:
+            entries=self._composers.get(name,())
+            return bool(entries) if callback is None else any(x is callback for x in entries)
+
+    def remove_composer(self,name,callback):
+        if name!='*': _view(name)
+        with self._lock:
+            entries=self._composers.get(name,[])
+            for i,entry in enumerate(entries):
+                if entry is callback:
+                    del entries[i]
+                    if not entries: self._composers.pop(name,None)
+                    return True
+            return False
+
+    def composer_many(self,names,callback):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or not callable(callback): raise ValueError('Invalid composer registration')
+        checked=tuple(name if name=='*' else _view(name) for name in names)
+        if len(set(checked))!=len(checked): raise ValueError('Duplicate view names')
+        with self._lock:
+            for name in checked: self.composer(name,callback)
+        return self
+
+    def composer_catalog(self):
+        with self._lock: return {name:len(items) for name,items in self._composers.items()}
+
+    def clear_composers(self):
+        with self._lock:
+            count=sum(map(len,self._composers.values()))
+            self._composers.clear()
+            return count
