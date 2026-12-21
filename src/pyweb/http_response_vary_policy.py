@@ -126,3 +126,75 @@ def vary_private(response):
 def vary_negotiated(response,*,language=False,encoding=False):
     if type(language) is not bool or type(encoding) is not bool:raise ValueError('Invalid negotiation policy')
     return merge_vary(response,'Accept',*(['Accept-Language'] if language else []),*(['Accept-Encoding'] if encoding else []))
+
+def vary_scope_fields(scope,fields):
+    from itertools import islice
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
+    wanted=tuple(dict.fromkeys(validate_field(f) for f in fields))
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    result={k:[] for k in wanted}
+    for name,value in rows:
+        if not isinstance(name,bytes) or not isinstance(value,bytes): raise ValueError("Invalid ASGI headers")
+        key=name.decode("ascii").lower()
+        if key in result: result[key].append(value.decode("latin-1"))
+    return {k:tuple(v) for k,v in result.items()}
+
+def vary_asgi_message(message,fields):
+    from starlette.responses import Response
+    if message.get("type")!="http.response.start": return message
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
+    response=Response()
+    response.raw_headers=list(message.get("headers",[]))
+    merge_vary(response,*fields)
+    return {**message,"headers":response.raw_headers}
+
+def vary_scope_sensitive(scope):
+    rows=vary_scope_fields(scope,["Authorization","Cookie"])
+    return bool(rows["authorization"] or rows["cookie"])
+
+def vary_private_message(message):
+    if message.get("type")!="http.response.start": return message
+    from .http_no_store_dependency import rewrite_headers
+    return vary_asgi_message({**message,"headers":rewrite_headers(message.get("headers",[]))},["Authorization","Cookie"])
+
+def vary_middleware(app,fields,*,predicate=None):
+    if not callable(app) or (predicate is not None and not callable(predicate)): raise TypeError("Invalid middleware")
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
+    fields=tuple(validate_field(f) for f in fields)
+    async def wrapped(scope,receive,send):
+        if scope.get("type")!="http" or (predicate is not None and predicate(scope) is not True): return await app(scope,receive,send)
+        async def observed(message): await send(vary_asgi_message(message,fields))
+        return await app(scope,receive,observed)
+    return wrapped
+
+def vary_sensitive_middleware(app):
+    if not callable(app): raise TypeError("Expected ASGI app")
+    async def wrapped(scope,receive,send):
+        if scope.get("type")!="http" or not vary_scope_sensitive(scope): return await app(scope,receive,send)
+        async def observed(message): await send(vary_private_message(message))
+        return await app(scope,receive,observed)
+    return wrapped
+
+def vary_policy_report(response,required):
+    if not isinstance(required,(list,tuple)) or len(required)>100: raise ValueError("Invalid required fields")
+    fields=vary_fields(response)
+    missing=tuple(k for k in dict.fromkeys(validate_field(f) for f in required) if fields!=("*",) and k not in fields)
+    return {"fields":fields,"missing":missing,"reusable":fields!=("*",)}
+
+def vary_response_has_set_cookie(response):
+    return bool(response.headers.getlist("set-cookie"))
+
+def vary_response_reusable(response,*,shared=False):
+    if type(shared) is not bool: raise ValueError("Invalid cache type")
+    directives={v.strip().lower().split("=",1)[0] for line in response.headers.getlist("Cache-Control") for v in line.split(",")}
+    return vary_is_reusable(response) and "no-store" not in directives and (not shared or ("private" not in directives and not vary_response_has_set_cookie(response) and not varies_on(response,"Authorization") and not varies_on(response,"Cookie")))
+
+def vary_policy_apply(response,fields,*,shared=False):
+    if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
+    if type(shared) is not bool: raise ValueError("Invalid cache type")
+    merge_vary(response,*fields)
+    if shared and not vary_response_reusable(response,shared=True):
+        from .http_no_store_dependency import apply_no_store
+        return apply_no_store(response)
+    return response
