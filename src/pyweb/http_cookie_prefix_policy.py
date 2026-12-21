@@ -57,3 +57,56 @@ def host_cookie_name(name):
 def secure_cookie_name(name):
     if not isinstance(name,str) or name.lower().startswith(("__host-","__secure-")): raise ValueError("Expected unprefixed name")
     return validate_cookie_prefix("__Secure-"+name,secure=True)
+
+def auth_cookie_attributes(name,*,samesite='lax'):
+    name=validate_cookie_prefix(name,secure=True,path='/',domain=None)
+    if not name.lower().startswith('__host-') or len(name)<=7: raise ValueError('Host-prefixed name required')
+    return cookie_attributes(name,secure=True,httponly=True,path='/',domain=None,samesite=samesite)
+
+def auth_cookie_set(response,name,value,*,max_age=None,samesite='lax'):
+    return secure_set_cookie(response,name,value,max_age=max_age,**auth_cookie_attributes(name,samesite=samesite))
+
+def auth_cookie_delete(response,name,*,samesite='lax'):
+    return secure_delete_cookie(response,name,**auth_cookie_attributes(name,samesite=samesite))
+
+def cookie_request_pairs(header,*,maximum=100):
+    if not isinstance(header,str) or len(header)>16384 or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid cookie header')
+    result={}
+    for part in header.split(';'):
+        if not part.strip(): continue
+        name,sep,value=part.strip().partition('=')
+        if not sep or name in result or len(result)>=maximum: raise ValueError('Invalid or duplicate cookie')
+        validate_cookie_prefix(name,secure=True,path='/');result[name]=cookie_value(value)
+    return result
+
+def cookie_request_value(header,name):
+    validate_cookie_prefix(name,secure=True,path='/')
+    return cookie_request_pairs(header).get(name)
+
+def cookie_header_inventory(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected headers')
+    rows=tuple(islice(values,33))
+    if len(rows)>32 or any(not isinstance(v,str) for v in rows): raise ValueError('Invalid headers')
+    return cookie_request_pairs('; '.join(rows))
+
+def cookie_require_value(values,name):
+    validate_cookie_prefix(name,secure=True,path='/');value=cookie_header_inventory(values).get(name)
+    if not value: raise PermissionError('Cookie unavailable')
+    return value
+
+def cookie_match(values,name,expected):
+    import hmac
+    cookie_value(expected);value=cookie_header_inventory(values).get(name)
+    return value is not None and hmac.compare_digest(value,expected)
+
+def cookie_names(values):
+    return tuple(cookie_header_inventory(values))
+
+def auth_cookie_dependency(name):
+    from fastapi import Request,HTTPException
+    auth_cookie_attributes(name)
+    def dependency(request:Request):
+        try: return cookie_require_value(request.headers.getlist('cookie'),name)
+        except (ValueError,PermissionError): raise HTTPException(401,'Authentication required',headers={'Cache-Control':'no-store'}) from None
+    return dependency
