@@ -67,3 +67,80 @@ def host_policy_report(hosts):
     patterns=normalize_hosts(hosts)
     return {"exact":tuple(p for p in patterns if not p.startswith("*.")),"wildcards":tuple(p for p in patterns if p.startswith("*.")),"count":len(patterns)}
 
+def parse_host_authority(value):
+    if not isinstance(value,str) or not value or len(value)>260 or value.count(":")>1:
+        raise ValueError("Invalid DNS authority")
+    hostname,separator,port=value.partition(":")
+    hostname=normalize_hostname(hostname)
+    if not separator:return hostname,None
+    if not port.isascii() or not port.isdigit() or len(port)>5 or not 1<=int(port)<=65535:
+        raise ValueError("Invalid port")
+    return hostname,int(port)
+
+
+def host_authority_header(headers):
+    values=[]
+    for key,value in islice(headers,101):
+        if not isinstance(key,bytes) or not isinstance(value,bytes):raise ValueError("Invalid header")
+        if key.lower()==b"host":values.append(value.decode("ascii"))
+    if len(values)!=1:raise ValueError("Expected one Host header")
+    return parse_host_authority(values[0])
+
+
+def host_port_inventory(ports):
+    if isinstance(ports,(str,bytes)):raise ValueError("Expected port collection")
+    rows=tuple(islice(ports,101))
+    if not rows or len(rows)>100 or any(type(p) is not int or not 1<=p<=65535 for p in rows):
+        raise ValueError("Invalid ports")
+    return tuple(dict.fromkeys(rows))
+
+
+def host_effective_port(port,scheme):
+    if scheme not in ("http","https"):raise ValueError("Invalid scheme")
+    if port is None:return 443 if scheme=="https" else 80
+    if type(port) is not int or not 1<=port<=65535:raise ValueError("Invalid port")
+    return port
+
+
+def host_authority_allowed(authority,hosts,ports,*,scheme="https"):
+    host,port=parse_host_authority(authority)
+    return host_allowed(host,hosts) and host_effective_port(port,scheme) in host_port_inventory(ports)
+
+
+def require_host_authority(authority,hosts,ports,*,scheme="https"):
+    if not host_authority_allowed(authority,hosts,ports,scheme=scheme):
+        raise PermissionError("Authority denied")
+    return parse_host_authority(authority)
+
+
+def host_authority_report(authority,hosts,ports,*,scheme="https"):
+    host,port=parse_host_authority(authority)
+    report=host_report(host,hosts);effective=host_effective_port(port,scheme)
+    port_allowed=effective in host_port_inventory(ports)
+    return {**report,"port":effective,"port_allowed":port_allowed,"allowed":report["allowed"] and port_allowed}
+
+
+def host_scope_report(scope,hosts,ports):
+    if scope.get("type") not in ("http","websocket"):raise ValueError("Unsupported scope")
+    hostname,port=host_authority_header(scope.get("headers",()))
+    scheme={"ws":"http","wss":"https"}.get(scope.get("scheme"),scope.get("scheme"))
+    return host_authority_report(hostname if port is None else f"{hostname}:{port}",hosts,ports,scheme=scheme)
+
+
+def require_host_scope(scope,hosts,ports):
+    report=host_scope_report(scope,hosts,ports)
+    if not report["allowed"]:raise PermissionError("Authority denied")
+    return report
+
+
+def host_authority_guard(app,hosts,ports):
+    from starlette.responses import PlainTextResponse
+    hosts=normalize_hosts(hosts);ports=host_port_inventory(ports)
+    async def guarded(scope,receive,send):
+        if scope.get("type") not in ("http","websocket"):return await app(scope,receive,send)
+        try:require_host_scope(scope,hosts,ports)
+        except (ValueError,PermissionError):
+            if scope["type"]=="websocket":return await send({"type":"websocket.close","code":1008})
+            return await PlainTextResponse("Invalid host",status_code=400)(scope,receive,send)
+        return await app(scope,receive,send)
+    return guarded
