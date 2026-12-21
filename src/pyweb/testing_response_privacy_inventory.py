@@ -99,3 +99,65 @@ def privacy_assert_response_budget(responses,*,max_total,maximum=100):
 def privacy_test_callback(markers,*,encoded=True):
     values=privacy_markers(markers)
     return lambda responses:assert_private_responses(responses,values,encoded=encoded)
+
+def privacy_marker_variants(markers,*,encoded=True):
+    import json
+    from urllib.parse import quote_plus
+    from base64 import urlsafe_b64encode
+    if type(encoded) is not bool: raise ValueError('Invalid encoding policy')
+    values=set(privacy_markers(markers))
+    if encoded:
+        for v in tuple(values):
+            values.update((quote(v,safe=''),quote_plus(v),b64encode(v.encode()).decode(),urlsafe_b64encode(v.encode()).decode().rstrip('='),json.dumps(v,ensure_ascii=True)[1:-1]))
+    return tuple(sorted(values))
+
+def privacy_response_components(response,*,maximum=1048576):
+    if type(maximum) is not int or not 1<=maximum<=10485760 or not isinstance(response.content,bytes) or len(response.content)>maximum: raise ValueError('Response budget exceeded')
+    headers=response.headers;items=headers.multi_items() if callable(getattr(headers,'multi_items',None)) else headers.items();rows=tuple(islice(items,1001))
+    if len(rows)>1000 or any(not isinstance(k,str) or not isinstance(v,str) for k,v in rows): raise ValueError('Invalid headers')
+    if sum(len(k.encode())+len(v.encode()) for k,v in rows)>maximum: raise ValueError('Header budget exceeded')
+    return response.content,rows
+
+def privacy_marker_locations(response,markers,*,encoded=True,maximum=1048576):
+    variants=privacy_marker_variants(markers,encoded=encoded);body,headers=privacy_response_components(response,maximum=maximum)
+    locations=[]
+    if any(v.encode() in body for v in variants): locations.append('body')
+    if any(v in k or v in value for k,value in headers for v in variants): locations.append('headers')
+    return tuple(locations)
+
+def privacy_require_marker_free(response,markers,**options):
+    if privacy_marker_locations(response,markers,**options): raise AssertionError('Synthetic secret exposed')
+    return True
+
+def privacy_marker_report(responses,markers,*,maximum=100,encoded=True,max_body_bytes=1048576):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid response budget')
+    rows=tuple(islice(responses,maximum+1));markers=privacy_markers(markers)
+    if len(rows)>maximum: raise ValueError('Response budget exceeded')
+    return tuple({'index':i,'locations':privacy_marker_locations(v,markers,encoded=encoded,maximum=max_body_bytes)} for i,v in enumerate(rows))
+
+def privacy_require_marker_batch(responses,markers,**options):
+    rows=privacy_marker_report(responses,markers,**options)
+    if any(v['locations'] for v in rows): raise AssertionError('Synthetic secret exposed')
+    return len(rows)
+
+def privacy_no_store_report(responses,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid budget')
+    rows=tuple(islice(responses,maximum+1))
+    if len(rows)>maximum: raise ValueError('Response budget exceeded')
+    return tuple(i for i,v in enumerate(rows) if 'no-store' not in {s.strip().lower() for s in v.headers.get('cache-control','').split(',')})
+
+def privacy_require_sensitive_responses(responses,markers,*,maximum=100,**options):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid budget')
+    rows=tuple(islice(responses,maximum+1))
+    if len(rows)>maximum: raise ValueError('Response budget exceeded')
+    if privacy_no_store_report(rows,maximum=maximum): raise AssertionError('Missing no-store')
+    return privacy_require_marker_batch(rows,markers,maximum=maximum,**options)
+
+def privacy_marker_summary(responses,markers,**options):
+    rows=privacy_marker_report(responses,markers,**options)
+    return {'responses':len(rows),'unsafe':tuple(v['index'] for v in rows if v['locations']),'safe':sum(not v['locations'] for v in rows)}
+
+def privacy_require_header_value(response,name,value):
+    if not isinstance(name,str) or not name or not isinstance(value,str): raise ValueError('Invalid header expectation')
+    if response.headers.get(name)!=value: raise AssertionError('Unexpected header value')
+    return True
