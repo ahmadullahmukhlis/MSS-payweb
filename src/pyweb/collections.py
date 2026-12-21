@@ -662,3 +662,41 @@ class LazyCollection:
 
     def collect(self):return Collection(self)
     def all(self):return list(self)
+
+    def map_indexed(self,callback):
+        return LazyCollection(callback(i,v) for i,v in enumerate(self))
+
+    def filter_indexed(self,callback):
+        return LazyCollection(v for i,v in enumerate(self) if callback(i,v))
+
+    def nth(self,step,offset=0):
+        return LazyCollection(islice(self,_count(offset),None,_count(step,positive=True)))
+
+    def pairwise(self):
+        from itertools import pairwise
+        return LazyCollection(pairwise(self))
+
+    def take_until(self,predicate):
+        from itertools import takewhile
+        return LazyCollection(takewhile(lambda v:not predicate(v),self))
+
+    def skip_until(self,predicate):
+        from itertools import dropwhile
+        return LazyCollection(dropwhile(lambda v:not predicate(v),self))
+
+    def window_sums(self,size,step=1):
+        return self.sliding(size,step).map(sum)
+
+    def where_null(self,key):
+        return self.filter(lambda v:data_get(v,key) is None)
+
+    def where_not_null(self,key):
+        return self.filter(lambda v:data_get(v,key) is not None)
+
+    def bounded(self,maximum):
+        maximum=_count(maximum)
+        def items():
+            for i,value in enumerate(self):
+                if i>=maximum: raise ValueError('Collection exceeds budget')
+                yield value
+        return LazyCollection(items())
