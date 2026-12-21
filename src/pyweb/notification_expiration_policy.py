@@ -114,3 +114,42 @@ def expiry_dispatch(expiry,now,send,defer,*,estimate=timedelta(0)):
     candidate=expiry_delivery_at(expiry,now,estimate=estimate)
     if candidate is None: return None
     return sync_call(send) if expiry.active(now) else sync_call(defer,candidate)
+
+def expiry_remaining_seconds(expiry,now):
+    return expiry.remaining(now).total_seconds()
+
+def expiry_age_seconds(expiry,now):
+    return expiry.age(now).total_seconds()
+
+def expiry_fraction(expiry,now):
+    return min(1.0,expiry.age(now)/expiry.ttl)
+
+def expiry_latest_start(expiry,estimate):
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError("Invalid estimate")
+    candidate=expiry.expires_at-estimate
+    return candidate if candidate>expiry.created_at.astimezone(timezone.utc) else None
+
+def expiry_slack(expiry,now,estimate):
+    candidate=expiry_delivery_at(expiry,now,estimate=estimate)
+    return None if candidate is None else (expiry.expires_at-candidate-estimate).total_seconds()
+
+def expiry_estimated_batch(expiries,estimates,now):
+    expiry_batch_states(expiries,now)
+    if not isinstance(estimates,dict) or estimates.keys()!=expiries.keys(): raise ValueError("Missing estimates")
+    return {k:expiry_delivery_at(v,now,estimate=estimates[k]) for k,v in expiries.items()}
+
+def expiry_estimated_order(expiries,estimates,now):
+    rows=expiry_estimated_batch(expiries,estimates,now)
+    return tuple(sorted((k for k,v in rows.items() if v is not None and expiries[k].active(now)),key=lambda k:expiry_slack(expiries[k],now,estimates[k])))
+
+def expiry_next_delivery(expiries,estimates,now):
+    rows=expiry_estimated_batch(expiries,estimates,now)
+    return min((v for v in rows.values() if v is not None),default=None)
+
+def expiry_batch_documents(expiries):
+    if not isinstance(expiries,dict) or len(expiries)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,NotificationExpiry) for k,v in expiries.items()): raise ValueError("Invalid expiry inventory")
+    return {k:v.as_dict() for k,v in expiries.items()}
+
+def expiry_batch_from_documents(rows):
+    if not isinstance(rows,dict) or len(rows)>1000 or any(not isinstance(k,str) or not k for k in rows): raise ValueError("Invalid expiry inventory")
+    return {k:NotificationExpiry.from_dict(v) for k,v in rows.items()}
