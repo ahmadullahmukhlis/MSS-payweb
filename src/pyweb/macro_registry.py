@@ -63,3 +63,67 @@ class Macros:
         from inspect import isawaitable
         result=self.resolve(name)(*args,**kwargs)
         return await result if isawaitable(result) else result
+
+    def count(self):
+        with self._lock:
+            return len(self._callbacks)
+
+    def snapshot(self):
+        with self._lock:
+            return dict(self._callbacks)
+
+    def missing(self, *names):
+        with self._lock:
+            return tuple(n for n in dict.fromkeys(map(_name, names)) if n not in self._callbacks)
+
+    def clone(self):
+        result = Macros()
+        result._callbacks.update(self.snapshot())
+        return result
+
+    def select(self, *names):
+        result = Macros()
+        with self._lock:
+            result._callbacks.update({n: self._callbacks[_name(n)] for n in names})
+        return result
+
+    def rename(self, old, new):
+        old, new = _name(old), _name(new)
+        with self._lock:
+            if old not in self._callbacks:
+                raise KeyError(old)
+            if old != new and new in self._callbacks:
+                raise ValueError("Duplicate macro")
+            self._callbacks = {new if k == old else k: v for k, v in self._callbacks.items()}
+        return self
+
+    def forget_many(self, *names):
+        names = tuple(dict.fromkeys(map(_name, names)))
+        with self._lock:
+            return sum(self._callbacks.pop(n, None) is not None for n in names)
+
+    def compare_and_replace(self, name, expected, replacement):
+        name = _name(name)
+        if not callable(expected) or not callable(replacement):
+            raise TypeError("Expected callbacks")
+        with self._lock:
+            if self._callbacks.get(name) is not expected:
+                return False
+            self._callbacks[name] = replacement
+            return True
+
+    def resolve_or(self, name, default):
+        if not callable(default):
+            raise TypeError("Expected fallback callback")
+        with self._lock:
+            return self._callbacks.get(_name(name), default)
+
+    def merge(self, other, *, replace=False):
+        if not isinstance(other, Macros) or type(replace) is not bool:
+            raise TypeError("Invalid registry merge")
+        incoming = other.snapshot()
+        with self._lock:
+            if not replace and self._callbacks.keys() & incoming.keys():
+                raise ValueError("Duplicate macro")
+            self._callbacks.update(incoming)
+        return self
