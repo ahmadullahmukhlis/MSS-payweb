@@ -456,6 +456,63 @@ class Collection:
     def window_sums(self,size,step=1):
         return Collection(sum(window) for window in self.sliding(size,step))
 
+    def take_until(self, predicate):
+        """Return items before the first matching item."""
+        from itertools import takewhile
+        return Collection(takewhile(lambda value: not predicate(value), self))
+
+    def skip_until(self, predicate):
+        """Return items starting with the first matching item."""
+        from itertools import dropwhile
+        return Collection(dropwhile(lambda value: not predicate(value), self))
+
+    def when(self, condition, callback, otherwise=None):
+        """Apply a synchronous collection transformation conditionally."""
+        from .orm_tools import sync_call
+        if type(condition) is not bool or not callable(callback) or (otherwise is not None and not callable(otherwise)):
+            raise TypeError('Invalid conditional transformation')
+        action = callback if condition else otherwise
+        if action is None:
+            return self
+        result = sync_call(action, self)
+        if not isinstance(result, Collection):
+            raise TypeError('Expected Collection')
+        return result
+
+    def unless(self, condition, callback, otherwise=None):
+        if type(condition) is not bool:
+            raise TypeError('Expected bool')
+        return self.when(not condition, callback, otherwise)
+
+    def search(self, predicate, default=None):
+        """Return the index of the first matching value."""
+        return next((index for index, value in enumerate(self) if predicate(value)), default)
+
+    def where_strict(self, key, expected):
+        missing = object()
+        def matches(item):
+            value = data_get(item, key, missing)
+            return value is not missing and type(value) is type(expected) and value == expected
+        return self.filter(matches)
+
+    def where_missing(self, key):
+        missing = object()
+        return self.filter(lambda item: data_get(item, key, missing) is missing)
+
+    def where_present(self, key):
+        missing = object()
+        return self.filter(lambda item: data_get(item, key, missing) is not missing)
+
+    def lazy(self):
+        """Create a fresh single-pass lazy view of this immutable snapshot."""
+        return LazyCollection(self)
+
+    def zip_longest(self, *sources, fillvalue=None):
+        """Align finite sequences without discarding unmatched tails."""
+        from itertools import zip_longest
+        return Collection(zip_longest(self, *sources, fillvalue=fillvalue))
+
+
 def collect(items=()):return Collection(items)
 
 
