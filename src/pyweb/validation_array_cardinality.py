@@ -7,3 +7,51 @@ def array_cardinality(value, *, minimum=0, maximum=1000, item_rule=None):
     if not isinstance(value,Sequence) or isinstance(value,(str,bytes,bytearray)):
         return False
     return minimum<=len(value)<=maximum and (item_rule is None or all(item_rule(item) for item in value))
+
+def array_exact(value,count,*,item_rule=None):
+    return array_cardinality(value,minimum=count,maximum=count,item_rule=item_rule)
+
+def array_nonempty(value,*,maximum=1000):
+    return array_cardinality(value,minimum=1,maximum=maximum)
+
+def array_distinct(value,*,key=None,maximum=1000):
+    if key is not None and not callable(key): raise TypeError('Expected key callback')
+    if not array_cardinality(value,maximum=maximum): return False
+    seen=set()
+    for item in value:
+        k=item if key is None else key(item)
+        try:
+            if k in seen: return False
+            seen.add(k)
+        except TypeError: raise ValueError('Distinct keys must be hashable') from None
+    return True
+
+def array_contains_all(value,required,*,maximum=1000):
+    if not array_cardinality(required,maximum=maximum): raise ValueError('Invalid required values')
+    return array_cardinality(value,maximum=maximum) and all(item in value for item in required)
+
+def array_contains_any(value,required,*,maximum=1000):
+    if not array_cardinality(required,maximum=maximum): raise ValueError('Invalid required values')
+    return array_cardinality(value,maximum=maximum) and any(item in value for item in required)
+
+def array_matches_count(value,rule,*,minimum=0,maximum=1000):
+    if not callable(rule) or type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=1000: raise ValueError('Invalid match policy')
+    return array_cardinality(value,maximum=1000) and minimum<=sum(rule(v) is True for v in value)<=maximum
+
+def array_tuple_rules(value,rules):
+    if not isinstance(rules,(tuple,list)) or len(rules)>1000 or any(not callable(r) for r in rules): raise ValueError('Invalid positional rules')
+    return array_exact(value,len(rules)) and all(rule(item) is True for rule,item in zip(rules,value))
+
+def array_sorted(value,*,key=None,reverse=False,strict=False,maximum=1000):
+    if (key is not None and not callable(key)) or type(reverse) is not bool or type(strict) is not bool: raise ValueError('Invalid sort policy')
+    if not array_cardinality(value,maximum=maximum): return False
+    rows=list(value) if key is None else [key(x) for x in value]
+    return all((a>b if strict else a>=b) if reverse else (a<b if strict else a<=b) for a,b in zip(rows,rows[1:]))
+
+def array_invalid_indices(value,rule,*,maximum=1000):
+    if not callable(rule) or not array_cardinality(value,maximum=maximum): raise ValueError('Invalid array rule')
+    return tuple(i for i,item in enumerate(value) if rule(item) is not True)
+
+def array_require(value,**policy):
+    if not array_cardinality(value,**policy): raise ValueError('Array cardinality or item rule failed')
+    return tuple(value)
