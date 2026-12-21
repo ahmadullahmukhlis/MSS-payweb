@@ -286,6 +286,51 @@ class Query:
     def where_not_null_all(self,names):
         return self.filter(*(attr.is_not(None) for attr in self._selected_columns(names)))
 
+    def where_not_null_any(self, names):
+        from sqlalchemy import or_
+        return self.filter(or_(*(attr.is_not(None) for attr in self._selected_columns(names))))
+
+    def where_true(self, name):
+        from .orm_tools import column
+        return self.filter(column(self.model,name).is_(True))
+
+    def where_false(self, name):
+        from .orm_tools import column
+        return self.filter(column(self.model,name).is_(False))
+
+    def where_empty_string(self, name):
+        from .orm_tools import column
+        return self.filter(column(self.model,name)=='')
+
+    def where_not_empty_string(self, name):
+        from .orm_tools import column
+        return self.filter(column(self.model,name)!='')
+
+    def where_lower_equal(self, name, value):
+        from .orm_tools import column
+        if not isinstance(value,str): raise TypeError('Expected string')
+        return self.filter(func.lower(column(self.model,name))==func.lower(value))
+
+    def where_length_between(self, name, minimum, maximum):
+        from .orm_tools import column
+        if any(type(v) is not int for v in (minimum,maximum)) or not 0<=minimum<=maximum:
+            raise ValueError('Invalid length range')
+        return self.filter(func.length(column(self.model,name)).between(minimum,maximum))
+
+    def where_distinct_from(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model,name).is_distinct_from(value))
+
+    def where_not_distinct_from(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model,name).is_not_distinct_from(value))
+
+    def where_modulo(self, name, divisor, remainder=0):
+        from .orm_tools import column
+        if type(divisor) is not int or divisor<=0 or type(remainder) is not int or not 0<=remainder<divisor:
+            raise ValueError('Invalid modulo condition')
+        return self.filter(column(self.model,name)%divisor==remainder)
+
     def pluck_tuples(self,names):
         attrs=self._selected_columns(names)
         stmt=self._select().with_only_columns(*attrs,maintain_column_froms=True)
