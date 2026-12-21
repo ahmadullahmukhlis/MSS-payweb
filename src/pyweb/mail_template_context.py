@@ -63,3 +63,87 @@ def context_json(values,*,max_bytes=65536):
     raw=dumps(template_context(values))
     if len(raw.encode('utf-8'))>max_bytes: raise ValueError('Context exceeds budget')
     return raw
+
+
+def context_schema(*,required=(),optional=(),defaults=None):
+    from .validation_mapping_keys import key_schema
+    r,o=key_schema(required,optional);values=template_context(defaults or {},allowed=r|o)
+    return {'required':tuple(sorted(r)),'optional':tuple(sorted(o)),'defaults':values}
+
+
+def context_apply_schema(values,schema):
+    if not isinstance(schema,dict) or set(schema)!={'required','optional','defaults'}: raise ValueError('Invalid context schema')
+    row=context_schema(**schema)
+    return template_context(values,required=row['required'],allowed=(*row['required'],*row['optional']),defaults=row['defaults'])
+
+
+def context_schema_errors(values,schema):
+    if not isinstance(values,Mapping): raise TypeError('Expected mapping')
+    row=context_schema(**schema);merged={**row['defaults'],**values}
+    return {'missing':context_missing(merged,row['required']),'unexpected':tuple(sorted(set(merged)-set((*row['required'],*row['optional']))))}
+
+
+def context_checked(values,schema,validators):
+    from .orm_tools import sync_call
+    rows=context_apply_schema(values,schema)
+    if not isinstance(validators,Mapping) or not set(validators)<=set((*schema['required'],*schema['optional'])) or any(not callable(v) for v in validators.values()): raise ValueError('Invalid validators')
+    if any(k in validators and sync_call(validators[k],v) is not True for k,v in rows.items()): raise ValueError('Invalid template value')
+    return rows
+
+
+def context_template_fields(template):
+    import re
+    from string import Formatter
+    if not isinstance(template,str) or len(template)>65536: raise ValueError('Invalid template')
+    fields=[]
+    for literal,name,spec,conversion in Formatter().parse(template):
+        if name is None: continue
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}',name) or spec or conversion: raise ValueError('Only flat placeholders supported')
+        fields.append(name)
+        if len(fields)>1000: raise ValueError('Too many placeholders')
+    return tuple(dict.fromkeys(fields))
+
+
+def context_render_text(template,values,*,max_bytes=65536):
+    from string import Formatter
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576: raise ValueError('Invalid render budget')
+    fields=context_template_fields(template);rows=template_context(values,required=fields);out=[];total=0
+    for literal,name,_,_ in Formatter().parse(template):
+        part=literal
+        if name is not None:
+            value=rows[name]
+            if type(value) not in (str,int,float,bool): raise ValueError('Expected scalar template value')
+            if isinstance(value,str) and len(value)>max_bytes: raise ValueError('Template value too large')
+            part+=str(value)
+        total+=len(part.encode())
+        if total>max_bytes: raise ValueError('Rendered output exceeds budget')
+        out.append(part)
+    return ''.join(out)
+
+
+def context_render_html(template,values,*,max_bytes=65536):
+    from html import escape
+    fields=context_template_fields(template);rows=template_context(values,required=fields);escaped={}
+    for k in fields:
+        v=rows[k]
+        if type(v) not in (str,int,float,bool): raise ValueError('Expected scalar')
+        if isinstance(v,str) and len(v)>max_bytes: raise ValueError('Value too large')
+        escaped[k]=escape(str(v),quote=True)
+    return context_render_text(template,escaped,max_bytes=max_bytes)
+
+
+def context_render_subject(template,values):
+    result=context_render_text(template,values,max_bytes=512)
+    if not result or any(ord(c)<32 or ord(c)==127 for c in result): raise ValueError('Invalid rendered subject')
+    return result
+
+
+def context_render_message(subject,body,values,*,html=False,max_bytes=65536):
+    if type(html) is not bool: raise ValueError('Invalid rendering mode')
+    return {'subject':context_render_subject(subject,values),'body':(context_render_html if html else context_render_text)(body,values,max_bytes=max_bytes)}
+
+
+def context_renderer(schema,*,subject,body,html=False,max_bytes=65536):
+    row=context_schema(**schema);required=set((*row['required'],*row['optional']))
+    if not set((*context_template_fields(subject),*context_template_fields(body)))<=required: raise ValueError('Template references unknown context')
+    return lambda values:context_render_message(subject,body,context_apply_schema(values,row),html=html,max_bytes=max_bytes)
