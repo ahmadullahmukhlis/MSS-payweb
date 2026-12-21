@@ -50,3 +50,47 @@ class Fluent:
         result=sync_call(action,self)
         if not isinstance(result,Fluent): raise TypeError('Expected Fluent result')
         return result
+
+    def keys(self):
+        return tuple(self._values)
+
+    def has_all(self,*keys):
+        return all(k in self._values for k in keys)
+
+    def has_any(self,*keys):
+        return any(k in self._values for k in keys)
+
+    def get_path(self,path,default=None):
+        from .collections import data_get
+        return deepcopy(data_get(self._values,path,default))
+
+    def has_path(self,path):
+        from .collections import data_get
+        missing=object()
+        return data_get(self._values,path,missing) is not missing
+
+    def map_values(self,fn):
+        from .orm_tools import sync_call
+        return Fluent({k:sync_call(fn,deepcopy(v)) for k,v in self._values.items()})
+
+    def filter(self,predicate):
+        from .orm_tools import sync_call
+        return Fluent({k:v for k,v in self._values.items() if sync_call(predicate,k,deepcopy(v)) is True})
+
+    def rename(self,old,new):
+        if old not in self._values: raise KeyError(old)
+        if new!=old and new in self._values: raise ValueError('Duplicate key')
+        return Fluent({new if k==old else k:v for k,v in self._values.items()})
+
+    def unless(self,condition,callback,otherwise=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean')
+        return self.when(not condition,callback,otherwise)
+
+    def partition(self,predicate):
+        from .orm_tools import sync_call
+        yes={};no={}
+        for k,v in self._values.items():
+            match=sync_call(predicate,k,deepcopy(v))
+            if type(match) is not bool: raise TypeError('Expected boolean predicate')
+            (yes if match else no)[k]=v
+        return Fluent(yes),Fluent(no)
