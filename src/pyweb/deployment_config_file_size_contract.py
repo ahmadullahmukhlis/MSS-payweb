@@ -87,3 +87,50 @@ def require_config_digest(path,expected,**options):
     if config_digest(data)!=expected:
         raise ValueError("Configuration digest mismatch")
     return data
+
+def config_key_inventory(data):
+    if not isinstance(data,dict) or any(not isinstance(k,str) for k in data): raise ValueError('Expected config object')
+    return tuple(sorted(data))
+
+def config_missing_keys(data,required):
+    keys=set(config_key_inventory(data))
+    if not isinstance(required,(tuple,list)) or any(not isinstance(k,str) for k in required): raise ValueError('Invalid keys')
+    return tuple(k for k in dict.fromkeys(required) if k not in keys)
+
+def config_extra_keys(data,allowed):
+    if not isinstance(allowed,(tuple,list)) or any(not isinstance(k,str) for k in allowed): raise ValueError('Invalid keys')
+    return tuple(k for k in config_key_inventory(data) if k not in allowed)
+
+def config_type_report(data,types):
+    config_key_inventory(data)
+    if not isinstance(types,dict) or any(not isinstance(v,type) for v in types.values()): raise ValueError('Invalid type schema')
+    return {k:{'expected':t.__name__,'actual':type(data[k]).__name__ if k in data else None} for k,t in types.items() if k not in data or type(data[k]) is not t}
+
+def config_schema_report(data,*,required=(),allowed=None,types=None):
+    missing=config_missing_keys(data,required);extra=() if allowed is None else config_extra_keys(data,allowed);errors=config_type_report(data,{} if types is None else types)
+    return {'missing':missing,'extra':extra,'type_errors':errors,'valid':not (missing or extra or errors)}
+
+def config_select(data,keys):
+    if config_missing_keys(data,keys): raise ValueError('Missing config keys')
+    return {k:data[k] for k in keys}
+
+def config_canonical_bytes(data,*,max_bytes=262144):
+    config_key_inventory(data);validate_budget(max_bytes)
+    raw=json.dumps(data,sort_keys=True,allow_nan=False,separators=(',',':')).encode()
+    decode_config(raw,max_bytes=max_bytes)
+    return raw
+
+def config_defaults(data,defaults):
+    config_key_inventory(data);config_key_inventory(defaults)
+    return {**defaults,**data}
+
+def config_require_predicates(data,predicates):
+    from .orm_tools import sync_call
+    config_key_inventory(data)
+    if not isinstance(predicates,dict) or len(predicates)>100 or any(not callable(v) for v in predicates.values()): raise ValueError('Invalid predicates')
+    if any(k not in data or sync_call(fn,data[k]) is not True for k,fn in predicates.items()): raise ValueError('Config predicate failed')
+    return dict(data)
+
+def config_release_check(path,*,max_bytes=262144,required=(),allowed=None,types=None):
+    data=load_checked(path,max_bytes=max_bytes,required=required,allowed=allowed,types=types)
+    return {'keys':config_key_inventory(data),'digest':config_digest(data)}
