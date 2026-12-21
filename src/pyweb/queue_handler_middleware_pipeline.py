@@ -116,3 +116,91 @@ def result_middleware(transform):
 
 def pipeline_report(pipeline):
     return {"middleware_count":len(validate_middleware(pipeline.middleware)),"handler_callable":callable(pipeline.handler)}
+
+class AsyncJobPipeline:
+    def __init__(self,handler,middleware=()):
+        if not callable(handler):raise TypeError("Expected handler")
+        self.handler=handler;self.middleware=validate_middleware(middleware)
+
+    async def execute(self,payload):
+        import inspect
+        async def call(fn,*args):
+            value=fn(*args)
+            return await value if inspect.isawaitable(value) else value
+        async def invoke(index,value):
+            if index==len(self.middleware):return await call(self.handler,value)
+            used=False;active=True
+            async def proceed(next_value):
+                nonlocal used
+                if used or not active:raise RuntimeError("Continuation consumed or expired")
+                used=True
+                return await invoke(index+1,next_value)
+            try:return await call(self.middleware[index],value,proceed)
+            finally:active=False
+        return await invoke(0,payload)
+
+    def append(self,*middleware):
+        return AsyncJobPipeline(self.handler,(*self.middleware,*middleware))
+
+    def prepend(self,*middleware):
+        return AsyncJobPipeline(self.handler,(*middleware,*self.middleware))
+
+    async def timeout(self,payload,seconds):
+        import asyncio,math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:raise ValueError("Invalid timeout")
+        async with asyncio.timeout(seconds):return await self.execute(payload)
+
+    async def batch(self,payloads,*,maximum=100,concurrency=4):
+        import asyncio
+        if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid batch limits")
+        rows=tuple(islice(payloads,maximum+1))
+        if len(rows)>maximum:raise ValueError("Batch limit exceeded")
+        semaphore=asyncio.Semaphore(concurrency)
+        async def run(value):
+            async with semaphore:return await self.execute(value)
+        async with asyncio.TaskGroup() as group:tasks=[group.create_task(run(v)) for v in rows]
+        return tuple(t.result() for t in tasks)
+
+def async_authorize_middleware(authorize):
+    import inspect
+    if not callable(authorize):raise TypeError("Expected authorization")
+    async def middleware(payload,proceed):
+        decision=authorize(payload)
+        if inspect.isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Job denied")
+        return await proceed(payload)
+    return middleware
+
+def async_transform_middleware(transform):
+    import inspect
+    if not callable(transform):raise TypeError("Expected transform")
+    async def middleware(payload,proceed):
+        value=transform(payload)
+        return await proceed(await value if inspect.isawaitable(value) else value)
+    return middleware
+
+def async_result_middleware(transform):
+    import inspect
+    if not callable(transform):raise TypeError("Expected transform")
+    async def middleware(payload,proceed):
+        value=transform(await proceed(payload))
+        return await value if inspect.isawaitable(value) else value
+    return middleware
+
+def async_observe_middleware(observe):
+    import inspect
+    if not callable(observe):raise TypeError("Expected observer")
+    async def middleware(payload,proceed):
+        async def emit(event):
+            value=observe(event)
+            if inspect.isawaitable(value):await value
+        await emit("start")
+        try:result=await proceed(payload)
+        except BaseException:
+            await emit("failed");raise
+        await emit("completed")
+        return result
+    return middleware
+
+def async_guarded_pipeline(handler,authorize,*middleware):
+    return AsyncJobPipeline(handler,(async_authorize_middleware(authorize),*middleware))
