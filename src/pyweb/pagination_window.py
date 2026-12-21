@@ -22,3 +22,43 @@ class PageWindow:
         """Return one-based inclusive item numbers, or None for an empty page."""
         start, end = self.bounds()
         return (start + 1, end) if start < end else None
+
+    def first_page(self):
+        return 1 if self.total else None
+
+    def last_page(self):
+        return self.pages or None
+
+    def previous_page(self):
+        return self.page-1 if self.has_previous else None
+
+    def next_page(self):
+        return self.page+1 if self.has_next else None
+
+    def is_out_of_range(self):
+        return self.page>max(1,self.pages)
+
+    def item_count(self):
+        start,end=self.bounds()
+        return end-start
+
+    def clamped(self):
+        return PageWindow(min(self.page,max(1,self.pages)),self.size,self.total)
+
+    def page_for_item(self, position):
+        if type(position) is not int or not 1<=position<=self.total:
+            raise ValueError('Item position is outside the result set')
+        return (position-1)//self.size+1
+
+    def with_size(self, size):
+        # Recalculate the page around the first item in the current window.
+        candidate=PageWindow(1,size,self.total)
+        offset=min(self.offset,max(0,self.total-1))
+        return PageWindow(offset//candidate.size+1,candidate.size,self.total)
+
+    def nearby_pages(self, radius=2):
+        if type(radius) is not int or not 0<=radius<=100:
+            raise ValueError('Invalid page radius')
+        if not self.pages: return ()
+        center=min(self.page,self.pages)
+        return tuple(range(max(1,center-radius),min(self.pages,center+radius)+1))
