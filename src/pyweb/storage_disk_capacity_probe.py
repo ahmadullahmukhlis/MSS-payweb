@@ -50,3 +50,63 @@ def probe_disks(disks,*,reserve=0):
 def insufficient_disks(results,size,*,reserve=0):
     return tuple(sorted(n for n,r in results.items() if not can_store(r,size,reserve=reserve)))
 
+
+def capacity_basis_points(result):
+    r=validate_capacity(result)
+    return r['used']*10000//r['total'] if r['total'] else None
+
+
+def capacity_free_ratio(result):
+    r=validate_capacity(result)
+    return r['free']/r['total'] if r['total'] else None
+
+
+def capacity_project(result,size,*,reserve=0):
+    r=validate_capacity(result);require_capacity(r,size,reserve=reserve)
+    return {**r,'used':r['used']+size,'free':r['free']-size}
+
+
+def capacity_release(result,size):
+    r=validate_capacity(result)
+    if type(size) is not int or not 0<=size<=r['used']: raise ValueError('Invalid released bytes')
+    return {**r,'used':r['used']-size,'free':r['free']+size}
+
+
+def capacity_candidates(results,size,*,reserve=0):
+    if not isinstance(results,dict) or len(results)>100: raise ValueError('Invalid disk inventory')
+    return tuple(sorted((k for k,v in results.items() if v.get('ready') is True and can_store(v,size,reserve=reserve)),key=lambda k:(-results[k]['free'],k)))
+
+
+def select_capacity_disk(results,size,*,reserve=0):
+    rows=capacity_candidates(results,size,reserve=reserve)
+    if not rows: raise OSError('No eligible disk')
+    return rows[0]
+
+
+def capacity_allocation(results,sizes,*,reserve=0):
+    from itertools import islice
+    if not isinstance(results,dict) or len(results)>100: raise ValueError('Invalid disks')
+    rows={k:dict(validate_capacity(v)) for k,v in results.items()};sizes=tuple(islice(sizes,1001))
+    if len(sizes)>1000: raise ValueError('Allocation budget exceeded')
+    plan=[]
+    for size in sizes:
+        k=select_capacity_disk(rows,size,reserve=reserve);rows[k]=capacity_project(rows[k],size,reserve=reserve);plan.append(k)
+    return {'disks':tuple(plan),'remaining':rows}
+
+
+def capacity_fleet_totals(results):
+    if not isinstance(results,dict) or len(results)>100: raise ValueError('Invalid inventory')
+    rows=[validate_capacity(v) for v in results.values()]
+    return {k:sum(v[k] for v in rows) for k in ('total','used','free')}
+
+
+def capacity_threshold_report(result,*,minimum_free=0,maximum_used_bps=10000):
+    r=validate_capacity(result)
+    if type(minimum_free) is not int or minimum_free<0 or type(maximum_used_bps) is not int or not 0<=maximum_used_bps<=10000: raise ValueError('Invalid thresholds')
+    return {'free_ok':r['free']>=minimum_free,'usage_ok':r['total']>0 and r['used']*10000<=r['total']*maximum_used_bps}
+
+
+def capacity_write_plan(results,objects,*,reserve=0):
+    if not isinstance(objects,dict) or len(objects)>1000 or any(not isinstance(k,str) or not k for k in objects): raise ValueError('Invalid object inventory')
+    plan=capacity_allocation(results,objects.values(),reserve=reserve)
+    return dict(zip(objects,plan['disks'],strict=True))
