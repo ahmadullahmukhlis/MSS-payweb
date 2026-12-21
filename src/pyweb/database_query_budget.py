@@ -138,3 +138,41 @@ def query_budget_gate(connection,maximum,callback):
     result,report=query_budget_observed(connection,maximum,callback)
     if report['exceeded']: raise AssertionError('Query budget exceeded')
     return result
+
+def query_checkpoint(stats):
+    return validate_budget(stats['count'])
+
+def queries_since(stats,checkpoint):
+    return query_delta(checkpoint,query_checkpoint(stats))
+
+def query_category_count(stats,category):
+    if category not in ('SELECT','INSERT','UPDATE','DELETE','CREATE','ALTER','DROP','WITH','PRAGMA','OTHER'): raise ValueError('Invalid category')
+    return query_category_counts(stats).get(category,0)
+
+def query_category_remaining(stats,category,maximum):
+    return max(0,validate_budget(maximum)-query_category_count(stats,category))
+
+def query_category_overruns(stats,limits):
+    if not isinstance(limits,dict) or len(limits)>20: raise ValueError('Invalid limits')
+    return {k:max(0,query_category_count(stats,k)-validate_budget(v)) for k,v in limits.items()}
+
+def assert_query_category_at_most(stats,category,maximum):
+    if query_category_count(stats,category)>validate_budget(maximum): raise AssertionError('Query category exceeded')
+    return True
+
+def assert_query_category_absent(stats,category):
+    return assert_query_category_at_most(stats,category,0)
+
+def query_category_delta(before,after):
+    a,b=map(query_category_counts,(before,after))
+    return {k:query_delta(a.get(k,0),b.get(k,0)) for k in sorted(a.keys()|b.keys())}
+
+def query_category_report(stats,limits):
+    over=query_category_overruns(stats,limits)
+    return {'counts':query_category_counts(stats),'remaining':{k:query_category_remaining(stats,k,v) for k,v in limits.items()},'overruns':over,'valid':not any(over.values())}
+
+def query_category_gate(connection,limits,callback,*,maximum=10000):
+    from .orm_tools import sync_call
+    if not callable(callback): raise TypeError('Expected callback')
+    with query_category_budget(connection,limits,maximum=maximum) as stats: result=sync_call(callback)
+    return result,query_category_report(stats,limits)
