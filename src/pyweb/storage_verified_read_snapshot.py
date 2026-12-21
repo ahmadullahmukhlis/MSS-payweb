@@ -123,3 +123,71 @@ def require_snapshot_size(storage,name,expected,*,size,max_bytes=1048576):
     if len(data)!=size:raise ValueError("Object size mismatch")
     return data
 
+
+def snapshot_entry(storage,name,*,max_bytes=1048576):
+    row=snapshot(storage,name,max_bytes=max_bytes)
+    return {'size':row['bytes'],'sha256':row['sha256']}
+
+
+def snapshot_expected(entry,*,max_bytes=1048576):
+    validate_snapshot_limit(max_bytes)
+    if not isinstance(entry,dict) or set(entry)!={'size','sha256'} or type(entry['size']) is not int or not 0<=entry['size']<=max_bytes: raise ValueError('Invalid manifest entry')
+    return {'size':entry['size'],'sha256':validate_digest(entry['sha256'])}
+
+
+def read_manifest_entry(storage,name,entry,*,max_bytes=1048576):
+    row=snapshot_expected(entry,max_bytes=max_bytes)
+    return verified_read(storage,name,row['sha256'],max_bytes=max_bytes,expected_bytes=row['size'])
+
+
+def read_manifest_text(storage,name,entry,**limits):
+    return read_manifest_entry(storage,name,entry,**limits).decode('utf-8')
+
+
+def snapshot_manifest_budget(entries,*,maximum=100, max_total=16777216):
+    validate_snapshot_limit(max_total)
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(entries,dict) or len(entries)>maximum: raise ValueError('Invalid manifest inventory')
+    rows={}
+    for k,v in entries.items():
+        if not isinstance(k,str) or not k: raise ValueError('Invalid object name')
+        rows[k]=snapshot_expected(v,max_bytes=max_total)
+    if sum(v['size'] for v in rows.values())>max_total: raise ValueError('Manifest byte budget exceeded')
+    return rows
+
+
+def read_manifest_batch(storage,entries,*,actor,authorize,max_total=16777216):
+    from .orm_tools import sync_call
+    rows=snapshot_manifest_budget(entries,max_total=max_total)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows): raise PermissionError('Read denied')
+    return {k:read_manifest_entry(storage,k,v,max_bytes=v['size']) for k,v in rows.items()}
+
+
+def snapshot_batch_metadata(storage,names,*,max_total=16777216):
+    from itertools import islice
+    validate_snapshot_limit(max_total)
+    if isinstance(names,(str,bytes)): raise ValueError('Expected names')
+    rows=tuple(islice(names,101))
+    if len(rows)>100 or any(not isinstance(k,str) or not k for k in rows) or len(set(rows))!=len(rows): raise ValueError('Invalid names')
+    result={};total=0
+    for k in rows:
+        item=snapshot_entry(storage,k,max_bytes=max_total-total);result[k]=item;total+=item['size']
+    return result
+
+
+def snapshot_verified_response(storage,name,entry,*,actor,authorize,media_type='application/octet-stream',max_bytes=1048576):
+    from .orm_tools import sync_call
+    from starlette.responses import Response
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Read denied')
+    raw=read_manifest_entry(storage,name,entry,max_bytes=max_bytes)
+    return Response(raw,media_type=media_type,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+
+
+def snapshot_compare_entry(storage,name,entry,**limits):
+    row=snapshot_expected(entry,**limits)
+    return snapshot_entry(storage,name,**limits)==row
+
+
+def snapshot_manifest_digest(entries,**limits):
+    import json
+    rows=snapshot_manifest_budget(entries,**limits)
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
