@@ -62,3 +62,52 @@ class VersionedPayloadCache:
     @staticmethod
     def _validate_keys(keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>1000 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+
+    def classify(self,key):
+        version=self.payload_version(key)
+        if version is None: return 'missing'
+        return 'current' if version==self.version else 'older' if version<self.version else 'future'
+
+    def current_keys(self,keys):
+        self._validate_keys(keys)
+        return [key for key in keys if self.classify(key)=='current']
+
+    def older_keys(self,keys):
+        self._validate_keys(keys)
+        return [key for key in keys if self.classify(key)=='older']
+
+    def future_keys(self,keys):
+        self._validate_keys(keys)
+        return [key for key in keys if self.classify(key)=='future']
+
+    def missing_keys(self,keys):
+        self._validate_keys(keys)
+        return [key for key in keys if self.classify(key)=='missing']
+
+    def require(self,key):
+        sentinel=object()
+        value=self.get(key,sentinel)
+        if value is sentinel: raise KeyError(key)
+        return value
+
+    def unpack(self,payload):
+        if not isinstance(payload,dict) or set(payload)!={'schema','data'} or type(payload['schema']) is not int or payload['schema']!=self.version: raise ValueError('incompatible payload')
+        return payload['data']
+
+    def get_or_load(self,key,loader,ttl=60):
+        sentinel=object()
+        value=self.get(key,sentinel)
+        if value is not sentinel: return value
+        value=loader()
+        self.put(key,value,ttl=ttl)
+        return value
+
+    def migration_report(self,keys):
+        self._validate_keys(keys)
+        result={s:[] for s in ('current','older','future','missing')}
+        for key in keys: result[self.classify(key)].append(key)
+        return result
+
+    def require_current(self,keys):
+        self._validate_keys(keys)
+        return {key:self.require(key) for key in keys}
