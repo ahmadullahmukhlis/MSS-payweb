@@ -109,3 +109,57 @@ def publish_encoded_report(session,entries,*,max_bytes=65536,max_total=1048576):
     ids=tuple(Broadcast.create(session,**row,created=created).id for row in rows)
     return {"ids":ids,**encoded_batch_summary(rows)}
 
+def fanout_policy(channels,*,maximum=100,max_total=1048576):
+    if not isinstance(channels,dict) or not 1<=len(channels)<=100 or any(not callable(v) for v in channels.values()):raise ValueError("Invalid channel contracts")
+    for channel in channels:prepare_publication(channel,None)
+    validate_limits(maximum,max_total)
+    return {"channels":dict(channels),"maximum":maximum,"max_total":max_total}
+
+def fanout_prepare(entries,policy):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    policy=fanout_policy(**policy)
+    rows=prepare_batch(entries,max_events=policy["maximum"],max_total=policy["max_total"])
+    for row in rows:
+        validator=policy["channels"].get(row["channel"])
+        if validator is None or sync_call(validator,deepcopy(row["payload"])) is not True:raise ValueError("Broadcast contract rejected")
+    return rows
+
+def fanout_expand(channels,payload,policy):
+    if not isinstance(channels,(tuple,list)) or len(channels)!=len(set(channels)):raise ValueError("Invalid channel selection")
+    return fanout_prepare(((channel,payload) for channel in channels),policy)
+
+def fanout_authorize(rows,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,row["channel"],deepcopy(row["payload"])) is not True for row in rows):raise PermissionError("Broadcast denied")
+    return rows
+
+def fanout_digest(entries,policy):
+    import hashlib
+    return hashlib.sha256(json.dumps(fanout_prepare(entries,policy),sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+def fanout_report(entries,policy):
+    rows=fanout_prepare(entries,policy)
+    return {**batch_summary(rows),"digest":fanout_digest([(r["channel"],r["payload"]) for r in rows],policy)}
+
+def fanout_publish(session,entries,policy,*,actor,authorize):
+    require_transaction(session);rows=fanout_authorize(fanout_prepare(entries,policy),actor,authorize)
+    with session.begin_nested():return tuple(publish_in_transaction(session,r["channel"],r["payload"]) for r in rows)
+
+def fanout_confirmed(session,entries,policy,*,actor,authorize,expected):
+    import hmac
+    rows=fanout_prepare(entries,policy);entries=tuple((r["channel"],r["payload"]) for r in rows)
+    if not isinstance(expected,str) or len(expected)!=64 or not hmac.compare_digest(fanout_digest(entries,policy),expected):raise ValueError("Broadcast plan changed")
+    return fanout_publish(session,entries,policy,actor=actor,authorize=authorize)
+
+def fanout_transaction(db,entries,policy,*,actor,authorize):
+    rows=fanout_prepare(entries,policy)
+    with db.transaction() as s:return fanout_publish(s,((r["channel"],r["payload"]) for r in rows),policy,actor=actor,authorize=authorize)
+
+def fanout_channel_limits(entries,policy,limits):
+    rows=fanout_prepare(entries,policy)
+    if not isinstance(limits,dict) or any(type(v) is not int or v<0 for v in limits.values()):raise ValueError("Invalid channel limits")
+    counts=batch_summary(rows)["channels"]
+    if any(n>limits.get(k,0) for k,n in counts.items()):raise ValueError("Channel budget exceeded")
+    return rows
