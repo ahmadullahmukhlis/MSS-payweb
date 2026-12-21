@@ -115,3 +115,41 @@ def group_percentages(items,key):
 def group_merge(left,right):
     if not isinstance(left,dict) or not isinstance(right,dict): raise TypeError('Expected mappings')
     return {k:[*left.get(k,()),*right.get(k,())] for k in dict.fromkeys((*left,*right))}
+
+def group_median(items,key,value):
+    from statistics import median
+    return {k:median(map(value,rows)) for k,rows in group_by(items,key).items()}
+
+def group_range(items,key,value):
+    result={}
+    for k,rows in group_by(items,key).items():
+        values=list(map(value,rows))
+        result[k]=max(values)-min(values)
+    return result
+
+def group_distinct_counts(items,key,value):
+    return {k:len(set(map(value,rows))) for k,rows in group_by(items,key).items()}
+
+def group_modes(items,key,value):
+    return {k:mode_all(map(value,rows)) for k,rows in group_by(items,key).items()}
+
+def group_any(items,key,predicate):
+    return {k:any(map(predicate,rows)) for k,rows in group_by(items,key).items()}
+
+def group_all(items,key,predicate):
+    return {k:all(map(predicate,rows)) for k,rows in group_by(items,key).items()}
+
+def group_first(items,key):
+    result={}
+    for item in items: result.setdefault(key(item),item)
+    return result
+
+def group_last(items,key):
+    return {key(item):item for item in items}
+
+def group_bottom(items,key,score,*,limit=10):
+    if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid limit')
+    return {k:sorted(rows,key=score)[:limit] for k,rows in group_by(items,key).items()}
+
+def group_filter(items,key,predicate):
+    return {k:rows for k,rows in group_by(items,key).items() if predicate(k,tuple(rows))}
