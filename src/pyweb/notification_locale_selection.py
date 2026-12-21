@@ -87,3 +87,74 @@ def localized_payload(payloads,preferences,*,default):
     if not isinstance(payloads,dict): raise ValueError('Expected localized mapping')
     name=resolve_locale_preferences(preferences,payloads,default=default)
     return {'locale':name,'payload':payloads[name]}
+
+def locale_require(value,available):
+    choices=locale_catalog(available)
+    key=locale_key(value)
+    if key not in choices:
+        raise ValueError("Locale unavailable")
+    return choices[key]
+
+
+def locale_common(left,right):
+    a,b=map(locale_catalog,(left,right))
+    return tuple(v for key,v in a.items() if key in b)
+
+
+def locale_union(left,right):
+    a,b=map(locale_catalog,(left,right))
+    return tuple({**b,**a}.values())
+
+
+def locale_exclude(available,excluded):
+    choices=locale_catalog(available)
+    removed=locale_catalog(excluded)
+    return tuple(v for key,v in choices.items() if key not in removed)
+
+
+def locale_language(value):
+    return locale_key(value).split("-")[0]
+
+
+def locale_same_language(left,right):
+    return locale_language(left)==locale_language(right)
+
+
+def locale_payload_catalog(payloads,*,required=()):
+    from collections.abc import Mapping
+    from copy import deepcopy
+    if not isinstance(payloads,Mapping):
+        raise ValueError("Expected payload mapping")
+    choices=locale_catalog(payloads)
+    if isinstance(required,(str,bytes)) or not isinstance(required,(tuple,list)) or len(required)>256:
+        raise ValueError("Invalid required locale list")
+    if any(locale_key(v) not in choices for v in required):
+        raise ValueError("Missing required locales")
+    return {key:deepcopy(payloads[name]) for key,name in choices.items()}
+
+
+def localized_delivery_plan(payloads,recipients,*,default):
+    from itertools import islice
+    from copy import deepcopy
+    catalog=locale_payload_catalog(payloads)
+    rows=tuple(islice(recipients,1001))
+    if len(rows)>1000 or any(not isinstance(row,(list,tuple)) or len(row)!=2 or not isinstance(row[0],str) or not row[0] for row in rows):
+        raise ValueError("Invalid recipient inventory")
+    if len({row[0] for row in rows})!=len(rows):
+        raise ValueError("Duplicate recipient")
+    return {identifier:{"locale":locale,"payload":deepcopy(catalog[locale])} for identifier,preferred in rows for locale in [resolve_locale(preferred,catalog,default=default)]}
+
+
+def localized_delivery_groups(payloads,recipients,*,default):
+    groups={}
+    for identifier,row in localized_delivery_plan(payloads,recipients,default=default).items():
+        groups.setdefault(row["locale"],[]).append(identifier)
+    return {key:tuple(values) for key,values in groups.items()}
+
+
+def localized_render(payloads,preferences,render,*,default):
+    if not callable(render):
+        raise TypeError("Expected renderer")
+    from copy import deepcopy
+    result=localized_payload(payloads,preferences,default=default)
+    return {"locale":result["locale"],"payload":render(deepcopy(result["payload"]))}
