@@ -101,3 +101,63 @@ class Resource:
     def ndjson(cls,values):
         from .json_serialization import dumps
         for value in values: yield dumps(cls.item(value))+'\n'
+
+    @classmethod
+    def from_cursor_page(cls,result):
+        if not isinstance(result,Mapping) or type(result.get('has_more')) is not bool or type(result.get('per_page')) is not int or not 1<=result['per_page']<=100: raise ValueError('Invalid cursor page')
+        cursor=result.get('next_cursor')
+        if result['has_more']!=(isinstance(cursor,str) and bool(cursor)) or cursor is not None and (not isinstance(cursor,str) or len(cursor)>4096): raise ValueError('Invalid cursor')
+        return {**cls.bounded_collection(result['data'],limit=result['per_page']),'meta':{'per_page':result['per_page'],'has_more':result['has_more'],'next_cursor':cursor}}
+
+    @classmethod
+    def cursor_paginated(cls,paginator,model,session,*filters,**options):
+        return cls.from_cursor_page(paginator.page(model,session,*filters,**options))
+
+    @classmethod
+    def public_fields(cls,value):
+        return tuple(cls.item(value))
+
+    @classmethod
+    def without_fields(cls,value,fields):
+        data=cls.item(value)
+        if not isinstance(fields,(list,tuple)) or any(k not in data for k in fields): raise ValueError('Unknown public field')
+        return {k:v for k,v in data.items() if k not in fields}
+
+    @classmethod
+    def key_by(cls,values,field):
+        result={}
+        for value in cls.bounded_collection(values,limit=1000)['data']:
+            key=value[field]
+            if type(key) not in (str,int) or str(key) in result: raise ValueError('Invalid or duplicate key')
+            result[str(key)]=value
+        return {'data':result}
+
+    @classmethod
+    def group_by(cls,values,field):
+        result={}
+        for value in cls.bounded_collection(values,limit=1000)['data']:
+            key=value[field]
+            if not isinstance(key,str): raise ValueError('Expected string group field')
+            result.setdefault(key,[]).append(value)
+        return {'data':result}
+
+    @classmethod
+    def pluck(cls,values,field):
+        return [value[field] for value in cls.bounded_collection(values,limit=1000)['data']]
+
+    @classmethod
+    def json_bytes(cls,value):
+        from .json_serialization import dumps
+        return dumps(cls.one(value)).encode('utf-8')
+
+    @classmethod
+    def collection_chunks(cls,values,*,size=100):
+        from itertools import islice
+        if type(size) is not int or not 1<=size<=1000: raise ValueError('Invalid chunk size')
+        iterator=iter(values)
+        while batch:=list(islice(iterator,size)): yield cls.collection(batch)
+
+    @classmethod
+    def one_with_links(cls,value,links):
+        if not isinstance(links,Mapping) or any(not isinstance(k,str) or v is not None and not isinstance(v,str) for k,v in links.items()): raise ValueError('Invalid links')
+        return {**cls.one(value),'links':dict(links)}
