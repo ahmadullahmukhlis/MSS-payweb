@@ -106,3 +106,57 @@ def list_of(value,cast):
 def mapping_values(value,cast):
     if not isinstance(value,dict) or any(not isinstance(k,str) for k in value) or not callable(cast): raise TypeError('Expected mapping and cast')
     return {k:cast(item) for k,item in value.items()}
+
+def bounded_string(value,maximum,*,minimum=0):
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum or not isinstance(value,str) or not minimum<=len(value)<=maximum: raise ValueError('Invalid text length')
+    return value
+
+def choice(value,choices):
+    if not isinstance(choices,(list,tuple)) or not 1<=len(choices)<=100 or not any(type(value) is type(c) and value==c for c in choices): raise ValueError('Invalid choice')
+    return value
+
+def strict_json_object(value):
+    from .json_serialization import load_object,dumps
+    return load_object(value if isinstance(value,(str,bytes)) else dumps(value))
+
+def strict_json_array(value):
+    from .json_serialization import load_array,dumps
+    return load_array(value if isinstance(value,(str,bytes)) else dumps(value))
+
+def tuple_of(value,cast,*,maximum=100):
+    if not isinstance(value,(tuple,list)) or type(maximum) is not int or not 1<=maximum<=10000 or len(value)>maximum or not callable(cast): raise ValueError('Invalid collection cast')
+    from .orm_tools import sync_call
+    return tuple(sync_call(cast,item) for item in value)
+
+def compose(*casts):
+    if not 1<=len(casts)<=32 or any(not callable(c) for c in casts): raise ValueError('Invalid cast composition')
+    from .orm_tools import sync_call
+    def cast(value):
+        for c in casts: value=sync_call(c,value)
+        return value
+    return cast
+
+def mapping_of(value,key_cast,value_cast,*,maximum=100):
+    if not isinstance(value,dict) or type(maximum) is not int or not 1<=maximum<=10000 or len(value)>maximum or not callable(key_cast) or not callable(value_cast): raise ValueError('Invalid object cast')
+    from .orm_tools import sync_call
+    result={}
+    for key,item in value.items():
+        converted=sync_call(key_cast,key)
+        if converted in result: raise ValueError('Duplicate cast key')
+        result[converted]=sync_call(value_cast,item)
+    return result
+
+def positive_integer(value):
+    result=integer(value)
+    if result<1: raise ValueError('Expected positive integer')
+    return result
+
+def nonnegative_decimal(value):
+    from .model_tools import decimal
+    result=decimal(value)
+    if result<0: raise ValueError('Expected nonnegative decimal')
+    return result
+
+def one_or_many(value,cast,*,maximum=100):
+    items=value if isinstance(value,(list,tuple)) else [value]
+    return tuple_of(items,cast,maximum=maximum)
