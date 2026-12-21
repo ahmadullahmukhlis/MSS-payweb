@@ -23,6 +23,51 @@ class PageHead:
             tags.append('<link rel="modulepreload" href="'+escape(path,quote=True)+'">')
         return Markup("".join(tags))
 
+    def with_title(self,title):
+        from dataclasses import replace
+        result=replace(self,title=title)
+        result.render()
+        return result
+
+    def with_description(self,description):
+        from dataclasses import replace
+        result=replace(self,description=description)
+        result.render()
+        return result
+
+    def with_preloads(self,paths):
+        from dataclasses import replace
+        result=replace(self,module_preloads=tuple(paths))
+        result.render()
+        return result
+
+    def append_preloads(self,*paths):
+        return self.with_preloads(dict.fromkeys((*self.module_preloads,*paths)))
+
+    def without_preloads(self):
+        return self.with_preloads(())
+
+    def as_dict(self):
+        return {'title':self.title,'description':self.description,'module_preloads':list(self.module_preloads)}
+
+    @classmethod
+    def from_dict(cls,data):
+        if not isinstance(data,dict) or set(data)-{'title','description','module_preloads'}: raise ValueError('invalid head')
+        paths=data.get('module_preloads',())
+        if not isinstance(paths,(list,tuple)): raise ValueError('invalid preloads')
+        result=cls(title=data.get('title',''),description=data.get('description',''),module_preloads=tuple(paths))
+        result.render()
+        return result
+
+    def merge(self,other):
+        return self.with_title(other.title or self.title).with_description(other.description or self.description).append_preloads(*other.module_preloads)
+
+    def is_empty(self):
+        return not (self.title or self.description or self.module_preloads)
+
+    def render_bytes(self):
+        return str(self.render()).encode('utf-8')
+
 class HeadInertia(Inertia):
     def __init__(self,*args,head,**kwargs):
         super().__init__(*args,**kwargs)
