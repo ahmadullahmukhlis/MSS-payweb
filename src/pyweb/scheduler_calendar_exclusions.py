@@ -76,3 +76,37 @@ class CalendarGuard:
 
     def describe(self):
         return {"timezone":self.zone.key,"weekdays":sorted(self.days),"excluded":[d.isoformat() for d in sorted(self.excluded)]}
+
+    def with_inclusions(self,days):
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded,included=self.included|_dates(days),clock=self.clock)
+
+    def without_exclusions(self,days):
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded-_dates(days),included=self.included,clock=self.clock)
+
+    def without_inclusions(self,days):
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded,included=self.included-_dates(days),clock=self.clock)
+
+    def with_zone(self,zone):
+        return CalendarGuard(self.callback,zone=zone,weekdays=self.days,excluded=self.excluded,included=self.included,clock=self.clock)
+
+    def with_clock(self,clock):
+        return CalendarGuard(self.callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded,included=self.included,clock=clock)
+
+    def with_callback(self,callback):
+        return CalendarGuard(callback,zone=self.zone.key,weekdays=self.days,excluded=self.excluded,included=self.included,clock=self.clock)
+
+    def denied_dates(self,start,end):
+        from datetime import timedelta
+        if type(start) is not date or type(end) is not date or not 0<=(end-start).days<=3660: raise ValueError('Invalid range')
+        return tuple(d for i in range((end-start).days+1) if not self.permits_date(d:=start+timedelta(days=i)))
+
+    def count_permitted(self,start,end):
+        return len(self.permitted_dates(start,end))
+
+    def decision(self,now):
+        day=self.local_date(now)
+        return {'date':day.isoformat(),'allowed':self.permits(now),'reasons':self.denial_reasons(now)}
+
+    def run_at(self,now):
+        from .orm_tools import sync_call
+        return sync_call(self.callback) if self.permits(now) else None
