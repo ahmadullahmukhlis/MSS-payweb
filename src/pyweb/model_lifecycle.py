@@ -127,3 +127,38 @@ def update_or_create(model, session, match, values, *, allowed):
 
 def trashed(instance):
     return isinstance(instance, SoftDeletes) and instance.deleted_at is not None
+
+def identity(instance):
+    return inspect(instance).identity
+
+def is_persistent(instance):
+    return inspect(instance).persistent
+
+def is_pending(instance):
+    return inspect(instance).pending
+
+def is_transient(instance):
+    return inspect(instance).transient
+
+def is_detached(instance):
+    return inspect(instance).detached
+
+def is_deleted(instance):
+    state=inspect(instance)
+    return state.deleted or (state.session is not None and instance in state.session.deleted)
+
+def changed_fields(instance):
+    return tuple(dirty_values(instance))
+
+def field_history(instance,name):
+    column(type(instance),name)
+    history=inspect(instance).attrs[name].history
+    return {'added':tuple(history.added),'deleted':tuple(history.deleted),'unchanged':tuple(history.unchanged)}
+
+def loaded_fields(instance):
+    state=inspect(instance)
+    return tuple(attr.key for attr in state.mapper.column_attrs if attr.key not in state.unloaded)
+
+def unloaded_fields(instance):
+    state=inspect(instance)
+    return tuple(attr.key for attr in state.mapper.column_attrs if attr.key in state.unloaded)
