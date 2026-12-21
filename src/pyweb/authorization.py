@@ -47,6 +47,50 @@ class Authorization:
     def allows_any(self,uid,*permissions):
         if not permissions:raise ValueError("Permissions required")
         return bool(set(map(_name,permissions)).intersection(self.permissions(uid)))
+    def role_exists(self,name):
+        with self.db.transaction() as s: return s.get(Role,_name(name)) is not None
+
+    def permission_exists(self,name):
+        with self.db.transaction() as s: return s.get(Permission,_name(name)) is not None
+
+    def role_names(self):
+        with self.db.transaction() as s: return tuple(s.scalars(select(Role.name).order_by(Role.name)))
+
+    def permission_names(self):
+        with self.db.transaction() as s: return tuple(s.scalars(select(Permission.name).order_by(Permission.name)))
+
+    def role_permissions(self,role):
+        with self.db.transaction() as s: return tuple(s.scalars(select(RoleGrant.permission).where(RoleGrant.role==_name(role)).order_by(RoleGrant.permission)))
+
+    def permission_roles(self,permission):
+        with self.db.transaction() as s: return tuple(s.scalars(select(RoleGrant.role).where(RoleGrant.permission==_name(permission)).order_by(RoleGrant.role)))
+
+    def role_has_permission(self,role,permission):
+        with self.db.transaction() as s: return s.get(RoleGrant,(_name(role),_name(permission))) is not None
+
+    def grant_many(self,role,permissions):
+        role=_name(role)
+        if not isinstance(permissions,(tuple,list)) or not 1<=len(permissions)<=100: raise ValueError('Invalid permissions')
+        selected=tuple(map(_name,permissions))
+        if len(set(selected))!=len(selected): raise ValueError('Duplicate permissions')
+        with self.db.transaction() as s:
+            if s.get(Role,role) is None or any(s.get(Permission,p) is None for p in selected): raise ValueError('Unknown role or permission')
+            for p in selected: s.merge(RoleGrant(role=role,permission=p))
+        return len(selected)
+
+    def revoke_many(self,role,permissions):
+        role=_name(role)
+        if not isinstance(permissions,(list,tuple)) or not 1<=len(permissions)<=100: raise ValueError('Invalid permissions')
+        selected=tuple(map(_name,permissions))
+        if len(set(selected))!=len(selected): raise ValueError('Duplicate permissions')
+        with self.db.transaction() as s: return s.execute(delete(RoleGrant).where(RoleGrant.role==role,RoleGrant.permission.in_(selected))).rowcount
+
+    def role_catalog(self):
+        with self.db.transaction() as s:
+            result={name:[] for name in s.scalars(select(Role.name).order_by(Role.name))}
+            for role,permission in s.execute(select(RoleGrant.role,RoleGrant.permission).order_by(RoleGrant.role,RoleGrant.permission)): result[role].append(permission)
+            return {role:tuple(permissions) for role,permissions in result.items()}
+
     def require(self,auth,*permissions):
         if not permissions:raise ValueError("Permissions required")
         required=tuple(map(_name,permissions))
