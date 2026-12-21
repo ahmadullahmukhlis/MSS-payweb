@@ -258,6 +258,69 @@ class Leases:
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(Lease).where(Lease.expires<=int(time.time()))).rowcount
 
+    def locked(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=255: raise ValueError('Invalid lease key')
+        with self.db.transaction() as s: return s.scalar(select(Lease.key).where(Lease.key==key,Lease.expires>int(time.time()))) is not None
+
+    def locked_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid lease selection')
+        with self.db.transaction() as s: rows=set(s.scalars(select(Lease.key).where(Lease.key.in_(keys),Lease.expires>int(time.time()))))
+        return {k:k in rows for k in keys}
+
+    def active_count(self):
+        from sqlalchemy import func
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Lease).where(Lease.expires>int(time.time())))
+
+    def expired_count(self):
+        from sqlalchemy import func
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Lease).where(Lease.expires<=int(time.time())))
+
+    def remaining(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=255: raise ValueError('Invalid lease key')
+        with self.db.transaction() as s: expires=s.scalar(select(Lease.expires).where(Lease.key==key))
+        return max(0,expires-int(time.time())) if expires is not None else 0
+
+    def acquire_many(self,keys,ttl):
+        if not isinstance(keys,(tuple,list)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in keys) or len(set(keys))!=len(keys) or type(ttl) is not int or not 1<=ttl<=86400: raise ValueError('Invalid leases')
+        from sqlalchemy.exc import IntegrityError
+        now=int(time.time());owners={k:secrets.token_hex(24) for k in keys}
+        try:
+            with self.db.transaction() as s:
+                for key in sorted(keys):
+                    if s.execute(update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owners[key],expires=now+ttl)).rowcount: continue
+                    if s.get(Lease,key) is not None: raise _LeaseUnavailable()
+                    s.add(Lease(key=key,owner=owners[key],expires=now+ttl));s.flush()
+        except (IntegrityError,_LeaseUnavailable): return None
+        return owners
+
+    def release_many(self,owners):
+        if not isinstance(owners,dict) or len(owners)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()): raise ValueError('Invalid lease identities')
+        with self.db.transaction() as s: return sum(s.execute(delete(Lease).where(Lease.key==k,Lease.owner==o)).rowcount for k,o in owners.items())
+
+    def renew_many(self,owners,ttl):
+        if not isinstance(owners,dict) or len(owners)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()) or type(ttl) is not int or not 1<=ttl<=86400: raise ValueError('Invalid lease renewal')
+        now=int(time.time())
+        with self.db.transaction() as s: return {k:s.execute(update(Lease).where(Lease.key==k,Lease.owner==o,Lease.expires>now).values(expires=now+ttl)).rowcount==1 for k,o in owners.items()}
+
+    def prune_batch(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid prune limit')
+        now=int(time.time())
+        with self.db.transaction() as s:
+            keys=select(Lease.key).where(Lease.expires<=now).order_by(Lease.key).limit(limit)
+            return s.execute(delete(Lease).where(Lease.key.in_(keys),Lease.expires<=now)).rowcount
+
+    def run_if_acquired(self,key,ttl,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        owner=self.acquire(key,ttl)
+        if owner is None: return False,None
+        try: return True,sync_call(callback,owner)
+        finally: self.release(key,owner)
+
+
+class _LeaseUnavailable(Exception):
+    pass
+
 class DistributedScheduler:
     """At most one claim per time slot; missed slots are not replayed. Jobs must be idempotent."""
     def __init__(self, db): self.leases=Leases(db); self.jobs={}
