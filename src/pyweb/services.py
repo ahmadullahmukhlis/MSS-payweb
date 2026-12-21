@@ -336,6 +336,56 @@ class Events:
 
     def dispatch(self,event,payload=None):
         return [fn(payload) for fn in tuple(self._listeners.get(event,()))]
+    def listen_if_missing(self,event,listener):
+        if any(fn is listener for fn in self._listeners.get(event,())): return False
+        self.listen(event,listener)
+        return True
+
+    def listeners(self,event):
+        return tuple(self._listeners.get(event,()))
+
+    def listener_catalog(self):
+        return {name:len(callbacks) for name,callbacks in self._listeners.items() if callbacks}
+
+    def total_listener_count(self):
+        return sum(map(len,self._listeners.values()))
+
+    def forget_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names): raise ValueError('Invalid event selection')
+        return sum(self.forget(name) for name in names)
+
+    def clear(self):
+        count=self.total_listener_count()
+        self._listeners.clear()
+        return count
+
+    def dispatch_if(self,condition,event,payload=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return self.dispatch(event,payload) if condition else []
+
+    def dispatch_many(self,items):
+        if not isinstance(items,(tuple,list)) or not 1<=len(items)<=100: raise ValueError('Invalid event batch')
+        if any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],str) or not item[0].strip() for item in items): raise ValueError('Invalid event item')
+        return [self.dispatch(event,payload) for event,payload in items]
+
+    def dispatch_settled(self,event,payload=None):
+        from .orm_tools import sync_call
+        results=[]; errors={}
+        for index,fn in enumerate(self.listeners(event)):
+            try: results.append((index,sync_call(fn,payload)))
+            except Exception as exc: errors[index]=exc
+        return {'results':results,'errors':errors}
+
+    def dispatch_while(self,event,payload=None,*,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError('Expected predicate')
+        results=[]
+        for fn in self.listeners(event):
+            value=sync_call(fn,payload)
+            results.append(value)
+            if sync_call(predicate,value) is not True: break
+        return results
+
 class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback):
