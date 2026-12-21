@@ -8,3 +8,59 @@ def exclusive_fields(data, fields, *, required=False):
         raise ValueError("Invalid fields")
     count=sum(f in data and data[f] is not None for f in fields)
     return count==1 if required else count<=1
+
+
+def field_group(fields):
+    from itertools import islice
+    if isinstance(fields,(str,bytes)): raise ValueError('Expected field collection')
+    rows=tuple(islice(fields,101))
+    if not 1<=len(rows)<=100 or any(not isinstance(k,str) or not k for k in rows) or len(set(rows))!=len(rows): raise ValueError('Invalid fields')
+    return rows
+
+
+def populated_fields(data,fields):
+    if not isinstance(data,Mapping): raise TypeError('Expected mapping')
+    return tuple(k for k in field_group(fields) if k in data and data[k] is not None)
+
+
+def missing_group_fields(data,fields):
+    rows=field_group(fields);found=set(populated_fields(data,rows))
+    return tuple(k for k in rows if k not in found)
+
+
+def field_group_cardinality(data,fields,*,minimum=0,maximum=None):
+    rows=field_group(fields);maximum=len(rows) if maximum is None else maximum
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=len(rows): raise ValueError('Invalid bounds')
+    return minimum<=len(populated_fields(data,rows))<=maximum
+
+
+def all_or_none_fields(data,fields):
+    rows=field_group(fields)
+    return len(populated_fields(data,rows)) in (0,len(rows))
+
+
+def exactly_one_field(data,fields):
+    return field_group_cardinality(data,fields,minimum=1,maximum=1)
+
+
+def select_exclusive_field(data,fields,*,required=True):
+    if type(required) is not bool: raise ValueError('Invalid required flag')
+    rows=populated_fields(data,fields)
+    if len(rows)>1 or required and not rows: raise ValueError('Exclusive field mismatch')
+    return (rows[0],data[rows[0]]) if rows else None
+
+
+def field_group_errors(data,groups):
+    if not isinstance(groups,Mapping) or len(groups)>100: raise ValueError('Invalid group inventory')
+    return {name:'exclusive' for name,fields in groups.items() if not exactly_one_field(data,fields)}
+
+
+def required_group_selection(data,trigger,groups):
+    if not isinstance(data,Mapping) or not isinstance(groups,Mapping) or len(groups)>100 or trigger not in data or data[trigger] not in groups: raise ValueError('Unknown group selector')
+    return select_exclusive_field(data,groups[data[trigger]])
+
+
+def exclusive_group_rule(fields,*,required=False):
+    rows=field_group(fields)
+    if type(required) is not bool: raise ValueError('Invalid flag')
+    return lambda data:exclusive_fields(data,rows,required=required)
