@@ -65,3 +65,74 @@ class Concurrency:
             else:results[name]=outcome
         if errors:raise TaskFailures(errors,results)
         return results
+
+    @staticmethod
+    def settle(tasks,*,workers=4):
+        try: return {'results':Concurrency.run(tasks,workers=workers),'errors':{}}
+        except TaskFailures as exc: return {'results':exc.results,'errors':exc.errors}
+
+    @staticmethod
+    def map(items,callback,*,workers=4):
+        from itertools import islice
+        if not callable(callback): raise TypeError('Expected callback')
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        results=Concurrency.run({str(i):lambda item=item:callback(item) for i,item in enumerate(values)},workers=workers)
+        return [results[str(i)] for i in range(len(values))]
+
+    @staticmethod
+    def filter(items,predicate,*,workers=4):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        return [v for v,keep in zip(values,Concurrency.map(values,predicate,workers=workers)) if keep is True]
+
+    @staticmethod
+    def partition(items,predicate,*,workers=4):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        accepted=[];rejected=[]
+        for v,keep in zip(values,Concurrency.map(values,predicate,workers=workers)):
+            if type(keep) is not bool: raise TypeError('Expected boolean predicate')
+            (accepted if keep else rejected).append(v)
+        return accepted,rejected
+
+    @staticmethod
+    def all(tasks,*,workers=4):
+        return all(value is True for value in Concurrency.run(tasks,workers=workers).values())
+
+    @staticmethod
+    def any(tasks,*,workers=4):
+        return any(value is True for value in Concurrency.run(tasks,workers=workers).values())
+
+    @staticmethod
+    async def settle_async(tasks,*,workers=4,timeout=None):
+        try: return {'results':await Concurrency.run_async(tasks,workers=workers,timeout=timeout),'errors':{}}
+        except TaskFailures as exc: return {'results':exc.results,'errors':exc.errors}
+
+    @staticmethod
+    async def map_async(items,callback,*,workers=4,timeout=None):
+        from itertools import islice
+        if not callable(callback): raise TypeError('Expected callback')
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        results=await Concurrency.run_async({str(i):lambda item=item:callback(item) for i,item in enumerate(values)},workers=workers,timeout=timeout)
+        return [results[str(i)] for i in range(len(values))]
+
+    @staticmethod
+    async def filter_async(items,predicate,*,workers=4,timeout=None):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        flags=await Concurrency.map_async(values,predicate,workers=workers,timeout=timeout)
+        return [v for v,keep in zip(values,flags) if keep is True]
+
+    @staticmethod
+    async def partition_async(items,predicate,*,workers=4,timeout=None):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128: raise ValueError('Too many items')
+        flags=await Concurrency.map_async(values,predicate,workers=workers,timeout=timeout)
+        if any(type(v) is not bool for v in flags): raise TypeError('Expected boolean predicate')
+        return ([v for v,flag in zip(values,flags) if flag],[v for v,flag in zip(values,flags) if not flag])
