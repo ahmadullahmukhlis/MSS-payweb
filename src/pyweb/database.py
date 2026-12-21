@@ -541,3 +541,39 @@ class Database:
         with self.Session.begin() as session: yield session
     def dependency(self):
         with self.transaction() as session: yield session
+
+    def scalar(self,statement,parameters=None):
+        with self.transaction() as session: return session.execute(statement,parameters or {}).scalar_one()
+
+    def scalar_or_none(self,statement,parameters=None):
+        with self.transaction() as session: return session.execute(statement,parameters or {}).scalar_one_or_none()
+
+    def rows(self,statement,parameters=None):
+        with self.transaction() as session: return [dict(r) for r in session.execute(statement,parameters or {}).mappings()]
+
+    def first_row(self,statement,parameters=None):
+        with self.transaction() as session:
+            row=session.execute(statement,parameters or {}).mappings().first()
+            return None if row is None else dict(row)
+
+    def execute(self,statement,parameters=None):
+        with self.transaction() as session: return session.execute(statement,parameters or {}).rowcount
+
+    def execute_many(self,statement,parameters):
+        if not isinstance(parameters,(list,tuple)) or not 1<=len(parameters)<=10000 or any(not isinstance(p,dict) for p in parameters): raise ValueError('Invalid parameter batch')
+        with self.transaction() as session: return session.execute(statement,list(parameters)).rowcount
+
+    def run(self,callback):
+        if not callable(callback): raise TypeError('Expected transaction callback')
+        from .orm_tools import sync_call
+        with self.transaction() as session: return sync_call(callback,session)
+
+    def dialect_name(self):
+        return self.engine.dialect.name
+
+    def ping(self):
+        from sqlalchemy import text
+        return self.scalar(text('SELECT 1'))==1
+
+    def dispose(self):
+        self.engine.dispose()
