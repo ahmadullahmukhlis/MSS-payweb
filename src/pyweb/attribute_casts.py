@@ -211,3 +211,79 @@ def http_status(value):
 def port_number(value):
     if type(value) is not int or not 1<=value<=65535: raise ValueError('Expected port number')
     return value
+
+
+def strict_integer(value):
+    if type(value) is not int:
+        raise ValueError("Expected integer")
+    return value
+
+
+def strict_float(value):
+    from math import isfinite
+    if type(value) is not float or not isfinite(value):
+        raise ValueError("Expected finite float")
+    return value
+
+
+def ascii_string(value):
+    if not isinstance(value, str) or not value.isascii():
+        raise ValueError("Expected ASCII string")
+    return value
+
+
+def utf8_string(value, *, maximum=4096):
+    if type(maximum) is not int or not 0 <= maximum <= 1048576:
+        raise ValueError("Invalid byte budget")
+    if not isinstance(value, str) or len(value.encode("utf-8")) > maximum:
+        raise ValueError("Invalid UTF-8 string")
+    return value
+
+
+def percentage(value):
+    from .model_tools import decimal
+    result = decimal(value)
+    if not Decimal(0) <= result <= Decimal(100):
+        raise ValueError("Expected percentage from 0 to 100")
+    return result
+
+
+def bounded_list(value, cast, *, minimum=0, maximum=100):
+    if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 10000:
+        raise ValueError("Invalid list bounds")
+    if not isinstance(value, list) or not minimum <= len(value) <= maximum or not callable(cast):
+        raise ValueError("Invalid list input")
+    from .orm_tools import sync_call
+    return [sync_call(cast, item) for item in value]
+
+
+def distinct_tuple(value, cast, *, maximum=100):
+    items = tuple_of(value, cast, maximum=maximum)
+    try:
+        unique = set(items)
+    except TypeError:
+        raise ValueError("Expected hashable cast results") from None
+    if len(unique) != len(items):
+        raise ValueError("Duplicate cast values")
+    return items
+
+
+def pair_of(value, first_cast, second_cast):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError("Expected pair")
+    from .orm_tools import sync_call
+    return sync_call(first_cast, value[0]), sync_call(second_cast, value[1])
+
+
+def canonical_date(value):
+    if not isinstance(value, str):
+        raise ValueError("Expected date string")
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("Expected canonical ISO date")
+    return parsed
+
+
+def timestamp_milliseconds(value):
+    from datetime import timedelta
+    return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=integer(value))
