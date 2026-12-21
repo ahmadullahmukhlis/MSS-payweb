@@ -62,3 +62,39 @@ class ManualClock:
         results=[]
         while self.current<end:results.append(self.advance_and_tick(scheduler,min(step,end-self.current)))
         return tuple(results)
+
+    def advance_days(self,days):
+        if type(days) is not int or days<0: raise ValueError('invalid days')
+        return self.advance(days*86400)
+
+    def deadline(self,seconds):
+        if type(seconds) is not int or seconds<0 or self()+seconds>=2**63: raise ValueError('invalid deadline')
+        return self()+seconds
+
+    def remaining_until(self,deadline):
+        if type(deadline) is not int or not 0<=deadline<2**63: raise ValueError('invalid deadline')
+        return max(0,deadline-self())
+
+    def expired(self,deadline):
+        return self.remaining_until(deadline)==0
+
+    def advance_to_datetime(self,value):
+        return self.advance_to(type(self).from_datetime(value)())
+
+    def advance_to_next_minute(self):
+        return self.advance_to((self()//60+1)*60)
+
+    def advance_to_next_hour(self):
+        return self.advance_to((self()//3600+1)*3600)
+
+    def tick_at(self,scheduler,timestamp):
+        self.advance_to(timestamp)
+        return self.tick(scheduler)
+
+    def tick_many_at(self,scheduler,timestamps):
+        values=list(timestamps)
+        if any(type(v) is not int or not 0<=v<2**63 for v in values) or values!=sorted(values) or (values and values[0]<self()): raise ValueError('invalid timestamps')
+        return [self.tick_at(scheduler,v) for v in values]
+
+    def seconds_since_epoch(self):
+        return self()
