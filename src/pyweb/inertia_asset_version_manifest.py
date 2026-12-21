@@ -61,3 +61,86 @@ def checked_inertia(manifest,entry,*,expected=None,**options):
     if expected is not None:
         require_version(manifest,expected)
     return versioned_inertia(manifest,entry,**options)
+
+
+def read_version_manifest(path,*,maximum=1048576):
+    from pathlib import Path
+    if type(maximum) is not int or not 1<=maximum<=16777216: raise ValueError('Invalid manifest limit')
+    with Path(path).open('rb') as stream: raw=stream.read(maximum+1)
+    if len(raw)>maximum: raise ValueError('Manifest exceeds budget')
+    def pairs(items):
+        result={}
+        for k,v in items:
+            if k in result: raise ValueError('Duplicate manifest key')
+            result[k]=v
+        return result
+    def reject(value): raise ValueError('Invalid JSON number')
+    return validate_manifest(json.loads(raw,object_pairs_hook=pairs,parse_constant=reject))
+
+
+def manifest_entry(manifest,entry):
+    from copy import deepcopy
+    return deepcopy(validate_manifest(manifest)[entry])
+
+
+def asset_files(manifest,root):
+    from pathlib import Path
+    base=Path(root).resolve(strict=True)
+    if not base.is_dir(): raise ValueError('Expected asset directory')
+    result={}
+    for url in asset_inventory(manifest):
+        path=(base/url[1:]).resolve()
+        if not path.is_relative_to(base): raise ValueError('Asset escapes root')
+        result[url]=path
+    return result
+
+
+def missing_asset_files(manifest,root):
+    return tuple(url for url,path in asset_files(manifest,root).items() if not path.is_file())
+
+
+def require_asset_files(manifest,root):
+    files=asset_files(manifest,root)
+    if any(not path.is_file() for path in files.values()): raise FileNotFoundError('Manifest asset missing')
+    return files
+
+
+def asset_file_sizes(manifest,root,*,maximum=104857600):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid asset size budget')
+    result={};total=0
+    for url,path in require_asset_files(manifest,root).items():
+        size=path.stat().st_size;total+=size
+        if total>maximum: raise ValueError('Asset size budget exceeded')
+        result[url]=size
+    return result
+
+
+def asset_integrity(manifest,root,*,maximum=104857600):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte budget')
+    result={};total=0
+    for url,path in require_asset_files(manifest,root).items():
+        digest=hashlib.sha256()
+        with path.open('rb') as stream:
+            while chunk:=stream.read(min(65536,maximum-total+1)):
+                total+=len(chunk)
+                if total>maximum: raise ValueError('Asset byte budget exceeded')
+                digest.update(chunk)
+        result[url]=digest.hexdigest()
+    return result
+
+
+def verify_integrity(manifest,root,expected,**limits):
+    import hmac,re
+    if not isinstance(expected,dict) or any(not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for v in expected.values()): raise ValueError('Invalid integrity inventory')
+    actual=asset_integrity(manifest,root,**limits)
+    return actual.keys()==expected.keys() and all(hmac.compare_digest(v,expected[k]) for k,v in actual.items())
+
+
+def asset_release_diff(previous,current):
+    a,b=map(lambda v:set(asset_inventory(v)),(previous,current))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'unchanged':tuple(sorted(a&b))}
+
+
+def release_preflight(manifest,root,*,maximum=104857600):
+    sizes=asset_file_sizes(manifest,root,maximum=maximum)
+    return {**release_report(manifest),'sizes':sizes,'total_bytes':sum(sizes.values()),'integrity':asset_integrity(manifest,root,maximum=maximum)}
