@@ -63,3 +63,49 @@ def merge_retry_outcomes(previous,retried):
     by_name={r.name:r for r in previous}
     if len(by_name)!=len(previous) or len({r.name for r in retried})!=len(retried) or any(r.name not in by_name or by_name[r.name].succeeded for r in retried): raise ValueError('Invalid retry outcomes')
     by_name.update({r.name:r for r in retried});return tuple(by_name.values())
+
+def outcome_by_name(rows):
+    rows=validate_outcomes(rows)
+    result={r.name:r for r in rows}
+    if len(result)!=len(rows): raise ValueError('Duplicate listener outcomes')
+    return result
+
+def outcome_for(rows,name):
+    return outcome_by_name(rows)[name]
+
+def outcome_success_count(rows):
+    return len(successful_listeners(rows))
+
+def outcome_failure_count(rows):
+    return len(failed_listeners(rows))
+
+def outcome_success_ratio(rows):
+    from fractions import Fraction
+    rows=validate_outcomes(rows)
+    return Fraction(outcome_success_count(rows),len(rows)) if rows else None
+
+def outcome_require_inventory(rows,names):
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names): raise ValueError('Invalid listener inventory')
+    indexed=outcome_by_name(rows)
+    if set(indexed)!=set(names): raise ValueError('Outcome inventory mismatch')
+    return tuple(indexed[n] for n in names)
+
+def outcome_require_failure_budget(rows,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid failure budget')
+    rows=validate_outcomes(rows)
+    if outcome_failure_count(rows)>maximum: raise RuntimeError('Failure budget exceeded')
+    return rows
+
+def outcome_select_error(rows,error_type):
+    if not isinstance(error_type,str) or not error_type.isidentifier(): raise ValueError('Invalid error type')
+    return tuple(r for r in validate_outcomes(rows) if not r.succeeded and r.error_type==error_type)
+
+def outcome_pending_names(rows,names):
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid names')
+    indexed=outcome_by_name(rows)
+    return tuple(n for n in dict.fromkeys(names) if n not in indexed)
+
+def outcome_retry_report(listeners,payload,previous):
+    previous=validate_outcomes(previous)
+    retried=retry_failed(listeners,payload,previous);merged=merge_retry_outcomes(previous,retried)
+    return {'retried':retried,'outcomes':merged,'summary':outcome_summary(merged)}
