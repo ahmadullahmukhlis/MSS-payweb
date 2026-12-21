@@ -46,3 +46,41 @@ def uuid_timestamp_v7(value):
 def uuid_report(value,*,versions=(4,)):
     u=parse_uuid(value,versions=versions,canonical=False)
     return {'canonical':str(u),'version':u.version,'hex':u.hex,'is_canonical':str(u)==value}
+
+def uuid_hex(value,*,versions=(4,)):
+    return parse_uuid(value,versions=versions).hex
+
+def uuid_from_hex(value,*,versions=(4,)):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9a-fA-F]{32}',value): raise ValueError('Invalid UUID hex')
+    return str(parse_uuid(str(UUID(hex=value)),versions=versions))
+
+def uuid_integer(value,*,versions=(4,)):
+    return parse_uuid(value,versions=versions).int
+
+def uuid_from_integer(value,*,versions=(4,)):
+    if type(value) is not int or not 0<=value<2**128: raise ValueError('Invalid UUID integer')
+    return str(parse_uuid(str(UUID(int=value)),versions=versions))
+
+def uuid_unique(values,*,versions=(4,),maximum=1000):
+    return tuple(str(u) for u in dict.fromkeys(uuid_batch(values,versions=versions,maximum=maximum)))
+
+def uuid_duplicates(values,*,versions=(4,),maximum=1000):
+    from collections import Counter
+    return tuple(str(u) for u,n in Counter(uuid_batch(values,versions=versions,maximum=maximum)).items() if n>1)
+
+def uuid_version_counts(values,*,versions=(1,2,3,4,5,6,7,8),maximum=1000):
+    from collections import Counter
+    return dict(Counter(u.version for u in uuid_batch(values,versions=versions,maximum=maximum)))
+
+def uuid_inventory_diff(before,after,*,versions=(4,)):
+    a,b=map(lambda rows:set(uuid_unique(rows,versions=versions)),(before,after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'retained':tuple(sorted(a&b))}
+
+def uuid_sorted(values,*,versions=(4,),maximum=1000):
+    return tuple(str(u) for u in sorted(uuid_batch(values,versions=versions,maximum=maximum)))
+
+def uuid_require_inventory(values,expected,*,versions=(4,)):
+    actual=uuid_unique(values,versions=versions);wanted=uuid_unique(expected,versions=versions)
+    if set(actual)!=set(wanted): raise ValueError('UUID inventory mismatch')
+    return actual
