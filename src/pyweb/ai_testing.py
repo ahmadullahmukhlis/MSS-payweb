@@ -31,3 +31,40 @@ class FakeProvider:
             raise AssertionError("Completion call not recorded")
         if self.completion_calls[index]!=messages:
             raise AssertionError("Unexpected completion messages")
+
+    def queue_completion(self,result):
+        if not isinstance(result,(str,Exception)) or len(self._completions)>=1000: raise ValueError('Invalid completion script')
+        self._completions.append(result)
+        return self
+
+    def queue_embedding(self,result):
+        if not isinstance(result,Exception) and (not isinstance(result,(list,tuple)) or not result or len(result)>4096 or any(type(v) not in (int,float) or not math.isfinite(v) for v in result)): raise ValueError('Invalid embedding script')
+        if len(self._embeddings)>=1000: raise ValueError('Too many embeddings')
+        self._embeddings.append(deepcopy(result) if not isinstance(result,Exception) else result)
+        return self
+
+    def pending_completions(self):
+        return len(self._completions)
+
+    def pending_embeddings(self):
+        return len(self._embeddings)
+
+    def assert_embedding(self,index,text):
+        if type(index) is not int or not 0<=index<len(self.embedding_calls) or self.embedding_calls[index]!=text: raise AssertionError('Unexpected embedding request')
+
+    def assert_completion_count(self,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if len(self.completion_calls)!=count: raise AssertionError('Unexpected completion count')
+
+    def assert_embedding_count(self,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if len(self.embedding_calls)!=count: raise AssertionError('Unexpected embedding count')
+
+    def snapshot(self):
+        return {'completions':deepcopy(self.completion_calls),'embeddings':deepcopy(self.embedding_calls)}
+
+    def reset_calls(self):
+        self.completion_calls.clear();self.embedding_calls.clear()
+
+    def assert_no_calls(self):
+        if self.completion_calls or self.embedding_calls: raise AssertionError('Unexpected provider calls')
