@@ -72,3 +72,39 @@ class EventRecorder:
 
     def assert_dispatched_once(self,name):
         self.assert_count(name,1)
+
+    def total(self):
+        return len(self.events)
+
+    def unique_names(self):
+        return tuple(dict.fromkeys(self.names()))
+
+    def assert_total(self,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if self.total()!=count: raise AssertionError('Unexpected event total')
+
+    def assert_at_least(self,name,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if self.count(name)<count: raise AssertionError('Too few events')
+
+    def assert_at_most(self,name,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if self.count(name)>count: raise AssertionError('Too many events')
+
+    def assert_all_payloads(self,name,predicate):
+        values=self.payloads(name)
+        if not values or not all(predicate(v) is True for v in values): raise AssertionError('Payload assertion failed')
+
+    def assert_no_payload(self,name,predicate):
+        if any(predicate(v) for v in self.payloads(name)): raise AssertionError('Unexpected payload')
+
+    def between(self,start,end):
+        if not 0<=start<=end: raise ValueError('Invalid time window')
+        return tuple(e for e in self.all() if start<=e.timestamp<=end)
+
+    def assert_since(self,checkpoint,*names):
+        if tuple(e.name for e in self.since(checkpoint))!=names: raise AssertionError('Unexpected event sequence')
+
+    def assert_monotonic(self):
+        from itertools import pairwise
+        if any(a.timestamp>b.timestamp for a,b in pairwise(self.events)): raise AssertionError('Event clock moved backwards')
