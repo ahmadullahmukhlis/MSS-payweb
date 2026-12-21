@@ -66,3 +66,64 @@ class VersionedCache:
         if value is marker:return False
         self.put(key,value,ttl)
         return True
+
+
+def version_chain(cache,versions):
+    if isinstance(versions,(str,bytes)): raise ValueError('Expected versions')
+    rows=tuple(islice(versions,33))
+    if not rows or len(rows)>32 or len(set(rows))!=len(rows): raise ValueError('Invalid version chain')
+    return tuple(cache.with_version(v) for v in rows)
+
+
+def version_lookup(cache,key,versions,default=None):
+    marker=object()
+    for view in version_chain(cache,versions):
+        value=view.get(key,marker)
+        if value is not marker: return {'found':True,'version':view.version,'value':value}
+    return {'found':False,'version':None,'value':default}
+
+
+def version_promote(cache,key,versions,*,ttl=60):
+    if type(ttl) is not int or not 1<=ttl<=2592000: raise ValueError('Invalid TTL')
+    marker=object();existing=cache.get(key,marker)
+    if existing is not marker: return False
+    row=version_lookup(cache,key,versions)
+    if not row['found']: return False
+    cache.put(key,row['value'],ttl);return True
+
+
+def version_inventory(cache,keys,versions):
+    if not isinstance(keys,(list,tuple)) or len(keys)>500 or len(set(keys))!=len(keys): raise ValueError('Invalid keys')
+    views=version_chain(cache,versions);marker=object()
+    return {k:tuple(v.version for v in views if v.get(k,marker) is not marker) for k in keys}
+
+
+def version_missing(cache,keys,versions):
+    return tuple(k for k,v in version_inventory(cache,keys,versions).items() if not v)
+
+
+def version_compare(cache,keys,left,right):
+    rows=version_inventory(cache,keys,[left,right])
+    return {'left_only':tuple(k for k,v in rows.items() if v==(left,)),'right_only':tuple(k for k,v in rows.items() if v==(right,)),'both':tuple(k for k,v in rows.items() if len(v)==2),'missing':tuple(k for k,v in rows.items() if not v)}
+
+
+def version_promotion_plan(cache,keys,previous):
+    return version_compare(cache,keys,previous,cache.version)['left_only']
+
+
+def version_promote_many(cache,keys,previous,*,ttl=60):
+    rows=version_promotion_plan(cache,keys,previous)
+    return tuple(k for k in rows if version_promote(cache,k,[previous],ttl=ttl))
+
+
+def version_invalidate_many(cache,keys,versions,*,confirmed=False):
+    if confirmed is not True: raise PermissionError('Confirmation required')
+    if not isinstance(keys,(list,tuple)) or len(keys)>500: raise ValueError('Invalid keys')
+    views=version_chain(cache,versions)
+    for k in keys: _part(k)
+    return {v.version:v.forget_many(keys) for v in views}
+
+
+def version_rollout_report(cache,keys,previous):
+    report=version_compare(cache,keys,previous,cache.version)
+    return {**report,'promotion_count':len(report['left_only']),'current_count':len(report['both'])+len(report['right_only'])}
