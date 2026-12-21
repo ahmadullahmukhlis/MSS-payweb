@@ -342,3 +342,50 @@ class Translator:
                 message,
             )
         return self.get(key, locale=locale, **parameters)
+
+from contextvars import ContextVar
+from contextlib import contextmanager
+
+class LocaleContext:
+    """Explicit per-context locale selection, isolated across async requests."""
+    def __init__(self, translator, *, default=None):
+        if not isinstance(translator,Translator):
+            raise TypeError('Expected Translator')
+        self.translator=translator
+        self.default=translator._locale(default or translator.fallback)
+        self._current=ContextVar('pyweb_locale',default=self.default)
+
+    def current(self):
+        return self._current.get()
+
+    def set(self,locale):
+        return self._current.set(self.translator._locale(locale))
+
+    def reset(self,token):
+        self._current.reset(token)
+
+    @contextmanager
+    def using(self,locale):
+        token=self.set(locale)
+        try:
+            yield self
+        finally:
+            self.reset(token)
+
+    def get(self,key,**parameters):
+        return self.translator.get(key,locale=self.current(),**parameters)
+
+    def exact(self,key,**parameters):
+        return self.translator.get_exact(key,locale=self.current(),**parameters)
+
+    def strict(self,key,**parameters):
+        return self.translator.get_strict(key,locale=self.current(),**parameters)
+
+    def has(self,key,*,fallback=True):
+        return self.translator.has(key,locale=self.current(),fallback=fallback)
+
+    def choice(self,key,count,**parameters):
+        return self.translator.choice(key,count,locale=self.current(),**parameters)
+
+    def source(self,key):
+        return self.translator.source_locale(key,locale=self.current())
