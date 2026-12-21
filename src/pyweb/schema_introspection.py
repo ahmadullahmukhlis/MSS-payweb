@@ -47,3 +47,33 @@ def referencing_tables(bind,name,schema=None):
 def missing_columns(bind,name,expected,schema=None):
     actual=set(column_names(bind,name,schema))
     return tuple(c for c in dict.fromkeys(expected) if c not in actual)
+
+def check_constraints(bind,name,schema=None):
+    return inspect(bind).get_check_constraints(name,schema=schema)
+
+def index_names(bind,name,schema=None):
+    return tuple(sorted(i['name'] for i in indexes(bind,name,schema) if i.get('name')))
+
+def has_index(bind,name,index,schema=None):
+    return index in index_names(bind,name,schema)
+
+def column_count(bind,name,schema=None):
+    return len(columns(bind,name,schema))
+
+def table_count(bind,schema=None):
+    return len(table_names(bind,schema))
+
+def nonnullable_columns(bind,name,schema=None):
+    return tuple(c['name'] for c in columns(bind,name,schema) if not c['nullable'])
+
+def foreign_key_columns(bind,name,schema=None):
+    return tuple(dict.fromkeys(c for key in foreign_keys(bind,name,schema) for c in key['constrained_columns']))
+
+def has_primary_key(bind,name,schema=None):
+    return bool(primary_key(bind,name,schema))
+
+def defaulted_columns(bind,name,schema=None):
+    return tuple(c['name'] for c in columns(bind,name,schema) if c.get('default') is not None)
+
+def column_type(bind,name,column,schema=None):
+    return str(column_details(bind,name,column,schema)['type'])
