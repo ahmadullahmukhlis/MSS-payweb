@@ -55,6 +55,42 @@ class Queue:
         self.context_handlers.discard(name)
         return True
 
+    def registered(self,name):
+        return isinstance(name,str) and name in self.handlers
+
+    def registered_names(self):
+        return tuple(self.handlers)
+
+    def context_names(self):
+        return tuple(name for name in self.handlers if name in self.context_handlers)
+
+    def plain_names(self):
+        return tuple(name for name in self.handlers if name not in self.context_handlers)
+
+    def register_if_missing(self,name,handler,*,with_context=False):
+        if self.registered(name): return False
+        self.register(name,handler,with_context=with_context)
+        return True
+
+    def missing_handlers(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid handler selection')
+        return tuple(dict.fromkeys(n for n in names if not self.registered(n)))
+
+    def unregister_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>500 or any(not isinstance(n,str) or not n.strip() or len(n)>200 or any(ord(c)<32 or ord(c)==127 for c in n) for n in names) or len(set(names))!=len(names): raise ValueError('Invalid handler selection')
+        return tuple(name for name in names if self.unregister(name))
+
+    def job_exists(self,id):
+        return self.status(id) is not None
+
+    def job_state(self,id):
+        row=self.status(id)
+        return None if row is None else row['state']
+
+    def job_attempts(self,id):
+        row=self.status(id)
+        return None if row is None else row['attempts']
+
     def _renew(self,id,token):
         with self.db.transaction() as s:
             now=int(time.time())
