@@ -78,3 +78,68 @@ class Str:
     @staticmethod
     def after_last(value,delimiter):
         return value.rpartition(delimiter)[2] if delimiter and delimiter in value else value
+
+    @staticmethod
+    def contains_all(value, needles):
+        if isinstance(needles, str): needles = (needles,)
+        return all(needle in value for needle in needles)
+
+    @staticmethod
+    def replace_first(value, search, replacement):
+        return value.replace(search, replacement, 1) if search else value
+
+    @staticmethod
+    def replace_last(value, search, replacement):
+        if not search or search not in value: return value
+        head, _, tail = value.rpartition(search)
+        return head + replacement + tail
+
+    @staticmethod
+    def remove(value, searches):
+        if isinstance(searches, str): searches = (searches,)
+        for search in searches:
+            value = value.replace(search, '') if search else value
+        return value
+
+    @staticmethod
+    def unwrap(value, prefix, suffix=None):
+        suffix = prefix if suffix is None else suffix
+        if prefix and value.startswith(prefix): value = value[len(prefix):]
+        if suffix and value.endswith(suffix): value = value[:-len(suffix)]
+        return value
+
+    @staticmethod
+    def wrap(value, prefix, suffix=None):
+        return prefix + value + (prefix if suffix is None else suffix)
+
+    @staticmethod
+    def is_match(value, pattern):
+        # Only '*' is a wildcard; all other characters are literal.
+        if not isinstance(pattern, str): raise TypeError('Expected string pattern')
+        from fnmatch import fnmatchcase
+        pattern = pattern.replace('[', '[[]').replace('?', '[?]')
+        return fnmatchcase(value, pattern)
+
+    @staticmethod
+    def word_limit(value, count, end='…'):
+        if type(count) is not int or count < 0: raise ValueError('Invalid word count')
+        matches = list(re.finditer(r'\S+', value))
+        if len(matches) <= count: return value
+        return (value[:matches[count - 1].end()] if count else '') + end
+
+    @staticmethod
+    def excerpt(value, phrase, radius=20, end='…'):
+        if type(radius) is not int or radius < 0: raise ValueError('Invalid radius')
+        if not phrase: raise ValueError('Expected nonempty phrase')
+        index = value.find(phrase)
+        if index < 0: return None
+        start, stop = max(0, index-radius), min(len(value), index+len(phrase)+radius)
+        return (end if start else '') + value[start:stop] + (end if stop < len(value) else '')
+
+    @staticmethod
+    def mask(value, character, start, length=None):
+        if not isinstance(character, str) or len(character) != 1: raise ValueError('Expected one mask character')
+        if type(start) is not int or (length is not None and (type(length) is not int or length < 0)): raise ValueError('Invalid mask range')
+        offset = max(0, len(value)+start) if start < 0 else min(start, len(value))
+        stop = len(value) if length is None else min(len(value), offset+length)
+        return value[:offset] + character*(stop-offset) + value[stop:]
