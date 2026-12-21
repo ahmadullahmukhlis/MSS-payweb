@@ -55,3 +55,47 @@ class TextDisk:
         if not isinstance(needle,str) or not needle or type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid search")
         from itertools import islice
         return tuple(islice(((i,line) for i,line in enumerate(self.get_lines(name),1) if needle in line),maximum))
+
+    def get_or(self,name,default=None):
+        try: return self.get(name)
+        except (FileNotFoundError,KeyError): return default
+
+    def put_json(self,name,value,*,overwrite=True):
+        from .json_serialization import dumps
+        return self.put(name,dumps(value),overwrite=overwrite)
+
+    def get_json(self,name):
+        from .json_serialization import strict_loads
+        return strict_loads(self.get(name),max_bytes=self.max_bytes)
+
+    def starts_with(self,name,prefix):
+        if not isinstance(prefix,str): raise TypeError('Expected prefix')
+        return self.get(name).startswith(prefix)
+
+    def ends_with(self,name,suffix):
+        if not isinstance(suffix,str): raise TypeError('Expected suffix')
+        return self.get(name).endswith(suffix)
+
+    def character_count(self,name):
+        return len(self.get(name))
+
+    def read_many(self,names,*,max_total=1048576):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or len(set(names))!=len(names) or type(max_total) is not int or max_total<0: raise ValueError('Invalid read batch')
+        rows={};total=0
+        for name in names:
+            text=self.get(name);total+=len(text.encode())
+            if total>max_total: raise ValueError('Read budget exceeded')
+            rows[name]=text
+        return rows
+
+    def line_matches(self,name,predicate,*,maximum=100):
+        if not callable(predicate) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid search')
+        from itertools import islice
+        return tuple(islice(((i,v) for i,v in enumerate(self.get_lines(name),1) if predicate(v) is True),maximum))
+
+    def with_budget(self,max_bytes):
+        return TextDisk(self.storage,max_bytes=max_bytes)
+
+    def put_normalized(self,name,text,*,overwrite=True):
+        if not isinstance(text,str): raise TypeError('Expected text')
+        return self.put(name,text.replace('\r\n','\n').replace('\r','\n'),overwrite=overwrite)
