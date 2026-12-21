@@ -76,3 +76,50 @@ def window_from_description(row):
     if not isinstance(row,dict) or not {'weekdays','start','end'}<=row.keys(): raise ValueError('Invalid description')
     return weekday_window(row['weekdays'],time.fromisoformat(row['start']),time.fromisoformat(row['end']))
 
+def window_shift_days(window,days):
+    if not isinstance(window,WeekdayWindow) or type(days) is not int: raise ValueError('Invalid shift')
+    return weekday_window([(d+days)%7 for d in window.weekdays],window.start,window.end)
+
+def window_with_times(window,start,end):
+    return weekday_window(window_weekdays(window),start,end)
+
+def window_add_weekdays(window,weekdays):
+    return weekday_window((*window_weekdays(window),*weekdays),window.start,window.end)
+
+def window_remove_weekdays(window,weekdays):
+    return restrict_weekdays(window,window.weekdays.difference(weekdays))
+
+def window_weekly_intervals(window):
+    from datetime import timedelta,datetime,date
+    window_weekdays(window)
+    base=datetime.combine(date(2000,1,1),time())
+    start=datetime.combine(base.date(),window.start)-base
+    end=datetime.combine(base.date(),window.end)-base
+    week=timedelta(days=7);rows=[]
+    for day in sorted(window.weekdays):
+        a=timedelta(days=day)+start;b=timedelta(days=day+int(window.overnight))+end
+        if b>week: rows.extend(((a,week),(timedelta(0),b-week)))
+        else: rows.append((a,b))
+    return tuple(sorted(rows))
+
+def window_overlaps(left,right):
+    return any(a<d and c<b for a,b in window_weekly_intervals(left) for c,d in window_weekly_intervals(right))
+
+def window_disjoint(left,right):
+    return not window_overlaps(left,right)
+
+def window_contains_window(outer,inner):
+    rows=window_weekly_intervals(outer)
+    return all(any(a<=c and d<=b for a,b in rows) for c,d in window_weekly_intervals(inner))
+
+def window_matching(windows,instant,*,zone='UTC'):
+    from itertools import islice
+    rows=tuple(islice(windows,101))
+    if len(rows)>100 or any(not isinstance(v,WeekdayWindow) for v in rows): raise ValueError('Invalid windows')
+    return tuple(v for v in rows if window_in_zone(v,instant,zone))
+
+def window_conflicts(windows):
+    from itertools import islice
+    rows=tuple(islice(windows,101))
+    if len(rows)>100 or any(not isinstance(v,WeekdayWindow) for v in rows): raise ValueError('Invalid windows')
+    return tuple((i,j) for i,a in enumerate(rows) for j,b in enumerate(rows[i+1:],i+1) if window_overlaps(a,b))
