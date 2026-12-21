@@ -98,6 +98,48 @@ class CommandResult:
         if self.code not in codes: raise AssertionError('Unexpected exit code')
         return self
 
+    def assert_stdout(self,expected):
+        return self.assert_output(expected,exact=True)
+
+    def assert_stderr(self,expected):
+        return self.assert_output(expected,exact=True,stderr=True)
+
+    def assert_silent(self):
+        return self.assert_no_output().assert_no_output(stderr=True)
+
+    def assert_output_contains_all(self,*parts,stderr=False):
+        for part in parts: self.assert_output(part,stderr=stderr)
+        return self
+
+    def assert_output_contains_any(self,*parts,stderr=False):
+        if not parts or any(not isinstance(p,str) or not p for p in parts): raise ValueError('Expected nonempty fragments')
+        if not any(p in (self.stderr if stderr else self.stdout) for p in parts): raise AssertionError('No expected fragments found')
+        return self
+
+    def assert_output_contains_none(self,*parts,stderr=False):
+        for part in parts: self.assert_missing_output(part,stderr=stderr)
+        return self
+
+    def assert_has_line(self,line,*,stderr=False):
+        if not isinstance(line,str): raise TypeError('Expected line')
+        if line not in (self.stderr if stderr else self.stdout).splitlines(): raise AssertionError('Missing output line')
+        return self
+
+    def assert_missing_line(self,line,*,stderr=False):
+        if not isinstance(line,str): raise TypeError('Expected line')
+        if line in (self.stderr if stderr else self.stdout).splitlines(): raise AssertionError('Unexpected output line')
+        return self
+
+    def assert_output_byte_limit(self,maximum,*,stderr=False):
+        if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte limit')
+        if len((self.stderr if stderr else self.stdout).encode('utf-8'))>maximum: raise AssertionError('Output exceeds byte limit')
+        return self
+
+    def assert_exit_code_not_in(self,codes):
+        if not isinstance(codes,(tuple,list,set,frozenset)) or not codes or any(type(code) is not int or not 0<=code<=255 for code in codes): raise ValueError('Invalid exit codes')
+        if self.code in codes: raise AssertionError('Unexpected exit code')
+        return self
+
 class Command:
     name=""
     description=""
