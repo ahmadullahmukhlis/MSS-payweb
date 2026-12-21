@@ -76,3 +76,61 @@ class SchemaContract:
     def report(self,db):
         problems=self.check(db)
         return {'ready':not problems,'tables':len(self.requirements),'columns':sum(map(len,self.requirements.values())),'problems':problems}
+
+
+def schema_contract_from_metadata(metadata,*,schema=None):
+    from sqlalchemy import MetaData
+    if not isinstance(metadata,MetaData): raise TypeError('Expected metadata')
+    return SchemaContract({t.name:tuple(c.name for c in t.columns) for t in metadata.tables.values() if t.schema==schema},schema=schema)
+
+
+def schema_contract_subset(contract,tables):
+    if not isinstance(tables,(list,tuple)) or len(tables)>1000 or not set(tables)<=contract.requirements.keys(): raise ValueError('Invalid table selection')
+    return SchemaContract({k:contract.requirements[k] for k in tables},schema=contract.schema,allow_views=contract.allow_views)
+
+
+def schema_contract_changes(before,after):
+    if before.schema!=after.schema or before.allow_views!=after.allow_views: raise ValueError('Incompatible contracts')
+    a,b=before.requirements,after.requirements
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+
+def schema_contract_json(contract):
+    import json
+    return json.dumps(contract.as_dict(),sort_keys=True,separators=(',',':'))
+
+
+def schema_contract_from_json(raw):
+    import json
+    if not isinstance(raw,str) or len(raw)>1048576: raise ValueError('Invalid contract document')
+    def pairs(items):
+        result={}
+        for k,v in items:
+            if k in result: raise ValueError('Duplicate key')
+            result[k]=v
+        return result
+    return SchemaContract.from_dict(json.loads(raw,object_pairs_hook=pairs))
+
+
+def schema_contract_digest(contract):
+    import hashlib
+    return hashlib.sha256(schema_contract_json(contract).encode()).hexdigest()
+
+
+def schema_contract_check_many(db,contracts):
+    if not isinstance(contracts,Mapping) or len(contracts)>100 or any(not isinstance(v,SchemaContract) for v in contracts.values()): raise ValueError('Invalid contracts')
+    return {k:v.report(db) for k,v in contracts.items()}
+
+
+def schema_contract_require_many(db,contracts):
+    rows=schema_contract_check_many(db,contracts)
+    if any(not v['ready'] for v in rows.values()): raise RuntimeError('Schema contracts failed')
+    return rows
+
+
+def schema_contract_gate(db,contract):
+    return lambda:contract.ready(db)
+
+
+def schema_contract_missing_tables(contract,db):
+    return tuple(sorted(k for k,v in contract.check(db).items() if v.get('missing_table')))
