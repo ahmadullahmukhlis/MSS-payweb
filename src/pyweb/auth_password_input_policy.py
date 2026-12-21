@@ -67,3 +67,69 @@ class PasswordPolicy:
         from .orm_tools import sync_call
         if not all(sync_call(check,checked) is True for check in checks):raise ValueError("Password policy check failed")
         return checked
+
+def password_policy_from_config(config):
+    if not isinstance(config,dict) or set(config)!={"minimum_characters","maximum_utf8_bytes"}:
+        raise ValueError("Invalid password configuration")
+    return PasswordPolicy(min_length=config["minimum_characters"],max_bytes=config["maximum_utf8_bytes"])
+
+
+def password_policy_stricter(left,right):
+    if not isinstance(left,PasswordPolicy) or not isinstance(right,PasswordPolicy):raise TypeError("Expected policies")
+    return PasswordPolicy(min_length=max(left.min_length,right.min_length),max_bytes=min(left.max_bytes,right.max_bytes))
+
+
+def password_policy_report(policy):
+    if not isinstance(policy,PasswordPolicy):raise TypeError("Expected policy")
+    return policy.policy_description()
+
+
+def password_policy_registry(configs):
+    if not isinstance(configs,dict) or not 1<=len(configs)<=100 or any(not isinstance(name,str) or not name for name in configs):
+        raise ValueError("Invalid policy inventory")
+    return {name:password_policy_from_config(config) for name,config in configs.items()}
+
+
+def password_policy_select(configs,name):
+    policies=password_policy_registry(configs)
+    if name not in policies:raise KeyError(name)
+    return policies[name]
+
+
+def password_blocklist_union(*checks):
+    from .orm_tools import sync_call
+    if not 1<=len(checks)<=20 or any(not callable(check) for check in checks):raise ValueError("Invalid blocklists")
+    def blocked(password):
+        for check in checks:
+            result=sync_call(check,password)
+            if type(result) is not bool:raise TypeError("Blocklist must return boolean")
+            if result:return True
+        return False
+    return blocked
+
+
+def password_policy_validate_named(configs,name,password,*,blocklist=None):
+    return password_policy_select(configs,name).validate(password,blocklist=blocklist)
+
+
+def password_confirm_change(policy,password,confirmation,*,matches_current,blocklist=None):
+    if not isinstance(policy,PasswordPolicy):raise TypeError("Expected policy")
+    checked=policy.confirm(password,confirmation,blocklist=blocklist)
+    return policy.require_changed(checked,matches_current=matches_current)
+
+
+def password_change_checked(policy,password,confirmation,*,verify_current,matches_current,hash_password,persist,blocklist=None):
+    from .orm_tools import sync_call
+    if any(not callable(fn) for fn in (verify_current,matches_current,hash_password,persist)):
+        raise TypeError("Credential callbacks required")
+    if sync_call(verify_current) is not True:raise PermissionError("Credential change denied")
+    checked=password_confirm_change(policy,password,confirmation,matches_current=matches_current,blocklist=blocklist)
+    encoded=sync_call(hash_password,checked)
+    if not isinstance(encoded,str) or not encoded:raise ValueError("Invalid encoded password")
+    if sync_call(persist,encoded) is not True:raise RuntimeError("Credential change not persisted")
+    return True
+
+
+def password_policy_changes(previous,current):
+    before=password_policy_report(previous);after=password_policy_report(current)
+    return {key:{"previous":before[key],"current":after[key]} for key in before if before[key]!=after[key]}
