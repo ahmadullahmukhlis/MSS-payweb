@@ -71,6 +71,36 @@ class Stringable:
     def contains(self,needles):
         return Str.contains(self.value,needles)
 
+    def before_last(self, delimiter):
+        return Stringable(Str.before_last(self.value, delimiter))
+
+    def after_last(self, delimiter):
+        return Stringable(Str.after_last(self.value, delimiter))
+
+    def replace_first(self, search, replacement):
+        return Stringable(Str.replace_first(self.value, search, replacement))
+
+    def replace_last(self, search, replacement):
+        return Stringable(Str.replace_last(self.value, search, replacement))
+
+    def remove(self, searches):
+        return Stringable(Str.remove(self.value, searches))
+
+    def wrap(self, prefix, suffix=None):
+        return Stringable(Str.wrap(self.value, prefix, suffix))
+
+    def unwrap(self, prefix, suffix=None):
+        return Stringable(Str.unwrap(self.value, prefix, suffix))
+
+    def normalize(self, form='NFC'):
+        return Stringable(Str.normalize(self.value, form))
+
+    def truncate_bytes(self, maximum):
+        return Stringable(Str.truncate_bytes(self.value, maximum))
+
+    def word_limit(self, count, end='…'):
+        return Stringable(Str.word_limit(self.value, count, end))
+
     def when(self,condition,callback,otherwise=None):
         from .orm_tools import sync_call
         if type(condition) is not bool or not callable(callback) or otherwise is not None and not callable(otherwise): raise TypeError('Invalid conditional transform')
