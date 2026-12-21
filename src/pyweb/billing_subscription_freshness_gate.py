@@ -69,3 +69,68 @@ def entitlement_dependency(db,customer_for,current_user,*,max_age=300):
             raise HTTPException(403,"Entitlement unavailable")
         return user
     return check
+
+def entitlement_customers(customers,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=500 or isinstance(customers,(str,bytes)):
+        raise ValueError("Invalid customer inventory")
+    rows=tuple(islice(customers,maximum+1))
+    if len(rows)>maximum or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in rows) or len(set(rows))!=len(rows):
+        raise ValueError("Invalid customer inventory")
+    return rows
+
+def entitlement_batch(db,customers,*,statuses=("active","trialing"),max_age=300,now=None):
+    customers=entitlement_customers(customers)
+    now=int(time.time()) if now is None else now
+    statuses=validate_freshness("validation",statuses,max_age,now)
+    if not customers:return {}
+    statement=select(Subscription.customer).where(Subscription.customer.in_(customers),Subscription.status.in_(statuses),Subscription.event_time>=now-max_age,Subscription.event_time<=now).distinct()
+    with db.transaction() as s:eligible=set(s.scalars(statement))
+    return {customer:customer in eligible for customer in customers}
+
+def entitlement_batch_authorized(db,customers,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    customers=entitlement_customers(customers)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in customers):
+        raise PermissionError("Entitlement denied")
+    return entitlement_batch(db,customers,**options)
+
+def entitlement_partition(results):
+    if not isinstance(results,dict) or any(type(v) is not bool for v in results.values()):
+        raise ValueError("Invalid entitlement results")
+    entitlement_customers(results)
+    return {"eligible":tuple(k for k,v in results.items() if v),"denied":tuple(k for k,v in results.items() if not v)}
+
+def entitlement_require_batch(db,customers,*,actor,authorize,**options):
+    results=entitlement_batch_authorized(db,customers,actor=actor,authorize=authorize,**options)
+    if not results or not all(results.values()):raise PermissionError("Fresh entitlement unavailable")
+    return results
+
+def entitlement_batch_summary(results):
+    partition=entitlement_partition(results)
+    return {"count":len(results),"eligible":len(partition["eligible"]),"denied":len(partition["denied"])}
+
+def entitlement_batch_changes(previous,current):
+    entitlement_partition(previous);entitlement_partition(current)
+    if previous.keys()!=current.keys():raise ValueError("Customer inventory changed")
+    return {"granted":tuple(k for k,v in current.items() if v and not previous[k]),"revoked":tuple(k for k,v in current.items() if not v and previous[k])}
+
+def entitlement_action(db,customer,handler,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if not callable(handler):raise TypeError("Expected handler")
+    entitlement_require_batch(db,[customer],actor=actor,authorize=authorize,**options)
+    return sync_call(handler,customer)
+
+def entitlement_batch_dependency(db,current_user,customers_for,authorize,*,max_age=300):
+    from fastapi import Depends,HTTPException
+    from .orm_tools import sync_call
+    if not all(callable(v) for v in (current_user,customers_for,authorize)):raise TypeError("Expected callbacks")
+    validate_freshness("validation",("active","trialing"),max_age,0)
+    def dependency(user=Depends(current_user)):
+        if user is None:raise HTTPException(401,"Authentication required")
+        try:return entitlement_require_batch(db,sync_call(customers_for,user),actor=user,authorize=authorize,max_age=max_age)
+        except (ValueError,PermissionError):raise HTTPException(403,"Entitlement unavailable") from None
+    return dependency
+
+def entitlement_health(db,customers,*,actor,authorize,**options):
+    return entitlement_batch_summary(entitlement_batch_authorized(db,customers,actor=actor,authorize=authorize,**options))
