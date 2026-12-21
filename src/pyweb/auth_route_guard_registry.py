@@ -51,3 +51,47 @@ class GuardProfiles:
         if not profiles or any(not self.has(n) for n in profiles): raise ValueError('Unknown profile')
         guards=tuple(dict.fromkeys(g for n in profiles for g in self.profiles[n]))
         return self.with_profile(name,guards)
+
+    def principal(self,profile,*,optional=False):
+        if type(optional) is not bool: raise ValueError("Invalid optional policy")
+        guards=self.guards(profile)
+        return self.manager.optional_principal(*guards) if optional else self.manager.require_principal(*guards)
+
+    def identity_dependency(self,profile):
+        return self.manager.require_id(*self.guards(profile))
+
+    def attribute_dependency(self,profile,attribute,expected):
+        return self.manager.require_attribute(attribute,expected,*self.guards(profile))
+
+    def select(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or len(set(names))!=len(names) or any(not self.has(k) for k in names): raise ValueError("Invalid profiles")
+        return GuardProfiles(self.manager,{k:self.profiles[k] for k in names})
+
+    def require_profiles(self,names):
+        return self.select(names).names()
+
+    def guard_order(self,profile):
+        return {name:i for i,name in enumerate(self.guards(profile))}
+
+    def profile_changes(self,other):
+        if not isinstance(other,GuardProfiles) or other.manager is not self.manager: raise ValueError("Incompatible profiles")
+        a,b=self.profiles,other.profiles
+        return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+    def require_guard(self,profile,guard):
+        if guard not in self.guards(profile): raise ValueError("Required guard absent")
+        return self
+
+    def restrict(self,profile,guards):
+        if not isinstance(guards,(list,tuple)) or not guards or not set(guards)<=set(self.guards(profile)): raise ValueError("Invalid restriction")
+        original=self.guards(profile)
+        return self.with_profile(profile,[g for g in original if g in guards])
+
+    def route_dependencies(self,routes):
+        from fastapi import Depends
+        if not isinstance(routes,dict) or not 1<=len(routes)<=100: raise ValueError("Invalid route inventory")
+        result={}
+        for name,policy in routes.items():
+            if not isinstance(name,str) or not name or not isinstance(policy,dict) or set(policy)!={"profile","mode"}: raise ValueError("Invalid route policy")
+            result[name]=Depends(self.dependency(policy["profile"],mode=policy["mode"]))
+        return result
