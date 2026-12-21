@@ -206,6 +206,42 @@ class Validator:
     def fails(self,data):
         return not self.passes(data)
 
+    def optional_fields(self):
+        required=set(self.required_fields())
+        return tuple(field for field in self.fields if field not in required and not self.presence[field][0] and not self.presence[field][1] and field not in self.missing_fields)
+
+    def nullable_fields(self):
+        return tuple(field for field,(_,nullable,_,_) in self.fields.items() if nullable)
+
+    def conditional_fields(self):
+        return tuple(field for field,(_,conditions) in self.presence.items() if conditions)
+
+    def sometimes_fields(self):
+        return tuple(field for field,(_,_,sometimes,_) in self.fields.items() if sometimes)
+
+    def present_fields(self):
+        return tuple(field for field,(present,_) in self.presence.items() if present)
+
+    def prohibited_fields(self):
+        return tuple(field for field in self.fields if field in self.missing_fields)
+
+    def unknown_fields(self,data):
+        if not isinstance(data,Mapping): raise TypeError('Expected mapping')
+        return tuple(key for key in data if key not in self.fields)
+
+    def validate_only(self,data,*keys):
+        if any(key not in self.fields for key in keys): raise ValueError('Unknown projection field')
+        result=self.validate(data)
+        return {key:result[key] for key in keys if key in result}
+
+    def validate_except(self,data,*keys):
+        if any(key not in self.fields for key in keys): raise ValueError('Unknown projection field')
+        return {key:value for key,value in self.validate(data).items() if key not in keys}
+
+    def validate_input(self,data):
+        from .request_input import RequestInput
+        return RequestInput(self.validate(data))
+
     def validate_http(self, data):
         try:
             return self.validate(data)
