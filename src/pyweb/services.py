@@ -239,6 +239,90 @@ class Cache:
         if not isinstance(prefix,str) or not prefix: raise ValueError('Expected nonempty prefix')
         with self._lock: return self.forget_many(list(self.active_keys(prefix=prefix,limit=min(limit,500))))
 
+    def add_many(self,values,ttl=60):
+        import math
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid cache batch')
+        with self._lock:
+            now=time.monotonic();result={}
+            for key,value in values.items():
+                old=self._data.get(key)
+                result[key]=old is None or old[1]<=now
+                if result[key]: self._data[key]=(value,now+ttl)
+            return result
+
+    def replace_many(self,values):
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values): raise ValueError('Invalid cache batch')
+        with self._lock: return {key:self.replace(key,value) for key,value in values.items()}
+
+    def increment_many(self,amounts,*,ttl=60):
+        import math
+        if not isinstance(amounts,dict) or len(amounts)>500 or any(not isinstance(k,str) or not k or type(v) is not int for k,v in amounts.items()) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid counter batch')
+        with self._lock:
+            now=time.monotonic();prepared={}
+            for key,amount in amounts.items():
+                entry=self._data.get(key);current,expires=entry if entry and entry[1]>now else (0,now+ttl)
+                if type(current) is not int: raise TypeError('Expected integer cache value')
+                prepared[key]=(current+amount,expires)
+            self._data.update(prepared)
+            return {key:value for key,(value,_) in prepared.items()}
+
+    def decrement_many(self,amounts,*,ttl=60):
+        if not isinstance(amounts,dict) or any(type(v) is not int or v<0 for v in amounts.values()): raise ValueError('Invalid decrements')
+        return self.increment_many({k:-v for k,v in amounts.items()},ttl=ttl)
+
+    def remember_many(self,keys,loader,*,ttl=60):
+        from .orm_tools import sync_call
+        import math
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys) or not callable(loader) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid cache load')
+        with self._lock:
+            now=time.monotonic();missing=[k for k in keys if k not in self._data or self._data[k][1]<=now]
+            current={k:self._data[k][0] for k in keys if k not in missing}
+            values={k:sync_call(loader,k) for k in missing}
+            self.put_many(values,ttl)
+            return {k:current[k] if k in current else values[k] for k in keys}
+
+    def compare_and_swap_many(self,changes):
+        if not isinstance(changes,dict) or len(changes)>500 or any(not isinstance(k,str) or not k or not isinstance(pair,(tuple,list)) or len(pair)!=2 for k,pair in changes.items()): raise ValueError('Invalid cache changes')
+        with self._lock:
+            now=time.monotonic()
+            for key,(expected,_) in changes.items():
+                entry=self._data.get(key)
+                if entry is None or entry[1]<=now or type(entry[0]) is not type(expected) or entry[0]!=expected: return False
+            for key,(_,value) in changes.items(): self._data[key]=(value,self._data[key][1])
+            return True
+
+    def rename(self,old,new,*,overwrite=False):
+        if not isinstance(old,str) or not isinstance(new,str) or not old or not new or type(overwrite) is not bool: raise ValueError('Invalid cache rename')
+        with self._lock:
+            if not self.has(old): return False
+            if old==new: return True
+            if self.has(new) and not overwrite: return False
+            self._data[new]=self._data.pop(old)
+            return True
+
+    def copy(self,source,destination,*,overwrite=False):
+        from copy import deepcopy
+        if not isinstance(source,str) or not source or not isinstance(destination,str) or not destination or type(overwrite) is not bool: raise ValueError('Invalid cache copy')
+        with self._lock:
+            if not self.has(source) or (self.has(destination) and not overwrite): return False
+            value,expires=self._data[source];self._data[destination]=(deepcopy(value),expires)
+            return True
+
+    def take_first(self,keys,default=None):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys): raise ValueError('Invalid key selection')
+        with self._lock:
+            for key in keys:
+                if self.has(key): return key,self.pull(key)
+        return default
+
+    def expiring_keys(self,seconds,*,limit=500):
+        import math
+        from itertools import islice
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0 or type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid expiry window')
+        with self._lock:
+            now=time.monotonic()
+            return tuple(islice((k for k,(_,expiry) in self._data.items() if now<expiry<=now+seconds),limit))
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
