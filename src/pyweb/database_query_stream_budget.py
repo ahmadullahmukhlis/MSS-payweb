@@ -28,3 +28,74 @@ def stream_partitions(session,statement,*,batch_size=100,max_rows=10000,cancelle
                 batch=[]
         if batch:yield tuple(batch)
     finally:rows.close()
+
+def stream_mappings(session,statement,**options):
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows: yield dict(row._mapping)
+    finally: rows.close()
+
+def stream_scalars(session,statement,**options):
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows: yield row[0]
+    finally: rows.close()
+
+def stream_ndjson(session,statement,**options):
+    import json
+    rows=stream_mappings(session,statement,**options)
+    try:
+        for row in rows: yield json.dumps(row,allow_nan=False,separators=(',',':'))+'\n'
+    finally: rows.close()
+
+def stream_count(session,statement,**options):
+    rows=stream_rows(session,statement,**options)
+    try: return sum(1 for _ in rows)
+    finally: rows.close()
+
+def stream_first(session,statement,default=None,**options):
+    rows=stream_rows(session,statement,**options)
+    try: return next(rows,default)
+    finally: rows.close()
+
+def stream_map(session,statement,transform,**options):
+    if not callable(transform): raise TypeError('Expected callable')
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows: yield transform(row)
+    finally: rows.close()
+
+def stream_filter(session,statement,predicate,**options):
+    if not callable(predicate): raise TypeError('Expected callable')
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows:
+            if predicate(row): yield row
+    finally: rows.close()
+
+def stream_reduce(session,statement,reducer,initial,**options):
+    if not callable(reducer): raise TypeError('Expected callable')
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows: initial=reducer(initial,row)
+        return initial
+    finally: rows.close()
+
+def stream_each(session,statement,callback,**options):
+    if not callable(callback): raise TypeError('Expected callable')
+    rows=stream_rows(session,statement,**options)
+    count=0
+    try:
+        for row in rows: callback(row);count+=1
+        return count
+    finally: rows.close()
+
+def stream_csv(session,statement,**options):
+    import csv,io
+    rows=stream_rows(session,statement,**options)
+    try:
+        for row in rows:
+            output=io.StringIO(newline='')
+            csv.writer(output,lineterminator='\n').writerow(row)
+            yield output.getvalue()
+    finally: rows.close()
