@@ -74,3 +74,75 @@ def scoped_unique_subscriptions(bus,subscriptions,*,maximum=64):
     keys=[(r.event,id(r.listener)) for r in rows]
     if len(keys)!=len(set(keys)): raise ValueError('Duplicate subscription')
     return scoped_subscriptions(bus,rows,maximum=maximum)
+
+def scoped_subscription_index(subscriptions, *, maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1 <= maximum <= 10000:
+        raise ValueError("invalid maximum")
+    rows = tuple(islice(subscriptions, maximum + 1))
+    if len(rows) > maximum or any(not isinstance(row, Subscription) for row in rows):
+        raise ValueError("invalid subscriptions")
+    result = {}
+    for row in rows:
+        result.setdefault(row.event, []).append(row)
+    return {event: tuple(items) for event, items in result.items()}
+
+
+def scoped_subscription_select(subscriptions, events, *, maximum=1000):
+    wanted = frozenset(events)
+    return tuple(row for event, rows in scoped_subscription_index(subscriptions, maximum=maximum).items()
+                 if event in wanted for row in rows)
+
+
+def scoped_subscription_exclude(subscriptions, events, *, maximum=1000):
+    excluded = frozenset(events)
+    return tuple(row for event, rows in scoped_subscription_index(subscriptions, maximum=maximum).items()
+                 if event not in excluded for row in rows)
+
+
+def scoped_subscription_validate(subscriptions, *, maximum=1000):
+    rows = tuple(row for group in scoped_subscription_index(subscriptions, maximum=maximum).values() for row in group)
+    if any(not isinstance(row.event, str) or not row.event or not callable(row.listener)
+           or type(row.priority) is not int or type(row.once) is not bool for row in rows):
+        raise ValueError("invalid subscription")
+    return rows
+
+
+def scoped_subscription_authorize(subscriptions, *, actor, authorize, maximum=1000):
+    from .orm_tools import sync_call
+    rows = scoped_subscription_validate(subscriptions, maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize, actor, row) is not True for row in rows):
+        raise PermissionError("subscription denied")
+    return rows
+
+
+def scoped_subscription_run(bus, subscriptions, callback, *, maximum=1000):
+    from .orm_tools import sync_call
+    rows = scoped_subscription_validate(subscriptions, maximum=maximum)
+    with scoped_subscriptions(bus, rows, maximum=maximum):
+        return sync_call(callback)
+
+
+def scoped_subscription_run_authorized(bus, subscriptions, callback, *, actor, authorize, maximum=1000):
+    rows = scoped_subscription_authorize(subscriptions, actor=actor, authorize=authorize, maximum=maximum)
+    return scoped_subscription_run(bus, rows, callback, maximum=maximum)
+
+
+def scoped_subscription_priority_range(subscriptions, *, maximum=1000):
+    rows = scoped_subscription_validate(subscriptions, maximum=maximum)
+    return (min((row.priority for row in rows), default=None),
+            max((row.priority for row in rows), default=None))
+
+
+def scoped_subscription_missing(subscriptions, events, *, maximum=1000):
+    index = scoped_subscription_index(subscriptions, maximum=maximum)
+    return tuple(event for event in dict.fromkeys(events) if event not in index)
+
+
+def scoped_subscription_budget(subscriptions, limits, *, maximum=1000):
+    index = scoped_subscription_index(subscriptions, maximum=maximum)
+    if any(type(value) is not int or value < 0 for value in limits.values()):
+        raise ValueError("invalid event limit")
+    if any(len(rows) > limits.get(event, maximum) for event, rows in index.items()):
+        raise ValueError("event subscription budget exceeded")
+    return {event: len(rows) for event, rows in index.items()}
