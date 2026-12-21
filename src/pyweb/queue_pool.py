@@ -37,6 +37,43 @@ class PoolConfig:
         return min(self.maximum, max(self.minimum, (demand+self.jobs_per_worker-1)//self.jobs_per_worker))
 
 
+    def capacity(self,workers):
+        if type(workers) is not int or not self.minimum<=workers<=self.maximum: raise ValueError('Invalid worker count')
+        return workers*self.jobs_per_worker
+
+    def minimum_capacity(self):
+        return self.capacity(self.minimum)
+
+    def maximum_capacity(self):
+        return self.capacity(self.maximum)
+
+    def uncovered_demand(self,demand):
+        self.target(demand)
+        return max(0,demand-self.maximum_capacity())
+
+    def scale_delta(self,demand,current):
+        if type(current) is not int or not 0<=current<=32: raise ValueError('Invalid worker count')
+        return self.target(demand)-current
+
+    def scale_action(self,demand,current):
+        delta=self.scale_delta(demand,current)
+        return 'up' if delta>0 else 'down' if delta<0 else 'hold'
+
+    def downscale_delay(self):
+        return self.interval*self.down_samples
+
+    def with_limits(self,minimum,maximum):
+        from dataclasses import replace
+        return replace(self,minimum=minimum,maximum=maximum)
+
+    def with_capacity(self,jobs_per_worker):
+        from dataclasses import replace
+        return replace(self,jobs_per_worker=jobs_per_worker)
+
+    def plan(self,demand,current):
+        target=self.target(demand)
+        return {'target':target,'delta':self.scale_delta(demand,current),'action':self.scale_action(demand,current),'capacity':self.capacity(target),'uncovered':self.uncovered_demand(demand)}
+
 def backlog(db):
     now = int(time.time())
     with db.transaction() as s:
