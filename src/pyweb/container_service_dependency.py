@@ -91,3 +91,74 @@ def install_application_container(app,container):
     if existing is not None and existing is not container: raise RuntimeError('Application container already installed')
     app.container=container
     return app
+
+def service_contracts(contracts):
+    if not isinstance(contracts,dict):raise TypeError("Expected contracts")
+    service_keys(contracts)
+    if any(not isinstance(v,type) for v in contracts.values()):raise TypeError("Expected service types")
+    return dict(contracts)
+
+def require_service_contracts(container,contracts):
+    rows=service_contracts(contracts)
+    if any(not container.bound(k) for k in rows):raise LookupError("Service unavailable")
+    return rows
+
+def resolve_service_contracts(contracts):
+    rows=service_contracts(contracts)
+    def dependency(request:Request):
+        container=request_container(request);require_service_contracts(container,rows)
+        values={k:container.resolve(k) for k in rows}
+        if any(not isinstance(v,rows[k]) for k,v in values.items()):raise TypeError("Service contract mismatch")
+        return values
+    return dependency
+
+def service_permission(request,key,authorize):
+    from .orm_tools import sync_call
+    if not callable(authorize) or sync_call(authorize,request,key) is not True:
+        from fastapi import HTTPException
+        raise HTTPException(403,"Service denied")
+
+def resolve_authorized_service(key,authorize):
+    if not callable(authorize):raise TypeError("Expected policy")
+    resolve=resolve_service(key)
+    def dependency(request:Request):
+        service_permission(request,key,authorize)
+        return resolve(request)
+    return dependency
+
+def resolve_authorized_contracts(contracts,authorize):
+    rows=service_contracts(contracts)
+    resolve=resolve_service_contracts(rows)
+    def dependency(request:Request):
+        for key in rows:service_permission(request,key,authorize)
+        return resolve(request)
+    return dependency
+
+def resolve_checked_lifetime(key,lifetime):
+    if lifetime not in ("singleton","scoped","transient"):raise ValueError("Invalid lifetime")
+    def dependency(request:Request):
+        container=request_container(request)
+        if container.lifetime(key)!=lifetime:raise RuntimeError("Service lifetime mismatch")
+        return container.resolve(key)
+    return dependency
+
+def resolve_service_pipeline(key,transforms):
+    from .orm_tools import sync_call
+    if not isinstance(transforms,(list,tuple)) or not 1<=len(transforms)<=32 or any(not callable(fn) for fn in transforms):raise ValueError("Invalid transforms")
+    transforms=tuple(transforms);resolve=resolve_service(key)
+    def dependency(request:Request):
+        value=resolve(request)
+        for fn in transforms:value=sync_call(fn,value)
+        return value
+    return dependency
+
+def service_contract_report(container,contracts):
+    rows=service_contracts(contracts)
+    return {"bound":tuple(k for k in rows if container.bound(k)),"missing":tuple(k for k in rows if not container.bound(k))}
+
+def resolve_service_scope(contracts):
+    resolve=resolve_service_contracts(contracts)
+    async def dependency(request:Request):
+        container=request_container(request)
+        with container.scope():yield resolve(request)
+    return dependency
