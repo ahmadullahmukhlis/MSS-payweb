@@ -30,3 +30,50 @@ class DurationBudget:
         instant=now.astimezone(timezone.utc)
         if instant<started.astimezone(timezone.utc):raise ValueError("Instant precedes start")
         return max(timedelta(0),deadline-instant)
+
+    def consume(self,elapsed):
+        remaining=self.remaining(elapsed)
+        if not remaining: raise TimeoutError('Duration budget exhausted')
+        return DurationBudget(remaining)
+
+    def require(self,elapsed,estimate):
+        if not self.allows(elapsed,estimate): raise TimeoutError('Insufficient duration budget')
+        return self.remaining(elapsed)
+
+    def used_fraction(self,elapsed):
+        self.remaining(elapsed)
+        return min(1,elapsed/self.maximum)
+
+    def overrun(self,elapsed):
+        self.remaining(elapsed)
+        return max(timedelta(0),elapsed-self.maximum)
+
+    def fits_sequence(self,elapsed,estimates):
+        from itertools import islice
+        rows=tuple(islice(estimates,1001))
+        if len(rows)>1000 or any(not isinstance(v,timedelta) or v<timedelta(0) for v in rows): raise ValueError('Invalid estimates')
+        return self.allows(elapsed,sum(rows,timedelta(0)))
+
+    def split(self,weights):
+        if not isinstance(weights,(tuple,list)) or not 1<=len(weights)<=1000 or any(type(v) is not int or v<1 for v in weights): raise ValueError('Invalid weights')
+        from .money_allocation import allocate_minor
+        parts=allocate_minor(self.maximum//timedelta(microseconds=1),weights)
+        if not all(parts): raise ValueError('Budget too small')
+        return tuple(DurationBudget(timedelta(microseconds=v)) for v in parts)
+
+    def with_limit(self,limit):
+        return DurationBudget(min(self.maximum,DurationBudget(limit).maximum))
+
+    def require_at(self,started,now,estimate):
+        if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
+        remaining=self.remaining_at(started,now)
+        if remaining<=timedelta(0) or estimate>remaining: raise TimeoutError('Insufficient duration budget')
+        return remaining
+
+    def as_dict(self):
+        return {'maximum_us':self.maximum//timedelta(microseconds=1)}
+
+    @classmethod
+    def from_dict(cls,value):
+        if not isinstance(value,dict) or set(value)!={'maximum_us'} or type(value['maximum_us']) is not int or not 1<=value['maximum_us']<=10**18: raise ValueError('Invalid duration document')
+        return cls(timedelta(microseconds=value['maximum_us']))
