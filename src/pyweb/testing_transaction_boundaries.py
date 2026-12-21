@@ -122,3 +122,57 @@ def assert_isolated_rollback(db,table,operation,*,limit=1000):
 
 def transaction_detail_report(session):
     return {"active":bool(session.in_transaction()),"nested":bool(session.in_nested_transaction()),"dirty":len(session.dirty),"new":len(session.new),"deleted":len(session.deleted)}
+
+
+def session_pending_counts(session):
+    return {k:len(getattr(session,k)) for k in ('new','dirty','deleted')}
+
+
+def assert_clean_session(session):
+    if any(session_pending_counts(session).values()):raise AssertionError('Pending changes')
+    return True
+
+
+def assert_usable_session(session):
+    if not session.is_active:raise AssertionError('Inactive session')
+    return session
+
+
+def assert_root_transaction(session):
+    if not session.in_transaction() or session.in_nested_transaction():raise AssertionError('Expected root transaction')
+    return session
+
+
+def session_snapshot_pair(session,statement,operation,**limits):
+    if not callable(operation):raise TypeError('Operation required')
+    before=capture_rows(session,statement,**limits);operation(session);after=capture_rows(session,statement,**limits)
+    return {'before':before,'after':after}
+
+
+def assert_session_snapshot_unchanged(session,statement,operation,**limits):
+    result=session_snapshot_pair(session,statement,operation,**limits)
+    return assert_snapshot_equal(result['before'],result['after'])
+
+
+def assert_snapshot_delta(before,after,*,added=(),removed=()):
+    from collections import Counter
+    actual=snapshot_diff(before,after)
+    if Counter(actual['added'])!=Counter(added) or Counter(actual['removed'])!=Counter(removed):raise AssertionError('Unexpected snapshot delta')
+    return True
+
+
+def assert_query_row_count(session,statement,expected,**limits):
+    if type(expected) is not int or expected<0:raise ValueError('Invalid expected count')
+    actual=len(capture_rows(session,statement,**limits))
+    if actual!=expected:raise AssertionError('Unexpected query row count')
+    return actual
+
+
+def assert_query_empty(session,statement,**limits):
+    return assert_query_row_count(session,statement,0,**limits)==0
+
+
+def assert_query_single_row(session,statement,expected,**limits):
+    rows=capture_rows(session,statement,**limits)
+    if rows!=(tuple(expected),):raise AssertionError('Unexpected query row')
+    return rows[0]
