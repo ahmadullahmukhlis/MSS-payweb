@@ -21,3 +21,66 @@ def copy_stream(source,destination,*,maximum=10485760,chunk_size=65536):
             offset+=written
         total+=offset
         chunks+=1
+
+def copy_result_document(result):
+    if not isinstance(result,CopyResult) or any(type(v) is not int or v<0 for v in (result.bytes_written,result.chunks)): raise ValueError("Invalid copy result")
+    return {"bytes_written":result.bytes_written,"chunks":result.chunks}
+
+def copy_result_from_document(row):
+    if not isinstance(row,dict) or set(row)!={"bytes_written","chunks"}: raise ValueError("Invalid copy document")
+    result=CopyResult(**row);copy_result_document(result);return result
+
+def copy_bytes(data,destination,**options):
+    from io import BytesIO
+    if not isinstance(data,bytes): raise TypeError("Expected bytes")
+    return copy_stream(BytesIO(data),destination,**options)
+
+def copy_to_bytes(source,**options):
+    from io import BytesIO
+    destination=BytesIO();copy_stream(source,destination,**options);return destination.getvalue()
+
+def copy_file_exclusive(source,destination,**options):
+    from pathlib import Path
+    path=Path(destination)
+    with open(source,"rb") as reader:
+        writer=path.open("xb")
+        try:
+            with writer: return copy_stream(reader,writer,**options)
+        except BaseException:
+            path.unlink(missing_ok=True);raise
+
+def copy_progress(result,expected_size):
+    row=copy_result_document(result)
+    if type(expected_size) is not int or expected_size<row["bytes_written"]: raise ValueError("Invalid expected size")
+    return {**row,"remaining":expected_size-row["bytes_written"],"complete":expected_size==row["bytes_written"]}
+
+def copy_exact(source,destination,expected_size,*,chunk_size=65536):
+    if type(expected_size) is not int or expected_size<0: raise ValueError("Invalid expected size")
+    result=copy_stream(source,destination,maximum=expected_size,chunk_size=chunk_size)
+    if result.bytes_written!=expected_size: raise ValueError("Truncated transfer")
+    return result
+
+def copy_digest(source,destination,**options):
+    import hashlib
+    h=hashlib.sha256()
+    class Writer:
+        def write(self,data):
+            written=destination.write(data)
+            if type(written) is int and 1<=written<=len(data): h.update(data[:written])
+            return written
+    result=copy_stream(source,Writer(),**options)
+    return {**copy_result_document(result),"sha256":h.hexdigest()}
+
+def copy_verify(source,destination,expected_digest,**options):
+    import re,hmac
+    if not isinstance(expected_digest,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_digest): raise ValueError("Invalid digest")
+    result=copy_digest(source,destination,**options)
+    if not hmac.compare_digest(result["sha256"],expected_digest): raise ValueError("Transfer digest mismatch")
+    return result
+
+def copy_results_total(results):
+    from itertools import islice
+    rows=tuple(islice(results,1001))
+    if len(rows)>1000: raise ValueError("Too many results")
+    documents=tuple(map(copy_result_document,rows))
+    return CopyResult(sum(r["bytes_written"] for r in documents),sum(r["chunks"] for r in documents))
