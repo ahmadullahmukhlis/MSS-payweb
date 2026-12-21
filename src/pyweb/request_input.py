@@ -93,3 +93,57 @@ class RequestInput:
     def uuid(self,key):
         from uuid import UUID
         return UUID(self.string(key))
+
+    def enum(self,key,choices):
+        if not isinstance(choices,(tuple,list)) or not 1<=len(choices)<=1000: raise ValueError('Invalid choices')
+        v=self.required(key)
+        if not any(type(v) is type(c) and v==c for c in choices): raise ValueError('Invalid choice')
+        return v
+
+    def instant(self,key):
+        from datetime import datetime,timezone
+        v=datetime.fromisoformat(self.string(key))
+        if v.utcoffset() is None: raise ValueError('Expected aware instant')
+        return v.astimezone(timezone.utc)
+
+    def integer_range(self,key,minimum,maximum):
+        from .validation_numeric import integer_between
+        v=self.required(key)
+        if not integer_between(v,minimum,maximum): raise ValueError('Input outside range')
+        return int(self.decimal(key))
+
+    def string_array(self,key,*,maximum=1000):
+        v=self.array(key)
+        if type(maximum) is not int or not 0<=maximum<=1000 or len(v)>maximum or any(not isinstance(x,str) for x in v): raise ValueError('Invalid string array')
+        return v
+
+    def record_array(self,key,*,maximum=1000):
+        v=self.array(key)
+        if type(maximum) is not int or not 0<=maximum<=1000 or len(v)>maximum or any(not isinstance(x,dict) or any(not isinstance(k,str) for k in x) for x in v): raise ValueError('Invalid record array')
+        return v
+
+    def trimmed(self,key,*,minimum=0,maximum=4096):
+        from .validation_unicode_text import text_length
+        v=self.string(key).strip()
+        if not text_length(v,minimum=minimum,maximum=maximum): raise ValueError('Invalid text length')
+        return v
+
+    def nullable(self,key,cast):
+        if not callable(cast): raise TypeError('Expected cast')
+        v=self.required(key)
+        if v is None: return None
+        from .orm_tools import sync_call
+        return sync_call(cast,v)
+
+    def require_fields(self,*keys):
+        if len(keys)>1000 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid field selection')
+        return {k:self.required(k) for k in keys}
+
+    def uuid_version(self,key,version=4):
+        from .validation_uuid_versions import valid_uuid
+        v=self.string(key)
+        if not valid_uuid(v,versions=(version,)): raise ValueError('Invalid UUID version')
+        return self.uuid(key)
+
+    def nested(self,key):
+        return RequestInput(self.mapping(key))
