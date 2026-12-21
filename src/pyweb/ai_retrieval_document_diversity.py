@@ -22,3 +22,67 @@ def diverse_hits(hits,*,limit=5,per_document=1,threshold=-1,maximum=1000):
         result.append(dict(row));counts[doc]=counts.get(doc,0)+1
         if len(result)==limit: break
     return result
+
+
+def document_counts(hits,*,maximum=1000):
+    from collections import Counter
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(hits,maximum+1))
+    if len(rows)>maximum or any(not isinstance(r,dict) or not _valid_identity(r.get('document')) for r in rows): raise ValueError('Invalid retrieval inventory')
+    return dict(Counter(r['document'] for r in rows))
+
+
+def document_coverage(hits,**limits):
+    return len(document_counts(hits,**limits))
+
+
+def diversity_ratio(hits,**limits):
+    counts=document_counts(hits,**limits);total=sum(counts.values())
+    return len(counts)/total if total else None
+
+
+def document_best_hits(hits,*,maximum=1000,threshold=-1):
+    return tuple(diverse_hits(hits,limit=100,per_document=1,threshold=threshold,maximum=max(100,maximum)))
+
+
+def diverse_authorized(hits,*,actor,authorize,limit=5,per_document=1,threshold=-1,maximum=1000):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or type(maximum) is not int or not 1<=maximum<=10000: raise PermissionError('Retrieval denied')
+    rows=tuple(islice(hits,maximum+1))
+    if len(rows)>maximum: raise ValueError('Retrieval budget exceeded')
+    if any(not isinstance(r,dict) or not _valid_identity(r.get('document')) or not _valid_identity(r.get('id')) for r in rows): raise ValueError('Invalid hit')
+    return diverse_hits([r for r in rows if sync_call(authorize,actor,r['document'],r['id']) is True],limit=limit,per_document=per_document,threshold=threshold,maximum=maximum)
+
+
+def diverse_report(hits,**options):
+    rows=tuple(islice(hits,options.get('maximum',1000)+1));selected=diverse_hits(rows,**options)
+    return {'input_count':len(rows),'selected_count':len(selected),'documents':document_counts(selected),'selected':selected}
+
+
+def require_document_coverage(hits,minimum,**options):
+    if type(minimum) is not int or not 1<=minimum<=100: raise ValueError('Invalid coverage')
+    selected=diverse_hits(hits,**options)
+    if document_coverage(selected)<minimum: raise LookupError('Insufficient document coverage')
+    return selected
+
+
+def document_quota_remaining(hits,per_document):
+    if type(per_document) is not int or not 1<=per_document<=100: raise ValueError('Invalid quota')
+    return {k:max(0,per_document-v) for k,v in document_counts(hits).items()}
+
+
+def document_selection_changes(before,after):
+    a,b=map(document_counts,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+
+def diverse_context(hits,*,max_bytes=65536,**options):
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576: raise ValueError('Invalid context budget')
+    rows=diverse_hits(hits,**options);result=[];total=0
+    for row in rows:
+        text=row.get('text')
+        if not isinstance(text,str): raise ValueError('Invalid evidence text')
+        size=len(text.encode())
+        if total+size>max_bytes: continue
+        result.append(row);total+=size
+    return {'hits':result,'bytes':total}
