@@ -119,3 +119,68 @@ def replay_envelopes(rows, handler, *, maximum=1000):
         raise TypeError("Expected handler")
     rows=chronological_envelopes(unique_envelopes(rows,maximum=maximum),maximum=maximum)
     return tuple(sync_call(handler,row) for row in rows)
+
+def envelope_index(rows, *, maximum=1000):
+    return {row.event_id: row for row in unique_envelopes(rows, maximum=maximum)}
+
+
+def envelope_select(rows, names, *, maximum=1000):
+    names = frozenset(names)
+    return tuple(row for row in unique_envelopes(rows, maximum=maximum) if row.name in names)
+
+
+def envelope_window(rows, start, end, *, maximum=1000):
+    if start > end:
+        raise ValueError("invalid window")
+    return tuple(row for row in chronological_envelopes(rows, maximum=maximum)
+                 if start <= row.occurred_datetime() < end)
+
+
+def envelope_documents(rows, *, maximum=1000):
+    return tuple(row.as_dict() for row in unique_envelopes(rows, maximum=maximum))
+
+
+def envelope_load_documents(documents, *, maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1 <= maximum <= 10000:
+        raise ValueError("invalid maximum")
+    documents = tuple(islice(documents, maximum + 1))
+    if len(documents) > maximum:
+        raise ValueError("too many documents")
+    return unique_envelopes((EventEnvelope.from_dict(doc) for doc in documents), maximum=maximum)
+
+
+def envelope_inventory_digest(rows, *, maximum=1000):
+    import hashlib
+    values = sorted(row.digest() for row in unique_envelopes(rows, maximum=maximum))
+    return hashlib.sha256("\n".join(values).encode()).hexdigest()
+
+
+def envelope_merge(left, right, *, maximum=1000):
+    from itertools import chain
+    return unique_envelopes(chain(left, right), maximum=maximum)
+
+
+def envelope_replay_authorized(rows, handler, *, actor, authorize, maximum=1000):
+    from .orm_tools import sync_call
+    selected = chronological_envelopes(unique_envelopes(rows, maximum=maximum), maximum=maximum)
+    if actor is None or not callable(authorize) or not callable(handler):
+        raise PermissionError("replay denied")
+    if any(sync_call(authorize, actor, row) is not True for row in selected):
+        raise PermissionError("replay denied")
+    return tuple(sync_call(handler, row) for row in selected)
+
+
+def envelope_replay_handlers(rows, handlers, *, maximum=1000):
+    from .orm_tools import sync_call
+    selected = chronological_envelopes(unique_envelopes(rows, maximum=maximum), maximum=maximum)
+    if any(not callable(handlers.get(row.name)) for row in selected):
+        raise ValueError("missing event handler")
+    return tuple(sync_call(handlers[row.name], row) for row in selected)
+
+
+def envelope_inventory_report(rows, *, maximum=1000):
+    selected = unique_envelopes(rows, maximum=maximum)
+    times = tuple(row.occurred_datetime() for row in selected)
+    return {"count": len(selected), "names": event_name_counts(selected, maximum=maximum),
+            "first": min(times, default=None), "last": max(times, default=None)}
