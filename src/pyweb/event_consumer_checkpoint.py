@@ -181,3 +181,72 @@ def checkpoint_fleet_select(checkpoints,consumers):
     rows=checkpoint_inventory(checkpoints)
     if not isinstance(consumers,(list,tuple)) or len(consumers)>1000: raise ValueError("Invalid consumer selection")
     return tuple(rows[k] for k in dict.fromkeys(consumers) if k in rows)
+
+from sqlalchemy import String,BigInteger,update,delete
+from sqlalchemy.orm import Mapped,mapped_column
+from .database import Model
+
+class ConsumerCheckpointRow(Model):
+    __tablename__="pyweb_event_consumer_offsets"
+    consumer:Mapped[str]=mapped_column(String(128),primary_key=True)
+    offset:Mapped[int]=mapped_column(BigInteger)
+
+class PersistentCheckpoints:
+    def __init__(self,db):self.db=db
+
+    def create(self,consumer,offset=0):
+        row=ConsumerCheckpoint(consumer,offset)
+        if offset>=2**63:raise ValueError("Offset too large")
+        with self.db.transaction() as s:s.add(ConsumerCheckpointRow(**row.as_dict()))
+        return row
+
+    def load(self,consumer):
+        ConsumerCheckpoint(consumer)
+        with self.db.transaction() as s:
+            row=s.get(ConsumerCheckpointRow,consumer)
+            return None if row is None else ConsumerCheckpoint(row.consumer,row.offset)
+
+    def require(self,consumer):
+        row=self.load(consumer)
+        if row is None:raise LookupError("Checkpoint unavailable")
+        return row
+
+    def compare_and_set(self,expected,target):
+        if not isinstance(expected,ConsumerCheckpoint) or not isinstance(target,ConsumerCheckpoint) or expected.consumer!=target.consumer or not expected.offset<=target.offset<2**63:raise ValueError("Invalid checkpoint transition")
+        with self.db.transaction() as s:
+            return s.execute(update(ConsumerCheckpointRow).where(ConsumerCheckpointRow.consumer==expected.consumer,ConsumerCheckpointRow.offset==expected.offset).values(offset=target.offset)).rowcount==1
+
+    def acknowledge(self,consumer,offset):
+        row=self.require(consumer);target=row.acknowledge(offset)
+        if target!=row and not self.compare_and_set(row,target):raise RuntimeError("Checkpoint conflict")
+        return target
+
+    def acknowledge_batch(self,consumer,offsets):
+        row=self.require(consumer);target=row.acknowledge_many(offsets)
+        if target!=row and not self.compare_and_set(row,target):raise RuntimeError("Checkpoint conflict")
+        return target
+
+    def consume_transaction(self,consumer,events,handler,*,maximum=1000):
+        from .orm_tools import sync_call
+        if not callable(handler):raise TypeError("Expected handler")
+        row=self.require(consumer);pending=checkpoint_pending(row,events,maximum=maximum)
+        target=row.acknowledge_many([k for k,_ in pending])
+        if target.offset>=2**63:raise ValueError("Offset too large")
+        with self.db.transaction() as s:
+            changed=s.execute(update(ConsumerCheckpointRow).where(ConsumerCheckpointRow.consumer==consumer,ConsumerCheckpointRow.offset==row.offset).values(offset=target.offset)).rowcount
+            if changed!=1:raise RuntimeError("Checkpoint conflict")
+            for offset,payload in pending:sync_call(handler,s,offset,payload)
+        return target
+
+    def lag(self,consumer,latest):
+        return self.require(consumer).lag(latest)
+
+    def remove(self,expected):
+        if not isinstance(expected,ConsumerCheckpoint):raise TypeError("Expected checkpoint")
+        with self.db.transaction() as s:
+            return s.execute(delete(ConsumerCheckpointRow).where(ConsumerCheckpointRow.consumer==expected.consumer,ConsumerCheckpointRow.offset==expected.offset)).rowcount==1
+
+    def authorized_load(self,consumer,*,actor,authorize):
+        from .orm_tools import sync_call
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,consumer) is not True:raise PermissionError("Checkpoint denied")
+        return self.load(consumer)
