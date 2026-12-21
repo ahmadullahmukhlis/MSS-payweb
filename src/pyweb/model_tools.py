@@ -71,3 +71,52 @@ def observe(model, observer):
             if event.contains(model, name, listener):
                 event.remove(model, name, listener)
     return remove
+
+def fillable_fields(model):
+    cls=model if isinstance(model,type) else type(model)
+    columns=set(inspect(cls).column_attrs.keys())
+    return tuple(k for k in dict.fromkeys(getattr(cls,'__fillable__',())) if k in columns)
+
+def is_fillable(model,key):
+    return isinstance(key,str) and key in fillable_fields(model)
+
+def unfillable_fields(model,values):
+    if not isinstance(values,Mapping): raise TypeError('Expected mapping')
+    return tuple(key for key in values if not is_fillable(model,key))
+
+def fillable_values(model,values):
+    if not isinstance(values,Mapping): raise TypeError('Expected mapping')
+    return {k:v for k,v in values.items() if is_fillable(model,k)}
+
+def cast_fields(model,values):
+    from .orm_tools import sync_call
+    if unfillable_fields(model,values): raise ValueError('Unfillable attribute')
+    cls=model if isinstance(model,type) else type(model)
+    casts=getattr(cls,'__casts__',{})
+    return {k:sync_call(casts[k],v) if k in casts else v for k,v in values.items()}
+
+def fill_checked(model,values):
+    converted=cast_fields(model,values)
+    for key,value in converted.items(): setattr(model,key,value)
+    return model
+
+def fill_if_missing(model,values):
+    converted=cast_fields(model,values)
+    for key,value in converted.items():
+        if getattr(model,key,None) is None: setattr(model,key,value)
+    return model
+
+def fillable_snapshot(model):
+    from copy import deepcopy
+    return {key:deepcopy(getattr(model,key)) for key in fillable_fields(model)}
+
+def assignment_diff(model,values):
+    converted=cast_fields(model,values)
+    return {k:{'before':getattr(model,k),'after':v} for k,v in converted.items() if type(getattr(model,k)) is not type(v) or getattr(model,k)!=v}
+
+def fill_many(models,values):
+    if not isinstance(models,(list,tuple)) or not isinstance(values,(list,tuple)) or len(models)!=len(values) or len(models)>100: raise ValueError('Invalid assignment batch')
+    prepared=[cast_fields(model,row) for model,row in zip(models,values)]
+    for model,row in zip(models,prepared):
+        for key,value in row.items(): setattr(model,key,value)
+    return tuple(models)
