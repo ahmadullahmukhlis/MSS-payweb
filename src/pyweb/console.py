@@ -199,6 +199,51 @@ class Console:
             code=self.call(name,arguments)
         return CommandResult(code,out.getvalue(),err.getvalue())
 
+    def has(self,name):
+        return isinstance(name,str) and name in self.commands
+
+    def names(self,*,include_aliases=False):
+        if type(include_aliases) is not bool: raise TypeError('Expected boolean')
+        return tuple(sorted(n for n,cmd in self.commands.items() if include_aliases or n==cmd.name))
+
+    def command(self,name):
+        return self.commands[name]
+
+    def aliases(self,name):
+        return tuple(self.command(name).aliases)
+
+    def unregister(self,name):
+        cmd=self.commands.get(name)
+        if cmd is None: return False
+        for key in tuple(self.commands):
+            if self.commands[key] is cmd: del self.commands[key]
+        return True
+
+    def catalog(self):
+        return tuple({'name':n,'aliases':self.aliases(n),'description':self.command(n).description} for n in self.names())
+
+    def find(self,term):
+        if not isinstance(term,str) or not term.strip() or len(term)>256: raise ValueError('Invalid command search')
+        term=term.casefold()
+        return tuple(row for row in self.catalog() if term in (row['name']+' '+row['description']+' '+' '.join(row['aliases'])).casefold())
+
+    def namespaces(self):
+        return tuple(sorted({n.rsplit(':',1)[0] for n in self.names() if ':' in n}))
+
+    def help_text(self,name):
+        command=self.command(name)
+        parser=argparse.ArgumentParser(prog=name,description=command.description)
+        command.configure(parser)
+        return parser.format_help()
+
+    def capture_many(self,items,*,stop_on_failure=True):
+        if type(stop_on_failure) is not bool or not isinstance(items,(tuple,list)) or not 1<=len(items)<=32 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not self.has(item[0]) or not isinstance(item[1],(tuple,list)) or any(not isinstance(a,str) for a in item[1]) for item in items): raise ValueError('Invalid command batch')
+        results=[]
+        for name,args in items:
+            result=self.capture(name,args);results.append(result)
+            if stop_on_failure and result.exit_code!=0: break
+        return tuple(results)
+
 def generate_command(name,root="."):
     if not isinstance(name,str) or not name.isidentifier() or keyword.iskeyword(name) or not name.isascii() or not name[0].isupper():raise ValueError("Expected ASCII class name")
     root=Path(root)
