@@ -122,3 +122,43 @@ def score_selection_delta(before,after,*,limit=100):
 def score_search_context(index,vector,*,actor,authorize,threshold=.5,limit=5,max_bytes=32768):
     rows=score_rank_authorized(index.search(vector,limit),actor=actor,authorize=authorize,threshold=threshold,limit=limit)
     return score_context_budget(rows,threshold=threshold,max_bytes=max_bytes,limit=limit)
+
+def score_values(hits,*,limit=100):
+    return tuple(r['score'] for r in checked_hits(hits,limit=limit))
+
+def score_minimum(hits,**options):
+    return min(score_values(hits,**options),default=None)
+
+def score_maximum(hits,**options):
+    return max(score_values(hits,**options),default=None)
+
+def score_mean(hits,**options):
+    values=score_values(hits,**options)
+    return math.fsum(values)/len(values) if values else None
+
+def score_median(hits,**options):
+    from statistics import median
+    values=score_values(hits,**options)
+    return median(values) if values else None
+
+def score_rejected_ids(hits,threshold,*,limit=100):
+    validate_threshold(threshold)
+    return tuple(r['id'] for r in checked_hits(hits,limit=limit) if r['score']<threshold)
+
+def score_accepted_ids(hits,threshold,**options):
+    return tuple(r['id'] for r in filter_hits(hits,threshold,**options))
+
+def score_acceptance_ratio(hits,threshold,*,limit=100):
+    from fractions import Fraction
+    rows=checked_hits(hits,limit=limit);accepted=filter_hits(rows,threshold,limit=limit)
+    return Fraction(len(accepted),len(rows)) if rows else None
+
+def score_require_margin(hits,minimum,*,limit=100):
+    if type(minimum) not in (int,float) or not math.isfinite(minimum) or not 0<=minimum<=2: raise ValueError('Invalid margin')
+    value=score_margin(hits,limit=limit)
+    if value is None or value<minimum: raise LookupError('Score margin too small')
+    return value
+
+def score_distribution_report(hits,threshold,*,limit=100):
+    rows=checked_hits(hits,limit=limit)
+    return {**score_report(rows,threshold,limit=limit),'minimum':score_minimum(rows),'mean':score_mean(rows),'median':score_median(rows)}
