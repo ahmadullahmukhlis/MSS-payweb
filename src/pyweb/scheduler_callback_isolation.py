@@ -74,3 +74,56 @@ def retry_failed(callbacks,result,*,confirmed=False,on_failure=None):
 
 def run_selected(callbacks,names,*,on_failure=None):
     return run_isolated(select_callbacks(callbacks,names),on_failure=on_failure)
+
+async def async_invoke_callback(callback,*args):
+    import inspect
+    if not callable(callback): raise TypeError('Expected callback')
+    result=callback(*args)
+    return await result if inspect.isawaitable(result) else result
+
+async def run_async_isolated(callbacks,*,on_failure=None):
+    if on_failure is not None and not callable(on_failure): raise TypeError('Invalid failure hook')
+    outcomes=[];hook_failures=[]
+    for name,fn in validate_callbacks(callbacks):
+        try: await async_invoke_callback(fn)
+        except Exception as exc:
+            outcomes.append(Outcome(name,False,type(exc).__name__))
+            if on_failure is not None:
+                try: await async_invoke_callback(on_failure,name,exc)
+                except Exception as hook: hook_failures.append({'name':name,'error_type':type(hook).__name__})
+        else: outcomes.append(Outcome(name,True))
+    return {'outcomes':tuple(outcomes),'hook_failures':tuple(hook_failures)}
+
+async def run_async_selected(callbacks,names,*,on_failure=None):
+    return await run_async_isolated(select_callbacks(callbacks,names),on_failure=on_failure)
+
+async def retry_async_failed(callbacks,result,*,confirmed=False,on_failure=None):
+    if confirmed is not True: raise PermissionError('Retry not confirmed')
+    names=failed_names(result)
+    return await run_async_selected(callbacks,names,on_failure=on_failure) if names else {'outcomes':(),'hook_failures':()}
+
+async def async_callback_report(callbacks,**options):
+    return execution_report(await run_async_isolated(callbacks,**options))
+
+async def async_require_success(callbacks,**options):
+    return require_successful(await run_async_isolated(callbacks,**options))
+
+def outcome_index(result):
+    rows=result['outcomes']
+    if not isinstance(rows,(tuple,list)) or len(rows)>1000 or any(not isinstance(v,Outcome) for v in rows) or len({v.name for v in rows})!=len(rows): raise ValueError('Invalid outcome inventory')
+    return {v.name:v for v in rows}
+
+def outcome_changes(before,after):
+    a,b=map(outcome_index,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def outcome_require_names(result,names):
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or any(not isinstance(v,str) for v in names): raise ValueError('Invalid names')
+    rows=outcome_index(result)
+    if not set(names)<=rows.keys(): raise ValueError('Missing outcomes')
+    return tuple(rows[k] for k in dict.fromkeys(names))
+
+def outcome_success_ratio(result):
+    from fractions import Fraction
+    rows=outcome_index(result)
+    return Fraction(sum(v.succeeded for v in rows.values()),len(rows)) if rows else None
