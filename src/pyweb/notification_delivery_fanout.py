@@ -59,3 +59,55 @@ def merge_attempts(previous,current):
 def delivery_report(results):
     results=tuple(results)
     return {**delivery_counts(results),"accepted_channels":accepted_channels(results),"failed_channels":failed_channels(results),"errors":failure_types(results)}
+
+
+def delivery_inventory(results):
+    rows=tuple(islice(results,33))
+    if len(rows)>32 or any(not isinstance(v,Delivery) or not isinstance(v.channel,str) or not v.channel or type(v.accepted) is not bool or v.accepted and v.error_type is not None or not v.accepted and not isinstance(v.error_type,str) for v in rows) or len({v.channel for v in rows})!=len(rows): raise ValueError('Invalid outcomes')
+    return rows
+
+
+def delivery_documents(results):
+    return tuple({'channel':v.channel,'accepted':v.accepted,'error_type':v.error_type} for v in delivery_inventory(results))
+
+
+def delivery_from_documents(rows):
+    if not isinstance(rows,(tuple,list)) or len(rows)>32 or any(not isinstance(v,dict) or set(v)!={'channel','accepted','error_type'} for v in rows): raise ValueError('Invalid documents')
+    return delivery_inventory(Delivery(**v) for v in rows)
+
+
+def delivery_acceptance_ratio(results):
+    rows=delivery_inventory(results)
+    return sum(v.accepted for v in rows)/len(rows) if rows else None
+
+
+def delivery_failed_by_type(results,error_types):
+    if not isinstance(error_types,(tuple,list,set,frozenset)): raise ValueError('Invalid error selection')
+    return tuple(v.channel for v in delivery_inventory(results) if not v.accepted and v.error_type in error_types)
+
+
+def delivery_retry_plan(results,*,attempt,maximum_attempts=3,retry_types=()):
+    if type(attempt) is not int or type(maximum_attempts) is not int or not 1<=attempt<=maximum_attempts<=100: raise ValueError('Invalid attempt policy')
+    rows=delivery_inventory(results);selected=delivery_failed_by_type(rows,retry_types) if attempt<maximum_attempts else ()
+    return {'retry':selected,'terminal':tuple(v.channel for v in rows if not v.accepted and v.channel not in selected)}
+
+
+def delivery_merge_checked(previous,current):
+    return delivery_inventory(merge_attempts(delivery_inventory(previous),delivery_inventory(current)))
+
+
+def delivery_retry_selected(channels,recipient,message,previous,*,attempt,maximum_attempts=3,retry_types=()):
+    rows=delivery_inventory(previous);plan=delivery_retry_plan(rows,attempt=attempt,maximum_attempts=maximum_attempts,retry_types=retry_types)
+    return delivery_merge_checked(rows,fanout(channels,recipient,message,selected=plan['retry']))
+
+
+def delivery_required_status(results,required):
+    rows=delivery_inventory(results)
+    if not isinstance(required,(tuple,list)) or len(required)>32 or any(not isinstance(k,str) for k in required): raise ValueError('Invalid required channels')
+    missing=tuple(k for k in dict.fromkeys(required) if k not in accepted_channels(rows))
+    return {'complete':not missing,'missing':missing}
+
+
+def delivery_report_checked(results):
+    rows=delivery_inventory(results)
+    return {**delivery_report(rows),'acceptance_ratio':delivery_acceptance_ratio(rows)}
