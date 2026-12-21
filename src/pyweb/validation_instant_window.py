@@ -69,3 +69,72 @@ class InstantWindow:
     def from_dict(cls,data):
         if not isinstance(data,dict) or set(data)!={'start','end','include_end'}: raise ValueError('Invalid window')
         return cls(data['start'],data['end'],include_end=data['include_end'])
+
+
+def window_seconds(window):
+    if not isinstance(window,InstantWindow): raise TypeError('Expected window')
+    return window.duration().total_seconds()
+
+
+def window_contains_all(window,values,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError('Value budget exceeded')
+    return all(window.contains(v) for v in rows)
+
+
+def window_select(window,values,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError('Value budget exceeded')
+    return tuple(v for v in rows if window.contains(v))
+
+
+def window_partition(window,seconds,*,maximum=1000):
+    if type(seconds) is not int or seconds<1 or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid partition')
+    step=timedelta(seconds=seconds);start=window.start;rows=[]
+    while start<window.end:
+        if len(rows)>=maximum: raise ValueError('Partition budget exceeded')
+        end=min(window.end,start+step);rows.append(InstantWindow(start,end,include_end=window.include_end and end==window.end));start=end
+    if not rows and window.include_end: rows.append(InstantWindow(window.start,window.end,include_end=True))
+    return tuple(rows)
+
+
+def window_state(window,value):
+    return 'before' if window.is_before(value) else 'after' if window.is_after(value) else 'inside'
+
+
+def window_require(window,value):
+    if not window.contains(value): raise ValueError('Instant outside window')
+    return _utc(value)
+
+
+def window_progress(window,value):
+    duration=window.duration()
+    return window.elapsed(value)/duration if duration else None
+
+
+def window_intersection_many(windows):
+    from itertools import islice
+    rows=tuple(islice(windows,101))
+    if not 1<=len(rows)<=100 or any(not isinstance(v,InstantWindow) for v in rows): raise ValueError('Invalid windows')
+    result=rows[0]
+    for window in rows[1:]:
+        result=result.intersection(window)
+        if result is None: break
+    return result
+
+
+def window_gap(left,right):
+    if not isinstance(left,InstantWindow) or not isinstance(right,InstantWindow): raise TypeError('Expected windows')
+    return max(timedelta(0),right.start-left.end,left.start-right.end)
+
+
+def window_rule(window):
+    if not isinstance(window,InstantWindow): raise TypeError('Expected window')
+    def rule(value):
+        try: return window.contains(value)
+        except (ValueError,TypeError): return False
+    return rule
