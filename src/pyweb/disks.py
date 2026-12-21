@@ -104,3 +104,52 @@ class Disks:
             for name in names:
                 if not self.has(name): raise KeyError(name)
             return {name:self.disk(name) for name in names}
+
+    def has_all(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100: raise ValueError('Invalid disk selection')
+        return all(self.has(n) for n in names)
+
+    def missing_names(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100: raise ValueError('Invalid disk selection')
+        return tuple(dict.fromkeys(n for n in names if not self.has(n)))
+
+    def catalog(self):
+        with self._lock: return {n:{'resolved':n in self._instances,'default':n==self._default} for n in self.names()}
+
+    def forget_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or len(set(names))!=len(names): raise ValueError('Invalid disk selection')
+        for n in names: self._validate_name(n)
+        with self._lock: return sum(self.forget(n) for n in names)
+
+    def clear_resolved(self):
+        with self._lock:
+            count=len(self._instances);self._instances.clear();return count
+
+    def count(self):
+        return len(self.names())
+
+    def default_registered(self):
+        return self.has(self.default_name())
+
+    def register_many(self,factories):
+        if not isinstance(factories,dict) or not 1<=len(factories)<=100: raise ValueError('Invalid disk factories')
+        for n,f in factories.items():
+            self._validate_name(n)
+            if not callable(f): raise TypeError('Expected disk factory')
+        with self._lock:
+            if set(factories)&self._factories.keys(): raise ValueError('Disk already registered')
+            self._factories.update(factories)
+        return len(factories)
+
+    def require_methods(self,name,*methods):
+        if not methods or any(not isinstance(m,str) or not m.isidentifier() or m.startswith('_') for m in methods): raise ValueError('Invalid methods')
+        disk=self.disk(name)
+        if not all(callable(getattr(disk,m,None)) for m in methods): raise TypeError('Unsupported disk capability')
+        return disk
+
+    def unregister_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or len(set(names))!=len(names): raise ValueError('Invalid disk selection')
+        for n in names: self._validate_name(n)
+        with self._lock:
+            if self._default in names: raise ValueError('Cannot unregister default disk')
+            return sum(self.unregister(n) for n in names)
