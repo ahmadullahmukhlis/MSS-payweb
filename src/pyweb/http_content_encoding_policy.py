@@ -13,3 +13,55 @@ def content_encodings(value, *, supported=("gzip","br","identity")):
     if len(result)>16:raise ValueError('Too many encodings')
     if "identity" in result and len(result)>1: raise ValueError("Invalid identity combination")
     return result
+
+def encoding_header(encodings,*,supported=('gzip','br','identity')):
+    from itertools import islice
+    if isinstance(encodings,(str,bytes)): raise ValueError('Expected encoding inventory')
+    rows=tuple(islice(encodings,17))
+    if len(rows)>16 or any(not isinstance(v,str) for v in rows): raise ValueError('Invalid encodings')
+    return ', '.join(content_encodings(','.join(rows),supported=supported))
+
+def is_identity(value):
+    return content_encodings(value) in ((),('identity',))
+
+def decode_order(value,*,supported=('gzip','br','identity')):
+    return tuple(v for v in reversed(content_encodings(value,supported=supported)) if v!='identity')
+
+def require_single_encoding(value,*,supported=('gzip','br','identity')):
+    rows=content_encodings(value,supported=supported)
+    if len(rows)>1: raise ValueError('Multiple encodings unsupported')
+    return rows[0] if rows else 'identity'
+
+def parse_encoding_headers(values,*,supported=('gzip','br','identity')):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected header inventory')
+    rows=tuple(islice(values,17))
+    if len(rows)>16 or any(not isinstance(v,str) for v in rows): raise ValueError('Invalid header inventory')
+    return content_encodings(','.join(rows),supported=supported)
+
+def require_identity(value):
+    if not is_identity(value): raise ValueError('Encoded content not accepted')
+    return 'identity'
+
+def encoding_report(value,*,supported=('gzip','br','identity')):
+    rows=content_encodings(value,supported=supported)
+    return {'encodings':rows,'compressed':any(v!='identity' for v in rows),'decode_order':tuple(v for v in reversed(rows) if v!='identity')}
+
+def gzip_encode(data,*,maximum=1048576):
+    import gzip
+    if not isinstance(data,bytes) or type(maximum) is not int or not 0<=maximum<=16777216 or len(data)>maximum: raise ValueError('Invalid compression budget')
+    return gzip.compress(data,mtime=0)
+
+def gzip_decode(data,*,maximum=1048576,max_input=1048576):
+    import gzip,io
+    if not isinstance(data,bytes) or type(maximum) is not int or type(max_input) is not int or not 0<=maximum<=16777216 or not 0<=max_input<=16777216 or len(data)>max_input: raise ValueError('Invalid decompression budget')
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream: result=stream.read(maximum+1)
+    if len(result)>maximum: raise ValueError('Decoded body exceeds budget')
+    return result
+
+def decode_body(data,encoding,*,maximum=1048576):
+    if type(maximum) is not int or not 0<=maximum<=16777216 or not isinstance(data,bytes): raise ValueError('Invalid body budget')
+    kind=require_single_encoding(encoding,supported=('identity','gzip'))
+    if kind=='gzip': return gzip_decode(data,maximum=maximum)
+    if len(data)>maximum: raise ValueError('Body exceeds budget')
+    return data
