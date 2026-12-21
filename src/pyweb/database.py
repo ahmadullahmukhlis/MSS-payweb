@@ -343,6 +343,59 @@ class Query:
         from .query_extensions import aggregate_or
         return aggregate_or(self,column,operation,default)
 
+    def sum(self,column):
+        return self.aggregate(column,'sum')
+
+    def average(self,column):
+        return self.aggregate(column,'avg')
+
+    def minimum(self,column):
+        return self.aggregate(column,'min')
+
+    def maximum(self,column):
+        return self.aggregate(column,'max')
+
+    def count_non_null(self,column):
+        return self.aggregate(column,'count')
+
+    def count_distinct(self,column):
+        return self.aggregate(column,'count_distinct')
+
+    def count_null(self,column):
+        from .orm_tools import column as mapped_column
+        attr=mapped_column(self.model,column)
+        rows=self._select().with_only_columns(attr.label('metric'),maintain_column_froms=True).subquery()
+        return self.session.scalar(select(func.count()).select_from(rows).where(rows.c.metric.is_(None)))
+
+    def group_count(self,column):
+        from .orm_tools import column as mapped_column
+        attr=mapped_column(self.model,column)
+        rows=self._select().with_only_columns(attr.label('group_key'),maintain_column_froms=True).subquery()
+        stmt=select(rows.c.group_key,func.count()).group_by(rows.c.group_key)
+        return dict(self.session.execute(stmt).all())
+
+    def group_aggregate(self,group_column,value_column,operation):
+        from .orm_tools import column as mapped_column
+        if operation not in ('sum','avg','min','max','count'): raise ValueError('Invalid aggregate')
+        group=mapped_column(self.model,group_column)
+        value=mapped_column(self.model,value_column)
+        rows=self._select().with_only_columns(group.label('group_key'),value.label('metric'),maintain_column_froms=True).subquery()
+        stmt=select(rows.c.group_key,getattr(func,operation)(rows.c.metric)).group_by(rows.c.group_key)
+        return dict(self.session.execute(stmt).all())
+
+    def aggregate_many(self,metrics):
+        from .orm_tools import column as mapped_column
+        if not isinstance(metrics,dict) or not 1<=len(metrics)<=32: raise ValueError('Invalid metric selection')
+        columns=[];operations=[]
+        for index,(name,spec) in enumerate(metrics.items()):
+            if not isinstance(name,str) or not name or not isinstance(spec,(tuple,list)) or len(spec)!=2 or spec[1] not in ('sum','avg','min','max','count','count_distinct'): raise ValueError('Invalid metric')
+            columns.append(mapped_column(self.model,spec[0]).label('metric_'+str(index)))
+            operations.append(spec[1])
+        rows=self._select().with_only_columns(*columns,maintain_column_froms=True).subquery()
+        expressions=[]
+        for col,op in zip(rows.c,operations): expressions.append(func.count(col.distinct()) if op=='count_distinct' else getattr(func,op)(col))
+        return dict(zip(metrics,self.session.execute(select(*expressions)).one(),strict=True))
+
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
         return bulk_update(self,values,allowed=allowed)
