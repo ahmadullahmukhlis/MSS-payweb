@@ -84,3 +84,40 @@ class MigrationGenerator:
         target=Path(path)
         with target.open("x",encoding="utf-8") as stream:stream.write(self.schema_sql())
         return target
+
+    def table_names(self):
+        return tuple(sorted(self.metadata.tables))
+
+    def column_names(self,table):
+        return tuple(self.metadata.tables[table].columns.keys())
+
+    def index_names(self,table):
+        return tuple(sorted(i.name for i in self.metadata.tables[table].indexes if i.name is not None))
+
+    def changes_for(self,table):
+        if not isinstance(table,str) or not table: raise ValueError('Invalid table')
+        return tuple(row for row in self.changes() if row['table']==table)
+
+    def operation_counts(self):
+        from collections import Counter
+        return dict(Counter(row['operation'] for row in self.changes()))
+
+    def affected_tables(self):
+        return tuple(sorted({row['table'] for row in self.changes() if row['table'] is not None}))
+
+    def destructive_changes(self):
+        safe={'CreateTableOp','AddColumnOp','CreateIndexOp','CreateUniqueConstraintOp','CreateForeignKeyOp'}
+        return tuple(row for row in self.changes() if row['operation'] not in safe)
+
+    def review_report(self):
+        from collections import Counter
+        rows=self.changes();safe={'CreateTableOp','AddColumnOp','CreateIndexOp','CreateUniqueConstraintOp','CreateForeignKeyOp'}
+        return {'changes':rows,'counts':dict(Counter(row['operation'] for row in rows)),'requires_review':any(row['operation'] not in safe for row in rows)}
+
+    def schema_digest(self):
+        import hashlib
+        return hashlib.sha256(self.schema_sql().encode('utf-8')).hexdigest()
+
+    def assert_no_drift(self):
+        if self.drift(): raise RuntimeError('Unapplied schema changes')
+        return True
