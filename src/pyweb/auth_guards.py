@@ -70,6 +70,43 @@ class AuthManager:
         if not callable(getattr(guard,"resolve",None)):raise TypeError("Invalid guard")
         self.guards[name]=guard
         return self
+    def names(self):
+        return tuple(self.guards)
+
+    def has(self,name):
+        return isinstance(name,str) and name in self.guards
+
+    def guard(self,name=None):
+        return self.guards[self.default if name is None else name]
+
+    def set_default(self,name):
+        if not self.has(name): raise KeyError(name)
+        self.default=name
+        return self
+
+    def register_if_missing(self,name,guard):
+        if self.has(name): return False
+        self.register(name,guard)
+        return True
+
+    def unregister(self,name):
+        if name==self.default: raise ValueError('Cannot remove default guard')
+        return self.guards.pop(name,None) is not None
+
+    def check(self,request,*names):
+        return self.resolve(request,*names) is not None
+
+    def is_guest(self,request,*names):
+        return not self.check(request,*names)
+
+    def identity(self,request,*names):
+        principal=self.resolve(request,*names)
+        return None if principal is None else principal.id
+
+    def public_identity(self,request,*names):
+        principal=self.resolve(request,*names)
+        return None if principal is None else principal.public()
+
     def resolve(self,request,*names):
         selected=names or (self.default,)
         for name in selected:
