@@ -663,6 +663,53 @@ class Scheduler:
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
+    def exists(self,name):
+        from jinja2 import TemplateNotFound
+        try: self.env.get_template(name)
+        except TemplateNotFound: return False
+        return True
+
+    def render_text(self,name,**data):
+        return self.env.get_template(name).render(**data)
+
+    def render_first(self,names,**data):
+        from jinja2 import TemplateNotFound
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=32: raise ValueError('Invalid view selection')
+        for name in names:
+            if self.exists(name): return self.render(name,**data)
+        raise TemplateNotFound(names[-1])
+
+    def templates(self,*,extension=None):
+        return tuple(sorted(name for name in self.env.list_templates() if extension is None or name.endswith(extension)))
+
+    def render_many(self,names,**data):
+        if not isinstance(names,(list,tuple)) or len(names)>32 or len(set(names))!=len(names): raise ValueError('Invalid view selection')
+        return {name:self.render_text(name,**data) for name in names}
+
+    def variables(self,name):
+        from jinja2 import meta
+        source,_,_=self.env.loader.get_source(self.env,name)
+        return tuple(sorted(meta.find_undeclared_variables(self.env.parse(source))))
+
+    def missing_variables(self,name,data):
+        return tuple(k for k in self.variables(name) if k not in data and k not in self.env.globals)
+
+    def render_strict(self,name,**data):
+        from jinja2 import StrictUndefined
+        return self.env.overlay(undefined=StrictUndefined).get_template(name).render(**data)
+
+    def render_bounded(self,name,*,max_bytes=1048576,**data):
+        if type(max_bytes) is not int or not 1<=max_bytes<=16777216: raise ValueError('Invalid output budget')
+        parts=[];size=0
+        for part in self.env.get_template(name).generate(**data):
+            size+=len(part.encode('utf-8'))
+            if size>max_bytes: raise ValueError('View output exceeds budget')
+            parts.append(part)
+        return HTMLResponse(''.join(parts))
+
+    def render_private(self,name,**data):
+        return HTMLResponse(self.render_text(name,**data),headers={'Cache-Control':'private, no-store'})
+
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
     @observed('mail','send')
