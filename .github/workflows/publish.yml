@@ -1,9 +1,9 @@
-name: Build and Publish to PyPI
+name: Build and Publish Development to PyPI
 
 on:
   push:
     branches:
-      - main
+      - dev
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -29,6 +29,21 @@ jobs:
 
       - name: Run tests
         run: uv run --python 3.11 --extra test pytest -q
+
+      - name: Set unique development version
+        run: |
+          uv run --no-project --python 3.11 python - <<'PY'
+          import os, re
+          from pathlib import Path
+          path = Path("pyproject.toml")
+          text = path.read_text()
+          version = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1)
+          base = re.match(r"\d+\.\d+\.\d+", version).group()
+          number = int(os.environ["GITHUB_RUN_ID"]) * 10000 + int(os.environ["GITHUB_RUN_ATTEMPT"])
+          version = f"{base}.dev{number}"
+          path.write_text(re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{version}"', text, count=1, flags=re.M))
+          print(f"Publishing development version {version}")
+          PY
 
       - name: Build package
         run: uv build --python 3.11
