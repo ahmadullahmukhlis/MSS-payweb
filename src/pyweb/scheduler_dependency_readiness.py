@@ -66,3 +66,74 @@ def combine_checks(*groups):
         if result.keys() & checks.keys():raise ValueError("Duplicate dependency")
         result.update(checks)
     return validate_checks(result)
+
+def dependency_check_result(check,*,fail_closed=True):
+    import inspect
+    if not callable(check) or type(fail_closed) is not bool: raise ValueError('Invalid dependency policy')
+    try:
+        result=check()
+        if inspect.iscoroutine(result): result.close();raise TypeError('Async dependency requires async API')
+        return result is True
+    except Exception:
+        if not fail_closed: raise
+        return False
+
+def dependency_safe_report(checks,*,fail_closed=True):
+    rows={k:dependency_check_result(v,fail_closed=fail_closed) for k,v in validate_checks(checks).items()}
+    return {'ready':all(rows.values()),'checks':rows,'blocked':blocked_dependencies(rows)}
+
+def guarded_safe_task(task,checks,*,on_skip=None):
+    checks=validate_checks(checks)
+    if not callable(task) or on_skip is not None and not callable(on_skip): raise TypeError('Invalid callbacks')
+    def run():
+        report=dependency_safe_report(checks)
+        if report['ready']: return task()
+        if on_skip is not None: on_skip(report)
+    return run
+
+async def async_dependency_check(check,*,fail_closed=True):
+    import inspect
+    if not callable(check) or type(fail_closed) is not bool: raise ValueError('Invalid dependency policy')
+    try:
+        result=check()
+        if inspect.isawaitable(result): result=await result
+        return result is True
+    except Exception:
+        if not fail_closed: raise
+        return False
+
+async def async_readiness_report(checks,*,fail_closed=True):
+    rows={}
+    for k,v in validate_checks(checks).items(): rows[k]=await async_dependency_check(v,fail_closed=fail_closed)
+    return {'ready':all(rows.values()),'checks':rows,'blocked':blocked_dependencies(rows)}
+
+async def async_require_ready(checks,**options):
+    report=await async_readiness_report(checks,**options)
+    if not report['ready']: raise RuntimeError('Dependencies not ready')
+    return report
+
+def async_guarded_task(task,checks,*,on_skip=None,fail_closed=True):
+    import inspect
+    checks=validate_checks(checks)
+    if not callable(task) or on_skip is not None and not callable(on_skip): raise TypeError('Invalid callbacks')
+    async def run():
+        report=await async_readiness_report(checks,fail_closed=fail_closed)
+        if report['ready']: result=task()
+        elif on_skip is not None: result=on_skip(report)
+        else: return None
+        return await result if inspect.isawaitable(result) else result
+    return run
+
+def dependency_required_subset(checks,names):
+    rows=validate_checks(checks)
+    if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(k,str) or k not in rows for k in names): raise ValueError('Invalid dependency subset')
+    return {k:rows[k] for k in names}
+
+def dependency_report_changes(before,after):
+    a,b=(r['checks'] for r in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def dependency_guard_report(task,checks):
+    if not callable(task): raise TypeError('Expected task')
+    report=dependency_safe_report(checks)
+    return {'readiness':report,'executed':report['ready'],'result':task() if report['ready'] else None}
