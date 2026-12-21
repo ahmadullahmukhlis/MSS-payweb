@@ -77,3 +77,64 @@ def require_registered_handlers(queue,names):
     names=tuple(islice(names,1001))
     if len(names)>1000 or any(not isinstance(n,str) or n not in queue.handlers for n in names):raise ValueError("Unknown handler")
     return tuple(dict.fromkeys(names))
+
+
+def batch_handler_policy(queue,allowed):
+    return frozenset(require_registered_handlers(queue,allowed))
+
+
+def prepare_allowed_batch(queue,items,*,allowed,**limits):
+    policy=batch_handler_policy(queue,allowed);rows=prepare_batch(queue,items,**limits)
+    if any(r['name'] not in policy for r in rows):raise PermissionError('Handler denied')
+    return rows
+
+
+def batch_delay_bounds(queue,items,**limits):
+    rows=prepare_batch(queue,items,**limits);values=[r['delay'] for r in rows]
+    return {'minimum':min(values,default=None),'maximum':max(values,default=None)}
+
+
+def batch_payload_budget_remaining(queue,items,*,max_total_bytes=1048576,**limits):
+    rows=prepare_batch(queue,items,max_total_bytes=max_total_bytes,**limits)
+    return max_total_bytes-sum(r['bytes'] for r in rows)
+
+
+def batch_require_nonempty(queue,items,**limits):
+    rows=prepare_batch(queue,items,**limits)
+    if not rows:raise ValueError('Empty job batch')
+    return rows
+
+
+def batch_plan_fingerprint(queue,items,**limits):
+    from hashlib import sha256
+    rows=prepare_batch(queue,items,**limits)
+    return sha256(json.dumps(rows,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()).hexdigest()
+
+
+def dispatch_batch_savepoint(queue,items,*,session,**limits):
+    if not session.in_transaction():raise RuntimeError('Active transaction required')
+    rows=prepare_batch(queue,items,**limits)
+    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+
+
+def dispatch_allowed_savepoint(queue,items,*,session,allowed,**limits):
+    if not session.in_transaction():raise RuntimeError('Active transaction required')
+    rows=prepare_allowed_batch(queue,items,allowed=allowed,**limits)
+    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+
+
+def dispatch_authorized_savepoint(queue,items,*,session,actor,authorize,**limits):
+    from copy import deepcopy
+    if actor is None or not callable(authorize):raise PermissionError('Dispatch denied')
+    if not session.in_transaction():raise RuntimeError('Active transaction required')
+    rows=prepare_batch(queue,items,**limits)
+    if any(authorize(actor,r['name'],deepcopy(r['payload'])) is not True for r in rows):raise PermissionError('Dispatch denied')
+    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+
+
+def dispatch_fingerprint_savepoint(queue,items,*,session,expected,**limits):
+    import hmac
+    if not isinstance(expected,str) or len(expected)!=64:raise ValueError('Invalid fingerprint')
+    rows=prepare_batch(queue,items,**limits);prepared=[(r['name'],r['payload'],r['delay']) for r in rows]
+    if not hmac.compare_digest(batch_plan_fingerprint(queue,prepared,**limits),expected):raise ValueError('Batch plan changed')
+    return dispatch_batch_savepoint(queue,prepared,session=session,**limits)
