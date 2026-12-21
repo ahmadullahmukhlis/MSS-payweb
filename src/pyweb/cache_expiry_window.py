@@ -62,3 +62,56 @@ class ExpiryWindow:
         if type(allow_stale) is not bool: raise TypeError('Expected boolean')
         state=self.state(now)
         return {'state':state,'serve':state=='fresh' or state=='stale' and allow_stale,'refresh':state!='fresh'}
+
+
+def expiry_from_deadlines(created,fresh_until,expires_at):
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (created,fresh_until,expires_at)): raise ValueError('Aware timestamps required')
+    a,b,c=(v.astimezone(timezone.utc) for v in (created,fresh_until,expires_at))
+    return ExpiryWindow(a,b-a,c-b)
+
+
+def expiry_age(window,now):
+    window.state(now)
+    return max(timedelta(0),now.astimezone(timezone.utc)-window.created.astimezone(timezone.utc))
+
+
+def expiry_refresh_at(window,*,lead=timedelta(0)):
+    if not isinstance(lead,timedelta) or lead<timedelta(0): raise ValueError('Invalid refresh lead')
+    return window.fresh_until-min(lead,window.fresh)
+
+
+def expiry_refresh_due(window,now,*,lead=timedelta(0)):
+    window.state(now)
+    return now.astimezone(timezone.utc)>=expiry_refresh_at(window,lead=lead)
+
+
+def expiry_ttl_seconds(window,now):
+    return window.remaining(now).total_seconds()
+
+
+def expiry_extend_stale(window,delta):
+    if not isinstance(delta,timedelta) or delta<timedelta(0): raise ValueError('Invalid extension')
+    return ExpiryWindow(window.created,window.fresh,window.stale+delta)
+
+
+def expiry_cap(window,deadline):
+    if not isinstance(deadline,datetime) or deadline.utcoffset() is None: raise ValueError('Aware deadline required')
+    a=window.created.astimezone(timezone.utc);end=min(window.expires_at,max(a,deadline.astimezone(timezone.utc)));fresh=min(window.fresh_until,end)
+    return expiry_from_deadlines(a,fresh,end)
+
+
+def expiry_inventory(windows,now):
+    if not isinstance(windows,dict) or len(windows)>1000 or any(not isinstance(v,ExpiryWindow) for v in windows.values()): raise ValueError('Invalid expiry inventory')
+    return {k:v.state(now) for k,v in windows.items()}
+
+
+def expiry_refresh_candidates(windows,now,*,lead=timedelta(0)):
+    expiry_inventory(windows,now)
+    return tuple(k for k,v in sorted(windows.items(),key=lambda item:item[1].fresh_until) if expiry_refresh_due(v,now,lead=lead))
+
+
+def expiry_read_or_refresh(window,now,value,refresh,*,allow_stale=True):
+    from .orm_tools import sync_call
+    if not callable(refresh): raise TypeError('Expected refresh callback')
+    policy=window.read_policy(now,allow_stale=allow_stale)
+    return value if policy['serve'] else sync_call(refresh)
