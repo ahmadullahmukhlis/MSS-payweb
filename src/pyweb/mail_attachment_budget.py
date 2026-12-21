@@ -82,3 +82,45 @@ def verify_attachment(item,expected_digest):
     import hmac,re
     if not isinstance(expected_digest,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_digest): raise ValueError('Invalid digest')
     return hmac.compare_digest(attachment_digest(item),expected_digest)
+
+def attachment_total_bytes(attachments):
+    return sum(attachment_size(v) for v in require_unique_attachments(attachments,maximum=1000))
+
+def attachment_media_types(attachments):
+    return tuple(dict.fromkeys(v.media_type for v in require_unique_attachments(attachments,maximum=1000)))
+
+def attachment_select_media(attachments,media_types):
+    if not isinstance(media_types,(list,tuple,set,frozenset)) or any(not isinstance(v,str) for v in media_types): raise ValueError('Invalid media types')
+    return tuple(v for v in require_unique_attachments(attachments,maximum=1000) if v.media_type in media_types)
+
+def attachment_require_media(attachments,media_types):
+    rows=require_unique_attachments(attachments,maximum=1000)
+    if len(attachment_select_media(rows,media_types))!=len(rows): raise ValueError('Attachment media denied')
+    return rows
+
+def attachment_require_each_size(attachments,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid size budget')
+    rows=require_unique_attachments(attachments,maximum=1000)
+    if any(attachment_size(v)>maximum for v in rows): raise ValueError('Attachment exceeds size budget')
+    return rows
+
+def attachment_remaining_bytes(message,*,maximum=10485760,count_limit=100):
+    report=attachment_report(message,maximum=maximum,count_limit=count_limit)
+    return maximum-report['bytes']
+
+def attachment_remaining_count(message,*,maximum=10485760,count_limit=100):
+    report=attachment_report(message,maximum=maximum,count_limit=count_limit)
+    return count_limit-report['count']
+
+def attachment_digest_map(attachments):
+    return {v.filename:attachment_digest(v) for v in require_unique_attachments(attachments,maximum=1000)}
+
+def attachment_verify_manifest(attachments,expected):
+    import hmac,re
+    if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(v,str) or not re.fullmatch(r'[a-f0-9]{64}',v) for v in expected.values()): raise ValueError('Invalid manifest')
+    actual=attachment_digest_map(attachments)
+    return actual.keys()==expected.keys() and all(hmac.compare_digest(v,expected[k]) for k,v in actual.items())
+
+def attach_with_policy(message,attachments,*,media_types,each_maximum,maximum=10485760,count_limit=20):
+    rows=attachment_require_each_size(attachment_require_media(attachments,media_types),each_maximum)
+    return attach_unique(message,rows,maximum=maximum,count_limit=count_limit)
