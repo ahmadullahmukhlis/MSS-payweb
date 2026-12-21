@@ -75,3 +75,85 @@ def require_idle(result):
 
 def drain_checked(queue,stop,*,max_jobs=100):
     return require_idle(run_until_idle(queue,stop,max_jobs=max_jobs))
+
+def worker_backoff_policy(*,initial=0.1,maximum=10,multiplier=2):
+    import math
+    if any(type(v) not in (int,float) or not math.isfinite(v) for v in (initial,maximum,multiplier)) or not 0<initial<=maximum<=60 or not 1<=multiplier<=4:raise ValueError("Invalid backoff policy")
+    return {"initial":initial,"maximum":maximum,"multiplier":multiplier}
+
+def worker_backoff_delay(policy,idle_count):
+    policy=worker_backoff_policy(**policy)
+    if type(idle_count) is not int or not 1<=idle_count<=1000000:raise ValueError("Invalid idle count")
+    from math import log, exp
+    if policy["multiplier"] == 1: return policy["initial"]
+    exponent = (idle_count-1)*log(policy["multiplier"])
+    if exponent >= log(policy["maximum"]/policy["initial"]): return policy["maximum"]
+    return policy["initial"]*exp(exponent)
+
+def worker_lifecycle_event(kind,*,polls,jobs,idle):
+    if kind not in ("start","job","idle","stop","error") or any(type(v) is not int or v<0 for v in (polls,jobs,idle)) or jobs+idle>polls:raise ValueError("Invalid lifecycle event")
+    return {"kind":kind,"polls":polls,"jobs":jobs,"idle":idle}
+
+def worker_observer(*callbacks):
+    from .orm_tools import sync_call
+    if not 1<=len(callbacks)<=20 or any(not callable(v) for v in callbacks):raise ValueError("Invalid observers")
+    def observe(event):
+        for callback in callbacks:sync_call(callback,dict(event))
+    return observe
+
+def run_backoff_worker(queue,stop,*,policy=None,max_polls=100,max_jobs=100,pause=sleep,observe=None):
+    from .orm_tools import sync_call
+    policy=worker_backoff_policy(**(policy or {}))
+    validate_worker_limits(max_polls,max_jobs,policy["initial"])
+    if not callable(pause) or observe is not None and not callable(observe):raise TypeError("Expected callbacks")
+    polls=jobs=idle=consecutive=0
+    def emit(kind):
+        if observe is not None:sync_call(observe,worker_lifecycle_event(kind,polls=polls,jobs=jobs,idle=idle))
+    emit("start")
+    try:
+        while polls<max_polls and jobs<max_jobs:
+            if stop_requested(stop):reason="stop";break
+            polls+=1
+            if queue.once():jobs+=1;consecutive=0;emit("job")
+            else:
+                idle+=1;consecutive+=1;emit("idle")
+                if stop_requested(stop):reason="stop";break
+                if polls<max_polls:sync_call(pause,worker_backoff_delay(policy,consecutive))
+        else:reason="jobs" if jobs>=max_jobs else "polls"
+    except Exception:
+        emit("error");raise
+    emit("stop")
+    return worker_report({"polls":polls,"jobs":jobs,"idle":idle,"reason":reason})
+
+def worker_stop_event(event):
+    if not callable(getattr(event,"is_set",None)):raise TypeError("Expected stop event")
+    return lambda:stop_requested(event.is_set)
+
+def worker_deadline_event(seconds,clock):
+    import math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=86400 or not callable(clock):raise ValueError("Invalid deadline")
+    start=clock();previous=start
+    if not math.isfinite(start):raise ValueError("Invalid clock")
+    def stop():
+        nonlocal previous
+        now=clock()
+        if not math.isfinite(now) or now<previous:raise ValueError("Invalid clock")
+        previous=now
+        return now-start>=seconds
+    return stop
+
+def worker_run_with_deadline(queue,stop,*,seconds,clock,**options):
+    return run_backoff_worker(queue,combine_stop(stop,worker_deadline_event(seconds,clock)),**options)
+
+def worker_require_jobs(report,minimum):
+    if type(minimum) is not int or minimum<0:raise ValueError("Invalid job minimum")
+    if worker_report(report)["jobs"]<minimum:raise RuntimeError("Job target not reached")
+    return report
+
+def worker_lifecycle_summary(events):
+    from collections import Counter
+    from itertools import islice
+    rows=tuple(islice(events,100001))
+    if len(rows)>100000:raise ValueError("Event budget exceeded")
+    for row in rows:worker_lifecycle_event(**row)
+    return dict(Counter(row["kind"] for row in rows))
