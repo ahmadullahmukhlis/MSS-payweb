@@ -239,6 +239,82 @@ class Container:
 
         self.bind(cls, factory, singleton=singleton, scoped=scoped)
 
+    def resolve_or(self,key,default=None):
+        with self._lock:
+            return self.resolve(key) if self.bound(key) else default
+
+    def require_bound(self,*keys):
+        missing=self.missing_keys(list(keys))
+        if missing: raise KeyError(missing)
+        return self
+
+    def singleton_if(self,key,factory):
+        return self.bind_if(key,factory,singleton=True)
+
+    def scoped_if(self,key,factory):
+        return self.bind_if(key,factory,scoped=True)
+
+    def transient(self,key,factory):
+        self.bind(key,factory)
+        return self
+
+    def aliases(self,target,names):
+        names=self._selected_keys(names)
+        with self._lock:
+            if not self.bound(target) or any(name==target or self.bound(name) for name in names): raise ValueError('Invalid alias selection')
+            for name in names: self.alias(name,target)
+        return self
+
+    def forget_instances(self,keys):
+        keys=self._selected_keys(keys)
+        with self._lock: return tuple(key for key in keys if self.forget_instance(key))
+
+    def forget_scoped_many(self,keys):
+        keys=self._selected_keys(keys)
+        with self._lock: return tuple(key for key in keys if self.forget_scoped(key))
+
+    def call(self,callback,*,arguments=None):
+        from collections.abc import Mapping
+        from inspect import isawaitable, iscoroutine
+        if not callable(callback): raise TypeError('Expected callable')
+        supplied={} if arguments is None else arguments
+        if not isinstance(supplied,Mapping) or any(not isinstance(key,str) for key in supplied): raise TypeError('Expected named arguments')
+        params=signature(callback).parameters
+        if set(supplied)-set(params): raise ValueError('Unexpected arguments')
+        hints=get_type_hints(callback)
+        kwargs={}
+        for name,param in params.items():
+            if param.kind==Parameter.POSITIONAL_ONLY: raise TypeError('Positional-only injection is unsupported')
+            if param.kind in (Parameter.VAR_POSITIONAL,Parameter.VAR_KEYWORD):
+                if name in supplied: raise TypeError('Cannot supply variadic parameter')
+                continue
+            if name in supplied: kwargs[name]=supplied[name]
+            elif self.bound(hints.get(name,param.annotation)): kwargs[name]=self.resolve(hints.get(name,param.annotation))
+            elif param.default is Parameter.empty: raise KeyError(name)
+        result=callback(**kwargs)
+        if isawaitable(result):
+            if iscoroutine(result): result.close()
+            raise TypeError('Expected synchronous callback')
+        return result
+
+    def build(self,cls,*,arguments=None):
+        if not isinstance(cls,type): raise TypeError('Expected class')
+        from collections.abc import Mapping
+        supplied={} if arguments is None else arguments
+        if not isinstance(supplied,Mapping): raise TypeError('Expected named arguments')
+        params=signature(cls).parameters
+        if set(supplied)-set(params): raise ValueError('Unexpected constructor arguments')
+        hints=get_type_hints(cls.__init__)
+        kwargs={}
+        for name,param in params.items():
+            if param.kind==Parameter.POSITIONAL_ONLY: raise TypeError('Positional-only injection is unsupported')
+            if param.kind in (Parameter.VAR_POSITIONAL,Parameter.VAR_KEYWORD):
+                if name in supplied: raise TypeError('Cannot supply variadic parameter')
+                continue
+            if name in supplied: kwargs[name]=supplied[name]
+            elif self.bound(hints.get(name,param.annotation)): kwargs[name]=self.resolve(hints.get(name,param.annotation))
+            elif param.default is Parameter.empty: raise KeyError(name)
+        return cls(**kwargs)
 
 class ScopeMiddleware:
     def __init__(self, app, *, container):
