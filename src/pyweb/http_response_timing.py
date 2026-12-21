@@ -14,3 +14,73 @@ class ResponseTimingMiddleware:
                 message={**message,"headers":headers}
             await send(message)
         await self.app(scope,receive,wrapped)
+
+
+def timing_metric(name,duration_ms,*,description=None):
+    import re,math
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,63}',name) or type(duration_ms) not in (int,float) or not math.isfinite(duration_ms) or not 0<=duration_ms<=1e12: raise ValueError('Invalid metric')
+    if description is not None and (not isinstance(description,str) or len(description)>100 or any(not 32<=ord(c)<=126 or c in '\\"' for c in description)): raise ValueError('Invalid description')
+    return f'{name};dur={duration_ms:.3f}'+(f';desc="{description}"' if description is not None else '')
+
+
+def timing_header(metrics):
+    from itertools import islice
+    rows=tuple(islice(metrics,101))
+    if len(rows)>100: raise ValueError('Metric budget exceeded')
+    return ', '.join(timing_metric(name,duration) for name,duration in rows)
+
+
+def append_timing(response,name,duration_ms,**options):
+    value=timing_metric(name,duration_ms,**options);response.headers.append('Server-Timing',value)
+    return response
+
+
+def elapsed_ms(start,end):
+    import math
+    if any(type(v) not in (int,float) or not math.isfinite(v) for v in (start,end)) or end<start: raise ValueError('Invalid clock')
+    result=(end-start)*1000
+    if not math.isfinite(result): raise ValueError('Invalid duration')
+    return result
+
+
+def timed_call(callback,*args,clock=perf_counter,**kwargs):
+    from .orm_tools import sync_call
+    if not callable(callback) or not callable(clock): raise TypeError('Expected callbacks')
+    start=clock();result=sync_call(callback,*args,**kwargs)
+    return result,elapsed_ms(start,clock())
+
+
+def timing_summary(metrics):
+    from math import fsum
+    rows=tuple(metrics)
+    if len(rows)>100 or len({name for name,_ in rows})!=len(rows): raise ValueError('Invalid metric inventory')
+    for name,duration in rows: timing_metric(name,duration)
+    return {'count':len(rows),'total_ms':fsum(v for _,v in rows),'metrics':dict(rows)}
+
+
+def timing_budget(metrics,*,maximum_ms):
+    timing_metric('budget',maximum_ms);summary=timing_summary(metrics)
+    return {**summary,'within_budget':summary['total_ms']<=maximum_ms}
+
+
+def timing_context(name,collector,*,clock=perf_counter):
+    from contextlib import contextmanager
+    if not callable(collector) or not callable(clock): raise TypeError('Expected callbacks')
+    timing_metric(name,0)
+    @contextmanager
+    def scope():
+        start=clock()
+        try: yield
+        finally: collector(name,elapsed_ms(start,clock()))
+    return scope()
+
+
+def install_response_timing(app):
+    app.add_middleware(ResponseTimingMiddleware)
+    return app
+
+
+def timed_response(response,metrics):
+    value=timing_header(metrics)
+    if value: response.headers.append('Server-Timing',value)
+    return response
