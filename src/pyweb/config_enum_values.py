@@ -127,3 +127,53 @@ def enum_transition(current,target,transitions):
     if not isinstance(current,Enum) or not isinstance(target,type(current)) or not isinstance(transitions,dict): raise ValueError('Invalid transition')
     if target not in transitions.get(current,()): raise ValueError('Transition denied')
     return target
+
+def enum_transition_targets(current,transitions):
+    if not isinstance(current,Enum) or not isinstance(transitions,dict): raise ValueError('Invalid transitions')
+    rows=transitions.get(current,())
+    if not isinstance(rows,(tuple,list,set,frozenset)) or any(not isinstance(v,type(current)) for v in rows): raise ValueError('Invalid transition target')
+    return tuple(dict.fromkeys(rows))
+
+def enum_can_transition(current,target,transitions):
+    if not isinstance(target,type(current)) or not isinstance(current,Enum): return False
+    return target in enum_transition_targets(current,transitions)
+
+def enum_transition_path(current,targets,transitions):
+    if not isinstance(targets,(list,tuple)) or len(targets)>1000: raise ValueError('Invalid path')
+    for target in targets:
+        if not enum_can_transition(current,target,transitions): raise ValueError('Transition denied')
+        current=target
+    return current
+
+def enum_terminal_members(enum_type,transitions):
+    return tuple(member for member in enum_members(enum_type).values() if not enum_transition_targets(member,transitions))
+
+def enum_transition_sources(target,transitions):
+    if not isinstance(target,Enum): raise ValueError('Expected enum member')
+    return tuple(member for member in enum_members(type(target)).values() if enum_can_transition(member,target,transitions))
+
+def enum_aliases_for(member):
+    if not isinstance(member,Enum): raise TypeError('Expected member')
+    return tuple(k for k,v in enum_members(type(member),aliases=True).items() if v is member and k!=member.name)
+
+def enum_canonical_name(enum_type,name,*,case_sensitive=True):
+    return enum_name(enum_type,name,case_sensitive=case_sensitive).name
+
+def enum_batch_serialize(members,*,by='value'):
+    if not isinstance(members,(list,tuple)) or len(members)>1000: raise ValueError('Invalid members')
+    return tuple(enum_serialize(v,by=by) for v in members)
+
+def enum_transition_report(current,transitions):
+    targets=enum_transition_targets(current,transitions)
+    return {'current':current.name,'targets':enum_batch_serialize(targets,by='name'),'terminal':not targets}
+
+def enum_reachable_members(current,transitions):
+    if not isinstance(current,Enum): raise ValueError('Expected enum member')
+    seen={current};pending=[current];result=[]
+    while pending:
+        node=pending.pop(0)
+        for target in enum_transition_targets(node,transitions):
+            if target not in seen:
+                seen.add(target);pending.append(target);result.append(target)
+            if len(seen)>1000: raise ValueError('Transition graph exceeds budget')
+    return tuple(result)
