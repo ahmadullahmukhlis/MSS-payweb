@@ -62,3 +62,45 @@ class FormData:
 
     def without(self,*names):
         return tuple((k,v) for k,v in self._pairs if k not in names)
+
+    def has(self,key):
+        return key in self.keys()
+
+    def count(self,key):
+        return len(self.values(key))
+
+    def duplicates(self):
+        return tuple(key for key in self.keys() if self.count(key)>1)
+
+    def missing(self,*keys):
+        return tuple(key for key in keys if not self.has(key))
+
+    def reject_unknown(self,*keys):
+        if any(key not in keys for key in self.keys()): raise ValueError('Unexpected form field')
+        return self
+
+    def filled(self,key):
+        value=self.one(key)
+        return value is not None and bool(value.strip())
+
+    def integer(self,key):
+        value=self.require(key)
+        if not re.fullmatch(r'[+-]?[0-9]{1,18}',value): raise ValueError('Expected integer form value')
+        return int(value)
+
+    def boolean(self,key):
+        value=self.require(key).lower()
+        if value in ('true','1','yes','on'): return True
+        if value in ('false','0','no','off'): return False
+        raise ValueError('Expected boolean form value')
+
+    def choice(self,key,choices):
+        if not isinstance(choices,(list,tuple,set,frozenset)) or not 1<=len(choices)<=1000: raise ValueError('Invalid choices')
+        value=self.require(key)
+        if value not in choices: raise ValueError('Invalid form choice')
+        return value
+
+    def validated(self,validator):
+        from .validation import Validator
+        if not isinstance(validator,Validator): raise TypeError('Expected Validator')
+        return validator.validate(self.unique())
