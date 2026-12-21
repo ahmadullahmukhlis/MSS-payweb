@@ -62,3 +62,102 @@ def require_transaction(session):
 
 def execute_scalar_list(session,statement,parameters=None):
     return list(session.execute(statement,parameters or {}).scalars())
+
+def execute_one_row(session,statement,parameters=None):
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        return dict(result.one())
+    finally:
+        result.close()
+
+def execute_optional_row(session,statement,parameters=None):
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        row=result.one_or_none()
+        return None if row is None else dict(row)
+    finally:
+        result.close()
+
+def execute_unique_rows(session,statement,parameters=None):
+    result=session.execute(statement,parameters or {}).mappings().unique()
+    try:
+        return [dict(row) for row in result]
+    finally:
+        result.close()
+
+def execute_exact_rows(session,statement,count,parameters=None):
+    if type(count) is not int or not 0<=count<=10000:
+        raise ValueError("Invalid expected row count")
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        rows=result.fetchmany(count+1)
+        if len(rows)!=count:
+            raise ValueError("Unexpected row count")
+        return [dict(row) for row in rows]
+    finally:
+        result.close()
+
+def execute_limited_scalars(session,statement,maximum,parameters=None):
+    if type(maximum) is not int or not 0<=maximum<=10000:
+        raise ValueError("Invalid result budget")
+    result=session.execute(statement,parameters or {}).scalars()
+    try:
+        rows=result.fetchmany(maximum+1)
+        if len(rows)>maximum:
+            raise ValueError("Scalar budget exceeded")
+        return list(rows)
+    finally:
+        result.close()
+
+def execute_keyed_rows(session,statement,key,*,maximum=1000,parameters=None):
+    if not isinstance(key,str) or not key or type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid key projection")
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        rows=result.fetchmany(maximum+1)
+        if len(rows)>maximum:
+            raise ValueError("Row budget exceeded")
+        keyed={}
+        for row in rows:
+            identity=row[key]
+            if identity is None or identity in keyed:
+                raise ValueError("Missing or duplicate identity")
+            keyed[identity]=dict(row)
+        return keyed
+    finally:
+        result.close()
+
+def execute_affected_rows(session,statement,parameters=None,*,expected=None):
+    if expected is not None and (type(expected) is not int or expected<0):
+        raise ValueError("Invalid expected count")
+    require_transaction(session)
+    # A savepoint guarantees cardinality rejection does not leave the write applied.
+    with session.begin_nested():
+        result=session.execute(statement,parameters or {})
+        try:
+            count=result.rowcount
+            if count<0 or (expected is not None and count!=expected):
+                raise ValueError("Unexpected affected row count")
+            return count
+        finally:
+            result.close()
+
+def transaction_state(session):
+    return {"active":bool(session.is_active),"transaction":bool(session.in_transaction()),"nested":bool(session.in_nested_transaction())}
+
+def require_nested_transaction(session):
+    require_transaction(session)
+    if not session.in_nested_transaction():
+        raise RuntimeError("Nested transaction required")
+    return session
+
+def run_transaction_steps(db,callbacks,*,maximum=100):
+    from itertools import islice
+    from .orm_tools import sync_call
+    if type(maximum) is not int or not 1<=maximum<=1000:
+        raise ValueError("Invalid step budget")
+    steps=tuple(islice(callbacks,maximum+1))
+    if len(steps)>maximum or any(not callable(step) for step in steps):
+        raise ValueError("Invalid transaction steps")
+    with db.transaction() as session:
+        return tuple(sync_call(step,session) for step in steps)
