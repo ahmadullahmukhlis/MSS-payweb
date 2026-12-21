@@ -97,6 +97,62 @@ class CronScheduler:
         hour,minute=map(int,clock.split(':'))
         return self.cron(name,f'{minute} {hour} * * *',callback,**options)
 
+    @staticmethod
+    def _clock_parts(clock):
+        if not isinstance(clock,str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',clock):
+            raise ValueError('Expected HH:MM')
+        return tuple(map(int,clock.split(':')))
+
+    def every_minutes(self, name, callback, *, interval=1, **options):
+        if type(interval) is not int or not 1<=interval<=60 or 60%interval:
+            raise ValueError('Interval must divide an hour')
+        return self.cron(name,f'*/{interval} * * * *',callback,**options)
+
+    def every_hours(self, name, callback, *, interval=1, minute=0, **options):
+        if type(interval) is not int or not 1<=interval<=24 or 24%interval or type(minute) is not int or not 0<=minute<=59:
+            raise ValueError('Invalid hour interval')
+        return self.cron(name,f'{minute} */{interval} * * *',callback,**options)
+
+    def weekly_on(self, name, weekday, clock, callback, **options):
+        if type(weekday) is not int or not 0<=weekday<=6: raise ValueError('Invalid weekday')
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} * * {weekday}',callback,**options)
+
+    def weekdays_at(self, name, clock, callback, **options):
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} * * 1-5',callback,**options)
+
+    def weekends_at(self, name, clock, callback, **options):
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} * * 0,6',callback,**options)
+
+    def monthly_on(self, name, day, clock, callback, **options):
+        if type(day) is not int or not 1<=day<=31: raise ValueError('Invalid day')
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} {day} * *',callback,**options)
+
+    def yearly_on(self, name, month, day, clock, callback, **options):
+        from datetime import date
+        if type(month) is not int or type(day) is not int: raise ValueError('Invalid date')
+        date(2000,month,day)
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} {day} {month} *',callback,**options)
+
+    def twice_daily(self, name, first_hour, second_hour, callback, *, minute=0, **options):
+        if any(type(hour) is not int or not 0<=hour<=23 for hour in (first_hour,second_hour)) or first_hour==second_hour or type(minute) is not int or not 0<=minute<=59:
+            raise ValueError('Invalid daily times')
+        hours=','.join(map(str,sorted((first_hour,second_hour))))
+        return self.cron(name,f'{minute} {hours} * * *',callback,**options)
+
+    def quarterly_on(self, name, day, clock, callback, **options):
+        if type(day) is not int or not 1<=day<=30: raise ValueError('Invalid quarter day')
+        hour,minute=self._clock_parts(clock)
+        return self.cron(name,f'{minute} {hour} {day} 1,4,7,10 *',callback,**options)
+
+    def due_tasks(self, now):
+        if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError('Expected aware datetime')
+        return tuple(task.name for task in self.tasks.values() if task.cron.matches(now.astimezone(task.zone)))
+
     def describe(self):
         return [{'name':t.name,'expression':t.cron.expression,'timezone':t.zone.key,
                  'overlap_seconds':t.overlap_seconds} for t in self.tasks.values()]
@@ -115,7 +171,7 @@ class CronScheduler:
             if not task.cron.matches(now.astimezone(task.zone)):
                 continue
             key=self._key(task.name)
-            if not self.leases.acquire(f'{key}:minute:{slot}',172800):
+            if not self.leases.acquire(f'{key}:minute:{slot}',86400):
                 continue
             # Retain the minute claim even on failure or overlap; no automatic replay.
             owner=None
