@@ -60,3 +60,47 @@ class RunResult:
 
     def gap_seconds(self,other):
         return max(0,(other.started-self.finished).total_seconds(),(self.started-other.finished).total_seconds())
+
+def run_result_inventory(results,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid result budget')
+    rows=tuple(islice(results,maximum+1))
+    if len(rows)>maximum or any(not isinstance(r,RunResult) for r in rows): raise ValueError('Invalid run inventory')
+    return rows
+
+def run_outcome_counts(results):
+    from collections import Counter
+    counts=Counter(r.outcome for r in run_result_inventory(results))
+    return {k:counts[k] for k in ('success','failure','cancelled')}
+
+def run_total_seconds(results):
+    return sum(r.elapsed_seconds for r in run_result_inventory(results))
+
+def run_average_seconds(results):
+    rows=run_result_inventory(results)
+    return run_total_seconds(rows)/len(rows) if rows else None
+
+def run_select_outcome(results,outcome):
+    if outcome not in ('success','failure','cancelled'): raise ValueError('Invalid outcome')
+    return tuple(r for r in run_result_inventory(results) if r.outcome==outcome)
+
+def run_longest(results):
+    return max(run_result_inventory(results),key=lambda r:r.elapsed_seconds,default=None)
+
+def run_over_budget(results,budget):
+    import math
+    if type(budget) not in (int,float) or not math.isfinite(budget) or budget<0: raise ValueError('Invalid duration budget')
+    return tuple(r for r in run_result_inventory(results) if not r.within_budget(budget))
+
+def run_overlap_pairs(results):
+    rows=run_result_inventory(results,maximum=1000)
+    return tuple((i,j) for i,a in enumerate(rows) for j,b in enumerate(rows[i+1:],i+1) if max(a.started.astimezone(timezone.utc),b.started.astimezone(timezone.utc))<min(a.finished.astimezone(timezone.utc),b.finished.astimezone(timezone.utc)))
+
+def run_success_ratio(results):
+    from fractions import Fraction
+    rows=run_result_inventory(results)
+    return Fraction(sum(r.succeeded for r in rows),len(rows)) if rows else None
+
+def run_summary(results):
+    rows=run_result_inventory(results)
+    return {'total':len(rows),'outcomes':run_outcome_counts(rows),'total_seconds':run_total_seconds(rows),'average_seconds':run_average_seconds(rows),'success_ratio':float(run_success_ratio(rows)) if rows else None}
