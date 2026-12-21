@@ -133,3 +133,48 @@ class NestedValidator:
         try:return self.validate(data)
         except ValidationError as exc:
             raise HTTPException(422,detail={'message':str(exc),'errors':exc.errors}) from None
+
+    def errors_for(self,data):
+        try: self.validate(data)
+        except ValidationError as exc: return {k:list(v) for k,v in exc.errors.items()}
+        return {}
+
+    def passes(self,data):
+        return not self.errors_for(data)
+
+    def fails(self,data):
+        return not self.passes(data)
+
+    def validate_or(self,data,default=None):
+        try: return self.validate(data)
+        except ValidationError: return default
+
+    def result(self,data):
+        try: return {'valid':True,'data':self.validate(data),'errors':{}}
+        except ValidationError as exc: return {'valid':False,'data':None,'errors':{k:list(v) for k,v in exc.errors.items()}}
+
+    def schema_catalog(self):
+        result={}
+        def walk(node,path):
+            kind,required,nullable,config=node
+            row={'kind':kind,'required':required,'nullable':nullable}
+            if kind=='array': row.update(min_items=config[1],max_items=config[2])
+            if kind=='object': row['reject_unknown']=config[1]
+            result[path]=row
+            if kind=='object':
+                for name,child in config[0].items(): walk(child,f'{path}.{name}' if path else name)
+            elif kind=='array': walk(config[0],f'{path}.*')
+        walk(self.schema,'')
+        return result
+
+    def field_paths(self):
+        return tuple(path for path,row in self.schema_catalog().items() if row['kind']=='field')
+
+    def required_paths(self):
+        return tuple(path for path,row in self.schema_catalog().items() if path and row['required'])
+
+    def nullable_paths(self):
+        return tuple(path for path,row in self.schema_catalog().items() if path and row['nullable'])
+
+    def has_path(self,path):
+        return isinstance(path,str) and path in self.schema_catalog()
