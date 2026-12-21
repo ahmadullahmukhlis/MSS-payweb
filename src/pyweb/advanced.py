@@ -359,6 +359,54 @@ class AsyncEvents:
                 results.append(await result if inspect.isawaitable(result) else result)
         return results
 
+    def listen_if_missing(self,event,callback):
+        if any(fn is callback for fn in self.listeners.get(event,())): return False
+        self.listen(event,callback)
+        return True
+
+    def listeners_for(self,event):
+        return tuple(self.listeners.get(event,()))
+
+    def listener_catalog(self):
+        return {name:len(callbacks) for name,callbacks in self.listeners.items() if callbacks}
+
+    def total_listener_count(self):
+        return sum(map(len,self.listeners.values()))
+
+    def forget_many(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names): raise ValueError('Invalid event selection')
+        return sum(self.forget(n) for n in names)
+
+    def clear(self):
+        count=self.total_listener_count()
+        self.listeners.clear()
+        return count
+
+    async def dispatch_if(self,condition,event,payload=None):
+        if type(condition) is not bool: raise TypeError('Expected boolean condition')
+        return await self.dispatch(event,payload) if condition else []
+
+    async def dispatch_many(self,items):
+        if not isinstance(items,(tuple,list)) or not 1<=len(items)<=100 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],str) or not item[0].strip() for item in items): raise ValueError('Invalid event batch')
+        return [await self.dispatch(event,payload) for event,payload in items]
+
+    async def dispatch_until(self,event,payload=None):
+        for fn in self.listeners_for(event):
+            result=await fn(payload) if inspect.iscoroutinefunction(fn) else await asyncio.to_thread(fn,payload)
+            if inspect.isawaitable(result): result=await result
+            if result is not None: return result
+        return None
+
+    async def dispatch_settled(self,event,payload=None):
+        results=[]; errors={}
+        for index,fn in enumerate(self.listeners_for(event)):
+            try:
+                result=await fn(payload) if inspect.iscoroutinefunction(fn) else await asyncio.to_thread(fn,payload)
+                if inspect.isawaitable(result): result=await result
+                results.append((index,result))
+            except Exception as exc: errors[index]=exc
+        return {'results':results,'errors':errors}
+
 def discover_providers(*,allowlist):
     """Explicit opt-in only: importing a package executes trusted installed code."""
     providers=[]
