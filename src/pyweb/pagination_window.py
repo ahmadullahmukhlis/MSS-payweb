@@ -62,3 +62,36 @@ class PageWindow:
         if not self.pages: return ()
         center=min(self.page,self.pages)
         return tuple(range(max(1,center-radius),min(self.pages,center+radius)+1))
+
+    def is_first_page(self):
+        return self.page == 1
+
+    def is_last_page(self):
+        return self.page == max(1,self.pages)
+
+    def has_items(self):
+        return self.item_count() > 0
+
+    def remaining_items(self):
+        return self.total - self.bounds()[1]
+
+    def preceding_items(self):
+        return self.bounds()[0]
+
+    def with_page(self, page):
+        return PageWindow(page,self.size,self.total)
+
+    def with_total(self, total):
+        return PageWindow(self.page,self.size,total).clamped()
+
+    def next_window(self):
+        current = self.clamped()
+        return current.with_page(current.page+1) if current.has_next else None
+
+    def previous_window(self):
+        current = self.clamped()
+        return current.with_page(current.page-1) if current.has_previous else None
+
+    def metadata(self):
+        bounds = self.item_range()
+        return {'current_page':self.page,'per_page':self.size,'total':self.total,'last_page':self.pages,'from':bounds[0] if bounds else None,'to':bounds[1] if bounds else None,'has_more_pages':self.has_next}
