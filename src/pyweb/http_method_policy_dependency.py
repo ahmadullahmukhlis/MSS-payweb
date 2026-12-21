@@ -46,3 +46,57 @@ def method_policy(methods,*,allow_head=False):
     allowed=with_head(methods) if allow_head else normalize_methods(methods)
     return {"methods":allowed,"allow":allow_value(allowed),"dependency":require_methods(*allowed)}
 
+def method_union(left,right):
+    return tuple(sorted(set(normalize_methods(left)) | set(normalize_methods(right))))
+
+
+def method_difference(left,right):
+    return tuple(sorted(set(normalize_methods(left)) - set(normalize_methods(right))))
+
+
+def method_is_safe(method):
+    return method in {"GET","HEAD","OPTIONS"}
+
+
+def method_is_idempotent(method):
+    return method in {"GET","HEAD","OPTIONS","PUT","DELETE"}
+
+
+def method_require_subset(methods,allowed):
+    selected=normalize_methods(methods)
+    if not set(selected)<=set(normalize_methods(allowed)):
+        raise ValueError("method outside policy")
+    return selected
+
+
+def method_policy_table(routes):
+    if not isinstance(routes,dict) or len(routes)>1000:
+        raise ValueError("invalid route policy")
+    if any(not isinstance(path,str) or not path.startswith("/") for path in routes):
+        raise ValueError("invalid route path")
+    return {path:normalize_methods(methods) for path,methods in routes.items()}
+
+
+def method_route_policy(routes,path):
+    table=method_policy_table(routes)
+    if path not in table:
+        raise KeyError(path)
+    return method_policy(table[path])
+
+
+def method_route_dependency(routes,path):
+    return method_route_policy(routes,path)["dependency"]
+
+
+def method_route_report(routes,path,method):
+    table=method_policy_table(routes)
+    if path not in table:
+        return {"path":path,"known":False,"allowed":False,"allow":""}
+    return {"path":path,"known":True,**method_report(method,table[path])}
+
+
+def method_policy_conflicts(routes,allowed):
+    table=method_policy_table(routes)
+    allowed=set(normalize_methods(allowed))
+    return {path:tuple(m for m in methods if m not in allowed)
+            for path,methods in table.items() if not set(methods)<=allowed}
