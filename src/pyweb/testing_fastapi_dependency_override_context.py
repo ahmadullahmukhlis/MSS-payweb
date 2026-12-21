@@ -71,3 +71,95 @@ def without_overrides(app):
     finally:
         app.dependency_overrides.clear();app.dependency_overrides.update(before)
 
+
+def override_values(app,values):
+    if not isinstance(values,Mapping) or len(values)>100 or any(not callable(k) for k in values): raise ValueError('Invalid values')
+    def constant(v):
+        def resolve(): return v
+        return resolve
+    return scoped_overrides(app,{k:constant(v) for k,v in values.items()})
+
+
+def override_sequence(app,dependency,values):
+    from collections import deque
+    from itertools import islice
+    if not callable(dependency) or isinstance(values,(str,bytes)): raise ValueError('Invalid sequence')
+    rows=tuple(islice(values,1001))
+    if not 1<=len(rows)<=1000: raise ValueError('Invalid sequence')
+    queue=deque(rows)
+    def resolve():
+        if not queue: raise AssertionError('Dependency sequence exhausted')
+        return queue.popleft()
+    return scoped_overrides(app,{dependency:resolve})
+
+
+def override_recording(app,dependency,callback):
+    from copy import deepcopy
+    from contextlib import contextmanager
+    from inspect import signature,isawaitable,iscoroutine
+    if not callable(dependency) or not callable(callback): raise TypeError('Expected callbacks')
+    @contextmanager
+    def scope():
+        calls=[]
+        def resolve(*args,**kwargs):
+            if len(calls)>=1000: raise RuntimeError('Recording budget exceeded')
+            calls.append(deepcopy((args,kwargs)))
+            result=callback(*args,**kwargs)
+            if isawaitable(result):
+                if iscoroutine(result): result.close()
+                raise TypeError('Expected synchronous callback')
+            return result
+        resolve.__signature__=signature(callback)
+        with scoped_overrides(app,{dependency:resolve}): yield calls
+    return scope()
+
+
+def override_async_value(app,dependency,value):
+    async def resolve(): return value
+    return scoped_overrides(app,{dependency:resolve})
+
+
+def assert_override_count(app,count):
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    if len(override_snapshot(app))!=count: raise AssertionError('Unexpected override count')
+    return True
+
+
+def assert_override_value(app,dependency,expected):
+    from .orm_tools import sync_call
+    actual=sync_call(require_override(app,dependency))
+    if actual!=expected: raise AssertionError('Unexpected override result')
+    return actual
+
+
+def override_unavailable(app,dependency,*,status=503):
+    from fastapi import HTTPException
+    if type(status) is not int or not 400<=status<=599: raise ValueError('Invalid error status')
+    return override_error(app,dependency,lambda:HTTPException(status,'Dependency unavailable'))
+
+
+def override_nested(app,*groups):
+    from contextlib import ExitStack,contextmanager
+    if not 1<=len(groups)<=32: raise ValueError('Invalid override groups')
+    rows=tuple(validate_overrides(g) for g in groups)
+    @contextmanager
+    def scope():
+        with ExitStack() as stack:
+            for group in rows: stack.enter_context(scoped_overrides(app,group))
+            yield app
+    return scope()
+
+
+def override_required(app,dependency):
+    return scoped_overrides(app,{dependency:lambda:(_ for _ in ()).throw(AssertionError('Unexpected dependency access'))})
+
+
+def override_transaction(app,dependency,resource_factory):
+    from contextlib import contextmanager
+    if not callable(resource_factory): raise TypeError('Expected resource factory')
+    @contextmanager
+    def scope():
+        def resolve():
+            with resource_factory() as resource: yield resource
+        with scoped_overrides(app,{dependency:resolve}): yield app
+    return scope()
