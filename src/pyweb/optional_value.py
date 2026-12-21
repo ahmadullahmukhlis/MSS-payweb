@@ -102,3 +102,61 @@ class OptionalValue:
         error=sync_call(error_factory)
         if not isinstance(error,Exception): raise TypeError('Expected exception')
         raise error
+
+    @classmethod
+    def sequence(cls,values):
+        if not isinstance(values,(list,tuple)) or len(values)>1000 or any(not isinstance(v,cls) for v in values): raise ValueError('Invalid optional sequence')
+        return cls(tuple(v.value for v in values)) if all(v.present() for v in values) else cls()
+
+    @classmethod
+    def traverse(cls,values,callback):
+        from .orm_tools import sync_call
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or not callable(callback): raise ValueError('Invalid traversal')
+        result=[]
+        for v in values:
+            item=sync_call(callback,v)
+            if not isinstance(item,cls): raise TypeError('Expected OptionalValue')
+            if item.empty(): return cls()
+            result.append(item.value)
+        return cls(tuple(result))
+
+    @classmethod
+    def first_present(cls,values):
+        if not isinstance(values,(list,tuple)) or len(values)>1000 or any(not isinstance(v,cls) for v in values): raise ValueError('Invalid optional selection')
+        return next((v for v in values if v.present()),cls())
+
+    @classmethod
+    def when(cls,condition,value):
+        if type(condition) is not bool: raise TypeError('Expected boolean')
+        return cls(value) if condition else cls()
+
+    def or_compute(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        return self if self.present() else OptionalValue(sync_call(callback))
+
+    def filter_not(self,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError('Expected predicate')
+        def negate(v):
+            result=sync_call(predicate,v)
+            if type(result) is not bool: raise TypeError('Expected boolean')
+            return not result
+        return self.filter(negate)
+
+    def flatten(self):
+        if self.empty(): return self
+        if not isinstance(self.value,OptionalValue): raise TypeError('Expected nested optional')
+        return self.value
+
+    def to_mapping(self,key):
+        if not isinstance(key,str) or not key: raise ValueError('Invalid key')
+        return {key:self.value} if self.present() else {}
+
+    def unzip(self):
+        if self.empty(): return OptionalValue(),OptionalValue()
+        if not isinstance(self.value,(tuple,list)) or len(self.value)!=2: raise TypeError('Expected pair')
+        return OptionalValue(self.value[0]),OptionalValue(self.value[1])
+
+    def map_or(self,default,callback):
+        return self.map(callback).get(default)
