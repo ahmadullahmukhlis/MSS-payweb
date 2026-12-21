@@ -119,3 +119,56 @@ def reconcile_settled_total(captured_minor,refunds,expected_minor):
         raise ValueError("Invalid expected amount")
     actual=require_balanced_refund_report(captured_minor,refunds)["refunded_minor"]
     return {"actual":actual,"expected":expected_minor,"difference":actual-expected_minor,"matched":actual==expected_minor}
+
+def refund_index(refunds,*,limit=1000):
+    return {row["id"]:row for row in validate_refunds(refunds,limit=limit)}
+
+def refund_transition(previous,current):
+    a,b=refund_index([previous]),refund_index([current])
+    if a.keys()!=b.keys():raise ValueError("Refund identity changed")
+    old,new=next(iter(a.values())),next(iter(b.values()))
+    if old["amount_minor"]!=new["amount_minor"]:raise ValueError("Refund amount changed")
+    if old["state"]!=new["state"] and old["state"]!="pending":raise ValueError("Terminal refund changed")
+    return new
+
+def reconcile_refund_snapshot(previous,current,*,limit=1000):
+    a,b=refund_index(previous,limit=limit),refund_index(current,limit=limit)
+    if not a.keys()<=b.keys():raise ValueError("Refund disappeared")
+    for key in a:refund_transition(a[key],b[key])
+    return tuple(b.values())
+
+def refund_snapshot_gate(captured_minor,previous,current,*,limit=1000):
+    rows=reconcile_refund_snapshot(previous,current,limit=limit)
+    return require_balanced_refund_report(captured_minor,rows)
+
+def refund_terminal_inventory(refunds,*,limit=1000):
+    return tuple(row["id"] for row in refund_index(refunds,limit=limit).values() if row["state"]!="pending")
+
+def refund_settlement_movements(previous,current,*,limit=1000):
+    a=refund_index(previous,limit=limit)
+    b=refund_index(reconcile_refund_snapshot(a.values(),current,limit=limit),limit=limit)
+    return tuple({"id":key,"amount_minor":row["amount_minor"]} for key,row in b.items() if row["state"]=="succeeded" and (key not in a or a[key]["state"]!="succeeded"))
+
+def refund_reservation_plan(captured_minor,refunds,requests,*,limit=1000):
+    rows=refund_index(refunds,limit=limit)
+    proposed=refund_index(requests,limit=limit)
+    if rows.keys()&proposed.keys() or any(row["state"]!="pending" for row in proposed.values()):raise ValueError("Invalid reservations")
+    if len(rows)+len(proposed)>limit:raise ValueError("Inventory exceeds budget")
+    balance=require_balanced_refund_report(captured_minor,tuple(rows.values())+tuple(proposed.values()))
+    return {"reservations":tuple(proposed.values()),"balance":balance}
+
+def refund_snapshot_digest(refunds,*,limit=1000):
+    import hashlib,json
+    rows=refund_index(refunds,limit=limit)
+    raw=json.dumps([(key,rows[key]["amount_minor"],rows[key]["state"]) for key in sorted(rows)],separators=(",",":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+def refund_require_snapshot(refunds,expected,*,limit=1000):
+    import hmac
+    if not isinstance(expected,str) or len(expected)!=64 or not hmac.compare_digest(refund_snapshot_digest(refunds,limit=limit),expected):
+        raise ValueError("Refund snapshot changed")
+    return True
+
+def refund_reconciliation_report(captured_minor,previous,current,*,limit=1000):
+    rows=reconcile_refund_snapshot(previous,current,limit=limit)
+    return {"balance":require_balanced_refund_report(captured_minor,rows),"movements":refund_settlement_movements(previous,rows,limit=limit),"digest":refund_snapshot_digest(rows,limit=limit)}
