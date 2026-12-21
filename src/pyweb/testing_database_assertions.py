@@ -71,3 +71,58 @@ class DatabaseAssertions:
         rows=self.session.execute(stmt).all()
         if len(rows)!=1 or rows[0][0]!=expected: raise AssertionError('Expected exactly one matching value')
         return self
+
+    def _assert_aggregate(self,aggregate,column,expected,match):
+        stmt=select(aggregate(self._column(column))).where(*self._conditions({} if match is None else match))
+        if self.session.scalar(stmt)!=expected: raise AssertionError('Unexpected aggregate')
+        return self
+
+    def assert_min(self,column,expected,match=None):
+        return self._assert_aggregate(func.min,column,expected,match)
+
+    def assert_max(self,column,expected,match=None):
+        return self._assert_aggregate(func.max,column,expected,match)
+
+    def assert_average(self,column,expected,match=None):
+        return self._assert_aggregate(func.avg,column,expected,match)
+
+    def assert_at_least(self,expected,match=None):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid count')
+        if self._count({} if match is None else match)<expected: raise AssertionError('Too few rows')
+        return self
+
+    def assert_at_most(self,expected,match=None):
+        if type(expected) is not int or expected<0: raise ValueError('Invalid count')
+        if self._count({} if match is None else match)>expected: raise AssertionError('Too many rows')
+        return self
+
+    def assert_unique(self,column,match=None):
+        from sqlalchemy import select,func
+        col=self._column(column)
+        stmt=select(col).where(*self._conditions({} if match is None else match)).group_by(col).having(func.count()>1).limit(1)
+        if self.session.execute(stmt).first() is not None: raise AssertionError('Duplicate values')
+        return self
+
+    def assert_all_nonnull(self,column,match=None):
+        stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),self._column(column).is_(None))
+        if self.session.scalar(stmt): raise AssertionError('Unexpected null values')
+        return self
+
+    def assert_values(self,column,expected,*,order_by,match=None):
+        if not isinstance(expected,(list,tuple)) or len(expected)>10000: raise ValueError('Invalid expected values')
+        stmt=select(self._column(column)).where(*self._conditions({} if match is None else match)).order_by(self._column(order_by)).limit(len(expected)+1)
+        if list(self.session.scalars(stmt))!=list(expected): raise AssertionError('Unexpected database values')
+        return self
+
+    def assert_group_counts(self,column,expected,match=None):
+        if not isinstance(expected,dict) or len(expected)>10000 or any(type(v) is not int or v<1 for v in expected.values()): raise ValueError('Invalid expected groups')
+        col=self._column(column)
+        stmt=select(col,func.count()).where(*self._conditions({} if match is None else match)).group_by(col).limit(len(expected)+1)
+        if dict(self.session.execute(stmt).all())!=expected: raise AssertionError('Unexpected group counts')
+        return self
+
+    def assert_missing_values(self,column,values,match=None):
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or None in values: raise ValueError('Invalid values')
+        stmt=select(func.count()).select_from(self.model).where(*self._conditions({} if match is None else match),self._column(column).in_(values))
+        if self.session.scalar(stmt): raise AssertionError('Unexpected database values')
+        return self
