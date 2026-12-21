@@ -34,6 +34,50 @@ class StaleCache:
         self.put(key,value,fresh_seconds=fresh_seconds,stale_seconds=stale_seconds)
         return value
 
+    def state(self,key):
+        return self.read(key)[0]
+
+    def has(self,key):
+        return self.state(key)!='miss'
+
+    def fresh(self,key):
+        return self.state(key)=='fresh'
+
+    def stale(self,key):
+        return self.state(key)=='stale'
+
+    def get(self,key,default=None,*,allow_stale=True):
+        if type(allow_stale) is not bool: raise TypeError('Expected boolean')
+        state,value=self.read(key)
+        return value if state=='fresh' or (state=='stale' and allow_stale) else default
+
+    def forget(self,key):
+        return self.cache.forget(key)
+
+    def read_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or len(set(keys))!=len(keys): raise ValueError('Invalid cache selection')
+        return {key:self.read(key) for key in keys}
+
+    def get_many(self,keys,default=None,*,allow_stale=True):
+        if type(allow_stale) is not bool: raise TypeError('Expected boolean')
+        return {key:value if state=='fresh' or (state=='stale' and allow_stale) else default for key,(state,value) in self.read_many(keys).items()}
+
+    def remember(self,key,loader,*,fresh_seconds,stale_seconds,stale_on_error=False):
+        from .orm_tools import sync_call
+        self._lifetime(fresh_seconds,stale_seconds)
+        if not callable(loader) or type(stale_on_error) is not bool: raise ValueError('Invalid loader')
+        state,value=self.read(key)
+        if state=='fresh': return value
+        return self.refresh(key,lambda:sync_call(loader),fresh_seconds=fresh_seconds,stale_seconds=stale_seconds,stale_on_error=stale_on_error)
+
+    def refresh_many(self,loaders,*,fresh_seconds,stale_seconds):
+        from .orm_tools import sync_call
+        self._lifetime(fresh_seconds,stale_seconds)
+        if not isinstance(loaders,dict) or len(loaders)>100 or any(not callable(fn) for fn in loaders.values()): raise ValueError('Invalid loaders')
+        values={key:sync_call(fn) for key,fn in loaders.items()}
+        for key,value in values.items(): self.put(key,value,fresh_seconds=fresh_seconds,stale_seconds=stale_seconds)
+        return values
+
 def validate_lifetimes(fresh_seconds,stale_seconds):
     if any(type(v) is not int or v<1 for v in (fresh_seconds,stale_seconds)) or fresh_seconds+stale_seconds>2592000:raise ValueError("Invalid lifetimes")
     return fresh_seconds,stale_seconds
