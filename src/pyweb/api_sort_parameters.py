@@ -22,3 +22,67 @@ def parse_sort(value, allowed, *, maximum=10, default=''):
         seen.add(name)
         result.append(SortField(name,desc))
     return tuple(result)
+
+def format_sort(fields, allowed):
+    from itertools import islice
+    fields = tuple(islice(fields, 101))
+    if len(fields) > 100 or any(not isinstance(f, SortField) or type(f.descending) is not bool or not isinstance(f.name,str) or f.name.startswith("-") or "," in f.name or f.name != f.name.strip() for f in fields):
+        raise ValueError("Invalid sort fields")
+    value = ",".join(("-" if f.descending else "") + f.name for f in fields)
+    parse_sort(value, allowed, maximum=100)
+    return value
+
+def sort_reverse(value, allowed):
+    return format_sort((SortField(f.name, not f.descending) for f in parse_sort(value, allowed)), allowed)
+
+def sort_append(value, additional, allowed):
+    fields = list(parse_sort(value, allowed))
+    for f in parse_sort(additional, allowed):
+        if f.name not in {x.name for x in fields}:
+            fields.append(f)
+    return format_sort(fields, allowed)
+
+def sort_remove(value, names, allowed):
+    if isinstance(names, (str, bytes)):
+        raise ValueError("Expected field names")
+    excluded = set(names)
+    if not excluded <= set(allowed):
+        raise ValueError("Unknown sort field")
+    return format_sort((f for f in parse_sort(value, allowed) if f.name not in excluded), allowed)
+
+def sort_direction(value, name, allowed):
+    return next(("desc" if f.descending else "asc" for f in parse_sort(value, allowed) if f.name == name), None)
+
+def sort_toggle(value, name, allowed):
+    if name not in allowed:
+        raise ValueError("Unknown sort field")
+    fields = list(parse_sort(value, allowed))
+    if name not in {f.name for f in fields}:
+        fields.append(SortField(name))
+    else:
+        fields = [SortField(f.name, not f.descending) if f.name == name else f for f in fields]
+    return format_sort(fields, allowed)
+
+def sort_require_tiebreaker(value, name, allowed):
+    if name not in allowed:
+        raise ValueError("Unknown tie-breaker")
+    return sort_append(value, name, allowed)
+
+def sort_records(records, value, allowed, *, maximum=10000):
+    from itertools import islice
+    from collections.abc import Mapping
+    if type(maximum) is not int or not 1 <= maximum <= 100000:
+        raise ValueError("Invalid row budget")
+    fields = parse_sort(value, allowed)
+    result = list(islice(records, maximum + 1))
+    if len(result) > maximum or any(not isinstance(row, Mapping) or any(f.name not in row for f in fields) for row in result):
+        raise ValueError("Invalid sortable rows")
+    for f in reversed(fields):
+        result.sort(key=lambda row: row[f.name], reverse=f.descending)
+    return result
+
+def sort_projection(value, allowed):
+    return tuple(f.name for f in parse_sort(value, allowed))
+
+def sort_schema_report(value, allowed):
+    return tuple({"field": f.name, "direction": "desc" if f.descending else "asc", "priority": i} for i, f in enumerate(parse_sort(value, allowed), 1))
