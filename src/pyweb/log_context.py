@@ -125,3 +125,63 @@ def context_json():
 
 def context_size():
     return len(context_json().encode("utf-8"))
+
+
+def validated_context(fields):
+    if not isinstance(fields,dict): raise TypeError('Expected context mapping')
+    with isolated_log_context(**fields): return current_context()
+
+
+def merge_context(base,extra):
+    base=validated_context(base);extra=validated_context(extra)
+    return validated_context({**base,**extra})
+
+
+def require_context(*keys):
+    missing=context_missing(*keys)
+    if missing: raise RuntimeError('Required log context missing')
+    return context_select(*keys)
+
+
+def context_with_defaults(defaults):
+    return merge_context(defaults,current_context())
+
+
+def bind_log_callback(callback,**fields):
+    if not callable(callback): raise TypeError('Callback required')
+    values=merge_context(current_context(),fields)
+    def run(*args,**kwargs):
+        with isolated_log_context(**values): return callback(*args,**kwargs)
+    return run
+
+
+def bind_async_log_callback(callback,**fields):
+    if not callable(callback): raise TypeError('Callback required')
+    values=merge_context(current_context(),fields)
+    async def run(*args,**kwargs):
+        with isolated_log_context(**values): return await callback(*args,**kwargs)
+    return run
+
+
+def configure_context_handler(handler,*,json_format=True):
+    if not isinstance(handler,logging.Handler) or type(json_format) is not bool: raise TypeError('Invalid handler configuration')
+    if not any(isinstance(f,ContextFilter) for f in handler.filters): handler.addFilter(ContextFilter())
+    if json_format: handler.setFormatter(JsonFormatter())
+    return handler
+
+
+def remove_context_filters(handler):
+    if not isinstance(handler,logging.Handler): raise TypeError('Expected handler')
+    filters=[f for f in handler.filters if isinstance(f,ContextFilter)]
+    for f in filters: handler.removeFilter(f)
+    return len(filters)
+
+
+def log_record_context(record):
+    if not isinstance(record,logging.LogRecord): raise TypeError('Expected record')
+    return validated_context(getattr(record,'pyweb_context',{}))
+
+
+def context_field_count():
+    return len(current_context())
+
