@@ -82,3 +82,76 @@ def policy_dependency(policy):
         if sync_call(policy,request) is not True: raise HTTPException(403,'Forbidden',headers={'Cache-Control':'no-store'})
         return True
     return check
+
+
+def strict_policy(policy):
+    from .orm_tools import sync_call
+    if not callable(policy): raise TypeError('Expected policy')
+    def check(*args,**kwargs):
+        try: return sync_call(policy,*args,**kwargs) is True
+        except Exception: return False
+    return check
+
+
+def threshold_policy(minimum,*policies):
+    if type(minimum) is not int or not 1<=minimum<=len(policies)<=100 or any(not callable(p) for p in policies): raise ValueError('Invalid threshold')
+    checks=tuple(strict_policy(p) for p in policies)
+    def check(*args,**kwargs): return sum(p(*args,**kwargs) for p in checks)>=minimum
+    return check
+
+
+def denial_overrides(grant,*denials):
+    if not callable(grant) or not 1<=len(denials)<=100 or any(not callable(p) for p in denials): raise ValueError('Invalid policies')
+    from .orm_tools import sync_call
+    def check(*args,**kwargs):
+        try: return all(sync_call(p,*args,**kwargs) is False for p in denials) and sync_call(grant,*args,**kwargs) is True
+        except Exception: return False
+    return check
+
+
+def policy_for_subject(subject,policy):
+    from .orm_tools import sync_call
+    if not callable(policy): raise TypeError('Expected policy')
+    def check(*args,**kwargs):
+        if subject is None: return False
+        return sync_call(policy,subject,*args,**kwargs) is True
+    return strict_policy(check)
+
+
+def policy_map(policies,selector):
+    rows=named_policies(policies)
+    if not callable(selector): raise TypeError('Expected selector')
+    from .orm_tools import sync_call
+    def check(*args,**kwargs):
+        name=sync_call(selector,*args,**kwargs)
+        return name in rows and sync_call(rows[name],*args,**kwargs) is True
+    return strict_policy(check)
+
+
+def policy_report(policies,*args,**kwargs):
+    rows=evaluate_policies(policies,*args,**kwargs)
+    return {'allowed':tuple(n for n,v in rows.items() if v),'denied':tuple(n for n,v in rows.items() if not v),'all_allowed':all(rows.values())}
+
+
+def require_policy_result(policy,*args,**kwargs):
+    if not strict_policy(policy)(*args,**kwargs): raise PermissionError('Policy denied')
+    return True
+
+
+def policy_with_context(policy,context):
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    if not callable(policy) or not isinstance(context,dict): raise TypeError('Invalid context policy')
+    snapshot=deepcopy(context)
+    return strict_policy(lambda *a,**k:sync_call(policy,deepcopy(snapshot),*a,**k))
+
+
+def policy_assertion(policy,expected,*args,**kwargs):
+    if type(expected) is not bool: raise ValueError('Expected boolean')
+    actual=strict_policy(policy)(*args,**kwargs)
+    if actual is not expected: raise AssertionError('Unexpected authorization decision')
+    return actual
+
+
+def strict_policy_dependency(policy):
+    return policy_dependency(strict_policy(policy))
