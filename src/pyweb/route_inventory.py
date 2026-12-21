@@ -65,3 +65,45 @@ def prefix_counts(app,prefixes):
 def route_diff(before,after):
     a=set(routes(before));b=set(routes(after))
     return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+def routes_named_prefix(app,prefix):
+    if not isinstance(prefix,str) or not prefix: raise ValueError('Expected name prefix')
+    return tuple(row for row in routes(app) if row[2].startswith(prefix))
+
+def routes_with_tag(app,tag):
+    if not isinstance(tag,str) or not tag: raise ValueError('Expected OpenAPI tag')
+    return tuple(sorted((method.upper(),path) for path,ops in app.openapi().get('paths',{}).items() for method,op in ops.items() if isinstance(op,dict) and method.upper() in {'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE'} and tag in op.get('tags',())))
+
+def route_parameter_names(path):
+    import re
+    if not isinstance(path,str): raise TypeError('Expected route path')
+    return tuple(re.findall(r'\{([A-Za-z_][A-Za-z0-9_]*)(?::[^{}]+)?\}',path))
+
+def route_parameter_inventory(app):
+    return {path:route_parameter_names(path) for path in dynamic_paths(app)}
+
+def route_name_conflicts(app):
+    from collections import Counter
+    counts=Counter(row[2] for row in routes(app) if row[2])
+    return tuple(sorted(name for name,count in counts.items() if count>1))
+
+def path_method_matrix(app):
+    return {path:route_methods(app,path) for path in route_paths(app)}
+
+def websocket_paths(app):
+    return tuple(dict.fromkeys(path for methods,path,_ in routes(app) if 'WS' in methods.split(',')))
+
+def routes_excluding_methods(app,methods):
+    if not isinstance(methods,(list,tuple,set,frozenset)): raise TypeError('Expected method selection')
+    allowed={'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','TRACE','WS'}
+    if any(method not in allowed for method in methods): raise ValueError('Unknown route method')
+    return tuple(row for row in routes(app) if not set(row[0].split(',')).intersection(methods))
+
+def direct_route_conflicts(app):
+    from collections import Counter
+    counts=Counter((route.path,method) for route in app.routes if isinstance(getattr(route,'path',None),str) for method in (getattr(route,'methods',None) or ['WS']))
+    return tuple(sorted(key for key,count in counts.items() if count>1))
+
+def route_summary(app):
+    rows=routes(app)
+    return {'entries':len(rows),'paths':len({p for _,p,_ in rows}),'named':len({n for _,_,n in rows if n}),'dynamic':len({p for _,p,_ in rows if '{' in p}),'methods':method_counts(app)}
