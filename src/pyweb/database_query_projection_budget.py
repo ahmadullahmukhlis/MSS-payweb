@@ -71,3 +71,43 @@ def require_nonnull_projection(query,columns,*,max_rows=1000):
     report=projection_report(query,columns,max_rows=max_rows)
     if any(report["nulls"].values()):raise ValueError("Unexpected null in projection")
     return report["rows"]
+
+def project_grouped(query,key,columns,*,max_rows=1000):
+    names=projection_names(query,[key,*columns]);result={}
+    for row in project(query,names,max_rows=max_rows): result.setdefault(row[key],[]).append({c:row[c] for c in names if c!=key})
+    return result
+
+def project_distinct(query,column,*,max_rows=1000):
+    return tuple(dict.fromkeys(project_values(query,column,max_rows=max_rows)))
+
+def project_counts(query,column,*,max_rows=1000):
+    from collections import Counter
+    return dict(Counter(project_values(query,column,max_rows=max_rows)))
+
+def project_sum(query,column,*,max_rows=1000):
+    values=project_values(query,column,max_rows=max_rows)
+    return sum(v for v in values if v is not None)
+
+def project_min(query,column,*,max_rows=1000):
+    return min((v for v in project_values(query,column,max_rows=max_rows) if v is not None),default=None)
+
+def project_max(query,column,*,max_rows=1000):
+    return max((v for v in project_values(query,column,max_rows=max_rows) if v is not None),default=None)
+
+def project_average(query,column,*,max_rows=1000):
+    values=[v for v in project_values(query,column,max_rows=max_rows) if v is not None]
+    return sum(values)/len(values) if values else None
+
+def project_index(query,key,columns,*,max_rows=1000):
+    names=projection_names(query,[key,*columns]);result={}
+    for row in project(query,names,max_rows=max_rows):
+        if row[key] in result: raise ValueError('Duplicate projection key')
+        result[row[key]]={c:row[c] for c in names if c!=key}
+    return result
+
+def project_nonnull_values(query,column,*,max_rows=1000):
+    return tuple(v for v in project_values(query,column,max_rows=max_rows) if v is not None)
+
+def project_tuples(query,columns,*,max_rows=1000):
+    names=projection_names(query,columns)
+    return tuple(tuple(row[n] for n in names) for row in project(query,names,max_rows=max_rows))
