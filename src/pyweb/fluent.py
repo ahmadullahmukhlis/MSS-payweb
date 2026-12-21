@@ -94,3 +94,58 @@ class Fluent:
             if type(match) is not bool: raise TypeError('Expected boolean predicate')
             (yes if match else no)[k]=v
         return Fluent(yes),Fluent(no)
+
+    def map_keys(self,callback):
+        from .orm_tools import sync_call
+        result={}
+        for k,v in self._values.items():
+            name=sync_call(callback,k)
+            if not isinstance(name,str) or not name or name in result: raise ValueError('Invalid mapped key')
+            result[name]=v
+        return Fluent(result)
+
+    def update(self,key,callback):
+        from .orm_tools import sync_call
+        return self.with_value(key,sync_call(callback,self.require(key)))
+
+    def merge_recursive(self,values):
+        if not isinstance(values,Mapping): raise TypeError('Expected mapping')
+        def merge(a,b,depth=0):
+            if depth>32: raise ValueError('Merge depth exceeded')
+            result=dict(a)
+            for k,v in b.items():
+                if not isinstance(k,str) or not k: raise ValueError('Invalid key')
+                result[k]=merge(result[k],v,depth+1) if isinstance(result.get(k),Mapping) and isinstance(v,Mapping) else v
+            return result
+        return Fluent(merge(self._values,values))
+
+    def diff(self,other):
+        if not isinstance(other,Fluent): raise TypeError('Expected Fluent')
+        return {'added':tuple(k for k in other.keys() if not self.has(k)),'removed':tuple(k for k in self.keys() if not other.has(k)),'changed':tuple(k for k in self.keys() if other.has(k) and self._values[k]!=other._values[k])}
+
+    def set_if_missing(self,key,value):
+        return self if self.has(key) else self.with_value(key,value)
+
+    def sorted_keys(self,*,reverse=False):
+        if type(reverse) is not bool: raise ValueError('Expected boolean')
+        return Fluent({k:self._values[k] for k in sorted(self._values,reverse=reverse)})
+
+    def chunk(self,size):
+        if type(size) is not int or not 1<=size<=1000: raise ValueError('Invalid chunk size')
+        keys=self.keys()
+        return tuple(self.only(*keys[i:i+size]) for i in range(0,len(keys),size))
+
+    def transform(self,callback):
+        from .orm_tools import sync_call
+        return Fluent(sync_call(callback,self.all()))
+
+    def validate(self,rules):
+        from .validation import Validator
+        return Fluent(Validator(rules,reject_unknown=True).validate(self.all()))
+
+    def to_json(self,*,maximum=65536):
+        from .json_serialization import dumps
+        if type(maximum) is not int or not 1<=maximum<=1048576: raise ValueError('Invalid budget')
+        raw=dumps(self.all())
+        if len(raw.encode())>maximum: raise ValueError('JSON exceeds budget')
+        return raw
