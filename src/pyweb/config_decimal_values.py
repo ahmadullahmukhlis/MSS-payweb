@@ -74,3 +74,45 @@ def decimal_step(value,step,*,anchor=0):
     v,s,a=map(lambda x:Fraction(bounded_decimal(x)),(value,step,anchor))
     if s<=0: raise ValueError('Positive decimal step required')
     return (v-a)%s==0
+
+def decimal_config_difference(left,right,scale):
+    return decimal_from_units(decimal_config_units(left,scale)-decimal_config_units(right,scale),scale)
+
+def decimal_config_product(value,factor,scale):
+    if type(factor) is not int or abs(factor)>=10**100: raise ValueError('Invalid multiplier')
+    return decimal_from_units(decimal_config_units(value,scale)*factor,scale)
+
+def decimal_config_split(value,parts,scale):
+    if type(parts) is not int or not 1<=parts<=1000: raise ValueError('Invalid parts')
+    units=decimal_config_units(value,scale); q,rem=divmod(abs(units),parts);sign=-1 if units<0 else 1
+    return tuple(decimal_from_units(sign*(q+(i<rem)),scale) for i in range(parts))
+
+def decimal_config_min(values):
+    if not isinstance(values,(list,tuple)) or not 1<=len(values)<=1000: raise ValueError('Invalid inventory')
+    return min(map(bounded_decimal,values))
+
+def decimal_config_max(values):
+    if not isinstance(values,(list,tuple)) or not 1<=len(values)<=1000: raise ValueError('Invalid inventory')
+    return max(map(bounded_decimal,values))
+
+def decimal_config_clamp(value,minimum,maximum):
+    v,lo,hi=map(bounded_decimal,(value,minimum,maximum))
+    if lo>hi: raise ValueError('Reversed bounds')
+    return min(hi,max(lo,v))
+
+def decimal_config_mean_ratio(values):
+    from fractions import Fraction
+    if not isinstance(values,(tuple,list)) or not 1<=len(values)<=1000: raise ValueError('Invalid inventory')
+    return sum(map(lambda v:Fraction(bounded_decimal(v)),values))/len(values)
+
+def decimal_config_compare(left,right):
+    a,b=map(bounded_decimal,(left,right))
+    return int(a>b)-int(a<b)
+
+def decimal_config_absolute(value):
+    return bounded_decimal(value).copy_abs()
+
+def decimal_config_require_scale(value,scale):
+    d=bounded_decimal(value)
+    if type(scale) is not int or not 0<=scale<=100 or d.as_tuple().exponent!=-scale: raise ValueError('Unexpected scale')
+    return d
