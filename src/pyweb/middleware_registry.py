@@ -74,3 +74,51 @@ class MiddlewareRegistry:
 
     def catalog(self):
         return {'middleware':self.names(),'groups':self.groups()}
+
+    def is_group(self,name):
+        return _name(name) in self._groups
+
+    def is_middleware(self,name):
+        return _name(name) in self._factories
+
+    def members(self,name):
+        return self._groups[_name(name)]
+
+    def referenced_by(self,name):
+        name=_name(name)
+        return tuple(group for group,members in self._groups.items() if name in members)
+
+    def register_many(self,factories):
+        if not isinstance(factories,dict) or not 1<=len(factories)<=64: raise ValueError('Invalid factories')
+        for name,fn in factories.items():
+            if self.has(name) or not callable(fn): raise ValueError('Invalid factory')
+        self._factories.update(factories)
+        return self
+
+    def replace(self,name,factory):
+        name=_name(name)
+        if name not in self._factories or not callable(factory): raise ValueError('Invalid replacement')
+        self._factories[name]=factory
+        return self
+
+    def replace_group(self,name,members):
+        name=_name(name);members=_selection(members)
+        if name not in self._groups or not members or any(not self.has(m) for m in members): raise ValueError('Invalid group')
+        previous=self._groups[name];self._groups[name]=members
+        try:
+            for group in self._groups: self.expand([group])
+        except Exception:
+            self._groups[name]=previous
+            raise
+        return self
+
+    def expand_unique(self,names):
+        return tuple(dict.fromkeys(self.expand(names)))
+
+    def compose_unique(self,app,names):
+        return self.compose(app,self.expand_unique(names))
+
+    def clear(self):
+        count=len(self._factories)+len(self._groups)
+        self._groups.clear();self._factories.clear()
+        return count
