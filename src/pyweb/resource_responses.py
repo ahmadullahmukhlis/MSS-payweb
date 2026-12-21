@@ -119,3 +119,34 @@ class ResourceResponse:
         if status==412: return self.problem(412,'Precondition failed')
         if method.upper()=='HEAD': return Response(status_code=200,headers=dict(result.headers))
         return result
+
+    def bounded_collection_response(self,values,*,limit=100,status=200,headers=None):
+        return self.response(self.resource.bounded_collection(values,limit=limit),status,headers)
+
+    def one_or_null_response(self,value,*,status=200,headers=None):
+        return self.response(self.resource.one_or_null(value),status,headers)
+
+    def keyed_collection_response(self,values,*,status=200,headers=None):
+        return self.response(self.resource.keyed_collection(values),status,headers)
+
+    def sparse_item_response(self,value,fields,*,status=200,headers=None):
+        return self.response(self.resource.sparse_item(value,fields),status,headers)
+
+    def sparse_collection_response(self,values,fields,*,status=200,headers=None):
+        return self.response(self.resource.sparse_collection(values,fields),status,headers)
+
+    def collection_with_meta_response(self,values,meta,*,status=200,headers=None):
+        return self.response(self.resource.collection_with_meta(values,meta=meta),status,headers)
+
+    def one_with_meta_response(self,value,meta,*,status=200,headers=None):
+        return self.response(self.resource.one_with_meta(value,meta=meta),status,headers)
+
+    def from_page_response(self,result,*,headers=None):
+        return self.response(self.resource.from_page(result),headers=headers)
+
+    def from_simple_page_response(self,result,*,headers=None):
+        return self.response(self.resource.from_simple_page(result),headers=headers)
+
+    def ndjson_response(self,values):
+        from starlette.responses import StreamingResponse
+        return StreamingResponse(self.resource.ndjson(values),media_type='application/x-ndjson',headers={'Cache-Control':'no-store'})
