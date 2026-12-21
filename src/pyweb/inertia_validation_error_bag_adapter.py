@@ -61,3 +61,65 @@ def bag_json(bags,*,max_bytes=65536):
     raw=json.dumps(validate_bags(bags),ensure_ascii=False,separators=(",",":"))
     if len(raw.encode("utf-8"))>max_bytes:raise ValueError("Error bags exceed budget")
     return raw
+
+
+def validation_messages(errors):
+    if not isinstance(errors,dict) or len(errors)>1000: raise ValueError('Invalid error mapping')
+    result={}
+    for name,messages in errors.items():
+        if not isinstance(messages,(tuple,list)) or not 1<=len(messages)<=100 or any(not isinstance(v,str) or len(v)>1000 for v in messages): raise ValueError('Invalid messages')
+        result[name]=messages[0]
+    return error_bag(result,max_fields=1000)
+
+
+def validation_bag(errors,*,name='default'):
+    return error_bag(validation_messages(errors),name=name,max_fields=1000)
+
+
+def exception_bag(exc,*,name='default'):
+    from .validation import ValidationError
+    if not isinstance(exc,ValidationError): raise TypeError('Expected validation error')
+    return validation_bag(exc.errors,name=name)
+
+
+def prefix_fields(errors,prefix):
+    if not isinstance(prefix,str) or not prefix: raise ValueError('Invalid prefix')
+    return error_bag({prefix+'.'+k:v for k,v in error_bag(errors).items()})
+
+
+def rename_fields(errors,aliases):
+    if not isinstance(aliases,dict) or len(aliases)>100: raise ValueError('Invalid aliases')
+    result={}
+    for k,v in error_bag(errors).items():
+        name=aliases.get(k,k)
+        if not isinstance(name,str) or name in result: raise ValueError('Invalid field alias')
+        result[name]=v
+    return error_bag(result)
+
+
+def replace_bag(bags,name,errors):
+    return validate_bags({**validate_bags(bags),**error_bag(errors,name=name)})
+
+
+def remove_bag(bags,name):
+    if not key(name): raise ValueError('Invalid bag')
+    return {k:v for k,v in validate_bags(bags).items() if k!=name}
+
+
+def translate_bag(errors,translator):
+    from .orm_tools import sync_call
+    if not callable(translator): raise TypeError('Expected translator')
+    return error_bag({k:sync_call(translator,v) for k,v in error_bag(errors).items()})
+
+
+def error_props(bags,*,selected=None):
+    rows=validate_bags(bags)
+    if selected is not None:
+        if not key(selected): raise ValueError('Invalid selected bag')
+        return {'errors':rows.get(selected,{})}
+    return {'errors':rows}
+
+
+def bag_changes(before,after):
+    a=validate_bags(before);b=validate_bags(after)
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
