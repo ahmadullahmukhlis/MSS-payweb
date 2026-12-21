@@ -40,3 +40,39 @@ class SchemaContract:
     def require(self,db):
         problems=self.check(db)
         if problems:raise RuntimeError("Database schema contract not met")
+
+    def tables(self):
+        return tuple(sorted(self.requirements))
+
+    def columns(self,table):
+        return tuple(sorted(self.requirements[table]))
+
+    def with_table(self,table,columns):
+        return SchemaContract({**self.requirements,table:columns},schema=self.schema,allow_views=self.allow_views)
+
+    def without_table(self,table):
+        if table not in self.requirements: raise KeyError(table)
+        return SchemaContract({k:v for k,v in self.requirements.items() if k!=table},schema=self.schema,allow_views=self.allow_views)
+
+    def with_columns(self,table,columns):
+        if table not in self.requirements: raise KeyError(table)
+        return self.with_table(table,self.requirements[table]|SchemaContract({table:columns}).requirements[table])
+
+    def merge(self,other):
+        if not isinstance(other,SchemaContract) or other.schema!=self.schema or other.allow_views!=self.allow_views: raise ValueError('Incompatible schema contracts')
+        return SchemaContract({k:self.requirements.get(k,frozenset())|other.requirements.get(k,frozenset()) for k in self.requirements.keys()|other.requirements.keys()},schema=self.schema,allow_views=self.allow_views)
+
+    def as_dict(self):
+        return {'schema':self.schema,'allow_views':self.allow_views,'requirements':{k:list(self.columns(k)) for k in self.tables()}}
+
+    @classmethod
+    def from_dict(cls,data):
+        if not isinstance(data,dict) or set(data)!={'schema','allow_views','requirements'}: raise ValueError('Invalid schema contract')
+        return cls(**data)
+
+    def ready(self,db):
+        return not self.check(db)
+
+    def report(self,db):
+        problems=self.check(db)
+        return {'ready':not problems,'tables':len(self.requirements),'columns':sum(map(len,self.requirements.values())),'problems':problems}
