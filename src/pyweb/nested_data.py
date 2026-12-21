@@ -136,3 +136,70 @@ def append_path(data, path, value):
             raise TypeError("Expected list")
         return items + [value]
     return transform_path(data, path, append)
+
+
+def require_path(data, path):
+    if not has_path(data, path):
+        raise KeyError(path)
+    return deepcopy(get_path(data, path))
+
+
+def require_many_paths(data, paths):
+    return {path: require_path(data, path) for path in paths}
+
+
+def clear_path(data, path):
+    return replace_path(data, path, None)
+
+
+def increment_path(data, path, amount=1):
+    value = require_path(data, path)
+    if type(value) is not int or type(amount) is not int:
+        raise TypeError("Expected integer values")
+    return replace_path(data, path, value + amount)
+
+
+def toggle_path(data, path):
+    value = require_path(data, path)
+    if type(value) is not bool:
+        raise TypeError("Expected boolean")
+    return replace_path(data, path, not value)
+
+
+def extend_path(data, path, values):
+    current = require_path(data, path)
+    if not isinstance(current, list) or not isinstance(values, (list, tuple)):
+        raise TypeError("Expected list and sequence")
+    return replace_path(data, path, current + list(values))
+
+
+def pop_path_item(data, path, index=-1):
+    current = require_path(data, path)
+    if not isinstance(current, list) or type(index) is not int:
+        raise TypeError("Expected list and integer index")
+    item = current.pop(index)
+    return item, replace_path(data, path, current)
+
+
+def merge_path(data, path, values):
+    current = require_path(data, path)
+    if not isinstance(current, dict) or not isinstance(values, Mapping):
+        raise TypeError("Expected mappings")
+    return replace_path(data, path, merge_deep(current, values))
+
+
+def path_changes(left, right):
+    """Report changed leaf paths without returning payload values."""
+    a, b = flatten_paths(left), flatten_paths(right)
+    return {
+        "added": tuple(k for k in b if k not in a),
+        "removed": tuple(k for k in a if k not in b),
+        "changed": tuple(k for k in a if k in b and (type(a[k]) is not type(b[k]) or a[k] != b[k])),
+    }
+
+
+def compare_and_replace_path(data, path, expected, value):
+    current = require_path(data, path)
+    if type(current) is not type(expected) or current != expected:
+        raise ValueError("Path comparison failed")
+    return replace_path(data, path, value)
