@@ -54,3 +54,80 @@ class NegativeLookup:
     def with_ttls(self,*,hit_ttl,miss_ttl):
         return NegativeLookup(self.cache,hit_ttl=hit_ttl,miss_ttl=miss_ttl)
 
+def negative_entry(value):
+    return {"kind": "negative-lookup-v1", "value": value}
+
+
+def negative_decode(entry):
+    if isinstance(entry, dict) and set(entry) == {"kind", "value"} and entry["kind"] == "negative-lookup-v1":
+        return ("negative" if entry["value"] is None else "positive", entry["value"])
+    return "absent", None
+
+
+def negative_key_inventory(keys, *, maximum=500):
+    from itertools import islice
+    if isinstance(keys, (str, bytes)) or type(maximum) is not int or not 1 <= maximum <= 1000:
+        raise ValueError("invalid keys")
+    rows = tuple(islice(keys, maximum + 1))
+    if len(rows) > maximum or any(not isinstance(key, str) or not key for key in rows):
+        raise ValueError("invalid keys")
+    return tuple(dict.fromkeys(rows))
+
+
+def negative_states(lookup, keys):
+    return {key: negative_decode(lookup.cache.get(key))[0] for key in negative_key_inventory(keys)}
+
+
+def negative_missing(lookup, keys):
+    return tuple(key for key, state in negative_states(lookup, keys).items() if state == "absent")
+
+
+def negative_lookup_checked(lookup, key, loader):
+    from .orm_tools import sync_call
+    negative_key_inventory([key])
+    state, value = negative_decode(lookup.cache.get(key))
+    return lookup.remember(key, sync_call(loader, key)) if state == "absent" else value
+
+
+def negative_batch_load(lookup, keys, loader, *, refresh=False):
+    from .orm_tools import sync_call
+    from collections.abc import Mapping
+    if type(refresh) is not bool:
+        raise ValueError("invalid refresh")
+    keys = negative_key_inventory(keys)
+    result = {}
+    missing = []
+    for key in keys:
+        state, value = negative_decode(lookup.cache.get(key))
+        if refresh or state == "absent":
+            missing.append(key)
+        else:
+            result[key] = value
+    if missing:
+        loaded = sync_call(loader, tuple(missing))
+        if not isinstance(loaded, Mapping) or set(loaded) != set(missing):
+            raise ValueError("loader must return every requested key and no extras")
+        staged = [(key, loaded[key]) for key in missing]
+        for key, value in staged:
+            result[key] = lookup.remember(key, value)
+    return {key: result[key] for key in keys}
+
+
+def negative_refresh_batch(lookup, keys, loader):
+    return negative_batch_load(lookup, keys, loader, refresh=True)
+
+
+def negative_require_cached(lookup, keys):
+    result = {}
+    for key in negative_key_inventory(keys):
+        state, value = negative_decode(lookup.cache.get(key))
+        if state == "absent":
+            raise KeyError(key)
+        result[key] = value
+    return result
+
+
+def negative_report(lookup, keys):
+    states = negative_states(lookup, keys)
+    return {state: tuple(key for key, actual in states.items() if state == actual)
+            for state in ("positive", "negative", "absent")}
