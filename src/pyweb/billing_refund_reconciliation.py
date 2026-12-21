@@ -170,5 +170,6 @@ def refund_require_snapshot(refunds,expected,*,limit=1000):
     return True
 
 def refund_reconciliation_report(captured_minor,previous,current,*,limit=1000):
+    previous=validate_refunds(previous,limit=limit)
     rows=reconcile_refund_snapshot(previous,current,limit=limit)
     return {"balance":require_balanced_refund_report(captured_minor,rows),"movements":refund_settlement_movements(previous,rows,limit=limit),"digest":refund_snapshot_digest(rows,limit=limit)}
