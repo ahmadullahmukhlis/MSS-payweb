@@ -77,3 +77,49 @@ def windowed_task_with_skip(callback,*,on_skip,start_hour,end_hour,clock=lambda:
         on_skip(report)
     return run
 
+def window_minutes(*,start_hour,end_hour,start_minute=0,end_minute=0):
+    a,b,_=_policy(start_hour,end_hour,start_minute,end_minute,'UTC')
+    return (b-a)%1440
+
+def window_minute_indices(**policy):
+    a,b,_=_policy(policy.get('start_hour'),policy.get('end_hour'),policy.get('start_minute',0),policy.get('end_minute',0),'UTC')
+    return tuple((a+i)%1440 for i in range((b-a)%1440))
+
+def utc_minute_bounds(now,*,start_hour,end_hour,start_minute=0,end_minute=0):
+    from datetime import timedelta
+    policy=dict(start_hour=start_hour,end_hour=end_hour,start_minute=start_minute,end_minute=end_minute)
+    if not within_window(now,**policy): return None
+    current=now.astimezone(timezone.utc);start=current.replace(hour=start_hour,minute=start_minute,second=0,microsecond=0)
+    if start>current: start-=timedelta(days=1)
+    return start,start+timedelta(minutes=window_minutes(**policy))
+
+def utc_next_minute_opening(now,*,start_hour,end_hour,start_minute=0,end_minute=0):
+    from datetime import timedelta
+    within_window(now,start_hour=start_hour,end_hour=end_hour,start_minute=start_minute,end_minute=end_minute)
+    current=now.astimezone(timezone.utc);start=current.replace(hour=start_hour,minute=start_minute,second=0,microsecond=0)
+    return start if start>current else start+timedelta(days=1)
+
+def utc_minute_seconds_until_open(now,**policy):
+    if within_window(now,**policy): return 0
+    return (utc_next_minute_opening(now,**policy)-now.astimezone(timezone.utc)).total_seconds()
+
+def utc_minute_seconds_until_close(now,**policy):
+    bounds=utc_minute_bounds(now,**policy)
+    return None if bounds is None else (bounds[1]-now.astimezone(timezone.utc)).total_seconds()
+
+def utc_minute_window_report(now,**policy):
+    return {'allowed':within_window(now,**policy),'opens_in':utc_minute_seconds_until_open(now,**policy),'closes_in':utc_minute_seconds_until_close(now,**policy)}
+
+def minute_window_overlaps(left,right):
+    if not isinstance(left,dict) or not isinstance(right,dict): raise ValueError('Invalid windows')
+    return bool(set(window_minute_indices(**left))&set(window_minute_indices(**right)))
+
+def minute_window_contains(outer,inner):
+    if not isinstance(outer,dict) or not isinstance(inner,dict): raise ValueError('Invalid windows')
+    return set(window_minute_indices(**inner))<=set(window_minute_indices(**outer))
+
+def utc_minute_window_can_finish(now,estimate,**policy):
+    from datetime import timedelta
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
+    bounds=utc_minute_bounds(now,**policy)
+    return bounds is not None and now.astimezone(timezone.utc)+estimate<=bounds[1]
