@@ -369,3 +369,45 @@ class ServiceHttp:
 
     def __enter__(self):return self
     def __exit__(self,*exc):self.close()
+
+    def get_checked(self,path,**kwargs):
+        response=self.get(path,**kwargs)
+        response.raise_for_status()
+        return response
+
+    def post_json(self,path,value,**kwargs):
+        return self.accept_json().post(path,json=value,**kwargs)
+
+    def put_json(self,path,value,**kwargs):
+        return self.accept_json().put(path,json=value,**kwargs)
+
+    def patch_json(self,path,value,**kwargs):
+        return self.accept_json().patch(path,json=value,**kwargs)
+
+    def post_form(self,path,value,**kwargs):
+        return self.as_form().post(path,data=value,**kwargs)
+
+    def post_bytes(self,path,value,**kwargs):
+        if not isinstance(value,bytes): raise TypeError('Expected bytes')
+        return self.as_octet_stream().post(path,content=value,**kwargs)
+
+    def put_bytes(self,path,value,**kwargs):
+        if not isinstance(value,bytes): raise TypeError('Expected bytes')
+        return self.as_octet_stream().put(path,content=value,**kwargs)
+
+    def post_text(self,path,value,**kwargs):
+        if not isinstance(value,str): raise TypeError('Expected text')
+        return self.as_text().post(path,content=value.encode('utf-8'),**kwargs)
+
+    def get_many(self,paths,*,maximum=20):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=100 or isinstance(paths,(str,bytes)): raise ValueError('Invalid request batch')
+        paths=tuple(islice(paths,maximum+1))
+        if len(paths)>maximum: raise ValueError('Request budget exceeded')
+        for path in paths: _path(path)
+        return tuple(self.get(path) for path in paths)
+
+    def get_many_checked(self,paths,*,maximum=20):
+        responses=self.get_many(paths,maximum=maximum)
+        for response in responses: response.raise_for_status()
+        return responses
