@@ -30,6 +30,66 @@ class PriorityEvents:
                 if entry[3]:self._listeners.pop(token,None)
         return [entry[1](payload) for _,entry in listeners]
 
+    def has_token(self,token):
+        with self._lock: return type(token) is int and token in self._listeners
+
+    def count(self,event=None):
+        with self._lock: return sum(event is None or entry[0]==event for entry in self._listeners.values())
+
+    def names(self):
+        with self._lock: return tuple(sorted({entry[0] for entry in self._listeners.values()}))
+
+    def reprioritize(self,token,priority):
+        if type(token) is not int or type(priority) is not int or not -2**31<=priority<2**31: raise ValueError('Invalid priority')
+        with self._lock:
+            entry=self._listeners.get(token)
+            if entry is None: return False
+            self._listeners[token]=(entry[0],entry[1],priority,entry[3]);return True
+
+    def set_once(self,token,once=True):
+        if type(token) is not int or type(once) is not bool: raise ValueError('Invalid once flag')
+        with self._lock:
+            entry=self._listeners.get(token)
+            if entry is None: return False
+            self._listeners[token]=(*entry[:3],once);return True
+
+    def forget_event(self,event):
+        if not isinstance(event,str) or not event: raise ValueError('Invalid event')
+        with self._lock:
+            tokens=[t for t,v in self._listeners.items() if v[0]==event]
+            for t in tokens: del self._listeners[t]
+            return len(tokens)
+
+    def clear(self):
+        with self._lock:
+            count=len(self._listeners);self._listeners.clear();return count
+
+    def remaining_capacity(self):
+        with self._lock: return self.maximum-len(self._listeners)
+
+    def dispatch_settled(self,event,payload=None):
+        from .orm_tools import sync_call
+        with self._lock:
+            entries=sorted(((t,v) for t,v in self._listeners.items() if v[0]==event),key=lambda row:(-row[1][2],row[0]))
+            for t,v in entries:
+                if v[3]: self._listeners.pop(t,None)
+        results=[];errors={}
+        for t,v in entries:
+            try: results.append((t,sync_call(v[1],payload)))
+            except Exception as exc: errors[t]=type(exc).__name__
+        return {'results':tuple(results),'errors':errors}
+
+    def dispatch_until(self,event,payload=None):
+        from .orm_tools import sync_call
+        with self._lock: entries=sorted(((t,v) for t,v in self._listeners.items() if v[0]==event),key=lambda row:(-row[1][2],row[0]))
+        for t,v in entries:
+            with self._lock:
+                if self._listeners.get(t) is not v: continue
+                if v[3]: self._listeners.pop(t,None)
+            result=sync_call(v[1],payload)
+            if result is not None: return result
+        return None
+
 def validate_registration(event,listener,priority,once):
     if not isinstance(event,str) or not 1<=len(event)<=160 or not callable(listener) or type(priority) is not int or not -10000<=priority<=10000 or type(once) is not bool:raise ValueError("Invalid registration")
     return event,listener,priority,once
