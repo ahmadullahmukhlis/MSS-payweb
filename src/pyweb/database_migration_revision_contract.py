@@ -55,3 +55,44 @@ def require_revision_report(report):
 def revision_ready(db,expected,*,table_name="alembic_version",schema=None):
     return revision_report(db,expected,table_name=table_name,schema=schema)["matches"]
 
+def revision_count(db,**options):
+    return len(deployed_revisions(db,**options))
+
+def revision_present(db,revision,**options):
+    wanted=validate_revisions([revision])
+    return wanted<=set(deployed_revisions(db,**options))
+
+def revision_coverage(expected,actual):
+    from fractions import Fraction
+    wanted,found=map(validate_revisions,(expected,actual))
+    return Fraction(len(wanted&found),len(wanted)) if wanted else None
+
+def revision_require_subset(expected,actual):
+    if missing_revisions(expected,actual): raise RuntimeError('Required revision missing')
+    return tuple(sorted(validate_revisions(actual)))
+
+def revision_disjoint(left,right):
+    return validate_revisions(left).isdisjoint(validate_revisions(right))
+
+def revision_document(revisions):
+    return {'revisions':sorted(validate_revisions(revisions))}
+
+def revision_from_document(document):
+    if not isinstance(document,dict) or set(document)!={'revisions'} or not isinstance(document['revisions'],list): raise ValueError('Invalid document')
+    rows=document['revisions'];validated=validate_revisions(rows)
+    if len(rows)!=len(validated): raise ValueError('Duplicate revision')
+    return tuple(sorted(validated))
+
+def revision_snapshot(db,**options):
+    return revision_document(deployed_revisions(db,**options))
+
+def revision_require_single(db,**options):
+    rows=deployed_revisions(db,**options)
+    if len(rows)!=1: raise RuntimeError('Expected one deployed revision')
+    return rows[0]
+
+def revision_batch_report(databases,expected):
+    if not isinstance(databases,dict) or len(databases)>100 or not isinstance(expected,dict) or databases.keys()!=expected.keys(): raise ValueError('Invalid database inventory')
+    for value in expected.values():
+        if not validate_revisions(value): raise ValueError('Expected revisions required')
+    return {k:revision_report(v,expected[k]) for k,v in databases.items()}
