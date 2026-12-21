@@ -138,3 +138,85 @@ class EventIdempotencyStore:
             if len(self._entries)+len(incoming)>self._capacity: raise ValueError("Merge exceeds capacity")
             self._entries.update((k,None) for k in incoming)
             return len(incoming)
+
+from sqlalchemy import String,BigInteger,select,delete
+from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy.exc import IntegrityError
+from .database import Model
+
+class EventReceipt(Model):
+    __tablename__="pyweb_event_receipts"
+    consumer:Mapped[str]=mapped_column(String(256),primary_key=True)
+    event_id:Mapped[str]=mapped_column(String(256),primary_key=True)
+    created:Mapped[int]=mapped_column(BigInteger)
+
+class SQLEventReceipts:
+    def __init__(self,db):self.db=db
+
+    def contains(self,consumer,event_id):
+        key=EventIdempotencyStore._key(consumer,event_id)
+        with self.db.transaction() as s:return s.get(EventReceipt,key) is not None
+
+    def claim(self,session,consumer,event_id,created):
+        consumer,event_id=EventIdempotencyStore._key(consumer,event_id)
+        if type(created) is not int or not 0<=created<2**63 or not session.in_transaction():raise ValueError("Invalid receipt transaction")
+        try:
+            with session.begin_nested():
+                session.add(EventReceipt(consumer=consumer,event_id=event_id,created=created))
+                session.flush()
+        except IntegrityError:
+            if session.get(EventReceipt,(consumer,event_id)) is None:raise
+            return False
+        return True
+
+    def process(self,consumer,event_id,handler,*,created):
+        from .orm_tools import sync_call
+        with self.db.transaction() as s:
+            if not self.claim(s,consumer,event_id,created):return {"processed":False}
+            return {"processed":True,"result":sync_call(handler,s)}
+
+    def record(self,consumer,event_id,*,created):
+        with self.db.transaction() as s:return self.claim(s,consumer,event_id,created)
+
+    def lookup(self,consumer,event_id):
+        key=EventIdempotencyStore._key(consumer,event_id)
+        with self.db.transaction() as s:
+            row=s.get(EventReceipt,key)
+            return None if row is None else {"consumer":row.consumer,"event_id":row.event_id,"created":row.created}
+
+    def inventory(self,consumer,*,after="",limit=100):
+        EventIdempotencyStore._key(consumer,"validation")
+        if not isinstance(after,str) or len(after)>256 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=s.execute(select(EventReceipt.event_id,EventReceipt.created).where(EventReceipt.consumer==consumer,EventReceipt.event_id>after).order_by(EventReceipt.event_id).limit(limit+1)).all()
+        return {"items":tuple({"event_id":i,"created":t} for i,t in rows[:limit]),"next":rows[limit-1][0] if len(rows)>limit else None}
+
+    def forget(self,consumer,event_id,*,expected_created):
+        EventIdempotencyStore._key(consumer,event_id)
+        if type(expected_created) is not int or expected_created<0:raise ValueError("Invalid receipt version")
+        with self.db.transaction() as s:
+            return s.execute(delete(EventReceipt).where(EventReceipt.consumer==consumer,EventReceipt.event_id==event_id,EventReceipt.created==expected_created)).rowcount==1
+
+    def prune(self,consumer,*,before,limit=100):
+        EventIdempotencyStore._key(consumer,"validation")
+        if type(before) is not int or before<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid retention")
+        condition=(EventReceipt.consumer==consumer,EventReceipt.created<before)
+        with self.db.transaction() as s:
+            ids=tuple(s.scalars(select(EventReceipt.event_id).where(*condition).order_by(EventReceipt.created,EventReceipt.event_id).limit(limit)))
+            return s.execute(delete(EventReceipt).where(*condition,EventReceipt.event_id.in_(ids))).rowcount if ids else 0
+
+    def authorized_inventory(self,consumer,*,actor,authorize,**options):
+        from .orm_tools import sync_call
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,consumer) is not True:raise PermissionError("Inventory denied")
+        return self.inventory(consumer,**options)
+
+    def process_batch(self,consumer,events,handler,*,created,maximum=100):
+        from itertools import islice
+        from .orm_tools import sync_call
+        if type(maximum) is not int or not 1<=maximum<=500 or not callable(handler):raise ValueError("Invalid batch")
+        rows=tuple(islice(events,maximum+1))
+        if len(rows)>maximum:raise ValueError("Batch exceeded")
+        keys=[EventIdempotencyStore._key(consumer,i) for i,_ in rows]
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate event")
+        with self.db.transaction() as s:
+            return tuple(i for i,payload in rows if self.claim(s,consumer,i,created) and (sync_call(handler,s,payload),True)[1])
