@@ -71,3 +71,59 @@ def enum_alias_map(enum_type,aliases,value):
 
 def enum_document(enum_type):
     return tuple({'name':n,'value':m.value,'aliases':tuple(k for k,v in enum_members(enum_type,aliases=True).items() if v is m and k!=n)} for n,m in enum_members(enum_type).items())
+
+
+def enum_is_valid(enum_type,value,**options):
+    try: parse_enum(enum_type,value,**options)
+    except (ValueError,TypeError): return False
+    return True
+
+
+def enum_serialize(member,*,by='value'):
+    if not isinstance(member,Enum) or by not in ('value','name'): raise ValueError('Invalid enum serialization')
+    return member.value if by=='value' else member.name
+
+
+def enum_rule(enum_type,**options):
+    enum_members(enum_type)
+    return lambda value:enum_is_valid(enum_type,value,**options)
+
+
+def enum_choice_csv(enum_type,raw,*,maximum=100,**options):
+    if not isinstance(raw,str) or len(raw)>8192 or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid choice list')
+    rows=tuple(v.strip() for v in raw.split(',')) if raw else ()
+    if len(rows)>maximum or any(not v for v in rows): raise ValueError('Invalid choices')
+    return enum_batch(enum_type,rows,distinct=True,**options)
+
+
+def enum_config_defaults(values,schema,defaults):
+    if not isinstance(values,dict) or not isinstance(schema,dict) or not isinstance(defaults,dict) or not (values.keys()|defaults.keys())<=schema.keys(): raise ValueError('Invalid enum config')
+    return enum_fields({**defaults,**values},schema)
+
+
+def enum_config_document(values,*,by='value'):
+    if not isinstance(values,dict) or len(values)>1000: raise ValueError('Invalid enum configuration')
+    return {k:enum_serialize(v,by=by) for k,v in values.items()}
+
+
+def enum_config_changes(previous,current):
+    a,b=map(enum_config_document,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':{k:(a[k],b[k]) for k in a.keys()&b.keys() if a[k]!=b[k]}}
+
+
+def enum_allowed_rule(enum_type,allowed,**options):
+    members=frozenset(enum_batch(enum_type,list(allowed),**options))
+    def validate(value):
+        try: return parse_enum(enum_type,value,**options) in members
+        except (ValueError,TypeError): return False
+    return validate
+
+
+def enum_value_map(enum_type):
+    return {k:v.value for k,v in enum_members(enum_type).items()}
+
+
+def enum_transition(current,target,transitions):
+    if not isinstance(current,Enum) or not isinstance(target,type(current)) or not isinstance(transitions,dict): raise ValueError('Invalid transition')
+    if target not in transitions.get(current,()): raise ValueError('Transition denied')
+    return target
