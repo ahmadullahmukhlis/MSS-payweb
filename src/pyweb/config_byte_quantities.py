@@ -131,3 +131,50 @@ def quantity_parse_config(values,defaults,*,maximums=None):
     limits={} if maximums is None else maximums
     if not isinstance(limits,dict) or not limits.keys()<=defaults.keys(): raise ValueError('Invalid limits')
     return {k:quantity_range(values.get(k,v),maximum=limits.get(k,2**63-1)) for k,v in defaults.items()}
+
+def quantity_minimum(*values):
+    if not 1<=len(values)<=1000: raise ValueError('Invalid quantities')
+    return min(map(byte_quantity,values))
+
+def quantity_maximum(*values):
+    if not 1<=len(values)<=1000: raise ValueError('Invalid quantities')
+    return max(map(byte_quantity,values))
+
+def quantity_clamp(value,*,minimum=0,maximum=2**63-1):
+    lo,hi=map(byte_quantity,(minimum,maximum))
+    if lo>hi: raise ValueError('Reversed quantity bounds')
+    return min(hi,max(lo,byte_quantity(value)))
+
+def quantity_average(values):
+    if not isinstance(values,(list,tuple)) or not 1<=len(values)<=1000: raise ValueError('Invalid quantities')
+    from fractions import Fraction
+    return Fraction(sum(map(byte_quantity,values)),len(values))
+
+def quantity_chunk_sizes(value,chunk_size,*,maximum=10000):
+    n,step=map(byte_quantity,(value,chunk_size))
+    if not step or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid chunk policy')
+    count=quantity_chunks(n,step)
+    if count>maximum: raise ValueError('Chunk count exceeded')
+    return tuple(min(step,n-i*step) for i in range(count))
+
+def quantity_block_waste(value,block_size):
+    n=byte_quantity(value)
+    return quantity_align(n,block_size)-n
+
+def quantity_overage(maximum,used,requested=0):
+    a,b,c=map(byte_quantity,(maximum,used,requested))
+    return max(0,b+c-a)
+
+def quantity_required_rate(value,seconds):
+    from fractions import Fraction
+    if type(seconds) is not int or seconds<=0: raise ValueError('Invalid transfer duration')
+    return Fraction(byte_quantity(value),seconds)
+
+def quantity_budget_utilization(maximum,used):
+    return quantity_ratio(used,maximum)
+
+def quantity_weighted_partition(value,weights):
+    if not isinstance(weights,(tuple,list)) or not 1<=len(weights)<=1000 or any(type(w) is not int or not 0<w<=10**9 for w in weights): raise ValueError('Invalid allocation weights')
+    n=byte_quantity(value);total=sum(weights);parts=[divmod(n*w,total) for w in weights];result=[q for q,_ in parts];remaining=n-sum(result)
+    for i in sorted(range(len(parts)),key=lambda i:(-parts[i][1],i))[:remaining]: result[i]+=1
+    return tuple(result)
