@@ -104,3 +104,37 @@ def bounded_collect(items,*,maximum=10000):
     rows=list(islice(items,maximum+1))
     if len(rows)>maximum: raise ValueError('Collection exceeds budget')
     return rows
+
+def window_min(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,min,stride=stride,partial=partial)
+
+def window_max(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,max,stride=stride,partial=partial)
+
+def window_median(items,size,*,stride=1,partial=False):
+    from statistics import median
+    return window_transform(items,size,median,stride=stride,partial=partial)
+
+def window_range(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,lambda row:max(row)-min(row),stride=stride,partial=partial)
+
+def window_count(items,size,predicate,*,stride=1,partial=False):
+    if not callable(predicate): raise TypeError('Expected predicate')
+    return window_transform(items,size,lambda row:sum(1 for x in row if predicate(x)),stride=stride,partial=partial)
+
+def window_all(items,size,predicate,*,stride=1,partial=False):
+    if not callable(predicate): raise TypeError('Expected predicate')
+    return window_transform(items,size,lambda row:all(map(predicate,row)),stride=stride,partial=partial)
+
+def window_any(items,size,predicate,*,stride=1,partial=False):
+    if not callable(predicate): raise TypeError('Expected predicate')
+    return window_transform(items,size,lambda row:any(map(predicate,row)),stride=stride,partial=partial)
+
+def window_distinct_count(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,lambda row:len(set(row)),stride=stride,partial=partial)
+
+def window_first(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,lambda row:row[0],stride=stride,partial=partial)
+
+def window_last(items,size,*,stride=1,partial=False):
+    return window_transform(items,size,lambda row:row[-1],stride=stride,partial=partial)
