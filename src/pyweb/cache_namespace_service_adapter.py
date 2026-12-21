@@ -99,3 +99,38 @@ class NamespacedCache:
 
     def compare_and_delete(self,key,expected):
         return self.cache.compare_and_delete(self.key(key),expected)
+
+    def present_keys(self,keys):
+        return tuple(self.cached_many(keys))
+
+    def missing_keys(self,keys):
+        return self.lookup_report(keys)['missing']
+
+    def contains_all(self,keys):
+        return not self.missing_keys(keys)
+
+    def contains_any(self,keys):
+        return bool(self.present_keys(keys))
+
+    def require_many(self,keys):
+        report=self.lookup_report(keys)
+        if report['missing']: raise LookupError('Cache entry missing')
+        return report['hits']
+
+    def ttl_many(self,keys):
+        return {name:self.cache.ttl(key) for name,key in self.keys(keys).items()}
+
+    def touch_many(self,keys,ttl=60):
+        if type(ttl) is not int or not 1<=ttl<=2**31-1: raise ValueError('Invalid TTL')
+        return {name:self.cache.touch(key,ttl) for name,key in self.keys(keys).items()}
+
+    def pull_many(self,keys,default=None):
+        return {name:self.cache.pull(key,default) for name,key in self.keys(keys).items()}
+
+    def add_many(self,values,ttl=60):
+        if not isinstance(values,dict) or type(ttl) is not int or not 1<=ttl<=2**31-1: raise ValueError('Invalid batch')
+        return {name:self.cache.add(key,values[name],ttl) for name,key in self.keys(values).items()}
+
+    def replace_many(self,values):
+        if not isinstance(values,dict): raise ValueError('Invalid batch')
+        return {name:self.cache.replace(key,values[name]) for name,key in self.keys(values).items()}
