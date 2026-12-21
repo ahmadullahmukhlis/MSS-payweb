@@ -115,3 +115,63 @@ def window_dispatch_callback(window,now,dispatch,defer,*,estimate=timedelta(0)):
     if row['state']=='ready': return sync_call(dispatch)
     if row['state']=='deferred': return sync_call(defer,row['dispatch_at'])
     return None
+
+def window_contains(window,other):
+    if not isinstance(window,ExecutionWindow) or not isinstance(other,ExecutionWindow): raise TypeError("Expected windows")
+    return window.earliest.astimezone(timezone.utc)<=other.earliest.astimezone(timezone.utc) and other.deadline.astimezone(timezone.utc)<=window.deadline.astimezone(timezone.utc)
+
+def window_overlaps(window,other):
+    return window.intersection(other) is not None
+
+def window_split(window,instant):
+    if not isinstance(instant,datetime) or instant.utcoffset() is None: raise ValueError("Aware clock required")
+    instant=instant.astimezone(timezone.utc)
+    if not window.earliest.astimezone(timezone.utc)<instant<window.deadline.astimezone(timezone.utc): raise ValueError("Split outside window")
+    return ExecutionWindow(window.earliest,instant),ExecutionWindow(instant,window.deadline)
+
+def window_delay_start(window,instant):
+    if not isinstance(instant,datetime) or instant.utcoffset() is None: raise ValueError("Aware clock required")
+    earliest=max(window.earliest.astimezone(timezone.utc),instant.astimezone(timezone.utc))
+    return ExecutionWindow(earliest,window.deadline) if earliest<window.deadline.astimezone(timezone.utc) else None
+
+def window_slack(window,now,estimate):
+    candidate=window_dispatch_at(window,now,estimate=estimate)
+    return None if candidate is None else (window.deadline.astimezone(timezone.utc)-candidate-estimate).total_seconds()
+
+def window_estimated_batch(windows,estimates,now):
+    if not isinstance(estimates,dict) or not isinstance(windows,dict) or set(estimates)!=set(windows): raise ValueError("Missing job estimates")
+    window_admission_batch(windows,now)
+    return {k:window_admission(w,now,estimate=estimates[k]) for k,w in windows.items()}
+
+def window_estimated_order(windows,estimates,now):
+    rows=window_estimated_batch(windows,estimates,now)
+    return tuple(sorted((k for k,v in rows.items() if v["state"]=="ready"),key=lambda k:(window_slack(windows[k],now,estimates[k]),windows[k].deadline.astimezone(timezone.utc))))
+
+def window_serial_plan(windows,estimates,now):
+    """Greedy least-slack ordering; return unscheduled jobs instead of claiming optimality."""
+    rows=window_estimated_batch(windows,estimates,now)
+    pending=list(windows)
+    cursor=now.astimezone(timezone.utc)
+    scheduled=[]
+    rejected=[]
+    while pending:
+        candidates=[]
+        for key in pending:
+            start=window_dispatch_at(windows[key],cursor,estimate=estimates[key])
+            if start is None: rejected.append(key)
+            else: candidates.append((key,start))
+        pending=[k for k,_ in candidates]
+        if not candidates: break
+        key,start=min(candidates,key=lambda row:(row[1],window_latest_start(windows[row[0]],estimates[row[0]])))
+        cursor=start+estimates[key]
+        scheduled.append({"job":key,"start":start,"finish":cursor})
+        pending.remove(key)
+    return {"scheduled":tuple(scheduled),"rejected":tuple(rejected)}
+
+def window_batch_report(windows,estimates,now):
+    from collections import Counter
+    return dict(Counter(row["state"] for row in window_estimated_batch(windows,estimates,now).values()))
+
+def window_next_dispatch(windows,estimates,now):
+    rows=window_estimated_batch(windows,estimates,now)
+    return min((v["dispatch_at"] for v in rows.values() if v["dispatch_at"] is not None),default=None)
