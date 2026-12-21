@@ -84,7 +84,11 @@ def worker_backoff_policy(*,initial=0.1,maximum=10,multiplier=2):
 def worker_backoff_delay(policy,idle_count):
     policy=worker_backoff_policy(**policy)
     if type(idle_count) is not int or not 1<=idle_count<=1000000:raise ValueError("Invalid idle count")
-    return min(policy["maximum"],policy["initial"]*policy["multiplier"]**min(idle_count-1,1000))
+    from math import log, exp
+    if policy["multiplier"] == 1: return policy["initial"]
+    exponent = (idle_count-1)*log(policy["multiplier"])
+    if exponent >= log(policy["maximum"]/policy["initial"]): return policy["maximum"]
+    return policy["initial"]*exp(exponent)
 
 def worker_lifecycle_event(kind,*,polls,jobs,idle):
     if kind not in ("start","job","idle","stop","error") or any(type(v) is not int or v<0 for v in (polls,jobs,idle)) or jobs+idle>polls:raise ValueError("Invalid lifecycle event")
