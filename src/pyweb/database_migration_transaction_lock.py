@@ -66,3 +66,74 @@ def require_lock_separation(namespace,groups):
         if seen&keys:raise ValueError("Overlapping lock groups")
         seen.update(keys)
     return True
+
+class MigrationLockUnavailable(RuntimeError):
+    pass
+
+def migration_retry_policy(*,attempts=3,delay=0.1):
+    import math
+    if type(attempts) is not int or not 1<=attempts<=10 or type(delay) not in (int,float) or not math.isfinite(delay) or not 0<=delay<=10:raise ValueError("Invalid retry policy")
+    return {"attempts":attempts,"delay":delay}
+
+def migration_lock_supported(db):
+    return db.engine.dialect.name=="postgresql"
+
+def migration_try_lock(session,identity):
+    if type(identity) is not int or not -(2**63)<=identity<2**63:raise ValueError("Invalid lock identity")
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    if session.get_bind().dialect.name!="postgresql":raise ValueError("PostgreSQL required")
+    return session.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"),{"key":identity}) is True
+
+@contextmanager
+def migration_lock_scope(db,namespace,names):
+    keys=lock_plan(namespace,names)
+    if not migration_lock_supported(db):raise ValueError("PostgreSQL required")
+    with db.transaction() as session:
+        for identity in keys:
+            if not migration_try_lock(session,identity):raise MigrationLockUnavailable("Migration lock unavailable")
+        yield session
+
+def migration_retry_execute(db,namespace,names,callback,*,policy=None,pause=None):
+    from time import sleep
+    from .orm_tools import sync_call
+    policy=migration_retry_policy(**(policy or {}));pause=sleep if pause is None else pause
+    if not callable(callback) or not callable(pause):raise TypeError("Expected callbacks")
+    lock_plan(namespace,names);names=tuple(names)
+    for attempt in range(policy["attempts"]):
+        entered=False
+        try:
+            with migration_lock_scope(db,namespace,names) as session:
+                entered=True
+                return sync_call(callback,session)
+        except MigrationLockUnavailable:
+            if entered or attempt+1==policy["attempts"]:raise
+        sync_call(pause,policy["delay"])
+
+def migration_verified_steps(db,namespace,steps,verify,*,policy=None,pause=None):
+    from .orm_tools import sync_call
+    rows=validate_steps(steps)
+    if not callable(verify):raise TypeError("Expected verification")
+    def execute(session):
+        results=tuple((name,sync_call(callback,session)) for name,callback in rows)
+        if sync_call(verify,session,results) is not True:raise RuntimeError("Migration verification failed")
+        return results
+    return migration_retry_execute(db,namespace,[name for name,_ in rows],execute,policy=policy,pause=pause)
+
+def migration_lock_dependency(db,namespace,names):
+    lock_plan(namespace,names);names=tuple(names)
+    def dependency():
+        with migration_lock_scope(db,namespace,names) as session:yield session
+    return dependency
+
+def migration_lock_checked(db,namespace,names,callback,authorize,*,actor):
+    from .orm_tools import sync_call
+    lock_plan(namespace,names);names=tuple(names)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,namespace,names) is not True:raise PermissionError("Migration denied")
+    return migration_retry_execute(db,namespace,names,callback)
+
+def migration_lock_inventory(namespace,names):
+    keys=lock_plan(namespace,names)
+    return {"namespace":namespace,"locks":keys,"count":len(keys)}
+
+def migration_lock_require_available(db,namespace,names):
+    with migration_lock_scope(db,namespace,names):return migration_lock_inventory(namespace,names)
