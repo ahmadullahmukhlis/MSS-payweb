@@ -62,3 +62,55 @@ def preferred_response(value,data,*,minimal_status=204,representation_status=200
 def return_decision(value,*,default='representation'):
     requested=prefer_return(value)
     return {'requested':requested,'selected':resolve_return(value,default=default),'explicit':requested is not None}
+
+def preference_from_scope(scope):
+    from itertools import islice
+    rows=tuple(islice(scope.get("headers",()),1001))
+    if len(rows)>1000: raise ValueError("Header budget exceeded")
+    return parse_return_headers(v.decode("ascii") for k,v in rows if k.lower()==b"prefer")
+
+def preference_dependency(*,default="representation"):
+    from fastapi import Request,HTTPException
+    resolve_return("",default=default)
+    def dependency(request:Request):
+        try: return parse_return_headers(request.headers.getlist("Prefer")) or default
+        except ValueError: raise HTTPException(400,"Invalid return preference") from None
+    return dependency
+
+def preference_supported(value,allowed):
+    if not isinstance(allowed,(list,tuple)) or not allowed or any(v not in ("minimal","representation") for v in allowed): raise ValueError("Invalid preference policy")
+    requested=prefer_return(value)
+    return requested is None or requested in allowed
+
+def preference_require(value,allowed,*,default="representation"):
+    selected=resolve_return(value,default=default)
+    if not preference_supported("return="+selected,allowed): raise ValueError("Unsupported preference")
+    return selected
+
+def preference_callback(value,render,*,minimal_status=204,representation_status=200):
+    from .orm_tools import sync_call
+    if not callable(render): raise TypeError("Expected renderer")
+    if prefers_minimal(value): return minimal_response(status=minimal_status)
+    return preferred_response(value,sync_call(render),minimal_status=minimal_status,representation_status=representation_status)
+
+def preference_create(value,render,*,location):
+    from .orm_tools import sync_call
+    if not callable(render): raise TypeError("Expected renderer")
+    minimal=minimal_response(status=201,location=location)
+    if prefers_minimal(value): return minimal
+    response=preferred_response(value,sync_call(render),representation_status=201)
+    response.headers["Location"]=minimal.headers["Location"]
+    return response
+
+def preference_update(value,render):
+    return preference_callback(value,render,minimal_status=204,representation_status=200)
+
+def preference_delete(value,render):
+    return preference_callback(value,render,minimal_status=204,representation_status=200)
+
+def preference_applied_value(response):
+    raw=response.headers.get("Preference-Applied")
+    return prefer_return(raw) if raw is not None else None
+
+def preference_response_report(response):
+    return {"status":response.status_code,"applied":preference_applied_value(response),"varies":any(v.strip().lower() in ("prefer","*") for v in response.headers.get("Vary","").split(","))}
