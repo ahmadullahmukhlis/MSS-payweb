@@ -298,6 +298,56 @@ class BroadcastBus:
         if type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.created<int(time.time())-retention_seconds)).rowcount
 
+    def channel_count(self,channel):
+        from sqlalchemy import func
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel): raise ValueError('Invalid channel')
+        with self.db.transaction() as s: return s.scalar(select(func.count()).select_from(Broadcast).where(Broadcast.channel==channel))
+
+    def latest_id(self,channel):
+        from sqlalchemy import func
+        if not isinstance(channel,str) or not 1<=len(channel)<=160: raise ValueError('Invalid channel')
+        with self.db.transaction() as s: return s.scalar(select(func.max(Broadcast.id)).where(Broadcast.channel==channel))
+
+    def earliest_id(self,channel):
+        from sqlalchemy import func
+        if not isinstance(channel,str) or not 1<=len(channel)<=160: raise ValueError('Invalid channel')
+        with self.db.transaction() as s: return s.scalar(select(func.min(Broadcast.id)).where(Broadcast.channel==channel))
+
+    def has_after(self,channel,after=0):
+        return bool(self.poll(channel,after=after,limit=1))
+
+    def poll_page(self,channel,after=0,limit=20):
+        if type(limit) is not int or not 1<=limit<=99: raise ValueError('Invalid page limit')
+        rows=self.poll(channel,after=after,limit=limit+1)
+        page=rows[:limit]
+        return {'data':page,'next_cursor':page[-1]['id'] if len(rows)>limit else None}
+
+    def publish_many(self,channel,payloads):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel) or not isinstance(payloads,(tuple,list)) or not 1<=len(payloads)<=100: raise ValueError('Invalid broadcast batch')
+        rows=[json.dumps(p,allow_nan=False,ensure_ascii=False) for p in payloads]
+        if any(len(row.encode())>65536 for row in rows) or sum(len(row.encode()) for row in rows)>1048576: raise ValueError('Broadcast batch exceeds budget')
+        with self.db.transaction() as s: return tuple(Broadcast.create(s,channel=channel,payload=row,created=int(time.time())).id for row in rows)
+
+    def poll_latest(self,channel,*,limit=20):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid channel or limit')
+        with self.db.transaction() as s:
+            rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel).order_by(Broadcast.id.desc()).limit(limit))
+            return [{'id':r.id,'payload':json.loads(r.payload)} for r in reversed(list(rows))]
+
+    def channel_counts(self,channels):
+        from sqlalchemy import func
+        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 for c in channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channel selection')
+        with self.db.transaction() as s: rows=dict(s.execute(select(Broadcast.channel,func.count()).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel)).all())
+        return {c:rows.get(c,0) for c in channels}
+
+    def prune_channel(self,channel,retention_seconds=86400):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
+        with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.created<int(time.time())-retention_seconds)).rowcount
+
+    def delete_through(self,channel,cursor):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(cursor) is not int or not 1<=cursor<2**63: raise ValueError('Invalid cursor')
+        with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id<=cursor)).rowcount
+
 def broadcast_router(bus,current_user,authorize):
     """Authenticated polling API. Explicitly authorize each requested channel."""
     from fastapi import APIRouter,Depends,HTTPException,Query
