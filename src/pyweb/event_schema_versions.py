@@ -66,3 +66,70 @@ class EventSchemaVersions:
         keys=tuple((name,source+i) for i in range(len(transforms)))
         if any(key in self._steps for key in keys): raise ValueError('Duplicate migration')
         self._steps.update(zip(keys,transforms))
+
+
+def event_version_plan(registry,name,source,target):
+    missing=registry.missing_steps(name,source,target)
+    return {'source':source,'target':target,'steps':tuple(range(source,target)),'missing':missing,'ready':not missing}
+
+
+def event_version_require(registry,name,source,target):
+    row=event_version_plan(registry,name,source,target)
+    if not row['ready']: raise ValueError('Missing schema migration')
+    return row
+
+
+def event_version_document(name,version,payload):
+    if not isinstance(name,str) or not name or type(version) is not int or version<1 or not isinstance(payload,Mapping): raise ValueError('Invalid event document')
+    return {'name':name,'version':version,'payload':deepcopy(dict(payload))}
+
+
+def upgrade_event_document(registry,document,target):
+    if not isinstance(document,dict) or set(document)!={'name','version','payload'}: raise ValueError('Invalid event document')
+    row=event_version_document(**document)
+    return event_version_document(row['name'],target,registry.upgrade(row['name'],row['payload'],row['version'],target))
+
+
+def upgrade_event_batch(registry,documents,targets,*,maximum=100):
+    from itertools import islice
+    if not isinstance(targets,Mapping) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    rows=tuple(islice(documents,maximum+1))
+    if len(rows)>maximum: raise ValueError('Batch exceeds budget')
+    prepared=[]
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={'name','version','payload'} or row['name'] not in targets: raise ValueError('Unknown event target')
+        event_version_require(registry,row['name'],row['version'],targets[row['name']]);prepared.append(event_version_document(**row))
+    return tuple(upgrade_event_document(registry,row,targets[row['name']]) for row in prepared)
+
+
+def upgrade_event_latest(registry,document):
+    if not isinstance(document,dict) or set(document)!={'name','version','payload'}: raise ValueError('Invalid event')
+    return upgrade_event_document(registry,document,registry.reachable_version(document['name'],document['version']))
+
+
+def event_migration_handler(registry,name,target,handler):
+    from .orm_tools import sync_call
+    if not callable(handler): raise TypeError('Expected handler')
+    def receive(document):
+        if not isinstance(document,dict) or document.get('name')!=name: raise ValueError('Unexpected event')
+        return sync_call(handler,upgrade_event_document(registry,document,target)['payload'])
+    return receive
+
+
+def event_migration_catalog_diff(before,after):
+    a,b=before.catalog(),after.catalog()
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+
+def event_migration_copy(registry):
+    result=EventSchemaVersions()
+    for (name,source),transform in registry._steps.items(): result.register(name,source,transform)
+    return result
+
+
+def event_migration_compose(*registries):
+    if not 1<=len(registries)<=32 or any(not isinstance(v,EventSchemaVersions) for v in registries): raise ValueError('Invalid migration registries')
+    result=EventSchemaVersions()
+    for registry in registries:
+        for (name,source),transform in registry._steps.items(): result.register(name,source,transform)
+    return result
