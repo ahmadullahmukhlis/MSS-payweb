@@ -70,3 +70,43 @@ def require_entrypoint_digest(name,expected,*,lookup=distribution):
     if actual!=expected:
         raise ValueError("Entrypoint digest mismatch")
     return actual
+
+def entrypoint_count(name,**options):
+    return len(entrypoint_inventory(name,**options))
+
+def entrypoint_exists(name,command,**options):
+    return command in entrypoint_inventory(name,**options)
+
+def entrypoint_module(name,command,**options):
+    target=entrypoint_target(name,command,**options);validate_expected({command:target})
+    return target.split(':',1)[0]
+
+def entrypoint_callable(name,command,**options):
+    target=entrypoint_target(name,command,**options);validate_expected({command:target})
+    return target.split(':',1)[1]
+
+def entrypoint_modules(name,**options):
+    rows=validate_expected(entrypoint_inventory(name,**options))
+    return tuple(sorted({v.split(':',1)[0] for v in rows.values()}))
+
+def entrypoint_module_groups(name,**options):
+    rows=validate_expected(entrypoint_inventory(name,**options));result={}
+    for k,v in rows.items(): result.setdefault(v.split(':',1)[0],[]).append(k)
+    return {k:tuple(v) for k,v in sorted(result.items())}
+
+def entrypoint_mismatches(name,expected,**options):
+    expected=validate_expected(expected);actual=entrypoint_inventory(name,**options)
+    return {k:{'expected':v,'actual':actual.get(k)} for k,v in expected.items() if actual.get(k)!=v}
+
+def entrypoint_require_subset(name,expected,**options):
+    if entrypoint_mismatches(name,expected,**options): raise ValueError('Entrypoint mismatch')
+    return entrypoint_inventory(name,**options)
+
+def entrypoint_target_collisions(name,**options):
+    groups={}
+    for k,v in entrypoint_inventory(name,**options).items(): groups.setdefault(v,[]).append(k)
+    return {k:tuple(v) for k,v in groups.items() if len(v)>1}
+
+def entrypoint_release_report(name,expected,**options):
+    errors=entrypoint_mismatches(name,expected,**options)
+    return {'count':entrypoint_count(name,**options),'mismatches':errors,'valid':not errors}
