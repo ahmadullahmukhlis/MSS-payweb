@@ -80,3 +80,50 @@ def duration_deadline(start,value):
     from datetime import datetime,timezone
     if not isinstance(start,datetime) or start.utcoffset() is None: raise ValueError('Aware start required')
     return start.astimezone(timezone.utc)+duration_delta(value)
+
+def duration_floor(value,interval):
+    seconds,step=map(parse_duration,(value,interval))
+    if not step: raise ValueError('Positive interval required')
+    return seconds//step*step
+
+def duration_subtract(value,amount):
+    return duration_seconds(parse_duration(value)-parse_duration(amount))
+
+def duration_multiply(value,factor):
+    if type(factor) is not int or factor<0: raise ValueError('Invalid factor')
+    return duration_seconds(parse_duration(value)*factor)
+
+def duration_divide(value,divisor):
+    if type(divisor) is not int or divisor<1: raise ValueError('Invalid divisor')
+    seconds=parse_duration(value)
+    if seconds%divisor: raise ValueError('Nonintegral duration')
+    return seconds//divisor
+
+def duration_minimum(*values):
+    if not 1<=len(values)<=1000: raise ValueError('Invalid duration selection')
+    return min(map(parse_duration,values))
+
+def duration_maximum(*values):
+    if not 1<=len(values)<=1000: raise ValueError('Invalid duration selection')
+    return max(map(parse_duration,values))
+
+def duration_clamp(value,*,minimum=0,maximum=31536000):
+    lo,hi=map(parse_duration,(minimum,maximum))
+    if lo>hi: raise ValueError('Reversed duration bounds')
+    return min(hi,max(lo,parse_duration(value)))
+
+def duration_ratio(value,interval):
+    from fractions import Fraction
+    seconds,step=map(parse_duration,(value,interval))
+    if not step: raise ValueError('Positive interval required')
+    return Fraction(seconds,step)
+
+def duration_slots(value,interval):
+    seconds,step=map(parse_duration,(value,interval))
+    if not step: raise ValueError('Positive interval required')
+    return divmod(seconds,step)
+
+def duration_is_elapsed(start,now,value):
+    from datetime import datetime
+    if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError('Aware clock required')
+    return now>=duration_deadline(start,value)
