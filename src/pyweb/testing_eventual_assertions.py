@@ -181,3 +181,50 @@ async def assert_eventually_predicate_async(read,predicate,**options):
         if sync_call(predicate,v) is not True: raise AssertionError('Predicate failed')
         return v
     return await eventually_async(check,**options)
+
+def assert_eventually_false(predicate,**options):
+    def check():
+        value=predicate()
+        if value is not False: raise AssertionError('Condition is not false')
+        return value
+    return eventually(check,**options)
+
+def assert_eventually_missing(read,item,**options):
+    def check():
+        value=read()
+        if item in value: raise AssertionError('Unexpected item')
+        return value
+    return eventually(check,**options)
+
+def assert_eventually_predicate(read,predicate,**options):
+    if not callable(predicate): raise TypeError('Expected predicate')
+    def check():
+        value=read()
+        if predicate(value) is not True: raise AssertionError('Predicate failed')
+        return value
+    return eventually(check,**options)
+
+def assert_eventually_less(read,maximum,**options):
+    return assert_eventually_predicate(read,lambda v:v<maximum,**options)
+
+def assert_eventually_between(read,minimum,maximum,**options):
+    if minimum>maximum: raise ValueError('Reversed interval')
+    return assert_eventually_predicate(read,lambda v:minimum<=v<=maximum,**options)
+
+def assert_eventually_not_equal(read,expected,**options):
+    return assert_eventually_predicate(read,lambda v:v!=expected,**options)
+
+def assert_eventually_nonempty(read,**options):
+    return assert_eventually_predicate(read,lambda v:len(v)>0,**options)
+
+def assert_eventually_empty(read,**options):
+    return assert_eventually_predicate(read,lambda v:len(v)==0,**options)
+
+def assert_eventually_type(read,expected,**options):
+    if not isinstance(expected,type): raise TypeError('Expected type')
+    return assert_eventually_predicate(read,lambda v:type(v) is expected,**options)
+
+def assert_eventually_keys(read,keys,**options):
+    from collections.abc import Mapping
+    if not isinstance(keys,(tuple,list)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid key selection')
+    return assert_eventually_predicate(read,lambda v:isinstance(v,Mapping) and set(keys)<=v.keys(),**options)
