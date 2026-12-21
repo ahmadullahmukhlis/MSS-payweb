@@ -42,3 +42,47 @@ def convert_quote_batch(quote,amounts,*,source,target,now,max_total_minor=None,m
     converted=tuple(convert_quote(quote,item,source=source,target=target,now=now,**policy) for item in items)
     if max_total_minor is not None and sum(map(abs,converted))>max_total_minor:raise ValueError("Batch exceeds ceiling")
     return converted
+
+def quote_lifetime(quote):
+    if not isinstance(quote,FXQuote) or type(quote.issued) is not int or type(quote.expires) is not int or not 0<=quote.issued<quote.expires: raise ValueError('Invalid quote window')
+    return quote.expires-quote.issued
+
+def quote_state(quote,now):
+    quote_lifetime(quote)
+    if type(now) is not int or now<0: raise ValueError('Invalid time')
+    return 'pending' if now<quote.issued else 'expired' if now>=quote.expires else 'active'
+
+def quote_age(quote,now):
+    if quote_state(quote,now)=='pending': return None
+    return now-quote.issued
+
+def quote_remaining(quote,now):
+    quote_state(quote,now)
+    return max(0,quote.expires-max(quote.issued,now))
+
+def quote_pair(quote):
+    if not isinstance(quote,FXQuote) or any(not isinstance(v,str) or not re.fullmatch(r'[A-Z]{3}',v) for v in (quote.source,quote.target)) or quote.source==quote.target: raise ValueError('Invalid pair')
+    return quote.source,quote.target
+
+def quote_require_active(quote,now,**policy):
+    source,target=quote_pair(quote)
+    convert_quote(quote,0,source=source,target=target,now=now,**policy)
+    return quote
+
+def quote_document(quote):
+    from dataclasses import asdict
+    quote_pair(quote);quote_lifetime(quote)
+    return asdict(quote)
+
+def quote_from_document(document):
+    if not isinstance(document,dict) or set(document)!={'source','target','rate','issued','expires','source_digits','target_digits'}: raise ValueError('Invalid quote document')
+    quote=FXQuote(**document);quote_require_active(quote,quote.issued,max_lifetime=86400)
+    return quote
+
+def quote_conversion_report(quote,amount,*,now,**policy):
+    source,target=quote_pair(quote);value=convert_quote(quote,amount,source=source,target=target,now=now,**policy)
+    return {'source':source,'target':target,'source_minor':amount,'target_minor':value,'remaining_seconds':quote_remaining(quote,now)}
+
+def quote_batch_report(quote,amounts,*,now,**policy):
+    source,target=quote_pair(quote);rows=convert_quote_batch(quote,amounts,source=source,target=target,now=now,**policy)
+    return {'converted':rows,'net_minor':sum(rows),'absolute_minor':sum(map(abs,rows)),'currency':target}
