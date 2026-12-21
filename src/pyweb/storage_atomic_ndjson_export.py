@@ -72,3 +72,77 @@ def export_with_manifest(storage,name,records,*,max_rows=10000,max_bytes=1048576
     result=storage.put_stream(name,chunks(),max_bytes=max_bytes)
     return {"result":result,"manifest":{"rows":count,"bytes":size,"sha256":digest.hexdigest()}}
 
+
+def validate_export_record(record):
+    from .storage_atomic_json_document import _validate
+    if not isinstance(record,dict):raise ValueError('Object required')
+    _validate(record)
+    return record
+
+
+def export_record_checked(record,*,max_line=65536):
+    if type(max_line) is not int or not 1<=max_line<=16777216:raise ValueError('Invalid line budget')
+    raw=encode_record(validate_export_record(record))
+    if len(raw)>max_line:raise ValueError('Line exceeds budget')
+    return raw
+
+
+def export_unique_records(records,identity):
+    seen=set()
+    if not isinstance(identity,str) or not identity:raise ValueError('Invalid identity')
+    for row in records:
+        validate_export_record(row);key=row.get(identity)
+        if type(key) not in (str,int) or key=='' or key in seen:raise ValueError('Invalid or duplicate identity')
+        seen.add(key)
+        if len(seen)>100000:raise ValueError('Identity budget exceeded')
+        yield row
+
+
+def export_transform_records(records,transform):
+    from .orm_tools import sync_call
+    if not callable(transform):raise TypeError('Expected transform')
+    for row in records:yield validate_export_record(sync_call(transform,validate_export_record(row)))
+
+
+def export_record_batches(records,*,batch_size=100,max_rows=10000):
+    from itertools import islice
+    if type(batch_size) is not int or not 1<=batch_size<=1000 or type(max_rows) is not int or not 1<=max_rows<=100000:raise ValueError('Invalid batch policy')
+    iterator=iter(records);count=0
+    while rows:=tuple(islice(iterator,batch_size)):
+        count+=len(rows)
+        if count>max_rows:raise ValueError('Row budget exceeded')
+        yield tuple(validate_export_record(v) for v in rows)
+
+
+def export_snapshot(records,**limits):
+    import hashlib
+    raw=encode_records((validate_export_record(v) for v in records),**limits)
+    return {'data':raw,'rows':raw.count(b'\n'),'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+
+
+def export_snapshot_checked(records,expected,**limits):
+    row=export_snapshot(records,**limits)
+    if not isinstance(expected,dict) or {k:v for k,v in row.items() if k!='data'}!=expected:raise ValueError('Export manifest mismatch')
+    return row
+
+
+def export_snapshot_write(storage,name,records,*,overwrite=False,**limits):
+    if type(overwrite) is not bool:raise ValueError('Invalid overwrite flag')
+    row=export_snapshot(records,**limits)
+    return storage.put_stream(name,[row['data']],max_bytes=limits.get('max_bytes',10485760),overwrite=overwrite)
+
+
+def export_authorized_projection(storage,name,records,fields,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError('Export denied')
+    def allowed():
+        for row in records:
+            if sync_call(authorize,actor,dict(validate_export_record(row))) is not True:raise PermissionError('Export denied')
+            yield row
+    return export_snapshot_write(storage,name,project_records(allowed(),fields),**limits)
+
+
+def export_snapshot_response(records,**limits):
+    from starlette.responses import Response
+    row=export_snapshot(records,**limits)
+    return Response(row['data'],media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
