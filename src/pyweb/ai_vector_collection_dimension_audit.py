@@ -51,3 +51,47 @@ def audit_changes(previous,current):
 def require_invalid_budget(report,maximum):
     if type(maximum) is not int or maximum<0 or validate_audit(report)["truncated"] or invalid_count(report)>maximum:raise ValueError("Invalid vector budget exceeded or audit incomplete")
     return report
+
+def audit_invalid_keys(report):
+    return tuple(validate_audit(report)['invalid'])
+
+def audit_contains_invalid(report,identity):
+    return identity in audit_invalid_keys(report)
+
+def audit_complete(report):
+    return not validate_audit(report)['truncated']
+
+def audit_valid_ratio(report):
+    from fractions import Fraction
+    r=validate_audit(report)
+    return Fraction(valid_count(r),r['checked']) if r['checked'] else None
+
+def audit_require_complete(report):
+    if not audit_complete(report): raise ValueError('Incomplete audit')
+    return report
+
+def audit_require_coverage(report,minimum):
+    if type(minimum) is not int or minimum<0: raise ValueError('Invalid coverage')
+    if validate_audit(report)['checked']<minimum: raise ValueError('Insufficient coverage')
+    return report
+
+def audit_require_invalid_ratio(report,maximum):
+    if type(maximum) not in (int,float) or not 0<=maximum<=1: raise ValueError('Invalid ratio')
+    audit_require_complete(report);ratio=invalid_ratio(report)
+    if ratio is not None and ratio>maximum: raise ValueError('Invalid vector ratio exceeded')
+    return report
+
+def audit_fleet_summary(reports):
+    if not isinstance(reports,dict) or not 1<=len(reports)<=100 or any(not isinstance(k,str) or not k for k in reports): raise ValueError('Invalid audit fleet')
+    return {k:audit_summary(v) for k,v in reports.items()}
+
+def audit_fleet_require_clean(reports):
+    audit_fleet_summary(reports)
+    for v in reports.values(): require_clean_audit(v)
+    return True
+
+def audit_regression_gate(previous,current,*,maximum_new=0):
+    if type(maximum_new) is not int or maximum_new<0: raise ValueError('Invalid regression budget')
+    audit_require_complete(previous);audit_require_complete(current);row=audit_changes(previous,current)
+    if len(row['newly_flagged'])>maximum_new: raise ValueError('Vector audit regression')
+    return row
