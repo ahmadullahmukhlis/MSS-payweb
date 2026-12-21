@@ -171,3 +171,56 @@ class Config:
     def with_defaults(self,values):
         if not isinstance(values,dict): raise TypeError('Expected mapping')
         return Config(values).overlay(self.all())
+
+def config_contract(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=500:
+        raise ValueError("Invalid configuration contract")
+    for key,rule in rules.items():
+        if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*",key) or not callable(rule):
+            raise ValueError("Invalid configuration rule")
+    return dict(rules)
+
+def config_validate(config,rules):
+    from .orm_tools import sync_call
+    errors={}
+    for key,rule in config_contract(rules).items():
+        if not config.has(key):errors[key]="missing"
+        elif sync_call(rule,config.get(key)) is not True:errors[key]="invalid"
+    return errors
+
+def config_require_contract(config,rules):
+    if config_validate(config,rules):raise ValueError("Configuration contract failed")
+    return config
+
+def config_type_rule(kind):
+    if kind not in (str,int,bool,float,list,dict):raise ValueError("Unsupported type")
+    return lambda value:type(value) is kind
+
+def config_range_rule(minimum,maximum):
+    if type(minimum) is not int or type(maximum) is not int or minimum>maximum:raise ValueError("Invalid bounds")
+    return lambda value:type(value) is int and minimum<=value<=maximum
+
+def config_choice_rule(values):
+    if not isinstance(values,(tuple,list)) or not 1<=len(values)<=100:raise ValueError("Invalid choices")
+    values=copy.deepcopy(tuple(values))
+    return lambda value:any(type(value) is type(v) and value==v for v in values)
+
+def config_validated_overlay(config,values,rules):
+    return config_require_contract(config.overlay(values),rules)
+
+def config_environment_overlay(config,environment,bindings,rules):
+    if not isinstance(bindings,dict) or len(bindings)>500:raise ValueError("Invalid bindings")
+    from .orm_tools import sync_call
+    result=config
+    for key,binding in bindings.items():
+        if not isinstance(binding,(tuple,list)) or len(binding)!=2 or not isinstance(binding[0],str) or not callable(binding[1]):raise ValueError("Invalid binding")
+        name,parse=binding
+        if name in environment:result=result.with_value(key,sync_call(parse,environment[name]))
+    return config_require_contract(result,rules)
+
+def config_contract_report(config,rules):
+    errors=config_validate(config,rules)
+    return {"valid":not errors,"checked":len(rules),"errors":errors}
+
+def config_checked_load(root,rules,*,cached=True):
+    return config_require_contract(Config.load(root,cached=cached),rules)
