@@ -18,3 +18,55 @@ def apply_sort(statement, columns, fields, *, tie_breaker=None, nulls=None):
         if tie_breaker not in columns: raise ValueError("Unknown tie breaker")
         expressions.append(columns[tie_breaker].asc())
     return statement.order_by(None).order_by(*expressions)
+
+
+def sort_inventory(columns,fields):
+    from itertools import islice
+    rows=tuple(islice(fields,21))
+    if len(rows)>20 or any(not isinstance(n,str) or n not in columns or type(d) is not bool for n,d in rows) or len({n for n,d in rows})!=len(rows): raise ValueError('Invalid sort inventory')
+    return rows
+
+
+def parse_sort(columns,value):
+    if not isinstance(value,str) or len(value)>1024: raise ValueError('Invalid sort')
+    if not value: return ()
+    return sort_inventory(columns,((v[1:] if v.startswith('-') else v,v.startswith('-')) for v in value.split(',')))
+
+
+def sort_document(columns,rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>20 or any(not isinstance(r,dict) or set(r)!={'field','descending'} for r in rows): raise ValueError('Invalid sort document')
+    return sort_inventory(columns,((r['field'],r['descending']) for r in rows))
+
+
+def sort_request(statement,columns,value,**options):
+    return apply_sort(statement,columns,parse_sort(columns,value),**options)
+
+
+def sort_allowed(columns,fields,allowed):
+    rows=sort_inventory(columns,fields)
+    if not isinstance(allowed,(tuple,list,set,frozenset)) or not {k for k,_ in rows}<=set(allowed): raise PermissionError('Sort denied')
+    return rows
+
+
+def sort_with_default(columns,fields,default):
+    rows=sort_inventory(columns,fields)
+    return rows or sort_inventory(columns,default)
+
+
+def reverse_sort(columns,fields):
+    return tuple((k,not v) for k,v in sort_inventory(columns,fields))
+
+
+def stable_sort_fields(columns,fields,tie_breaker):
+    rows=sort_inventory(columns,fields)
+    if tie_breaker not in columns: raise ValueError('Unknown tie breaker')
+    return rows if tie_breaker in dict(rows) else sort_inventory(columns,[*rows,(tie_breaker,False)])
+
+
+def sort_to_parameter(columns,fields):
+    return ','.join(('-' if desc else '')+name for name,desc in sort_inventory(columns,fields))
+
+
+def sort_policy_query(statement,columns,value,*,allowed,default=(),tie_breaker=None,nulls=None):
+    rows=sort_allowed(columns,sort_with_default(columns,parse_sort(columns,value),default),allowed)
+    return apply_sort(statement,columns,rows,tie_breaker=tie_breaker,nulls=nulls)
