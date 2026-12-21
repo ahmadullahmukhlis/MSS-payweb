@@ -68,3 +68,49 @@ class NotificationCatalog:
         missing=self.missing_variables(name,locale,context)
         if missing:raise ValueError("Missing template variables: "+", ".join(missing))
         return self.render(name,locale,context,max_output=max_output)
+
+    def available_locales(self):
+        return tuple(sorted({locale for _,locale in self.templates}))
+
+    def coverage(self,locale):
+        if not _label(locale): raise ValueError('Invalid locale')
+        names=self.template_names();missing=self.missing_templates(locale)
+        return {'total':len(names),'present':len(names)-len(missing),'missing':missing}
+
+    def with_fallback(self,locale):
+        return NotificationCatalog(self.templates,fallback=locale)
+
+    def without_template(self,name,locale):
+        if not _label(name) or not _label(locale): raise ValueError('Invalid template')
+        return NotificationCatalog({k:v for k,v in self.templates.items() if k!=(name,locale)},fallback=self.fallback)
+
+    def variable_mismatches(self,name,locale):
+        expected=set(self.required_variables(name,self.fallback))
+        if not self.has_template(name,locale): raise KeyError(name)
+        actual=set(self.required_variables(name,locale))
+        return {'missing':tuple(sorted(expected-actual)),'extra':tuple(sorted(actual-expected))}
+
+    def audit_locale(self,locale):
+        return {**self.coverage(locale),'variables':{name:self.variable_mismatches(name,locale) for name in self.template_names() if self.has_template(name,locale) and self.has_template(name,self.fallback)}}
+
+    def render_batch(self,entries,*,max_output=100000,max_total=1000000):
+        if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=100 or type(max_total) is not int or not 1<=max_total<=1000000: raise ValueError('Invalid rendering batch')
+        result=[];size=0
+        for name,locale,context in entries:
+            value=self.render_checked(name,locale,context,max_output=max_output);size+=len(value.encode())
+            if size>max_total: raise ValueError('Batch exceeds budget')
+            result.append(value)
+        return tuple(result)
+
+    def render_with_locale(self,name,locale,context):
+        actual=self.resolve_locale(name,locale)
+        return {'locale':actual,'text':self.render(name,actual,context)}
+
+    def source_digest(self,name,locale):
+        import hashlib
+        return hashlib.sha256(self.templates[(name,self.resolve_locale(name,locale))].encode()).hexdigest()
+
+    def require_complete(self,locale):
+        report=self.audit_locale(locale)
+        if report['missing'] or any(v['missing'] or v['extra'] for v in report['variables'].values()): raise ValueError('Incomplete locale catalog')
+        return report
