@@ -161,3 +161,59 @@ class Resource:
     def one_with_links(cls,value,links):
         if not isinstance(links,Mapping) or any(not isinstance(k,str) or v is not None and not isinstance(v,str) for k,v in links.items()): raise ValueError('Invalid links')
         return {**cls.one(value),'links':dict(links)}
+
+    @classmethod
+    def filter_collection(cls,values,predicate,*,limit=1000):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError('Expected predicate')
+        return {'data':[row for row in cls.bounded_collection(values,limit=limit)['data'] if sync_call(predicate,dict(row)) is True]}
+
+    @classmethod
+    def sort_collection(cls,values,field,*,descending=False,limit=1000):
+        if type(descending) is not bool or not isinstance(field,str): raise ValueError('Invalid sort policy')
+        return {'data':sorted(cls.bounded_collection(values,limit=limit)['data'],key=lambda row:row[field],reverse=descending)}
+
+    @classmethod
+    def distinct_field_values(cls,values,field,*,limit=1000):
+        return list(dict.fromkeys(row[field] for row in cls.bounded_collection(values,limit=limit)['data']))
+
+    @classmethod
+    def count_by_field(cls,values,field,*,limit=1000):
+        from collections import Counter
+        return dict(Counter(row[field] for row in cls.bounded_collection(values,limit=limit)['data']))
+
+    @classmethod
+    def first_resource(cls,values,*,default=None):
+        sentinel=object();value=next(iter(values),sentinel)
+        return {'data':default if value is sentinel else cls.item(value)}
+
+    @classmethod
+    def sole_resource(cls,values):
+        from itertools import islice
+        selected=list(islice(values,2))
+        if len(selected)!=1: raise ValueError('Expected exactly one resource')
+        return cls.one(selected[0])
+
+    @classmethod
+    def collection_without_fields(cls,values,fields,*,limit=1000):
+        if not isinstance(fields,(tuple,list)) or any(not isinstance(f,str) for f in fields): raise ValueError('Invalid fields')
+        items=cls.bounded_collection(values,limit=limit)['data']
+        if any(not set(fields)<=row.keys() for row in items): raise ValueError('Unknown public field')
+        return {'data':[{k:v for k,v in row.items() if k not in fields} for row in items]}
+
+    @classmethod
+    def collection_with_links(cls,values,links,*,limit=1000):
+        if not isinstance(links,Mapping) or any(not isinstance(k,str) or v is not None and not isinstance(v,str) for k,v in links.items()): raise ValueError('Invalid links')
+        return {**cls.bounded_collection(values,limit=limit),'links':dict(links)}
+
+    @classmethod
+    def collection_json_bytes(cls,values,*,limit=1000,maximum_bytes=1048576):
+        from .json_serialization import dumps
+        if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216: raise ValueError('Invalid byte budget')
+        raw=dumps(cls.bounded_collection(values,limit=limit)).encode('utf-8')
+        if len(raw)>maximum_bytes: raise ValueError('Resource exceeds byte budget')
+        return raw
+
+    @classmethod
+    def resource_field_exists(cls,value,field):
+        return isinstance(field,str) and field in cls.item(value)
