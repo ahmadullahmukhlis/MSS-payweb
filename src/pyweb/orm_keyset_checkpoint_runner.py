@@ -29,3 +29,58 @@ def run_checkpointed(model,session,handler,checkpoint,*,after=None,size=100,max_
         processed+=len(rows)
         pages+=1
     return CheckpointResult(processed,pages,last)
+
+
+def checkpoint_bounds(size,max_pages):
+    if type(size) is not int or not 1<=size<=1000 or type(max_pages) is not int or not 1<=max_pages<=1000: raise ValueError('Invalid checkpoint bounds')
+    return size,max_pages
+
+
+def checkpoint_capacity(size,max_pages):
+    a,b=checkpoint_bounds(size,max_pages)
+    return a*b
+
+
+def checkpoint_result_document(result):
+    if not isinstance(result,CheckpointResult) or type(result.processed) is not int or result.processed<0 or type(result.pages) is not int or result.pages<0: raise ValueError('Invalid result')
+    return {'processed':result.processed,'pages':result.pages,'last_key':result.last_key}
+
+
+def checkpoint_result_merge(previous,current):
+    a,b=map(checkpoint_result_document,(previous,current))
+    return CheckpointResult(a['processed']+b['processed'],a['pages']+b['pages'],b['last_key'] if b['pages'] else a['last_key'])
+
+
+def checkpoint_result_budget(result,*,size,max_pages):
+    a,b=checkpoint_bounds(size,max_pages);row=checkpoint_result_document(result)
+    return {'within_budget':row['pages']<=b and row['processed']<=a*row['pages'],'page_limit_reached':row['pages']==b}
+
+
+def checkpoint_run_checked(model,session,handler,checkpoint,**options):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(checkpoint): raise TypeError('Expected callbacks')
+    return run_checkpointed(model,session,lambda rows:sync_call(handler,rows),lambda key:sync_call(checkpoint,key),**options)
+
+
+def checkpoint_resume(model,session,handler,load,save,**options):
+    from .orm_tools import sync_call
+    if not callable(load) or not callable(save) or 'after' in options: raise ValueError('Invalid resume policy')
+    return checkpoint_run_checked(model,session,handler,save,after=sync_call(load),**options)
+
+
+def checkpoint_after_result(result,model,session,handler,save,**options):
+    if 'after' in options: raise ValueError('Checkpoint already supplied')
+    row=checkpoint_result_document(result)
+    return checkpoint_result_merge(result,checkpoint_run_checked(model,session,handler,save,after=row['last_key'],**options))
+
+
+def checkpoint_handler_map(callback,consume):
+    from .orm_tools import sync_call
+    if not callable(callback) or not callable(consume): raise TypeError('Expected callbacks')
+    return lambda rows:sync_call(consume,tuple(sync_call(callback,row) for row in rows))
+
+
+def checkpoint_require_progress(result):
+    row=checkpoint_result_document(result)
+    if not row['processed'] or not row['pages']: raise RuntimeError('No checkpoint progress')
+    return result
