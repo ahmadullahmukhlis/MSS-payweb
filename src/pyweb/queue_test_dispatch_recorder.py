@@ -50,3 +50,37 @@ class RecordingQueue:
         result=self.snapshot()
         self.records.clear()
         return result
+
+    def assert_nothing_dispatched(self):
+        if self.records: raise AssertionError('Unexpected jobs')
+
+    def assert_total(self,count):
+        if type(count) is not int or count<0: raise ValueError('Invalid count')
+        if len(self.records)!=count: raise AssertionError('Unexpected total jobs')
+
+    def names(self):
+        return tuple(dict.fromkeys(r[0] for r in self.records))
+
+    def first(self,name=None):
+        return next(iter(self.matching(name)),None)
+
+    def last(self,name=None):
+        return next(iter(reversed(self.matching(name))),None)
+
+    def assert_only(self,*names):
+        if set(self.names())-set(names): raise AssertionError('Unexpected job names')
+
+    def assert_payload_sequence(self,name,expected):
+        from .json_serialization import json_equal
+        if not json_equal(list(self.payloads(name)),list(expected)): raise AssertionError('Unexpected payload sequence')
+
+    def assert_no_delay(self,name):
+        rows=self.matching(name)
+        if not rows or any(row[2]!=0 for row in rows): raise AssertionError('Unexpected job delay')
+
+    def checkpoint(self):
+        return len(self.records)
+
+    def since(self,index):
+        if type(index) is not int or not 0<=index<=len(self.records): raise ValueError('Invalid checkpoint')
+        return tuple(deepcopy(self.records[index:]))
