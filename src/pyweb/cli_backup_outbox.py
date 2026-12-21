@@ -52,7 +52,7 @@ def enqueue(directory,alerts,channels,*,cooldown_hours=24,now=None):
                     continue
                 # A failed item remains retryable; do not spawn another copy.
                 row=db.execute("""SELECT id FROM notifications WHERE fingerprint=? AND channel=?
-                    AND status='failed' ORDER BY id DESC LIMIT 1""",(fingerprint,channel)).fetchone()
+                    AND status IN ('failed','dead_letter') ORDER BY id DESC LIMIT 1""",(fingerprint,channel)).fetchone()
                 if row:
                     results.append({"id":row["id"],"channel":channel,"status":"retry_required"})
                     continue
@@ -78,6 +78,7 @@ def process(directory,*,limit=10,attempts=3,retry_failed=False,max_runs=5):
                 data=json.loads(row["payload"])
                 result=deliver_alerts(data,[row["channel"]],attempts=attempts)[0]
                 status=result["status"]
+                if status=="failed" and row["runs"]+1>=max_runs:status="dead_letter"
                 db.execute("UPDATE notifications SET status=?,runs=runs+1,updated=? WHERE id=?",(status,int(time.time()),identifier))
                 results.append({"id":identifier,"channel":row["channel"],"status":status,"runs":row["runs"]+1})
     return results
@@ -93,4 +94,4 @@ def show_outbox(result,*,as_json=False,stream=None):
     else:
         print("MSS PayWeb · Notification outbox",file=stream)
         for row in result:print(json.dumps(row),file=stream)
-    return int(any(row["status"]=="failed" for row in result))
+    return int(any(row["status"] in ("failed","dead_letter") for row in result))
