@@ -21,3 +21,35 @@ class PurposeDisks:
         return name
     def disk(self,purpose):
         return self.registry.disk(self.name(purpose))
+
+    def purposes(self):
+        return tuple(self.bindings)
+
+    def configured(self,purpose):
+        return isinstance(purpose,str) and purpose in self.bindings
+
+    def catalog(self):
+        return dict(self.bindings)
+
+    def fallback_name(self):
+        return self.fallback
+
+    def with_binding(self,purpose,disk):
+        return PurposeDisks(self.registry,{**self.bindings,purpose:disk},fallback=self.fallback)
+
+    def without_binding(self,purpose):
+        return PurposeDisks(self.registry,{k:v for k,v in self.bindings.items() if k!=purpose},fallback=self.fallback)
+
+    def with_fallback(self,disk):
+        return PurposeDisks(self.registry,self.bindings,fallback=disk)
+
+    def resolve_many(self,purposes):
+        if not isinstance(purposes,(list,tuple)) or len(purposes)>100 or len(set(purposes))!=len(purposes): raise ValueError('Invalid purpose selection')
+        return {purpose:self.name(purpose) for purpose in purposes}
+
+    def purposes_for(self,disk):
+        if disk not in self.registry.disks: raise KeyError(disk)
+        return tuple(k for k,v in self.bindings.items() if v==disk)
+
+    def strict(self):
+        return self.with_fallback(None)
