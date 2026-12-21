@@ -21,3 +21,50 @@ def manifest_delta(before,after,*,maximum=1000):
             "changed":tuple(sorted(k for k in common if before[k]!=after[k])),
             "unchanged":tuple(sorted(k for k in common if before[k]==after[k])),
             "net_bytes":sum(v["size"] for v in after.values())-sum(v["size"] for v in before.values())}
+
+def delta_uploads(before,after,**options):
+    d=manifest_delta(before,after,**options)
+    return tuple(sorted((*d['added'],*d['changed'])))
+
+def delta_removals(before,after,**options):
+    return manifest_delta(before,after,**options)['removed']
+
+def delta_transfer_bytes(before,after,**options):
+    return sum(after[k]['size'] for k in delta_uploads(before,after,**options))
+
+def delta_reclaimed_bytes(before,after,**options):
+    d=manifest_delta(before,after,**options)
+    return sum(before[k]['size'] for k in (*d['removed'],*d['changed']))
+
+def delta_is_empty(before,after,**options):
+    d=manifest_delta(before,after,**options)
+    return not (d['added'] or d['removed'] or d['changed'])
+
+def delta_plan(before,after,**options):
+    d=manifest_delta(before,after,**options)
+    return {'upload':delta_uploads(before,after,**options),'remove':d['removed'],'transfer_bytes':delta_transfer_bytes(before,after,**options),'net_bytes':d['net_bytes']}
+
+def require_transfer_budget(before,after,*,max_bytes,**options):
+    if type(max_bytes) is not int or max_bytes<0: raise ValueError('Invalid transfer budget')
+    plan=delta_plan(before,after,**options)
+    if plan['transfer_bytes']>max_bytes: raise ValueError('Transfer budget exceeded')
+    return plan
+
+def delta_batches(before,after,*,batch_size=100,**options):
+    if type(batch_size) is not int or not 1<=batch_size<=1000: raise ValueError('Invalid batch size')
+    names=delta_uploads(before,after,**options)
+    return tuple(names[i:i+batch_size] for i in range(0,len(names),batch_size))
+
+def delta_conflicts(base,left,right,**options):
+    a=manifest_delta(base,left,**options);b=manifest_delta(base,right,**options)
+    changed_a=set((*a['added'],*a['removed'],*a['changed']));changed_b=set((*b['added'],*b['removed'],*b['changed']))
+    return tuple(sorted(k for k in changed_a&changed_b if left.get(k)!=right.get(k)))
+
+def delta_merge(base,left,right,**options):
+    if delta_conflicts(base,left,right,**options): raise ValueError('Conflicting changes')
+    result={k:v.copy() for k,v in base.items()}
+    for current in (left,right):
+        d=manifest_delta(base,current,**options)
+        for k in d['removed']: result.pop(k,None)
+        for k in (*d['added'],*d['changed']): result[k]=current[k].copy()
+    return result
