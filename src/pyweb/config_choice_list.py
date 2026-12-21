@@ -74,3 +74,46 @@ def choice_fields(values,policies):
 def choice_changes(before,after,allowed,*,maximum=100):
     a,_=choice_policy(allowed,maximum=maximum);x,y=map(lambda v:set(choice_list(v,a,maximum=maximum)),(before,after))
     return {'added':tuple(sorted(y-x)),'removed':tuple(sorted(x-y))}
+
+def choice_intersection(left,right,allowed,*,maximum=100):
+    a,_=choice_policy(allowed,maximum=maximum);x=choice_list(left,a,maximum=maximum);y=set(choice_list(right,a,maximum=maximum))
+    return tuple(v for v in x if v in y)
+
+def choice_difference(left,right,allowed,*,maximum=100):
+    a,_=choice_policy(allowed,maximum=maximum);x=choice_list(left,a,maximum=maximum);y=set(choice_list(right,a,maximum=maximum))
+    return tuple(v for v in x if v not in y)
+
+def choice_complement(value,allowed,*,maximum=100):
+    a,_=choice_policy(allowed,maximum=maximum)
+    return tuple(sorted(a-set(choice_list(value,a,maximum=maximum))))
+
+def choice_contains_all(value,allowed,required,*,maximum=100):
+    a,b=choice_policy(allowed,required=required,maximum=maximum)
+    return b<=set(choice_list(value,a,maximum=maximum))
+
+def choice_contains_any(value,allowed,required,*,maximum=100):
+    a,b=choice_policy(allowed,required=required,maximum=maximum)
+    return bool(b&set(choice_list(value,a,maximum=maximum)))
+
+def choice_contains_none(value,allowed,forbidden,*,maximum=100):
+    return not choice_contains_any(value,allowed,forbidden,maximum=maximum)
+
+def choice_count_range(value,allowed,*,minimum=0,maximum=100):
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=1000 or maximum==0: raise ValueError('Invalid choice count range')
+    a,_=choice_policy(allowed,maximum=maximum);rows=choice_list(value,a,maximum=maximum)
+    if len(rows)<minimum: raise ValueError('Too few choices')
+    return rows
+
+def choice_require_one(value,allowed,*,maximum=100):
+    rows=choice_count_range(value,allowed,minimum=1,maximum=maximum)
+    if len(rows)!=1: raise ValueError('Expected one choice')
+    return rows[0]
+
+def choice_require_none(value,allowed,forbidden,*,maximum=100):
+    a,b=choice_policy(allowed,required=forbidden,maximum=maximum);rows=choice_list(value,a,maximum=maximum)
+    if b&set(rows): raise ValueError('Forbidden choice')
+    return rows
+
+def choice_report(value,allowed,*,required=(),maximum=100):
+    a,b=choice_policy(allowed,required=required,maximum=maximum);rows=choice_list(value,a,maximum=maximum);missing=tuple(sorted(b-set(rows)))
+    return {'selected':rows,'count':len(rows),'missing_required':missing,'valid':not missing}
