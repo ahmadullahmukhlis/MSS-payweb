@@ -75,3 +75,51 @@ def manifest_report(storage,expected,**options):
 def manifest_matches(storage,expected,**options):
     try:return not manifest_report(storage,expected,**options)["changed"]
     except (FileNotFoundError,KeyError):return False
+
+def manifest_subset_digest(value,names):
+    return manifest_digest(select_manifest(value,names))
+
+def manifest_require_digest(value,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(manifest_digest(value),digest): raise ValueError('Manifest digest mismatch')
+    return value
+
+def manifest_delta(previous,current):
+    changes=compare_manifests(previous,current)
+    return {'base':manifest_digest(previous),'target':manifest_digest(current),'remove':changes['removed'],'upsert':select_manifest(current,changes['added']+changes['changed'])}
+
+def manifest_apply_delta(previous,delta):
+    if not isinstance(delta,dict) or set(delta)!={'base','target','remove','upsert'}: raise ValueError('Invalid delta')
+    manifest_require_digest(previous,delta['base'])
+    remove=delta['remove'];upsert=validate_manifest(delta['upsert'])
+    if not isinstance(remove,list) or len(remove)>1000 or any(not isinstance(k,str) or k not in previous for k in remove) or len(set(remove))!=len(remove) or set(remove)&upsert.keys(): raise ValueError('Invalid removals')
+    result={k:v.copy() for k,v in previous.items() if k not in remove}
+    result.update({k:v.copy() for k,v in upsert.items()})
+    return manifest_require_digest(result,delta['target'])
+
+def manifest_transfer_budget(previous,current,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    size=changed_bytes(previous,current)
+    if size>maximum: raise ValueError('Transfer budget exceeded')
+    return maximum-size
+
+def manifest_verify_entry(storage,name,entry,*,max_bytes=104857600):
+    return not verify(storage,{name:entry},max_bytes=max_bytes)
+
+def manifest_require_storage(storage,expected,**options):
+    changed=verify(storage,expected,**options)
+    if changed: raise ValueError('Storage checksum mismatch')
+    return manifest_digest(expected)
+
+def manifest_content_index(value):
+    result={}
+    for name,item in validate_manifest(value).items(): result.setdefault((item['sha256'],item['size']),[]).append(name)
+    return {k:tuple(sorted(v)) for k,v in result.items()}
+
+def manifest_reuse_plan(previous,current):
+    index=manifest_content_index(previous)
+    return {k:index[(v['sha256'],v['size'])][0] for k,v in validate_manifest(current).items() if (v['sha256'],v['size']) in index}
+
+def manifest_reconcile_report(previous,current):
+    changes=compare_manifests(previous,current)
+    return {'changes':changes,'transfer_bytes':changed_bytes(previous,current),'removed_bytes':sum(previous[k]['size'] for k in changes['removed']),'reusable':manifest_reuse_plan(previous,current)}
