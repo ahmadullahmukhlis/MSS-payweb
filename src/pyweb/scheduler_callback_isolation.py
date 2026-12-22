@@ -127,3 +127,55 @@ def outcome_success_ratio(result):
     from fractions import Fraction
     rows=outcome_index(result)
     return Fraction(sum(v.succeeded for v in rows.values()),len(rows)) if rows else None
+
+def callback_retry_merge(previous,retried):
+    a,b=map(outcome_index,(previous,retried))
+    if any(k not in a or a[k].succeeded for k in b):raise ValueError('Invalid retry')
+    return {'outcomes':tuple(b.get(k,v) for k,v in a.items()),'hook_failures':(*previous['hook_failures'],*retried['hook_failures'])}
+
+def callback_retry_progress(previous,retried):
+    result=callback_retry_merge(previous,retried)
+    return {'recovered':tuple(k for k in failed_names(previous) if k in successful_names(result)),'remaining':failed_names(result)}
+
+def callback_retry_budget(result,maximum):
+    if type(maximum) is not int or not 0<=maximum<=1000:raise ValueError('Invalid budget')
+    names=failed_names(result)
+    if len(names)>maximum:raise ValueError('Retry budget exceeded')
+    return names
+
+def callback_retry_authorized(callbacks,result,*,actor,authorize,maximum=1000):
+    from .orm_tools import sync_call
+    names=callback_retry_budget(result,maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in names):raise PermissionError('Retry denied')
+    return callback_retry_merge(result,retry_failed(callbacks,result,confirmed=True))
+
+def callback_outcome_document(result):
+    from dataclasses import asdict
+    return {'outcomes':tuple(asdict(v) for v in outcome_index(result).values()),'hook_failures':tuple(dict(v) for v in result['hook_failures'])}
+
+def callback_outcome_restore(document):
+    if not isinstance(document,dict) or set(document)!={'outcomes','hook_failures'} or not isinstance(document['outcomes'],(list,tuple)) or len(document['outcomes'])>1000:raise ValueError('Invalid document')
+    result={'outcomes':tuple(Outcome(**v) for v in document['outcomes']),'hook_failures':tuple(document['hook_failures'])}
+    outcome_index(result)
+    if any(type(v.succeeded) is not bool or not isinstance(v.name,str) or not v.name for v in result['outcomes']):raise ValueError('Invalid outcome')
+    return result
+
+def callback_outcome_digest(result):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(callback_outcome_document(result),sort_keys=True).encode()).hexdigest()
+
+def callback_require_digest(result,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(callback_outcome_digest(result),digest):raise ValueError('Outcome mismatch')
+    return result
+
+def callback_require_ratio(result,minimum):
+    from fractions import Fraction
+    if type(minimum) not in (int,float) or not 0<=minimum<=1:raise ValueError('Invalid ratio')
+    ratio=outcome_success_ratio(result)
+    if ratio is None or ratio<Fraction(str(minimum)):raise RuntimeError('Success ratio too low')
+    return result
+
+def callback_retry_report(previous,retried):
+    result=callback_retry_merge(previous,retried)
+    return {**execution_report(result),**callback_retry_progress(previous,retried)}

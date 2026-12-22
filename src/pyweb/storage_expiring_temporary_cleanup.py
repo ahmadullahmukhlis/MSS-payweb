@@ -165,3 +165,54 @@ def require_complete_preview(plan):
     if plan["possibly_truncated"] is not False:raise RuntimeError("Cleanup preview incomplete")
     return plan
 
+def cleanup_plan_validate(plan):
+    if not isinstance(plan,dict) or set(plan)!={'cutoff','candidates','possibly_truncated'} or type(plan['cutoff']) not in (int,float) or not isfinite(plan['cutoff']) or type(plan['possibly_truncated']) is not bool or not isinstance(plan['candidates'],(tuple,list)) or len(plan['candidates'])>1000:raise ValueError('Invalid cleanup plan')
+    rows=[];seen=set()
+    for v in plan['candidates']:
+        if not isinstance(v,dict) or set(v)!={'name','bytes','mtime_ns','device','inode'} or not is_temporary_name(v['name']) or v['name'] in seen or any(type(v[k]) is not int or v[k]<0 for k in ('bytes','device','inode')) or type(v['mtime_ns']) is not int:raise ValueError('Invalid cleanup candidate')
+        seen.add(v['name']);rows.append(dict(v))
+    return {**plan,'candidates':tuple(rows)}
+
+def cleanup_plan_digest(plan):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(cleanup_plan_validate(plan),sort_keys=True).encode()).hexdigest()
+
+def cleanup_plan_verify(plan,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(cleanup_plan_digest(plan),digest):raise ValueError('Plan mismatch')
+    return cleanup_plan_validate(plan)
+
+def cleanup_plan_select(plan,names):
+    rows=cleanup_plan_validate(plan);index={v['name']:v for v in rows['candidates']}
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or len(set(names))!=len(names) or not set(names)<=index.keys():raise ValueError('Unknown selection')
+    return {**rows,'candidates':tuple(index[k] for k in names)}
+
+def cleanup_plan_budget(plan,*,max_bytes,max_files):
+    rows=cleanup_plan_validate(plan)
+    if type(max_bytes) is not int or max_bytes<0 or type(max_files) is not int or not 0<=max_files<=1000:raise ValueError('Invalid cleanup budget')
+    if len(rows['candidates'])>max_files or sum(v['bytes'] for v in rows['candidates'])>max_bytes:raise ValueError('Cleanup budget exceeded')
+    return rows
+
+def cleanup_plan_preview_document(plan):
+    rows=cleanup_plan_validate(plan)
+    return {'cutoff':rows['cutoff'],'items':list(rows['candidates'])}
+
+def cleanup_plan_execute(storage,plan,digest,*,actor,authorize,confirmed,lock,max_bytes,max_files):
+    rows=cleanup_plan_budget(cleanup_plan_verify(plan,digest),max_bytes=max_bytes,max_files=max_files)
+    return execute_preview(storage,cleanup_plan_preview_document(rows),actor=actor,authorize=authorize,confirmed=confirmed,lock=lock)
+
+def cleanup_plan_result(plan,result):
+    rows=cleanup_plan_validate(plan);index={v['name']:v['bytes'] for v in rows['candidates']}
+    if not isinstance(result,dict) or set(result)!={'deleted','skipped'} or any(not isinstance(v,(tuple,list)) for v in result.values()):raise ValueError('Invalid cleanup result')
+    names=(*result['deleted'],*result['skipped'])
+    if len(names)!=len(set(names)) or set(names)!=index.keys():raise ValueError('Cleanup inventory mismatch')
+    return {'deleted_bytes':sum(index[k] for k in result['deleted']),'deleted':len(result['deleted']),'skipped':len(result['skipped'])}
+
+def cleanup_plan_require_success(plan,result):
+    report=cleanup_plan_result(plan,result)
+    if report['skipped']:raise RuntimeError('Cleanup incomplete')
+    return report
+
+def cleanup_plan_retry(plan,result):
+    cleanup_plan_result(plan,result)
+    return cleanup_plan_select(plan,result['skipped'])
