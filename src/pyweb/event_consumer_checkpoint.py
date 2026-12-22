@@ -250,3 +250,56 @@ class PersistentCheckpoints:
         from .orm_tools import sync_call
         if actor is None or not callable(authorize) or sync_call(authorize,actor,consumer) is not True:raise PermissionError("Checkpoint denied")
         return self.load(consumer)
+
+def checkpoint_cas_expected(checkpoint,offset):
+    checkpoint_require_offset(checkpoint,offset)
+    return checkpoint.as_dict(),checkpoint.acknowledge(offset).as_dict()
+
+def checkpoint_cas_advance(checkpoint,offset,save):
+    from .orm_tools import sync_call
+    old,new=checkpoint_cas_expected(checkpoint,offset)
+    if sync_call(save,old,new) is not True:raise RuntimeError("Checkpoint conflict")
+    return ConsumerCheckpoint.from_dict(new)
+
+def checkpoint_cas_consume(db,checkpoint,events,handler,save,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(save):raise TypeError("Expected callbacks")
+    rows=checkpoint_pending(checkpoint,events,maximum=maximum)
+    with db.transaction() as session:
+        for offset,payload in rows:
+            sync_call(handler,session,payload)
+            checkpoint=checkpoint_cas_advance(checkpoint,offset,lambda old,new:sync_call(save,session,old,new))
+    return checkpoint
+
+def checkpoint_cas_reconcile(checkpoint,load):
+    from .orm_tools import sync_call
+    current=sync_call(load,checkpoint.consumer)
+    if not isinstance(current,ConsumerCheckpoint) or current.consumer!=checkpoint.consumer or current.offset<checkpoint.offset:raise RuntimeError("Invalid checkpoint state")
+    return current
+
+def checkpoint_cas_resume(db,checkpoint,events,handler,save,load,**options):
+    current=checkpoint_cas_reconcile(checkpoint,load)
+    return checkpoint_cas_consume(db,current,events,handler,save,**options)
+
+def checkpoint_cas_lag_limit(checkpoint,latest,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError("Invalid lag limit")
+    lag=checkpoint.lag(latest)
+    if lag>maximum:raise RuntimeError("Consumer lag exceeds limit")
+    return lag
+
+def checkpoint_cas_batch_report(previous,current):
+    if previous.consumer!=current.consumer or current.offset<previous.offset:raise ValueError("Invalid progress")
+    return {"consumer":current.consumer,"start":previous.offset,"end":current.offset,"processed":current.offset-previous.offset}
+
+def checkpoint_cas_retry_window(checkpoint,events,*,size=100,maximum=1000):
+    rows=checkpoint_next_batch(checkpoint,events,size=size,maximum=maximum)
+    return {"events":rows,"expected":checkpoint.as_dict(),"target":checkpoint.acknowledge_many([k for k,_ in rows]).as_dict()}
+
+def checkpoint_cas_authorized(db,checkpoint,events,handler,save,*,actor,authorize,maximum=1000):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,checkpoint.consumer) is not True:raise PermissionError("Consumer denied")
+    return checkpoint_cas_consume(db,checkpoint,events,handler,save,maximum=maximum)
+
+def checkpoint_cas_service(db,handler,save):
+    if not callable(handler) or not callable(save):raise TypeError("Expected callbacks")
+    return lambda checkpoint,events:checkpoint_cas_consume(db,checkpoint,events,handler,save)
