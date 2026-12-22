@@ -116,3 +116,47 @@ def lifecycle_headers_from_response(response):
     deprecated=response.headers.get("Deprecation")
     sunset=response.headers.get("Sunset")
     return {"deprecated_at":parse_deprecation(deprecated) if deprecated is not None else None,"sunset_at":parse_sunset(sunset) if sunset is not None else None}
+
+def lifecycle_inventory_document(rows):
+    return {k:lifecycle_document(**v) for k,v in lifecycle_inventory(rows).items()}
+
+def lifecycle_inventory_digest(rows):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(lifecycle_inventory_document(rows),sort_keys=True).encode()).hexdigest()
+
+def lifecycle_inventory_verify(rows,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(lifecycle_inventory_digest(rows),digest):raise ValueError('Lifecycle mismatch')
+    return lifecycle_inventory_document(rows)
+
+def lifecycle_retirement_plan(rows,now,*,within):
+    from datetime import timedelta
+    if not isinstance(within,timedelta) or within<timedelta(0) or now.utcoffset() is None:raise ValueError('Invalid horizon')
+    return {k:v['sunset_at'] for k,v in lifecycle_inventory(rows).items() if v['sunset_at'] is not None and now<=v['sunset_at']<=now+within}
+
+def lifecycle_require_available(rows,names,now):
+    states=lifecycle_states(rows,now)
+    if not isinstance(names,(list,tuple)) or any(k not in states or states[k]=='sunset' for k in names):raise RuntimeError('API unavailable')
+    return tuple(names)
+
+def lifecycle_inventory_changes(before,after):
+    a,b=map(lifecycle_inventory_document,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def lifecycle_require_no_early_sunset(before,after):
+    a,b=map(lifecycle_inventory,(before,after))
+    if not a.keys()<=b.keys() or any(b[k]['sunset_at'] is not None and (v['sunset_at'] is None or b[k]['sunset_at']<v['sunset_at']) for k,v in a.items()):raise ValueError('Retirement accelerated')
+    return lifecycle_inventory_document(after)
+
+def lifecycle_route_response(response,rows,name):
+    inventory=lifecycle_inventory_document(rows)
+    if name not in inventory:raise LookupError('Unknown API')
+    return lifecycle_response(response,inventory[name])
+
+def lifecycle_route_guard(rows,name,clock):
+    inventory=lifecycle_inventory_document(rows)
+    if name not in inventory:raise LookupError('Unknown API')
+    return lifecycle_guard(inventory[name],clock)
+
+def lifecycle_release_report(rows,now,*,within):
+    return {'states':lifecycle_states(rows,now),'counts':lifecycle_counts(rows,now),'retirements':lifecycle_retirement_plan(rows,now,within=within)}

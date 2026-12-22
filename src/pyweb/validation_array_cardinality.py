@@ -94,3 +94,50 @@ def array_suffix(value,suffix,*,maximum=1000):
 def array_adjacent(value,rule,*,maximum=1000):
     if not callable(rule): raise TypeError('Expected rule')
     return array_cardinality(value,maximum=maximum) and all(rule(a,b) is True for a,b in zip(value,value[1:]))
+
+def array_strict_types(value,allowed,*,maximum=1000):
+    if not isinstance(allowed,tuple) or not allowed or any(not isinstance(t,type) for t in allowed): raise ValueError("Invalid type policy")
+    return array_cardinality(value,maximum=maximum) and all(type(v) in allowed for v in value)
+
+def array_checked_items(value,rule,*,minimum=0,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(rule): raise TypeError("Expected rule")
+    return array_cardinality(value,minimum=minimum,maximum=maximum) and all(sync_call(rule,v) is True for v in value)
+
+def array_partition_indices(value,rule,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(rule) or not array_cardinality(value,maximum=maximum): raise ValueError("Invalid array policy")
+    yes,no=[],[]
+    for i,v in enumerate(value): (yes if sync_call(rule,v) is True else no).append(i)
+    return {"matched":tuple(yes),"rejected":tuple(no)}
+
+def array_validation_report(value,rule,*,maximum=1000):
+    p=array_partition_indices(value,rule,maximum=maximum)
+    return {"count":len(value),"valid":not p["rejected"],**p}
+
+def array_matrix_shape(value,*,maximum_rows=100,maximum_columns=100):
+    if not array_cardinality(value,maximum=maximum_rows): raise ValueError("Invalid matrix")
+    width=len(value[0]) if value and array_cardinality(value[0],maximum=maximum_columns) else 0
+    if any(not array_cardinality(row,minimum=width,maximum=width) for row in value) or width>maximum_columns: raise ValueError("Nonrectangular matrix")
+    return len(value),width
+
+def array_matrix_require(value,rows,columns):
+    if type(rows) is not int or type(columns) is not int or not 0<=rows<=1000 or not 0<=columns<=1000: raise ValueError("Invalid dimensions")
+    if array_matrix_shape(value,maximum_rows=rows,maximum_columns=columns)!=(rows,columns): raise ValueError("Unexpected dimensions")
+    return tuple(tuple(row) for row in value)
+
+def array_equal_strict(left,right,*,maximum=1000):
+    return array_same_length(left,right,maximum=maximum) and all(type(a) is type(b) and a==b for a,b in zip(left,right))
+
+def array_require_sequence(value,expected,*,maximum=1000):
+    if not array_equal_strict(value,expected,maximum=maximum): raise ValueError("Unexpected sequence")
+    return tuple(value)
+
+def array_pairwise_rule(left,right,rule,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(rule): raise TypeError("Expected rule")
+    return array_same_length(left,right,maximum=maximum) and all(sync_call(rule,a,b) is True for a,b in zip(left,right))
+
+def array_require_distinct(value,*,maximum=1000):
+    if not array_distinct_strict(value,maximum=maximum): raise ValueError("Repeated array item")
+    return tuple(value)

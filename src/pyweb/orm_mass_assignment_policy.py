@@ -74,3 +74,70 @@ def assign_model(policy,model,values):
     if not set(rows)<=mapper.column_attrs.keys(): raise ValueError('Not mapped attributes')
     for k,v in rows.items(): setattr(model,k,v)
     return model
+
+def assignment_model_policy(model,policy):
+    from sqlalchemy import inspect
+    mapper=inspect(model)
+    fields=set(assignment_fields(policy))
+    primary={mapper.get_property_by_column(c).key for c in mapper.primary_key}
+    if not fields<=set(mapper.column_attrs.keys())-primary:raise ValueError("Invalid model assignment policy")
+    return policy
+
+def assignment_validation_contract(model,policy,validators,*,required=()):
+    policy=assignment_model_policy(model,policy)
+    if not isinstance(validators,dict) or not validators.keys()<=set(assignment_fields(policy)) or any(not callable(v) for v in validators.values()):raise ValueError("Invalid assignment validators")
+    if not isinstance(required,(list,tuple)) or not set(required)<=set(assignment_fields(policy)):raise ValueError("Invalid required fields")
+    return {"policy":policy,"validators":dict(validators),"required":tuple(required)}
+
+def assignment_validate_values(values,contract,*,partial=False):
+    from .orm_tools import sync_call
+    if type(partial) is not bool:raise ValueError("Invalid partial policy")
+    rows=assignment_require(contract["policy"],values,() if partial else contract["required"])
+    for key,value in rows.items():
+        if key in contract["validators"] and sync_call(contract["validators"][key],value) is not True:raise ValueError("Assignment validation failed")
+    return rows
+
+def assignment_authorize_values(values,*,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,deepcopy(v)) is not True for k,v in values.items()):raise PermissionError("Assignment denied")
+    return values
+
+def assignment_create_model(session,model,values,contract,*,actor,authorize):
+    assignment_model_policy(model,contract["policy"])
+    rows=assignment_authorize_values(assignment_validate_values(values,contract),actor=actor,authorize=authorize)
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    instance=model(**rows)
+    session.add(instance)
+    return instance
+
+def assignment_update_model(session,instance,values,contract,*,actor,authorize):
+    from sqlalchemy import inspect
+    if not session.in_transaction() or inspect(instance).session is not session:raise RuntimeError("Attached transaction required")
+    assignment_model_policy(type(instance),contract["policy"])
+    rows=assignment_authorize_values(assignment_validate_values(values,contract,partial=True),actor=actor,authorize=authorize)
+    return assign_model(contract["policy"],instance,rows)
+
+def assignment_create_batch(session,model,records,contract,*,actor,authorize,maximum=100):
+    from itertools import islice
+    if not session.in_transaction() or type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch policy")
+    rows=tuple(islice(records,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch limit exceeded")
+    assignment_model_policy(model,contract["policy"])
+    prepared=[assignment_authorize_values(assignment_validate_values(row,contract),actor=actor,authorize=authorize) for row in rows]
+    with session.begin_nested():
+        instances=[model(**row) for row in prepared];session.add_all(instances);session.flush()
+    return tuple(instances)
+
+def assignment_contract_report(contract):
+    return {"fillable":assignment_fields(contract["policy"]),"required":contract["required"],"validated":tuple(contract["validators"])}
+
+def assignment_patch_preview(instance,values,contract):
+    assignment_model_policy(type(instance),contract["policy"])
+    rows=assignment_validate_values(values,contract,partial=True)
+    return {k:{"before":getattr(instance,k),"after":v} for k,v in rows.items() if getattr(instance,k)!=v}
+
+def assignment_service(model,contract,authorize):
+    assignment_model_policy(model,contract["policy"])
+    if not callable(authorize):raise TypeError("Expected authorization")
+    return lambda session,actor,values:assignment_create_model(session,model,values,contract,actor=actor,authorize=authorize)

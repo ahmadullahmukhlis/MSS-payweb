@@ -11,3 +11,62 @@ def execute_isolated(session, operation, *args, **kwargs):
         raise TypeError("Expected callable operation")
     with savepoint(session):
         return operation(session,*args,**kwargs)
+
+def savepoint_policy(*,maximum=100,recover=()):
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch budget")
+    if not isinstance(recover,tuple) or any(not isinstance(e,type) or not issubclass(e,Exception) for e in recover):raise TypeError("Expected recoverable exception types")
+    return {"maximum":maximum,"recover":recover}
+
+def savepoint_operations(operations,*,maximum=100):
+    from itertools import islice
+    savepoint_policy(maximum=maximum)
+    rows=tuple(islice(operations,maximum+1))
+    if len(rows)>maximum or any(not isinstance(row,(tuple,list)) or len(row)!=2 or not isinstance(row[0],str) or not row[0] or not callable(row[1]) for row in rows):raise ValueError("Invalid operations")
+    if len({key for key,_ in rows})!=len(rows):raise ValueError("Duplicate operation")
+    return rows
+
+def savepoint_checked(session,operation):
+    from .orm_tools import sync_call
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    if not callable(operation):raise TypeError("Expected operation")
+    with savepoint(session):
+        result=sync_call(operation,session)
+        session.flush()
+        return result
+
+def savepoint_attempt(session,operation,*,recover=()):
+    savepoint_policy(recover=recover)
+    try:return {"ok":True,"result":savepoint_checked(session,operation)}
+    except recover as exc:return {"ok":False,"error":type(exc).__name__}
+
+def savepoint_batch(session,operations,*,maximum=100,recover=()):
+    policy=savepoint_policy(maximum=maximum,recover=recover)
+    rows=savepoint_operations(operations,maximum=policy["maximum"])
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    return {key:savepoint_attempt(session,operation,recover=recover) for key,operation in rows}
+
+def savepoint_batch_summary(results):
+    if not isinstance(results,dict) or any(not isinstance(row,dict) or type(row.get("ok")) is not bool for row in results.values()):raise ValueError("Invalid outcomes")
+    return {"completed":tuple(k for k,v in results.items() if v["ok"]),"failed":tuple(k for k,v in results.items() if not v["ok"])}
+
+def savepoint_retry_failed(session,operations,results,*,maximum=100,recover=()):
+    rows=dict(savepoint_operations(operations,maximum=maximum))
+    failed=savepoint_batch_summary(results)["failed"]
+    if rows.keys()!=results.keys():raise ValueError("Operation inventory changed")
+    return {**results,**savepoint_batch(session,((k,rows[k]) for k in failed),maximum=maximum,recover=recover)}
+
+def savepoint_require_complete(results):
+    if savepoint_batch_summary(results)["failed"]:raise RuntimeError("Isolated batch incomplete")
+    return results
+
+def savepoint_authorized_batch(session,operations,*,actor,authorize,maximum=100,recover=()):
+    from .orm_tools import sync_call
+    rows=savepoint_operations(operations,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,key) is not True for key,_ in rows):raise PermissionError("Batch denied")
+    return savepoint_batch(session,rows,maximum=maximum,recover=recover)
+
+def savepoint_transaction_batch(db,operations,*,maximum=100,recover=(),require_complete=False):
+    if type(require_complete) is not bool:raise ValueError("Invalid completion policy")
+    with db.transaction() as session:
+        results=savepoint_batch(session,operations,maximum=maximum,recover=recover)
+        return savepoint_require_complete(results) if require_complete else results

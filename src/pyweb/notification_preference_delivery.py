@@ -83,3 +83,58 @@ def recipient_preference_provider(channels,requested,preferences_for):
     def provider(recipient):
         return plan_delivery(requested,sync_call(preferences_for,recipient),channels)
     return provider
+
+def consent_plan_inventory(plans):
+    if not isinstance(plans,dict) or len(plans)>500:raise ValueError('Invalid plans')
+    for k,v in plans.items():
+        if not isinstance(k,str) or not k or not isinstance(v,DeliveryPlan) or not isinstance(v.selected,tuple) or not isinstance(v.suppressed,tuple) or len(v.selected)+len(v.suppressed)>32 or any(not isinstance(c,str) or not c for c in v.selected+v.suppressed) or len(set(v.selected+v.suppressed))!=len(v.selected)+len(v.suppressed):raise ValueError('Invalid plan')
+    return dict(plans)
+
+def consent_plan_documents(plans):
+    return {k:{'selected':v.selected,'suppressed':v.suppressed} for k,v in consent_plan_inventory(plans).items()}
+
+def consent_plan_restore(documents):
+    if not isinstance(documents,dict) or len(documents)>500 or any(not isinstance(v,dict) or set(v)!={'selected','suppressed'} or any(not isinstance(v[k],(list,tuple)) for k in v) for v in documents.values()):raise ValueError('Invalid documents')
+    return consent_plan_inventory({k:DeliveryPlan(tuple(v['selected']),tuple(v['suppressed'])) for k,v in documents.items()})
+
+def consent_plan_digest(plans):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(consent_plan_documents(plans),sort_keys=True).encode()).hexdigest()
+
+def consent_plan_verify(plans,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(consent_plan_digest(plans),digest):raise ValueError('Plan mismatch')
+    return consent_plan_inventory(plans)
+
+def consent_plan_recheck(plans,channels,preferences_for):
+    from .orm_tools import sync_call
+    if not callable(preferences_for):raise TypeError('Expected preferences')
+    rows=consent_plan_inventory(plans);result={}
+    for k,v in rows.items():
+        current=plan_delivery(list(v.selected),sync_call(preferences_for,k),channels)
+        result[k]=DeliveryPlan(current.selected,(*v.suppressed,*current.suppressed))
+    return result
+
+def consent_revocations(before,after):
+    a,b=map(consent_plan_inventory,(before,after))
+    if a.keys()!=b.keys() or any(not set(b[k].selected)<=set(v.selected) for k,v in a.items()):raise ValueError('Consent expanded')
+    return {k:tuple(c for c in v.selected if c not in b[k].selected) for k,v in a.items()}
+
+def consent_dispatch_rechecked(channels,plans,message_for,preferences_for,*,actor,authorize,max_deliveries=500):
+    from .orm_tools import sync_call
+    if not callable(message_for):raise TypeError('Expected message factory')
+    current=consent_plan_recheck(plans,channels,preferences_for)
+    recipient_delivery_authorize(recipient_delivery_budget(current,max_deliveries),actor,authorize)
+    result={}
+    for k,v in current.items():
+        if v.selected:result[k]=fanout(channels,k,sync_call(message_for,k),selected=v.selected)
+    return result
+
+def consent_plan_require_unchanged(before,after):
+    rows=consent_revocations(before,after)
+    if any(rows.values()):raise PermissionError('Consent revoked')
+    return consent_plan_inventory(after)
+
+def consent_plan_report(before,after):
+    revoked=consent_revocations(before,after)
+    return {**recipient_delivery_report(after),'revoked':revoked,'revoked_count':sum(map(len,revoked.values()))}

@@ -162,3 +162,92 @@ class MemoryTransport:
             if part is not None and text in part.get_content():
                 return
         raise AssertionError("Expected HTML text not found")
+
+    def mailbox_raw_snapshot(self):
+        with self._lock: return tuple(self._messages)
+
+    def mailbox_digest_inventory(self):
+        import hashlib
+        return tuple(hashlib.sha256(v).hexdigest() for v in self.mailbox_raw_snapshot())
+
+    def mailbox_byte_sizes(self):
+        return tuple(map(len,self.mailbox_raw_snapshot()))
+
+    def mailbox_require_budget(self,maximum):
+        if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte budget')
+        rows=self.mailbox_byte_sizes()
+        if sum(rows)>maximum: raise AssertionError('Mailbox byte budget exceeded')
+        return sum(rows)
+
+    def mailbox_recipient_counts(self):
+        from collections import Counter
+        return dict(Counter(a.addr_spec for m in self.messages() for h in ('To','Cc','Bcc') for v in m.get_all(h,[]) for a in v.addresses))
+
+    def mailbox_require_recipients(self,expected):
+        if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or type(v) is not int or v<1 for k,v in expected.items()): raise ValueError('Invalid recipient contract')
+        rows=self.mailbox_recipient_counts()
+        if rows!=expected: raise AssertionError('Recipient inventory mismatch')
+        return rows
+
+    def mailbox_subject_counts(self):
+        from collections import Counter
+        return dict(Counter(self.subjects()))
+
+    def mailbox_assert_no_bcc(self):
+        if any(m.get_all('Bcc',[]) for m in self.messages()): raise AssertionError('Bcc header exposed')
+        return True
+
+    def mailbox_assert_content_type(self,subject,media_type):
+        if not isinstance(media_type,str) or '/' not in media_type: raise ValueError('Invalid media type')
+        if not any(part.get_content_type()==media_type for m in self.matching_subject(subject) for part in m.walk()): raise AssertionError('Expected media type absent')
+        return True
+
+    def mailbox_assert_digest_sequence(self,expected):
+        if not isinstance(expected,(tuple,list)) or len(expected)>self.capacity: raise ValueError('Invalid digest sequence')
+        actual=self.mailbox_digest_inventory()
+        if actual!=tuple(expected): raise AssertionError('Message digest sequence mismatch')
+        return actual
+
+
+def fake_message_header(message,name):
+    if not isinstance(name,str) or not name or not name.isascii() or any(c.isspace() or c==":" for c in name):raise ValueError("Invalid header")
+    return tuple(str(v) for v in message.get_all(name,[]))
+
+def fake_with_header(transport,name,value):
+    return tuple(m for m in transport.messages() if value in fake_message_header(m,name))
+
+def fake_assert_header(transport,name,value):
+    rows=fake_with_header(transport,name,value)
+    if not rows:raise AssertionError("Expected header not found")
+    return rows
+
+def fake_assert_header_absent(transport,name):
+    if any(fake_message_header(m,name) for m in transport.messages()):raise AssertionError("Unexpected header")
+
+def fake_assert_recipient_count(transport,address,count):
+    if type(count) is not int or count<0:raise ValueError("Invalid count")
+    if len(transport.matching_recipient(address))!=count:raise AssertionError("Unexpected delivery count")
+
+def fake_assert_attachment_bytes(transport,subject,filename,expected):
+    if not isinstance(expected,bytes):raise TypeError("Expected bytes")
+    if not any(p.get_filename()==filename and p.get_payload(decode=True)==expected for m in transport.matching_subject(subject) for p in m.iter_attachments()):raise AssertionError("Attachment mismatch")
+
+def fake_assert_plain_body(transport,subject,expected):
+    for m in transport.matching_subject(subject):
+        part=m.get_body(preferencelist=("plain",))
+        if part is not None and part.get_content()==expected:return
+    raise AssertionError("Body mismatch")
+
+def fake_assert_only_recipients(transport,expected):
+    if not isinstance(expected,(tuple,list,set,frozenset)):raise ValueError("Invalid recipients")
+    actual={a.addr_spec for m in transport.messages() for h in ("To","Cc","Bcc") for v in m.get_all(h,[]) for a in v.addresses}
+    if actual!=set(expected):raise AssertionError("Recipient inventory mismatch")
+
+def fake_assert_since_count(transport,checkpoint,count):
+    if type(count) is not int or count<0:raise ValueError("Invalid count")
+    if len(transport.since(checkpoint))!=count:raise AssertionError("Unexpected new messages")
+
+def fake_assert_no_duplicate_recipient(transport):
+    for m in transport.messages():
+        values=[a.addr_spec for h in ("To","Cc","Bcc") for v in m.get_all(h,[]) for a in v.addresses]
+        if len(values)!=len(set(values)):raise AssertionError("Duplicate recipient")
