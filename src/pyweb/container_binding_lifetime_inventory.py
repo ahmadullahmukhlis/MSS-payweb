@@ -66,3 +66,63 @@ def binding_lifetime_gate(container,requirements):
     require_bindings(container,list(requirements))
     if any(container.lifetime(k)!=v for k,v in requirements.items()): raise RuntimeError('Binding lifetime mismatch')
     return binding_readiness(container,list(requirements))
+
+def binding_dependency_graph(container,dependencies):
+    if not isinstance(dependencies,dict) or len(dependencies)>1000:raise ValueError("Invalid dependency graph")
+    keys=set(container.keys())
+    if not dependencies.keys()<=keys:raise LookupError("Unknown binding")
+    graph={}
+    for key,values in dependencies.items():
+        if not isinstance(values,(list,tuple)) or len(values)>1000 or len(set(values))!=len(values) or not set(values)<=keys:raise ValueError("Invalid dependency list")
+        graph[key]=tuple(values)
+    return graph
+
+def binding_startup_order(container,dependencies):
+    from graphlib import TopologicalSorter
+    graph=binding_dependency_graph(container,dependencies)
+    return tuple(TopologicalSorter(graph).static_order())
+
+def binding_dependents(container,dependencies,key):
+    graph=binding_dependency_graph(container,dependencies)
+    if not container.bound(key):raise LookupError("Unknown binding")
+    return tuple(k for k,values in graph.items() if key in values)
+
+def binding_dependency_closure(container,dependencies,key):
+    graph=binding_dependency_graph(container,dependencies)
+    if not container.bound(key):raise LookupError("Unknown binding")
+    binding_startup_order(container,graph)
+    seen=set();stack=list(graph.get(key,()))
+    while stack:
+        item=stack.pop()
+        if item not in seen:seen.add(item);stack.extend(graph.get(item,()))
+    return tuple(k for k in binding_startup_order(container,graph) if k in seen)
+
+def binding_scope_violations(container,dependencies):
+    graph=binding_dependency_graph(container,dependencies)
+    return tuple((k,d) for k in graph if container.lifetime(k) in ("singleton","instance") for d in binding_dependency_closure(container,graph,k) if container.lifetime(d)=="scoped")
+
+def binding_validate_graph(container,dependencies):
+    order=binding_startup_order(container,dependencies)
+    if binding_scope_violations(container,dependencies):raise RuntimeError("Long-lived binding captures scoped dependency")
+    return order
+
+def binding_startup_resolve(container,dependencies):
+    order=binding_validate_graph(container,dependencies)
+    if any(container.lifetime(k)=="scoped" for k in order):raise RuntimeError("Cannot warm scoped binding")
+    return resolve_required_bindings(container,order)
+
+def binding_dependency_report(container,dependencies):
+    order=binding_startup_order(container,dependencies)
+    return {"order":order,"scope_violations":binding_scope_violations(container,dependencies),"readiness":binding_readiness(container,list(order))}
+
+def binding_startup_checks(container,dependencies,checks):
+    from .orm_tools import sync_call
+    order=binding_validate_graph(container,dependencies)
+    if not isinstance(checks,dict) or not checks.keys()<=set(order) or any(not callable(v) for v in checks.values()):raise ValueError("Invalid checks")
+    values=binding_startup_resolve(container,dependencies)
+    return {k:sync_call(check,values[k]) is True for k,check in checks.items()}
+
+def binding_require_startup(container,dependencies,checks):
+    results=binding_startup_checks(container,dependencies,checks)
+    if not all(results.values()):raise RuntimeError("Binding readiness failed")
+    return results

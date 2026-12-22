@@ -178,3 +178,61 @@ class InboxReadStore:
         from .orm_tools import sync_call
         if actor is None or not callable(authorize) or sync_call(authorize,actor,recipient) is not True:raise PermissionError("Inbox denied")
         return self.unread_page(recipient,**options)
+
+def inbox_selection(store,recipient,ids):
+    if not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=500 or len(set(ids))!=len(ids):raise ValueError("Invalid selection")
+    return tuple(store.identity(recipient,i)[1] for i in ids)
+
+def inbox_authorize(recipient,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,recipient) is not True:raise PermissionError("Inbox denied")
+
+def inbox_counts(store,recipient):
+    store.identity(recipient,"validation")
+    with store.db.transaction() as s:
+        total=s.scalar(select(func.count()).select_from(InboxReadRow).where(InboxReadRow.recipient==recipient))
+        unread=s.scalar(select(func.count()).select_from(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.read_at.is_(None)))
+        return {"total":total,"read":total-unread,"unread":unread}
+
+def inbox_page(store,recipient,*,after="",limit=100,unread=None):
+    store.identity(recipient,"validation")
+    if not isinstance(after,str) or len(after)>128 or type(limit) is not int or not 1<=limit<=500 or unread is not None and type(unread) is not bool:raise ValueError("Invalid page")
+    stmt=select(InboxReadRow.notification_id,InboxReadRow.created,InboxReadRow.read_at).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id>after)
+    if unread is not None:stmt=stmt.where(InboxReadRow.read_at.is_(None) if unread else InboxReadRow.read_at.is_not(None))
+    with store.db.transaction() as s:rows=[dict(v) for v in s.execute(stmt.order_by(InboxReadRow.notification_id).limit(limit+1)).mappings()]
+    return {"data":rows[:limit],"next":rows[limit-1]["notification_id"] if len(rows)>limit else None}
+
+def inbox_authorized_page(store,recipient,*,actor,authorize,**options):
+    inbox_authorize(recipient,actor,authorize)
+    return inbox_page(store,recipient,**options)
+
+def inbox_mark_unread_many(store,recipient,ids):
+    ids=inbox_selection(store,recipient,ids)
+    with store.db.transaction() as s:
+        return s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.read_at.is_not(None)).values(read_at=None)).rowcount
+
+def inbox_mark_exact(store,recipient,ids,now):
+    ids=inbox_selection(store,recipient,ids);stamp=store.timestamp(now)
+    with store.db.transaction() as s:
+        with s.begin_nested():
+            count=s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.created<=stamp,InboxReadRow.read_at.is_(None)).values(read_at=stamp)).rowcount
+            if count!=len(ids):raise LookupError("Unread selection changed")
+        return count
+
+def inbox_authorized_mark(store,recipient,ids,now,*,actor,authorize):
+    inbox_authorize(recipient,actor,authorize)
+    return inbox_mark_exact(store,recipient,ids,now)
+
+def inbox_delete_read(store,recipient,ids,*,actor,authorize,confirmed=False):
+    inbox_authorize(recipient,actor,authorize)
+    if confirmed is not True:raise PermissionError("Confirmation required")
+    ids=inbox_selection(store,recipient,ids)
+    with store.db.transaction() as s:
+        with s.begin_nested():
+            count=s.execute(delete(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.read_at.is_not(None))).rowcount
+            if count!=len(ids):raise LookupError("Read selection changed")
+        return count
+
+def inbox_readiness(store,recipient,*,actor,authorize):
+    inbox_authorize(recipient,actor,authorize)
+    return inbox_counts(store,recipient)

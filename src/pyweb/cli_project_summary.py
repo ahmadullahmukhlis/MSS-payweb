@@ -40,3 +40,53 @@ def show_project_created(root, *, frontend=None, frontend_installed=False, as_js
         print("  See integrations/spring-boot for backend integration instructions.",file=stream)
     print("  Ensure your application environment has the framework dependencies installed.",file=stream)
     return data
+
+def project_starter_kind(root):
+    root=Path(root)
+    frontend=root/"frontend"
+    if (frontend/"package.json").is_file():
+        if (frontend/"angular.json").is_file():return "angular"
+        if any((frontend/n).is_file() for n in ("next.config.js","next.config.mjs","next.config.ts")):return "next"
+        if any((frontend/n).is_file() for n in ("nuxt.config.js","nuxt.config.ts")):return "nuxt"
+        return "npm"
+    return "spring-boot" if (root/"integrations/spring-boot").is_dir() else "backend"
+
+def project_required_files(root):
+    root=Path(root);names=["pyproject.toml"]
+    if project_starter_kind(root) in ("angular","next","nuxt","npm"):names.append("frontend/package.json")
+    return {name:(root/name).is_file() for name in names}
+
+def project_missing_files(root):
+    return tuple(k for k,v in project_required_files(root).items() if not v)
+
+def project_frontend_lockfile(root):
+    root=Path(root)/"frontend"
+    return tuple(name for name in ("package-lock.json","pnpm-lock.yaml","yarn.lock") if (root/name).is_file())
+
+def project_install_command(root):
+    locks=project_frontend_lockfile(root)
+    if len(locks)>1:raise ValueError("Ambiguous package manager")
+    return {"package-lock.json":("npm","ci"),"pnpm-lock.yaml":("pnpm","install","--frozen-lockfile"),"yarn.lock":("yarn","install")}.get(locks[0],("npm","install")) if locks else ("npm","install")
+
+def project_setup_plan(root,*,frontend_installed=False):
+    if type(frontend_installed) is not bool:raise ValueError("Invalid frontend flag")
+    root=Path(root);steps=[{"cwd":str(root),"argv":("pyweb","migrate")}]
+    npm=project_starter_kind(root) in ("angular","next","nuxt","npm")
+    if npm and not frontend_installed:steps.append({"cwd":str(root/"frontend"),"argv":project_install_command(root)})
+    steps.append({"cwd":str(root),"argv":("pyweb","dev","--with-frontend") if npm else ("pyweb","dev")})
+    return tuple(steps)
+
+def project_setup_report(root,*,frontend_installed=False):
+    missing=project_missing_files(root)
+    return {"starter":project_starter_kind(root),"ready":not missing,"missing":missing,"steps":project_setup_plan(root,frontend_installed=frontend_installed)}
+
+def project_setup_require(root,**policy):
+    report=project_setup_report(root,**policy)
+    if not report["ready"]:raise RuntimeError("Project files missing")
+    return report
+
+def project_setup_commands(root,**policy):
+    return tuple("cd "+shlex.quote(row["cwd"])+" && "+shlex.join(row["argv"]) for row in project_setup_plan(root,**policy))
+
+def project_setup_json(root,**policy):
+    return json.dumps(project_setup_report(root,**policy),ensure_ascii=False)
