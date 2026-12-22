@@ -100,3 +100,63 @@ def lease_fleet_policy_report(results,*,maximum):
     if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
     count=lease_fleet_unhealthy_count(rows)
     return {**fleet_health_report(rows),'unhealthy_leases':count,'remaining':max(0,maximum-count),'within_budget':count<=maximum}
+
+def lease_health_sample(result,stamp):
+    if type(stamp) is not int or stamp<0:raise ValueError("Invalid observation timestamp")
+    result=validate_health(result)
+    return {"stamp":stamp,"healthy":result["healthy"],"expired":result["expired"],"missing":result["missing"]}
+
+def lease_health_history(samples,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid sample budget")
+    rows=tuple(islice(samples,maximum+1))
+    if len(rows)>maximum:raise ValueError("Too many samples")
+    result=tuple(lease_health_sample(r,r["stamp"]) for r in rows)
+    if any(a["stamp"]>=b["stamp"] for a,b in zip(result,result[1:])):raise ValueError("Unordered samples")
+    return result
+
+def lease_health_window(samples,*,now,seconds):
+    if type(now) is not int or now<0 or type(seconds) is not int or not 1<=seconds<=86400:raise ValueError("Invalid window")
+    rows=lease_health_history(samples)
+    if any(r["stamp"]>now for r in rows):raise ValueError("Future observation")
+    return tuple(r for r in rows if r["stamp"]>=now-seconds)
+
+def lease_health_failure_streak(samples):
+    streak=0
+    for row in reversed(lease_health_history(samples)):
+        if row["healthy"]:break
+        streak+=1
+    return streak
+
+def lease_health_recovery_streak(samples):
+    streak=0
+    for row in reversed(lease_health_history(samples)):
+        if not row["healthy"]:break
+        streak+=1
+    return streak
+
+def lease_health_window_report(samples,*,now,seconds):
+    rows=lease_health_window(samples,now=now,seconds=seconds)
+    return {"samples":len(rows),"unhealthy":sum(not r["healthy"] for r in rows),"peak":max((unhealthy_leases(r) for r in rows),default=0),"failure_streak":lease_health_failure_streak(rows),"recovery_streak":lease_health_recovery_streak(rows)}
+
+def lease_health_incident(samples,*,now,seconds,minimum_failures=3):
+    if type(minimum_failures) is not int or not 1<=minimum_failures<=1000:raise ValueError("Invalid threshold")
+    report=lease_health_window_report(samples,now=now,seconds=seconds)
+    return {**report,"alert":report["failure_streak"]>=minimum_failures}
+
+def lease_health_probe_sample(queue,*,maximum=0,clock=time.time):
+    stamp=clock()
+    if type(stamp) not in (int,float) or not isfinite(stamp) or not 0<=stamp<2**31:raise ValueError("Invalid clock")
+    return lease_health_sample(lease_health(queue,max_expired=maximum,clock=lambda:stamp),int(stamp))
+
+def lease_health_append(samples,sample,*,capacity=100):
+    if type(capacity) is not int or not 1<=capacity<=1000:raise ValueError("Invalid capacity")
+    rows=lease_health_history(samples)
+    row=lease_health_sample(sample,sample["stamp"])
+    if rows and rows[-1]["stamp"]>=row["stamp"]:raise ValueError("Unordered sample")
+    return (*rows,row)[-capacity:]
+
+def lease_health_require_recent(samples,*,now,max_age):
+    if type(max_age) is not int or max_age<1:raise ValueError("Invalid age")
+    rows=lease_health_window(samples,now=now,seconds=max_age)
+    if not rows:raise RuntimeError("Health observation missing")
+    return rows[-1]
