@@ -185,3 +185,57 @@ def log_record_context(record):
 def context_field_count():
     return len(current_context())
 
+def audit_context_schema(required=(),optional=()):
+    if not isinstance(required,(tuple,list)) or not isinstance(optional,(tuple,list)) or len(required)+len(optional)>32 or len(set((*required,*optional)))!=len(required)+len(optional):raise ValueError("Invalid context schema")
+    validated_context(dict.fromkeys((*required,*optional)))
+    return {"required":tuple(required),"optional":tuple(optional)}
+
+def audit_context_project(fields,schema):
+    schema=audit_context_schema(**schema);fields=validated_context(fields)
+    if not set(schema["required"])<=fields.keys():raise ValueError("Required context missing")
+    return {k:fields[k] for k in (*schema["required"],*schema["optional"]) if k in fields}
+
+def audit_context_record(event,fields,schema):
+    if not isinstance(event,str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,127}",event):raise ValueError("Invalid event")
+    return {"event":event,"context":audit_context_project(fields,schema)}
+
+def audit_context_emit(logger,event,fields,schema):
+    if not isinstance(logger,logging.Logger):raise TypeError("Expected logger")
+    row=audit_context_record(event,fields,schema)
+    with isolated_log_context(**row["context"]):logger.info(row["event"])
+    return row
+
+def audit_context_encode(event,fields,schema):
+    return json.dumps(audit_context_record(event,fields,schema),sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+
+def audit_context_digest(event,fields,schema):
+    import hashlib
+    return hashlib.sha256(audit_context_encode(event,fields,schema).encode()).hexdigest()
+
+def audit_context_bind(callback,fields,schema):
+    if not callable(callback):raise TypeError("Expected callback")
+    projected=audit_context_project(fields,schema)
+    def run(*args,**kwargs):
+        with isolated_log_context(**projected):return callback(*args,**kwargs)
+    return run
+
+def audit_context_async_bind(callback,fields,schema):
+    from inspect import isawaitable
+    if not callable(callback):raise TypeError("Expected callback")
+    projected=audit_context_project(fields,schema)
+    async def run(*args,**kwargs):
+        with isolated_log_context(**projected):
+            result=callback(*args,**kwargs)
+            return await result if isawaitable(result) else result
+    return run
+
+def audit_context_batch(events,schema,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch")
+    rows=tuple(islice(events,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch exceeds budget")
+    return tuple(audit_context_record(k,v,schema) for k,v in rows)
+
+def audit_context_report(fields,schema):
+    schema=audit_context_schema(**schema);fields=validated_context(fields)
+    return {"missing":tuple(k for k in schema["required"] if k not in fields),"excluded":tuple(k for k in fields if k not in (*schema["required"],*schema["optional"]))}
