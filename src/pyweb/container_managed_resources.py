@@ -211,6 +211,7 @@ def resource_health_checks(container,contracts,checks):
     if not isinstance(checks,dict) or not checks.keys()<=contracts.keys() or any(not callable(v) for v in checks.values()):raise ValueError("Invalid checks")
     with resource_checked_scope(container,contracts) as values:return {k:sync_call(check,values[k]) is True for k,check in checks.items()}
 
+
 def resource_dependency_graph(graph):
     from .queue_job_dependency_graph import normalized_graph
     if not isinstance(graph,dict) or not 1<=len(graph)<=100:raise ValueError("Invalid resource graph")
