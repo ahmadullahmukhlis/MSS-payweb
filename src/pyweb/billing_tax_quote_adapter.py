@@ -66,3 +66,55 @@ def quote_checked_tax(provider,currency,lines,*,jurisdiction,maximum_tax):
     if type(maximum_tax) is not int or maximum_tax<0:raise ValueError("Invalid tax budget")
     return require_tax_budget(quote_tax(provider,currency,lines,jurisdiction=jurisdiction),maximum_tax)
 
+def tax_line_inventory(lines):
+    rows=tuple(islice(lines,501))
+    if not 1<=len(rows)<=500 or any(not isinstance(v,TaxLine) or not _label(v.identity) or not _label(v.tax_code) or type(v.net_minor) is not int or not 0<=v.net_minor<=10**15 for v in rows) or len({v.identity for v in rows})!=len(rows) or sum(v.net_minor for v in rows)>10**15:raise ValueError('Invalid lines')
+    return rows
+
+def tax_code_breakdown(quote,lines):
+    rows=tax_line_inventory(lines);line_totals(quote,rows);out={}
+    for row in rows:
+        v=out.setdefault(row.tax_code,{'net_minor':0,'tax_minor':0,'total_minor':0})
+        tax=quote['line_taxes'][row.identity];v['net_minor']+=row.net_minor;v['tax_minor']+=tax;v['total_minor']+=row.net_minor+tax
+    return out
+
+def tax_require_exempt_codes(quote,lines,codes):
+    rows=tax_code_breakdown(quote,lines)
+    if not isinstance(codes,(tuple,list)) or len(codes)>500 or not set(codes)<=rows.keys():raise ValueError('Invalid exempt codes')
+    if any(rows[k]['tax_minor'] for k in codes):raise ValueError('Exempt code taxed')
+    return rows
+
+def tax_line_budget(quote,limits):
+    q=validate_quote(quote)
+    if not isinstance(limits,dict) or limits.keys()!=q['line_taxes'].keys() or any(type(v) is not int or v<0 for v in limits.values()):raise ValueError('Invalid line budgets')
+    return tuple(k for k,v in q['line_taxes'].items() if v>limits[k])
+
+def tax_require_line_budget(quote,limits):
+    if tax_line_budget(quote,limits):raise ValueError('Line tax exceeds budget')
+    return validate_quote(quote)
+
+def tax_quote_snapshot(quote,lines):
+    rows=tax_line_inventory(lines);line_totals(quote,rows)
+    return {'quote':{**quote,'line_taxes':dict(quote['line_taxes'])},'lines':[{'identity':v.identity,'net_minor':v.net_minor,'tax_code':v.tax_code} for v in rows]}
+
+def tax_quote_snapshot_restore(document):
+    if not isinstance(document,dict) or set(document)!={'quote','lines'} or not isinstance(document['lines'],list) or len(document['lines'])>500:raise ValueError('Invalid snapshot')
+    rows=tax_line_inventory(TaxLine(**v) for v in document['lines'])
+    return tax_quote_snapshot(document['quote'],rows)
+
+def tax_quote_snapshot_digest(document):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(tax_quote_snapshot_restore(document),sort_keys=True).encode()).hexdigest()
+
+def tax_quote_snapshot_verify(document,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(tax_quote_snapshot_digest(document),digest):raise ValueError('Quote mismatch')
+    return tax_quote_snapshot_restore(document)
+
+def tax_quote_reconcile(expected,actual,*,maximum_delta=0):
+    if type(maximum_delta) is not int or maximum_delta<0:raise ValueError('Invalid tolerance')
+    a,b=map(tax_quote_snapshot_restore,(expected,actual))
+    if a['lines']!=b['lines']:raise ValueError('Tax lines changed')
+    delta=line_tax_difference(a['quote'],b['quote'])
+    if sum(abs(v) for v in delta.values())>maximum_delta:raise ValueError('Tax reconciliation failed')
+    return {'delta':delta,'total_delta':sum(delta.values())}

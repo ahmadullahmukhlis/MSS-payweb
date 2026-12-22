@@ -122,3 +122,114 @@ class FormRequest:
             result=await resolve(request,user)
             return {k:v for k,v in result.items() if k not in keys}
         return selected
+
+def form_rule_registry(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in rules.items()):raise ValueError("Invalid rule registry")
+    return dict(rules)
+
+def form_cross_errors(data,rules):
+    from .orm_tools import sync_call
+    if not isinstance(data,Mapping):raise TypeError("Expected validated mapping")
+    errors={}
+    for key,rule in form_rule_registry(rules).items():
+        result=sync_call(rule,deepcopy(dict(data)))
+        if result is None:continue
+        if not isinstance(result,str) or not result or len(result)>500:raise TypeError("Rule must return an error message or None")
+        errors[key]=[result]
+    return errors
+
+def form_cross_validate(form,data,rules):
+    values=form.validate(data)
+    errors=form_cross_errors(values,rules)
+    if errors:raise ValidationError(errors)
+    return values
+
+def form_same_fields(left,right,message="Fields must match."):
+    if not all(isinstance(v,str) and v for v in (left,right,message)):raise ValueError("Invalid field rule")
+    return lambda data:None if left in data and right in data and data[left]==data[right] else message
+
+def form_ordered_fields(first,last,message="Invalid field order."):
+    if not all(isinstance(v,str) and v for v in (first,last,message)):raise ValueError("Invalid field rule")
+    def check(data):
+        try:return None if data[first]<=data[last] else message
+        except (KeyError,TypeError):return message
+    return check
+
+def form_required_when(field,predicate,message="Field is required."):
+    from .orm_tools import sync_call
+    if not isinstance(field,str) or not field or not callable(predicate):raise ValueError("Invalid conditional field")
+    def check(data):
+        result=sync_call(predicate,deepcopy(data))
+        if type(result) is not bool:raise TypeError("Predicate must return boolean")
+        return message if result and (field not in data or data[field] is None or data[field]=="") else None
+    return check
+
+def form_cross_result(form,data,rules):
+    try:return {"valid":True,"data":form_cross_validate(form,data,rules),"errors":{}}
+    except ValidationError as exc:return {"valid":False,"data":None,"errors":deepcopy(exc.errors)}
+
+def form_cross_dependency(form,current_user,rules):
+    rules=form_rule_registry(rules)
+    if not callable(current_user):raise TypeError("Expected current user")
+    async def dependency(request:Request,user=Depends(current_user)):
+        values=await form.resolve(user,request)
+        errors=await run_in_threadpool(form_cross_errors,values,rules)
+        if errors:raise HTTPException(422,detail={"message":"Validation failed","errors":errors},headers={"Cache-Control":"no-store"})
+        return values
+    return dependency
+
+def form_authorized_action(form,user,request,data,action,*,rules):
+    from .orm_tools import sync_call
+    if not callable(action):raise TypeError("Expected action")
+    form.authorize(user,request)
+    return sync_call(action,user,form_cross_validate(form,data,rules))
+
+def form_transaction_action(db,form,user,request,data,action,*,rules):
+    from .orm_tools import sync_call
+    if not callable(action):raise TypeError("Expected action")
+    form.authorize(user,request)
+    values=form_cross_validate(form,data,rules)
+    with db.transaction() as session:return sync_call(action,session,user,values)
+
+
+def form_operation_registry(contracts):
+    if not isinstance(contracts,dict) or not 1<=len(contracts)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,FormRequest) for k,v in contracts.items()):raise ValueError("Invalid form registry")
+    return dict(contracts)
+
+def form_operation_select(contracts,operation):
+    return form_operation_registry(contracts)[operation]
+
+def form_operation_validate(contracts,operation,data):
+    return form_operation_select(contracts,operation).validate(data)
+
+def form_operation_authorized(contracts,operation,user,request,data):
+    return form_operation_select(contracts,operation).authorized_validation(user,request,data)
+
+def form_operation_errors(contracts,operation,data):
+    return form_operation_select(contracts,operation).errors(data)
+
+async def form_operation_resolve(contracts,operation,user,request):
+    return await form_operation_select(contracts,operation).resolve(user,request)
+
+def form_operation_dependency(contracts,selector,current_user):
+    from .orm_tools import sync_call
+    rows=form_operation_registry(contracts)
+    if not callable(selector) or not callable(current_user):raise TypeError("Expected callbacks")
+    async def dependency(request:Request,user=Depends(current_user)):
+        key=await run_in_threadpool(sync_call,selector,request)
+        if key not in rows:raise HTTPException(400,"Unsupported operation")
+        return await form_operation_resolve(rows,key,user,request)
+    return dependency
+
+def form_operation_batch(contracts,operations,user,request,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(operations,(list,tuple)) or len(operations)>maximum:raise ValueError("Invalid batch")
+    rows=form_operation_registry(contracts)
+    return tuple(form_operation_authorized(rows,k,user,request,v) for k,v in operations)
+
+def form_operation_report(contracts):
+    return {k:{"max_bytes":v.max_bytes,"prepares":v.preparer is not None} for k,v in form_operation_registry(contracts).items()}
+
+def form_operation_require(contracts,operations):
+    rows=form_operation_registry(contracts)
+    if not isinstance(operations,(tuple,list)) or not set(operations)<=rows.keys():raise ValueError("Missing operation")
+    return {k:rows[k] for k in operations}
