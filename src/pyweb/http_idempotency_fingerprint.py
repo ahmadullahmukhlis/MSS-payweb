@@ -112,3 +112,51 @@ def idempotency_replay_headers(response,*,replayed):
     if type(replayed) is not bool: raise ValueError("Invalid replay flag")
     response.headers["Idempotency-Replayed"]="true" if replayed else "false"
     return response
+
+def fingerprint_v2(method,path,body,*,principal,kind='json',query=''):
+    if kind not in ('json','binary'): raise ValueError('Invalid representation kind')
+    return fingerprint(method,path,{'version':2,'kind':kind,'body':body},principal=principal,query=query)
+
+def binary_fingerprint_v2(method,path,body,*,principal,media_type='application/octet-stream',query=''):
+    from .http_media_type_validation import media_type as normalize
+    kind=normalize(media_type)
+    return fingerprint_v2(method,path,{'sha256':body_digest(body),'media_type':kind},principal=principal,kind='binary',query=query)
+
+def scoped_key_v2(principal,key,namespace='default'):
+    if not isinstance(namespace,str) or not 1<=len(namespace)<=128 or any(ord(c)<32 or ord(c)==127 for c in namespace) or not isinstance(principal,str) or not 1<=len(principal)<=512 or any(ord(c)<32 or ord(c)==127 for c in principal): raise ValueError('Invalid scope')
+    return 'idempotency:v2:'+hashlib.sha256(json.dumps(['pyweb:idempotency:v2',namespace,principal,validate_key(key)],separators=(',',':')).encode()).hexdigest()
+
+def envelope_v2(method,path,body,*,principal,key,namespace='default',query=''):
+    return {'key':scoped_key_v2(principal,key,namespace),'fingerprint':fingerprint_v2(method,path,body,principal=principal,query=query)}
+
+def envelope_binary_v2(method,path,body,*,principal,key,namespace='default',query='',media_type='application/octet-stream'):
+    return {'key':scoped_key_v2(principal,key,namespace),'fingerprint':binary_fingerprint_v2(method,path,body,principal=principal,media_type=media_type,query=query)}
+
+def envelope_validate_v2(value):
+    import re
+    if not isinstance(value,dict) or set(value)!={'key','fingerprint'} or not isinstance(value['key'],str) or not re.fullmatch(r'idempotency:v2:[a-f0-9]{64}',value['key']): raise ValueError('Invalid v2 envelope')
+    validate_digest(value['fingerprint']);return dict(value)
+
+def envelope_decision_v2(stored,current):
+    current=envelope_validate_v2(current)
+    return 'new' if stored is None else compare_envelopes(envelope_validate_v2(stored),current)
+
+def envelope_require_replay_v2(stored,current):
+    from fastapi import HTTPException
+    state=envelope_decision_v2(stored,current)
+    if state=='conflict': raise HTTPException(409,'Idempotency key conflict')
+    if state=='different_key': raise ValueError('Different key')
+    return state=='match'
+
+def scope_query_string(scope):
+    raw=scope.get('query_string',b'')
+    if not isinstance(raw,bytes) or len(raw)>8192: raise ValueError('Invalid raw query')
+    try: return raw.decode('ascii')
+    except UnicodeError: raise ValueError('Invalid raw query') from None
+
+def envelope_from_request_v2(request,body,*,principal,namespace='default'):
+    key=idempotency_key_from_scope(request.scope);path=request.scope.get('raw_path')
+    if path is None: path=request.url.path
+    elif isinstance(path,bytes): path=path.decode('ascii')
+    else: raise ValueError('Invalid raw path')
+    return envelope_v2(request.method,path,body,principal=principal,key=key,namespace=namespace,query=scope_query_string(request.scope))
