@@ -419,3 +419,63 @@ class LocaleContext:
 
     def present_many(self,keys,*,fallback=True):
         return self.translator.present_many(keys,locale=self.current(),fallback=fallback)
+
+def locale_release_contract(locales,reference,*,allow_extra=False):
+    if not isinstance(locales,(tuple,list)) or not 1<=len(locales)<=64 or type(allow_extra) is not bool:raise ValueError("Invalid locale contract")
+    names=tuple(Translator._locale(v) for v in locales)
+    if len(set(names))!=len(names):raise ValueError("Duplicate locale")
+    return {"locales":names,"reference":Translator._locale(reference),"allow_extra":allow_extra}
+
+def locale_release_report(translator,contract):
+    contract=locale_release_contract(**contract);result={}
+    with translator._lock:
+        for locale in contract["locales"]:
+            coverage=translator.coverage(locale,reference=contract["reference"])
+            mismatch=translator.parameter_mismatches(locale,reference=contract["reference"])
+            result[locale]={"missing":tuple(coverage["missing"]),"extra":tuple(coverage["extra"]),"parameter_mismatches":mismatch,"ready":not (coverage["missing"] or mismatch or coverage["extra"] and not contract["allow_extra"])}
+    return result
+
+def locale_release_require(translator,contract):
+    report=locale_release_report(translator,contract)
+    if any(not v["ready"] for v in report.values()):raise RuntimeError("Translation release blocked")
+    return report
+
+def locale_release_reload(translator,contract):
+    contract=locale_release_contract(**contract)
+    with translator._lock:
+        previous=dict(translator._cache)
+        try:
+            translator.reload_many(list(dict.fromkeys((*contract["locales"],contract["reference"]))))
+            return locale_release_require(translator,contract)
+        except BaseException:
+            translator._cache.clear();translator._cache.update(previous);raise
+
+def locale_release_missing(translator,contract):
+    return tuple(k for k,v in locale_release_report(translator,contract).items() if not v["ready"])
+
+def locale_release_summary(translator,contract):
+    rows=locale_release_report(translator,contract)
+    return {"locales":len(rows),"ready":sum(v["ready"] for v in rows.values()),"missing_keys":sum(len(v["missing"]) for v in rows.values())}
+
+def locale_release_digest(translator,contract):
+    import hashlib
+    contract=locale_release_contract(**contract)
+    with translator._lock:
+        payload={k:dict(translator.catalog(k)) for k in dict.fromkeys((*contract["locales"],contract["reference"]))}
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
+def locale_release_render(translator,contract,key,*,locale,parameters=None):
+    contract=locale_release_contract(**contract);locale=Translator._locale(locale)
+    if locale not in contract["locales"]:raise ValueError("Locale unavailable")
+    with translator._lock:
+        locale_release_require(translator,contract)
+        if key not in translator.catalog(locale):raise KeyError(key)
+        return translator.get_strict(key,locale=locale,**(parameters or {}))
+
+def locale_release_gate(translator,contract):
+    contract=locale_release_contract(**contract)
+    return lambda:not locale_release_missing(translator,contract)
+
+def locale_release_changes(previous,current):
+    a,b=(locale_release_contract(**v) for v in (previous,current))
+    return {"added":tuple(k for k in b["locales"] if k not in a["locales"]),"removed":tuple(k for k in a["locales"] if k not in b["locales"]),"reference_changed":a["reference"]!=b["reference"],"policy_changed":a["allow_extra"]!=b["allow_extra"]}

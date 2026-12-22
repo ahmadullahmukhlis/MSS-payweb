@@ -146,3 +146,46 @@ def scoped_subscription_budget(subscriptions, limits, *, maximum=1000):
     if any(len(rows) > limits.get(event, maximum) for event, rows in index.items()):
         raise ValueError("event subscription budget exceeded")
     return {event: len(rows) for event, rows in index.items()}
+
+def scoped_listener_policy(*,events,minimum_priority=-100,maximum_priority=100,allow_once=True):
+    if not isinstance(events,(tuple,list)) or not 1<=len(events)<=1000 or any(not isinstance(e,str) or not e for e in events) or type(minimum_priority) is not int or type(maximum_priority) is not int or minimum_priority>maximum_priority or type(allow_once) is not bool:raise ValueError('Invalid policy')
+    return {'events':tuple(dict.fromkeys(events)),'minimum_priority':minimum_priority,'maximum_priority':maximum_priority,'allow_once':allow_once}
+
+def scoped_listener_violations(subscriptions,policy,*,maximum=1000):
+    p=scoped_listener_policy(**policy);rows=subscription_plan(subscriptions,maximum=maximum)
+    return tuple(i for i,v in enumerate(rows) if v.event not in p['events'] or not p['minimum_priority']<=v.priority<=p['maximum_priority'] or v.once and not p['allow_once'])
+
+def scoped_listener_require(subscriptions,policy,*,maximum=1000):
+    rows=subscription_plan(subscriptions,maximum=maximum)
+    if scoped_listener_violations(rows,policy,maximum=maximum):raise PermissionError('Subscription denied')
+    return rows
+
+def scoped_listener_context(bus,subscriptions,policy,*,maximum=1000):
+    return scoped_subscriptions(bus,scoped_listener_require(subscriptions,policy,maximum=maximum),maximum=maximum)
+
+def scoped_listener_policy_run(bus,subscriptions,policy,callback,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError('Expected callback')
+    with scoped_listener_context(bus,subscriptions,policy,maximum=maximum):return sync_call(callback)
+
+def scoped_listener_policy_report(subscriptions,policy,*,maximum=1000):
+    rows=subscription_plan(subscriptions,maximum=maximum);denied=scoped_listener_violations(rows,policy,maximum=maximum)
+    return {'count':len(rows),'denied':denied,'ready':not denied}
+
+def scoped_listener_policy_digest(policy):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(scoped_listener_policy(**policy),sort_keys=True).encode()).hexdigest()
+
+def scoped_listener_require_policy(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(scoped_listener_policy_digest(policy),digest):raise ValueError('Policy mismatch')
+    return scoped_listener_policy(**policy)
+
+def scoped_listener_policy_restrict(before,after):
+    a,b=map(lambda p:scoped_listener_policy(**p),(before,after))
+    if not set(b['events'])<=set(a['events']) or b['minimum_priority']<a['minimum_priority'] or b['maximum_priority']>a['maximum_priority'] or b['allow_once'] and not a['allow_once']:raise ValueError('Subscription policy expanded')
+    return b
+
+def scoped_listener_authorized_context(bus,subscriptions,policy,*,actor,authorize,maximum=1000):
+    rows=scoped_listener_require(subscriptions,policy,maximum=maximum)
+    return scoped_subscriptions(bus,scoped_subscription_authorize(rows,actor=actor,authorize=authorize,maximum=maximum),maximum=maximum)

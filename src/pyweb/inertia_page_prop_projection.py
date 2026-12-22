@@ -73,3 +73,60 @@ def project_with_defaults(record,required,defaults,*,maximum=128):
     for name,value in defaults.items():
         if name not in projected:projected[name]=deepcopy(value)
     return projected
+
+def projection_policy(required,optional=(),*,maximum=128):
+    if type(maximum) is not int or not 1<=maximum<=1024 or isinstance(required,(str,bytes)) or isinstance(optional,(str,bytes)):raise ValueError('Invalid policy')
+    a=tuple(islice(required,maximum+1));b=tuple(islice(optional,maximum+1))
+    if not a or len(a)+len(b)>maximum or any(not key(v) for v in a+b) or len(set(a+b))!=len(a+b):raise ValueError('Invalid fields')
+    return {'required':a,'optional':b,'maximum':maximum}
+
+def projection_apply_policy(record,policy):
+    p=projection_policy(**policy)
+    return project_props(record,p['required'],optional=p['optional'],maximum=p['maximum'])
+
+def projection_authorized(record,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    p=projection_policy(**policy)
+    if actor is None or not callable(authorize):raise PermissionError('Projection denied')
+    if any(sync_call(authorize,actor,k) is not True for k in p['required']):raise PermissionError('Required prop denied')
+    allowed=tuple(k for k in p['optional'] if sync_call(authorize,actor,k) is True)
+    return project_props(record,p['required'],optional=allowed,maximum=p['maximum'])
+
+def projection_checked_values(record,policy,validators):
+    from .orm_tools import sync_call
+    rows=projection_apply_policy(record,policy)
+    if not isinstance(validators,dict) or not validators.keys()<=rows.keys() or any(not callable(v) for v in validators.values()):raise ValueError('Invalid validators')
+    if any(sync_call(v,rows[k]) is not True for k,v in validators.items()):raise ValueError('Invalid projected value')
+    return rows
+
+def projection_batch_authorized(records,policy,*,actor,authorize,limit=1000):
+    if type(limit) is not int or not 1<=limit<=10000:raise ValueError('Invalid limit')
+    rows=tuple(islice(records,limit+1))
+    if len(rows)>limit:raise ValueError('Too many records')
+    return tuple(projection_authorized(v,policy,actor=actor,authorize=authorize) for v in rows)
+
+def projection_policy_intersection(left,right):
+    a,b=map(lambda p:projection_policy(**p),(left,right));allowed=set(b['required']+b['optional'])
+    required=tuple(k for k in a['required'] if k in b['required']);optional=tuple(k for k in a['required']+a['optional'] if k in allowed and k not in required)
+    return projection_policy(required,optional,maximum=min(a['maximum'],b['maximum']))
+
+def projection_policy_restrict(before,after):
+    a,b=map(lambda p:projection_policy(**p),(before,after))
+    if not set(b['required']+b['optional'])<=set(a['required']+a['optional']) or b['maximum']>a['maximum']:raise ValueError('Projection expanded')
+    return b
+
+def projection_policy_report(record,policy):
+    p=projection_policy(**policy)
+    if not isinstance(record,Mapping):raise TypeError('Expected mapping')
+    return {'missing':tuple(k for k in p['required'] if k not in record),'available':tuple(k for k in p['required']+p['optional'] if k in record),'excluded_count':len(record.keys()-set(p['required']+p['optional']))}
+
+def projection_policy_json(record,policy,*,max_bytes=65536):
+    import json
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError('Invalid budget')
+    raw=json.dumps(projection_apply_policy(record,policy),allow_nan=False,ensure_ascii=False,separators=(',',':'))
+    if len(raw.encode())>max_bytes:raise ValueError('Projection exceeds budget')
+    return raw
+
+def projection_policy_resolver(policy):
+    p=projection_policy(**policy)
+    return lambda record:projection_apply_policy(record,p)
