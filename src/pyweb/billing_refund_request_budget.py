@@ -88,3 +88,58 @@ def refund_require_reserve(plan,minimum_remaining):
     refund_plan_total(plan)
     if plan['remaining_minor']<minimum_remaining: raise ValueError('Reserve would be breached')
     return plan
+
+def refund_proposal_policy(*,minimum=1,maximum=10**15,minimum_remaining=0,max_requests=100):
+    if any(type(v) is not int for v in (minimum,maximum,minimum_remaining,max_requests)) or not 1<=minimum<=maximum<=10**15 or not 0<=minimum_remaining<=10**15 or not 1<=max_requests<=1000:raise ValueError("Invalid refund policy")
+    return {"minimum":minimum,"maximum":maximum,"minimum_remaining":minimum_remaining,"max_requests":max_requests}
+
+def refund_proposal_entries(entries,*,maximum=100):
+    import re
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid request budget")
+    rows=tuple(islice(entries,maximum+1))
+    if not 1<=len(rows)<=maximum:raise ValueError("Invalid proposal size")
+    result={}
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"id","amount_minor"} or not isinstance(row["id"],str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",row["id"]) or row["id"] in result or type(row["amount_minor"]) is not int or row["amount_minor"]<1:raise ValueError("Invalid proposal")
+        result[row["id"]]=row["amount_minor"]
+    return result
+
+def refund_proposal_plan(captured,refunds,entries,policy):
+    policy=refund_proposal_policy(**policy)
+    rows=refund_proposal_entries(entries,maximum=policy["max_requests"])
+    plan=refund_batch_plan(captured,refunds,rows.values(),minimum=policy["minimum"],maximum=policy["maximum"],max_requests=policy["max_requests"])
+    refund_require_reserve(plan,policy["minimum_remaining"])
+    return {"entries":rows,"plan":plan}
+
+def refund_proposal_authorize(proposal,*,actor,authorize,payment):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,payment,key,amount) is not True for key,amount in proposal["entries"].items()):raise PermissionError("Refund denied")
+    return proposal
+
+def refund_proposal_digest(proposal,payment):
+    import json,hashlib
+    if not isinstance(payment,str) or not payment or len(payment)>256:raise ValueError("Invalid payment identity")
+    return hashlib.sha256(json.dumps([payment,proposal],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def refund_proposal_preview(captured,refunds,entries,policy,*,actor,authorize,payment):
+    proposal=refund_proposal_authorize(refund_proposal_plan(captured,refunds,entries,policy),actor=actor,authorize=authorize,payment=payment)
+    return {"proposal":proposal,"digest":refund_proposal_digest(proposal,payment)}
+
+def refund_proposal_confirm(captured,refunds,entries,policy,*,actor,authorize,payment,expected):
+    import hmac,re
+    result=refund_proposal_preview(captured,refunds,entries,policy,actor=actor,authorize=authorize,payment=payment)
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected) or not hmac.compare_digest(expected,result["digest"]):raise ValueError("Refund plan changed")
+    return result["proposal"]
+
+def refund_proposal_report(proposal):
+    return {**refund_batch_summary(proposal["plan"]),"identifiers":tuple(proposal["entries"])}
+
+def refund_proposal_select(entries,identifiers):
+    rows=refund_proposal_entries(entries)
+    if not isinstance(identifiers,(list,tuple)) or not identifiers or len(set(identifiers))!=len(identifiers) or not set(identifiers)<=rows.keys():raise ValueError("Invalid selection")
+    return tuple({"id":key,"amount_minor":rows[key]} for key in identifiers)
+
+def refund_proposal_service(policy,authorize):
+    policy=refund_proposal_policy(**policy)
+    if not callable(authorize):raise TypeError("Expected policy")
+    return lambda captured,refunds,entries,actor,payment:refund_proposal_preview(captured,refunds,entries,policy,actor=actor,authorize=authorize,payment=payment)

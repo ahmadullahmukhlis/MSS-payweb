@@ -104,3 +104,56 @@ def settings_readiness(settings):
 class StrictProductionProvider(ServiceProvider):
     def boot(self,app):
         require_production(app.settings)
+
+def production_database_contract(settings):
+    try:
+        raw=settings.database_url
+        if not isinstance(raw,str) or not raw.strip() or raw!=raw.strip(): raise ValueError('Invalid URL')
+        url=make_url(raw);backend=url.get_backend_name()
+        if backend not in ('postgresql','mysql','mariadb','mssql','oracle') or not url.database: raise ValueError('Invalid database')
+    except (ArgumentError,TypeError,ValueError,AttributeError): raise ValueError('Production database invalid') from None
+    return {'backend':backend,'database_configured':True}
+
+def production_origin_contract(settings,*,required=()):
+    rows=validate_origins(settings.cors_origins);wanted=validate_origins(required)
+    if not set(wanted)<=set(rows): raise ValueError('Required origin missing')
+    return rows
+
+def production_release_issues(settings,*,required_origins=()):
+    issues=[]
+    if not is_production(settings): issues.append('environment')
+    if settings.debug is not False: issues.append('debug')
+    try: production_database_contract(settings)
+    except ValueError: issues.append('database')
+    try: production_origin_contract(settings,required=required_origins)
+    except ValueError: issues.append('origins')
+    return tuple(issues)
+
+def production_release_report(settings,**options):
+    issues=production_release_issues(settings,**options)
+    return {'ready':not issues,'issues':issues}
+
+def production_release_gate(settings,**options):
+    if not production_release_report(settings,**options)['ready']: raise RuntimeError('Production release denied')
+    return settings
+
+def production_safe_inventory(settings):
+    production_release_gate(settings)
+    return {'environment':'production','debug':False,'database':production_database_contract(settings),'origins':production_origin_contract(settings)}
+
+def production_configuration_digest(settings):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(production_safe_inventory(settings),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def production_require_digest(settings,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(production_configuration_digest(settings),expected): raise ValueError('Configuration mismatch')
+    return settings
+
+def production_inventory_changes(before,after):
+    a,b=map(production_safe_inventory,(before,after))
+    return {'database_changed':a['database']!=b['database'],'origins':origin_changes(a['origins'],b['origins'])}
+
+def production_release_dependency(*,required_origins=()):
+    rows=validate_origins(required_origins)
+    return lambda settings:production_release_gate(settings,required_origins=rows)
