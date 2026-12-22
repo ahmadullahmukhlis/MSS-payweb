@@ -117,3 +117,48 @@ def statistics_from_documents(rows):
 def statistics_slo_report(rows,target,*,min_samples=1):
     rows=statistics_inventory(rows)
     return {'global':statistics_global(rows).as_dict(),'below_target':statistics_below_target(rows,target,min_samples=min_samples),'insufficient':statistics_low_samples(rows,min_samples)}
+
+def observation_timestamp(value):
+    from math import isfinite
+    if type(value) not in (int,float) or not isfinite(value):raise ValueError("Invalid timestamp")
+    return value
+
+def observation_inventory(rows):
+    from itertools import islice
+    rows=tuple(islice(rows,10001))
+    if len(rows)>10000:raise ValueError("Observation budget exceeded")
+    for stamp,stats in rows:
+        observation_timestamp(stamp)
+        if not isinstance(stats,CacheStatistics):raise ValueError("Invalid counters")
+    if any(a[0]>=b[0] for a,b in zip(rows,rows[1:])):raise ValueError("Unordered observations")
+    return rows
+
+def observation_intervals(rows):
+    rows=observation_inventory(rows)
+    return tuple((a[0],b[0],b[1].delta(a[1])) for a,b in zip(rows,rows[1:]))
+
+def observation_window(rows,start,end):
+    observation_timestamp(start);observation_timestamp(end)
+    if start>=end:raise ValueError("Invalid window")
+    return tuple(r for r in observation_intervals(rows) if start<=r[0] and r[1]<=end)
+
+def observation_window_stats(rows,start,end):
+    return CacheStatistics.combine(r[2] for r in observation_window(rows,start,end))
+
+def observation_throughput(rows,start,end):
+    stats=observation_window_stats(rows,start,end)
+    return stats.total/(end-start)
+
+def observation_slo(rows,start,end,target,*,min_samples=1):
+    stats=observation_window_stats(rows,start,end)
+    return {"ready":stats.meets_target(target,min_samples=min_samples),"statistics":stats.as_dict()}
+
+def observation_regressions(rows,target):
+    CacheStatistics().meets_target(target)
+    return tuple((a,b) for a,b,s in observation_intervals(rows) if s.total and not s.meets_target(target))
+
+def observation_peak_interval(rows):
+    return max(observation_intervals(rows),key=lambda r:r[2].total/(r[1]-r[0]),default=None)
+
+def observation_documents(rows):
+    return tuple({"start":a,"end":b,**s.as_dict()} for a,b,s in observation_intervals(rows))
