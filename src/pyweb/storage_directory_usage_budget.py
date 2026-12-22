@@ -117,3 +117,64 @@ def quota_write_new(storage,name,data,*,lock,max_bytes,max_files):
 def quota_admission_rule(*,max_bytes,max_files):
     quota_status({'files':0,'bytes':0,'truncated':False},max_bytes=max_bytes,max_files=max_files)
     return lambda result,size:can_accept_file(result,size,max_bytes=max_bytes,max_files=max_files)
+
+def quota_operation(result,operation):
+    if not isinstance(operation,dict): raise ValueError('Invalid operation')
+    kind=operation.get('kind')
+    if kind=='add' and set(operation)=={'kind','size'}: return quota_projection(result,added_bytes=operation['size'])
+    if kind=='delete' and set(operation)=={'kind','size'}: return quota_release(result,operation['size'])
+    if kind=='replace' and set(operation)=={'kind','old_size','new_size'}: return quota_replacement(result,operation['old_size'],operation['new_size'])
+    raise ValueError('Invalid operation')
+
+def quota_operation_plan(result,operations,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid budget')
+    ops=tuple(islice(operations,maximum+1))
+    if len(ops)>maximum: raise ValueError('Too many operations')
+    current=dict(validate_usage(result))
+    if current['truncated']: raise ValueError('Incomplete scan')
+    rows=[]
+    for op in ops:
+        current=quota_operation(current,op);rows.append(current)
+    return tuple(rows)
+
+def quota_operation_peaks(result,operations,**limits):
+    rows=(validate_usage(result),*quota_operation_plan(result,operations,**limits))
+    return {'bytes':max(v['bytes'] for v in rows),'files':max(v['files'] for v in rows)}
+
+def quota_require_operations(result,operations,*,max_bytes,max_files):
+    rows=quota_operation_plan(result,operations)
+    for row in (result,*rows): require_quota(row,max_bytes=max_bytes,max_files=max_files)
+    return rows[-1] if rows else dict(result)
+
+def quota_operation_report(result,operations,*,max_bytes,max_files):
+    rows=quota_operation_plan(result,operations);final=rows[-1] if rows else result
+    return {'initial':quota_status(result,max_bytes=max_bytes,max_files=max_files),'final':quota_status(final,max_bytes=max_bytes,max_files=max_files),'steps':tuple(quota_status(v,max_bytes=max_bytes,max_files=max_files) for v in rows)}
+
+def quota_available_batch_prefix(result,sizes,*,max_bytes,max_files):
+    from itertools import islice
+    sizes=tuple(islice(sizes,1001))
+    if len(sizes)>1000 or any(type(v) is not int or v<0 for v in sizes): raise ValueError('Invalid sizes')
+    current=validate_usage(result);count=0
+    for size in sizes:
+        if not can_accept_file(current,size,max_bytes=max_bytes,max_files=max_files): break
+        current=quota_projection(current,added_bytes=size);count+=1
+    return count
+
+def quota_replacement_admission(result,old_size,new_size,*,max_bytes,max_files):
+    return quota_status(quota_replacement(result,old_size,new_size),max_bytes=max_bytes,max_files=max_files)
+
+def quota_overage(result,*,max_bytes,max_files):
+    status=quota_status(result,max_bytes=max_bytes,max_files=max_files)
+    return None if result['truncated'] else {'bytes':max(0,result['bytes']-max_bytes),'files':max(0,result['files']-max_files)}
+
+def quota_require_fleet(results,limits):
+    rows=quota_fleet_report(results,limits)
+    if any(not row['within_quota'] for row in rows.values()): raise ValueError('Fleet quota exceeded')
+    return rows
+
+def quota_capacity_for(result,size,*,max_bytes,max_files):
+    if type(size) is not int or size<=0: raise ValueError('Invalid size')
+    status=quota_status(result,max_bytes=max_bytes,max_files=max_files)
+    if not status['within_quota']: return 0
+    return min(status['remaining_files'],status['remaining_bytes']//size)
