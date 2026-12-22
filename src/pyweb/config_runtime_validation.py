@@ -104,3 +104,56 @@ def settings_readiness(settings):
 class StrictProductionProvider(ServiceProvider):
     def boot(self,app):
         require_production(app.settings)
+
+def production_database_policy(settings,*,backends=('postgresql','mysql','mariadb')):
+    if not isinstance(backends,(tuple,list)) or not backends:raise ValueError("Invalid backend policy")
+    url=make_url(settings.database_url)
+    if url.get_backend_name() not in backends or not url.host or not url.database:raise ValueError("Database policy rejected")
+    return {"backend":url.get_backend_name(),"has_host":True,"has_database":True}
+
+def production_origin_policy(settings,allowed):
+    actual=validate_origins(settings.cors_origins);allowed=validate_origins(allowed)
+    if not set(actual)<=set(allowed):raise ValueError("Origin denied")
+    return actual
+
+def production_contract(backends,origins,*,require_cors=True):
+    if not isinstance(backends,(list,tuple)) or not 1<=len(backends)<=20 or any(not isinstance(v,str) or not v for v in backends) or type(require_cors) is not bool:raise ValueError("Invalid contract")
+    return {"backends":tuple(backends),"origins":validate_origins(origins),"require_cors":require_cors}
+
+def production_contract_report(settings,contract):
+    contract=production_contract(**contract);issues=[]
+    if not is_production(settings):issues.append("not_production")
+    if settings.debug is not False:issues.append("debug")
+    try:production_database_policy(settings,backends=contract["backends"])
+    except (ValueError,TypeError,ArgumentError):issues.append("database")
+    try:
+        origins=production_origin_policy(settings,contract["origins"])
+        if contract["require_cors"] and not origins:issues.append("cors_required")
+    except (ValueError,TypeError):issues.append("cors")
+    return {"ready":not issues,"issues":tuple(issues)}
+
+def production_contract_require(settings,contract):
+    if not production_contract_report(settings,contract)["ready"]:raise RuntimeError("Deployment policy rejected")
+    return settings
+
+def production_contract_fleet(settings,contract):
+    if not isinstance(settings,dict) or len(settings)>100:raise ValueError("Invalid fleet")
+    return {k:production_contract_report(v,contract) for k,v in settings.items()}
+
+def production_contract_failed(settings,contract):
+    return tuple(k for k,v in production_contract_fleet(settings,contract).items() if not v["ready"])
+
+def production_contract_gate(load,contract):
+    from .orm_tools import sync_call
+    contract=production_contract(**contract)
+    return lambda:production_contract_report(sync_call(load),contract)["ready"]
+
+def production_contract_diff(previous,current):
+    a,b=map(lambda v:production_contract(**v),(previous,current))
+    return tuple(k for k in a if a[k]!=b[k])
+
+def production_contract_provider(contract):
+    contract=production_contract(**contract)
+    class Provider(ServiceProvider):
+        def boot(self,app):production_contract_require(app.settings,contract)
+    return Provider
