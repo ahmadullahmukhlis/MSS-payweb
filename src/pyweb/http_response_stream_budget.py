@@ -218,3 +218,66 @@ async def async_verified_response(chunks,expected,*,max_bytes,media_type='applic
     from starlette.responses import Response
     body=await async_collect_verified(chunks,expected,max_bytes=max_bytes)
     return Response(body,media_type=media_type,headers={'Cache-Control':'no-store'})
+
+def spool_policy(max_bytes,*,memory_bytes=1048576,chunk_size=65536):
+    _budget(max_bytes,None)
+    if type(memory_bytes) is not int or not 1<=memory_bytes<=16777216 or type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid spool policy")
+    return {"max_bytes":max_bytes,"memory_bytes":memory_bytes,"chunk_size":chunk_size}
+
+def spool_stream(chunks,policy,*,expected=None):
+    from tempfile import SpooledTemporaryFile
+    policy=spool_policy(**policy);stage=SpooledTemporaryFile(max_size=policy["memory_bytes"],mode="w+b")
+    try:
+        source=bounded_chunks(chunks,max_bytes=policy["max_bytes"],max_chunks=1000000) if expected is None else require_digest(chunks,expected,max_bytes=policy["max_bytes"])
+        for chunk in source:stage.write(chunk)
+        stage.seek(0);return stage
+    except BaseException:
+        stage.close();raise
+
+def spool_size(stage):
+    position=stage.tell()
+    try:
+        stage.seek(0,2);return stage.tell()
+    finally:stage.seek(position)
+
+def spool_iter(stage,*,chunk_size=65536):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid chunk size")
+    try:
+        stage.seek(0)
+        yield from iter(lambda:stage.read(chunk_size),b"")
+    finally:stage.close()
+
+def spool_headers(stage):
+    return {"Content-Length":str(spool_size(stage)),"Cache-Control":"no-store"}
+
+def spool_response(chunks,policy,*,expected=None,media_type='application/octet-stream'):
+    from starlette.responses import StreamingResponse
+    from starlette.background import BackgroundTask
+    policy=spool_policy(**policy);stage=spool_stream(chunks,policy,expected=expected)
+    try:return StreamingResponse(spool_iter(stage,chunk_size=policy["chunk_size"]),media_type=media_type,headers=spool_headers(stage),background=BackgroundTask(stage.close))
+    except BaseException:stage.close();raise
+
+async def async_spool_stream(chunks,policy,*,expected=None):
+    from tempfile import SpooledTemporaryFile
+    policy=spool_policy(**policy);stage=SpooledTemporaryFile(max_size=policy["memory_bytes"],mode="w+b")
+    try:
+        source=bounded_async_chunks(chunks,max_bytes=policy["max_bytes"],max_chunks=1000000) if expected is None else async_require_digest(chunks,expected,max_bytes=policy["max_bytes"])
+        async for chunk in source:stage.write(chunk)
+        stage.seek(0);return stage
+    except BaseException:stage.close();raise
+
+async def async_spool_response(chunks,policy,*,expected=None,media_type='application/octet-stream'):
+    from starlette.responses import StreamingResponse
+    from starlette.background import BackgroundTask
+    policy=spool_policy(**policy);stage=await async_spool_stream(chunks,policy,expected=expected)
+    try:return StreamingResponse(spool_iter(stage,chunk_size=policy["chunk_size"]),media_type=media_type,headers=spool_headers(stage),background=BackgroundTask(stage.close))
+    except BaseException:stage.close();raise
+
+def spool_manifest(stage):
+    position=stage.tell()
+    try:
+        stage.seek(0);return stream_manifest(iter(lambda:stage.read(65536),b""),max_bytes=spool_size(stage))
+    finally:stage.seek(position)
+
+def spool_verified_response(chunks,policy,expected,*,media_type='application/octet-stream'):
+    return spool_response(chunks,policy,expected=expected,media_type=media_type)
