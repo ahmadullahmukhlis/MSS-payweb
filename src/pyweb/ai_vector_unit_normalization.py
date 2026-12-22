@@ -80,3 +80,52 @@ def cosine_ranking(query,records,*,dimension,limit=10):
 def is_unit_vector(vector,*,dimension,tolerance=1e-9):
     if type(tolerance) not in (int,float) or not isfinite(tolerance) or not 0<=tolerance<=.01: raise ValueError('Invalid tolerance')
     return abs(vector_norm(vector,dimension=dimension)-1)<=tolerance
+
+def vector_weights(weights,count):
+    if type(count) is not int or not 1<=count<=10000:raise ValueError("Invalid vector count")
+    rows=tuple(islice(weights,count+1))
+    if len(rows)!=count or any(type(v) not in (int,float) or not isfinite(v) or v<0 for v in rows) or not any(rows):raise ValueError("Invalid weights")
+    scale=max(rows);scaled=[v/scale for v in rows];total=fsum(scaled)
+    return tuple(v/total for v in scaled)
+
+def weighted_centroid(vectors,weights,*,dimension,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid budget")
+    rows=tuple(islice(vectors,maximum+1))
+    if not 1<=len(rows)<=maximum:raise ValueError("Invalid inventory")
+    rows=tuple(vector_values(v,dimension=dimension) for v in rows);weights=vector_weights(weights,len(rows))
+    result=[fsum(v*w for v,w in zip(col,weights)) for col in zip(*rows)]
+    if not all(isfinite(v) for v in result):raise ValueError("Vector overflow")
+    return result
+
+def weighted_unit_centroid(vectors,weights,*,dimension,maximum=1000):
+    return unit_vector(weighted_centroid(vectors,weights,dimension=dimension,maximum=maximum),dimension=dimension)
+
+def vector_scale(vector,factor,*,dimension):
+    if type(factor) not in (int,float) or not isfinite(factor):raise ValueError("Invalid factor")
+    result=[v*factor for v in vector_values(vector,dimension=dimension)]
+    if not all(isfinite(v) for v in result):raise ValueError("Vector overflow")
+    return result
+
+def vector_add(left,right,*,dimension):
+    a,b=(vector_values(v,dimension=dimension) for v in (left,right));result=[x+y for x,y in zip(a,b)]
+    if not all(isfinite(v) for v in result):raise ValueError("Vector overflow")
+    return result
+
+def vector_subtract(left,right,*,dimension):
+    return vector_add(left,vector_scale(right,-1,dimension=dimension),dimension=dimension)
+
+def vector_projection(vector,axis,*,dimension):
+    unit=unit_vector(axis,dimension=dimension)
+    return vector_scale(unit,vector_dot(vector,unit,dimension=dimension),dimension=dimension)
+
+def vector_residual(vector,axis,*,dimension):
+    a=vector_values(vector,dimension=dimension)
+    return vector_subtract(a,vector_projection(a,axis,dimension=dimension),dimension=dimension)
+
+def vector_interpolate(left,right,weight,*,dimension):
+    if type(weight) not in (int,float) or not isfinite(weight) or not 0<=weight<=1:raise ValueError("Invalid weight")
+    return weighted_centroid([left,right],[1-weight,weight],dimension=dimension)
+
+def vector_angle(left,right,*,dimension):
+    from math import acos
+    return acos(unit_cosine(left,right,dimension=dimension))
