@@ -141,7 +141,7 @@ def auth_cookie_clear_many(response,names,*,samesite="lax"):
     for name in names:auth_cookie_delete(response,name,samesite=samesite)
     response.headers["Cache-Control"]="no-store";return response
 
-def auth_cookie_rotate(response,previous,current,*,max_age=None,samesite="lax"):
+def _auth_cookie_rotate_registry(response,previous,current,*,max_age=None,samesite="lax"):
     previous=auth_cookie_registry(previous)
     if not isinstance(current,dict):raise ValueError("Invalid cookie map")
     names=auth_cookie_registry(current);cookie_max_age(max_age);cookie_samesite(samesite)
@@ -163,7 +163,7 @@ def auth_cookie_single_credential(values,names):
     if len(found)!=1 or not next(iter(found.values())):raise PermissionError("Exactly one credential required")
     return next(iter(found.items()))
 
-def auth_cookie_rotation_report(previous,current):
+def _auth_cookie_rotation_registry_report(previous,current):
     a,b=set(auth_cookie_registry(previous)),set(auth_cookie_registry(current))
     return {"retired":tuple(sorted(a-b)),"introduced":tuple(sorted(b-a)),"retained":tuple(sorted(a&b))}
 
@@ -172,3 +172,77 @@ def auth_cookie_registry_matches(values,expected):
     if not isinstance(expected,dict):raise ValueError("Expected cookie map")
     actual=auth_cookie_registry_values(values,expected)
     return actual.keys()==expected.keys() and all(hmac.compare_digest(v,cookie_value(expected[k])) for k,v in actual.items())
+
+
+def auth_cookie_rotation_policy(name,previous_names,*,samesite='lax'):
+    auth_cookie_attributes(name,samesite=samesite)
+    if not isinstance(previous_names,(list,tuple)) or len(previous_names)>32 or name in previous_names or len(set(previous_names))!=len(previous_names):raise ValueError('Invalid prior names')
+    for old in previous_names:auth_cookie_attributes(old,samesite=samesite)
+    return {'name':name,'previous_names':tuple(previous_names),'samesite':samesite}
+
+def _auth_cookie_rotate_policy(response,value,policy,*,max_age=None):
+    p=auth_cookie_rotation_policy(**policy);cookie_value(value);cookie_max_age(max_age)
+    auth_cookie_set(response,p['name'],value,max_age=max_age,samesite=p['samesite'])
+    for name in p['previous_names']:auth_cookie_delete(response,name,samesite=p['samesite'])
+    return response
+
+def auth_cookie_clear_all(response,policy):
+    p=auth_cookie_rotation_policy(**policy)
+    for name in (p['name'],*p['previous_names']):auth_cookie_delete(response,name,samesite=p['samesite'])
+    return response
+
+def auth_cookie_read_rotation(values,policy):
+    p=auth_cookie_rotation_policy(**policy);rows=cookie_header_inventory(values)
+    present=[k for k in (p['name'],*p['previous_names']) if rows.get(k)]
+    if len(present)!=1:raise PermissionError('Missing or ambiguous authentication cookie')
+    return {'name':present[0],'value':rows[present[0]],'rotation_required':present[0]!=p['name']}
+
+def _auth_cookie_rotation_policy_report(values,policy):
+    r=auth_cookie_read_rotation(values,policy)
+    return {'name':r['name'],'rotation_required':r['rotation_required']}
+
+def auth_cookie_require_current(values,policy):
+    r=auth_cookie_read_rotation(values,policy)
+    if r['rotation_required']:raise PermissionError('Cookie rotation required')
+    return r['value']
+
+def auth_cookie_rotation_dependency(policy):
+    from fastapi import Request,HTTPException
+    p=auth_cookie_rotation_policy(**policy)
+    def dependency(request:Request):
+        try:return auth_cookie_read_rotation(request.headers.getlist('cookie'),p)
+        except (ValueError,PermissionError):raise HTTPException(401,'Authentication required',headers={'Cache-Control':'no-store'}) from None
+    return dependency
+
+def auth_cookie_rotation_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(auth_cookie_rotation_policy(**policy),sort_keys=True).encode()).hexdigest()
+
+def auth_cookie_require_policy(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(auth_cookie_rotation_digest(policy),digest):raise ValueError('Policy mismatch')
+    return auth_cookie_rotation_policy(**policy)
+
+def auth_cookie_rotation_changes(before,after):
+    a,b=map(lambda p:auth_cookie_rotation_policy(**p),(before,after));old=set((a['name'],*a['previous_names']));new=set((b['name'],*b['previous_names']))
+    return {'added':tuple(sorted(new-old)),'removed':tuple(sorted(old-new)),'current_changed':a['name']!=b['name']}
+
+def auth_cookie_rotate(response,previous=None,current=None,*,max_age=None,samesite="lax",value=None,policy=None):
+    if value is not None or policy is not None:
+        if previous is not None or current is not None:
+            raise TypeError("Ambiguous rotation arguments")
+        previous,current=value,policy
+    if isinstance(previous,str):
+        if samesite!="lax":
+            raise ValueError("Set SameSite in the rotation policy")
+        return _auth_cookie_rotate_policy(response,previous,current,max_age=max_age)
+    return _auth_cookie_rotate_registry(response,previous,current,max_age=max_age,samesite=samesite)
+
+def auth_cookie_rotation_report(previous=None,current=None,*,values=None,policy=None):
+    if values is not None or policy is not None:
+        if previous is not None or current is not None:
+            raise TypeError("Ambiguous rotation arguments")
+        previous,current=values,policy
+    if isinstance(current,dict):
+        return _auth_cookie_rotation_policy_report(previous,current)
+    return _auth_cookie_rotation_registry_report(previous,current)
