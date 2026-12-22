@@ -287,3 +287,60 @@ def schedule_capacity_lower_bound(graph,durations,capacity):
 
 def schedule_dependency_report(graph,durations):
     return {'duration':critical_path(graph,durations)['duration'],'work':schedule_total_work(graph,durations),'peak':schedule_parallel_peak(graph,durations),'critical':schedule_critical_jobs(graph,durations),'jobs':schedule_parallel_plan(graph,durations)}
+
+def schedule_bounded_capacity(graph,durations,*,capacity=1):
+    g=normalized_graph(graph);critical_path(g,durations)
+    if type(capacity) is not int or not 1<=capacity<=100:raise ValueError('Invalid capacity')
+    rows={};workers=[0]*capacity
+    for key in dependency_order(g):
+        ready=max((rows[p]['finish'] for p in g[key]),default=0)
+        start,worker=min((max(ready,v),i) for i,v in enumerate(workers));finish=start+durations[key]
+        rows[key]={'job':key,'worker':worker,'start':start,'finish':finish};workers[worker]=finish
+    return {'capacity':capacity,'jobs':tuple(rows.values())}
+
+def schedule_bounded_validate(plan,graph,durations):
+    g=normalized_graph(graph);critical_path(g,durations)
+    if not isinstance(plan,dict) or set(plan)!={'capacity','jobs'} or type(plan['capacity']) is not int or not 1<=plan['capacity']<=100:raise ValueError('Invalid plan')
+    rows={};workers=[0]*plan['capacity']
+    for r in plan['jobs']:
+        k,i,a,b=(r[v] for v in ('job','worker','start','finish'))
+        if k not in g or k in rows or type(i) is not int or not 0<=i<len(workers) or type(a) is not int or type(b) is not int or a<workers[i] or b-a!=durations[k] or any(p not in rows or rows[p]['finish']>a for p in g[k]):raise ValueError('Invalid schedule')
+        rows[k]=r;workers[i]=b
+    if rows.keys()!=g.keys():raise ValueError('Incomplete schedule')
+    return plan
+
+def schedule_bounded_finish(plan):
+    return max((v['finish'] for v in plan['jobs']),default=0)
+
+def schedule_bounded_worker_load(plan):
+    return {i:sum(v['finish']-v['start'] for v in plan['jobs'] if v['worker']==i) for i in range(plan['capacity'])}
+
+def schedule_bounded_utilization(plan):
+    from fractions import Fraction
+    total=plan['capacity']*schedule_bounded_finish(plan)
+    return Fraction(sum(schedule_bounded_worker_load(plan).values()),total) if total else None
+
+def schedule_bounded_deadline(graph,durations,deadline,*,capacity=1):
+    if type(deadline) is not int or deadline<0:raise ValueError('Invalid deadline')
+    plan=schedule_bounded_capacity(graph,durations,capacity=capacity)
+    return plan if schedule_bounded_finish(plan)<=deadline else None
+
+def schedule_bounded_minimum(graph,durations,deadline,*,maximum=10):
+    if type(maximum) is not int or not 1<=maximum<=100:raise ValueError('Invalid maximum')
+    for capacity in range(1,maximum+1):
+        plan=schedule_bounded_deadline(graph,durations,deadline,capacity=capacity)
+        if plan is not None:return plan
+    return None
+
+def schedule_bounded_report(plan,graph,durations):
+    schedule_bounded_validate(plan,graph,durations)
+    return {'finish':schedule_bounded_finish(plan),'worker_load':schedule_bounded_worker_load(plan),'utilization':schedule_bounded_utilization(plan),'lower_bound':schedule_capacity_lower_bound(graph,durations,plan['capacity'])}
+
+def schedule_bounded_require_deadline(plan,graph,durations,deadline):
+    schedule_bounded_validate(plan,graph,durations)
+    if type(deadline) is not int or deadline<schedule_bounded_finish(plan):raise ValueError('Deadline exceeded')
+    return plan
+
+def schedule_bounded_idle(plan):
+    finish=schedule_bounded_finish(plan)
+    return {k:finish-v for k,v in schedule_bounded_worker_load(plan).items()}
