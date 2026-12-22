@@ -136,3 +136,54 @@ def transfer_plan_targets(items,**limits):
 def transfer_plan_bytes_remaining(items,*,max_total_bytes=104857600,**limits):
     rows=prepare_transfer_plan(items,max_total_bytes=max_total_bytes,**limits)
     return max_total_bytes-sum(r['max_bytes'] for r in rows)
+
+def transfer_plan_digest(items,**limits):
+    import json
+    return hashlib.sha256(json.dumps(prepare_transfer_plan(items,**limits),sort_keys=True).encode()).hexdigest()
+
+def transfer_checkpoint(items,completed=(),**limits):
+    rows=prepare_transfer_plan(items,**limits);names=tuple(v['target'] for v in rows)
+    if not isinstance(completed,(list,tuple)) or len(set(completed))!=len(completed) or not set(completed)<=set(names):raise ValueError('Invalid checkpoint')
+    return {'digest':transfer_plan_digest(rows,**limits),'completed':tuple(k for k in names if k in completed)}
+
+def transfer_checkpoint_validate(items,checkpoint,**limits):
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={'digest','completed'}:raise ValueError('Invalid checkpoint')
+    expected=transfer_checkpoint(items,checkpoint['completed'],**limits)
+    if not isinstance(checkpoint['digest'],str) or not hmac.compare_digest(expected['digest'],checkpoint['digest']):raise ValueError('Plan mismatch')
+    return expected
+
+def transfer_checkpoint_pending(items,checkpoint,**limits):
+    rows=prepare_transfer_plan(items,**limits);state=transfer_checkpoint_validate(rows,checkpoint,**limits)
+    return tuple(v for v in rows if v['target'] not in state['completed'])
+
+def transfer_checkpoint_ack(items,checkpoint,target,**limits):
+    rows=prepare_transfer_plan(items,**limits);state=transfer_checkpoint_validate(rows,checkpoint,**limits)
+    if target not in {v['target'] for v in rows}:raise ValueError('Unknown target')
+    return transfer_checkpoint(rows,tuple(dict.fromkeys((*state['completed'],target))),**limits)
+
+def transfer_checkpoint_report(items,checkpoint,**limits):
+    rows=prepare_transfer_plan(items,**limits);pending=transfer_checkpoint_pending(rows,checkpoint,**limits)
+    return {'total':len(rows),'remaining':len(pending),'pending_bytes':sum(v['max_bytes'] for v in pending)}
+
+def transfer_checkpoint_verify_completed(destination,items,checkpoint,**limits):
+    rows=prepare_transfer_plan(items,**limits);state=transfer_checkpoint_validate(rows,checkpoint,**limits)
+    return tuple(preflight_transfer(destination,{**v,'name':v['target']}) for v in rows if v['target'] in state['completed'])
+
+def transfer_resume(source,destination,items,checkpoint,save,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    rows=prepare_transfer_plan(items,**limits);state=transfer_checkpoint_validate(rows,checkpoint,**limits)
+    if source is destination or actor is None or not callable(authorize) or not callable(save) or any(sync_call(authorize,actor,v['name'],v['target']) is not True for v in rows):raise PermissionError('Transfer denied')
+    transfer_checkpoint_verify_completed(destination,rows,state,**limits)
+    for row in transfer_checkpoint_pending(rows,state,**limits):
+        preflight_transfer(source,row);transfer_new(source,destination,row);preflight_transfer(destination,{**row,'name':row['target']})
+        state=transfer_checkpoint_ack(rows,state,row['target'],**limits);sync_call(save,state)
+    return state
+
+def transfer_checkpoint_merge(items,left,right,**limits):
+    rows=prepare_transfer_plan(items,**limits);a,b=(transfer_checkpoint_validate(rows,v,**limits) for v in (left,right))
+    return transfer_checkpoint(rows,tuple(dict.fromkeys((*a['completed'],*b['completed']))),**limits)
+
+def transfer_require_complete(destination,items,checkpoint,**limits):
+    rows=prepare_transfer_plan(items,**limits)
+    if transfer_checkpoint_pending(rows,checkpoint,**limits):raise RuntimeError('Transfer incomplete')
+    return transfer_checkpoint_verify_completed(destination,rows,checkpoint,**limits)
