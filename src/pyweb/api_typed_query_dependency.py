@@ -118,3 +118,72 @@ def typed_query_defaults(fields,defaults,*,maximum_pairs=100):
     async def dependency(request:Request):
         return {**deepcopy(frozen),**await guard(request)}
     return dependency
+
+def query_decimal(*,minimum=None,maximum=None,places=2,required=False,repeatable=False):
+    from decimal import Decimal
+    import re
+    if type(places) is not int or not 0<=places<=12:raise ValueError("Invalid scale")
+    bounds=[None if v is None else Decimal(str(v)) for v in (minimum,maximum)]
+    if any(v is not None and not v.is_finite() for v in bounds) or all(v is not None for v in bounds) and bounds[0]>bounds[1]:raise ValueError("Invalid bounds")
+    def convert(value):
+        if not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,12})?",value):raise ValueError("Invalid decimal")
+        number=Decimal(value)
+        if -number.as_tuple().exponent>places or bounds[0] is not None and number<bounds[0] or bounds[1] is not None and number>bounds[1]:raise ValueError("Decimal outside policy")
+        return number
+    return QueryField(convert,required,repeatable,32)
+
+def query_datetime(*,required=False,repeatable=False):
+    from datetime import datetime,timezone
+    import re
+    def convert(value):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})",value):raise ValueError("Invalid datetime")
+        return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(timezone.utc)
+    return QueryField(convert,required,repeatable,40)
+
+def query_slug(*,maximum=80,required=False,repeatable=False):
+    import re
+    if type(maximum) is not int or not 1<=maximum<=256:raise ValueError("Invalid slug length")
+    def convert(value):
+        if len(value)>maximum or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",value):raise ValueError("Invalid slug")
+        return value
+    return QueryField(convert,required,repeatable,maximum)
+
+def query_comma_list(item,*,maximum=20,required=False):
+    if not isinstance(item,QueryField) or item.repeatable or type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid list policy")
+    budget=min(8192,maximum*(item.max_bytes+1)-1)
+    def convert(value):
+        values=value.split(",")
+        if len(values)>maximum or any(len(v.encode())>item.max_bytes or not v.strip() and not item.allow_blank for v in values):raise ValueError("Invalid list")
+        return tuple(item.convert(v) for v in values)
+    return QueryField(convert,required,False,budget)
+
+def query_unique_values(values):
+    if not isinstance(values,(list,tuple)) or len(values)!=len(set(values)):raise ValueError("Duplicate query values")
+    return values
+
+def query_validate_rules(values,rules):
+    from .orm_tools import sync_call
+    if not isinstance(rules,(list,tuple)) or len(rules)>100 or any(not callable(v) for v in rules):raise ValueError("Invalid query rules")
+    for rule in rules:
+        if sync_call(rule,dict(values)) is not True:raise HTTPException(400,"Query constraint failed")
+    return values
+
+def query_mutually_exclusive(*names):
+    if len(names)<2 or len(set(names))!=len(names):raise ValueError("Invalid field set")
+    return lambda values:sum(k in values for k in names)<=1
+
+def query_requires(field,*dependencies):
+    if not dependencies or field in dependencies:raise ValueError("Invalid dependency")
+    return lambda values:field not in values or all(k in values for k in dependencies)
+
+def query_ordered(first,last):
+    return lambda values:first not in values or last not in values or values[first]<=values[last]
+
+def typed_query_constrained(fields,rules,*,maximum_pairs=100):
+    rules=tuple(rules)
+    query_validate_rules({},()) 
+    if len(rules)>100 or any(not callable(v) for v in rules):raise ValueError("Invalid query rules")
+    guard=typed_query(fields,maximum_pairs=maximum_pairs)
+    async def dependency(request:Request):
+        return query_validate_rules(await guard(request),rules)
+    return dependency

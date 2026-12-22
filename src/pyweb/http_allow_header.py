@@ -114,3 +114,46 @@ def allow_route_report(routes,path,method):
     values=allow_route_inventory(routes)
     if path not in values: return {"exists":False,"allowed":False,"methods":()}
     return {"exists":True,**allow_report(values[path],method)}
+
+def allow_inventory_policy(expected):
+    if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k.startswith('/') for k in expected):raise ValueError('Invalid routes')
+    return {k:allow_header(v) for k,v in expected.items()}
+
+def allow_inventory_diff(routes,expected):
+    a=allow_inventory_policy(expected);b=allow_route_inventory(routes)
+    return {'missing':tuple(sorted(a.keys()-b.keys())),'unexpected':tuple(sorted(b.keys()-a.keys())),'changed':{k:allow_difference(a[k],b[k]) for k in a.keys()&b.keys() if a[k]!=b[k]}}
+
+def allow_inventory_require(routes,expected):
+    row=allow_inventory_diff(routes,expected)
+    if any(row.values()):raise RuntimeError('Route method contract mismatch')
+    return True
+
+def allow_inventory_digest(expected):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(allow_inventory_policy(expected),sort_keys=True).encode()).hexdigest()
+
+def allow_route_methods(routes,path):
+    return parse_allow(allow_route_inventory(routes).get(path,''))
+
+def allow_route_paths(routes,method):
+    allow_header([method])
+    return tuple(k for k,v in allow_route_inventory(routes).items() if allows_method(v,method))
+
+def allow_route_method_counts(routes):
+    from collections import Counter
+    return dict(Counter(m for v in allow_route_inventory(routes).values() for m in parse_allow(v)))
+
+def allow_route_require_methods(routes,path,methods):
+    rows=allow_route_inventory(routes)
+    if path not in rows:raise LookupError('Route missing')
+    return allow_require_all(rows[path],methods)
+
+def allow_route_forbid_methods(routes,path,methods):
+    rows=allow_route_inventory(routes)
+    if path not in rows:raise LookupError('Route missing')
+    if allow_intersection(rows[path],allow_header(methods)):raise ValueError('Forbidden method')
+    return True
+
+def allow_route_release_report(routes,expected):
+    row=allow_inventory_diff(routes,expected)
+    return {'ready':not any(row.values()),**row}

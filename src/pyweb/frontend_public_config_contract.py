@@ -113,3 +113,69 @@ def public_config_require_unchanged(previous,current,*,allowed,**options):
 def public_config_response_checked(values,schema,*,max_bytes=16384):
     data=typed_public_values(values,schema,max_bytes=max_bytes)
     return public_config_response(data,allowed=list(schema),max_bytes=max_bytes)
+
+def public_config_rules(rules):
+    if not isinstance(rules,dict):raise ValueError("Expected rules")
+    public_names(rules)
+    result={}
+    for name,row in rules.items():
+        if not isinstance(row,dict) or set(row)-{"type","check","default"} or row.get("type") not in (str,int,float,bool,type(None)):raise ValueError("Invalid rule")
+        if "check" in row and not callable(row["check"]):raise ValueError("Invalid check")
+        if "default" in row and type(row["default"]) is not row["type"]:raise ValueError("Invalid default")
+        result[name]=dict(row)
+    return result
+
+def public_config_rule_values(values,rules):
+    rules=public_config_rules(rules)
+    return {k:values[k] if k in values else v["default"] for k,v in rules.items()}
+
+def public_config_validate_rules(values,rules,*,max_bytes=16384):
+    from .orm_tools import sync_call
+    rules=public_config_rules(rules);data=public_config_rule_values(values,rules)
+    data=typed_public_values(data,{k:v["type"] for k,v in rules.items()},max_bytes=max_bytes)
+    for key,row in rules.items():
+        if "check" in row and sync_call(row["check"],data[key]) is not True:raise ValueError("Public configuration constraint failed")
+    return data
+
+def public_config_rule_report(values,rules):
+    rules=public_config_rules(rules)
+    return {"missing":tuple(k for k,v in rules.items() if k not in values and "default" not in v),"defaulted":tuple(k for k,v in rules.items() if k not in values and "default" in v)}
+
+def public_config_rule_manifest(values,rules,**options):
+    data=public_config_validate_rules(values,rules,**options)
+    return public_config_manifest(data,allowed=data,**options)
+
+def public_config_rule_response(values,rules,**options):
+    data=public_config_validate_rules(values,rules,**options)
+    return public_config_response(data,allowed=data,**options)
+
+def public_config_rule_changes(previous,current):
+    a,b=map(public_config_rules,(previous,current))
+    return {"removed":tuple(sorted(a.keys()-b.keys())),"required_added":tuple(sorted(k for k in b.keys()-a.keys() if "default" not in b[k])),"type_changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]["type"] is not b[k]["type"]))}
+
+def public_config_require_compatible_rules(previous,current):
+    report=public_config_rule_changes(previous,current)
+    if any(report.values()):raise ValueError("Incompatible public config rules")
+    return report
+
+def public_config_environment_values(environ,rules):
+    rules=public_config_rules(rules);result={}
+    for k,row in rules.items():
+        if k not in environ:continue
+        value=environ[k];kind=row["type"]
+        if not isinstance(value,str):raise ValueError("Expected environment string")
+        if kind is str:result[k]=value
+        elif kind is bool:
+            if value not in ("true","false"):raise ValueError("Invalid boolean")
+            result[k]=value=="true"
+        else:
+            result[k]=json.loads(value)
+    return public_config_validate_rules(result,rules)
+
+def public_config_rule_router(values,rules,*,max_bytes=16384):
+    from fastapi import APIRouter
+    data=public_config_validate_rules(values,rules,max_bytes=max_bytes)
+    router=APIRouter()
+    @router.get("/frontend/config")
+    def configuration():return public_config_response(data,allowed=data,max_bytes=max_bytes)
+    return router

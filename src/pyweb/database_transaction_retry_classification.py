@@ -119,3 +119,64 @@ def run_retry_transaction(db,callback,*,attempts=3,base=.05,cap=1.0,maximum_wait
             result=retry_budget_decision(exc,db.engine.dialect.name,attempt=attempt,max_attempts=attempts,spent=spent,maximum_wait=maximum_wait,base=base,cap=cap)
             if not result['retry']: raise
             wait(result['delay']);spent+=result['delay']
+
+def retry_policy_document(*,attempts=3,base=.05,cap=1.0,maximum_wait=10,retry_lock_unavailable=False):
+    from math import isfinite
+    retry_schedule(attempts,base=base,cap=cap)
+    if type(maximum_wait) not in (int,float) or not isfinite(maximum_wait) or maximum_wait<0 or type(retry_lock_unavailable) is not bool: raise ValueError('Invalid retry policy')
+    return {'attempts':attempts,'base':base,'cap':cap,'maximum_wait':maximum_wait,'retry_lock_unavailable':retry_lock_unavailable}
+
+def retry_policy_validate(document):
+    if not isinstance(document,dict) or set(document)!={'attempts','base','cap','maximum_wait','retry_lock_unavailable'}: raise ValueError('Invalid retry document')
+    return retry_policy_document(**document)
+
+def retry_policy_decision(error,dialect,document,*,attempt,spent=0):
+    from math import isfinite
+    p=retry_policy_validate(document)
+    if type(spent) not in (int,float) or not isfinite(spent) or spent<0: raise ValueError('Invalid elapsed wait')
+    row=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=p['attempts'],retry_lock_unavailable=p['retry_lock_unavailable'])
+    delay=retry_delay(attempt,base=p['base'],cap=p['cap']) if row['retry'] else 0
+    return {**row,'retry':row['retry'] and spent+delay<=p['maximum_wait'],'delay':delay}
+
+def retry_policy_wait_schedule(document):
+    p=retry_policy_validate(document);spent=0;rows=[]
+    for delay in retry_schedule(p['attempts'],base=p['base'],cap=p['cap']):
+        if spent+delay>p['maximum_wait']: break
+        rows.append(delay);spent+=delay
+    return tuple(rows)
+
+def retry_policy_attempt_capacity(document):
+    return 1+len(retry_policy_wait_schedule(document))
+
+def retry_policy_report(document):
+    p=retry_policy_validate(document);rows=retry_policy_wait_schedule(p)
+    return {'attempts':p['attempts'],'effective_attempts':1+len(rows),'wait_seconds':sum(rows)}
+
+def retry_policy_restrict(before,after):
+    a,b=map(retry_policy_validate,(before,after))
+    if b['attempts']>a['attempts'] or b['maximum_wait']>a['maximum_wait'] or b['retry_lock_unavailable'] and not a['retry_lock_unavailable']: raise ValueError('Retry expansion denied')
+    return b
+
+def run_policy_transaction(db,callback,document,*,sleep=None,on_retry=None):
+    import time
+    from .orm_tools import sync_call
+    p=retry_policy_validate(document)
+    if not callable(callback) or sleep is not None and not callable(sleep) or on_retry is not None and not callable(on_retry): raise TypeError('Invalid callbacks')
+    wait=time.sleep if sleep is None else sleep;spent=0
+    for attempt in range(1,p['attempts']+1):
+        try:
+            with db.transaction() as session: return sync_call(callback,session)
+        except DBAPIError as exc:
+            row=retry_policy_decision(exc,db.engine.dialect.name,p,attempt=attempt,spent=spent)
+            if not row['retry']: raise
+            if on_retry is not None: sync_call(on_retry,{'attempt':attempt,'reason':row['reason'],'delay':row['delay']})
+            sync_call(wait,row['delay']);spent+=row['delay']
+
+def retry_observation_report(rows):
+    from collections import Counter
+    if not isinstance(rows,(tuple,list)) or len(rows)>19 or any(not isinstance(v,dict) or set(v)!={'attempt','reason','delay'} or type(v['attempt']) is not int or not 1<=v['attempt']<=19 or v['reason'] not in ('serialization_failure','deadlock','lock_unavailable') or type(v['delay']) not in (int,float) or not 0<=v['delay']<=60 for v in rows): raise ValueError('Invalid observations')
+    return {'retries':len(rows),'reasons':dict(Counter(v['reason'] for v in rows)),'wait_seconds':sum(v['delay'] for v in rows)}
+
+def retry_observed_transaction(db,callback,document,*,sleep=None):
+    rows=[];value=run_policy_transaction(db,callback,document,sleep=sleep,on_retry=rows.append)
+    return {'value':value,'report':retry_observation_report(rows)}

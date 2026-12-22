@@ -250,3 +250,51 @@ class PersistentCheckpoints:
         from .orm_tools import sync_call
         if actor is None or not callable(authorize) or sync_call(authorize,actor,consumer) is not True:raise PermissionError("Checkpoint denied")
         return self.load(consumer)
+
+def checkpoint_lag_policy(limits):
+    if not isinstance(limits,dict) or not 1<=len(limits)<=1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<0 for k,v in limits.items()):raise ValueError('Invalid lag policy')
+    return dict(limits)
+
+def checkpoint_lag_violations(checkpoints,latest,limits):
+    limits=checkpoint_lag_policy(limits);rows=checkpoint_lag_report(checkpoints,latest)
+    if rows.keys()!=limits.keys():raise ValueError('Consumer inventory mismatch')
+    return {k:rows[k]-limits[k] for k in rows if rows[k]>limits[k]}
+
+def checkpoint_require_lag_budget(checkpoints,latest,limits):
+    rows=checkpoint_inventory(checkpoints)
+    if checkpoint_lag_violations(rows.values(),latest,limits):raise RuntimeError('Consumer lag exceeded')
+    return rows
+
+def checkpoint_lag_budget_report(checkpoints,latest,limits):
+    rows=checkpoint_inventory(checkpoints);violations=checkpoint_lag_violations(rows.values(),latest,limits)
+    return {'ready':not violations,'violations':violations,'lag':checkpoint_lag_report(rows.values(),latest)}
+
+def checkpoint_lag_priority(checkpoints,latest):
+    rows=checkpoint_lag_report(checkpoints,latest)
+    return tuple(sorted(rows,key=lambda k:(-rows[k],k)))
+
+def checkpoint_retention_safe(checkpoints,through,*,keep=0):
+    if type(through) is not int or through<0:raise ValueError('Invalid retention offset')
+    floor=checkpoint_retention_floor(checkpoints,keep=keep)
+    return floor is not None and through<=floor
+
+def checkpoint_require_retention(checkpoints,through,*,keep=0):
+    if not checkpoint_retention_safe(checkpoints,through,keep=keep):raise RuntimeError('Retention would remove pending events')
+    return through
+
+def checkpoint_inventory_digest(checkpoints):
+    import hashlib,json
+    rows=checkpoint_inventory(checkpoints)
+    return hashlib.sha256(json.dumps([rows[k].as_dict() for k in sorted(rows)],sort_keys=True).encode()).hexdigest()
+
+def checkpoint_inventory_verify(checkpoints,digest):
+    import hmac
+    rows=checkpoint_inventory(checkpoints)
+    if not isinstance(digest,str) or not hmac.compare_digest(checkpoint_inventory_digest(rows.values()),digest):raise ValueError('Checkpoint mismatch')
+    return rows
+
+def checkpoint_require_progress(before,after):
+    a,b=map(checkpoint_inventory,(before,after))
+    if a.keys()!=b.keys():raise ValueError('Consumer inventory changed')
+    report=checkpoint_fleet_changes(a.values(),b.values())
+    return report['advanced']
