@@ -148,3 +148,72 @@ class QuotaReservations:
 
     def report(self):
         with self._guard:return {**self._quota.report(),"pending":self.pending(),"available":self.remaining(),"reservations":len(self._reservations)}
+
+class TimedQuotaReservations(QuotaReservations):
+    def __init__(self,quota,*,clock=None):
+        from time import monotonic
+        super().__init__(quota)
+        self._clock=clock or monotonic
+        self._deadlines={}
+
+    def prune_expired(self):
+        with self._guard:
+            now=self._clock()
+            keys=tuple(k for k,v in self._deadlines.items() if v<=now)
+            for key in keys:self.cancel(key)
+            return keys
+
+    def reserve(self,size,*,ttl=60):
+        from math import isfinite
+        if type(ttl) not in (int,float) or not isfinite(ttl) or not 0<ttl<=86400:raise ValueError("Invalid lease TTL")
+        with self._guard:
+            self.prune_expired()
+            token=super().reserve(size);self._deadlines[token]=self._clock()+ttl
+            return token
+
+    def cancel(self,token):
+        with self._guard:
+            self._deadlines.pop(token,None)
+            return super().cancel(token)
+
+    def commit(self,token,actual_size):
+        with self._guard:
+            self.prune_expired()
+            if token not in self._deadlines:raise RuntimeError("Reservation expired or unknown")
+            quota=super().commit(token,actual_size);del self._deadlines[token]
+            return quota
+
+    def renew(self,token,ttl):
+        from math import isfinite
+        if type(ttl) not in (int,float) or not isfinite(ttl) or not 0<ttl<=86400:raise ValueError("Invalid lease TTL")
+        with self._guard:
+            self.prune_expired()
+            if token not in self._deadlines:raise RuntimeError("Reservation expired or unknown")
+            self._deadlines[token]=self._clock()+ttl
+            return self._deadlines[token]
+
+    def expires_in(self,token):
+        with self._guard:
+            self.prune_expired()
+            return max(0,self._deadlines[token]-self._clock()) if token in self._deadlines else None
+
+    def pending(self):
+        with self._guard:
+            self.prune_expired()
+            return super().pending()
+
+    def lease_inventory(self):
+        with self._guard:
+            self.prune_expired()
+            now=self._clock()
+            return tuple({"bytes":self._reservations[k],"expires_in":max(0,v-now)} for k,v in self._deadlines.items())
+
+    def next_expiry(self):
+        with self._guard:
+            self.prune_expired()
+            return min(self._deadlines.values(),default=None)
+
+    def resize(self,limit):
+        with self._guard:
+            self.prune_expired()
+            return super().resize(limit)
