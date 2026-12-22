@@ -146,3 +146,110 @@ def resolve_strict_sources(layers,allowed_sources):
     rows=tuple(islice(layers,101))
     if source_history_violations(rows,allowed_sources) or layer_required_sources(rows,allowed_sources):raise ValueError('Source contract failed')
     return resolve_layers(rows)
+
+def layer_inventory(layers):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    return tuple((name,dict(values)) for name,values in rows)
+
+def layer_validate_order(layers,expected):
+    rows=layer_inventory(layers)
+    if not isinstance(expected,(list,tuple)) or len(expected)>100 or tuple(n for n,_ in rows)!=tuple(expected): raise ValueError('Layer order mismatch')
+    return rows
+
+def layer_required_keys_by_source(layers,required):
+    policy=source_policy(required);rows=layer_inventory(layers);history=layer_history(rows)
+    return tuple(sorted(k for k,v in policy.items() if not v<=set(history.get(k,()))))
+
+def layer_require_history(layers,required):
+    rows=layer_inventory(layers)
+    if layer_required_keys_by_source(rows,required): raise ValueError('Required source history missing')
+    return resolve_layers(rows)
+
+def layer_override_budget(layers,*,maximum):
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError('Invalid override budget')
+    rows=layer_override_report(layers)
+    if len(rows)>maximum: raise ValueError('Override budget exceeded')
+    return rows
+
+def layer_source_document(layers):
+    rows=layer_inventory(layers);return {'order':tuple(n for n,_ in rows),'sources':resolve_layers(rows)[1],'history':layer_history(rows)}
+
+def layer_provenance_digest(layers):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(layer_source_document(layers),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def layer_require_digest(layers,expected):
+    import hmac,re
+    rows=layer_inventory(layers)
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(layer_provenance_digest(rows),expected): raise ValueError('Provenance mismatch')
+    return resolve_layers(rows)
+
+def layer_release_report(layers,*,required,protected=()):
+    rows=layer_inventory(layers);missing=layer_required_sources(rows,required);conflicts=layer_conflicts(rows,protected)
+    return {'missing_sources':missing,'protected_conflicts':conflicts,'ready':not missing and not conflicts}
+
+def layer_release_gate(layers,*,required,protected=()):
+    rows=layer_inventory(layers)
+    if not layer_release_report(rows,required=required,protected=protected)['ready']: raise ValueError('Configuration release denied')
+    return resolve_layers(rows)
+
+
+def layer_write_policy(policy):
+    if not isinstance(policy,Mapping) or not 1<=len(policy)<=100:raise ValueError("Invalid layer policy")
+    return source_policy(policy)
+
+def layer_write_violations(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows);policy=layer_write_policy(policy)
+    return {n:tuple(sorted(k for k in v if k not in policy.get(n,()))) for n,v in rows if n not in policy or not set(v)<=policy[n]}
+
+def layer_write_resolve(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101))
+    if layer_write_violations(rows,policy):raise PermissionError("Layer writes denied")
+    return resolve_layers(rows)
+
+def layer_write_report(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));bad=layer_write_violations(rows,policy)
+    return {"ready":not bad,"violations":bad,"provenance":provenance_report(rows)}
+
+def layer_write_add(layers,name,values,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101))+((name,dict(values)),)
+    layer_write_resolve(rows,policy)
+    return rows
+
+def layer_write_replace(layers,name,values,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    if name not in {n for n,_ in rows}:raise KeyError(name)
+    result=tuple((n,dict(values) if n==name else v) for n,v in rows)
+    layer_write_resolve(result,policy)
+    return result
+
+def layer_write_remove(layers,name,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    if name not in {n for n,_ in rows}:raise KeyError(name)
+    result=tuple((n,v) for n,v in rows if n!=name);layer_write_resolve(result,policy)
+    return result
+
+def layer_write_change_report(previous,current,policy):
+    from itertools import islice
+    a,b=(tuple(islice(v,101)) for v in (previous,current))
+    layer_write_resolve(a,policy);layer_write_resolve(b,policy)
+    return {"sources":layer_source_changes(a,b),"values":layer_value_changes(a,b)}
+
+def layer_write_authorized(layers,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    from itertools import islice
+    rows=tuple(islice(layers,101));layer_write_resolve(rows,policy)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n,k) is not True for n,v in rows for k in v):raise PermissionError("Layer denied")
+    return resolve_layers(rows)
+
+def layer_write_gate(load,policy):
+    from .orm_tools import sync_call
+    policy=layer_write_policy(policy)
+    return lambda:layer_write_report(sync_call(load),policy)["ready"]

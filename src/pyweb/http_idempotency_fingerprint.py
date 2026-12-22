@@ -160,3 +160,54 @@ def envelope_from_request_v2(request,body,*,principal,namespace='default'):
     elif isinstance(path,bytes): path=path.decode('ascii')
     else: raise ValueError('Invalid raw path')
     return envelope_v2(request.method,path,body,principal=principal,key=key,namespace=namespace,query=scope_query_string(request.scope))
+
+def idempotency_snapshot(status,body,headers=None,*,maximum=1048576):
+    if type(status) is not int or not 200<=status<=299 or not isinstance(body,bytes) or type(maximum) is not int or not 0<=len(body)<=maximum:raise ValueError("Invalid replay snapshot")
+    headers={} if headers is None else headers
+    allowed={"content-type","location","etag"}
+    if not isinstance(headers,dict) or any(not isinstance(k,str) or k.lower() not in allowed or not isinstance(v,str) or any(ord(c)<32 or ord(c)>126 for c in v) for k,v in headers.items()):raise ValueError("Unsafe replay header")
+    return {"status":status,"body":body,"headers":{k.lower():v for k,v in headers.items()}}
+
+def idempotency_snapshot_document(snapshot):
+    import base64
+    row=idempotency_snapshot(**snapshot)
+    return {**row,"body":base64.b64encode(row["body"]).decode("ascii")}
+
+def idempotency_snapshot_load(document):
+    import base64
+    if not isinstance(document,dict) or set(document)!={"status","body","headers"} or not isinstance(document["body"],str) or len(document["body"])>1400000:raise ValueError("Invalid document")
+    return idempotency_snapshot(document["status"],base64.b64decode(document["body"],validate=True),document["headers"])
+
+def idempotency_snapshot_digest(snapshot):
+    return hashlib.sha256(json.dumps(idempotency_snapshot_document(snapshot),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def idempotency_snapshot_response(snapshot,*,replayed):
+    from starlette.responses import Response
+    row=idempotency_snapshot(**snapshot)
+    return idempotency_replay_headers(Response(row["body"],status_code=row["status"],headers={**row["headers"],"Cache-Control":"no-store"}),replayed=replayed)
+
+def idempotency_record(envelope,snapshot):
+    return {"envelope":envelope_validate_v2(envelope),"snapshot":idempotency_snapshot_document(snapshot)}
+
+def idempotency_record_replay(record,envelope):
+    if not envelope_require_replay_v2(record["envelope"],envelope):raise ValueError("No replay")
+    return idempotency_snapshot_response(idempotency_snapshot_load(record["snapshot"]),replayed=True)
+
+def idempotency_claim_result(value):
+    if value not in ("claimed","busy","conflict"):raise ValueError("Invalid claim outcome")
+    return value
+
+def idempotency_execute(envelope,claim,complete,execute):
+    from .orm_tools import sync_call
+    from fastapi import HTTPException
+    envelope=envelope_validate_v2(envelope)
+    outcome=sync_call(claim,envelope)
+    if isinstance(outcome,dict):return idempotency_record_replay(outcome,envelope)
+    if idempotency_claim_result(outcome)!="claimed":raise HTTPException(409,"Idempotency request unavailable")
+    snapshot=idempotency_snapshot(**sync_call(execute))
+    if sync_call(complete,envelope,idempotency_record(envelope,snapshot)) is not True:raise RuntimeError("Idempotency completion conflict")
+    return idempotency_snapshot_response(snapshot,replayed=False)
+
+def idempotency_execution_service(claim,complete):
+    if not callable(claim) or not callable(complete):raise TypeError("Expected store adapters")
+    return lambda envelope,execute:idempotency_execute(envelope,claim,complete,execute)

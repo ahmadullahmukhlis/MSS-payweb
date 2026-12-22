@@ -6,7 +6,7 @@ def test_feature_1():
 
 def test_feature_2():
     G=GenerationTracker()
-    assert generation_require_current(G,{'a':0})=={'a':0}
+    assert generation_require_dependency_current(G,{'a':0})=={'a':0}
 
 def test_feature_3():
     G=GenerationTracker()

@@ -159,3 +159,54 @@ def action_diff_report(previous,current):
 def action_require_no_update_cascades(inventory):
     if action_update_cascades(inventory): raise ValueError('Unexpected update cascade')
     return action_contract(inventory)
+
+def action_snapshot(tables,*,schema=None):
+    if not isinstance(tables,dict) or not 1<=len(tables)<=100 or any(not isinstance(k,str) or not k for k in tables):raise ValueError("Invalid snapshot")
+    if schema is not None and (not isinstance(schema,str) or not schema):raise ValueError("Invalid schema")
+    return {"schema":schema,"tables":{k:action_inventory_document(v) for k,v in tables.items()}}
+
+def action_snapshot_validate(snapshot):
+    if not isinstance(snapshot,dict) or set(snapshot)!={"schema","tables"} or not isinstance(snapshot["tables"],dict):raise ValueError("Invalid snapshot")
+    return action_snapshot({k:action_inventory_from_document(v) for k,v in snapshot["tables"].items()},schema=snapshot["schema"])
+
+def action_snapshot_capture(db,tables,*,schema=None):
+    return action_snapshot(foreign_key_action_batch(db,tables,schema=schema),schema=schema)
+
+def action_snapshot_digest(snapshot):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(action_snapshot_validate(snapshot),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def action_snapshot_diff(previous,current):
+    a,b=map(action_snapshot_validate,(previous,current))
+    if a["schema"]!=b["schema"]:raise ValueError("Schema mismatch")
+    x,y=a["tables"],b["tables"]
+    return {"added":tuple(sorted(y.keys()-x.keys())),"removed":tuple(sorted(x.keys()-y.keys())),"changed":{k:action_diff_report(action_inventory_from_document(x[k]),action_inventory_from_document(y[k])) for k in sorted(x.keys()&y.keys()) if x[k]!=y[k]}}
+
+def action_snapshot_destructive(snapshot):
+    row=action_snapshot_validate(snapshot)
+    return {k:action_destructive_keys(action_inventory_from_document(v)) for k,v in row["tables"].items()}
+
+def action_snapshot_new_destructive(previous,current):
+    a,b=map(action_snapshot_validate,(previous,current))
+    if a["schema"]!=b["schema"]:raise ValueError("Schema mismatch")
+    result={}
+    for table,rows in b["tables"].items():
+        old=action_inventory_from_document(a["tables"].get(table,[]))
+        new=action_inventory_from_document(rows)
+        changed=tuple(k for k in action_destructive_keys(new) if old.get(k,{}).get("ondelete")!=new[k]["ondelete"])
+        if changed:result[table]=changed
+    return result
+
+def action_snapshot_require_no_new_destructive(previous,current):
+    if action_snapshot_new_destructive(previous,current):raise RuntimeError("New destructive referential actions")
+    return current
+
+def action_snapshot_report(snapshot):
+    row=action_snapshot_validate(snapshot)
+    return {"tables":len(row["tables"]),"keys":sum(len(v) for v in row["tables"].values()),"destructive":sum(map(len,action_snapshot_destructive(row).values())),"sha256":action_snapshot_digest(row)}
+
+def action_snapshot_verify(db,snapshot):
+    row=action_snapshot_validate(snapshot)
+    current=action_snapshot_capture(db,list(row["tables"]),schema=row["schema"])
+    if any(action_snapshot_diff(row,current).values()):raise RuntimeError("Referential action drift")
+    return current
