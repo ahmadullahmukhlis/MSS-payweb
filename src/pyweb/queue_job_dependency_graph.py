@@ -287,3 +287,61 @@ def schedule_capacity_lower_bound(graph,durations,capacity):
 
 def schedule_dependency_report(graph,durations):
     return {'duration':critical_path(graph,durations)['duration'],'work':schedule_total_work(graph,durations),'peak':schedule_parallel_peak(graph,durations),'critical':schedule_critical_jobs(graph,durations),'jobs':schedule_parallel_plan(graph,durations)}
+
+def graph_checkpoint_digest(run):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(run.checkpoint(),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def graph_checkpoint_envelope(run):
+    return {"checkpoint":run.checkpoint(),"digest":graph_checkpoint_digest(run)}
+
+def graph_checkpoint_verified(envelope):
+    import hmac
+    if not isinstance(envelope,dict) or set(envelope)!={"checkpoint","digest"}:raise ValueError("Invalid envelope")
+    run=JobGraphRun.restore(envelope["checkpoint"])
+    expected=envelope["digest"]
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(graph_checkpoint_digest(run),expected):raise ValueError("Checkpoint changed")
+    return run
+
+def graph_recover_interrupted(run,*,confirmed=False):
+    if confirmed is not True:raise PermissionError("Recovery confirmation required")
+    clone=JobGraphRun.restore(run.checkpoint())
+    interrupted=tuple(k for k,v in clone.states().items() if v=="running")
+    for key in interrupted:clone.fail(key)
+    return clone,interrupted
+
+def graph_retry_selection(run,jobs,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(jobs,(str,bytes)):raise ValueError("Invalid retry budget")
+    rows=tuple(islice(jobs,maximum+1));states=run.states()
+    if len(rows)>maximum or len(set(rows))!=len(rows) or any(states.get(k)!="failed" for k in rows):raise ValueError("Invalid retry selection")
+    return rows
+
+def graph_retry_many(run,jobs,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    rows=graph_retry_selection(run,jobs,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows):raise PermissionError("Retry denied")
+    for k in rows:run.retry(k)
+    return rows
+
+def graph_checkpoint_changes(previous,current):
+    if previous.graph!=current.graph:raise ValueError("Graph changed")
+    a,b=previous.states(),current.states()
+    return {k:{"previous":a[k],"current":b[k]} for k in a if a[k]!=b[k]}
+
+def graph_checkpoint_cas(run,save,expected):
+    from .orm_tools import sync_call
+    if not callable(save):raise TypeError("Expected compare-and-swap callback")
+    return sync_call(save,expected,graph_checkpoint_envelope(run)) is True
+
+def graph_ready_handlers(run,handlers,capacity):
+    if not isinstance(handlers,dict) or handlers.keys()!=run.graph.keys() or any(not callable(v) for v in handlers.values()):raise ValueError("Invalid handlers")
+    return {k:handlers[k] for k in run.candidates(capacity)}
+
+def graph_run_until_idle(run,handlers,*,capacity=1,max_steps=100):
+    if type(max_steps) is not int or not 1<=max_steps<=1000:raise ValueError("Invalid step budget")
+    result={}
+    for _ in range(max_steps):
+        if not graph_ready_handlers(run,handlers,capacity):break
+        result.update(run.execute_ready(handlers,capacity=capacity))
+    return {"results":result,"report":run.report()}
