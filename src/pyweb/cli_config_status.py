@@ -32,3 +32,56 @@ def show_cache_status(root=".",*,as_json=False,color_mode=None,stream=None):
         print(file=stream)
         print("Metadata only; cache contents and configuration values are not displayed.",file=stream)
     return int(result["status"]=="invalid" or result.get("owner_only") is False)
+
+def config_cache_source_inventory(root="."):
+    from itertools import islice
+    directory=Path(root)/"config"
+    rows=tuple(islice(directory.glob("*.json"),1001))
+    if len(rows)>1000:raise ValueError("Configuration inventory exceeds limit")
+    result={}
+    for path in rows:
+        metadata=path.lstat()
+        if not stat.S_ISREG(metadata.st_mode):raise ValueError("Nonregular configuration source")
+        result[path.name]={"size_bytes":metadata.st_size,"modified_ns":metadata.st_mtime_ns}
+    return dict(sorted(result.items()))
+
+def config_cache_source_changes(previous,current):
+    return {"added":tuple(sorted(current.keys()-previous.keys())),"removed":tuple(sorted(previous.keys()-current.keys())),"changed":tuple(sorted(k for k in previous.keys()&current.keys() if previous[k]!=current[k]))}
+
+def config_cache_source_digest(root="."):
+    import hashlib
+    return hashlib.sha256(json.dumps(config_cache_source_inventory(root),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def config_cache_metadata_policy(*,required=True,owner_only=True,max_bytes=1048576,require_fresh=True):
+    if any(type(v) is not bool for v in (required,owner_only,require_fresh)) or type(max_bytes) is not int or not 1<=max_bytes<=16777216:raise ValueError("Invalid cache policy")
+    return {"required":required,"owner_only":owner_only,"max_bytes":max_bytes,"require_fresh":require_fresh}
+
+def config_cache_metadata_issues(status,**policy):
+    p=config_cache_metadata_policy(**policy);issues=[]
+    if status["status"]=="uncached":
+        return ("missing",) if p["required"] else ()
+    if status["status"]!="cached":return ("invalid",)
+    if p["owner_only"] and status.get("owner_only") is not True:issues.append("permissions")
+    if not 0<status.get("size_bytes",0)<=p["max_bytes"]:issues.append("size")
+    if p["require_fresh"] and status.get("newer_source_files") is not False:issues.append("stale")
+    return tuple(issues)
+
+def config_cache_release_report(root=".",**policy):
+    status=cache_status(root);issues=config_cache_metadata_issues(status,**policy)
+    return {"ready":not issues,"issues":issues,"status":status}
+
+def require_config_cache_release(root=".",**policy):
+    report=config_cache_release_report(root,**policy)
+    if not report["ready"]:raise RuntimeError("Configuration cache release gate failed")
+    return report
+
+def config_cache_release_json(root=".",**policy):
+    return json.dumps(config_cache_release_report(root,**policy),sort_keys=True)
+
+def config_cache_source_verify(root,expected):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(config_cache_source_digest(root),expected):raise ValueError("Configuration source metadata changed")
+    return True
+
+def config_cache_release_exit_code(root=".",**policy):
+    return int(not config_cache_release_report(root,**policy)["ready"])
