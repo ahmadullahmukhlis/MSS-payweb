@@ -135,3 +135,58 @@ def quiet_dispatch_plan(policies,instant,send,defer,*,deadlines=None):
         if row["state"]=="ready": results[key]=sync_call(send,key)
         elif row["state"]=="deferred": results[key]=sync_call(defer,key,row["deliver_at"])
     return {"results":results,"expired":tuple(k for k,v in plans.items() if v["state"]=="expired")}
+
+def quiet_weekday_policy(policies,zone):
+    ZoneInfo(zone)
+    if not isinstance(policies,dict) or any(type(k) is not int or not 0<=k<=6 or not isinstance(v,QuietHours) or v.timezone!=zone for k,v in policies.items()):raise ValueError("Invalid weekday policy")
+    return {"zone":zone,"policies":dict(policies)}
+
+def quiet_weekday_active(policy,instant):
+    from datetime import timedelta
+    policy=quiet_weekday_policy(**policy)
+    if instant.utcoffset() is None:raise ValueError("Timezone required")
+    local=instant.astimezone(ZoneInfo(policy["zone"]));today=policy["policies"].get(local.weekday());yesterday=policy["policies"].get((local.weekday()-1)%7);t=local.time()
+    return bool(today and ((today.start<=t<today.end) if today.start<today.end else t>=today.start) or yesterday and yesterday.start>yesterday.end and t<yesterday.end)
+
+def quiet_weekday_next(policy,instant):
+    from datetime import timedelta,timezone
+    if not quiet_weekday_active(policy,instant):return instant
+    cursor=instant.astimezone(timezone.utc)
+    for _ in range(10081):
+        cursor+=timedelta(minutes=1)
+        if not quiet_weekday_active(policy,cursor):return cursor
+    raise RuntimeError("No availability within a week")
+
+def quiet_weekday_plan(policy,instant,*,deadline=None):
+    if deadline is not None and deadline.utcoffset() is None:raise ValueError("Timezone required")
+    candidate=quiet_weekday_next(policy,instant)
+    if deadline is not None and candidate>=deadline:return {"state":"expired","deliver_at":None}
+    return {"state":"deferred" if quiet_weekday_active(policy,instant) else "ready","deliver_at":candidate}
+
+def quiet_weekday_document(policy):
+    policy=quiet_weekday_policy(**policy)
+    return {"zone":policy["zone"],"policies":{str(k):quiet_hours_document(v) for k,v in policy["policies"].items()}}
+
+def quiet_weekday_load(document):
+    if not isinstance(document,dict) or set(document)!={"zone","policies"} or not isinstance(document["policies"],dict) or any(k not in "0123456" or len(k)!=1 for k in document["policies"]):raise ValueError("Invalid document")
+    return quiet_weekday_policy({int(k):quiet_hours_from_document(v) for k,v in document["policies"].items()},document["zone"])
+
+def quiet_weekday_changes(previous,current):
+    a,b=map(quiet_weekday_document,(previous,current))
+    return {"zone_changed":a["zone"]!=b["zone"],"days_changed":tuple(k for k in range(7) if a["policies"].get(str(k))!=b["policies"].get(str(k)))}
+
+def quiet_weekday_dispatch(policy,instant,send,defer,*,deadline=None):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(defer):raise TypeError("Expected callbacks")
+    plan=quiet_weekday_plan(policy,instant,deadline=deadline)
+    return sync_call(send) if plan["state"]=="ready" else sync_call(defer,plan["deliver_at"]) if plan["state"]=="deferred" else None
+
+def quiet_weekday_batch(policies,instant,*,deadlines=None):
+    if not isinstance(policies,dict) or len(policies)>1000:raise ValueError("Invalid inventory")
+    deadlines={} if deadlines is None else deadlines
+    if not isinstance(deadlines,dict) or not deadlines.keys()<=policies.keys():raise ValueError("Invalid deadlines")
+    return {k:quiet_weekday_plan(v,instant,deadline=deadlines.get(k)) for k,v in policies.items()}
+
+def quiet_weekday_report(policies,instant,**options):
+    from collections import Counter
+    return dict(Counter(v["state"] for v in quiet_weekday_batch(policies,instant,**options).values()))
