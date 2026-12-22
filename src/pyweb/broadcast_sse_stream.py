@@ -156,3 +156,65 @@ def bounded_sse_router(bus,current_user,authorize,**options):
         if user is None or await asyncio.to_thread(authorize,user,channel) is not True:raise HTTPException(403)
         return stream_response(bounded_stream_frames(bus,request,user,channel,authorize,cursor=request_cursor(request),**options))
     return router
+
+def sse_retry_frame(milliseconds):
+    if type(milliseconds) is not int or not 100<=milliseconds<=60000:raise ValueError("Invalid retry delay")
+    return f"retry: {milliseconds}\n\n".encode("ascii")
+
+def sse_named_frame(identity,event,payload,*,max_frame_bytes=65536):
+    import re
+    if not isinstance(event,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}",event):raise ValueError("Invalid event name")
+    raw=b"event: "+event.encode("ascii")+b"\n"+event_frame(identity,payload,max_frame_bytes=max_frame_bytes)
+    if len(raw)>max_frame_bytes:raise ValueError("Frame exceeds budget")
+    return raw
+
+def sse_frame_inventory(rows,after,*,limit=100,max_frame_bytes=65536):
+    rows=validate_poll_rows(rows,after,limit=limit)
+    return tuple((r["id"],sse_named_frame(r["id"],r["event"],r["payload"],max_frame_bytes=max_frame_bytes)) for r in rows)
+
+def sse_byte_budget(maximum):
+    if type(maximum) is not int or not 1<=maximum<=1073741824:raise ValueError("Invalid stream budget")
+    return maximum
+
+async def sse_bounded_bytes(frames,*,maximum):
+    maximum=sse_byte_budget(maximum);total=0
+    async for frame in frames:
+        if not isinstance(frame,bytes):raise TypeError("Expected bytes")
+        total+=len(frame)
+        if total>maximum:return
+        yield frame
+
+async def sse_observed_frames(frames,observe):
+    from inspect import isawaitable
+    if not callable(observe):raise TypeError("Expected observer")
+    count=total=0
+    try:
+        async for frame in frames:
+            count+=1;total+=len(frame);yield frame
+    finally:
+        result=observe({"frames":count,"bytes":total})
+        if isawaitable(result):await result
+
+def sse_budget_response(frames,*,maximum,observe=None):
+    source=sse_bounded_bytes(frames,maximum=maximum)
+    if observe is not None:source=sse_observed_frames(source,observe)
+    return stream_response(source)
+
+def sse_cursor_headers(cursor):
+    if type(cursor) is not int or not 0<=cursor<10**18:raise ValueError("Invalid cursor")
+    return {"Last-Event-ID":str(cursor)}
+
+def sse_stream_report(frames):
+    if not isinstance(frames,(tuple,list)) or len(frames)>1000 or any(not isinstance(v,bytes) for v in frames):raise ValueError("Invalid inventory")
+    return {"frames":len(frames),"bytes":sum(map(len,frames))}
+
+def sse_budget_router(bus,current_user,authorize,*,maximum=1048576,**options):
+    sse_byte_budget(maximum)
+    validate_bounded_stream_settings(options.get("interval",1),options.get("max_polls",300),options.get("max_events",10000),options.get("max_frame_bytes",65536))
+    if set(options)-{"interval","max_polls","max_events","max_frame_bytes"}:raise ValueError("Unknown settings")
+    router=APIRouter()
+    @router.get("/broadcast-stream/{channel}")
+    async def stream(channel:str,request:Request,user=Depends(current_user)):
+        if user is None or await asyncio.to_thread(authorize,user,channel) is not True:raise HTTPException(403)
+        return sse_budget_response(bounded_stream_frames(bus,request,user,channel,authorize,cursor=request_cursor(request),**options),maximum=maximum)
+    return router
