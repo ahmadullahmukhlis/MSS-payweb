@@ -116,3 +116,54 @@ def date_interval_split(interval,day):
     a,b=checked_interval(interval);d=parse_date(day)
     if not a<d<=b: raise ValueError('Split outside interval')
     return ((a,d-timedelta(days=1)),(d,b))
+
+def date_interval_missing(interval,covered):
+    rows=(checked_interval(interval),)
+    for cut in date_interval_merge_many(covered): rows=tuple(piece for row in rows for piece in date_interval_subtract(row,cut))
+    return rows
+
+def date_interval_clip_many(interval,covered):
+    bounds=checked_interval(interval)
+    return tuple(v for row in date_interval_merge_many(covered) if (v:=date_intersection(bounds,row)) is not None)
+
+def date_interval_require_covered(interval,covered):
+    if date_interval_missing(interval,covered): raise ValueError('Coverage incomplete')
+    return checked_interval(interval)
+
+def date_interval_coverage_report(interval,covered):
+    from fractions import Fraction
+    rows=date_interval_clip_many(interval,covered);total=date_count(*checked_interval(interval));days=date_interval_total_days(rows)
+    return {'days':total,'covered':days,'missing':total-days,'coverage':Fraction(days,total)}
+
+def date_interval_partition(interval,*,days=7,maximum=1000):
+    from datetime import timedelta
+    if type(days) is not int or days<1 or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid partition')
+    a,b=checked_interval(interval);count=date_count(a,b)
+    if (count+days-1)//days>maximum: raise ValueError('Partition exceeds budget')
+    return tuple((a+timedelta(days=i),a+timedelta(days=min(count-1,i+days-1))) for i in range(0,count,days))
+
+def date_interval_require_disjoint(intervals):
+    if not isinstance(intervals,(list,tuple)) or len(intervals)>1000: raise ValueError('Invalid inventory')
+    rows=tuple(sorted(map(checked_interval,intervals)))
+    if any(a[1]>=b[0] for a,b in zip(rows,rows[1:])): raise ValueError('Intervals overlap')
+    return rows
+
+def date_interval_overlap_days(left,right):
+    row=date_intersection(left,right)
+    return date_count(*row) if row else 0
+
+def date_interval_coverage_delta(interval,before,after):
+    a,b=(date_interval_coverage(interval,v) for v in (before,after))
+    return b-a
+
+def date_interval_require_fraction(interval,covered,minimum):
+    from fractions import Fraction
+    if isinstance(minimum,bool) or not isinstance(minimum,(int,float,str,Fraction)): raise ValueError('Invalid coverage threshold')
+    threshold=Fraction(str(minimum))
+    if not 0<=threshold<=1 or date_interval_coverage(interval,covered)<threshold: raise ValueError('Coverage below threshold')
+    return date_interval_coverage(interval,covered)
+
+def date_interval_missing_days(interval,covered,*,maximum=3660):
+    rows=date_interval_missing(interval,covered)
+    if type(maximum) is not int or not 1<=maximum<=10000 or date_interval_total_days(rows)>maximum: raise ValueError('Date budget exceeded')
+    return tuple(d for row in rows for d in date_range(*row,maximum=maximum))

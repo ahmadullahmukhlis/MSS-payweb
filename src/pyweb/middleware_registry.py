@@ -163,3 +163,52 @@ class MiddlewareRegistry:
     def groups_containing(self,middleware):
         middleware=_name(middleware)
         return tuple(name for name in self.groups() if self.group_contains(name,middleware))
+
+def middleware_order_policy(required=(),before=(),denied=()):
+    required=_selection(required);denied=_selection(denied)
+    if not isinstance(before,(list,tuple)) or len(before)>64:raise ValueError("Invalid order policy")
+    pairs=tuple(_selection(v) for v in before)
+    if any(len(v)!=2 or v[0]==v[1] for v in pairs) or set(required)&set(denied):raise ValueError("Invalid constraints")
+    return {"required":required,"before":pairs,"denied":denied}
+
+def middleware_order_report(registry,names,policy):
+    policy=middleware_order_policy(**policy);rows=registry.expand(names)
+    missing=tuple(k for k in policy["required"] if k not in rows)
+    denied=tuple(k for k in rows if k in policy["denied"])
+    violations=tuple((a,b) for a,b in policy["before"] if a not in rows or b not in rows or max(i for i,k in enumerate(rows) if k==a)>=rows.index(b))
+    return {"expanded":rows,"missing":missing,"denied":denied,"violations":violations,"ready":not (missing or denied or violations)}
+
+def middleware_order_require(registry,names,policy):
+    report=middleware_order_report(registry,names,policy)
+    if not report["ready"]:raise ValueError("Middleware policy rejected")
+    return report["expanded"]
+
+def middleware_order_compose(registry,app,names,policy):
+    return registry.compose(app,middleware_order_require(registry,names,policy))
+
+def middleware_order_group_report(registry,policies):
+    if not isinstance(policies,dict) or len(policies)>64:raise ValueError("Invalid group policies")
+    return {k:middleware_order_report(registry,[k],v) for k,v in policies.items()}
+
+def middleware_order_group_require(registry,policies):
+    report=middleware_order_group_report(registry,policies)
+    if any(not v["ready"] for v in report.values()):raise ValueError("Group policy rejected")
+    return report
+
+def middleware_order_replace(registry,name,members,policy):
+    previous=registry.members(name)
+    registry.replace_group(name,members)
+    try:middleware_order_require(registry,[name],policy)
+    except Exception:
+        registry.replace_group(name,previous);raise
+    return registry
+
+def middleware_order_missing(registry,names,policy):
+    return middleware_order_report(registry,names,policy)["missing"]
+
+def middleware_order_diff(registry,before,after):
+    a,b=registry.expand(before),registry.expand(after)
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":a!=b}
+
+def middleware_order_gate(registry,policies):
+    return lambda:all(v["ready"] for v in middleware_order_group_report(registry,policies).values())

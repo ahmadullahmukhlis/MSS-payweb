@@ -117,3 +117,95 @@ def statistics_from_documents(rows):
 def statistics_slo_report(rows,target,*,min_samples=1):
     rows=statistics_inventory(rows)
     return {'global':statistics_global(rows).as_dict(),'below_target':statistics_below_target(rows,target,min_samples=min_samples),'insufficient':statistics_low_samples(rows,min_samples)}
+
+def statistics_exact_rate(statistics):
+    if not isinstance(statistics,CacheStatistics): raise TypeError('Expected statistics')
+    from fractions import Fraction
+    return Fraction(statistics.hits,statistics.total) if statistics.total else None
+
+def statistics_window(previous,current):
+    return statistics_fleet_delta(previous,current)
+
+def statistics_miss_budget(statistics,target):
+    from fractions import Fraction
+    if not isinstance(statistics,CacheStatistics) or type(target) not in (int,float) or not 0<=target<=1: raise ValueError('Invalid target')
+    p=Fraction(str(target))
+    return statistics.total*(1-p)-statistics.misses
+
+def statistics_window_report(previous,current,target,*,min_samples=1):
+    rows=statistics_window(previous,current)
+    return {**statistics_slo_report(rows,target,min_samples=min_samples),'samples':{k:v.total for k,v in rows.items()}}
+
+def statistics_require_target(rows,target,*,min_samples=1):
+    report=statistics_slo_report(rows,target,min_samples=min_samples)
+    if report['below_target'] or report['insufficient']: raise RuntimeError('Cache SLO failed')
+    return report
+
+def statistics_target_transitions(before,after,target,*,min_samples=1):
+    a,b=map(statistics_inventory,(before,after));CacheStatistics().meets_target(target,min_samples=min_samples)
+    common=a.keys()&b.keys()
+    return {'regressed':tuple(sorted(k for k in common if a[k].meets_target(target,min_samples=min_samples) and not b[k].meets_target(target,min_samples=min_samples))),'recovered':tuple(sorted(k for k in common if not a[k].meets_target(target,min_samples=min_samples) and b[k].meets_target(target,min_samples=min_samples)))}
+
+def statistics_miss_contributors(rows):
+    rows=statistics_inventory(rows);total=sum(v.misses for v in rows.values())
+    from fractions import Fraction
+    return {k:Fraction(v.misses,total) if total else None for k,v in rows.items()}
+
+def statistics_merge_fleets(*inventories):
+    if not 1<=len(inventories)<=32: raise ValueError('Invalid fleets')
+    result={}
+    for fleet in inventories:
+        for k,v in statistics_inventory(fleet).items(): result[k]=result.get(k,CacheStatistics()).merge(v)
+    return statistics_inventory(result)
+
+def statistics_error_budget_report(rows,target):
+    return {k:statistics_miss_budget(v,target) for k,v in statistics_inventory(rows).items()}
+
+def statistics_window_require_target(previous,current,target,*,min_samples=1):
+    return statistics_require_target(statistics_window(previous,current),target,min_samples=min_samples)
+
+
+def observation_timestamp(value):
+    from math import isfinite
+    if type(value) not in (int,float) or not isfinite(value):raise ValueError("Invalid timestamp")
+    return value
+
+def observation_inventory(rows):
+    from itertools import islice
+    rows=tuple(islice(rows,10001))
+    if len(rows)>10000:raise ValueError("Observation budget exceeded")
+    for stamp,stats in rows:
+        observation_timestamp(stamp)
+        if not isinstance(stats,CacheStatistics):raise ValueError("Invalid counters")
+    if any(a[0]>=b[0] for a,b in zip(rows,rows[1:])):raise ValueError("Unordered observations")
+    return rows
+
+def observation_intervals(rows):
+    rows=observation_inventory(rows)
+    return tuple((a[0],b[0],b[1].delta(a[1])) for a,b in zip(rows,rows[1:]))
+
+def observation_window(rows,start,end):
+    observation_timestamp(start);observation_timestamp(end)
+    if start>=end:raise ValueError("Invalid window")
+    return tuple(r for r in observation_intervals(rows) if start<=r[0] and r[1]<=end)
+
+def observation_window_stats(rows,start,end):
+    return CacheStatistics.combine(r[2] for r in observation_window(rows,start,end))
+
+def observation_throughput(rows,start,end):
+    stats=observation_window_stats(rows,start,end)
+    return stats.total/(end-start)
+
+def observation_slo(rows,start,end,target,*,min_samples=1):
+    stats=observation_window_stats(rows,start,end)
+    return {"ready":stats.meets_target(target,min_samples=min_samples),"statistics":stats.as_dict()}
+
+def observation_regressions(rows,target):
+    CacheStatistics().meets_target(target)
+    return tuple((a,b) for a,b,s in observation_intervals(rows) if s.total and not s.meets_target(target))
+
+def observation_peak_interval(rows):
+    return max(observation_intervals(rows),key=lambda r:r[2].total/(r[1]-r[0]),default=None)
+
+def observation_documents(rows):
+    return tuple({"start":a,"end":b,**s.as_dict()} for a,b,s in observation_intervals(rows))
