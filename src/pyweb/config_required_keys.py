@@ -132,3 +132,51 @@ def config_typed_with_optional(values,required,optional,*,reject_unknown=True):
     if type(reject_unknown) is not bool: raise ValueError('Invalid unknown policy')
     if reject_unknown: config_require_known(values,combined)
     return {**typed_config(values,required),**config_optional(values,optional)}
+
+def config_rule_inventory(rules):
+    if not isinstance(rules,Mapping) or len(rules)>100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in rules.items()):raise ValueError("Invalid configuration rules")
+    return dict(rules)
+
+def config_rule_report(values,rules):
+    from .orm_tools import sync_call
+    if not isinstance(values,Mapping):raise ValueError("Invalid configuration")
+    return {k:sync_call(v,dict(values)) is True for k,v in config_rule_inventory(rules).items()}
+
+def config_rule_require(values,rules):
+    if not all(config_rule_report(values,rules).values()):raise ValueError("Configuration rule rejected")
+    return dict(values)
+
+def config_conditional_required(condition,keys):
+    from .orm_tools import sync_call
+    from itertools import islice
+    if not callable(condition) or isinstance(keys,str):raise ValueError("Invalid conditional rule")
+    keys=tuple(islice(keys,1001));config_missing({},keys)
+    return lambda values:sync_call(condition,values) is False or not config_missing(values,keys)
+
+def config_exclusive_rule(keys):
+    from itertools import islice
+    if isinstance(keys,str):raise ValueError("Expected keys")
+    keys=tuple(islice(keys,1001));config_missing({},keys)
+    return lambda values:len(config_present(values,keys))<=1
+
+def config_at_least_one_rule(keys):
+    from itertools import islice
+    if isinstance(keys,str):raise ValueError("Expected keys")
+    keys=tuple(islice(keys,1001));config_missing({},keys)
+    return lambda values:bool(config_present(values,keys))
+
+def config_typed_rules(values,required,optional,rules):
+    result=config_typed_with_optional(values,required,optional)
+    return config_rule_require(result,rules)
+
+def config_rule_failures(values,rules):
+    return tuple(k for k,v in config_rule_report(values,rules).items() if not v)
+
+def config_rule_fleet(configurations,rules):
+    if not isinstance(configurations,dict) or len(configurations)>100:raise ValueError("Invalid configuration fleet")
+    return {k:config_rule_failures(v,rules) for k,v in configurations.items()}
+
+def config_rule_gate(load,rules):
+    from .orm_tools import sync_call
+    rules=config_rule_inventory(rules)
+    return lambda:not config_rule_failures(sync_call(load),rules)
