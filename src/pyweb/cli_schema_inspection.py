@@ -40,3 +40,48 @@ def show_schema(engine,*,schema=None,table=None,as_json=False,color_mode=None,st
         show_records("Indexes",("Index","Columns","Unique"),[{"Index":i["name"] or "(unnamed)","Columns":", ".join(str(c) for c in i["columns"]),"Unique":i["unique"]} for i in data["indexes"]],color_mode=color_mode,stream=stream)
         show_records("Foreign keys",("Columns","Target","Target columns"),[{"Columns":", ".join(f["columns"]),"Target":((f["target_schema"]+".") if f["target_schema"] else "")+str(f["target_table"]),"Target columns":", ".join(f["target_columns"])} for f in data["foreign_keys"]],color_mode=color_mode,stream=stream)
     return 0
+
+def schema_table_selection(engine,*,schema=None,tables=None):
+    available=database_schema(engine,schema=schema)["tables"]
+    if tables is None:
+        return tuple(sorted(available))
+    if isinstance(tables,str):
+        raise ValueError("table selection must be a sequence")
+    names=tuple(dict.fromkeys(tables))
+    if set(names)-set(available):
+        raise ValueError("unknown table")
+    return tuple(sorted(names))
+
+def schema_metadata_snapshot(engine,*,schema=None,tables=None):
+    names=schema_table_selection(engine,schema=schema,tables=tables)
+    return {name:database_schema(engine,schema=schema,table=name) for name in names}
+
+def schema_column_inventory(snapshot):
+    return {name:tuple(sorted(column["name"] for column in info["columns"])) for name,info in snapshot.items()}
+
+def schema_snapshot_digest(snapshot):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(snapshot,sort_keys=True,default=str).encode()).hexdigest()
+
+def schema_snapshot_changes(before,after):
+    return {"added":tuple(sorted(set(after)-set(before))),"removed":tuple(sorted(set(before)-set(after))),"changed":tuple(sorted(name for name in set(before)&set(after) if before[name]!=after[name]))}
+
+def schema_column_changes(before,after):
+    old=schema_column_inventory(before)
+    new=schema_column_inventory(after)
+    return {name:{"added":tuple(sorted(set(new.get(name,()))-set(old.get(name,())))),"removed":tuple(sorted(set(old.get(name,()))-set(new.get(name,()))))} for name in sorted(set(old)|set(new)) if old.get(name)!=new.get(name)}
+
+def schema_snapshot_summary(snapshot):
+    return {"tables":len(snapshot),"columns":sum(len(info["columns"]) for info in snapshot.values()),"digest":schema_snapshot_digest(snapshot)}
+
+def require_schema_snapshot(before,after):
+    if any(schema_snapshot_changes(before,after).values()):
+        raise ValueError("schema snapshot drift")
+    return after
+
+def schema_snapshot_json(snapshot):
+    import json
+    return json.dumps(snapshot,sort_keys=True,default=str)
+
+def schema_snapshot_exit_code(before,after):
+    return int(any(schema_snapshot_changes(before,after).values()))
