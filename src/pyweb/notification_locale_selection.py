@@ -158,3 +158,81 @@ def localized_render(payloads,preferences,render,*,default):
     from copy import deepcopy
     result=localized_payload(payloads,preferences,default=default)
     return {"locale":result["locale"],"payload":render(deepcopy(result["payload"]))}
+
+def locale_fallback_policy(available,default,overrides):
+    choices=locale_catalog(available);default=locale_require(default,choices.values())
+    if not isinstance(overrides,dict) or len(overrides)>256:raise ValueError("Invalid overrides")
+    result={}
+    for key,value in overrides.items():
+        key=locale_key(key)
+        if key in result:raise ValueError("Duplicate override")
+        result[key]=locale_require(value,choices.values())
+    return {"available":tuple(choices.values()),"default":default,"overrides":result}
+
+def locale_policy_resolve(preferred,policy):
+    policy=locale_fallback_policy(**policy)
+    if preferred is not None:
+        for key in locale_chain(preferred):
+            if key in policy["overrides"]:return policy["overrides"][key]
+            match=locale_catalog(policy["available"]).get(key)
+            if match is not None:return match
+    return policy["default"]
+
+def locale_policy_preferences(preferences,policy):
+    from itertools import islice
+    policy=locale_fallback_policy(**policy)
+    if isinstance(preferences,(str,bytes)):raise ValueError("Expected preferences")
+    rows=tuple(islice(preferences,33))
+    if len(rows)>32:raise ValueError("Too many preferences")
+    choices=locale_catalog(policy["available"])
+    for preferred in rows:
+        for key in locale_chain(preferred):
+            if key in policy["overrides"]:return policy["overrides"][key]
+            if key in choices:return choices[key]
+    return policy["default"]
+
+def locale_policy_report(preferred,policy):
+    policy=locale_fallback_policy(**policy);result=locale_policy_resolve(preferred,policy)
+    reason="default"
+    if preferred is not None:
+        choices=locale_catalog(policy["available"])
+        for key in locale_chain(preferred):
+            if key in policy["overrides"]:reason="override";break
+            if key in choices:reason="exact" if key==locale_key(preferred) else "parent";break
+    return {"locale":result,"reason":reason}
+
+def locale_policy_payload(payloads,preferred,policy):
+    from copy import deepcopy
+    policy=locale_fallback_policy(**policy)
+    catalog=locale_payload_catalog(payloads,required=policy["available"])
+    value=locale_policy_resolve(preferred,policy)
+    return {"locale":value,"payload":deepcopy(catalog[locale_key(value)])}
+
+def locale_policy_batch(recipients,policy):
+    from itertools import islice
+    rows=tuple(islice(recipients,1001))
+    if len(rows)>1000:raise ValueError("Too many recipients")
+    result={}
+    for identity,preferred in rows:
+        if not isinstance(identity,str) or not identity or identity in result:raise ValueError("Invalid recipient")
+        result[identity]=locale_policy_report(preferred,policy)
+    return result
+
+def locale_policy_counts(recipients,policy):
+    from collections import Counter
+    return dict(Counter(r["locale"] for r in locale_policy_batch(recipients,policy).values()))
+
+def locale_policy_changes(previous,current):
+    a,b=map(lambda v:locale_fallback_policy(**v),(previous,current))
+    return {"default_changed":a["default"]!=b["default"],"locales":locale_changes(a["available"],b["available"]),"overrides_changed":tuple(sorted(k for k in a["overrides"].keys()|b["overrides"].keys() if a["overrides"].get(k)!=b["overrides"].get(k)))}
+
+def locale_policy_render(payloads,preferred,policy,render):
+    from .orm_tools import sync_call
+    row=locale_policy_payload(payloads,preferred,policy)
+    return {"locale":row["locale"],"payload":sync_call(render,row["payload"])}
+
+def locale_policy_require_override(policy,source):
+    policy=locale_fallback_policy(**policy)
+    key=locale_key(source)
+    if key not in policy["overrides"]:raise LookupError("Locale override missing")
+    return policy["overrides"][key]
