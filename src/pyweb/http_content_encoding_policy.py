@@ -201,3 +201,75 @@ def encode_negotiated_response(data,accept,headers=None,*,maximum=1048576,minimu
 def negotiation_report(value):
     options=acceptable_encodings(value)
     return {"acceptable":options,"selected":options[0] if options else None}
+
+def gzip_stream_limits(maximum,max_input,chunk_limit):
+    if any(type(v) is not int for v in (maximum,max_input,chunk_limit)) or not 0<=maximum<=16777216 or not 0<=max_input<=16777216 or not 1<=chunk_limit<=100000:raise ValueError("Invalid stream limits")
+    return maximum,max_input,chunk_limit
+
+def gzip_stream_decode(chunks,*,maximum=1048576,max_input=1048576,chunk_limit=10000):
+    import zlib
+    gzip_stream_limits(maximum,max_input,chunk_limit)
+    decoder=zlib.decompressobj(16+zlib.MAX_WBITS);total=0;output=bytearray()
+    for i,chunk in enumerate(chunks):
+        if i>=chunk_limit or not isinstance(chunk,bytes):raise ValueError("Invalid compressed chunk")
+        total+=len(chunk)
+        if total>max_input:raise ValueError("Compressed budget exceeded")
+        output.extend(decoder.decompress(chunk,maximum-len(output)+1))
+        if len(output)>maximum or decoder.unconsumed_tail or decoder.unused_data:raise ValueError("Decoded budget or framing rejected")
+    if not decoder.eof:raise ValueError("Incomplete gzip stream")
+    return bytes(output)
+
+def identity_stream_decode(chunks,*,maximum=1048576,chunk_limit=10000):
+    gzip_stream_limits(maximum,maximum,chunk_limit);output=bytearray()
+    for i,chunk in enumerate(chunks):
+        if i>=chunk_limit or not isinstance(chunk,bytes) or len(output)+len(chunk)>maximum:raise ValueError("Body budget exceeded")
+        output.extend(chunk)
+    return bytes(output)
+
+def encoded_stream_body(chunks,encoding,**limits):
+    kind=require_single_encoding(encoding,supported=("gzip","identity"))
+    if kind=="gzip":return gzip_stream_decode(chunks,**limits)
+    maximum=min(limits.get("maximum",1048576),limits.get("max_input",1048576))
+    return identity_stream_decode(chunks,maximum=maximum,chunk_limit=limits.get("chunk_limit",10000))
+
+def stream_digest(chunks,encoding,**limits):
+    import hashlib
+    return hashlib.sha256(encoded_stream_body(chunks,encoding,**limits)).hexdigest()
+
+def stream_verify_digest(chunks,encoding,expected,**limits):
+    import hashlib,hmac
+    if not isinstance(expected,str) or not re.fullmatch(r"[0-9a-f]{64}",expected):raise ValueError("Invalid digest")
+    data=encoded_stream_body(chunks,encoding,**limits)
+    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(),expected):raise ValueError("Digest mismatch")
+    return data
+
+def stream_decode_json(chunks,encoding,**limits):
+    import json
+    return json.loads(encoded_stream_body(chunks,encoding,**limits).decode("utf-8"))
+
+def stream_encoding_from_request(request):
+    values=request.headers.getlist("content-encoding")
+    rows=parse_encoding_headers(values,supported=("gzip","identity"))
+    return require_single_encoding(",".join(rows),supported=("gzip","identity"))
+
+def stream_decode_request(request,*,maximum=1048576,max_input=1048576,chunk_limit=10000):
+    from fastapi import HTTPException
+    gzip_stream_limits(maximum,max_input,chunk_limit)
+    async def read():
+        chunks=[];size=0
+        try:
+            kind=stream_encoding_from_request(request)
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if len(chunks)>=chunk_limit or size>max_input:raise HTTPException(413,"Body exceeds budget")
+                chunks.append(chunk)
+            return encoded_stream_body(chunks,kind,maximum=maximum,max_input=max_input,chunk_limit=chunk_limit)
+        except (ValueError,UnicodeError) as exc:raise HTTPException(400,"Invalid encoded body") from exc
+    return read()
+
+def stream_body_dependency(*,maximum=1048576,max_input=1048576,chunk_limit=10000):
+    from fastapi import Request
+    gzip_stream_limits(maximum,max_input,chunk_limit)
+    async def dependency(request:Request):
+        return await stream_decode_request(request,maximum=maximum,max_input=max_input,chunk_limit=chunk_limit)
+    return dependency
