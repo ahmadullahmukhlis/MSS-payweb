@@ -166,3 +166,53 @@ def conditional_require_applied(report):
 def conditional_replace_report(storage,name,data,expected,**options):
     if not isinstance(data,bytes): raise TypeError('Expected bytes')
     return conditional_transform_report(storage,name,expected,lambda _:data,**options)
+
+def validate_patches(patches,*,size,maximum=100):
+    if type(size) is not int or size<0 or type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(patches,(list,tuple)) or len(patches)>maximum:raise ValueError('Invalid patch plan')
+    rows=[]
+    for v in patches:
+        if not isinstance(v,(list,tuple)) or len(v)!=2:raise ValueError('Invalid patch')
+        offset,raw=v
+        if type(offset) is not int or offset<0 or not isinstance(raw,bytes) or not raw or offset+len(raw)>size:raise ValueError('Invalid patch bounds')
+        rows.append((offset,raw))
+    rows.sort(key=lambda v:v[0])
+    if any(a+len(raw)>b for (a,raw),(b,_) in zip(rows,rows[1:])):raise ValueError('Overlapping patches')
+    return tuple(rows)
+
+def apply_patches(data,patches):
+    if not isinstance(data,bytes):raise TypeError('Expected bytes')
+    rows=validate_patches(patches,size=len(data));result=bytearray(data)
+    for offset,raw in rows:result[offset:offset+len(raw)]=raw
+    return bytes(result)
+
+def patch_manifest(patches,*,size):
+    return tuple({'offset':offset,'bytes':len(raw),'sha256':object_version_token(raw)} for offset,raw in validate_patches(patches,size=size))
+
+def patch_manifest_digest(patches,*,size):
+    import json
+    return hashlib.sha256(json.dumps(patch_manifest(patches,size=size),sort_keys=True).encode()).hexdigest()
+
+def patch_require_manifest(patches,digest,*,size):
+    if not hmac.compare_digest(validate_digest(digest),patch_manifest_digest(patches,size=size)):raise ValueError('Patch manifest mismatch')
+    return validate_patches(patches,size=size)
+
+def patch_preview(data,patches):
+    updated=apply_patches(data,patches)
+    return {'expected':object_version_token(data),'next':object_version_token(updated),'changed_bytes':sum(a!=b for a,b in zip(data,updated)),'bytes':len(data)}
+
+def conditional_patch_many(storage,name,patches,expected,*,lock,max_bytes=1048576):
+    return conditional_transform_report(storage,name,expected,lambda data:apply_patches(data,patches),lock=lock,max_bytes=max_bytes)
+
+def conditional_patch_verified(storage,name,patches,expected,digest,*,lock,max_bytes=1048576):
+    def transform(data):
+        return apply_patches(data,patch_require_manifest(patches,digest,size=len(data)))
+    return conditional_transform_report(storage,name,expected,transform,lock=lock,max_bytes=max_bytes)
+
+def conditional_patch_authorized(storage,name,patches,expected,*,actor,authorize,lock,max_bytes=1048576):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True:raise PermissionError('Patch denied')
+    return conditional_patch_many(storage,name,patches,expected,lock=lock,max_bytes=max_bytes)
+
+def patch_inverse(data,patches):
+    if not isinstance(data,bytes):raise TypeError('Expected bytes')
+    return tuple((offset,data[offset:offset+len(raw)]) for offset,raw in validate_patches(patches,size=len(data)))
