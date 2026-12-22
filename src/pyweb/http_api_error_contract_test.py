@@ -11,3 +11,53 @@ def assert_error(response,*,status,code=None,forbidden_fields=()):
             stack.extend(value.values())
         elif isinstance(value,list):stack.extend(value)
     return payload
+
+def error_validation_map(response,*,status=422):
+    payload=assert_error(response,status=status);errors=payload.get('errors')
+    assert isinstance(errors,dict) and all(isinstance(k,str) and isinstance(v,list) and v and all(isinstance(m,str) for m in v) for k,v in errors.items()),'Invalid validation errors'
+    return errors
+
+def assert_error_fields(response,fields,*,status=422):
+    errors=error_validation_map(response,status=status)
+    assert set(errors)==set(fields),'Unexpected error fields'
+    return errors
+
+def assert_error_message(response,field,message,*,status=422):
+    errors=error_validation_map(response,status=status)
+    assert message in errors.get(field,()),'Missing validation message'
+    return errors
+
+def assert_error_media(response,*,problem=False):
+    media=response.headers.get('content-type','').split(';')[0].strip().lower()
+    assert media==('application/problem+json' if problem else 'application/json'),'Unexpected error media'
+    return response
+
+def assert_problem_detail(response,*,status,type_uri,title):
+    assert_error_media(response,problem=True);p=assert_error(response,status=status)
+    assert p.get('status')==status and p.get('type')==type_uri and p.get('title')==title,'Unexpected problem details'
+    return p
+
+def assert_error_private(response,*,status):
+    from .http_api_contract_testing import assert_private_response
+    assert_private_response(response)
+    return assert_error(response,status=status)
+
+def assert_error_no_text(response,*secrets, status):
+    p=assert_error(response,status=status)
+    assert all(isinstance(v,str) and v and v not in response.text for v in secrets),'Sensitive text exposed'
+    return p
+
+def assert_error_request_id(response,expected,*,status):
+    p=assert_error(response,status=status)
+    assert response.headers.get('x-request-id')==expected,'Unexpected request ID'
+    return p
+
+def assert_error_retry_after(response,*,minimum=0,status=429):
+    p=assert_error(response,status=status);raw=response.headers.get('retry-after','')
+    assert raw.isascii() and raw.isdigit() and int(raw)>=minimum,'Invalid retry delay'
+    return int(raw)
+
+def assert_error_challenge(response,scheme,*,status=401):
+    p=assert_error(response,status=status)
+    assert response.headers.get('www-authenticate','').split(' ',1)[0].lower()==scheme.lower(),'Unexpected authentication challenge'
+    return p

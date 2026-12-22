@@ -70,3 +70,53 @@ def mfa_readiness_router(auth,*,minimum=2):
         response.headers["Cache-Control"]="no-store"
         return mfa_readiness_report(mfa_snapshot(auth,user["id"]),minimum=minimum)
     return router
+
+def mfa_action_name(action):
+    if not isinstance(action,str) or not 1<=len(action)<=100 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-" for c in action):raise ValueError("Invalid action")
+    return action
+
+def mfa_freshness_policy(seconds):
+    if type(seconds) is not int or not 1<=seconds<=900:raise ValueError("Invalid freshness policy")
+    return seconds
+
+def mfa_proof_fresh(verified_at,now,*,maximum_age=120):
+    mfa_freshness_policy(maximum_age)
+    return type(verified_at) is int and type(now) is int and 0<=verified_at<=now and now-verified_at<=maximum_age
+
+def mfa_action_policy(actions):
+    if not isinstance(actions,dict) or not 1<=len(actions)<=100:raise ValueError("Invalid actions")
+    return {mfa_action_name(k):mfa_freshness_policy(v) for k,v in actions.items()}
+
+def mfa_action_age(actions,action):
+    policy=mfa_action_policy(actions)
+    if action not in policy:raise PermissionError("Action unavailable")
+    return policy[action]
+
+def mfa_require_enrolled(snapshot):
+    if recovery_readiness(snapshot)=="not_enrolled":raise PermissionError("MFA required")
+    return snapshot
+
+def mfa_require_fresh(auth,uid,action,*,actions,verify,now):
+    validate_user_id(uid);age=mfa_action_age(actions,action)
+    if not callable(verify):raise TypeError("Trusted verification callback required")
+    mfa_require_enrolled(mfa_snapshot(auth,uid))
+    # Callback must verify server-side proof bound to the current session and action.
+    if not mfa_proof_fresh(verify(uid,action),now,maximum_age=age):raise PermissionError("Fresh MFA proof required")
+    return uid
+
+def mfa_action_dependency(auth,action,*,actions,verify,clock):
+    from fastapi import HTTPException
+    mfa_action_age(actions,action)
+    if not callable(clock) or not callable(verify):raise TypeError("Trusted callbacks required")
+    def dependency(user=Depends(auth.current_user)):
+        try:mfa_require_fresh(auth,user["id"],action,actions=actions,verify=verify,now=clock())
+        except (PermissionError,ValueError,KeyError,TypeError):raise HTTPException(403,"Fresh MFA required") from None
+        return user
+    return dependency
+
+def mfa_action_execute(auth,uid,action,handler,*,actions,verify,now):
+    if not callable(handler):raise TypeError("Handler required")
+    return handler(mfa_require_fresh(auth,uid,action,actions=actions,verify=verify,now=now))
+
+def mfa_action_report(actions):
+    return tuple({"action":k,"maximum_age":v} for k,v in sorted(mfa_action_policy(actions).items()))

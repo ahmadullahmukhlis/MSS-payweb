@@ -170,3 +170,55 @@ def project_schema_batch(payloads,schema,*,maximum=100):
 def projection_admission_report(payload,schema):
     missing=projection_missing_required(payload,schema);unknown=projection_unknown_fields(payload,schema)
     return {'missing':missing,'unknown':unknown,'valid':not missing and not unknown}
+
+def typed_projection_contract(schema,types,transforms=None):
+    schema=projection_schema(**schema);transforms={} if transforms is None else transforms
+    if not isinstance(types,dict) or not types.keys()<=set(schema["fields"]) or any(not isinstance(v,type) for v in types.values()) or not isinstance(transforms,dict) or not transforms.keys()<=set(schema["fields"]) or any(not callable(v) for v in transforms.values()):raise ValueError("Invalid typed contract")
+    return {"schema":schema,"types":dict(types),"transforms":dict(transforms)}
+
+def typed_projection_validate(payload,contract):
+    contract=typed_projection_contract(**contract);row=project_schema(payload,contract["schema"])
+    if any(type(row[k]) is not t for k,t in contract["types"].items() if k in row):raise ValueError("Invalid event type")
+    return row
+
+def typed_projection_apply(payload,contract):
+    from .orm_tools import sync_call
+    contract=typed_projection_contract(**contract);row=typed_projection_validate(payload,contract)
+    return {k:sync_call(contract["transforms"][k],v) if k in contract["transforms"] else v for k,v in row.items()}
+
+def typed_projection_encode(payload,contract,*,maximum=65536):
+    import json
+    if type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError("Invalid budget")
+    raw=json.dumps(typed_projection_apply(payload,contract),allow_nan=False,separators=(",",":"),ensure_ascii=False).encode()
+    if len(raw)>maximum:raise ValueError("Projection exceeds budget")
+    return raw
+
+def typed_projection_batch(payloads,contract,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch")
+    rows=tuple(islice(payloads,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch too large")
+    return tuple(typed_projection_apply(v,contract) for v in rows)
+
+def typed_projection_report(payload,contract):
+    row=typed_projection_validate(payload,contract)
+    return {"included":tuple(row),"types":{k:type(v).__name__ for k,v in row.items()}}
+
+def typed_projection_registry(contracts):
+    if not isinstance(contracts,dict) or not 1<=len(contracts)<=100:raise ValueError("Invalid contracts")
+    return {k:typed_projection_contract(**v) for k,v in contracts.items()}
+
+def typed_projection_named(payload,contracts,name):
+    return typed_projection_apply(payload,typed_projection_registry(contracts)[name])
+
+def typed_projection_authorized(payload,contract,*,actor,authorize):
+    from .orm_tools import sync_call
+    row=typed_projection_validate(payload,contract)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in row):raise PermissionError("Projection denied")
+    return typed_projection_apply(row,contract)
+
+def typed_projection_handler(handler,contract):
+    from .orm_tools import sync_call
+    if not callable(handler):raise TypeError("Expected handler")
+    contract=typed_projection_contract(**contract)
+    return lambda payload:sync_call(handler,typed_projection_apply(payload,contract))
