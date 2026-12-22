@@ -95,3 +95,60 @@ def mail_batch_require_unique(items,*,maximum=100):
     rows=mail_batch_items(items,maximum=maximum)
     if len({v.recipient for v in rows})!=len(rows): raise ValueError('Duplicate recipient')
     return rows
+
+def mail_batch_byte_budget(items,*,maximum=100,maximum_bytes=1048576):
+    if type(maximum_bytes) is not int or not 1<=maximum_bytes<=10485760: raise ValueError('Invalid byte budget')
+    rows=mail_batch_items(items,maximum=maximum)
+    if sum(map(mail_item_bytes,rows))>maximum_bytes: raise ValueError('Batch byte budget exceeded')
+    return rows
+
+def mail_batch_chunk_budget(items,*,maximum=100,maximum_bytes=1048576,chunk_size=100):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1000 or type(maximum_bytes) is not int or not 1<=maximum_bytes<=10485760: raise ValueError('Invalid chunk policy')
+    rows=mail_batch_items(items,maximum=maximum);result=[];batch=[];size=0
+    for row in rows:
+        n=mail_item_bytes(row)
+        if n>maximum_bytes: raise ValueError('Item exceeds byte budget')
+        if batch and (len(batch)>=chunk_size or size+n>maximum_bytes): result.append(tuple(batch));batch=[];size=0
+        batch.append(row);size+=n
+    if batch: result.append(tuple(batch))
+    return tuple(result)
+
+def mail_batch_recipient_inventory(items,*,maximum=100):
+    rows=mail_batch_require_unique(items,maximum=maximum)
+    return tuple(v.recipient for v in rows)
+
+def mail_batch_require_recipients(items,expected,*,maximum=100):
+    rows=mail_batch_require_unique(items,maximum=maximum)
+    if not isinstance(expected,(list,tuple)) or len(expected)>maximum or len(set(expected))!=len(expected) or set(expected)!={v.recipient for v in rows}: raise ValueError('Recipient inventory mismatch')
+    return rows
+
+def mail_batch_subject_counts(items,*,maximum=100):
+    from collections import Counter
+    return dict(Counter(v.subject for v in mail_batch_items(items,maximum=maximum)))
+
+def mail_batch_admission_report(sender,items,*,maximum=100,maximum_bytes=1048576):
+    rows=mail_batch_byte_budget(items,maximum=maximum,maximum_bytes=maximum_bytes);prepare_mail_batch(sender,rows,maximum=maximum,maximum_bytes=maximum_bytes)
+    return {**mail_batch_report(rows,maximum=maximum),'remaining_bytes':maximum_bytes-sum(map(mail_item_bytes,rows))}
+
+def mail_batch_prepare_chunks(sender,items,*,maximum=100,maximum_bytes=1048576,chunk_size=100):
+    rows=mail_batch_require_unique(items,maximum=maximum);prepare_mail_batch(sender,rows,maximum=maximum,maximum_bytes=10485760)
+    return tuple(prepare_mail_batch(sender,group,maximum=maximum,maximum_bytes=maximum_bytes) for group in mail_batch_chunk_budget(rows,maximum=maximum,maximum_bytes=maximum_bytes,chunk_size=chunk_size))
+
+def mail_batch_dispatch_isolated(sender,items,send,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    if not callable(send): raise TypeError('Expected sender')
+    rows=mail_batch_authorized(sender,items,actor=actor,authorize=authorize,**limits);result=[]
+    for i,row in enumerate(rows):
+        try: value=sync_call(send,row)
+        except Exception as exc: result.append({'index':i,'ok':False,'error_type':type(exc).__name__})
+        else: result.append({'index':i,'ok':True,'value':value})
+    return tuple(result)
+
+def mail_batch_dispatch_report(outcomes):
+    if not isinstance(outcomes,(list,tuple)) or len(outcomes)>1000 or any(not isinstance(v,dict) or type(v.get('index')) is not int or v['index']!=i or type(v.get('ok')) is not bool for i,v in enumerate(outcomes)): raise ValueError('Invalid outcomes')
+    return {'count':len(outcomes),'succeeded':sum(v['ok'] for v in outcomes),'failed':tuple(v['index'] for v in outcomes if not v['ok'])}
+
+def mail_batch_require_dispatch(outcomes):
+    row=mail_batch_dispatch_report(outcomes)
+    if row['failed']: raise RuntimeError('Mail dispatch incomplete')
+    return row
