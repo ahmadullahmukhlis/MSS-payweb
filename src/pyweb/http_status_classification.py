@@ -120,3 +120,49 @@ def status_retry_plan(status,method,retry_after_value=None,*,now=None,maximum=60
     if type(maximum) is not int or not 1<=maximum<=86400: raise ValueError("Invalid retry budget")
     if not status_retry_method(status,method): return None
     return retry_delay(retry_after_value,fallback=1,now=now,maximum=maximum)
+
+def status_code_counts(statuses):
+    from collections import Counter
+    groups=status_groups(statuses)
+    return dict(Counter(v for values in groups.values() for v in values))
+
+def status_slo_policy(*,minimum_success=0.99,maximum_server_error=0.01,minimum_samples=1):
+    if any(type(v) not in (int,float) or not 0<=v<=1 for v in (minimum_success,maximum_server_error)) or type(minimum_samples) is not int or minimum_samples<1:raise ValueError('Invalid SLO')
+    return {'minimum_success':minimum_success,'maximum_server_error':maximum_server_error,'minimum_samples':minimum_samples}
+
+def status_slo_report(statuses,policy):
+    p=status_slo_policy(**policy);groups=status_histogram(statuses);n=sum(groups.values());success=groups.get('success',0);errors=groups.get('server_error',0)
+    issues=tuple(k for k,v in [('samples',n<p['minimum_samples']),('success',n and success/n<p['minimum_success']),('server_error',n and errors/n>p['maximum_server_error'])] if v)
+    return {'count':n,'success':success,'server_errors':errors,'issues':issues,'ready':not issues}
+
+def status_slo_require(statuses,policy):
+    r=status_slo_report(statuses,policy)
+    if not r['ready']:raise RuntimeError('HTTP service SLO failed')
+    return r
+
+def status_slo_fleet(inventory,policies):
+    if not isinstance(inventory,dict) or not isinstance(policies,dict) or inventory.keys()!=policies.keys() or len(inventory)>100:raise ValueError('Invalid service inventory')
+    return {k:status_slo_report(v,policies[k]) for k,v in inventory.items()}
+
+def status_slo_failed_services(inventory,policies):
+    return tuple(k for k,v in status_slo_fleet(inventory,policies).items() if not v['ready'])
+
+def status_retry_indices(statuses,method):
+    from itertools import islice
+    rows=tuple(islice(statuses,1001))
+    if len(rows)>1000:raise ValueError('Status budget exceeded')
+    return tuple(i for i,v in enumerate(rows) if status_retry_method(v,method))
+
+def status_require_class(status,expected):
+    if status_class(status)!=expected:raise ValueError('Unexpected status class')
+    return status
+
+def status_contract_batch(responses,*,method='GET'):
+    from itertools import islice
+    rows=tuple(islice(responses,1001))
+    if len(rows)>1000:raise ValueError('Response budget exceeded')
+    return tuple(status_response_report(v,method=method) for v in rows)
+
+def status_histogram_delta(before,after):
+    a,b=map(status_code_counts,(before,after))
+    return {k:b.get(k,0)-a.get(k,0) for k in sorted(a.keys()|b.keys()) if a.get(k,0)!=b.get(k,0)}

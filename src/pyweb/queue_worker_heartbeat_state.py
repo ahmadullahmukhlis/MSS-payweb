@@ -137,3 +137,49 @@ class HeartbeatRegistry:
 
     def require_alive(self,now,required):
         return heartbeat_require_alive(self.snapshot(),now,required)
+
+def heartbeat_freshness_policy(*,maximum_age,maximum_future_skew=timedelta(0)):
+    if any(not isinstance(v,timedelta) or v<timedelta(0) for v in (maximum_age,maximum_future_skew)):raise ValueError('Invalid freshness policy')
+    return {'maximum_age':maximum_age,'maximum_future_skew':maximum_future_skew}
+
+def heartbeat_freshness_state(heartbeat,now,policy):
+    p=heartbeat_freshness_policy(**policy);heartbeat.age(now)
+    if heartbeat.last_seen.astimezone(timezone.utc)-now.astimezone(timezone.utc)>p['maximum_future_skew']:return 'future'
+    if not heartbeat.is_alive(now):return 'expired'
+    return 'stale' if heartbeat.age(now)>p['maximum_age'] else 'fresh'
+
+def heartbeat_freshness_inventory(heartbeats,now,policy):
+    return {k:heartbeat_freshness_state(v,now,policy) for k,v in heartbeat_inventory(heartbeats).items()}
+
+def heartbeat_freshness_counts(heartbeats,now,policy):
+    from collections import Counter
+    return dict(Counter(heartbeat_freshness_inventory(heartbeats,now,policy).values()))
+
+def heartbeat_quorum_report(heartbeats,now,policy,*,minimum,required=()):
+    if type(minimum) is not int or minimum<1 or not isinstance(required,(list,tuple)):raise ValueError('Invalid quorum')
+    states=heartbeat_freshness_inventory(heartbeats,now,policy);fresh=tuple(k for k,v in states.items() if v=='fresh')
+    return {'ready':len(fresh)>=minimum and set(required)<=set(fresh),'fresh':fresh,'states':states,'deficit':max(0,minimum-len(fresh))}
+
+def heartbeat_quorum_require(heartbeats,now,policy,**options):
+    report=heartbeat_quorum_report(heartbeats,now,policy,**options)
+    if not report['ready']:raise RuntimeError('Worker quorum unavailable')
+    return report
+
+def heartbeat_freshness_changes(previous,current,now,policy):
+    a,b=(heartbeat_freshness_inventory(v,now,policy) for v in (previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def heartbeat_snapshot_digest(heartbeats):
+    import hashlib,json
+    rows=heartbeat_inventory(heartbeats)
+    return hashlib.sha256(json.dumps([heartbeat_document(rows[k]) for k in sorted(rows)],sort_keys=True).encode()).hexdigest()
+
+def heartbeat_snapshot_verify(heartbeats,digest):
+    import hmac
+    rows=heartbeat_inventory(heartbeats)
+    if not isinstance(digest,str) or not hmac.compare_digest(heartbeat_snapshot_digest(rows.values()),digest):raise ValueError('Snapshot mismatch')
+    return rows
+
+def heartbeat_registry_quorum(registry,now,policy,**options):
+    if not isinstance(registry,HeartbeatRegistry):raise TypeError('Expected registry')
+    return heartbeat_quorum_report(registry.snapshot(),now,policy,**options)

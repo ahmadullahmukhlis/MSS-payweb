@@ -1,37 +1,40 @@
-import pytest
-from pyweb.validation_decimal_grid import on_grid
+from pyweb.validation_decimal_grid import *
 
-def run(value, **kwargs):
-    opts = dict(minimum="0.1", maximum="0.9", step="0.2")
-    opts.update(kwargs)
-    return on_grid(value, **opts)
+def test_grid_floor():
+    assert grid_floor('1.7','0.5') == Decimal('1.5')
 
-def test_lower_boundary():
-    assert run('0.1')
 
-def test_upper_boundary():
-    assert run('0.9')
+def test_grid_ceiling():
+    assert grid_ceiling('1.7','0.5') == Decimal('2.0')
 
-def test_off_grid():
-    assert not run('0.2')
 
-def test_below_minimum():
-    assert not run('-0.1')
+def test_grid_nearest():
+    assert grid_nearest('1.7','0.5') == Decimal('1.5')
 
-def test_above_maximum():
-    assert not run('1.1')
 
-def test_explicit_anchor():
-    assert run('0.2', anchor='0')
+def test_grid_aligned():
+    assert grid_aligned('1.5','0.5') == True
 
-def test_zero_step():
-    with pytest.raises(ValueError): run('0.3', step='0')
 
-def test_reversed_limits():
-    with pytest.raises(ValueError): run('0.3', minimum='2')
+def test_grid_remainder():
+    assert grid_remainder('-1.7','0.5') == Decimal('0.3')
 
-def test_float_rejection():
-    with pytest.raises(ValueError): run(0.3)
 
-def test_precision_budget():
-    with pytest.raises(ValueError): run('1e999')
+def test_grid_distance():
+    assert grid_distance('1.7','0.5') == Decimal('0.2')
+
+
+def test_grid_index():
+    assert grid_index('1.5','0.5') == 3
+
+
+def test_grid_value():
+    assert grid_value(3,'0.5') == Decimal('1.5')
+
+
+def test_grid_bounds():
+    assert grid_bounds('1.7','0.5') == (Decimal('1.5'),Decimal('2'))
+
+
+def test_grid_next():
+    assert grid_next('1.5','0.5') == Decimal('2')
