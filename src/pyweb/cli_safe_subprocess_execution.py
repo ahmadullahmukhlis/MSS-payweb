@@ -65,3 +65,64 @@ def run_report(argv,**options):
         return {**exit_report(run_checked(argv,**options)),"timed_out":False,"seconds":time.monotonic()-start}
     except subprocess.TimeoutExpired:
         return {"success":False,"timed_out":True,"seconds":time.monotonic()-start}
+
+def subprocess_environment(values,allowed):
+    import re
+    if not isinstance(values,dict) or not isinstance(allowed,(tuple,list)) or len(allowed)>100 or len(set(allowed))!=len(allowed):raise ValueError("Invalid environment policy")
+    if any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",k) for k in allowed):raise ValueError("Invalid environment name")
+    result={}
+    for name in allowed:
+        if name not in values:continue
+        value=values[name]
+        if not isinstance(value,str) or len(value)>32768 or "\x00" in value:raise ValueError("Invalid environment value")
+        result[name]=value
+    return result
+
+def subprocess_policy_plan(argv,*,cwd,root,allowed,environment=None,environment_names=(),timeout=30):
+    return {**command_plan(argv,cwd=cwd,root=root,allowed=allowed,timeout=timeout),"env":subprocess_environment({} if environment is None else environment,environment_names)}
+
+def subprocess_execute_plan(plan):
+    import time
+    start=time.monotonic()
+    try:
+        result=subprocess.run(list(plan["argv"]),cwd=plan["cwd"],env=plan["env"],timeout=plan["timeout"],shell=False,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+        return {**exit_report(result.returncode),"timed_out":False,"seconds":time.monotonic()-start}
+    except subprocess.TimeoutExpired:
+        return {"success":False,"timed_out":True,"seconds":time.monotonic()-start}
+
+def subprocess_run_policy(argv,**options):
+    return subprocess_execute_plan(subprocess_policy_plan(argv,**options))
+
+def subprocess_require_policy(argv,**options):
+    report=subprocess_run_policy(argv,**options)
+    if not report["success"]:raise RuntimeError("Subprocess policy execution failed")
+    return report
+
+def subprocess_batch_plans(commands,*,maximum=20,total_timeout=300):
+    if not isinstance(commands,(tuple,list)) or type(maximum) is not int or not 1<=maximum<=100 or not 1<=len(commands)<=maximum:raise ValueError("Invalid command batch")
+    validate_timeout(total_timeout)
+    plans=tuple(subprocess_policy_plan(**row) for row in commands)
+    if sum(p["timeout"] for p in plans)>total_timeout:raise ValueError("Batch timeout budget exceeded")
+    return plans
+
+def subprocess_batch_run(commands,*,maximum=20,total_timeout=300,stop_on_failure=True):
+    if type(stop_on_failure) is not bool:raise ValueError("Invalid stop policy")
+    plans=subprocess_batch_plans(commands,maximum=maximum,total_timeout=total_timeout)
+    reports=[]
+    for plan in plans:
+        report=subprocess_execute_plan(plan);reports.append(report)
+        if stop_on_failure and not report["success"]:break
+    return {"reports":tuple(reports),"skipped":len(plans)-len(reports)}
+
+def subprocess_batch_summary(result):
+    reports=result["reports"];skipped=result["skipped"]
+    return {"success":bool(reports) and not skipped and all(r["success"] for r in reports),"completed":len(reports),"failed":sum(not r["success"] for r in reports),"skipped":skipped}
+
+def subprocess_redacted_plan(argv,**options):
+    plan=subprocess_policy_plan(argv,**options)
+    return {"executable":plan["argv"][0],"argument_count":len(plan["argv"])-1,"timeout":plan["timeout"],"environment_names":tuple(sorted(plan["env"]))}
+
+def subprocess_require_batch(commands,**options):
+    result=subprocess_batch_run(commands,**options)
+    if not subprocess_batch_summary(result)["success"]:raise RuntimeError("Command batch failed")
+    return result
