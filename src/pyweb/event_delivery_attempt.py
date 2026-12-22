@@ -116,3 +116,52 @@ def attempt_history_append(attempts,instant,*,succeeded=False,maximum_attempts=5
 def attempt_retry_history(attempts,now,*,deadline=None,**policy):
     rows=attempt_history(attempts)
     return attempt_retry_report(rows[-1],now,deadline=deadline,**policy) if rows else None
+
+def attempt_budget_policy(maximum_attempts=5,base_seconds=1,cap_seconds=60,elapsed_seconds=300):
+    if any(type(v) is not int for v in (maximum_attempts,base_seconds,cap_seconds,elapsed_seconds)) or not 1<=maximum_attempts<=100 or not 1<=base_seconds<=cap_seconds<=86400 or not 1<=elapsed_seconds<=604800:raise ValueError("Invalid retry budget")
+    return {"maximum_attempts":maximum_attempts,"base_seconds":base_seconds,"cap_seconds":cap_seconds,"elapsed_seconds":elapsed_seconds}
+
+def attempt_budget_deadline(attempts,policy):
+    rows=attempt_history(attempts);policy=attempt_budget_policy(**policy)
+    if not rows:raise ValueError("Expected attempt")
+    return rows[0].attempted_at.astimezone(timezone.utc)+timedelta(seconds=policy["elapsed_seconds"])
+
+def attempt_budget_plan(attempts,now,policy):
+    rows=attempt_history(attempts);policy=attempt_budget_policy(**policy)
+    deadline=attempt_budget_deadline(rows,policy)
+    if now.utcoffset() is None:raise ValueError("Aware clock required")
+    last=rows[-1]
+    retry=attempt_schedule(last,deadline=deadline,**{k:v for k,v in policy.items() if k!="elapsed_seconds"})
+    state="succeeded" if last.succeeded else "exhausted" if retry is None or now>=deadline else "ready" if now>=retry else "waiting"
+    return {"state":state,"retry_at":retry if state in ("ready","waiting") else None,"deadline":deadline,"next_attempt":last.attempt+1 if state in ("ready","waiting") else None}
+
+def attempt_budget_require(attempts,now,policy):
+    row=attempt_budget_plan(attempts,now,policy)
+    if row["state"]!="ready":raise RuntimeError("Retry not ready")
+    return row
+
+def attempt_budget_dispatch(attempts,now,policy,dispatch):
+    from .orm_tools import sync_call
+    row=attempt_budget_plan(attempts,now,policy)
+    return sync_call(dispatch,row["next_attempt"]) if row["state"]=="ready" else None
+
+def attempt_budget_fleet(histories,now,policy):
+    if not isinstance(histories,dict) or len(histories)>1000:raise ValueError("Invalid history inventory")
+    return {k:attempt_budget_plan(v,now,policy) for k,v in histories.items()}
+
+def attempt_budget_due(histories,now,policy,*,limit=100):
+    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
+    plans=attempt_budget_fleet(histories,now,policy)
+    return tuple(sorted((k for k,v in plans.items() if v["state"]=="ready"),key=lambda k:(plans[k]["deadline"],k)))[:limit]
+
+def attempt_budget_counts(histories,now,policy):
+    from collections import Counter
+    return dict(Counter(v["state"] for v in attempt_budget_fleet(histories,now,policy).values()))
+
+def attempt_budget_next(histories,now,policy):
+    return min((v["retry_at"] for v in attempt_budget_fleet(histories,now,policy).values() if v["retry_at"] is not None),default=None)
+
+def attempt_budget_authorized(histories,now,policy,dispatch,*,actor,authorize,limit=100):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError("Retry denied")
+    return {k:attempt_budget_dispatch(histories[k],now,policy,lambda n:sync_call(dispatch,k,n)) for k in attempt_budget_due(histories,now,policy,limit=limit) if sync_call(authorize,actor,k) is True}
