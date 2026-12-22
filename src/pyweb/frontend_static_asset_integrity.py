@@ -81,3 +81,48 @@ def asset_tag(name,manifest,*,prefix="/assets/"):
 def release_tags(names,manifest,*,prefix="/assets/"):
     names=validate_asset_names(names)
     return tuple(asset_tag(n,manifest,prefix=prefix) for n in names)
+
+def integrity_digest(manifest):
+    return hashlib.sha256(manifest_json(manifest).encode()).hexdigest()
+
+def integrity_snapshot(root,paths,**limits):
+    manifest=bounded_manifest(root,paths,**limits)
+    return {"manifest":manifest,"digest":integrity_digest(manifest)}
+
+def integrity_validate_snapshot(snapshot):
+    import hmac
+    if not isinstance(snapshot,dict) or set(snapshot)!={"manifest","digest"} or not isinstance(snapshot["digest"],str):raise ValueError("Invalid snapshot")
+    manifest=validate_manifest(snapshot["manifest"])
+    if not hmac.compare_digest(integrity_digest(manifest),snapshot["digest"]):raise ValueError("Invalid snapshot digest")
+    return manifest
+
+def integrity_verify_snapshot(root,snapshot,**limits):
+    return verify_assets(root,integrity_validate_snapshot(snapshot),**limits)
+
+def integrity_release_report(root,snapshot,**limits):
+    manifest=integrity_validate_snapshot(snapshot);mismatches=verify_assets(root,manifest,**limits)
+    return {"assets":len(manifest),"mismatches":mismatches,"valid":not mismatches}
+
+def integrity_require_snapshot(root,snapshot,**limits):
+    if integrity_verify_snapshot(root,snapshot,**limits):raise ValueError("Release integrity failed")
+    return True
+
+def integrity_select(manifest,names):
+    rows=validate_manifest(manifest)
+    return {k:rows[k] for k in validate_asset_names(names)}
+
+def integrity_preload_tag(name,manifest,*,prefix="/assets/"):
+    import re
+    name=validate_asset_names([name])[0]
+    if not isinstance(prefix,str) or not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)+",prefix):raise ValueError("Invalid prefix")
+    sri=validate_manifest(manifest)[name]
+    if name.endswith(".js"):return f'<link rel="modulepreload" href="{prefix+name}" integrity="{sri}" crossorigin="anonymous">'
+    if name.endswith(".css"):return f'<link rel="preload" as="style" href="{prefix+name}" integrity="{sri}" crossorigin="anonymous">'
+    raise ValueError("Unsupported preload asset")
+
+def integrity_preload_tags(names,manifest,**options):
+    return tuple(integrity_preload_tag(n,manifest,**options) for n in validate_asset_names(names))
+
+def integrity_release_changes(previous,current):
+    a,b=map(integrity_validate_snapshot,(previous,current))
+    return {**integrity_changes(a,b),"digest_changed":integrity_digest(a)!=integrity_digest(b)}

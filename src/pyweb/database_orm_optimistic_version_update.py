@@ -78,3 +78,65 @@ def version_update_status(session,model,identity,expected,*,version="version"):
 def version_update_etag(version):
     if type(version) is not int or not 0<=version<2**63:raise ValueError("Invalid version")
     return '"v'+str(version)+'"'
+
+def parse_version_etag(value):
+    import re
+    if not isinstance(value,str) or not (match:=re.fullmatch(r'"v(0|[1-9][0-9]{0,18})"',value)): raise ValueError('Invalid version tag')
+    version=int(match[1]);version_update_etag(version)
+    return version
+
+def version_if_match(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected header collection')
+    rows=tuple(islice(values,2))
+    if len(rows)!=1: raise ValueError('Exactly one If-Match required')
+    return parse_version_etag(rows[0])
+
+def version_current_etag(session,model,identity,*,version='version'):
+    current=version_read(session,model,identity,version=version)
+    if current is None: raise LookupError('Record missing')
+    return version_update_etag(current)
+
+def version_require_match(session,model,identity,tag,*,version='version'):
+    expected=parse_version_etag(tag)
+    if version_read(session,model,identity,version=version)!=expected: raise VersionConflict('Version mismatch')
+    return expected
+
+def version_update_if_match(session,model,identity,tag,values,*,allowed,version='version'):
+    expected=parse_version_etag(tag)
+    return version_update_etag(version_update_required(session,model,identity,expected,values,allowed=allowed,version=version))
+
+def version_http_precondition(values):
+    from fastapi import HTTPException
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise HTTPException(400,'Invalid If-Match')
+    rows=tuple(islice(values,2))
+    if not rows: raise HTTPException(428,'If-Match required')
+    try: return version_if_match(rows)
+    except ValueError: raise HTTPException(400,'Invalid If-Match') from None
+
+def version_http_update(session,model,identity,headers,values,*,allowed,version='version'):
+    from fastapi import HTTPException
+    expected=version_http_precondition(headers)
+    try: return version_update_etag(version_update_required(session,model,identity,expected,values,allowed=allowed,version=version))
+    except VersionConflict: raise HTTPException(412,'Precondition failed') from None
+
+def version_response_tag(response,version):
+    response.headers['ETag']=version_update_etag(version)
+    return response
+
+def version_batch_tags(results):
+    if not isinstance(results,(list,tuple)) or len(results)>500: raise ValueError('Invalid results')
+    rows={}
+    for identity,version in results:
+        if identity in rows: raise ValueError('Duplicate identity')
+        rows[identity]=version_update_etag(version)
+    return rows
+
+def version_batch_if_match(session,model,entries,*,allowed,version='version',maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=500: raise ValueError('Invalid batch limit')
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,dict) or set(v)!={'identity','etag','values'} for v in rows): raise ValueError('Invalid batch')
+    plan=({'identity':v['identity'],'expected':parse_version_etag(v['etag']),'values':v['values']} for v in rows)
+    return version_batch_tags(version_batch_apply(session,model,plan,allowed=allowed,version=version,maximum=maximum))
