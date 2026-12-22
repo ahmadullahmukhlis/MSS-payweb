@@ -60,3 +60,54 @@ def action_payload(payload,actions,origins,*,maximum=10):
     if not isinstance(payload,dict) or "actions" in payload: raise ValueError("Invalid payload")
     rows=action_trusted_inventory(actions,origins,maximum=maximum)
     return {**payload,"actions":list(action_documents(rows,maximum=maximum))}
+
+def action_path(action):
+    if not isinstance(action,NotificationAction): raise ValueError('Invalid action')
+    return urlsplit(action.url).path or '/'
+
+def action_require_path(action,prefixes):
+    from urllib.parse import unquote
+    if not isinstance(prefixes,(list,tuple)) or not prefixes or len(prefixes)>100 or any(not isinstance(p,str) or not p.startswith('/') or p.endswith('/') and p!='/' for p in prefixes): raise ValueError('Invalid path policy')
+    path=action_path(action)
+    decoded=unquote(path)
+    if decoded!=path or any(s in ('.','..') for s in path.split('/')) or '\\' in path or '//' in path: raise ValueError('Ambiguous path')
+    if not any(p=='/' or path==p or path.startswith(p+'/') for p in prefixes): raise PermissionError('Action path denied')
+    return action
+
+def action_require_no_fragment(action):
+    if urlsplit(action.url).fragment: raise ValueError('Action fragment denied')
+    return action
+
+def action_query_keys(action):
+    from urllib.parse import parse_qsl
+    return tuple(k for k,v in parse_qsl(urlsplit(action.url).query,keep_blank_values=True,max_num_fields=100))
+
+def action_require_query_keys(action,allowed):
+    if not isinstance(allowed,(tuple,list)) or len(allowed)>100 or any(not isinstance(k,str) for k in allowed): raise ValueError('Invalid query policy')
+    keys=action_query_keys(action)
+    if len(set(keys))!=len(keys) or not set(keys)<=set(allowed): raise PermissionError('Action query denied')
+    return action
+
+def action_checked_inventory(actions,origins,*,prefixes,query_keys=(),maximum=10):
+    rows=action_trusted_inventory(actions,origins,maximum=maximum)
+    return tuple(action_require_query_keys(action_require_no_fragment(action_require_path(v,prefixes)),query_keys) for v in rows)
+
+def action_checked_payload(payload,actions,origins,**policy):
+    if not isinstance(payload,dict) or 'actions' in payload: raise ValueError('Invalid payload')
+    rows=action_checked_inventory(actions,origins,**policy)
+    return {**payload,'actions':[v.as_dict() for v in rows]}
+
+def action_relabel_inventory(actions,labels,*,maximum=10):
+    rows=action_inventory(actions,maximum=maximum)
+    if not isinstance(labels,dict) or not labels.keys()<={v.label for v in rows}: raise ValueError('Unknown labels')
+    return action_inventory((v.with_label(labels.get(v.label,v.label)) for v in rows),maximum=maximum)
+
+def action_origin_groups(actions,*,maximum=10):
+    groups={}
+    for action in action_inventory(actions,maximum=maximum): groups.setdefault(action.origin(),[]).append(action.label)
+    return {k:tuple(v) for k,v in groups.items()}
+
+def action_require_unique_urls(actions,*,maximum=10):
+    rows=action_inventory(actions,maximum=maximum)
+    if len({v.url for v in rows})!=len(rows): raise ValueError('Duplicate URL')
+    return rows
