@@ -88,3 +88,53 @@ def show_checked_generated(paths,*,root,as_json=False,stream=None,color_mode=Non
 def generated_manifest(paths,*,root,max_bytes=10485760):
     rows=require_generated(paths,root=root);sizes=generated_sizes(rows,root=root);digests=generated_digests(rows,root=root,max_bytes=max_bytes)
     return {name:{'bytes':sizes[name],'sha256':digests[name]} for name in rows}
+
+def generated_python_files(paths,*,root):
+    return tuple(n for n in require_generated(paths,root=root) if n.endswith(".py"))
+
+def generated_python_source(path,*,root,max_bytes=1048576):
+    if type(max_bytes) is not int or not 1<=max_bytes<=16777216:raise ValueError("Invalid source budget")
+    name=require_generated([path],root=root)[0]
+    if not name.endswith(".py"):raise ValueError("Expected Python source")
+    with (Path(root).resolve()/name).open("rb") as stream:raw=stream.read(max_bytes+1)
+    if len(raw)>max_bytes:raise ValueError("Source exceeds budget")
+    return raw
+
+def generated_python_ast(path,*,root,max_bytes=1048576):
+    import ast
+    return ast.parse(generated_python_source(path,root=root,max_bytes=max_bytes),filename=str(path))
+
+def generated_syntax_report(paths,*,root):
+    result={}
+    for name in generated_python_files(paths,root=root):
+        try:generated_python_ast(name,root=root);result[name]={"valid":True}
+        except SyntaxError as error:result[name]={"valid":False,"line":error.lineno,"column":error.offset}
+    return result
+
+def require_generated_syntax(paths,*,root):
+    report=generated_syntax_report(paths,root=root)
+    if any(not r["valid"] for r in report.values()):raise ValueError("Generated Python syntax invalid")
+    return report
+
+def generated_definitions(path,*,root):
+    import ast
+    tree=generated_python_ast(path,root=root)
+    return tuple(n.name for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)))
+
+def generated_require_definitions(path,names,*,root):
+    actual=generated_definitions(path,root=root)
+    if not set(names)<=set(actual):raise ValueError("Required definition missing")
+    return actual
+
+def generated_manifest_changes(previous,current):
+    return {"added":tuple(sorted(current.keys()-previous.keys())),"removed":tuple(sorted(previous.keys()-current.keys())),"changed":tuple(sorted(k for k in previous.keys()&current.keys() if previous[k]!=current[k]))}
+
+def generated_verify_manifest(manifest,*,root):
+    if not isinstance(manifest,dict):raise ValueError("Invalid manifest")
+    current=generated_manifest(manifest,root=root)
+    return generated_manifest_changes(manifest,current)
+
+def generated_release_report(paths,*,root):
+    names=require_generated(paths,root=root)
+    syntax=require_generated_syntax(names,root=root)
+    return {"manifest":generated_manifest(names,root=root),"syntax":syntax,"count":len(names)}

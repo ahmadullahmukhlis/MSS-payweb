@@ -150,3 +150,50 @@ def run_savepoint_hooks(db,callback,*,maximum=100):
     if not callable(callback):raise TypeError("Expected callback")
     with savepoint_hook_transaction(db,maximum=maximum) as (session,hooks):
         return sync_call(callback,session,hooks)
+
+def commit_callback_entries(entries,*,maximum=100):
+    callbacks=CommitCallbacks(maximum);callbacks.register_many(entries)
+    return tuple(callbacks._callbacks.items())
+
+def commit_callback_plan(entries,*,maximum=100):
+    return tuple(k for k,_ in commit_callback_entries(entries,maximum=maximum))
+
+def commit_callback_run(entries,*,maximum=100):
+    from .orm_tools import sync_call
+    rows=commit_callback_entries(entries,maximum=maximum);result={}
+    for key,callback in rows:
+        try:result[key]={"ok":True,"result":sync_call(callback)}
+        except Exception as exc:result[key]={"ok":False,"error":type(exc).__name__}
+    return result
+
+def commit_callback_summary(results):
+    if not isinstance(results,dict) or any(type(v.get("ok")) is not bool for v in results.values()):raise ValueError("Invalid results")
+    return {"completed":tuple(k for k,v in results.items() if v["ok"]),"failed":tuple(k for k,v in results.items() if not v["ok"])}
+
+def commit_callback_require(results):
+    if commit_callback_summary(results)["failed"]:raise RuntimeError("Transaction committed; callback failure")
+    return results
+
+def commit_callback_transaction(db,operation,entries,*,maximum=100):
+    from .orm_tools import sync_call
+    rows=commit_callback_entries(entries,maximum=maximum)
+    with db.transaction() as session:value=sync_call(operation,session)
+    return {"committed":True,"result":value,"callbacks":commit_callback_run(rows,maximum=maximum)}
+
+def commit_callback_authorize(entries,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    rows=commit_callback_entries(entries,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k,_ in rows):raise PermissionError("Callback denied")
+    return rows
+
+def commit_callback_authorized_transaction(db,operation,entries,*,actor,authorize,maximum=100):
+    return commit_callback_transaction(db,operation,commit_callback_authorize(entries,actor=actor,authorize=authorize,maximum=maximum),maximum=maximum)
+
+def commit_callback_retry_plan(entries,results,*,maximum=100):
+    rows=dict(commit_callback_entries(entries,maximum=maximum))
+    if rows.keys()!=results.keys():raise ValueError("Callback inventory changed")
+    return tuple((k,rows[k]) for k in commit_callback_summary(results)["failed"])
+
+def commit_callback_transaction_report(result):
+    if result.get("committed") is not True:raise ValueError("Transaction not committed")
+    return {"committed":True,**commit_callback_summary(result["callbacks"])}

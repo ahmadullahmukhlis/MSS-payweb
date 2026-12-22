@@ -197,3 +197,58 @@ def history_window_outcome_report(history,name,**options):
     from collections import Counter
     rows=history_window(history,name,**options);counts=Counter(r['state'] for r in rows)
     return {'total':len(rows),'terminal':counts['completed']+counts['failed'],'running':counts['running'],'failed':counts['failed']}
+
+def history_sample_validate(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>1000:raise ValueError('Invalid sample')
+    seen=set()
+    for v in rows:
+        if not isinstance(v,dict) or set(v)!={'id','state','started','finished'} or not isinstance(v['id'],str) or not v['id'] or v['id'] in seen or v['state'] not in ('completed','failed','running') or type(v['started']) is not int or v['started']<0 or (v['finished'] is not None if v['state']=='running' else type(v['finished']) is not int or v['finished']<v['started']):raise ValueError('Invalid execution')
+        seen.add(v['id'])
+    return tuple(dict(v) for v in rows)
+
+def history_sample_percentile(rows,percentile):
+    from math import ceil
+    if type(percentile) not in (int,float) or not 0<percentile<=100:raise ValueError('Invalid percentile')
+    values=sorted(v['finished']-v['started'] for v in history_sample_validate(rows) if v['finished'] is not None)
+    return values[ceil(len(values)*percentile/100)-1] if values else None
+
+def history_slo_policy(*,minimum_success=1,maximum_p95=60,minimum_samples=1):
+    if type(minimum_success) not in (float,int) or not 0<=minimum_success<=1 or type(maximum_p95) is not int or maximum_p95<0 or type(minimum_samples) is not int or minimum_samples<1:raise ValueError('Invalid policy')
+    return {'minimum_success':minimum_success,'maximum_p95':maximum_p95,'minimum_samples':minimum_samples}
+
+def history_sample_slo(rows,policy):
+    p=history_slo_policy(**policy);rows=history_sample_validate(rows);terminal=[v for v in rows if v['finished'] is not None];ratio=sum(v['state']=='completed' for v in terminal)/len(terminal) if terminal else None;p95=history_sample_percentile(rows,95)
+    issues=tuple(k for k,v in [('samples',len(terminal)<p['minimum_samples']),('success',ratio is not None and ratio<p['minimum_success']),('duration',p95 is not None and p95>p['maximum_p95'])] if v)
+    return {'ready':not issues,'issues':issues,'terminal':len(terminal),'success_ratio':ratio,'p95':p95}
+
+def history_window_slo(history,name,policy,**options):
+    return history_sample_slo(history_window(history,name,**options),policy)
+
+def history_sample_require_slo(rows,policy):
+    r=history_sample_slo(rows,policy)
+    if not r['ready']:raise RuntimeError('Schedule SLO failed')
+    return r
+
+def history_sample_overlap(rows):
+    rows=history_sample_validate(rows);events=[]
+    for v in rows:
+        if v['finished'] is not None and v['finished']>v['started']:events.extend([(v['started'],1),(v['finished'],-1)])
+    active=peak=0
+    for _,delta in sorted(events):active+=delta;peak=max(peak,active)
+    return peak
+
+def history_sample_require_overlap(rows,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid capacity')
+    peak=history_sample_overlap(rows)
+    if peak>maximum:raise RuntimeError('Execution overlap exceeded')
+    return peak
+
+def history_sample_digest(rows):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(history_sample_validate(rows),sort_keys=True).encode()).hexdigest()
+
+def history_sample_verify(rows,digest):
+    import hmac
+    rows=history_sample_validate(rows)
+    if not isinstance(digest,str) or not hmac.compare_digest(history_sample_digest(rows),digest):raise ValueError('History mismatch')
+    return rows
