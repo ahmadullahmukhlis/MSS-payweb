@@ -187,3 +187,67 @@ def export_schema_from_document(document):
 def export_schema_digest(schema):
     import hashlib
     return hashlib.sha256(json.dumps(export_schema_document(schema),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def export_partition_plan(records,*,batch_size=100,max_rows=10000,max_bytes=10485760,max_line=65536):
+    if type(batch_size) is not int or not 1<=batch_size<=1000:raise ValueError('Invalid partition size')
+    rows=[];batch=[];size=0
+    for raw in bounded_records(records,max_rows=max_rows,max_bytes=max_bytes,max_line=max_line):
+        batch.append(raw);size+=len(raw)
+        if len(batch)==batch_size:rows.append(b''.join(batch));batch=[]
+    if batch:rows.append(b''.join(batch))
+    return tuple(rows)
+
+def export_partition_manifest(partitions):
+    import hashlib
+    if not isinstance(partitions,(list,tuple)) or len(partitions)>10000 or any(not isinstance(v,bytes) or not v or not v.endswith(b'\n') for v in partitions):raise ValueError('Invalid partitions')
+    return tuple({'index':i,'rows':v.count(b'\n'),'bytes':len(v),'sha256':hashlib.sha256(v).hexdigest()} for i,v in enumerate(partitions))
+
+def export_partition_report(partitions):
+    rows=export_partition_manifest(partitions)
+    return {'parts':len(rows),'rows':sum(v['rows'] for v in rows),'bytes':sum(v['bytes'] for v in rows),'manifest':rows}
+
+def export_partition_verify(partitions,manifest):
+    rows=export_partition_manifest(partitions)
+    if not isinstance(manifest,(list,tuple)) or tuple(manifest)!=rows:raise ValueError('Partition integrity mismatch')
+    return tuple(partitions)
+
+def export_partition_names(prefix,count):
+    import re
+    if not isinstance(prefix,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}',prefix) or type(count) is not int or not 0<=count<=10000:raise ValueError('Invalid partition names')
+    return tuple(f'{prefix}-{i:05d}.ndjson' for i in range(count))
+
+def export_partition_write(storage,prefix,partitions,manifest,*,overwrite=False):
+    if type(overwrite) is not bool:raise ValueError('Invalid overwrite policy')
+    rows=export_partition_verify(partitions,manifest);names=export_partition_names(prefix,len(rows))
+    return tuple(storage.put_stream(k,[v],max_bytes=len(v),overwrite=overwrite) for k,v in zip(names,rows))
+
+def export_partition_join(partitions,manifest,*,maximum=10485760):
+    rows=export_partition_verify(partitions,manifest)
+    if type(maximum) is not int or maximum<0 or sum(map(len,rows))>maximum:raise ValueError('Export exceeds budget')
+    return b''.join(rows)
+
+def export_partition_read(storage,prefix,manifest,*,max_bytes=10485760):
+    if not isinstance(manifest,(list,tuple)) or len(manifest)>10000 or type(max_bytes) is not int or max_bytes<0:raise ValueError('Invalid manifest')
+    names=export_partition_names(prefix,len(manifest));rows=[];total=0
+    for i,(name,entry) in enumerate(zip(names,manifest)):
+        if not isinstance(entry,dict) or entry.get('index')!=i or type(entry.get('bytes')) is not int or not 1<=entry['bytes']<=max_bytes-total:raise ValueError('Invalid partition size')
+        with storage.open_read(name) as stream:raw=stream.read(entry['bytes']+1)
+        if not isinstance(raw,bytes) or len(raw)!=entry['bytes']:raise ValueError('Partition size mismatch')
+        total+=len(raw);rows.append(raw)
+    return export_partition_verify(rows,manifest)
+
+def export_partition_authorized(storage,prefix,records,*,actor,authorize,batch_size=100,**limits):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize):raise PermissionError('Export denied')
+    def allowed():
+        for row in records:
+            if sync_call(authorize,actor,deepcopy(validate_export_record(row))) is not True:raise PermissionError('Export denied')
+            yield row
+    rows=export_partition_plan(allowed(),batch_size=batch_size,**limits)
+    return export_partition_write(storage,prefix,rows,export_partition_manifest(rows))
+
+def export_partition_checkpoint(partitions,completed):
+    manifest=export_partition_manifest(partitions)
+    if not isinstance(completed,(list,tuple)) or any(type(v) is not int or not 0<=v<len(manifest) for v in completed) or len(set(completed))!=len(completed):raise ValueError('Invalid checkpoint')
+    return {'manifest':manifest,'completed':tuple(sorted(completed)),'pending':tuple(i for i in range(len(manifest)) if i not in completed)}
