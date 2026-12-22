@@ -141,3 +141,50 @@ def projection_count_nulls(query,columns,*,maximum=1000):
 def projection_group_report(query,columns,*,key,maximum=1000):
     counts=projection_group_counts(query,columns,key=key,maximum=maximum)
     return {"groups":counts,"count":sum(counts.values()),"distinct":len(counts)}
+
+def composite_projection_fields(columns,keys):
+    if not isinstance(columns,(tuple,list)) or not isinstance(keys,(tuple,list)) or not 1<=len(keys)<=20 or len(set(keys))!=len(keys) or not set(keys)<=set(columns):raise ValueError("Invalid key fields")
+    return tuple(keys)
+
+def composite_projection_key(row,keys):
+    key=tuple(row[k] for k in keys)
+    if any(v is None for v in key):raise CardinalityError("Null key")
+    return key
+
+def composite_projection_index(rows,keys):
+    result={}
+    for row in rows:
+        key=composite_projection_key(row,keys)
+        if key in result:raise CardinalityError("Duplicate composite key")
+        result[key]=dict(row)
+    return result
+
+def composite_query_index(query,columns,keys,*,maximum=1000):
+    keys=composite_projection_fields(columns,keys)
+    return composite_projection_index(checked_projection(query,columns,maximum=maximum),keys)
+
+def composite_expected_inventory(expected,keys):
+    from itertools import islice
+    rows=tuple(islice(expected,10001))
+    if len(rows)>10000 or any(not isinstance(k,tuple) or len(k)!=len(keys) or any(v is None for v in k) for k in rows) or len(set(rows))!=len(rows):raise ValueError("Invalid expected inventory")
+    return rows
+
+def composite_projection_reconcile(rows,keys,expected):
+    expected=composite_expected_inventory(expected,keys);actual=composite_projection_index(rows,keys)
+    return {"missing":tuple(k for k in expected if k not in actual),"unexpected":tuple(k for k in actual if k not in expected)}
+
+def composite_projection_require(rows,keys,expected):
+    rows=tuple(rows);report=composite_projection_reconcile(rows,keys,expected)
+    if any(report.values()):raise CardinalityError("Composite inventory mismatch")
+    return rows
+
+def composite_projection_lookup(rows,keys,identity):
+    return composite_projection_index(rows,keys).get(identity)
+
+def composite_projection_changes(previous,current,keys):
+    a,b=map(lambda v:composite_projection_index(v,keys),(previous,current))
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def composite_query_reconcile(query,columns,keys,expected,*,maximum=1000):
+    keys=composite_projection_fields(columns,keys)
+    return composite_projection_reconcile(checked_projection(query,columns,maximum=maximum),keys,expected)
