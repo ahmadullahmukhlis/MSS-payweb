@@ -161,3 +161,54 @@ def fixed_rule(*,precision,scale):
 def fixed_minor_total(values,*,precision,scale):
     rows=precision_batch(values,precision=precision,scale=scale)
     return sum(to_minor_units(v,precision=precision,scale=scale) for v in rows)
+
+def fixed_weight_policy(weights):
+    if not isinstance(weights,(list,tuple)) or not 1<=len(weights)<=10000 or any(type(w) is not int or not 0<=w<=10**12 for w in weights) or not sum(weights): raise ValueError("Invalid weights")
+    return tuple(weights)
+
+def allocate_weighted_fixed(value,weights,*,precision,scale):
+    weights=fixed_weight_policy(weights)
+    units=to_minor_units(value,precision=precision,scale=scale);total=sum(weights);magnitude=abs(units)
+    parts=[divmod(magnitude*w,total) for w in weights]
+    alloc=[q for q,r in parts]
+    for i in sorted(range(len(parts)),key=lambda i:(-parts[i][1],i))[:magnitude-sum(alloc)]:alloc[i]+=1
+    return tuple(from_minor_units((-1 if units<0 else 1)*v,precision=precision,scale=scale) for v in alloc)
+
+def fixed_allocation_report(value,weights,*,precision,scale):
+    weights=fixed_weight_policy(weights)
+    rows=allocate_weighted_fixed(value,weights,precision=precision,scale=scale)
+    return {"weights":weights,"parts":rows,"minor_total":fixed_minor_total(rows,precision=precision,scale=scale)}
+
+def fixed_minmax(values,*,precision,scale):
+    rows=precision_batch(values,precision=precision,scale=scale)
+    if not rows:raise ValueError("Expected values")
+    return min(rows),max(rows)
+
+def fixed_mean_exact(values,*,precision,scale):
+    rows=precision_batch(values,precision=precision,scale=scale)
+    if not rows:raise ValueError("Expected values")
+    units=fixed_minor_total(rows,precision=precision,scale=scale);q,r=divmod(units,len(rows))
+    if r:raise ValueError("Mean loses precision")
+    return from_minor_units(q,precision=precision,scale=scale)
+
+def fixed_cumulative(values,*,precision,scale):
+    total=0;result=[]
+    for v in precision_batch(values,precision=precision,scale=scale):
+        total+=to_minor_units(v,precision=precision,scale=scale)
+        result.append(from_minor_units(total,precision=precision,scale=scale))
+    return tuple(result)
+
+def fixed_absolute(value,*,precision,scale):
+    return from_minor_units(abs(to_minor_units(value,precision=precision,scale=scale)),precision=precision,scale=scale)
+
+def fixed_negate(value,*,precision,scale):
+    return from_minor_units(-to_minor_units(value,precision=precision,scale=scale),precision=precision,scale=scale)
+
+def fixed_clamp(value,minimum,maximum,*,precision,scale):
+    a,b,c=(to_minor_units(v,precision=precision,scale=scale) for v in (value,minimum,maximum))
+    if b>c:raise ValueError("Reversed range")
+    return from_minor_units(max(b,min(a,c)),precision=precision,scale=scale)
+
+def fixed_reconcile(expected,parts,*,precision,scale):
+    wanted=to_minor_units(expected,precision=precision,scale=scale);actual=fixed_minor_total(parts,precision=precision,scale=scale)
+    return {"expected_minor":wanted,"actual_minor":actual,"difference_minor":wanted-actual,"balanced":wanted==actual}

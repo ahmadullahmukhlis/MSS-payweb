@@ -176,3 +176,60 @@ def query_category_gate(connection,limits,callback,*,maximum=10000):
     if not callable(callback): raise TypeError('Expected callback')
     with query_category_budget(connection,limits,maximum=maximum) as stats: result=sync_call(callback)
     return result,query_category_report(stats,limits)
+
+def query_latency_limit(value):
+    from math import isfinite
+    if type(value) not in (int,float) or not isfinite(value) or value<0:raise ValueError("Invalid duration budget")
+    return value
+
+@contextmanager
+def query_latency_observe(connection,*,maximum=1000,clock=None):
+    from time import monotonic
+    validate_budget(maximum);clock=clock or monotonic
+    rows=[];starts={}
+    def before(conn,cursor,statement,parameters,context,executemany):
+        if len(rows)+len(starts)>=maximum:raise RuntimeError("Query observation budget exceeded")
+        starts[id(context)]=(clock(),statement_category(statement))
+    def after(conn,cursor,statement,parameters,context,executemany):
+        start,category=starts.pop(id(context))
+        rows.append({"category":category,"seconds":query_latency_limit(clock()-start)})
+    event.listen(connection,"before_cursor_execute",before)
+    event.listen(connection,"after_cursor_execute",after)
+    try:yield rows
+    finally:
+        event.remove(connection,"before_cursor_execute",before);event.remove(connection,"after_cursor_execute",after)
+
+def query_latency_total(rows):
+    return sum(query_latency_limit(r["seconds"]) for r in rows)
+
+def query_latency_maximum(rows):
+    return max((query_latency_limit(r["seconds"]) for r in rows),default=0)
+
+def query_latency_slow(rows,threshold):
+    threshold=query_latency_limit(threshold)
+    return tuple(r for r in rows if query_latency_limit(r["seconds"])>threshold)
+
+def query_latency_categories(rows):
+    result={}
+    for row in rows:
+        key=row["category"];result[key]=result.get(key,0)+query_latency_limit(row["seconds"])
+    return result
+
+def query_latency_report(rows,*,threshold=1):
+    rows=tuple(rows)
+    return {"count":len(rows),"total_seconds":query_latency_total(rows),"max_seconds":query_latency_maximum(rows),"slow_count":len(query_latency_slow(rows,threshold)),"categories":query_latency_categories(rows)}
+
+def query_latency_require(rows,*,total_limit,single_limit):
+    report=query_latency_report(rows,threshold=single_limit)
+    if report["total_seconds"]>query_latency_limit(total_limit) or report["max_seconds"]>query_latency_limit(single_limit):raise AssertionError("Query latency budget exceeded")
+    return report
+
+def query_latency_run(connection,callback,*,maximum=1000,clock=None):
+    from .orm_tools import sync_call
+    with query_latency_observe(connection,maximum=maximum,clock=clock) as rows:result=sync_call(callback)
+    return result,query_latency_report(rows)
+
+def query_latency_gate(connection,callback,*,total_limit,single_limit,maximum=1000,clock=None):
+    from .orm_tools import sync_call
+    with query_latency_observe(connection,maximum=maximum,clock=clock) as rows:result=sync_call(callback)
+    return result,query_latency_require(rows,total_limit=total_limit,single_limit=single_limit)

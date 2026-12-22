@@ -72,3 +72,59 @@ class DownloadMetadata:
     def verify_file(self,path,*,maximum=10485760):
         actual=self.from_file(path,maximum=maximum)
         return actual.size==self.size and actual.digest==self.digest
+
+def download_private_headers(metadata,filename,*,inline=False):
+    return {**metadata.response_headers(filename,inline=inline),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}
+
+def download_read_snapshot(path,*,maximum=10485760):
+    import os,stat
+    if type(maximum) is not int or not 0<=maximum<=104857600:raise ValueError("Invalid budget")
+    with open(path,"rb") as source:
+        before=os.fstat(source.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size>maximum:raise ValueError("Invalid file")
+        data=source.read(maximum+1);after=os.fstat(source.fileno())
+        if len(data)>maximum or len(data)!=after.st_size or (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns):raise ValueError("File changed")
+    return DownloadMetadata.from_bytes(data,datetime.fromtimestamp(after.st_mtime,timezone.utc)),data
+
+def download_snapshot_verify(snapshot,expected):
+    metadata,data=snapshot
+    if not isinstance(expected,DownloadMetadata) or metadata.digest!=expected.digest or metadata.size!=expected.size or not expected.verify_bytes(data):raise ValueError("Download changed")
+    return snapshot
+
+def download_authorize(path,*,actor,authorize):
+    from .orm_tools import sync_call
+    from pathlib import Path
+    path=Path(path)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,path) is not True:raise PermissionError("Download denied")
+    return path
+
+def download_private_response(snapshot,filename,*,method="GET",headers=None,media_type="application/octet-stream"):
+    metadata,data=snapshot
+    response=metadata.response(data,filename,method=method,headers=headers,media_type=media_type)
+    response.headers["Cache-Control"]="private, no-store";response.headers["X-Content-Type-Options"]="nosniff"
+    return response
+
+def download_authorized_response(path,filename,*,actor,authorize,maximum=10485760,**options):
+    path=download_authorize(path,actor=actor,authorize=authorize)
+    return download_private_response(download_read_snapshot(path,maximum=maximum),filename,**options)
+
+def download_confirmed_response(path,filename,expected,*,actor,authorize,maximum=10485760,**options):
+    path=download_authorize(path,actor=actor,authorize=authorize)
+    return download_private_response(download_snapshot_verify(download_read_snapshot(path,maximum=maximum),expected),filename,**options)
+
+def download_manifest(paths,*,maximum=10485760,max_items=100):
+    from itertools import islice
+    if type(max_items) is not int or not 1<=max_items<=1000:raise ValueError("Invalid inventory")
+    rows=tuple(islice(paths,max_items+1))
+    if len(rows)>max_items:raise ValueError("Too many files")
+    result={};remaining=maximum
+    for key,path in rows:
+        if not isinstance(key,str) or not key or key in result:raise ValueError("Invalid key")
+        metadata,_=download_read_snapshot(path,maximum=remaining);remaining-=metadata.size;result[key]=metadata
+    return result
+
+def download_manifest_report(manifest):
+    return {"files":len(manifest),"bytes":sum(v.size for v in manifest.values()),"documents":{k:v.as_dict() for k,v in manifest.items()}}
+
+def download_manifest_changes(previous,current):
+    return {"added":tuple(k for k in current if k not in previous),"removed":tuple(k for k in previous if k not in current),"changed":tuple(k for k in previous if k in current and previous[k].changed_since(current[k]))}

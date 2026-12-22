@@ -46,3 +46,47 @@ def require_registration_policy(group,*,required=(),allowed=None,documented=Fals
 def registration_changes(previous,current):
     a,b=set(command_names(previous)),set(command_names(current))
     return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b)),"changed":tuple(sorted(n for n in a&b if command_metadata(previous,n)!=command_metadata(current,n)))}
+
+def command_option_inventory(group,name):
+    from click import Context,Option
+    with Context(group) as context:
+        cmd=group.get_command(context,name)
+        if cmd is None:raise LookupError("Unknown command")
+        return {p.name:{"flags":tuple(p.opts+p.secondary_opts),"required":p.required,"multiple":p.multiple,"nargs":p.nargs,"type":p.type.name,"is_flag":p.is_flag} for p in cmd.params if isinstance(p,Option)}
+
+def command_option_names(group,name):
+    return tuple(sorted(command_option_inventory(group,name)))
+
+def command_require_options(group,name,required):
+    missing=set(required)-set(command_option_names(group,name))
+    if missing:raise ValueError("Missing options: "+", ".join(sorted(missing)))
+    return command_option_inventory(group,name)
+
+def command_flag_map(group,name):
+    return {flag:key for key,row in command_option_inventory(group,name).items() for flag in row["flags"]}
+
+def command_required_options(group,name):
+    return tuple(sorted(k for k,v in command_option_inventory(group,name).items() if v["required"]))
+
+def command_option_changes(previous,current,name):
+    a,b=command_option_inventory(previous,name),command_option_inventory(current,name)
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def command_breaking_options(previous,current,name):
+    a,b=command_option_inventory(previous,name),command_option_inventory(current,name)
+    removed=set(command_flag_map(previous,name))-set(command_flag_map(current,name))
+    return {"removed_flags":tuple(sorted(removed)),"new_required":tuple(sorted(k for k,v in b.items() if v["required"] and (k not in a or not a[k]["required"]))),"changed_contracts":tuple(sorted(k for k in a.keys()&b.keys() if any(a[k][f]!=b[k][f] for f in ("multiple","nargs","type","is_flag"))))}
+
+def command_release_compatibility(previous,current):
+    changes=registration_changes(previous,current)
+    shared=set(public_commands(previous))&set(public_commands(current))
+    options={k:command_breaking_options(previous,current,k) for k in sorted(shared)}
+    return {"removed":tuple(sorted(set(public_commands(previous))-set(public_commands(current)))),"options":{k:v for k,v in options.items() if any(v.values())},"added":changes["added"]}
+
+def require_cli_compatibility(previous,current):
+    report=command_release_compatibility(previous,current)
+    if report["removed"] or report["options"]:raise ValueError("Breaking CLI changes")
+    return report
+
+def command_contract_snapshot(group):
+    return {name:{"metadata":command_metadata(group,name),"options":command_option_inventory(group,name)} for name in public_commands(group)}
