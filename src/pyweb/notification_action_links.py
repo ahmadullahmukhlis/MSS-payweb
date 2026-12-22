@@ -60,3 +60,49 @@ def action_payload(payload,actions,origins,*,maximum=10):
     if not isinstance(payload,dict) or "actions" in payload: raise ValueError("Invalid payload")
     rows=action_trusted_inventory(actions,origins,maximum=maximum)
     return {**payload,"actions":list(action_documents(rows,maximum=maximum))}
+
+def action_query_keys(action):
+    from urllib.parse import parse_qsl
+    if not isinstance(action,NotificationAction):raise TypeError("Expected action")
+    return tuple(k for k,_ in parse_qsl(urlsplit(action.url).query,keep_blank_values=True,max_num_fields=100))
+
+def action_path_policy(paths):
+    if not isinstance(paths,(list,tuple)) or not 1<=len(paths)<=100:raise ValueError("Invalid paths")
+    if any(not isinstance(p,str) or not p.startswith("/") or p.startswith("//") or "%" in p or "?" in p or "#" in p or "\\" in p or any(c in (".","..") for c in p.split("/")) for p in paths):raise ValueError("Invalid path")
+    return tuple(dict.fromkeys(paths))
+
+def action_require_path(action,paths):
+    from urllib.parse import unquote
+    path=urlsplit(action.url).path or "/"
+    if "%" in path or unquote(path)!=path or any(v in (".","..") for v in path.split("/")) or path not in action_path_policy(paths):raise PermissionError("Action path denied")
+    return action
+
+def action_require_query(action,allowed):
+    if not isinstance(allowed,(tuple,list)) or len(allowed)>100 or any(not isinstance(v,str) or not v for v in allowed):raise ValueError("Invalid allowed query")
+    keys=action_query_keys(action)
+    if len(set(keys))!=len(keys) or not set(keys)<=set(allowed):raise PermissionError("Action query denied")
+    return action
+
+def action_require_no_fragment(action):
+    if urlsplit(action.url).fragment:raise PermissionError("Action fragment denied")
+    return action
+
+def action_route_admit(action,origins,paths,query_keys):
+    return action_require_no_fragment(action_require_query(action_require_path(action.require_origin(origins),paths),query_keys))
+
+def action_route_inventory(actions,origins,paths,query_keys,*,maximum=10):
+    return tuple(action_route_admit(v,origins,paths,query_keys) for v in action_inventory(actions,maximum=maximum))
+
+def action_route_payload(payload,actions,origins,paths,query_keys,*,maximum=10):
+    rows=action_route_inventory(actions,origins,paths,query_keys,maximum=maximum)
+    return action_payload(payload,rows,origins,maximum=maximum)
+
+def action_route_report(actions,origins,paths,query_keys):
+    rows=action_route_inventory(actions,origins,paths,query_keys)
+    return {"count":len(rows),"paths":tuple(urlsplit(v.url).path or "/" for v in rows),"query_keys":tuple(action_query_keys(v) for v in rows)}
+
+def action_route_authorized(actions,origins,paths,query_keys,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=action_route_inventory(actions,origins,paths,query_keys)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v.label,v.url) is not True for v in rows):raise PermissionError("Action denied")
+    return rows
