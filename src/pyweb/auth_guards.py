@@ -198,3 +198,53 @@ class AuthManager:
 
 def default_guards(auth):
     return AuthManager().register("api",TokenGuard(auth.db)).register("web",SessionGuard(auth.sessions))
+
+def principal_field_policy(fields):
+    if not isinstance(fields,(tuple,list)) or len(fields)>64 or len(set(fields))!=len(fields) or any(not isinstance(k,str) or not k or k=="id" for k in fields):raise ValueError("Invalid principal fields")
+    return tuple(fields)
+
+def principal_project(principal,fields):
+    if not isinstance(principal,Principal):raise TypeError("Expected principal")
+    return {"id":principal.id,**{k:principal.attributes[k] for k in principal_field_policy(fields) if k in principal.attributes}}
+
+def principal_required_fields(principal,fields):
+    row=principal_project(principal,fields)
+    if not set(fields)<=row.keys():raise HTTPException(403,"Identity attributes unavailable")
+    return row
+
+def principal_field_dependency(manager,fields,*names):
+    fields=principal_field_policy(fields);resolve=manager.require_principal(*names)
+    def dependency(request:Request):return principal_project(resolve(request),fields)
+    return dependency
+
+def principal_checked_dependency(manager,fields,*names):
+    fields=principal_field_policy(fields);resolve=manager.require_principal(*names)
+    def dependency(request:Request):return principal_required_fields(resolve(request),fields)
+    return dependency
+
+def principal_policy_dependency(manager,fields,authorize,*names):
+    from .orm_tools import sync_call
+    if not callable(authorize):raise TypeError("Expected policy")
+    resolve=manager.require_principal(*names);fields=principal_field_policy(fields)
+    def dependency(request:Request):
+        principal=resolve(request)
+        if sync_call(authorize,principal,request) is not True:raise HTTPException(403,"Forbidden")
+        return principal_project(principal,fields)
+    return dependency
+
+def principal_agreement(manager,request,*names):
+    return manager.require_same_identity(*names)(request)
+
+def principal_agreement_project(manager,request,fields,*names):
+    return principal_project(principal_agreement(manager,request,*names),fields)
+
+def principal_optional_project(manager,fields,*names):
+    fields=principal_field_policy(fields);resolve=manager.optional_principal(*names)
+    def dependency(request:Request):
+        result=resolve(request)
+        return None if result is None else principal_project(result,fields)
+    return dependency
+
+def principal_private_response(principal,fields):
+    from starlette.responses import JSONResponse
+    return JSONResponse(principal_project(principal,fields),headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})

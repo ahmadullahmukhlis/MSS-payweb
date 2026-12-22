@@ -182,3 +182,127 @@ def listener_registry_contract(events,expected):
     if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<0 for k,v in expected.items()): raise ValueError('Invalid contract')
     actual=listener_counts(events)
     return {k:{'expected':v,'actual':actual.get(k,0)} for k,v in expected.items() if actual.get(k,0)!=v}
+
+def listener_scope_entries(entries,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid listener budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Listener budget exceeded")
+    return tuple(validate_registration(*entry) for entry in rows)
+
+def listener_scope_register(events,entries,*,maximum=100):
+    rows=listener_scope_entries(entries,maximum=maximum)
+    with events._lock:
+        if len(events._listeners)+len(rows)>events.maximum:raise ValueError("Listener budget exceeded")
+        return tuple(events.listen(e,f,priority=p,once=o) for e,f,p,o in rows)
+
+def listener_scope_remove(events,tokens):
+    return tuple(token for token in tokens if events.remove(token))
+
+def listener_scope(events,entries,*,maximum=100):
+    from contextlib import contextmanager
+    @contextmanager
+    def managed():
+        tokens=listener_scope_register(events,entries,maximum=maximum)
+        try:yield tokens
+        finally:listener_scope_remove(events,tokens)
+    return managed()
+
+def listener_when(predicate,listener):
+    from .orm_tools import sync_call
+    if not callable(predicate) or not callable(listener):raise TypeError("Expected callbacks")
+    def invoke(payload):
+        decision=sync_call(predicate,payload)
+        if type(decision) is not bool:raise TypeError("Predicate must return boolean")
+        return sync_call(listener,payload) if decision else None
+    return invoke
+
+def listener_transform(transform,listener):
+    from .orm_tools import sync_call
+    if not callable(transform) or not callable(listener):raise TypeError("Expected callbacks")
+    return lambda payload:sync_call(listener,sync_call(transform,payload))
+
+def listener_authorized(authorize,listener,actor):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or not callable(listener):raise ValueError("Invalid policy")
+    def invoke(payload):
+        if sync_call(authorize,actor,payload) is not True:raise PermissionError("Listener denied")
+        return sync_call(listener,payload)
+    return invoke
+
+def listener_observed(listener,observer):
+    from .orm_tools import sync_call
+    if not callable(listener) or not callable(observer):raise TypeError("Expected callbacks")
+    def invoke(payload):
+        sync_call(observer,"start")
+        try:result=sync_call(listener,payload)
+        except Exception:
+            sync_call(observer,"failed");raise
+        sync_call(observer,"completed");return result
+    return invoke
+
+def listener_scope_dispatch(events,entries,event,payload=None):
+    with listener_scope(events,entries):return events.dispatch_settled(event,payload)
+
+def listener_require_settled(report):
+    if report["errors"]:raise RuntimeError("Listener dispatch incomplete")
+    return report["results"]
+
+def priority_async_candidates(events,event):
+    if not isinstance(event,str) or not 1<=len(event)<=200:raise ValueError("Invalid event")
+    with events._lock:return tuple(sorted(((t,v) for t,v in events._listeners.items() if v[0]==event),key=lambda r:(-r[1][2],r[0])))
+
+def priority_async_claim(events,token,entry):
+    with events._lock:
+        if events._listeners.get(token) is not entry:return False
+        if entry[3]:events._listeners.pop(token)
+        return True
+
+async def priority_async_invoke(listener,payload):
+    import inspect
+    result=listener(payload)
+    return await result if inspect.isawaitable(result) else result
+
+async def priority_async_dispatch(events,event,payload=None):
+    result=[]
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):result.append(await priority_async_invoke(entry[1],payload))
+    return result
+
+async def priority_async_until(events,event,payload=None):
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):
+            result=await priority_async_invoke(entry[1],payload)
+            if result is not None:return result
+    return None
+
+async def priority_async_settled(events,event,payload=None):
+    results=[];errors={}
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):
+            try:results.append((token,await priority_async_invoke(entry[1],payload)))
+            except Exception as exc:errors[token]=type(exc).__name__
+    return {"results":tuple(results),"errors":errors}
+
+async def priority_async_timeout(events,event,payload=None,*,seconds):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds):return await priority_async_dispatch(events,event,payload)
+
+async def priority_async_authorized(events,event,payload=None,*,actor,authorize):
+    if actor is None or not callable(authorize):raise PermissionError("Dispatch denied")
+    if await priority_async_invoke(lambda p:authorize(actor,event,p),payload) is not True:raise PermissionError("Dispatch denied")
+    return await priority_async_dispatch(events,event,payload)
+
+def priority_async_service(events,event):
+    priority_async_candidates(events,event)
+    async def dispatch(payload=None):return await priority_async_dispatch(events,event,payload)
+    return dispatch
+
+async def priority_async_batch(events,rows,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid limit")
+    rows=tuple(islice(rows,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch too large")
+    for event,_ in rows:priority_async_candidates(events,event)
+    return tuple([await priority_async_dispatch(events,event,payload) for event,payload in rows])
