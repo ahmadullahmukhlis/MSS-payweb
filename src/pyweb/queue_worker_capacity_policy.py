@@ -223,3 +223,55 @@ class CapacityReservations:
 
     def owns(self,token):
         with self._lock:return token in self._leases
+
+def owner_capacity_pool(capacity):
+    return {'pool':CapacityReservations(capacity),'owners':{}}
+
+def owner_capacity_validate(owner):
+    if not isinstance(owner,str) or not 1<=len(owner)<=200 or not owner.strip():raise ValueError('Invalid owner')
+    return owner
+
+def owner_capacity_acquire(state,owner,slots=1):
+    owner_capacity_validate(owner);pool=state['pool']
+    with pool._lock:
+        token=pool.acquire(slots)
+        if token is not None:state['owners'][token]=owner
+        return token
+
+def owner_capacity_tokens(state,owner):
+    owner_capacity_validate(owner)
+    with state['pool']._lock:return tuple(k for k,v in state['owners'].items() if v==owner)
+
+def owner_capacity_release(state,owner,token):
+    owner_capacity_validate(owner);pool=state['pool']
+    with pool._lock:
+        if state['owners'].get(token)!=owner:return False
+        pool.release(token);del state['owners'][token];return True
+
+def owner_capacity_release_all(state,owner):
+    with state['pool']._lock:return sum(owner_capacity_release(state,owner,t) for t in owner_capacity_tokens(state,owner))
+
+def owner_capacity_usage(state,owner):
+    pool=state['pool']
+    with pool._lock:return sum(pool._leases[t] for t in owner_capacity_tokens(state,owner))
+
+def owner_capacity_transfer(state,owner,token,new_owner):
+    owner_capacity_validate(owner);owner_capacity_validate(new_owner)
+    with state['pool']._lock:
+        if state['owners'].get(token)!=owner:raise PermissionError('Lease owner mismatch')
+        state['owners'][token]=new_owner
+        return token
+
+def owner_capacity_report(state):
+    pool=state['pool']
+    with pool._lock:return {**pool.report(),'owners':{owner:owner_capacity_usage(state,owner) for owner in sorted(set(state['owners'].values()))}}
+
+def owner_capacity_scope(state,owner,slots=1):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        token=owner_capacity_acquire(state,owner,slots)
+        if token is None:raise RuntimeError('Insufficient capacity')
+        try:yield token
+        finally:owner_capacity_release(state,owner,token)
+    return scope()
