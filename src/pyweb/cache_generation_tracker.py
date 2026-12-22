@@ -135,3 +135,64 @@ class GenerationTracker:
         rows=self._checkpoint_values({"generations":expected})
         if set(names)!=set(rows): raise ValueError("Missing expected generations")
         return self.advance_if_all_current(rows)
+
+def generation_dependency_plan(tracker,names):
+    rows=tracker.current_many(names)
+    if not rows:raise ValueError("Empty dependency plan")
+    return rows
+
+def generation_require_current(tracker,plan):
+    if not tracker.matches_many(plan):raise RuntimeError("Stale generation")
+    return dict(plan)
+
+def generation_dependency_key(tracker,names,key):
+    import hashlib,json
+    if not isinstance(key,str) or not key:raise ValueError("Invalid key")
+    plan=generation_dependency_plan(tracker,names)
+    return hashlib.sha256(json.dumps([sorted(plan.items()),key],separators=(",",":")).encode()).hexdigest()
+
+def generation_dependency_read(tracker,plan,load):
+    from .orm_tools import sync_call
+    generation_require_current(tracker,plan)
+    value=sync_call(load)
+    generation_require_current(tracker,plan)
+    return value
+
+def generation_dependency_advance(tracker,plan):
+    result=tracker.advance_if_all_current(plan)
+    if result is None:raise RuntimeError("Stale generation")
+    return result
+
+def generation_dependency_diff(tracker,plan):
+    tracker.matches_many(plan)
+    current=tracker.current_many(list(plan))
+    return {k:(plan[k],current[k]) for k in plan if plan[k]!=current[k]}
+
+def generation_dependency_merge(plans):
+    from itertools import islice
+    result={}
+    rows=tuple(islice(plans,101))
+    if len(rows)>100:raise ValueError("Plan budget exceeded")
+    for plan in rows:
+        checked=GenerationTracker._checkpoint_values({"generations":plan})
+        for k,v in checked.items():
+            if k in result and result[k]!=v:raise ValueError("Conflicting generation")
+            result[k]=v
+    if len(result)>500:raise ValueError("Dependency budget exceeded")
+    return result
+
+def generation_dependency_select(plan,names):
+    rows=GenerationTracker._checkpoint_values({"generations":plan})
+    if not isinstance(names,(list,tuple)) or not set(names)<=rows.keys():raise ValueError("Unknown dependency")
+    return {k:rows[k] for k in names}
+
+def generation_dependency_publish(tracker,plan,value,publish):
+    from .orm_tools import sync_call
+    generation_require_current(tracker,plan)
+    result=sync_call(publish,dict(plan),value)
+    generation_require_current(tracker,plan)
+    return result
+
+def generation_dependency_report(tracker,plans):
+    if not isinstance(plans,dict) or len(plans)>100:raise ValueError("Invalid plans")
+    return {k:{"current":tracker.matches_many(v),"changed":tracker.changed(v)} for k,v in plans.items()}
