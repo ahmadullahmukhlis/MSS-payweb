@@ -95,3 +95,47 @@ class GuardProfiles:
             if not isinstance(name,str) or not name or not isinstance(policy,dict) or set(policy)!={"profile","mode"}: raise ValueError("Invalid route policy")
             result[name]=Depends(self.dependency(policy["profile"],mode=policy["mode"]))
         return result
+
+def route_guard_policy(profiles,routes):
+    if not isinstance(profiles,GuardProfiles) or not isinstance(routes,dict) or not 1<=len(routes)<=100:raise ValueError("Invalid policies")
+    result={}
+    for name,row in routes.items():
+        if not isinstance(name,str) or not name or not isinstance(row,dict) or set(row)!={"profile","mode"} or not profiles.has(row["profile"]) or row["mode"] not in ("required","optional","guest"):raise ValueError("Invalid route policy")
+        result[name]=dict(row)
+    return result
+
+def route_guard_inventory(profiles,routes):
+    return {k:{"guards":profiles.guards(v["profile"]),"mode":v["mode"]} for k,v in route_guard_policy(profiles,routes).items()}
+
+def route_guard_require_modes(profiles,routes,required):
+    rows=route_guard_policy(profiles,routes)
+    if not isinstance(required,dict) or any(k not in rows or rows[k]["mode"]!=v for k,v in required.items()):raise ValueError("Route mode mismatch")
+    return rows
+
+def route_guard_require_guards(profiles,routes,required):
+    rows=route_guard_inventory(profiles,routes)
+    if not isinstance(required,dict) or any(k not in rows or not set(v)<=set(rows[k]["guards"]) for k,v in required.items()):raise ValueError("Route guard mismatch")
+    return rows
+
+def route_guard_policy_changes(profiles,previous,current):
+    a,b=(route_guard_inventory(profiles,v) for v in (previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def route_guard_regressions(profiles,previous,current):
+    a,b=(route_guard_inventory(profiles,v) for v in (previous,current))
+    return tuple(k for k,v in a.items() if v["mode"]=="required" and (k not in b or b[k]["mode"]!="required" or b[k]["guards"]!=v["guards"]))
+
+def route_guard_release_require(profiles,previous,current):
+    if route_guard_regressions(profiles,previous,current):raise RuntimeError("Route guard regression")
+    return route_guard_policy(profiles,current)
+
+def route_guard_dependency_map(profiles,routes):
+    return profiles.route_dependencies(route_guard_policy(profiles,routes))
+
+def route_guard_summary(profiles,routes):
+    from collections import Counter
+    return dict(Counter(v["mode"] for v in route_guard_policy(profiles,routes).values()))
+
+def route_guard_policy_digest(profiles,routes):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(route_guard_inventory(profiles,routes),sort_keys=True,separators=(",",":")).encode()).hexdigest()
