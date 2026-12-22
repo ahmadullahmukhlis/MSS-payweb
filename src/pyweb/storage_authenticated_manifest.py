@@ -92,3 +92,52 @@ def verify_manifest_storage(signer,storage,document,*,max_bytes=104857600):
 def signed_manifest_report(signer,document):
     rows=open_signed_manifest(signer,document)
     return {'scope':signer.scope,'objects':len(rows),'bytes':sum(v['size'] for v in rows.values())}
+
+def manifest_key_id(key_id):
+    if not isinstance(key_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',key_id): raise ValueError('Invalid key ID')
+    return key_id
+
+def manifest_keyring(keys):
+    if not isinstance(keys,dict) or not 1<=len(keys)<=32 or any(not isinstance(v,bytes) or not 32<=len(v)<=1024 for v in keys.values()): raise ValueError('Invalid keyring')
+    return {manifest_key_id(k):v for k,v in keys.items()}
+
+def keyed_manifest_signer(keys,key_id,*,scope):
+    keys=manifest_keyring(keys);key_id=manifest_key_id(key_id)
+    if key_id not in keys or not isinstance(scope,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}',scope): raise ValueError('Invalid signer selection')
+    derived=hmac.new(keys[key_id],json.dumps(['pyweb:manifest-key:v1',scope,key_id],separators=(',',':')).encode(),hashlib.sha256).digest()
+    return ManifestSigner(derived,scope=scope)
+
+def keyed_manifest_document(keys,key_id,rows,*,scope):
+    signer=keyed_manifest_signer(keys,key_id,scope=scope)
+    return {'key_id':key_id,**signed_manifest(signer,rows)}
+
+def keyed_manifest_open(keys,document,*,scope):
+    if not isinstance(document,dict) or set(document)!={'key_id','manifest','signature'}: raise ValueError('Invalid keyed manifest')
+    signer=keyed_manifest_signer(keys,document['key_id'],scope=scope)
+    return open_signed_manifest(signer,{'manifest':document['manifest'],'signature':document['signature']})
+
+def keyed_manifest_rotate(keys,document,new_key_id,*,scope):
+    rows=keyed_manifest_open(keys,document,scope=scope)
+    return keyed_manifest_document(keys,new_key_id,rows,scope=scope)
+
+def keyed_manifest_encode(keys,key_id,rows,*,scope):
+    return json.dumps(keyed_manifest_document(keys,key_id,rows,scope=scope),sort_keys=True,separators=(',',':')).encode()
+
+def keyed_manifest_decode(keys,raw,*,scope,maximum=2097152):
+    if type(maximum) is not int or not 1<=maximum<=16777216 or not isinstance(raw,bytes) or len(raw)>maximum: raise ValueError('Invalid manifest budget')
+    def pairs(items):
+        result={}
+        for k,v in items:
+            if k in result: raise ValueError('Duplicate key')
+            result[k]=v
+        return result
+    return keyed_manifest_open(keys,json.loads(raw,object_pairs_hook=pairs),scope=scope)
+
+def keyed_manifest_require_current(keys,document,*,current_key_id,scope):
+    rows=keyed_manifest_open(keys,document,scope=scope)
+    if document['key_id']!=manifest_key_id(current_key_id): raise ValueError('Manifest rotation required')
+    return rows
+
+def keyed_manifest_report(keys,document,*,scope):
+    rows=keyed_manifest_open(keys,document,scope=scope)
+    return {'scope':scope,'key_id':document['key_id'],'objects':len(rows),'bytes':sum(v['size'] for v in rows.values())}
