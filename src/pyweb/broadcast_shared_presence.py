@@ -160,3 +160,54 @@ def member_changes(previous,current):
 def prune_authorized(presence,*,actor,authorize,confirmed):
     if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"prune") is not True:raise PermissionError("Prune denied")
     return presence.prune()
+
+def presence_connection_page(presence,user,channel,subject,*,after='',limit=100):
+    validate_membership(channel,'inventory',subject);require_membership_access(presence,user,channel,subject)
+    if not isinstance(after,str) or len(after)>64 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Invalid page')
+    now=int(presence.clock())
+    with presence.db.transaction() as s:rows=list(s.execute(select(PresenceMember.connection,PresenceMember.expires).where(PresenceMember.channel==channel,PresenceMember.subject==subject,PresenceMember.connection>after,PresenceMember.expires>now).order_by(PresenceMember.connection).limit(limit+1)).all())
+    return {'items':tuple({'connection':k,'expires':v} for k,v in rows[:limit]),'next':rows[limit-1][0] if len(rows)>limit else None,'now':now}
+
+def presence_connection_validate(page):
+    if not isinstance(page,dict) or set(page)!={'items','next','now'} or type(page['now']) is not int or not isinstance(page['items'],(list,tuple)) or len(page['items'])>500:raise ValueError('Invalid page')
+    rows=page['items']
+    if any(not isinstance(v,dict) or set(v)!={'connection','expires'} or not isinstance(v['connection'],str) or not 1<=len(v['connection'])<=64 or type(v['expires']) is not int or v['expires']<=page['now'] for v in rows) or any(a['connection']>=b['connection'] for a,b in zip(rows,rows[1:])) or page['next'] is not None and (not rows or page['next']!=rows[-1]['connection']):raise ValueError('Invalid connection inventory')
+    return page
+
+def presence_connection_remaining(page):
+    row=presence_connection_validate(page)
+    return {v['connection']:v['expires']-row['now'] for v in row['items']}
+
+def presence_connection_expiring(page,*,within):
+    if type(within) is not int or within<0:raise ValueError('Invalid horizon')
+    return tuple(k for k,v in presence_connection_remaining(page).items() if v<=within)
+
+def presence_connection_report(page):
+    row=presence_connection_validate(page);remaining=presence_connection_remaining(row)
+    return {'count':len(remaining),'minimum_ttl':min(remaining.values(),default=None),'complete':row['next'] is None}
+
+def presence_connection_require_complete(page):
+    row=presence_connection_validate(page)
+    if row['next'] is not None:raise RuntimeError('Incomplete inventory')
+    return row
+
+def presence_connection_changes(previous,current):
+    a,b=({v['connection']:v['expires'] for v in presence_connection_require_complete(p)['items']} for p in (previous,current))
+    return {'joined':tuple(sorted(b.keys()-a.keys())),'left':tuple(sorted(a.keys()-b.keys())),'renewed':tuple(sorted(k for k in a.keys()&b.keys() if b[k]>a[k]))}
+
+def presence_connection_selection(channel,subject,connections):
+    validate_membership(channel,'inventory',subject)
+    if not isinstance(connections,(list,tuple)) or not 1<=len(connections)<=500 or len(set(connections))!=len(connections):raise ValueError('Invalid selection')
+    return tuple(validate_membership(channel,k,subject)[1] for k in connections)
+
+def presence_renew_selection(presence,user,channel,subject,connections,*,ttl=60):
+    rows=presence_connection_selection(channel,subject,connections);validate_membership(channel,'inventory',subject,ttl);require_membership_access(presence,user,channel,subject);now=int(presence.clock())
+    with presence.db.transaction() as s:
+        count=s.execute(update(PresenceMember).where(PresenceMember.channel==channel,PresenceMember.subject==subject,PresenceMember.connection.in_(rows),PresenceMember.expires>now).values(expires=now+ttl)).rowcount
+        if count!=len(rows):raise RuntimeError('Connection inventory changed')
+    return count
+
+def presence_leave_selection(presence,user,channel,subject,connections,*,confirmed=False):
+    rows=presence_connection_selection(channel,subject,connections);require_membership_access(presence,user,channel,subject)
+    if confirmed is not True:raise PermissionError('Confirmation required')
+    with presence.db.transaction() as s:return s.execute(delete(PresenceMember).where(PresenceMember.channel==channel,PresenceMember.subject==subject,PresenceMember.connection.in_(rows))).rowcount
