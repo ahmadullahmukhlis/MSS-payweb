@@ -63,3 +63,53 @@ def require_fleet_ready(targets):
     report=fleet_report(targets)
     if not report["ready"]:raise RuntimeError("Migration fleet not ready")
     return report
+
+def revision_rollout_policy(before,after):
+    return {"before":validate_revisions(before,allow_empty=True),"after":validate_revisions(after)}
+
+def revision_rollout_state(actual,policy):
+    actual=validate_revisions(actual,allow_empty=True);policy=revision_rollout_policy(**policy)
+    if actual==policy["after"]:return "complete"
+    if actual==policy["before"]:return "pending"
+    return "unexpected"
+
+def revision_rollout_status(db,policy):
+    actual=current_revisions(db)
+    return {"actual":actual,"state":revision_rollout_state(actual,policy)}
+
+def revision_rollout_require_start(db,policy):
+    report=revision_rollout_status(db,policy)
+    if report["state"] not in ("pending","complete"):raise RuntimeError("Unexpected starting revisions")
+    return report
+
+def revision_rollout_require_complete(db,policy):
+    report=revision_rollout_status(db,policy)
+    if report["state"]!="complete":raise RuntimeError("Migration rollout incomplete")
+    return report
+
+def revision_rollout_fleet(targets):
+    if not isinstance(targets,dict) or not 1<=len(targets)<=50:raise ValueError("Invalid targets")
+    results={}
+    for name,(db,policy) in targets.items():
+        if not isinstance(name,str) or not name:raise ValueError("Invalid target")
+        try:results[name]=revision_rollout_status(db,policy)
+        except Exception as error:results[name]={"state":"error","error_type":type(error).__name__}
+    return results
+
+def revision_rollout_summary(reports):
+    states=("pending","complete","unexpected","error")
+    if any(r.get("state") not in states for r in reports.values()):raise ValueError("Invalid report")
+    return {state:tuple(sorted(k for k,v in reports.items() if v["state"]==state)) for state in states}
+
+def revision_rollout_fleet_gate(targets):
+    report=revision_rollout_summary(revision_rollout_fleet(targets))
+    if not report["complete"] or any(report[k] for k in ("pending","unexpected","error")):raise RuntimeError("Fleet rollout incomplete")
+    return report
+
+def revision_rollout_progress(previous,current):
+    if previous.keys()!=current.keys():raise ValueError("Target inventory changed")
+    return {k:(previous[k]["state"],current[k]["state"]) for k in sorted(current) if previous[k]["state"]!=current[k]["state"]}
+
+def revision_rollout_digest(policy):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(revision_rollout_policy(**policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()

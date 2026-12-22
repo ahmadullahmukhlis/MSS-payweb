@@ -86,3 +86,48 @@ def require_operations(snapshot,expected):
     missing=set(expected)-set(operation_keys(snapshot))
     if missing:raise ValueError("Required API operations missing")
     return snapshot
+
+def operation_inventory(snapshot):
+    schema=verify_snapshot(snapshot)
+    return {(method,path):schema["paths"][path][method.lower()] for method,path in operation_keys(snapshot)}
+
+def operation_security(snapshot,method,path):
+    schema=verify_snapshot(snapshot)
+    row=operation_inventory(snapshot)[method.upper(),path]
+    return row.get("security",schema.get("security",[]))
+
+def operation_anonymous(snapshot,method,path):
+    security=operation_security(snapshot,method,path)
+    return not security or any(not requirement for requirement in security)
+
+def operation_security_report(snapshot):
+    return {key:operation_anonymous(snapshot,*key) for key in operation_keys(snapshot)}
+
+def require_authenticated_operations(snapshot,operations):
+    for method,path in operations:
+        if operation_anonymous(snapshot,method,path):raise ValueError("Operation permits anonymous access")
+    return snapshot
+
+def operation_response_codes(snapshot,method,path):
+    row=operation_inventory(snapshot)[method.upper(),path]
+    return tuple(sorted(row.get("responses",{})))
+
+def require_response_codes(snapshot,method,path,codes):
+    if not set(codes)<=set(operation_response_codes(snapshot,method,path)):raise ValueError("Required response missing")
+    return snapshot
+
+def operation_parameters(snapshot,method,path):
+    schema=verify_snapshot(snapshot);item=schema["paths"][path]
+    rows={}
+    for parameter in [*item.get("parameters",[]),*item[method.lower()].get("parameters",[])]:
+        if "$ref" in parameter:raise ValueError("Resolve parameter references before inspection")
+        rows[parameter["in"],parameter["name"]]=parameter
+    return rows
+
+def operation_required_parameters(snapshot,method,path):
+    return tuple(sorted(k for k,v in operation_parameters(snapshot,method,path).items() if v.get("required") is True))
+
+def operation_release_report(previous,current):
+    a,b=map(operation_inventory,(previous,current))
+    common=a.keys()&b.keys()
+    return {"removed":tuple(sorted(a.keys()-b.keys())),"added":tuple(sorted(b.keys()-a.keys())),"changed":tuple(sorted(k for k in common if a[k]!=b[k])),"newly_anonymous":tuple(sorted(k for k in common if not operation_anonymous(previous,*k) and operation_anonymous(current,*k)))}
