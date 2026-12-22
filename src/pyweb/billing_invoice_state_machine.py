@@ -131,3 +131,45 @@ class InvoiceStates:
     def invoice_plan_preview(self,plan):
         plan=self.invoice_validate_plan(plan)
         return {'identity':plan['identity'],'status':plan['target'],'revision':plan['revision']+1,'terminal':self.is_terminal(plan['target'])}
+
+    def invoice_batch_validate(self,plans):
+        if not isinstance(plans,(list,tuple)) or not 1<=len(plans)<=100:raise ValueError('Invalid batch')
+        rows=tuple(self.invoice_validate_plan(v) for v in plans)
+        if len({v['identity'] for v in rows})!=len(rows):raise ValueError('Duplicate identity')
+        return rows
+
+    def invoice_batch_plan(self,targets):
+        if not isinstance(targets,dict) or not 1<=len(targets)<=100:raise ValueError('Invalid targets')
+        return self.invoice_batch_validate([self.plan_transition(k,v) for k,v in targets.items()])
+
+    def invoice_batch_preview(self,plans):
+        return tuple(self.invoice_plan_preview(v) for v in self.invoice_batch_validate(plans))
+
+    def invoice_batch_authorize(self,plans,*,actor,authorize):
+        from .orm_tools import sync_call
+        rows=self.invoice_batch_validate(plans)
+        if actor is None or not callable(authorize) or any(sync_call(authorize,actor,dict(v)) is not True for v in rows):raise PermissionError('Invoice transition denied')
+        return rows
+
+    def invoice_batch_apply_authorized(self,plans,*,actor,authorize,confirmed=False):
+        if confirmed is not True:raise PermissionError('Confirmation required')
+        return self.apply_batch(self.invoice_batch_authorize(plans,actor=actor,authorize=authorize))
+
+    def invoice_batch_stale(self,plans):
+        return tuple(v['identity'] for v in self.invoice_batch_validate(plans) if not self.matches_revision(v['identity'],v['expected'],v['revision']))
+
+    def invoice_batch_require_current(self,plans):
+        rows=self.invoice_batch_validate(plans)
+        if self.invoice_batch_stale(rows):raise RuntimeError('Invoice revision conflict')
+        return rows
+
+    def invoice_batch_target_counts(self,plans):
+        from collections import Counter
+        return dict(Counter(v['target'] for v in self.invoice_batch_validate(plans)))
+
+    def invoice_batch_terminal_targets(self,plans):
+        return tuple(v['identity'] for v in self.invoice_batch_validate(plans) if self.is_terminal(v['target']))
+
+    def invoice_batch_report(self,plans):
+        rows=self.invoice_batch_validate(plans);stale=self.invoice_batch_stale(rows)
+        return {'count':len(rows),'stale':stale,'ready':not stale,'targets':self.invoice_batch_target_counts(rows),'terminal':self.invoice_batch_terminal_targets(rows)}
