@@ -168,3 +168,110 @@ def bulk_invalid_keys(bulk,keys,validate):
 
 def bulk_purge_invalid(bulk,keys,validate):
     return bulk.forget_many(bulk_invalid_keys(bulk,keys,validate))
+
+def bulk_load_plan(bulk,keys,validate):
+    from .orm_tools import sync_call
+    if not callable(validate): raise TypeError('Expected validator')
+    keys=bulk.validate_keys(keys);hits=bulk.cached_entries(keys);good={k:v for k,v in hits.items() if sync_call(validate,k,v) is True}
+    return {'keys':keys,'hits':good,'missing':tuple(k for k in keys if k not in hits),'invalid':tuple(k for k in keys if k in hits and k not in good)}
+
+def bulk_load_validated(bulk,keys,loader,*,validate,ttl=60):
+    from .orm_tools import sync_call
+    bulk_ttl_policy(ttl);plan=bulk_load_plan(bulk,keys,validate);needed=(*plan['missing'],*plan['invalid']);values=dict(plan['hits'])
+    if needed:
+        loaded=bulk_validate_values(sync_call(loader,needed),needed,validate);bulk.put_many(loaded,ttl=ttl);values.update(loaded)
+    return {k:values[k] for k in plan['keys']}
+
+def bulk_load_authorized(bulk,keys,loader,*,actor,authorize,validate,ttl=60):
+    from .orm_tools import sync_call
+    keys=bulk.validate_keys(keys)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in keys): raise PermissionError('Cache denied')
+    return bulk_load_validated(bulk,keys,loader,validate=validate,ttl=ttl)
+
+def bulk_require_valid_hits(bulk,keys,validate):
+    plan=bulk_load_plan(bulk,keys,validate)
+    if plan['missing'] or plan['invalid']: raise LookupError('Valid cache entries unavailable')
+    return plan['hits']
+
+def bulk_plan_counts(plan):
+    if not isinstance(plan,dict) or set(plan)!={'keys','hits','missing','invalid'}: raise ValueError('Invalid load plan')
+    return {'requested':len(plan['keys']),'hits':len(plan['hits']),'missing':len(plan['missing']),'invalid':len(plan['invalid'])}
+
+def bulk_validate_budget(bulk,keys,validate,*,max_load):
+    if type(max_load) is not int or not 0<=max_load<=500: raise ValueError('Invalid load budget')
+    plan=bulk_load_plan(bulk,keys,validate)
+    if len(plan['missing'])+len(plan['invalid'])>max_load: raise ValueError('Load budget exceeded')
+    return plan
+
+def bulk_load_budgeted(bulk,keys,loader,*,validate,max_load,ttl=60):
+    from .orm_tools import sync_call
+    bulk_ttl_policy(ttl);plan=bulk_validate_budget(bulk,keys,validate,max_load=max_load);needed=(*plan['missing'],*plan['invalid']);values=dict(plan['hits'])
+    if needed:
+        loaded=bulk_validate_values(sync_call(loader,needed),needed,validate);bulk.put_many(loaded,ttl=ttl);values.update(loaded)
+    return {k:values[k] for k in plan['keys']}
+
+def bulk_refresh_validated(bulk,keys,loader,*,validate,ttl=60):
+    from .orm_tools import sync_call
+    keys=bulk.validate_keys(keys);bulk_ttl_policy(ttl);values=bulk_validate_values(sync_call(loader,keys),keys,validate)
+    return bulk.put_many(values,ttl=ttl)
+
+def bulk_validate_existing(bulk,keys,validate):
+    plan=bulk_load_plan(bulk,keys,validate)
+    return {'valid':tuple(plan['hits']),'invalid':plan['invalid'],'missing':plan['missing']}
+
+def bulk_load_plan_report(bulk,keys,validate):
+    plan=bulk_load_plan(bulk,keys,validate)
+    return {**bulk_plan_counts(plan),'load_keys':(*plan['missing'],*plan['invalid'])}
+
+
+def async_bulk_keys(bulk,keys):
+    return bulk.validate_keys(keys)
+
+def async_bulk_ttl(ttl):
+    return bulk_ttl_policy(ttl)
+
+def async_bulk_lookup(bulk,keys):
+    return bulk.lookup_report(keys)
+
+async def async_bulk_call(loader,keys):
+    import inspect
+    if not callable(loader):raise TypeError("Expected loader")
+    result=loader(keys)
+    return await result if inspect.isawaitable(result) else result
+
+async def async_bulk_validate(values,keys,validate):
+    if not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid loaded keys")
+    for k in keys:
+        if await async_bulk_call(lambda pair:validate(*pair),(k,values[k])) is not True:raise ValueError("Invalid loaded value")
+    return values
+
+async def async_bulk_load(bulk,keys,loader,*,validate,ttl=60):
+    ttl=bulk_ttl_policy(ttl)
+    report=bulk.lookup_report(keys);hits=report["hits"];missing=report["missing"]
+    await async_bulk_validate(hits,tuple(hits),validate)
+    if missing:
+        values=await async_bulk_validate(await async_bulk_call(loader,missing),missing,validate)
+        bulk.put_many(values,ttl=ttl);hits.update(values)
+    return hits
+
+async def async_bulk_refresh(bulk,keys,loader,*,validate,ttl=60):
+    keys=bulk.validate_keys(keys);ttl=bulk_ttl_policy(ttl)
+    values=await async_bulk_validate(await async_bulk_call(loader,keys),keys,validate)
+    bulk.put_many(values,ttl=ttl)
+    return values
+
+async def async_bulk_authorized(bulk,keys,loader,*,actor,authorize,validate,ttl=60):
+    keys=bulk.validate_keys(keys)
+    if actor is None or not callable(authorize):raise PermissionError("Cache denied")
+    for key in keys:
+        if await async_bulk_call(lambda k:authorize(actor,k),key) is not True:raise PermissionError("Cache denied")
+    return await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+
+async def async_bulk_timeout(bulk,keys,loader,*,seconds,validate,ttl=60):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds):return await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+
+async def async_bulk_report(bulk,keys,loader,*,validate,ttl=60):
+    keys=bulk.validate_keys(keys);values=await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+    return {"count":len(values),"keys":keys}

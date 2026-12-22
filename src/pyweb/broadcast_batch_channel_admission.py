@@ -153,3 +153,68 @@ def subscription_available(policy,user,current,candidates,*,maximum=32):
 def subscription_policy_report(policy,user,current,requested,*,maximum=32):
     rows=channel_inventory(requested,maximum=maximum);report=subscription_report(policy,user,rows,maximum=maximum)
     return {**report,'changes':subscription_changes(current,report['allowed'],maximum=maximum)}
+
+def subscription_checkpoint(channels,*,maximum=32):
+    import json,hashlib
+    rows=channel_inventory(channels,maximum=maximum)
+    return {'channels':rows,'digest':hashlib.sha256(json.dumps(rows).encode()).hexdigest()}
+
+def subscription_checkpoint_restore(document,*,maximum=32):
+    if not isinstance(document,dict) or set(document)!={'channels','digest'}:raise ValueError('Invalid checkpoint')
+    row=subscription_checkpoint(document['channels'],maximum=maximum)
+    if row['digest']!=document['digest']:raise ValueError('Checkpoint mismatch')
+    return row['channels']
+
+def subscription_plan_from_checkpoints(policy,user,current,requested,*,maximum=32):
+    a=subscription_checkpoint_restore(current,maximum=maximum);b=subscription_checkpoint_restore(requested,maximum=maximum)
+    return subscription_plan(policy,user,a,b,maximum=maximum)
+
+async def subscription_async_call(callback,*args):
+    import inspect
+    if not callable(callback):raise TypeError('Expected callback')
+    result=callback(*args)
+    return await result if inspect.isawaitable(result) else result
+
+async def subscription_apply_async(policy,user,current,requested,subscribe,unsubscribe,*,maximum=32):
+    if not callable(subscribe) or not callable(unsubscribe):raise TypeError('Expected callbacks')
+    wanted=channel_inventory(requested,maximum=maximum);plan=subscription_plan(policy,user,current,wanted,maximum=maximum);done=[]
+    try:
+        for k in plan['leave']:await subscription_async_call(unsubscribe,k);done.append((k,subscribe))
+        for k in plan['join']:await subscription_async_call(subscribe,k);done.append((k,unsubscribe))
+    except Exception as exc:
+        errors=[exc]
+        for k,undo in reversed(done):
+            try:
+                if undo is subscribe and not policy(user,k):continue
+                await subscription_async_call(undo,k)
+            except Exception as e:errors.append(e)
+        if len(errors)>1:raise ExceptionGroup('Subscription rollback failed',errors)
+        raise
+    return wanted
+
+async def subscription_apply_checkpoint_async(policy,user,current,requested,subscribe,unsubscribe,*,maximum=32):
+    a=subscription_checkpoint_restore(current,maximum=maximum);b=subscription_checkpoint_restore(requested,maximum=maximum)
+    return subscription_checkpoint(await subscription_apply_async(policy,user,a,b,subscribe,unsubscribe,maximum=maximum),maximum=maximum)
+
+async def subscription_reconcile_async(policy,user,current,unsubscribe,*,maximum=32):
+    if not callable(unsubscribe):raise TypeError('Expected callback')
+    rows=channel_inventory(current,maximum=maximum);allowed=authorized_channel_filter(policy,user,rows,maximum=maximum)
+    for k in rows:
+        if k not in allowed:await subscription_async_call(unsubscribe,k)
+    return allowed
+
+def subscription_transition_budget(plan,*,maximum_changes):
+    if type(maximum_changes) is not int or maximum_changes<0:raise ValueError('Invalid budget')
+    sizes=subscription_plan_size(plan)
+    if sizes['join']+sizes['leave']>maximum_changes:raise ValueError('Subscription change budget exceeded')
+    return plan
+
+async def subscription_async_report(policy,user,current,requested,subscribe,unsubscribe,**options):
+    maximum=options.get('maximum',32);a=channel_inventory(current,maximum=maximum);b=channel_inventory(requested,maximum=maximum)
+    result=await subscription_apply_async(policy,user,a,b,subscribe,unsubscribe,**options)
+    return {'channels':result,'changes':subscription_changes(a,result,maximum=maximum)}
+
+def subscription_require_checkpoint(current,document,*,maximum=32):
+    rows=channel_inventory(current,maximum=maximum)
+    if rows!=subscription_checkpoint_restore(document,maximum=maximum):raise ValueError('Current subscriptions changed')
+    return rows

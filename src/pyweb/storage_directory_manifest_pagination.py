@@ -134,3 +134,54 @@ def inventory_page_json(storage,directory=None,**options):
 def inventory_page_response(storage,directory=None,**options):
     from starlette.responses import JSONResponse
     return JSONResponse(inventory_page_authorized(storage,directory,**options),headers={'Cache-Control':'no-store'})
+
+def directory_snapshot(storage,directory=None,*,maximum=10000,max_bytes=1073741824):
+    if type(max_bytes) is not int or max_bytes<0:raise ValueError('Invalid byte budget')
+    names=inventory_names(storage,directory,maximum=maximum);rows={};total=0
+    for k in names:
+        size=storage.metadata(k)['size']
+        if type(size) is not int or size<0:raise ValueError('Invalid size')
+        total+=size
+        if total>max_bytes:raise ValueError('Inventory exceeds budget')
+        rows[k]=size
+    return rows
+
+def directory_snapshot_validate(snapshot):
+    if not isinstance(snapshot,dict) or len(snapshot)>100000 or any(not isinstance(k,str) or not k or len(k)>4096 or type(v) is not int or v<0 for k,v in snapshot.items()):raise ValueError('Invalid snapshot')
+    return dict(sorted(snapshot.items()))
+
+def directory_snapshot_digest(snapshot):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(directory_snapshot_validate(snapshot),sort_keys=True).encode()).hexdigest()
+
+def directory_snapshot_page(snapshot,*,after=None,limit=100):
+    rows=directory_snapshot_validate(snapshot);page=inventory_cursor_names(rows,after=after,limit=limit)
+    return {'entries':tuple({'name':k,'size':rows[k]} for k in page['names']),'next_cursor':page['next_cursor'],'digest':directory_snapshot_digest(rows)}
+
+def directory_snapshot_page_verified(snapshot,digest,**options):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(directory_snapshot_digest(snapshot),digest):raise ValueError('Snapshot changed')
+    return directory_snapshot_page(snapshot,**options)
+
+def directory_snapshot_report(snapshot):
+    rows=directory_snapshot_validate(snapshot)
+    return {'count':len(rows),'bytes':sum(rows.values()),'digest':directory_snapshot_digest(rows)}
+
+def directory_snapshot_changes(before,after):
+    a,b=map(directory_snapshot_validate,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'resized':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])),'byte_delta':sum(b.values())-sum(a.values())}
+
+def directory_snapshot_require_current(storage,snapshot,directory=None,**limits):
+    actual=directory_snapshot(storage,directory,**limits)
+    if actual!=directory_snapshot_validate(snapshot):raise ValueError('Directory changed')
+    return actual
+
+def directory_snapshot_authorized(storage,directory=None,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError('Inventory denied')
+    rows=directory_snapshot(storage,directory,**limits)
+    return {k:v for k,v in rows.items() if sync_call(authorize,actor,k) is True}
+
+def directory_snapshot_select(snapshot,*,prefix='',suffix='',minimum=0,maximum_size=2**63-1):
+    if not isinstance(prefix,str) or not isinstance(suffix,str) or type(minimum) is not int or type(maximum_size) is not int or not 0<=minimum<=maximum_size:raise ValueError('Invalid selection')
+    return {k:v for k,v in directory_snapshot_validate(snapshot).items() if k.startswith(prefix) and k.endswith(suffix) and minimum<=v<=maximum_size}
