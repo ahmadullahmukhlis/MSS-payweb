@@ -102,3 +102,52 @@ def drain_authorized(outbox,*,actor,authorize,limit=100,confirmed=False):
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
     if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"drain") is not True:raise PermissionError("Drain denied")
     return outbox.drain(limit=limit)
+
+def outbox_manifest(entries,**limits):
+    import hashlib
+    rows=prepare_batch(entries,**limits)
+    return tuple({'name':v['name'],'bytes':v['bytes'],'digest':hashlib.sha256(json.dumps(v['payload'],sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()} for v in rows)
+
+def outbox_manifest_digest(entries,**limits):
+    import hashlib
+    return hashlib.sha256(json.dumps(outbox_manifest(entries,**limits),sort_keys=True).encode()).hexdigest()
+
+def outbox_manifest_verify(entries,digest,**limits):
+    import hmac
+    rows=prepare_batch(entries,**limits);items=tuple((v['name'],v['payload']) for v in rows)
+    if not isinstance(digest,str) or not hmac.compare_digest(outbox_manifest_digest(items,**limits),digest):raise ValueError('Manifest mismatch')
+    return items
+
+def outbox_name_budgets(entries,limits,**options):
+    from collections import Counter
+    rows=prepare_batch(entries,**options);counts=Counter(v['name'] for v in rows)
+    if not isinstance(limits,dict) or not counts.keys()<=limits.keys() or any(type(v) is not int or v<0 for v in limits.values()) or any(n>limits[k] for k,n in counts.items()):raise ValueError('Event count budget exceeded')
+    return tuple((v['name'],v['payload']) for v in rows)
+
+def outbox_byte_budgets(entries,limits,**options):
+    rows=prepare_batch(entries,**options);counts={}
+    for v in rows:counts[v['name']]=counts.get(v['name'],0)+v['bytes']
+    if not isinstance(limits,dict) or not counts.keys()<=limits.keys() or any(type(v) is not int or v<0 for v in limits.values()) or any(n>limits[k] for k,n in counts.items()):raise ValueError('Event byte budget exceeded')
+    return tuple((v['name'],v['payload']) for v in rows)
+
+def outbox_enqueue_manifest(outbox,session,entries,digest,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    require_transaction(session);items=outbox_manifest_verify(entries,digest,**limits)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,v) is not True for k,v in items):raise PermissionError('Event denied')
+    return enqueue_batch(outbox,session,items,**limits)
+
+def outbox_manifest_checkpoint(entries,**limits):
+    rows=prepare_batch(entries,**limits);items=tuple((v['name'],v['payload']) for v in rows)
+    return {'entries':items,'digest':outbox_manifest_digest(items,**limits)}
+
+def outbox_manifest_restore(document,**limits):
+    if not isinstance(document,dict) or set(document)!={'entries','digest'}:raise ValueError('Invalid manifest checkpoint')
+    return outbox_manifest_verify(document['entries'],document['digest'],**limits)
+
+def outbox_manifest_enqueue_checkpoint(outbox,session,document,*,actor,authorize,**limits):
+    items=outbox_manifest_restore(document,**limits)
+    return outbox_enqueue_manifest(outbox,session,items,document['digest'],actor=actor,authorize=authorize,**limits)
+
+def outbox_manifest_report(entries,**limits):
+    rows=prepare_batch(entries,**limits);items=tuple((v['name'],v['payload']) for v in rows)
+    return {**batch_report(items,**limits),'digest':outbox_manifest_digest(items,**limits)}
