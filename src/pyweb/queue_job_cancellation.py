@@ -107,3 +107,55 @@ def cancellation_limit(ids,maximum):
 def cancellation_service(queue,authorize,*,maximum=100):
     if not callable(authorize) or type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid cancellation policy")
     return lambda actor,ids,expected:cancellation_confirm_plan(queue,cancellation_limit(ids,maximum),actor=actor,authorize=authorize,expected=expected)
+
+def cancellation_session_plan(session,ids,*,actor,authorize):
+    ids=validate_job_ids(ids)
+    if actor is None or not callable(authorize):raise PermissionError("Cancellation denied")
+    rows=[]
+    for identity in ids:
+        row=session.get(Job,identity)
+        if row is None or sync_call(authorize,actor,row) is not True:raise PermissionError("Cancellation denied")
+        rows.append({"id":identity,"eligible":row.state=="pending" and row.group_id is None})
+    return tuple(rows)
+
+def cancellation_session_preview(session,ids,*,actor,authorize):
+    rows=cancellation_session_plan(session,ids,actor=actor,authorize=authorize)
+    return {"plan":rows,"digest":cancellation_plan_digest(rows)}
+
+def cancellation_session_confirm(session,ids,expected,*,actor,authorize):
+    import hmac
+    preview=cancellation_session_preview(session,ids,actor=actor,authorize=authorize)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(expected,preview["digest"]):raise CancellationConflict("Plan changed")
+    return cancellation_require_eligible(preview["plan"])
+
+def cancellation_session_apply(session,ids,expected,*,actor,authorize):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    with session.begin_nested():
+        checked=cancellation_session_confirm(session,ids,expected,actor=actor,authorize=authorize)
+        for identity in checked:
+            if session.execute(update(Job).where(Job.id==identity,Job.group_id.is_(None),Job.state=="pending").values(state="cancelled",lease_until=None,lease_token=None)).rowcount!=1:raise CancellationConflict("Job changed")
+    return checked
+
+def cancellation_transaction_apply(queue,ids,expected,*,actor,authorize):
+    with queue.db.transaction() as session:return cancellation_session_apply(session,ids,expected,actor=actor,authorize=authorize)
+
+def cancellation_transaction_preview(queue,ids,*,actor,authorize):
+    with queue.db.transaction() as session:return cancellation_session_preview(session,ids,actor=actor,authorize=authorize)
+
+def cancellation_plan_changes(previous,current):
+    a={r["id"]:r["eligible"] for r in previous};b={r["id"]:r["eligible"] for r in current}
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def cancellation_result_require(results):
+    report=cancellation_report(results)
+    if report["not_cancelled"]:raise CancellationConflict("Cancellation incomplete")
+    return report
+
+def cancellation_session_service(queue,authorize):
+    if not callable(authorize):raise TypeError("Expected policy")
+    return lambda actor,ids,digest:cancellation_transaction_apply(queue,ids,digest,actor=actor,authorize=authorize)
+
+def cancellation_confirmed_response(queue,ids,expected,*,actor,authorize):
+    from starlette.responses import JSONResponse
+    rows=cancellation_transaction_apply(queue,ids,expected,actor=actor,authorize=authorize)
+    return JSONResponse({"cancelled":list(rows)},headers={"Cache-Control":"no-store"})

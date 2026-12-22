@@ -167,3 +167,65 @@ class JsonCache:
         value=self.get(key)
         if sync_call(predicate,value) is not True: raise ValueError('Document rejected')
         return value
+
+def json_cache_document(version,payload):
+    if type(version) is not int or not 1<=version<=2**31-1:raise ValueError("Invalid version")
+    _validate(payload)
+    return {"version":version,"payload":payload}
+
+def json_cache_read_document(cache,key):
+    raw=cache.cache.get(key)
+    if raw is None:raise KeyError(key)
+    row=cache.decode_strict(raw)
+    if not isinstance(row,dict) or set(row)!={"version","payload"}:raise ValueError("Invalid document")
+    return json_cache_document(**row)
+
+def json_cache_write_document(cache,key,version,payload,*,ttl=60):
+    return cache.put(key,json_cache_document(version,payload),ttl)
+
+def json_cache_validate_document(cache,key,validators):
+    from .orm_tools import sync_call
+    row=json_cache_read_document(cache,key)
+    if not isinstance(validators,dict) or row["version"] not in validators or not callable(validators[row["version"]]) or sync_call(validators[row["version"]],row["payload"]) is not True:raise ValueError("Document rejected")
+    return row
+
+def json_cache_cas_document(cache,key,expected_version,transform):
+    from .orm_tools import sync_call
+    raw=cache.cache.get(key)
+    if raw is None:return False
+    row=cache.decode_strict(raw)
+    if not isinstance(row,dict) or set(row)!={"version","payload"}:raise ValueError("Invalid document")
+    row=json_cache_document(**row)
+    if row["version"]!=expected_version:return False
+    value=json_cache_document(row["version"]+1,sync_call(transform,row["payload"]))
+    _validate(value)
+    return bool(cache.cache.compare_and_swap(key,raw,cache.encode(value)))
+
+def json_cache_version_inventory(cache,keys):
+    if not isinstance(keys,(tuple,list)) or len(keys)>100 or len(set(keys))!=len(keys):raise ValueError("Invalid selection")
+    result={}
+    for key in keys:
+        try:result[key]=json_cache_read_document(cache,key)["version"]
+        except KeyError:result[key]=None
+    return result
+
+def json_cache_version_report(cache,keys):
+    from collections import Counter
+    versions=json_cache_version_inventory(cache,keys)
+    return {"versions":dict(Counter(v for v in versions.values() if v is not None)),"missing":tuple(k for k,v in versions.items() if v is None)}
+
+def json_cache_version_require(cache,keys,version):
+    json_cache_document(version,None)
+    rows=json_cache_version_inventory(cache,keys)
+    if any(v!=version for v in rows.values()):raise RuntimeError("Version mismatch")
+    return rows
+
+def json_cache_project_document(cache,key,fields):
+    row=json_cache_read_document(cache,key);payload=row["payload"]
+    if not isinstance(payload,dict) or not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) for k in fields):raise ValueError("Invalid projection")
+    return json_cache_document(row["version"],{k:payload[k] for k in fields if k in payload})
+
+def json_cache_authorized_document(cache,key,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,key) is not True:raise PermissionError("Document denied")
+    return json_cache_read_document(cache,key)

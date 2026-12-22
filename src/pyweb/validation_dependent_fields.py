@@ -103,3 +103,51 @@ def validate_dependent_fields(data,**rules):
     result=dependent_fields_report(data,**rules)
     if any(result.values()): raise ValueError('Dependent field validation failed')
     return dict(data)
+
+def dependent_rule_document(*,field,conditions,action,mode='all'):
+    if not isinstance(field,str) or not field or not isinstance(conditions,Mapping) or not 1<=len(conditions)<=100 or any(not isinstance(k,str) or not k for k in conditions) or action not in ('required','prohibited') or mode not in ('all','any'): raise ValueError('Invalid rule')
+    from copy import deepcopy
+    return {'field':field,'conditions':deepcopy(dict(conditions)),'action':action,'mode':mode}
+
+def dependent_rule_inventory(rules):
+    from itertools import islice
+    rows=tuple(islice(rules,101))
+    if len(rows)>100 or any(not isinstance(v,dict) for v in rows): raise ValueError('Invalid rule inventory')
+    return tuple(dependent_rule_document(**v) for v in rows)
+
+def dependent_rule_active(data,rule):
+    row=dependent_rule_document(**rule)
+    return conditions_match(data,row['conditions'],mode=row['mode'])
+
+def dependent_rule_evaluate(data,rule):
+    row=dependent_rule_document(**rule)
+    fn=require_if_conditions if row['action']=='required' else prohibit_if_conditions
+    return fn(data,row['field'],row['conditions'],mode=row['mode'])
+
+def dependent_rule_violations(data,rules):
+    rows=dependent_rule_inventory(rules)
+    return tuple({'index':i,'field':row['field'],'action':row['action']} for i,row in enumerate(rows) if not dependent_rule_evaluate(data,row))
+
+def dependent_rule_require(data,rules):
+    if dependent_rule_violations(data,rules): raise ValueError('Conditional validation failed')
+    return dict(data)
+
+def dependent_rule_report(data,rules):
+    rows=dependent_rule_inventory(rules);violations=dependent_rule_violations(data,rows)
+    return {'valid':not violations,'active':tuple(i for i,v in enumerate(rows) if dependent_rule_active(data,v)),'violations':violations}
+
+def dependent_rule_batch(records,rules,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(records,maximum+1));rules=dependent_rule_inventory(rules)
+    if len(rows)>maximum: raise ValueError('Batch budget exceeded')
+    return tuple(dependent_rule_report(v,rules) for v in rows)
+
+def dependent_rule_require_batch(records,rules,**options):
+    rows=dependent_rule_batch(records,rules,**options)
+    if any(not v['valid'] for v in rows): raise ValueError('Conditional batch rejected')
+    return rows
+
+def dependent_rule_validator(rules):
+    rows=dependent_rule_inventory(rules)
+    return lambda data:not dependent_rule_violations(data,rows)

@@ -231,3 +231,55 @@ def envelope_replay_checked(rows,handler,*,actor,authorize,**policy):
 
 def envelope_payload_sizes(rows,*,maximum=1000):
     return {v.event_id:v.payload_bytes() for v in envelope_require_unique(rows,maximum=maximum)}
+
+def envelope_replay_checkpoint(rows,completed=(),*,maximum=1000):
+    from itertools import islice
+    inventory=envelope_index(rows,maximum=maximum);done=tuple(islice(completed,maximum+1))
+    if len(done)>maximum or any(not isinstance(k,str) or k not in inventory for k in done) or len(set(done))!=len(done):raise ValueError('Invalid completed inventory')
+    return {'digest':envelope_inventory_digest(inventory.values(),maximum=maximum),'completed':tuple(sorted(done))}
+
+def envelope_replay_verify_checkpoint(rows,checkpoint,*,maximum=1000):
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={'digest','completed'}:raise ValueError('Invalid checkpoint')
+    expected=envelope_replay_checkpoint(rows,checkpoint['completed'],maximum=maximum)
+    if expected['digest']!=checkpoint['digest']:raise ValueError('Inventory changed')
+    return expected
+
+def envelope_replay_pending(rows,checkpoint,*,maximum=1000):
+    inventory=envelope_index(rows,maximum=maximum);state=envelope_replay_verify_checkpoint(inventory.values(),checkpoint,maximum=maximum);done=set(state['completed'])
+    return tuple(v for v in chronological_envelopes(inventory.values(),maximum=maximum) if v.event_id not in done)
+
+def envelope_replay_acknowledge(rows,checkpoint,event_id,*,maximum=1000):
+    inventory=envelope_index(rows,maximum=maximum);state=envelope_replay_verify_checkpoint(inventory.values(),checkpoint,maximum=maximum)
+    if event_id not in inventory:raise ValueError('Unknown event')
+    return envelope_replay_checkpoint(inventory.values(),set(state['completed'])|{event_id},maximum=maximum)
+
+def envelope_replay_checkpoint_report(rows,checkpoint,*,maximum=1000):
+    inventory=envelope_index(rows,maximum=maximum);state=envelope_replay_verify_checkpoint(inventory.values(),checkpoint,maximum=maximum)
+    return {'total':len(inventory),'completed':len(state['completed']),'pending':len(inventory)-len(state['completed'])}
+
+def envelope_replay_require_complete(rows,checkpoint,*,maximum=1000):
+    r=envelope_replay_checkpoint_report(rows,checkpoint,maximum=maximum)
+    if r['pending']:raise RuntimeError('Replay incomplete')
+    return r
+
+def envelope_replay_checkpoint_batch(rows,checkpoint,*,size=100,maximum=1000):
+    if type(size) is not int or not 1<=size<=1000:raise ValueError('Invalid batch size')
+    return envelope_replay_pending(rows,checkpoint,maximum=maximum)[:size]
+
+def envelope_replay_checkpoint_execute(rows,checkpoint,handler,save,*,size=100,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(save):raise TypeError('Expected callbacks')
+    inventory=envelope_index(rows,maximum=maximum);state=envelope_replay_verify_checkpoint(inventory.values(),checkpoint,maximum=maximum)
+    for v in envelope_replay_checkpoint_batch(inventory.values(),state,size=size,maximum=maximum):
+        sync_call(handler,v);state=envelope_replay_acknowledge(inventory.values(),state,v.event_id,maximum=maximum);sync_call(save,state)
+    return state
+
+def envelope_replay_checkpoint_merge(rows,left,right,*,maximum=1000):
+    inventory=envelope_index(rows,maximum=maximum);a,b=(envelope_replay_verify_checkpoint(inventory.values(),v,maximum=maximum) for v in (left,right))
+    return envelope_replay_checkpoint(inventory.values(),set(a['completed'])|set(b['completed']),maximum=maximum)
+
+def envelope_replay_checkpoint_authorized(rows,checkpoint,handler,save,*,actor,authorize,size=100,maximum=1000):
+    from .orm_tools import sync_call
+    inventory=envelope_index(rows,maximum=maximum);pending=envelope_replay_checkpoint_batch(inventory.values(),checkpoint,size=size,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in pending):raise PermissionError('Replay denied')
+    return envelope_replay_checkpoint_execute(inventory.values(),checkpoint,handler,save,size=size,maximum=maximum)

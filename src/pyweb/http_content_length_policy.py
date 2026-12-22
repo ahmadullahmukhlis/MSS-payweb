@@ -179,3 +179,55 @@ def verify_body_headers(headers,chunks,*,maximum=10485760):
 
 def collect_body_headers(headers,chunks,*,maximum=10485760):
     return b''.join(verify_body_headers(headers,chunks,maximum=maximum))
+
+def body_manifest_validate(manifest,*,maximum=10485760):
+    import re
+    if not isinstance(manifest,dict) or set(manifest)!={'length','chunks','sha256'} or type(manifest['chunks']) is not int or not 0<=manifest['chunks']<=1000000 or not isinstance(manifest['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',manifest['sha256']):raise ValueError('Invalid manifest')
+    content_length_header(manifest['length'],maximum=maximum)
+    return dict(manifest)
+
+def body_manifest_verify(chunks,manifest,*,maximum=10485760):
+    import hmac
+    expected=body_manifest_validate(manifest,maximum=maximum)
+    actual=verified_chunk_manifest(chunks,declared=expected['length'],maximum=maximum)
+    if actual['chunks']!=expected['chunks'] or not hmac.compare_digest(actual['sha256'],expected['sha256']):raise ValueError('Body integrity mismatch')
+    return actual
+
+def body_manifest_collect(chunks,manifest,*,maximum=10485760):
+    import hashlib,hmac
+    row=body_manifest_validate(manifest,maximum=maximum);parts=[];count=0
+    for chunk in verify_body_chunks(chunks,declared=row['length'],maximum=maximum):
+        parts.append(chunk);count+=1
+    body=b''.join(parts)
+    if count!=row['chunks'] or not hmac.compare_digest(hashlib.sha256(body).hexdigest(),row['sha256']):raise ValueError('Body integrity mismatch')
+    return body
+
+def framed_manifest(headers,chunks,*,maximum=10485760):
+    length=require_fixed_framing(headers,maximum=maximum)
+    return verified_chunk_manifest(chunks,declared=length,maximum=maximum)
+
+def framed_manifest_require(headers,chunks,manifest,*,maximum=10485760):
+    row=body_manifest_validate(manifest,maximum=maximum)
+    if require_fixed_framing(headers,maximum=maximum)!=row['length']:raise ValueError('Length mismatch')
+    return body_manifest_verify(chunks,row,maximum=maximum)
+
+def body_sha256(body,*,maximum=10485760):
+    import hashlib
+    body_budget(body,maximum=maximum)
+    return hashlib.sha256(body).hexdigest()
+
+def body_require_digest(body,digest,*,maximum=10485760):
+    import hmac,re
+    if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest) or not hmac.compare_digest(body_sha256(body,maximum=maximum),digest):raise ValueError('Body integrity mismatch')
+    return body
+
+def framed_body_require_digest(scope,body,digest,*,maximum=10485760):
+    framing_body(scope,body,maximum=maximum)
+    return body_require_digest(body,digest,maximum=maximum)
+
+def body_manifest_report(body,*,maximum=10485760):
+    return {'length':body_budget(body,maximum=maximum),'sha256':body_sha256(body,maximum=maximum)}
+
+async def collect_framed_verified_body(scope,receive,digest,*,maximum=10485760,max_chunks=100000):
+    body=await collect_framed_body(scope,receive,maximum=maximum,max_chunks=max_chunks)
+    return body_require_digest(body,digest,maximum=maximum)

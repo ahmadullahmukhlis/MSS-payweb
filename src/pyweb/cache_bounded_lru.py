@@ -231,3 +231,52 @@ class ExpiringLRU:
             if value is missing:
                 value=sync_call(loader);self.put(key,value,ttl)
             return value
+
+    def expiry_inventory(self):
+        with self._guard:
+            self.prune();now=self._clock()
+            return {k:max(0,until-now) for k,(until,_) in self._cache.snapshot()}
+
+    def remaining_capacity(self):
+        with self._guard:
+            self.prune();return self._cache.remaining_capacity()
+
+    def peek(self,key,default=None):
+        with self._guard:
+            if self.ttl(key) is None: return default
+            return self._cache.peek(key)[1]
+
+    def get_many(self,keys,default=None):
+        rows=_lru_keys(keys)
+        with self._guard: return {k:self.get(k,default) for k in rows}
+
+    def put_many(self,entries,*,ttl):
+        from math import isfinite
+        rows=_lru_entries(entries)
+        if type(ttl) not in (int,float) or not isfinite(ttl) or ttl<=0: raise ValueError('Invalid TTL')
+        with self._guard:
+            self.prune();until=self._clock()+ttl
+            return tuple((k,v[1]) for k,v in self._cache.put_many((k,(until,v)) for k,v in rows))
+
+    def forget_many(self,keys):
+        rows=_lru_keys(keys)
+        with self._guard:
+            self.prune();return self._cache.delete_many(rows)
+
+    def expiring_keys(self,within):
+        from math import isfinite
+        if type(within) not in (int,float) or not isfinite(within) or within<0: raise ValueError('Invalid interval')
+        return tuple(k for k,v in self.expiry_inventory().items() if v<=within)
+
+    def resize(self,capacity):
+        with self._guard:
+            self.prune();return tuple((k,v[1]) for k,v in self._cache.resize(capacity))
+
+    def clear(self):
+        with self._guard:
+            self.prune();return self._cache.clear()
+
+    def require_live(self,key):
+        missing=object();value=self.get(key,missing)
+        if value is missing: raise KeyError(key)
+        return value

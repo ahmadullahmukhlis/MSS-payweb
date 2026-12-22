@@ -287,3 +287,119 @@ def schedule_capacity_lower_bound(graph,durations,capacity):
 
 def schedule_dependency_report(graph,durations):
     return {'duration':critical_path(graph,durations)['duration'],'work':schedule_total_work(graph,durations),'peak':schedule_parallel_peak(graph,durations),'critical':schedule_critical_jobs(graph,durations),'jobs':schedule_parallel_plan(graph,durations)}
+
+def graph_checkpoint_digest(run):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(run.checkpoint(),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def graph_checkpoint_envelope(run):
+    return {"checkpoint":run.checkpoint(),"digest":graph_checkpoint_digest(run)}
+
+def graph_checkpoint_verified(envelope):
+    import hmac
+    if not isinstance(envelope,dict) or set(envelope)!={"checkpoint","digest"}:raise ValueError("Invalid envelope")
+    run=JobGraphRun.restore(envelope["checkpoint"])
+    expected=envelope["digest"]
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(graph_checkpoint_digest(run),expected):raise ValueError("Checkpoint changed")
+    return run
+
+def graph_recover_interrupted(run,*,confirmed=False):
+    if confirmed is not True:raise PermissionError("Recovery confirmation required")
+    clone=JobGraphRun.restore(run.checkpoint())
+    interrupted=tuple(k for k,v in clone.states().items() if v=="running")
+    for key in interrupted:clone.fail(key)
+    return clone,interrupted
+
+def graph_retry_selection(run,jobs,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(jobs,(str,bytes)):raise ValueError("Invalid retry budget")
+    rows=tuple(islice(jobs,maximum+1));states=run.states()
+    if len(rows)>maximum or len(set(rows))!=len(rows) or any(states.get(k)!="failed" for k in rows):raise ValueError("Invalid retry selection")
+    return rows
+
+def graph_retry_many(run,jobs,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    rows=graph_retry_selection(run,jobs,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows):raise PermissionError("Retry denied")
+    for k in rows:run.retry(k)
+    return rows
+
+def graph_checkpoint_changes(previous,current):
+    if previous.graph!=current.graph:raise ValueError("Graph changed")
+    a,b=previous.states(),current.states()
+    return {k:{"previous":a[k],"current":b[k]} for k in a if a[k]!=b[k]}
+
+def graph_checkpoint_cas(run,save,expected):
+    from .orm_tools import sync_call
+    if not callable(save):raise TypeError("Expected compare-and-swap callback")
+    return sync_call(save,expected,graph_checkpoint_envelope(run)) is True
+
+def graph_ready_handlers(run,handlers,capacity):
+    if not isinstance(handlers,dict) or handlers.keys()!=run.graph.keys() or any(not callable(v) for v in handlers.values()):raise ValueError("Invalid handlers")
+    return {k:handlers[k] for k in run.candidates(capacity)}
+
+def graph_run_until_idle(run,handlers,*,capacity=1,max_steps=100):
+    if type(max_steps) is not int or not 1<=max_steps<=1000:raise ValueError("Invalid step budget")
+    result={}
+    for _ in range(max_steps):
+        if not graph_ready_handlers(run,handlers,capacity):break
+        result.update(run.execute_ready(handlers,capacity=capacity))
+    return {"results":result,"report":run.report()}
+
+
+def schedule_bounded_capacity(graph,durations,*,capacity=1):
+    g=normalized_graph(graph);critical_path(g,durations)
+    if type(capacity) is not int or not 1<=capacity<=100:raise ValueError('Invalid capacity')
+    rows={};workers=[0]*capacity
+    for key in dependency_order(g):
+        ready=max((rows[p]['finish'] for p in g[key]),default=0)
+        start,worker=min((max(ready,v),i) for i,v in enumerate(workers));finish=start+durations[key]
+        rows[key]={'job':key,'worker':worker,'start':start,'finish':finish};workers[worker]=finish
+    return {'capacity':capacity,'jobs':tuple(rows.values())}
+
+def schedule_bounded_validate(plan,graph,durations):
+    g=normalized_graph(graph);critical_path(g,durations)
+    if not isinstance(plan,dict) or set(plan)!={'capacity','jobs'} or type(plan['capacity']) is not int or not 1<=plan['capacity']<=100:raise ValueError('Invalid plan')
+    rows={};workers=[0]*plan['capacity']
+    for r in plan['jobs']:
+        k,i,a,b=(r[v] for v in ('job','worker','start','finish'))
+        if k not in g or k in rows or type(i) is not int or not 0<=i<len(workers) or type(a) is not int or type(b) is not int or a<workers[i] or b-a!=durations[k] or any(p not in rows or rows[p]['finish']>a for p in g[k]):raise ValueError('Invalid schedule')
+        rows[k]=r;workers[i]=b
+    if rows.keys()!=g.keys():raise ValueError('Incomplete schedule')
+    return plan
+
+def schedule_bounded_finish(plan):
+    return max((v['finish'] for v in plan['jobs']),default=0)
+
+def schedule_bounded_worker_load(plan):
+    return {i:sum(v['finish']-v['start'] for v in plan['jobs'] if v['worker']==i) for i in range(plan['capacity'])}
+
+def schedule_bounded_utilization(plan):
+    from fractions import Fraction
+    total=plan['capacity']*schedule_bounded_finish(plan)
+    return Fraction(sum(schedule_bounded_worker_load(plan).values()),total) if total else None
+
+def schedule_bounded_deadline(graph,durations,deadline,*,capacity=1):
+    if type(deadline) is not int or deadline<0:raise ValueError('Invalid deadline')
+    plan=schedule_bounded_capacity(graph,durations,capacity=capacity)
+    return plan if schedule_bounded_finish(plan)<=deadline else None
+
+def schedule_bounded_minimum(graph,durations,deadline,*,maximum=10):
+    if type(maximum) is not int or not 1<=maximum<=100:raise ValueError('Invalid maximum')
+    for capacity in range(1,maximum+1):
+        plan=schedule_bounded_deadline(graph,durations,deadline,capacity=capacity)
+        if plan is not None:return plan
+    return None
+
+def schedule_bounded_report(plan,graph,durations):
+    schedule_bounded_validate(plan,graph,durations)
+    return {'finish':schedule_bounded_finish(plan),'worker_load':schedule_bounded_worker_load(plan),'utilization':schedule_bounded_utilization(plan),'lower_bound':schedule_capacity_lower_bound(graph,durations,plan['capacity'])}
+
+def schedule_bounded_require_deadline(plan,graph,durations,deadline):
+    schedule_bounded_validate(plan,graph,durations)
+    if type(deadline) is not int or deadline<schedule_bounded_finish(plan):raise ValueError('Deadline exceeded')
+    return plan
+
+def schedule_bounded_idle(plan):
+    finish=schedule_bounded_finish(plan)
+    return {k:finish-v for k,v in schedule_bounded_worker_load(plan).items()}

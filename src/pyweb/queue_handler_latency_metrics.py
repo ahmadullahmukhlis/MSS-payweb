@@ -68,3 +68,50 @@ def latency_report(samples):
 def per_handler_report(samples):
     return {name:latency_report(handler_samples(samples,name)) for name in handler_names(samples)}
 
+def latency_slo(*,p95,failure_rate,min_samples=1):
+    if type(p95) not in (int,float) or not isfinite(p95) or p95<0 or type(failure_rate) not in (int,float) or not 0<=failure_rate<=1 or type(min_samples) is not int or min_samples<1:raise ValueError('Invalid SLO')
+    return {'p95':p95,'failure_rate':failure_rate,'min_samples':min_samples}
+
+def latency_slo_report(samples,policy):
+    p=latency_slo(**policy);r=latency_report(samples)
+    issues=[]
+    if r['count']<p['min_samples']:issues.append('samples')
+    if r['p95'] is not None and r['p95']>p['p95']:issues.append('latency')
+    if r['failure_ratio'] is not None and r['failure_ratio']>p['failure_rate']:issues.append('failure_rate')
+    return {**r,'ready':not issues,'issues':tuple(issues)}
+
+def latency_slo_require(samples,policy):
+    r=latency_slo_report(samples,policy)
+    if not r['ready']:raise RuntimeError('Handler SLO failed')
+    return r
+
+def latency_slo_fleet(samples,policies):
+    if not isinstance(policies,dict) or not 1<=len(policies)<=1000:raise ValueError('Invalid policies')
+    validate_samples(samples)
+    return {k:latency_slo_report(handler_samples(samples,k),v) for k,v in policies.items()}
+
+def latency_slo_failures(samples,policies):
+    return tuple(k for k,v in latency_slo_fleet(samples,policies).items() if not v['ready'])
+
+def latency_slo_gate(samples,policies):
+    r=latency_slo_fleet(samples,policies)
+    if any(not v['ready'] for v in r.values()):raise RuntimeError('Fleet SLO failed')
+    return r
+
+def latency_histogram(samples,bounds):
+    if not isinstance(bounds,(list,tuple)) or not 1<=len(bounds)<=100 or any(type(v) not in (int,float) or not isfinite(v) or v<0 for v in bounds) or any(a>=b for a,b in zip(bounds,bounds[1:])):raise ValueError('Invalid bounds')
+    values=[v['seconds'] for v in validate_samples(samples)]
+    return {'buckets':tuple((b,sum(v<=b for v in values)) for b in bounds),'overflow':sum(v>bounds[-1] for v in values)}
+
+def latency_by_outcome(samples):
+    rows=validate_samples(samples)
+    return {k:latency_report([v for v in rows if v['outcome']==k]) for k in ('completed','failed')}
+
+def latency_budget_remaining(samples,maximum):
+    if type(maximum) not in (int,float) or not isfinite(maximum) or maximum<0:raise ValueError('Invalid budget')
+    return maximum-sum(v['seconds'] for v in validate_samples(samples))
+
+def latency_require_budget(samples,maximum):
+    remaining=latency_budget_remaining(samples,maximum)
+    if remaining<0:raise RuntimeError('Latency budget exceeded')
+    return remaining

@@ -112,3 +112,59 @@ def require_session_capacity(page,maximum):
     require_complete_expiry_sample(page)
     if len(page["expires"])>=maximum:raise RuntimeError("Session capacity reached")
     return maximum-len(page["expires"])
+
+def session_window_bounds(now,within):
+    validate_inventory(1,now,1)
+    if type(within) is not int or not 1<=within<=2592000:raise ValueError("Invalid expiry window")
+    return now,now+within
+
+def session_window_counts(auth,uid,*,now,within):
+    validate_user_id(uid);start,end=session_window_bounds(now,within)
+    with auth.db.transaction() as s:
+        expired,soon,later=s.execute(select(func.count().filter(BrowserSession.expires<=start),func.count().filter(BrowserSession.expires>start,BrowserSession.expires<=end),func.count().filter(BrowserSession.expires>end)).where(BrowserSession.user_id==uid)).one()
+    return {"expired":expired,"expiring":soon,"later":later}
+
+def session_authorized_window(auth,uid,*,actor,authorize,clock,within):
+    authorize_inventory(actor,uid,authorize)
+    return session_window_counts(auth,uid,now=inventory_clock(clock),within=within)
+
+def session_expired_cleanup(auth,uid,*,now,actor,authorize,confirmed=False):
+    from sqlalchemy import delete
+    authorize_inventory(actor,uid,authorize);validate_inventory(uid,now,1)
+    if confirmed is not True:raise PermissionError("Confirmation required")
+    with auth.db.transaction() as s:
+        return s.execute(delete(BrowserSession).where(BrowserSession.user_id==uid,BrowserSession.expires<=now)).rowcount
+
+def session_window_report(counts):
+    if set(counts)!={"expired","expiring","later"} or any(type(v) is not int or v<0 for v in counts.values()):raise ValueError("Invalid counts")
+    return {**counts,"active":counts["expiring"]+counts["later"],"total":sum(counts.values())}
+
+def session_window_capacity(counts,maximum):
+    if type(maximum) is not int or maximum<1:raise ValueError("Invalid capacity")
+    return max(0,maximum-session_window_report(counts)["active"])
+
+def session_window_require_capacity(counts,maximum):
+    available=session_window_capacity(counts,maximum)
+    if not available:raise RuntimeError("Session capacity reached")
+    return available
+
+def session_window_changes(previous,current):
+    a,b=map(session_window_report,(previous,current))
+    return {k:b[k]-a[k] for k in a}
+
+def session_window_dependency(auth,*,clock,within):
+    from fastapi import Depends
+    session_window_bounds(0,within)
+    def dependency(user=Depends(auth.current_user)):
+        return session_window_report(session_window_counts(auth,user["id"],now=inventory_clock(clock),within=within))
+    return dependency
+
+def session_window_router(auth,*,clock,within=300):
+    from fastapi import APIRouter,Depends,Response
+    dep=session_window_dependency(auth,clock=clock,within=within)
+    router=APIRouter(prefix="/auth/session")
+    @router.get("/expiry-window")
+    def report(response:Response,counts=Depends(dep)):
+        response.headers["Cache-Control"]="no-store"
+        return counts
+    return router
