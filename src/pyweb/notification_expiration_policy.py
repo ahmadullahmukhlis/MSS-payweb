@@ -194,3 +194,58 @@ def expiry_latest_delivery(expiry,estimate):
     if not isinstance(expiry,NotificationExpiry) or not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
     latest=expiry.expires_at-estimate-timedelta(microseconds=1)
     return latest if latest>=expiry.created_at else None
+
+def expiry_batch_schedule(expiries,now,*,estimate=timedelta(0),maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(expiries,dict) or len(expiries)>maximum:raise ValueError("Invalid expiry inventory")
+    expiry_batch_states(expiries,now)
+    return {k:expiry_delivery_at(v,now,estimate=estimate) for k,v in expiries.items()}
+
+def expiry_schedule_partition(schedule,now):
+    if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware clock required")
+    return {"due":tuple(k for k,v in schedule.items() if v is not None and v<=now),"deferred":tuple(k for k,v in schedule.items() if v is not None and v>now),"suppressed":tuple(k for k,v in schedule.items() if v is None)}
+
+def expiry_retry_schedule(expiries,now,delays,*,estimate=timedelta(0)):
+    expiry_batch_states(expiries,now)
+    if not isinstance(delays,dict) or delays.keys()!=expiries.keys():raise ValueError("Retry inventory mismatch")
+    return {k:expiry_retry_at(v,now,delays[k],estimate=estimate) for k,v in expiries.items()}
+
+def expiry_schedule_report(schedule,now):
+    return {k:len(v) for k,v in expiry_schedule_partition(schedule,now).items()}
+
+def expiry_schedule_authorize(schedule,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,v) is not True for k,v in schedule.items() if v is not None):raise PermissionError("Notification dispatch denied")
+    return schedule
+
+def expiry_dispatch_batch(expiries,now,send,defer,*,actor,authorize,estimate=timedelta(0)):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(defer):raise TypeError("Expected callbacks")
+    schedule=expiry_schedule_authorize(expiry_batch_schedule(expiries,now,estimate=estimate),actor=actor,authorize=authorize)
+    partition=expiry_schedule_partition(schedule,now)
+    return {"sent":{k:sync_call(send,k) for k in partition["due"]},"deferred":{k:sync_call(defer,k,schedule[k]) for k in partition["deferred"]},"suppressed":partition["suppressed"]}
+
+def expiry_schedule_documents(schedule):
+    return {k:None if v is None else v.astimezone(timezone.utc).isoformat() for k,v in schedule.items()}
+
+def expiry_schedule_load(document):
+    if not isinstance(document,dict) or len(document)>1000:raise ValueError("Invalid schedule")
+    result={}
+    for k,v in document.items():
+        if v is None:result[k]=None;continue
+        if not isinstance(v,str) or len(v)>64:raise ValueError("Invalid timestamp")
+        stamp=datetime.fromisoformat(v)
+        if stamp.utcoffset() is None:raise ValueError("Aware timestamp required")
+        result[k]=stamp.astimezone(timezone.utc)
+    return result
+
+def expiry_schedule_changes(previous,current):
+    if previous.keys()!=current.keys():raise ValueError("Schedule inventory changed")
+    return {k:{"previous":previous[k],"current":current[k]} for k in previous if previous[k]!=current[k]}
+
+def expiry_due_handler(expiry,clock,handler,*,estimate=timedelta(0)):
+    from .orm_tools import sync_call
+    if not callable(clock) or not callable(handler):raise TypeError("Expected callbacks")
+    def execute(*args,**kwargs):
+        if not expiry.can_deliver(sync_call(clock),estimate):return {"sent":False}
+        return {"sent":True,"result":sync_call(handler,*args,**kwargs)}
+    return execute

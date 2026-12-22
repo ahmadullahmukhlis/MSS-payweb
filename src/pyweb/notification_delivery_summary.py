@@ -116,3 +116,52 @@ def delivery_require_success_ratio(results,minimum):
     ratio=acceptance_ratio(results)
     if ratio is None or ratio<minimum: raise RuntimeError("Delivery acceptance below target")
     return ratio
+
+def delivery_quorum_policy(required,optional,minimum_optional=0):
+    if any(not isinstance(v,(tuple,list)) or len(v)>1000 or any(not isinstance(k,str) or not k for k in v) or len(set(v))!=len(v) for v in (required,optional)) or set(required)&set(optional) or type(minimum_optional) is not int or not 0<=minimum_optional<=len(optional):raise ValueError("Invalid quorum")
+    if not required and not minimum_optional:raise ValueError("Empty quorum")
+    return {"required":tuple(required),"optional":tuple(optional),"minimum_optional":minimum_optional}
+
+def delivery_quorum_report(results,policy):
+    policy=delivery_quorum_policy(**policy);index=delivery_index(results)
+    if not index.keys()<=set((*policy["required"],*policy["optional"])):raise ValueError("Unexpected channel")
+    accepted={k for k,v in index.items() if v.status=="accepted"}
+    missing=tuple(k for k in policy["required"] if k not in accepted)
+    count=sum(k in accepted for k in policy["optional"])
+    return {"ready":not missing and count>=policy["minimum_optional"],"missing_required":missing,"optional_accepted":count,"optional_needed":max(0,policy["minimum_optional"]-count)}
+
+def delivery_quorum_require(results,policy):
+    report=delivery_quorum_report(results,policy)
+    if not report["ready"]:raise RuntimeError("Delivery quorum incomplete")
+    return report
+
+def delivery_quorum_retry(results,policy):
+    rows=validated_results(results);report=delivery_quorum_report(rows,policy);index=delivery_index(rows)
+    if report["ready"]:return ()
+    candidates=(*report["missing_required"],*(policy["optional"] if report["optional_needed"] else ()))
+    return tuple(k for k in candidates if k not in index or index[k].status in ("failed","deferred"))
+
+def delivery_quorum_possible(results,policy):
+    rows=validated_results(results);report=delivery_quorum_report(rows,policy);index=delivery_index(rows)
+    return not any(index.get(k) and index[k].status=="skipped" for k in report["missing_required"]) and report["optional_accepted"]+sum(k not in index or index[k].status in ("failed","deferred") for k in policy["optional"])>=policy["minimum_optional"]
+
+def delivery_quorum_merge(previous,retried,policy):
+    rows=delivery_merge_retry(previous,retried)
+    return {"results":rows,"quorum":delivery_quorum_report(rows,policy)}
+
+def delivery_quorum_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(delivery_quorum_policy(**policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def delivery_quorum_compare(previous,current,policy):
+    a,b=(delivery_quorum_report(rows,policy) for rows in (previous,current))
+    return {"became_ready":not a["ready"] and b["ready"],"regressed":a["ready"] and not b["ready"],"optional_delta":b["optional_accepted"]-a["optional_accepted"]}
+
+def delivery_quorum_fleet(results,policies):
+    if not isinstance(results,dict) or not isinstance(policies,dict) or results.keys()!=policies.keys() or len(results)>1000:raise ValueError("Invalid delivery fleet")
+    return {k:delivery_quorum_report(v,policies[k]) for k,v in results.items()}
+
+def delivery_quorum_fleet_require(results,policies):
+    report=delivery_quorum_fleet(results,policies)
+    if not all(v["ready"] for v in report.values()):raise RuntimeError("Fleet quorum incomplete")
+    return report
