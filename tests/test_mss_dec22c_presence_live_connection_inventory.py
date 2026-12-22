@@ -20,16 +20,16 @@ def test_presence_connection_expiring():
     assert m.presence_connection_expiring(m.presence_connection_page(presence(),1,'c','s'),within=20)==('a',)
 
 def test_presence_connection_report():
-    assert m.presence_connection_report(m.presence_connection_page(presence(),1,'c','s'))['minimum_ttl']==20
+    assert m.presence_page_connection_report(m.presence_connection_page(presence(),1,'c','s'))['minimum_ttl']==20
 
 def test_presence_connection_require_complete():
     assert m.presence_connection_require_complete(m.presence_connection_page(presence(),1,'c','s'))['next'] is None
 
 def test_presence_connection_changes():
-    assert m.presence_connection_changes(m.presence_connection_page(presence(),1,'c','s'),m.presence_connection_page(presence(),1,'c','s'))['joined']==()
+    assert m.presence_page_connection_changes(m.presence_connection_page(presence(),1,'c','s'),m.presence_connection_page(presence(),1,'c','s'))['joined']==()
 
 def test_presence_connection_selection():
-    assert m.presence_connection_selection('c','s',['a','b'])==('a','b')
+    assert m.presence_page_connection_selection('c','s',['a','b'])==('a','b')
 
 def test_presence_renew_selection():
     assert m.presence_renew_selection(presence(),1,'c','s',['a','b'])==2

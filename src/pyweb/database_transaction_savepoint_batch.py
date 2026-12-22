@@ -112,3 +112,49 @@ def process_ratio_batch(session,items,handler,minimum,*,limit=100):
 
 def batch_result_documents(results):
     return tuple({"index":r["index"],"accepted":r["accepted"]} for r in validate_results(results))
+
+def batch_validate_rejection_budget(maximum):
+    if type(maximum) is not int or not 0<=maximum<=1000: raise ValueError('Invalid rejection budget')
+    return maximum
+
+def batch_rejection_budget_report(results,maximum):
+    batch_validate_rejection_budget(maximum);summary=batch_summary(results)
+    return {**summary,'maximum_rejections':maximum,'within_budget':summary['rejected']<=maximum,'remaining':max(0,maximum-summary['rejected'])}
+
+def batch_require_rejection_budget(results,maximum):
+    if not batch_rejection_budget_report(results,maximum)['within_budget']: raise RuntimeError('Rejection budget exceeded')
+    return results
+
+def process_budgeted_batch(session,items,handler,*,maximum_rejections,limit=100):
+    from .orm_tools import sync_call
+    batch_validate_rejection_budget(maximum_rejections)
+    if not session.in_transaction() or not callable(handler): raise ValueError('Active transaction and handler required')
+    session.flush()
+    with session.begin_nested(): return batch_require_rejection_budget(process_batch(session,items,lambda s,v:sync_call(handler,s,v),limit=limit),maximum_rejections)
+
+def batch_result_transition(previous,current):
+    a,b=map(validate_results,(previous,current))
+    if len(a)!=len(b) or any(v['accepted'] and not w['accepted'] for v,w in zip(a,b)): raise ValueError('Invalid result transition')
+    return {'recovered':tuple(v['index'] for v,w in zip(a,b) if not v['accepted'] and w['accepted']),'remaining':rejected_indices(b)}
+
+def batch_retry_budget(items,results,*,maximum):
+    batch_validate_rejection_budget(maximum);plan=batch_rejected_plan(items,results)
+    if len(plan)>maximum: raise ValueError('Retry budget exceeded')
+    return plan
+
+def batch_retry_budgeted(session,items,results,handler,*,maximum,limit=100):
+    batch_retry_budget(items,results,maximum=maximum)
+    return batch_retry_report(results,retry_rejected_batch(session,items,results,handler,limit=limit))
+
+def batch_result_digest(results):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(batch_result_documents(results),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def batch_require_digest(results,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(batch_result_digest(results),expected): raise ValueError('Result mismatch')
+    return batch_result_documents(results)
+
+def batch_retry_report_checked(previous,retried):
+    report=batch_retry_report(previous,retried)
+    return {**report,'transition':batch_result_transition(previous,report['results']),'digest':batch_result_digest(report['results'])}

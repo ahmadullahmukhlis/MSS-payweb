@@ -58,3 +58,55 @@ def notify_authorized(session,entries,*,actor,authorize,maximum=100):
 def notify_transaction(db,entries,*,maximum=100):
     rows=notification_batch(entries,maximum=maximum)
     with db.transaction() as session: return notify_batch(session,((c,notification_decode(v)) for c,v in rows),maximum=maximum)
+
+def pg_event_registry(routes):
+    if not isinstance(routes,dict) or not 1<=len(routes)<=1000:raise ValueError("Invalid routes")
+    result={}
+    for event,channel in routes.items():
+        notification_envelope(event,None);result[event]=notification_channel(channel)
+    return result
+
+def pg_event_entry(routes,event,payload,*,version=1):
+    routes=pg_event_registry(routes)
+    if event not in routes:raise LookupError("Event not routed")
+    return routes[event],notification_envelope(event,payload,version=version)
+
+def pg_event_plan(routes,entries,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid limit")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Event budget exceeded")
+    return tuple(pg_event_entry(routes,**r) for r in rows)
+
+def pg_event_plan_bytes(plan):
+    return sum(len(notification_encode(v).encode()) for _,v in plan)
+
+def pg_event_plan_report(plan):
+    from collections import Counter
+    return {"events":len(plan),"channels":dict(Counter(c for c,_ in plan)),"bytes":pg_event_plan_bytes(plan)}
+
+def pg_event_dispatch(session,routes,entries,*,maximum=100,max_bytes=1048576):
+    plan=pg_event_plan(routes,entries,maximum=maximum)
+    if type(max_bytes) is not int or max_bytes<1 or pg_event_plan_bytes(plan)>max_bytes:raise ValueError("Event byte budget exceeded")
+    return notify_batch(session,plan,maximum=maximum)
+
+def pg_event_authorized(session,routes,entries,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    plan=pg_event_plan(routes,entries,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,c,v["event"]) is not True for c,v in plan):raise PermissionError("Notification denied")
+    return notify_batch(session,plan,maximum=maximum)
+
+def pg_event_route_changes(previous,current):
+    a,b=map(pg_event_registry,(previous,current))
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def pg_event_decode_routed(routes,channel,raw):
+    routes=pg_event_registry(routes);data=notification_parse_envelope(raw)
+    if routes.get(data["event"])!=notification_channel(channel):raise ValueError("Unexpected event route")
+    return data
+
+def pg_event_consume(routes,channel,raw,handlers):
+    from .orm_tools import sync_call
+    data=pg_event_decode_routed(routes,channel,raw);key=(data["event"],data["version"])
+    if key not in handlers or not callable(handlers[key]):raise LookupError("Handler unavailable")
+    return sync_call(handlers[key],data["payload"])

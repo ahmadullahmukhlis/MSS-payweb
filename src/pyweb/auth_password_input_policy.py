@@ -133,3 +133,63 @@ def password_change_checked(policy,password,confirmation,*,verify_current,matche
 def password_policy_changes(previous,current):
     before=password_policy_report(previous);after=password_policy_report(current)
     return {key:{"previous":before[key],"current":after[key]} for key in before if before[key]!=after[key]}
+
+def password_policy_tightens(previous,current):
+    if not isinstance(previous,PasswordPolicy) or not isinstance(current,PasswordPolicy):raise TypeError("Expected policy")
+    return current.min_length>=previous.min_length and current.max_bytes<=previous.max_bytes
+
+def password_policy_require_tightening(previous,current):
+    if not password_policy_tightens(previous,current):raise ValueError("Password policy weakened")
+    return current
+
+def password_policy_effective(configs,names):
+    policies=password_policy_registry(configs)
+    if not isinstance(names,(list,tuple)) or not names or len(names)>100 or any(k not in policies for k in names):raise ValueError("Invalid selection")
+    result=policies[names[0]]
+    for key in names[1:]:result=password_policy_stricter(result,policies[key])
+    return result
+
+def password_policy_registry_changes(previous,current):
+    a,b=map(password_policy_registry,(previous,current))
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"weakened":tuple(k for k in a if k in b and not password_policy_tightens(a[k],b[k]))}
+
+def password_policy_require_registry(previous,current):
+    report=password_policy_registry_changes(previous,current)
+    if report["removed"] or report["weakened"]:raise ValueError("Password policy regression")
+    return report
+
+async def password_async_validate(policy,password,*,blocklist=None):
+    from inspect import isawaitable
+    checked=policy.validate(password)
+    if blocklist is not None:
+        if not callable(blocklist):raise TypeError("Expected blocklist")
+        result=blocklist(checked)
+        if isawaitable(result):result=await result
+        if type(result) is not bool:raise TypeError("Expected boolean")
+        if result:raise ValueError("Choose a different password")
+    return checked
+
+async def password_async_confirm(policy,password,confirmation,*,blocklist=None):
+    checked=policy.confirm(password,confirmation)
+    return await password_async_validate(policy,checked,blocklist=blocklist)
+
+async def password_async_change(policy,password,confirmation,*,verify_current,matches_current,hash_password,persist,blocklist=None):
+    from inspect import isawaitable
+    async def call(fn,*args):
+        if not callable(fn):raise TypeError("Expected callback")
+        value=fn(*args)
+        return await value if isawaitable(value) else value
+    if await call(verify_current) is not True:raise PermissionError("Credential change denied")
+    checked=await password_async_confirm(policy,password,confirmation,blocklist=blocklist)
+    if await call(matches_current,checked) is not False:raise ValueError("Choose a different password")
+    encoded=await call(hash_password,checked)
+    if not isinstance(encoded,str) or not encoded:raise ValueError("Invalid encoded password")
+    if await call(persist,encoded) is not True:raise RuntimeError("Credential change not persisted")
+    return True
+
+def password_policy_public_document(policy):
+    return {"password":policy.policy_description(),"confirmation_required":True}
+
+def password_policy_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(password_policy_public_document(policy),sort_keys=True,separators=(",",":")).encode()).hexdigest()

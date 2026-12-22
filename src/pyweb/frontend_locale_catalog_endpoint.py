@@ -79,3 +79,54 @@ def versioned_catalog_router(catalogs,*,default):
 def release_report(catalogs,default):
     rows=catalog_inventory(catalogs)
     return {"locales":tuple(sorted(rows)),"gaps":catalog_gaps(rows,default),"versions":{k:catalog_digest(v) for k,v in rows.items()}}
+
+def translation_fields(message):
+    from string import Formatter
+    if not isinstance(message,str):raise TypeError("Expected translation")
+    names=[]
+    for _,field,spec,conversion in Formatter().parse(message):
+        if field is None:continue
+        if not field.isidentifier() or spec or conversion:raise ValueError("Unsupported translation placeholder")
+        names.append(field)
+    return tuple(sorted(set(names)))
+
+def catalog_placeholder_inventory(values):
+    return {k:translation_fields(v) for k,v in validate_catalog(values).items()}
+
+def catalog_placeholder_changes(previous,current):
+    a,b=map(catalog_placeholder_inventory,(previous,current))
+    return {k:{"expected":a[k],"actual":b[k]} for k in sorted(a.keys()&b.keys()) if a[k]!=b[k]}
+
+def catalog_placeholder_report(catalogs,default):
+    rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
+    return {k:catalog_placeholder_changes(base,v) for k,v in rows.items()}
+
+def require_placeholder_parity(catalogs,default):
+    report=catalog_placeholder_report(catalogs,default)
+    if any(report.values()):raise ValueError("Translation placeholder mismatch")
+    return report
+
+def render_translation(values,key,parameters):
+    message=validate_catalog(values)[key]
+    if not isinstance(parameters,dict) or set(parameters)!=set(translation_fields(message)) or any(type(v) not in (str,int,float,bool) for v in parameters.values()):raise ValueError("Invalid translation parameters")
+    result=message.format_map(parameters)
+    if len(result.encode())>262144:raise ValueError("Translation exceeds budget")
+    return result
+
+def translate_locale(catalogs,locale,key,parameters,*,default):
+    require_placeholder_parity(catalogs,default)
+    return render_translation(resolve_catalog(catalogs,locale,default=default),key,parameters)
+
+def catalog_fallback_keys(catalogs,locale,*,default):
+    rows=catalog_inventory(catalogs)
+    return tuple(sorted(rows[validate_locale(default)].keys()-rows[validate_locale(locale)].keys()))
+
+def catalog_coverage_report(catalogs,default):
+    rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
+    return {k:{"translated":len(base.keys()&v.keys()),"total":len(base),"missing":catalog_fallback_keys(rows,k,default=default)} for k,v in rows.items()}
+
+def catalog_translation_gate(catalogs,default,*,minimum_percent=100):
+    if type(minimum_percent) is not int or not 0<=minimum_percent<=100:raise ValueError("Invalid coverage target")
+    require_placeholder_parity(catalogs,default);report=catalog_coverage_report(catalogs,default)
+    if any(v["translated"]*100<v["total"]*minimum_percent for v in report.values()):raise ValueError("Translation coverage insufficient")
+    return report
