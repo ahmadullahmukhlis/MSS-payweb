@@ -87,3 +87,59 @@ def coalesced_dispatch(records,send,*,authorize,**options):
     for row in coalesced_records(records,**options):
         if sync_call(authorize,row['key'],dict(row['record'])) is True: result.append(sync_call(send,dict(row['record'])))
     return tuple(result)
+
+def coalesce_ranked(records,*,key_fields=('recipient','topic'),priority='priority',created='created',maximum=10000):
+    data=coalescing_inventory(records,maximum=maximum)
+    if any(type(v.get(priority)) is not int or type(v.get(created)) is not int or v[created]<0 for v in data):raise ValueError('Invalid priority record')
+    return tuple({'key':k,'count':len(ids),'record':dict(data[max(ids,key=lambda i:(data[i][priority],data[i][created],i))])} for k,ids in coalesce_notifications(data,key_fields=key_fields,maximum=maximum))
+
+def coalesce_time_windows(records,*,seconds,created='created',key_fields=('recipient','topic'),maximum=10000):
+    if type(seconds) is not int or not 1<=seconds<=86400 or isinstance(key_fields,(str,bytes)):raise ValueError('Invalid window')
+    data=coalescing_inventory(records,maximum=maximum);groups={}
+    for key,indices in coalesce_notifications(data,key_fields=key_fields,maximum=maximum):
+        for i in indices:
+            stamp=data[i].get(created)
+            if type(stamp) is not int or stamp<0:raise ValueError('Invalid timestamp')
+            groups.setdefault((*key,stamp//seconds),[]).append(i)
+    return tuple((k,tuple(v)) for k,v in groups.items())
+
+def coalesced_window_records(records,*,seconds,keep='last',maximum=10000,**options):
+    if keep not in ('first','last'):raise ValueError('Invalid strategy')
+    data=coalescing_inventory(records,maximum=maximum)
+    return tuple({'key':k,'count':len(ids),'record':data[ids[0 if keep=='first' else -1]]} for k,ids in coalesce_time_windows(data,seconds=seconds,maximum=maximum,**options))
+
+def coalesce_expired_partition(records,*,now,expiry='expires',maximum=10000):
+    if type(now) is not int or now<0:raise ValueError('Invalid clock')
+    data=coalescing_inventory(records,maximum=maximum)
+    if any(type(v.get(expiry)) is not int or v[expiry]<0 for v in data):raise ValueError('Invalid expiry')
+    return {'active':tuple(v for v in data if v[expiry]>now),'expired':tuple(v for v in data if v[expiry]<=now)}
+
+def coalesce_active_ranked(records,*,now,expiry='expires',maximum=10000,**options):
+    data=coalesce_expired_partition(records,now=now,expiry=expiry,maximum=maximum)
+    return coalesce_ranked(data['active'],maximum=maximum,**options)
+
+def coalesce_group_budget(records,*,maximum_groups,**options):
+    if type(maximum_groups) is not int or maximum_groups<0:raise ValueError('Invalid budget')
+    data=coalesce_ranked(records,**options)
+    if len(data)>maximum_groups:raise ValueError('Group budget exceeded')
+    return data
+
+def coalesce_ranked_authorized(records,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    data=coalesce_ranked(records,**options)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v['key'],dict(v['record'])) is not True for v in data):raise PermissionError('Delivery denied')
+    return data
+
+def coalesce_ranked_dispatch(records,send,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if not callable(send):raise TypeError('Expected sender')
+    data=coalesce_ranked_authorized(records,actor=actor,authorize=authorize,**options)
+    return tuple(sync_call(send,dict(v['record'])) for v in data)
+
+def coalesce_ranked_report(records,**options):
+    data=coalesce_ranked(records,**options);total=sum(v['count'] for v in data)
+    return {'records':total,'groups':len(data),'saved':total-len(data)}
+
+def coalesce_window_report(records,*,seconds,**options):
+    groups=coalesced_window_records(records,seconds=seconds,**options)
+    return {'groups':len(groups),'records':sum(v['count'] for v in groups),'largest':max((v['count'] for v in groups),default=0)}
