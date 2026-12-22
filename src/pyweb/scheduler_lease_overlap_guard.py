@@ -58,3 +58,50 @@ class ExclusiveCallback:
         if not callable(callback):raise TypeError("Callback required")
         with self.lease_scope():return callback(*args,**kwargs)
 
+def exclusive_lock_inventory(guards):
+    if not isinstance(guards,(list,tuple)) or not 1<=len(guards)<=100 or any(not isinstance(g,ExclusiveCallback) for g in guards) or len({g.key for g in guards})!=len(guards) or any(g.leases is not guards[0].leases for g in guards):raise ValueError('Invalid lock inventory')
+    return tuple(sorted(guards,key=lambda g:g.key))
+
+def exclusive_lock_keys(guards):
+    return tuple(g.key for g in exclusive_lock_inventory(guards))
+
+def exclusive_lock_scope(guards):
+    from contextlib import contextmanager,ExitStack
+    rows=exclusive_lock_inventory(guards)
+    @contextmanager
+    def scope():
+        with ExitStack() as stack:
+            for g in rows:stack.enter_context(g.lease_scope())
+            yield tuple(g.key for g in rows)
+    return scope()
+
+def exclusive_lock_run(guards,callback):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError('Expected callback')
+    with exclusive_lock_scope(guards):return sync_call(callback)
+
+def exclusive_lock_run_authorized(guards,callback,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=exclusive_lock_inventory(guards)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,g.key) is not True for g in rows):raise PermissionError('Lock denied')
+    return exclusive_lock_run(rows,callback)
+
+def exclusive_lock_policy(guards):
+    return {g.key:g.ttl for g in exclusive_lock_inventory(guards)}
+
+def exclusive_lock_minimum_ttl(guards):
+    return min(exclusive_lock_policy(guards).values())
+
+def exclusive_lock_require_ttl(guards,minimum):
+    if type(minimum) is not int or minimum<1 or exclusive_lock_minimum_ttl(guards)<minimum:raise ValueError('Insufficient lease TTL')
+    return exclusive_lock_inventory(guards)
+
+def exclusive_lock_digest(guards):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(exclusive_lock_policy(guards),sort_keys=True).encode()).hexdigest()
+
+def exclusive_lock_verify(guards,digest):
+    import hmac
+    rows=exclusive_lock_inventory(guards)
+    if not isinstance(digest,str) or not hmac.compare_digest(exclusive_lock_digest(rows),digest):raise ValueError('Lock policy mismatch')
+    return rows

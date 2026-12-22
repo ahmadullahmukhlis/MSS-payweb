@@ -93,3 +93,49 @@ class HttpFake:
         count=self.pending_count()
         self.routes.clear()
         return count
+
+def fake_route_key(fake,method,path):
+    if not isinstance(method,str) or not method.isalpha() or not isinstance(path,str) or not path.startswith('/') or path.startswith('//'): raise ValueError('Invalid fixture route')
+    return method.upper(),str(httpx.URL(fake.service.base+path))
+
+def fake_respond_raw(fake,method,path,*,status=200,content=b'',headers=None):
+    if type(status) is not int or not 100<=status<=599 or not isinstance(content,bytes): raise ValueError('Invalid fixture')
+    key=fake_route_key(fake,method,path)
+    fake.routes[key].append((status,None))
+    queue=getattr(fake,'_raw_fixtures',None)
+    if queue is None: queue={};fake._raw_fixtures=queue
+    queue.setdefault(key,{})[len(fake.routes[key])-1]=(content,headers or {})
+    return key
+
+def fake_handle_fixture(fake,request):
+    key=(request.method,str(request.url));raw=getattr(fake,'_raw_fixtures',{}).get(key,{})
+    if not raw or 0 not in raw:
+        response=fake._handle(request)
+    else:
+        fake.requests.append(request);status,_=fake.routes[key].popleft();content,headers=raw[0];response=httpx.Response(status,content=content,headers=headers)
+    if raw:
+        fake._raw_fixtures[key]={i-1:v for i,v in raw.items() if i>0}
+    return response
+
+def fake_fixture_transport(fake):
+    return httpx.MockTransport(lambda request:fake_handle_fixture(fake,request))
+
+def fake_request_urls(fake):
+    return tuple(str(r.url) for r in fake.requests)
+
+def fake_request_methods(fake):
+    return tuple(r.method for r in fake.requests)
+
+def fake_assert_no_query(fake,method,path):
+    assert not fake.last_request(method,path).url.query,'Unexpected query string'
+
+def fake_assert_request_origin(fake,origin):
+    from .http_client_origin_policy import OriginPolicy
+    policy=OriginPolicy([origin]);assert all(policy.permits(str(r.url)) for r in fake.requests),'Unexpected origin'
+
+def fake_fixture_summary(fake):
+    return {'sent':len(fake.requests),'pending':fake.pending_count(),'routes':fake.pending_routes()}
+
+def fake_reset_fixtures(fake):
+    count=fake.clear_responses();fake.clear_requests();getattr(fake,'_raw_fixtures',{}).clear()
+    return count

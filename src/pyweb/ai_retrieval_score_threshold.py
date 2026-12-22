@@ -162,3 +162,51 @@ def score_require_margin(hits,minimum,*,limit=100):
 def score_distribution_report(hits,threshold,*,limit=100):
     rows=checked_hits(hits,limit=limit)
     return {**score_report(rows,threshold,limit=limit),'minimum':score_minimum(rows),'mean':score_mean(rows),'median':score_median(rows)}
+
+def labeled_hit_inventory(hits,labels):
+    rows=checked_hits(hits)
+    if not isinstance(labels,dict) or labels.keys()!={r["id"] for r in rows} or any(type(v) is not bool for v in labels.values()):raise ValueError("Invalid labels")
+    return tuple((r["score"],labels[r["id"]]) for r in rows)
+
+def threshold_confusion(hits,labels,threshold):
+    validate_threshold(threshold);counts=dict.fromkeys(("tp","fp","tn","fn"),0)
+    for score,relevant in labeled_hit_inventory(hits,labels):
+        counts["tp" if relevant and score>=threshold else "fn" if relevant else "fp" if score>=threshold else "tn"]+=1
+    return counts
+
+def threshold_metrics(counts):
+    if set(counts)!={"tp","fp","tn","fn"} or any(type(v) is not int or v<0 for v in counts.values()):raise ValueError("Invalid confusion matrix")
+    tp,fp,tn,fn=(counts[k] for k in ("tp","fp","tn","fn"))
+    return {"precision":tp/(tp+fp) if tp+fp else 0.0,"recall":tp/(tp+fn) if tp+fn else 0.0,"f1":2*tp/(2*tp+fp+fn) if 2*tp+fp+fn else 0.0,"accuracy":(tp+tn)/(tp+fp+tn+fn) if tp+fp+tn+fn else 0.0}
+
+def threshold_evaluation(hits,labels,threshold):
+    counts=threshold_confusion(hits,labels,threshold)
+    return {"threshold":threshold,"counts":counts,**threshold_metrics(counts)}
+
+def threshold_candidates(hits):
+    rows=checked_hits(hits)
+    return tuple(sorted({-1,1,*(r["score"] for r in rows)}))
+
+def threshold_sweep(hits,labels,candidates=None):
+    rows=checked_hits(hits);labeled_hit_inventory(rows,labels)
+    candidates=threshold_candidates(rows) if candidates is None else candidates
+    if not isinstance(candidates,(tuple,list)) or not 1<=len(candidates)<=102:raise ValueError("Invalid thresholds")
+    return tuple(threshold_evaluation(rows,labels,t) for t in sorted(set(candidates)))
+
+def threshold_best(hits,labels,*,metric="f1",candidates=None):
+    if metric not in ("f1","precision","recall","accuracy"):raise ValueError("Invalid metric")
+    return max(threshold_sweep(hits,labels,candidates),key=lambda r:(r[metric],r["threshold"]))
+
+def threshold_constrained(hits,labels,*,minimum_precision,minimum_recall=0):
+    if any(type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1 for v in (minimum_precision,minimum_recall)):raise ValueError("Invalid quality limits")
+    rows=[r for r in threshold_sweep(hits,labels) if r["precision"]>=minimum_precision and r["recall"]>=minimum_recall]
+    return max(rows,key=lambda r:(r["f1"],r["threshold"]),default=None)
+
+def threshold_regression(previous,current,*,metric="f1",tolerance=0):
+    if metric not in ("f1","precision","recall","accuracy") or type(tolerance) not in (int,float) or not math.isfinite(tolerance) or not 0<=tolerance<=1:raise ValueError("Invalid regression policy")
+    delta=current[metric]-previous[metric]
+    return {"metric":metric,"delta":delta,"ready":delta>=-tolerance}
+
+def threshold_apply_calibration(index,evaluation):
+    threshold=validate_threshold(evaluation["threshold"])
+    return StrictThresholdIndex(index,threshold=threshold)

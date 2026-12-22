@@ -111,3 +111,63 @@ class VersionedPayloadCache:
     def require_current(self,keys):
         self._validate_keys(keys)
         return {key:self.require(key) for key in keys}
+
+def payload_schema_document(raw):
+    if not isinstance(raw,dict) or set(raw)!={'schema','data'} or type(raw['schema']) is not int or not 1<=raw['schema']<=2**31-1: raise ValueError('Invalid schema payload')
+    return dict(raw)
+
+def payload_migration_steps(source,target,transforms):
+    if type(source) is not int or type(target) is not int or not 1<=source<=target<=2**31-1 or target-source>1000 or not isinstance(transforms,dict) or len(transforms)>1000: raise ValueError('Invalid migration policy')
+    if any(type(k) is not int or k<1 or not callable(v) for k,v in transforms.items()): raise ValueError('Invalid migrations')
+    if any(k not in transforms for k in range(source,target)): raise ValueError('Missing migration')
+    return tuple(transforms[k] for k in range(source,target))
+
+def payload_upgrade_document(raw,target,transforms):
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    row=payload_schema_document(raw);value=deepcopy(row['data'])
+    for step in payload_migration_steps(row['schema'],target,transforms): value=sync_call(step,value)
+    return {'schema':target,'data':value}
+
+def payload_migration_plan(adapter,keys,transforms):
+    adapter._validate_keys(keys);result={}
+    for key in keys:
+        raw=adapter.cache.get(key)
+        if raw is None: continue
+        row=payload_schema_document(raw)
+        if row['schema']<adapter.version:
+            payload_migration_steps(row['schema'],adapter.version,transforms);result[key]=row
+    return result
+
+def payload_migration_preview(adapter,keys,transforms):
+    rows=payload_migration_plan(adapter,keys,transforms)
+    return {k:payload_upgrade_document(v,adapter.version,transforms) for k,v in rows.items()}
+
+def payload_migration_apply(adapter,keys,transforms,*,ttl=60,lock):
+    if type(ttl) is not int or not 1<=ttl<=2**31-1: raise ValueError('Invalid TTL')
+    with lock:
+        rows=payload_migration_preview(adapter,keys,transforms)
+        for key,value in rows.items(): adapter.put(key,value['data'],ttl)
+    return tuple(rows)
+
+def payload_migration_authorized(adapter,keys,transforms,*,actor,authorize,ttl=60,lock):
+    from .orm_tools import sync_call
+    adapter._validate_keys(keys)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in keys): raise PermissionError('Migration denied')
+    return payload_migration_apply(adapter,keys,transforms,ttl=ttl,lock=lock)
+
+def payload_migration_report(adapter,keys,transforms):
+    rows=payload_migration_plan(adapter,keys,transforms)
+    return {'target':adapter.version,'count':len(rows),'sources':{k:v['schema'] for k,v in rows.items()}}
+
+def payload_require_current_document(adapter,key):
+    raw=payload_schema_document(adapter.cache.get(key))
+    if raw['schema']!=adapter.version: raise ValueError('Stale payload')
+    return raw
+
+def payload_checked_read(adapter,key,validate):
+    from .orm_tools import sync_call
+    if not callable(validate): raise TypeError('Expected validator')
+    row=payload_require_current_document(adapter,key)
+    if sync_call(validate,row['data']) is not True: raise ValueError('Payload rejected')
+    return row['data']
