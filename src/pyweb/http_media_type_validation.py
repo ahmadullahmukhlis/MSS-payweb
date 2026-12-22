@@ -124,3 +124,59 @@ def media_dependency(allowed):
         try: return require_media_type(content_type_from_headers(request.headers.getlist("Content-Type")),allowed)
         except ValueError: raise HTTPException(415,"Unsupported media type") from None
     return dependency
+
+def media_parameter_policy(value,*,required=(),allowed=None):
+    from itertools import islice
+    params=media_parameters(value)
+    def keys(values):
+        if isinstance(values,(str,bytes)): raise ValueError('Expected parameter names')
+        rows=tuple(islice(values,33))
+        if len(rows)>32 or any(not isinstance(k,str) or not re.fullmatch(TOKEN,k) for k in rows): raise ValueError('Invalid names')
+        return {k.lower() for k in rows}
+    need=keys(required)
+    if not need<=params.keys() or allowed is not None and not params.keys()<=keys(allowed): raise ValueError('Parameter policy mismatch')
+    return params
+
+def media_require_parameter(value,key,expected):
+    if not isinstance(key,str) or not re.fullmatch(TOKEN,key) or not isinstance(expected,str): raise ValueError('Invalid expectation')
+    params=media_parameters(value)
+    if params.get(key.lower())!=expected: raise ValueError('Parameter mismatch')
+    return expected
+
+def media_canonical_header(value):
+    return media_header(media_type(value),dict(sorted(media_parameters(value).items())))
+
+def media_exact_match(left,right):
+    return media_type(left)==media_type(right) and media_parameters(left)==media_parameters(right)
+
+def media_require_exact(value,expected):
+    if not media_exact_match(value,expected): raise ValueError('Media mismatch')
+    return media_canonical_header(value)
+
+def media_require_json_parameters(value):
+    require_json_media(value);media_parameter_policy(value,allowed=['charset'])
+    return media_type(value)
+
+def media_require_multipart_parameters(value):
+    media_parameter_policy(value,required=['boundary'],allowed=['boundary'])
+    return media_boundary(value)
+
+def media_parameter_dependency(allowed,*,required=(),parameters=None):
+    from fastapi import Request,HTTPException
+    choices=media_inventory(allowed)
+    if not choices: raise ValueError('Empty allowlist')
+    def dependency(request:Request):
+        try:
+            value=content_type_from_headers(request.headers.getlist('content-type'))
+            require_media_type(value,choices);media_parameter_policy(value,required=required,allowed=parameters)
+            return media_canonical_header(value)
+        except ValueError: raise HTTPException(415,'Unsupported media type') from None
+    return dependency
+
+def media_parameter_difference(left,right):
+    a,b=map(media_parameters,(left,right))
+    return {'added':{k:b[k] for k in b.keys()-a.keys()},'removed':{k:a[k] for k in a.keys()-b.keys()},'changed':{k:(a[k],b[k]) for k in a.keys()&b.keys() if a[k]!=b[k]}}
+
+def media_json_body_contract(value,body,*,maximum=1048576):
+    media_require_json_parameters(value)
+    return decode_json_media(value,body,maximum=maximum)
