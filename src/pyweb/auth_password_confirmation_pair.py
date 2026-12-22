@@ -85,3 +85,60 @@ def password_confirmation_dependency(*,policy=None,blocklist=None):
         try: return password_pair_from_form(data,policy=policy,blocklist=blocklist)
         except (ValueError,TypeError): raise HTTPException(422,'Invalid password or confirmation',headers={'Cache-Control':'no-store'}) from None
     return dependency
+
+def password_form_fields(field="password",confirmation_field="password_confirmation",current_field="current_password",token_field="token"):
+    rows=(field,confirmation_field,current_field,token_field)
+    if any(not isinstance(k,str) or not k.isidentifier() for k in rows) or len(set(rows))!=4:raise ValueError("Invalid secret fields")
+    return rows
+
+def password_redacted_form(data,**fields):
+    from collections.abc import Mapping
+    if not isinstance(data,Mapping):raise ValueError("Invalid form")
+    return {k:v for k,v in data.items() if k not in password_form_fields(**fields)}
+
+def password_form_validate_keys(data,*,allowed=()):
+    from collections.abc import Mapping
+    if not isinstance(data,Mapping) or not isinstance(allowed,(tuple,list)) or not set(data)<=set((*password_form_fields(),*allowed)):raise ValueError("Unexpected form field")
+    return data
+
+def password_change_verified(data,stored,verify,**options):
+    from .orm_tools import sync_call
+    if not isinstance(stored,str) or not stored or not callable(verify):raise ValueError("Invalid credential")
+    return password_change_form(data,lambda current:sync_call(verify,stored,current),**options)
+
+def password_change_cas(data,stored,verify,hasher,compare_exchange,**options):
+    from .orm_tools import sync_call
+    password=password_change_verified(data,stored,verify,**options)
+    encoded=sync_call(hasher,password)
+    if not isinstance(encoded,str) or not encoded or encoded==stored:raise ValueError("Invalid replacement hash")
+    if sync_call(compare_exchange,stored,encoded) is not True:raise RuntimeError("Credential changed")
+    return True
+
+def password_change_cas_service(load,verify,hasher,save):
+    from .orm_tools import sync_call
+    if any(not callable(v) for v in (load,verify,hasher,save)):raise TypeError("Expected adapters")
+    def change(identity,data,**options):
+        return password_change_cas(data,sync_call(load,identity),verify,hasher,lambda old,new:sync_call(save,identity,old,new),**options)
+    return change
+
+def password_pair_public_error():
+    from starlette.responses import JSONResponse
+    return JSONResponse({"message":"Invalid password or confirmation"},status_code=422,headers={"Cache-Control":"no-store"})
+
+def password_reset_token(data,*,field="token",maximum=2048):
+    if not isinstance(data,dict) or type(maximum) is not int or not 1<=maximum<=4096:raise ValueError("Invalid reset")
+    value=data.get(field)
+    if not isinstance(value,str) or not 1<=len(value)<=maximum or any(ord(c)<33 or ord(c)>126 for c in value):raise ValueError("Invalid token")
+    return value
+
+def password_reset_checked(data,consume,hasher,*,token_field="token",**options):
+    from .orm_tools import sync_call
+    token=password_reset_token(data,field=token_field)
+    encoded=password_pair_hash(data,hasher,**options)
+    if sync_call(consume,token,encoded) is not True:raise PermissionError("Reset rejected")
+    return True
+
+def password_change_public_result(changed):
+    if changed is not True:raise ValueError("Credential update incomplete")
+    from starlette.responses import JSONResponse
+    return JSONResponse({"changed":True},headers={"Cache-Control":"no-store"})
