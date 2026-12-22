@@ -108,3 +108,58 @@ def default_require_inventory(inventory,expected,*,exact=False):
 def default_change_summary(before,after):
     changes=default_changes(*map(validate_default_inventory,(before,after)))
     return {'added':tuple(k for k,v in changes.items() if v['added']),'removed':tuple(k for k,v in changes.items() if v['removed']),'changed':tuple(k for k,v in changes.items() if not v['added'] and not v['removed'])}
+
+def default_snapshot(tables,*,schema=None):
+    if not isinstance(tables,Mapping) or not 1<=len(tables)<=100 or any(not isinstance(k,str) or not k for k in tables):raise ValueError("Invalid table inventory")
+    if schema is not None and (not isinstance(schema,str) or not schema):raise ValueError("Invalid schema")
+    return {"schema":schema,"tables":{k:validate_default_inventory(v) for k,v in tables.items()}}
+
+def default_snapshot_capture(db,tables,*,schema=None):
+    if not isinstance(tables,(tuple,list)) or not 1<=len(tables)<=100 or len(set(tables))!=len(tables):raise ValueError("Invalid table selection")
+    return default_snapshot({k:default_inventory(db,k,schema=schema) for k in tables},schema=schema)
+
+def default_snapshot_json(snapshot):
+    import json
+    row=default_snapshot(**snapshot)
+    return json.dumps(row,sort_keys=True,separators=(",",":"),ensure_ascii=False)
+
+def default_snapshot_digest(snapshot):
+    import hashlib
+    return hashlib.sha256(default_snapshot_json(snapshot).encode()).hexdigest()
+
+def default_snapshot_load(raw,*,maximum=1048576):
+    import json
+    if type(maximum) is not int or not 1<=maximum<=16777216 or not isinstance(raw,str) or len(raw.encode())>maximum:raise ValueError("Invalid snapshot")
+    def unique(pairs):
+        result={}
+        for k,v in pairs:
+            if k in result:raise ValueError("Duplicate key")
+            result[k]=v
+        return result
+    row=json.loads(raw,object_pairs_hook=unique)
+    if not isinstance(row,dict) or set(row)!={"schema","tables"}:raise ValueError("Invalid snapshot")
+    return default_snapshot(**row)
+
+def default_snapshot_diff(previous,current):
+    a,b=map(lambda r:default_snapshot(**r),(previous,current))
+    if a["schema"]!=b["schema"]:raise ValueError("Schema mismatch")
+    x,y=a["tables"],b["tables"]
+    return {"added":tuple(sorted(y.keys()-x.keys())),"removed":tuple(sorted(x.keys()-y.keys())),"changed":{k:default_change_summary(x[k],y[k]) for k in sorted(x.keys()&y.keys()) if x[k]!=y[k]}}
+
+def default_snapshot_require(previous,current):
+    report=default_snapshot_diff(previous,current)
+    if any(report.values()):raise RuntimeError("Server default drift")
+    return current
+
+def default_snapshot_verify(db,snapshot):
+    row=default_snapshot(**snapshot)
+    return default_snapshot_require(row,default_snapshot_capture(db,list(row["tables"]),schema=row["schema"]))
+
+def default_snapshot_summary(snapshot):
+    row=default_snapshot(**snapshot);counts=[default_inventory_counts(v) for v in row["tables"].values()]
+    return {"tables":len(counts),"columns":sum(v["total"] for v in counts),"defaulted":sum(v["defaulted"] for v in counts),"sha256":default_snapshot_digest(row)}
+
+def default_snapshot_select(snapshot,tables):
+    row=default_snapshot(**snapshot)
+    if not isinstance(tables,(list,tuple)) or not tables or len(set(tables))!=len(tables) or not set(tables)<=row["tables"].keys():raise ValueError("Invalid selection")
+    return default_snapshot({k:row["tables"][k] for k in tables},schema=row["schema"])
