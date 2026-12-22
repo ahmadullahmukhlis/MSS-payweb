@@ -157,3 +157,79 @@ def worker_lifecycle_summary(events):
     if len(rows)>100000:raise ValueError("Event budget exceeded")
     for row in rows:worker_lifecycle_event(**row)
     return dict(Counter(row["kind"] for row in rows))
+
+async def async_worker_call(callback,*args):
+    from inspect import isawaitable
+    if not callable(callback):raise TypeError("Expected callback")
+    value=callback(*args)
+    return await value if isawaitable(value) else value
+
+async def async_worker_stop(stop):
+    value=await async_worker_call(stop)
+    if type(value) is not bool:raise TypeError("Expected stop decision")
+    return value
+
+async def async_worker_poll(queue):
+    value=await async_worker_call(queue.once)
+    if type(value) is not bool:raise TypeError("Expected poll result")
+    return value
+
+async def async_worker_drain(queue,stop,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=100000:raise ValueError("Invalid drain budget")
+    jobs=0
+    while jobs<maximum:
+        if await async_worker_stop(stop):return {"jobs":jobs,"reason":"stop"}
+        if not await async_worker_poll(queue):return {"jobs":jobs,"reason":"idle"}
+        jobs+=1
+    return {"jobs":jobs,"reason":"jobs"}
+
+async def async_worker_backoff(queue,stop,*,policy=None,max_polls=100,max_jobs=100,pause=None,observe=None):
+    import asyncio
+    policy=worker_backoff_policy(**(policy or {}));validate_worker_limits(max_polls,max_jobs,policy["initial"])
+    pause=asyncio.sleep if pause is None else pause
+    if not callable(pause) or observe is not None and not callable(observe):raise TypeError("Expected callbacks")
+    polls=jobs=idle=consecutive=0
+    async def emit(kind):
+        if observe is not None:await async_worker_call(observe,worker_lifecycle_event(kind,polls=polls,jobs=jobs,idle=idle))
+    await emit("start")
+    try:
+        while polls<max_polls and jobs<max_jobs:
+            if await async_worker_stop(stop):reason="stop";break
+            polls+=1
+            if await async_worker_poll(queue):jobs+=1;consecutive=0;await emit("job")
+            else:
+                idle+=1;consecutive+=1;await emit("idle")
+                if await async_worker_stop(stop):reason="stop";break
+                if polls<max_polls:await async_worker_call(pause,worker_backoff_delay(policy,consecutive))
+        else:reason="jobs" if jobs>=max_jobs else "polls"
+    except Exception:
+        await emit("error");raise
+    await emit("stop")
+    return worker_report({"polls":polls,"jobs":jobs,"idle":idle,"reason":reason})
+
+def async_worker_stop_any(*checks):
+    if not 1<=len(checks)<=32 or any(not callable(v) for v in checks):raise ValueError("Invalid checks")
+    async def stop():
+        for check in checks:
+            if await async_worker_stop(check):return True
+        return False
+    return stop
+
+async def async_worker_observed(queue,stop,*,observe,**options):
+    if not callable(observe):raise TypeError("Expected observer")
+    return await async_worker_backoff(queue,stop,observe=observe,**options)
+
+async def async_worker_timed(queue,stop,*,clock,**options):
+    start=await async_worker_call(clock)
+    result=await async_worker_backoff(queue,stop,**options)
+    end=await async_worker_call(clock)
+    from math import isfinite
+    if any(type(v) not in (int,float) or not isfinite(v) for v in (start,end)) or end<start:raise ValueError("Invalid clock")
+    return {**result,"seconds":end-start}
+
+async def async_worker_require_idle(queue,stop,*,maximum=100):
+    return require_idle(await async_worker_drain(queue,stop,maximum=maximum))
+
+async def async_worker_authorized(queue,stop,*,actor,authorize,**options):
+    if actor is None or await async_worker_call(authorize,actor) is not True:raise PermissionError("Worker denied")
+    return await async_worker_backoff(queue,stop,**options)
