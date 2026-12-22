@@ -147,3 +147,60 @@ def document_upgrade(documents,name,expected,*,source,target,migrate,lock):
         if not isinstance(value,dict) or set(value)!={'version','value'} or type(value['version']) is not int or value['version']!=source:raise ValueError('Version mismatch')
         return document_versioned(sync_call(migrate,value['value']),target,maximum=documents.max_bytes)
     return document_compare_swap(documents,name,expected,upgrade,lock=lock)
+
+def merge_patch_value(value,patch,*,maximum=1048576):
+    def apply(v,p,depth=0):
+        if depth>64:raise ValueError('JSON nesting exceeded')
+        if not isinstance(p,dict):return p
+        result=dict(v) if isinstance(v,dict) else {}
+        for k,item in p.items():
+            if item is None:result.pop(k,None)
+            else:result[k]=apply(result.get(k),item,depth+1)
+        return result
+    value=document_decode(document_bytes(value,maximum=maximum),maximum=maximum);patch=document_decode(document_bytes(patch,maximum=maximum),maximum=maximum)
+    return document_decode(document_bytes(apply(value,patch),maximum=maximum),maximum=maximum)
+
+def merge_patch_preview(value,patch,*,maximum=1048576):
+    result=merge_patch_value(value,patch,maximum=maximum)
+    return {'value':result,'before':document_canonical_digest(value,maximum=maximum),'after':document_canonical_digest(result,maximum=maximum)}
+
+def merge_patch_changed(value,patch,*,maximum=1048576):
+    row=merge_patch_preview(value,patch,maximum=maximum)
+    return row['before']!=row['after']
+
+def merge_patch_if_current(documents,name,expected,patch,*,lock):
+    return document_compare_swap(documents,name,expected,lambda v:merge_patch_value(v,patch,maximum=documents.max_bytes),lock=lock)
+
+def merge_patch_authorized(documents,name,expected,patch,*,actor,authorize,lock):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True:raise PermissionError('Patch denied')
+    return merge_patch_if_current(documents,name,expected,patch,lock=lock)
+
+def merge_patch_require_fields(value,patch,required,*,maximum=1048576):
+    result=merge_patch_value(value,patch,maximum=maximum)
+    if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(k,str) for k in required) or not isinstance(result,dict) or not set(required)<=result.keys():raise ValueError('Required document field missing')
+    return result
+
+def merge_patch_sequence(value,patches,*,maximum=1048576):
+    from itertools import islice
+    rows=tuple(islice(patches,101))
+    if len(rows)>100:raise ValueError('Patch budget exceeded')
+    result=document_decode(document_bytes(value,maximum=maximum),maximum=maximum)
+    for patch in rows:result=merge_patch_value(result,patch,maximum=maximum)
+    return result
+
+def merge_patch_sequence_if_current(documents,name,expected,patches,*,lock):
+    return document_compare_swap(documents,name,expected,lambda v:merge_patch_sequence(v,patches,maximum=documents.max_bytes),lock=lock)
+
+def merge_patch_field_report(value,patch,*,maximum=1048576):
+    if not isinstance(value,dict):raise ValueError('Expected object')
+    result=merge_patch_value(value,patch,maximum=maximum)
+    if not isinstance(result,dict):raise ValueError('Expected object')
+    return {'added':tuple(sorted(result.keys()-value.keys())),'removed':tuple(sorted(value.keys()-result.keys())),'changed':tuple(sorted(k for k in value.keys()&result.keys() if document_canonical_digest(value[k])!=document_canonical_digest(result[k])))}
+
+def merge_patch_validate(value,patch,validator,*,maximum=1048576):
+    from .orm_tools import sync_call
+    if not callable(validator):raise TypeError('Expected validator')
+    result=merge_patch_value(value,patch,maximum=maximum)
+    if sync_call(validator,result) is not True:raise ValueError('Patched document rejected')
+    return result
