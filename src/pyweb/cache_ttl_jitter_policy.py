@@ -51,3 +51,51 @@ def jitter_due_keys(keys,ttl,spread,*,started,now,namespace=None):
     from datetime import datetime,timezone
     if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError('Aware timestamp required')
     return tuple(k for k,v in jitter_expirations(keys,ttl,spread,now=started,namespace=namespace).items() if v<=now.astimezone(timezone.utc))
+
+def jitter_validate_policy(ttl,spread,*,maximum=31536000):
+    lo,hi=jitter_bounds(ttl,spread)
+    if type(maximum) is not int or not 1<=maximum<=31536000 or hi>maximum: raise ValueError('TTL exceeds maximum')
+    return {'ttl':ttl,'spread':spread,'minimum':lo,'maximum':hi}
+
+def jitter_bounded_inventory(keys,ttl,spread,*,maximum=31536000,namespace=None):
+    jitter_validate_policy(ttl,spread,maximum=maximum)
+    return jitter_inventory(keys,ttl,spread,namespace=namespace)
+
+def jitter_capacity_report(keys,ttl,spread,*,capacity,namespace=None):
+    if type(capacity) is not int or capacity<1: raise ValueError('Invalid capacity')
+    groups=jitter_groups(keys,ttl,spread,namespace=namespace)
+    return {'peak':max(map(len,groups.values()),default=0),'overloaded':tuple(k for k,v in groups.items() if len(v)>capacity),'capacity':capacity}
+
+def jitter_require_capacity(keys,ttl,spread,*,capacity,namespace=None):
+    report=jitter_capacity_report(keys,ttl,spread,capacity=capacity,namespace=namespace)
+    if report['overloaded']: raise ValueError('Expiry capacity exceeded')
+    return jitter_inventory(keys,ttl,spread,namespace=namespace)
+
+def jitter_remaining_inventory(keys,ttl,spread,*,started,now,namespace=None):
+    from datetime import datetime,timezone
+    if not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError('Aware clock required')
+    return {k:max(0,(v-now.astimezone(timezone.utc)).total_seconds()) for k,v in jitter_expirations(keys,ttl,spread,now=started,namespace=namespace).items()}
+
+def jitter_expiring_between(keys,ttl,spread,*,started,lower,upper,namespace=None):
+    from datetime import datetime
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (lower,upper)) or lower>=upper: raise ValueError('Invalid interval')
+    return tuple(k for k,v in jitter_expirations(keys,ttl,spread,now=started,namespace=namespace).items() if lower<=v<upper)
+
+def jitter_policy_document(ttl,spread,*,namespace=None,maximum=31536000):
+    jitter_validate_policy(ttl,spread,maximum=maximum);jittered_ttl('validation',ttl,spread,namespace=namespace)
+    return {'ttl':ttl,'spread':spread,'namespace':namespace,'maximum':maximum}
+
+def jitter_from_document(document):
+    if not isinstance(document,dict) or set(document)!={'ttl','spread','namespace','maximum'}: raise ValueError('Invalid document')
+    row=jitter_policy_document(**document)
+    return jitter_factory(row['ttl'],row['spread'],namespace=row['namespace'])
+
+def jitter_policy_digest(document):
+    import json
+    jitter_from_document(document)
+    return hashlib.sha256(json.dumps(document,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def jitter_policy_delta(keys,before,after):
+    a,b=map(jitter_from_document,(before,after))
+    rows=jitter_inventory(keys,1,0)
+    return {k:b(k)-a(k) for k in rows}
