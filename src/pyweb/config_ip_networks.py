@@ -132,3 +132,46 @@ def network_subnets(value,prefix,*,maximum=1024):
 def network_policy_callback(allowed,*,denied=()):
     a,b=network_strings(allowed),network_strings(denied)
     return lambda address:network_policy_report(address,allowed=a,denied=b)['allowed']
+
+def network_effective_allowlist(allowed,denied=(),*,maximum=1024):
+    return network_exclude(allowed,denied,maximum=maximum)
+
+def network_policy_document(allowed,denied=()):
+    return {'allowed':collapse_networks(allowed),'denied':collapse_networks(denied)}
+
+def network_policy_from_document(document):
+    if not isinstance(document,dict) or set(document)!={'allowed','denied'}: raise ValueError('Invalid policy document')
+    return network_policy_document(**document)
+
+def network_policy_digest(document):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(network_policy_from_document(document),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def network_effective_changes(before,after):
+    a,b=map(network_policy_from_document,(before,after))
+    return network_policy_changes(network_effective_allowlist(**a),network_effective_allowlist(**b))
+
+def network_policy_require_restriction(before,after):
+    rows=network_effective_changes(before,after)
+    if rows['added']: raise PermissionError('Effective network expanded')
+    return network_policy_from_document(after)
+
+def network_policy_address_inventory(addresses,document,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000 or isinstance(addresses,(str,bytes)): raise ValueError('Invalid address inventory')
+    rows=tuple(islice(addresses,maximum+1));policy=network_policy_from_document(document)
+    if len(rows)>maximum: raise ValueError('Address budget exceeded')
+    return tuple((str(ip_address(v)),address_policy(v,**policy)) for v in rows)
+
+def network_policy_require_addresses(addresses,document,**options):
+    rows=network_policy_address_inventory(addresses,document,**options)
+    if any(not v for _,v in rows): raise PermissionError('Address denied')
+    return tuple(k for k,_ in rows)
+
+def network_policy_denial_overlap(document):
+    row=network_policy_from_document(document)
+    return network_intersections(row['allowed'],row['denied'])
+
+def network_policy_capacity(document):
+    row=network_policy_from_document(document);allowed=network_address_count(row['allowed']);effective=network_address_count(network_effective_allowlist(**row))
+    return {'allowed':allowed,'effective':effective,'excluded':allowed-effective}
