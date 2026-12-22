@@ -68,3 +68,59 @@ def latency_report(samples):
 def per_handler_report(samples):
     return {name:latency_report(handler_samples(samples,name)) for name in handler_names(samples)}
 
+def async_metric_clock(clock):
+    try:
+        value=clock()
+        return value if type(value) in (int,float) and isfinite(value) else None
+    except Exception:return None
+
+def async_metric_sample(name,outcome,start,end):
+    if start is None or end is None or not isfinite(end-start) or end<start:return None
+    return {"handler":name,"outcome":outcome,"seconds":end-start}
+
+def instrument_async(handler,record,*,name,clock=monotonic):
+    import inspect
+    if not callable(handler) or not callable(record) or not callable(clock) or not isinstance(name,str) or not 1<=len(name)<=200:raise ValueError("Invalid instrumentation")
+    async def run(payload,*args,**kwargs):
+        start=async_metric_clock(clock);outcome="failed"
+        try:
+            result=handler(payload,*args,**kwargs)
+            if inspect.isawaitable(result):result=await result
+            outcome="completed"
+            return result
+        finally:
+            sample=async_metric_sample(name,outcome,start,async_metric_clock(clock))
+            if sample is not None:
+                try:
+                    result=record(sample)
+                    if inspect.isawaitable(result):await result
+                except Exception:pass
+    return run
+
+def handler_latency_contract(max_p95,max_failure,minimum=1):
+    if type(max_p95) not in (int,float) or not isfinite(max_p95) or max_p95<0 or type(max_failure) not in (int,float) or not isfinite(max_failure) or not 0<=max_failure<=1 or type(minimum) is not int or minimum<1:raise ValueError("Invalid latency policy")
+    return {"max_p95":max_p95,"max_failure":max_failure,"minimum":minimum}
+
+def handler_latency_evaluate(samples,policy):
+    policy=handler_latency_contract(**policy);row=latency_report(samples)
+    return {**row,"ready":row["count"]>=policy["minimum"] and row["p95"]<=policy["max_p95"] and row["failure_ratio"]<=policy["max_failure"]}
+
+def handler_latency_require(samples,policy):
+    row=handler_latency_evaluate(samples,policy)
+    if not row["ready"]:raise RuntimeError("Latency budget exceeded")
+    return row
+
+def handler_latency_fleet(samples,policies):
+    if not isinstance(policies,dict) or not 1<=len(policies)<=1000:raise ValueError("Invalid policies")
+    return {k:handler_latency_evaluate(handler_samples(samples,k),v) for k,v in policies.items()}
+
+def handler_latency_failed(samples,policies):
+    return tuple(k for k,v in handler_latency_fleet(samples,policies).items() if not v["ready"])
+
+def handler_latency_regression(previous,current):
+    a,b=map(per_handler_report,(previous,current))
+    return {k:{"p95_delta":b[k]["p95"]-a[k]["p95"],"failure_delta":b[k]["failure_ratio"]-a[k]["failure_ratio"]} for k in a.keys()&b.keys()}
+
+def handler_latency_gate(load,policies):
+    from .orm_tools import sync_call
+    return lambda:not handler_latency_failed(sync_call(load),policies)
