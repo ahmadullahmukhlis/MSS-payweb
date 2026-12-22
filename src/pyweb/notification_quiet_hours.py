@@ -135,3 +135,58 @@ def quiet_dispatch_plan(policies,instant,send,defer,*,deadlines=None):
         if row["state"]=="ready": results[key]=sync_call(send,key)
         elif row["state"]=="deferred": results[key]=sync_call(defer,key,row["deliver_at"])
     return {"results":results,"expired":tuple(k for k,v in plans.items() if v["state"]=="expired")}
+
+def quiet_common_available(policies,instant):
+    rows=quiet_policy_inventory(policies)
+    if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError('Aware clock required')
+    return all(not v.is_quiet(instant) for v in rows.values())
+
+def quiet_common_next(policies,instant,*,maximum_minutes=2880):
+    from datetime import timezone,timedelta
+    rows=quiet_policy_inventory(policies)
+    if type(maximum_minutes) is not int or not 0<=maximum_minutes<=2880 or instant.utcoffset() is None:raise ValueError('Invalid search')
+    cursor=instant.astimezone(timezone.utc)
+    for _ in range(maximum_minutes+1):
+        if quiet_common_available(rows,cursor):return cursor
+        cursor+=timedelta(minutes=1)
+    return None
+
+def quiet_common_plan(policies,instant,*,deadline=None,maximum_minutes=2880):
+    target=quiet_common_next(policies,instant,maximum_minutes=maximum_minutes)
+    if deadline is not None and deadline.utcoffset() is None:raise ValueError('Aware deadline required')
+    if target is None or deadline is not None and target>=deadline:return {'state':'expired','deliver_at':None}
+    return {'state':'ready' if target==instant else 'deferred','deliver_at':target}
+
+def quiet_common_dispatch(policies,instant,send,defer,**options):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(defer):raise TypeError('Expected callbacks')
+    row=quiet_common_plan(policies,instant,**options)
+    if row['state']=='ready':return sync_call(send)
+    if row['state']=='deferred':return sync_call(defer,row['deliver_at'])
+    return None
+
+def quiet_common_require(policies,instant):
+    if not quiet_common_available(policies,instant):raise RuntimeError('Delivery quiet hours')
+    return instant
+
+def quiet_policy_digest(policies):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(quiet_policy_documents(policies),sort_keys=True).encode()).hexdigest()
+
+def quiet_policy_verify(policies,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(quiet_policy_digest(policies),digest):raise ValueError('Policy mismatch')
+    return quiet_policy_inventory(policies)
+
+def quiet_policy_changes(before,after):
+    a,b=map(quiet_policy_documents,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def quiet_common_report(policies,instant,**options):
+    rows=quiet_policy_inventory(policies)
+    return {**quiet_common_plan(rows,instant,**options),'quiet':tuple(k for k,v in rows.items() if v.is_quiet(instant))}
+
+def quiet_common_delay(policies,instant,**options):
+    from datetime import timezone
+    target=quiet_common_next(policies,instant,**options)
+    return None if target is None else (target-instant.astimezone(timezone.utc)).total_seconds()
