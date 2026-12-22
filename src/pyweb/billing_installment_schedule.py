@@ -159,3 +159,55 @@ def installment_require_paid(schedule,payments,as_of):
     report=installment_payment_report(schedule,payments,as_of)
     if report["outstanding_minor"]:raise RuntimeError("Installments outstanding")
     return report
+
+def installment_remaining_schedule(schedule,paid_minor):
+    rows=validate_schedule(schedule);parts=schedule_payment_allocation(rows,paid_minor)
+    return tuple(Installment(i+1,row.due,parts[row.sequence]["outstanding_minor"],row.currency) for i,row in enumerate(r for r in rows if parts[r.sequence]["outstanding_minor"]))
+
+def installment_reschedule(schedule,paid_minor,first_due,count,*,interval_months=1,minimum_minor=1):
+    rows=validate_schedule(schedule);parts=schedule_payment_allocation(rows,paid_minor)
+    remaining=sum(v["outstanding_minor"] for v in parts.values())
+    if not remaining:raise ValueError("Schedule already paid")
+    return installment_schedule(remaining,rows[0].currency,first_due,count,interval_months=interval_months,minimum_minor=minimum_minor)
+
+def installment_amendment_preview(schedule,paid_minor,first_due,count,**options):
+    rows=validate_schedule(schedule);replacement=installment_reschedule(rows,paid_minor,first_due,count,**options)
+    return {"original":schedule_document(rows),"paid_minor":paid_minor,"replacement":schedule_document(replacement)}
+
+def installment_amendment_digest(preview):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(preview,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def installment_amendment_confirm(schedule,paid_minor,first_due,count,expected,**options):
+    import hmac
+    preview=installment_amendment_preview(schedule,paid_minor,first_due,count,**options)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(installment_amendment_digest(preview),expected):raise ValueError("Amendment changed")
+    return schedule_from_document(preview["replacement"])
+
+def installment_amendment_authorized(schedule,paid_minor,first_due,count,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    preview=installment_amendment_preview(schedule,paid_minor,first_due,count,**options)
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,deepcopy(preview)) is not True:raise PermissionError("Amendment denied")
+    return preview
+
+def installment_amendment_comparison(preview):
+    old,new=map(schedule_from_document,(preview["original"],preview["replacement"]))
+    remaining=schedule_total(old)-preview["paid_minor"]
+    if remaining!=schedule_total(new) or old[0].currency!=new[0].currency:raise ValueError("Amendment imbalance")
+    return {"remaining_minor":remaining,"old_last_due":old[-1].due,"new_last_due":new[-1].due,"new_count":len(new)}
+
+def installment_payment_preview(schedule,paid_minor,additional_minor,as_of):
+    if type(additional_minor) is not int or additional_minor<1:raise ValueError("Invalid payment")
+    rows=validate_schedule(schedule)
+    before=installment_balance(rows,paid_minor,as_of);after=installment_balance(rows,paid_minor+additional_minor,as_of)
+    return {"before":before,"after":after,"allocation":schedule_payment_allocation(rows,paid_minor+additional_minor)}
+
+def installment_due_through(schedule,paid_minor,start,end):
+    if type(start) is not date or type(end) is not date or start>end:raise ValueError("Invalid period")
+    rows=validate_schedule(schedule);parts=schedule_payment_allocation(rows,paid_minor)
+    return sum(parts[r.sequence]["outstanding_minor"] for r in rows if start<=r.due<=end)
+
+def installment_amendment_service(authorize):
+    if not callable(authorize):raise TypeError("Expected policy")
+    return lambda actor,schedule,paid,first,count:installment_amendment_authorized(schedule,paid,first,count,actor=actor,authorize=authorize)

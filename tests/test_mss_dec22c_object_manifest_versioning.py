@@ -29,7 +29,7 @@ def test_manifest_duplicate_bytes():
     assert m.manifest_duplicate_bytes([a,m.ManifestEntry('copy',a.size,a.digest)])==1
 
 def test_manifest_verify_inventory():
-    assert m.manifest_verify_inventory([a],lambda k:b'a')==()
+    assert m.manifest_verify_bytes_inventory([a],lambda k:b'a')==()
 
 def test_manifest_require_inventory():
     assert m.manifest_require_inventory([a],lambda k:b'a')==m.manifest_fingerprint([a])

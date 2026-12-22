@@ -89,3 +89,53 @@ def aging_require_overdue_budget(invoices,limits,**options):
 def aging_comparison(previous,current,*,as_of,maximum=1000):
     a,b=(aging_report(v,as_of=as_of,maximum=maximum) for v in (previous,current))
     return {k:{bucket:b.get(k,{}).get(bucket,0)-a.get(k,{}).get(bucket,0) for bucket in ('current','1_30','31_60','61_90','90_plus')} for k in sorted(a.keys()|b.keys())}
+
+def aging_invoice_index(invoices,*,as_of,maximum=1000):
+    rows=tuple(islice(invoices,maximum+1));aging_report(rows,as_of=as_of,maximum=maximum)
+    return {r["id"]:dict(r) for r in rows}
+
+def aging_migrations(previous,current,*,previous_date,current_date,maximum=1000):
+    if type(previous_date) is not date or type(current_date) is not date or current_date<previous_date:raise ValueError("Invalid comparison period")
+    a=aging_invoice_index(previous,as_of=previous_date,maximum=maximum);b=aging_invoice_index(current,as_of=current_date,maximum=maximum)
+    for k in a.keys()&b.keys():
+        if a[k]["currency"]!=b[k]["currency"]:raise ValueError("Invoice currency changed")
+    return tuple({"id":k,"currency":b[k]["currency"],"previous":aging_bucket(a[k]["due"],previous_date),"current":aging_bucket(b[k]["due"],current_date),"previous_minor":a[k]["outstanding_minor"],"current_minor":b[k]["outstanding_minor"]} for k in a if k in b)
+
+def aging_migration_totals(migrations):
+    result={}
+    for r in migrations:
+        key=(r["currency"],r["previous"],r["current"])
+        result[key]=result.get(key,0)+r["current_minor"]
+    return result
+
+def aging_new_overdue(migrations):
+    return tuple(r["id"] for r in migrations if r["previous"]=="current" and r["current"]!="current" and r["current_minor"]>0)
+
+def aging_resolved(migrations):
+    return tuple(r["id"] for r in migrations if r["previous_minor"]>0 and r["current_minor"]==0)
+
+def aging_collection_candidates(invoices,*,as_of,currency,limit=100,minimum=1):
+    if type(limit) is not int or not 1<=limit<=1000 or type(minimum) is not int or minimum<1 or not isinstance(currency,str) or not re.fullmatch(r"[A-Z]{3}",currency):raise ValueError("Invalid collection policy")
+    rows=aging_invoice_index(invoices,as_of=as_of)
+    return tuple(sorted((r for r in rows.values() if r["currency"]==currency and r["due"]<as_of and r["outstanding_minor"]>=minimum),key=lambda r:(r["due"],-r["outstanding_minor"],r["id"]))[:limit])
+
+def aging_authorized_candidates(invoices,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError("Collection inventory denied")
+    return tuple(r for r in aging_collection_candidates(invoices,**options) if sync_call(authorize,actor,r["id"]) is True)
+
+def aging_due_window(invoices,*,as_of,days=30):
+    from datetime import timedelta
+    if type(days) is not int or not 1<=days<=365:raise ValueError("Invalid window")
+    rows=aging_invoice_index(invoices,as_of=as_of);result={}
+    for row in rows.values():
+        if as_of<=row["due"]<=as_of+timedelta(days=days):result[row["currency"]]=result.get(row["currency"],0)+row["outstanding_minor"]
+    return result
+
+def aging_currency_selection(invoices,*,as_of,currency):
+    if not isinstance(currency,str) or not re.fullmatch(r"[A-Z]{3}",currency):raise ValueError("Invalid currency")
+    return tuple(r for r in aging_invoice_index(invoices,as_of=as_of).values() if r["currency"]==currency)
+
+def aging_snapshot_document(invoices,*,as_of):
+    rows=aging_invoice_index(invoices,as_of=as_of)
+    return {"as_of":as_of.isoformat(),"invoices":[{"id":r["id"],"currency":r["currency"],"due":r["due"].isoformat(),"outstanding_minor":r["outstanding_minor"]} for r in rows.values()],"totals":aging_report(rows.values(),as_of=as_of)}
