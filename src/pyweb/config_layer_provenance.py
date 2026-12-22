@@ -146,3 +146,62 @@ def resolve_strict_sources(layers,allowed_sources):
     rows=tuple(islice(layers,101))
     if source_history_violations(rows,allowed_sources) or layer_required_sources(rows,allowed_sources):raise ValueError('Source contract failed')
     return resolve_layers(rows)
+
+def layer_write_policy(policy):
+    if not isinstance(policy,Mapping) or not 1<=len(policy)<=100:raise ValueError("Invalid layer policy")
+    return source_policy(policy)
+
+def layer_write_violations(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows);policy=layer_write_policy(policy)
+    return {n:tuple(sorted(k for k in v if k not in policy.get(n,()))) for n,v in rows if n not in policy or not set(v)<=policy[n]}
+
+def layer_write_resolve(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101))
+    if layer_write_violations(rows,policy):raise PermissionError("Layer writes denied")
+    return resolve_layers(rows)
+
+def layer_write_report(layers,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));bad=layer_write_violations(rows,policy)
+    return {"ready":not bad,"violations":bad,"provenance":provenance_report(rows)}
+
+def layer_write_add(layers,name,values,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101))+((name,dict(values)),)
+    layer_write_resolve(rows,policy)
+    return rows
+
+def layer_write_replace(layers,name,values,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    if name not in {n for n,_ in rows}:raise KeyError(name)
+    result=tuple((n,dict(values) if n==name else v) for n,v in rows)
+    layer_write_resolve(result,policy)
+    return result
+
+def layer_write_remove(layers,name,policy):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    if name not in {n for n,_ in rows}:raise KeyError(name)
+    result=tuple((n,v) for n,v in rows if n!=name);layer_write_resolve(result,policy)
+    return result
+
+def layer_write_change_report(previous,current,policy):
+    from itertools import islice
+    a,b=(tuple(islice(v,101)) for v in (previous,current))
+    layer_write_resolve(a,policy);layer_write_resolve(b,policy)
+    return {"sources":layer_source_changes(a,b),"values":layer_value_changes(a,b)}
+
+def layer_write_authorized(layers,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    from itertools import islice
+    rows=tuple(islice(layers,101));layer_write_resolve(rows,policy)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n,k) is not True for n,v in rows for k in v):raise PermissionError("Layer denied")
+    return resolve_layers(rows)
+
+def layer_write_gate(load,policy):
+    from .orm_tools import sync_call
+    policy=layer_write_policy(policy)
+    return lambda:layer_write_report(sync_call(load),policy)["ready"]
