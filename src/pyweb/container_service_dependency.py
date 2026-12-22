@@ -162,3 +162,70 @@ def resolve_service_scope(contracts):
         container=request_container(request)
         with container.scope():yield resolve(request)
     return dependency
+
+async def async_service_value(value):
+    from inspect import isawaitable
+    return await value if isawaitable(value) else value
+
+async def async_service_permission(request,key,authorize):
+    from fastapi import HTTPException
+    if not callable(authorize) or await async_service_value(authorize(request,key)) is not True:raise HTTPException(403,"Service denied")
+
+def resolve_async_service(key,*,expected_type=None):
+    if expected_type is not None and not isinstance(expected_type,type):raise TypeError("Invalid type")
+    resolver=resolve_service(key)
+    async def dependency(request:Request):
+        result=await async_service_value(resolver(request))
+        if expected_type is not None and not isinstance(result,expected_type):raise TypeError("Service type mismatch")
+        return result
+    return dependency
+
+def resolve_async_contracts(contracts):
+    rows=service_contracts(contracts)
+    async def dependency(request:Request):
+        require_service_contracts(request_container(request),rows)
+        return {k:await resolve_async_service(k,expected_type=t)(request) for k,t in rows.items()}
+    return dependency
+
+def resolve_async_authorized(key,authorize,*,expected_type=None):
+    resolve=resolve_async_service(key,expected_type=expected_type)
+    async def dependency(request:Request):
+        await async_service_permission(request,key,authorize)
+        return await resolve(request)
+    return dependency
+
+def resolve_async_authorized_contracts(contracts,authorize):
+    rows=service_contracts(contracts);resolve=resolve_async_contracts(rows)
+    async def dependency(request:Request):
+        for key in rows:await async_service_permission(request,key,authorize)
+        return await resolve(request)
+    return dependency
+
+def resolve_async_pipeline(key,transforms):
+    if not isinstance(transforms,(tuple,list)) or not 1<=len(transforms)<=32 or any(not callable(v) for v in transforms):raise ValueError("Invalid transforms")
+    resolve=resolve_async_service(key)
+    async def dependency(request:Request):
+        value=await resolve(request)
+        for transform in transforms:value=await async_service_value(transform(value))
+        return value
+    return dependency
+
+def resolve_async_timeout(key,seconds):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid timeout")
+    resolve=resolve_async_service(key)
+    async def dependency(request:Request):
+        async with asyncio.timeout(seconds):return await resolve(request)
+    return dependency
+
+def resolve_async_scope(contracts):
+    resolve=resolve_async_contracts(contracts)
+    async def dependency(request:Request):
+        with request_container(request).scope():yield await resolve(request)
+    return dependency
+
+def resolve_async_factory(key,factory):
+    if not callable(factory):raise TypeError("Expected factory")
+    resolve=resolve_async_service(key)
+    async def dependency(request:Request):return await async_service_value(factory(await resolve(request)))
+    return dependency

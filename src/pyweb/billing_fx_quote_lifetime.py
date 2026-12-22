@@ -86,3 +86,44 @@ def quote_conversion_report(quote,amount,*,now,**policy):
 def quote_batch_report(quote,amounts,*,now,**policy):
     source,target=quote_pair(quote);rows=convert_quote_batch(quote,amounts,source=source,target=target,now=now,**policy)
     return {'converted':rows,'net_minor':sum(rows),'absolute_minor':sum(map(abs,rows)),'currency':target}
+
+def quote_signing_key(key):
+    if not isinstance(key,bytes) or len(key)<32:raise ValueError("Invalid signing key")
+    return key
+
+def quote_context(context):
+    if not isinstance(context,str) or not 1<=len(context)<=200 or any(ord(c)<32 for c in context):raise ValueError("Invalid context")
+    return context
+
+def quote_signed_payload(quote,context):
+    import json
+    return json.dumps({"version":1,"context":quote_context(context),"quote":quote_document(quote)},sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()
+
+def quote_signature(quote,context,key):
+    import hmac
+    return hmac.new(quote_signing_key(key),quote_signed_payload(quote,context),"sha256").hexdigest()
+
+def quote_signed_document(quote,context,key):
+    return {"context":quote_context(context),"quote":quote_document(quote),"signature":quote_signature(quote,context,key)}
+
+def quote_verify_document(document,context,key):
+    import hmac
+    if not isinstance(document,dict) or set(document)!={"context","quote","signature"} or document["context"]!=quote_context(context):raise ValueError("Invalid envelope")
+    signature=document["signature"]
+    if not isinstance(signature,str) or not re.fullmatch(r"[a-f0-9]{64}",signature):raise ValueError("Invalid signature")
+    quote=quote_from_document(document["quote"])
+    if not hmac.compare_digest(signature,quote_signature(quote,context,key)):raise ValueError("Invalid signature")
+    return quote
+
+def quote_verify_active(document,context,key,now,**policy):
+    return quote_require_active(quote_verify_document(document,context,key),now,**policy)
+
+def convert_signed_quote(document,context,key,amount,**policy):
+    return convert_quote(quote_verify_document(document,context,key),amount,**policy)
+
+def signed_quote_batch(document,context,key,amounts,**policy):
+    return convert_quote_batch(quote_verify_document(document,context,key),amounts,**policy)
+
+def signed_quote_preview(document,context,key,amount,*,now,actor,authorize,**policy):
+    if actor is None or not callable(authorize) or authorize(actor,context) is not True:raise PermissionError("Quote denied")
+    return quote_conversion_report(quote_verify_document(document,context,key),amount,now=now,**policy)

@@ -124,3 +124,54 @@ def deliver_checked(adapter,entry):
 def channel_inventory(adapter):
     return tuple(sorted(adapter.channels))
 
+def scheduled_delivery_plan(adapter,entries,*,max_total=1048576):
+    if not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=100:raise ValueError('Invalid batch')
+    payloads=[];delays=[]
+    for row in entries:
+        if not isinstance(row,dict) or set(row)!={'channel','delivery_id','recipient','message','delay'} or type(row['delay']) is not int or not 0<=row['delay']<=2592000:raise ValueError('Invalid schedule')
+        payloads.append({k:v for k,v in row.items() if k!='delay'});delays.append(row['delay'])
+    return tuple({**v,'delay':d} for v,d in zip(adapter.prepare_batch(payloads,max_total=max_total),delays))
+
+def scheduled_delivery_manifest(adapter,entries,**limits):
+    import hashlib,json
+    return tuple({'delivery_id':v['delivery_id'],'channel':v['channel'],'delay':v['delay'],'digest':hashlib.sha256(json.dumps(v,sort_keys=True,ensure_ascii=False).encode()).hexdigest()} for v in scheduled_delivery_plan(adapter,entries,**limits))
+
+def scheduled_delivery_report(adapter,entries,**limits):
+    from collections import Counter
+    rows=scheduled_delivery_plan(adapter,entries,**limits)
+    return {'count':len(rows),'delays':dict(Counter(v['delay'] for v in rows)),'channels':dict(Counter(v['channel'] for v in rows))}
+
+def scheduled_delivery_verify(adapter,entries,manifest,**limits):
+    rows=scheduled_delivery_plan(adapter,entries,**limits)
+    if not isinstance(manifest,(list,tuple)) or tuple(manifest)!=scheduled_delivery_manifest(adapter,rows,**limits):raise ValueError('Manifest mismatch')
+    return rows
+
+def scheduled_delivery_authorize(adapter,entries,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    rows=scheduled_delivery_plan(adapter,entries,**limits)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v['channel'],v['recipient']) is not True for v in rows):raise PermissionError('Delivery denied')
+    return rows
+
+def scheduled_delivery_dispatch(adapter,entries,*,session,actor,authorize,**limits):
+    if not session.in_transaction():raise RuntimeError('Active transaction required')
+    rows=scheduled_delivery_authorize(adapter,entries,actor=actor,authorize=authorize,**limits)
+    return tuple(adapter.dispatch(**v,session=session) for v in rows)
+
+def scheduled_delivery_dispatch_verified(adapter,entries,manifest,**options):
+    rows=scheduled_delivery_verify(adapter,entries,manifest,max_total=options.get('max_total',1048576))
+    return scheduled_delivery_dispatch(adapter,rows,**options)
+
+def scheduled_delivery_delay_limit(adapter,entries,maximum,**limits):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid delay limit')
+    rows=scheduled_delivery_plan(adapter,entries,**limits)
+    if any(v['delay']>maximum for v in rows):raise ValueError('Delay exceeds policy')
+    return rows
+
+def scheduled_delivery_groups(adapter,entries,**limits):
+    out={}
+    for row in scheduled_delivery_plan(adapter,entries,**limits):out.setdefault(row['delay'],[]).append(row)
+    return {k:tuple(v) for k,v in sorted(out.items())}
+
+def scheduled_delivery_select(adapter,entries,*,through,**limits):
+    if type(through) is not int or through<0:raise ValueError('Invalid delay')
+    return tuple(v for v in scheduled_delivery_plan(adapter,entries,**limits) if v['delay']<=through)
