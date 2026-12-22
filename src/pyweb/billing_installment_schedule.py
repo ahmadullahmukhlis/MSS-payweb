@@ -159,3 +159,57 @@ def installment_require_paid(schedule,payments,as_of):
     report=installment_payment_report(schedule,payments,as_of)
     if report["outstanding_minor"]:raise RuntimeError("Installments outstanding")
     return report
+
+def installment_payment_documents(payments):
+    return tuple({**v,'date':v['date'].isoformat()} for v in installment_payment_inventory(payments).values())
+
+def installment_payment_restore(documents):
+    from itertools import islice
+    rows=tuple(islice(documents,1001))
+    if len(rows)>1000 or any(not isinstance(v,dict) or not isinstance(v.get('date'),str) for v in rows):raise ValueError('Invalid documents')
+    return tuple(installment_payment_inventory(({**v,'date':date.fromisoformat(v['date'])} for v in rows)).values())
+
+def installment_payment_window(payments,start,end):
+    if type(start) is not date or type(end) is not date or start>end:raise ValueError('Invalid window')
+    return tuple(v for v in installment_payment_inventory(payments).values() if start<=v['date']<=end)
+
+def installment_payment_allocation_journal(schedule,payments,as_of):
+    rows=validate_schedule(schedule);installment_payment_totals(rows,payments,as_of);inventory=installment_payment_inventory(payments)
+    remaining={v.sequence:v.amount_minor for v in rows};journal=[]
+    for p in sorted(inventory.values(),key=lambda v:(v['date'],v['id'])):
+        if p['state']!='settled' or p['date']>as_of:continue
+        amount=p['amount_minor']
+        for seq in remaining:
+            used=min(amount,remaining[seq])
+            if used:journal.append({'payment':p['id'],'sequence':seq,'amount_minor':used});remaining[seq]-=used;amount-=used
+            if not amount:break
+    return tuple(journal)
+
+def installment_payment_receipt(schedule,payments,identity,as_of):
+    inventory=installment_payment_inventory(payments)
+    if identity not in inventory:raise LookupError('Payment unavailable')
+    rows=installment_payment_allocation_journal(schedule,inventory.values(),as_of)
+    return {'payment':dict(inventory[identity]),'allocations':tuple(v for v in rows if v['payment']==identity)}
+
+def installment_payment_reversal_preview(schedule,payments,identity,as_of):
+    inventory=installment_payment_inventory(payments);row=inventory.get(identity)
+    if row is None or row['state']!='settled' or row['date']>as_of:raise ValueError('Payment not reversible')
+    before=installment_payment_report(schedule,inventory.values(),as_of);inventory[identity]=installment_payment_transition(row,{**row,'state':'reversed'});after=installment_payment_report(schedule,inventory.values(),as_of)
+    return {'before':before,'after':after,'increase_minor':after['outstanding_minor']-before['outstanding_minor']}
+
+def installment_payment_available(schedule,payments,as_of):
+    r=installment_payment_report(schedule,payments,as_of)
+    return max(0,r['outstanding_minor']-r['pending_minor'])
+
+def installment_payment_statement_totals(schedule,payments,as_of):
+    rows=installment_statement(schedule,payments,as_of)
+    return {k:sum(v[k] for v in rows) for k in ('amount_minor','paid_minor','outstanding_minor')}
+
+def installment_payment_require_currency(schedule,payments):
+    rows=validate_schedule(schedule);inventory=installment_payment_inventory(payments)
+    if any(v['currency']!=rows[0].currency for v in inventory.values()):raise ValueError('Currency mismatch')
+    return tuple(inventory.values())
+
+def installment_payment_require_capacity(schedule,payments,amount,as_of):
+    if type(amount) is not int or amount<1 or amount>installment_payment_available(schedule,payments,as_of):raise ValueError('Insufficient payment capacity')
+    return amount
