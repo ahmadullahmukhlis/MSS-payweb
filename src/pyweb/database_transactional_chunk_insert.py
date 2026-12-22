@@ -135,3 +135,51 @@ def insertion_chunks(session,model,rows,policy,*,chunk_size=100):
 def insertion_plan_report(model,rows,policy):
     prepared=insertion_validate(model,rows,policy)
     return {"rows":len(prepared),"fields":row_field_counts(prepared),"unique":policy["unique"]}
+
+def insert_return_fields(model,fields):
+    return tuple(k for k in mapped_fields(model) if k in validate_fields(model,fields))
+
+def insert_return_statement(model,fields):
+    from sqlalchemy import insert
+    return insert(model).returning(*(getattr(model,k) for k in insert_return_fields(model,fields)))
+
+def insert_return_supported(session):
+    return bool(getattr(session.get_bind().dialect,"insert_executemany_returning",False))
+
+def insert_returning(session,model,rows,policy,*,fields):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    if not insert_return_supported(session):raise NotImplementedError("Bulk RETURNING unavailable")
+    rows=insertion_validate(model,rows,policy);fields=insert_return_fields(model,fields)
+    if not rows:return ()
+    with session.begin_nested():
+        result=session.execute(insert_return_statement(model,fields),list(rows)).mappings().all()
+        if len(result)!=len(rows):raise RuntimeError("Insert row count mismatch")
+        return tuple(dict(r) for r in result)
+
+def insert_returning_chunks(session,model,rows,policy,*,fields,chunk_size=100):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1000:raise ValueError("Invalid chunk size")
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    prepared=insertion_validate(model,rows,policy);result=[]
+    with session.begin_nested():
+        for start in range(0,len(prepared),chunk_size):result.extend(insert_returning(session,model,prepared[start:start+chunk_size],policy,fields=fields))
+    return tuple(result)
+
+def insert_returning_authorized(session,model,rows,policy,*,fields,actor,authorize):
+    prepared=insertion_authorize(model,rows,policy,actor,authorize)
+    return insert_returning(session,model,prepared,policy,fields=fields)
+
+def insert_returning_transaction(db,model,rows,policy,*,fields):
+    with db.transaction() as session:return insert_returning(session,model,rows,policy,fields=fields)
+
+def insert_returning_index(rows,field):
+    rows=tuple(rows);require_unique_field(rows,field)
+    return {r[field]:dict(r) for r in rows}
+
+def insert_returning_report(rows):
+    rows=tuple(rows)
+    return {"count":len(rows),"fields":row_field_counts(rows)}
+
+def insert_returning_require_count(rows,expected):
+    rows=tuple(rows)
+    if type(expected) is not int or expected<0 or len(rows)!=expected:raise ValueError("Insert count mismatch")
+    return rows

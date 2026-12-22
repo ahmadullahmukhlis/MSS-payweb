@@ -105,3 +105,51 @@ class NotificationPreferences:
     def delivery_report(self,channels,topic):
         report=self.select_report(channels,topic)
         return {'allowed':tuple(k for k,v in report.items() if v['allowed']),'denied':{k:v['reason'] for k,v in report.items() if not v['allowed']}}
+
+def preference_digest(preferences):
+    import hashlib,json
+    if not isinstance(preferences,NotificationPreferences):raise TypeError("Expected preferences")
+    return hashlib.sha256(json.dumps(preferences.as_dict(),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def preference_patch(preferences,*,channels=None,topics=None):
+    if not isinstance(preferences,NotificationPreferences):raise TypeError("Expected preferences")
+    return preferences.with_channels({} if channels is None else channels).with_topics({} if topics is None else topics)
+
+def preference_patch_preview(preferences,**patch):
+    updated=preference_patch(preferences,**patch)
+    return {"before":preference_digest(preferences),"after":preference_digest(updated),"changes":preferences.changes(updated)}
+
+def preference_confirm_patch(preferences,expected,**patch):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(preference_digest(preferences),expected):raise RuntimeError("Preferences changed")
+    return preference_patch(preferences,**patch)
+
+def preference_restricted_patch(preferences,policy,**patch):
+    updated=preference_patch(preferences,**patch)
+    if not updated.enabled<=policy.enabled or not policy.muted_topics<=updated.muted_topics:raise PermissionError("Preference exceeds policy")
+    return updated
+
+def preference_patch_authorized(preferences,*,actor,authorize,**patch):
+    from .orm_tools import sync_call
+    updated=preference_patch(preferences,**patch)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,preferences.changes(updated)) is not True:raise PermissionError("Preference update denied")
+    return updated
+
+def preference_cas_update(load,save,identity,expected,**patch):
+    from .orm_tools import sync_call
+    previous=sync_call(load,identity)
+    updated=preference_confirm_patch(previous,expected,**patch)
+    if sync_call(save,identity,expected,updated.as_dict()) is not True:raise RuntimeError("Preference update conflict")
+    return updated
+
+def preference_patch_batch(rows,patches):
+    if not isinstance(rows,dict) or not isinstance(patches,dict) or len(rows)>1000 or not patches.keys()<=rows.keys():raise ValueError("Invalid batch")
+    return {k:preference_patch(v,**patches[k]) if k in patches else v for k,v in rows.items()}
+
+def preference_patch_changes(previous,current):
+    if previous.keys()!=current.keys():raise ValueError("Recipient inventory changed")
+    return {k:previous[k].changes(v) for k,v in current.items() if v!=previous[k]}
+
+def preference_delivery_matrix(preferences,channels,topic):
+    if not isinstance(preferences,dict) or len(preferences)>1000:raise ValueError("Invalid preference inventory")
+    return {k:v.delivery_report(channels,topic) for k,v in preferences.items()}
