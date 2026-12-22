@@ -71,3 +71,59 @@ def capacity_release(parts,capacities,releases):
     capacity_remaining(parts,capacities)
     if not isinstance(releases,Mapping) or not releases.keys()<=parts.keys() or any(type(v) is not int or not 0<=v<=parts[k] for k,v in releases.items()): raise ValueError('Invalid release')
     return {k:v-releases.get(k,0) for k,v in parts.items()}
+
+def allocation_batch(totals,weights,capacities):
+    from itertools import islice
+    rows=tuple(islice(totals,101))
+    if len(rows)>100 or any(type(v) is not int or not 0<=v<=10**15 for v in rows):raise ValueError('Invalid totals')
+    remaining=dict(capacities);out=[]
+    for total in rows:
+        parts=allocate_capped(total,weights,remaining);out.append(parts);remaining=capacity_remaining(parts,remaining)
+    return tuple(out)
+
+def allocation_batch_total(rows,weights,capacities):
+    allocate_capped(0,weights,capacities)
+    if not isinstance(rows,(list,tuple)) or len(rows)>100:raise ValueError('Invalid allocations')
+    parts=dict.fromkeys(weights,0)
+    for row in rows:
+        capacity_require_allocation(sum(row.values()),row,weights,capacity_remaining(parts,capacities))
+        for k,v in row.items():parts[k]+=v
+    return parts
+
+def allocation_batch_report(totals,weights,capacities):
+    rows=allocation_batch(totals,weights,capacities);parts=allocation_batch_total(rows,weights,capacities)
+    return {'allocations':rows,'allocated':parts,'remaining':capacity_remaining(parts,capacities)}
+
+def allocation_release_plan(parts,capacities,releases):
+    after=capacity_release(parts,capacities,releases)
+    return {'before':dict(parts),'after':after,'released':sum(parts.values())-sum(after.values())}
+
+def allocation_transfer(parts,weights,capacities,source,target,amount):
+    capacity_require_allocation(sum(parts.values()),parts,weights,capacities)
+    if source not in parts or target not in parts or source==target or type(amount) is not int or not 0<=amount<=parts[source] or not weights[target] or parts[target]+amount>capacities[target]:raise ValueError('Invalid transfer')
+    result=dict(parts);result[source]-=amount;result[target]+=amount
+    return result
+
+def allocation_capacity_reduce(parts,weights,capacities,new_capacities):
+    capacity_require_allocation(sum(parts.values()),parts,weights,capacities)
+    allocate_capped(0,weights,new_capacities)
+    retained={k:min(v,new_capacities[k]) for k,v in parts.items()};extra=sum(parts.values())-sum(retained.values())
+    return capacity_allocate_increment(extra,retained,weights,new_capacities)
+
+def allocation_difference(before,after,capacities):
+    capacity_remaining(before,capacities);capacity_remaining(after,capacities)
+    return {k:after[k]-before[k] for k in before}
+
+def allocation_require_conserved(before,after,weights,capacities):
+    total=sum(before.values());capacity_require_allocation(total,before,weights,capacities)
+    return capacity_require_allocation(total,after,weights,capacities)
+
+def allocation_named_requests(requests,weights,capacities):
+    if not isinstance(requests,dict) or len(requests)>100 or any(not isinstance(k,str) or not k for k in requests):raise ValueError('Invalid requests')
+    return dict(zip(requests,allocation_batch(requests.values(),weights,capacities)))
+
+def allocation_authorized_requests(requests,weights,capacities,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=allocation_named_requests(requests,weights,capacities)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,dict(v)) is not True for k,v in rows.items()):raise PermissionError('Allocation denied')
+    return rows
