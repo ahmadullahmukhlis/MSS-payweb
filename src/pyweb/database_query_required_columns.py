@@ -112,3 +112,44 @@ def projection_transform(query,names,callback,*,limit=1000):
     from .orm_tools import sync_call
     if not callable(callback): raise TypeError("Expected callback")
     return [sync_call(callback,row) for row in projection_rows(query,names,limit=limit)]
+
+def public_column_names(query):
+    hidden=set(getattr(query.model,"__hidden__",()))|{"password_hash","digest","secret"}
+    return tuple(k for k in mapped_column_names(query) if k not in hidden)
+
+def public_column_selection(query,names,*,required=()):
+    if not isinstance(required,(list,tuple)) or not isinstance(names,(list,tuple)):raise ValueError("Invalid selection")
+    return projection_selection(query,names,allowed=public_column_names(query),required=required)
+
+def public_select_columns(query,names,*,required=()):
+    return select_columns(query,public_column_selection(query,names,required=required))
+
+def public_projection_rows(query,names,*,required=(),limit=1000):
+    return projection_rows(query,public_column_selection(query,names,required=required),limit=limit)
+
+def column_loaded_inventory(instance):
+    state=inspect(instance)
+    return tuple(k for k in state.mapper.column_attrs.keys() if k not in state.unloaded)
+
+def column_unloaded_inventory(instance):
+    state=inspect(instance)
+    return tuple(k for k in state.mapper.column_attrs.keys() if k in state.unloaded)
+
+def column_require_loaded(instance,names):
+    if not isinstance(names,(tuple,list)) or not set(names)<=set(column_loaded_inventory(instance)):raise RuntimeError("Required column not loaded")
+    return instance
+
+def column_loaded_record(instance,names):
+    state=inspect(instance);column_require_loaded(instance,names)
+    hidden=set(getattr(type(instance),"__hidden__",()))|{"password_hash","digest","secret"}
+    if set(names)&hidden:raise PermissionError("Hidden column denied")
+    return {k:state.dict[k] for k in names}
+
+def column_loaded_report(instance):
+    return {"loaded":column_loaded_inventory(instance),"unloaded":column_unloaded_inventory(instance)}
+
+def public_projection_authorized(query,names,*,actor,authorize,required=(),limit=1000):
+    from .orm_tools import sync_call
+    fields=public_column_selection(query,names,required=required)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in fields):raise PermissionError("Column denied")
+    return projection_rows(query,fields,limit=limit)
