@@ -176,3 +176,61 @@ def assert_query_single_row(session,statement,expected,**limits):
     rows=capture_rows(session,statement,**limits)
     if rows!=(tuple(expected),):raise AssertionError('Unexpected query row')
     return rows[0]
+
+def snapshot_identity_index(rows,*,positions=(0,),maximum=1000):
+    from itertools import islice
+    if not isinstance(positions,(tuple,list)) or not positions or len(positions)>32 or any(type(p) is not int or p<0 for p in positions) or len(set(positions))!=len(positions) or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid snapshot policy')
+    rows=tuple(islice(rows,maximum+1))
+    if len(rows)>maximum: raise ValueError('Snapshot budget exceeded')
+    result={}
+    for row in rows:
+        if not isinstance(row,(list,tuple)) or max(positions)>=len(row): raise ValueError('Invalid row')
+        key=tuple(row[p] for p in positions)
+        try:
+            if key in result: raise ValueError('Duplicate identity')
+            result[key]=tuple(row)
+        except TypeError as exc: raise ValueError('Unhashable identity') from exc
+    return result
+
+def snapshot_identity_diff(before,after,**policy):
+    a,b=(snapshot_identity_index(v,**policy) for v in (before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k]!=b[k]),'unchanged':tuple(k for k in a if k in b and a[k]==b[k])}
+
+def snapshot_require_identity_set(before,after,**policy):
+    r=snapshot_identity_diff(before,after,**policy)
+    if r['added'] or r['removed']: raise AssertionError('Identity set changed')
+    return r
+
+def snapshot_assert_no_removals(before,after,**policy):
+    r=snapshot_identity_diff(before,after,**policy)
+    if r['removed']: raise AssertionError('Snapshot rows removed')
+    return r
+
+def snapshot_assert_only_changes(before,after,allowed,**policy):
+    if not isinstance(allowed,(tuple,list)) or len(allowed)>10000: raise ValueError('Invalid identities')
+    r=snapshot_identity_diff(before,after,**policy)
+    if not set((*r['added'],*r['removed'],*r['changed']))<=set(allowed): raise AssertionError('Unexpected identities changed')
+    return r
+
+def snapshot_change_counts(before,after,**policy):
+    return {k:len(v) for k,v in snapshot_identity_diff(before,after,**policy).items()}
+
+def snapshot_changed_rows(before,after,**policy):
+    a,b=(snapshot_identity_index(v,**policy) for v in (before,after))
+    return {k:{'before':a.get(k),'after':b.get(k)} for k in dict.fromkeys((*a,*b)) if a.get(k)!=b.get(k)}
+
+def snapshot_require_unchanged_fields(before,after,*,fields,positions=(0,),maximum=1000):
+    if not isinstance(fields,(list,tuple)) or not fields or any(type(p) is not int or p<0 for p in fields): raise ValueError('Invalid fields')
+    a,b=(snapshot_identity_index(v,positions=positions,maximum=maximum) for v in (before,after))
+    for key in a.keys()&b.keys():
+        if max(fields)>=min(len(a[key]),len(b[key])) or any(a[key][p]!=b[key][p] for p in fields): raise AssertionError('Protected fields changed')
+    return True
+
+def snapshot_assert_identity_delta(before,after,*,added=(),removed=(),changed=(),**policy):
+    row=snapshot_identity_diff(before,after,**policy)
+    if any(set(row[k])!=set(v) for k,v in (('added',added),('removed',removed),('changed',changed))): raise AssertionError('Unexpected identity delta')
+    return row
+
+def assert_query_identity_delta(session,statement,operation,*,added=(),removed=(),changed=(),positions=(0,),max_rows=1000):
+    r=session_snapshot_pair(session,statement,operation,max_rows=max_rows)
+    return snapshot_assert_identity_delta(r['before'],r['after'],added=added,removed=removed,changed=changed,positions=positions,maximum=max_rows)

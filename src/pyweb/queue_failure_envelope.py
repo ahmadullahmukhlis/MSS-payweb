@@ -124,3 +124,48 @@ def failure_retry_authorized(rows,attempts,*,actor,authorize,maximum=1000):
     candidates=failure_retry_candidates(rows,attempts,maximum=maximum)
     if any(authorize(actor,k) is not True for k in candidates): raise PermissionError("Retry denied")
     return candidates
+
+def failure_attempt_index(rows,*,maximum=1000):
+    result={}
+    for row in _failures(rows,maximum):
+        key=(row.job_id,row.attempt)
+        if key in result: raise ValueError('Duplicate failure attempt')
+        result[key]=row
+    return result
+
+def failure_attempt_gaps(rows,*,maximum=1000):
+    index=failure_attempt_index(rows,maximum=maximum);groups={}
+    for job,attempt in index: groups.setdefault(job,[]).append(attempt)
+    return {k:tuple((a+1,b-1) for a,b in zip(sorted(v),sorted(v)[1:]) if b>a+1) for k,v in groups.items()}
+
+def failure_require_monotonic(rows,*,maximum=1000):
+    rows=tuple(failure_attempt_index(rows,maximum=maximum).values());groups=failure_history(rows,maximum=maximum)
+    if any(a.attempt>=b.attempt for v in groups.values() for a,b in zip(v,v[1:])): raise ValueError('Out-of-order attempts')
+    return rows
+
+def failure_first_by_job(rows,*,maximum=1000):
+    return {k:v[0] for k,v in failure_history(rows,maximum=maximum).items()}
+
+def failure_span_seconds(rows,*,maximum=1000):
+    return {k:(v[-1].occurred_at.astimezone(timezone.utc)-v[0].occurred_at.astimezone(timezone.utc)).total_seconds() for k,v in failure_history(rows,maximum=maximum).items()}
+
+def failure_error_transitions(rows,*,maximum=1000):
+    return {k:tuple((a.error_type,b.error_type) for a,b in zip(v,v[1:]) if a.error_type!=b.error_type) for k,v in failure_history(rows,maximum=maximum).items()}
+
+def failure_retry_allowlist(rows,attempts,errors,*,maximum=1000):
+    if not isinstance(errors,(list,tuple)) or len(errors)>100 or any(not isinstance(v,str) or not v.isidentifier() for v in errors): raise ValueError('Invalid retry errors')
+    latest=latest_failures(rows,maximum=maximum)
+    return tuple(k for k in failure_retry_candidates(latest.values(),attempts,maximum=maximum) if latest[k].error_type in errors)
+
+def failure_require_retry_allowed(rows,job,attempts,errors,*,maximum=1000):
+    if job not in failure_retry_allowlist(rows,attempts,errors,maximum=maximum): raise PermissionError('Retry policy denied')
+    return job
+
+def failure_history_digest(rows,*,maximum=1000):
+    import hashlib,json
+    index=failure_attempt_index(rows,maximum=maximum)
+    return hashlib.sha256(json.dumps([index[k].as_dict() for k in sorted(index)],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def failure_history_audit(rows,attempts,*,maximum=1000):
+    rows=failure_require_monotonic(rows,maximum=maximum)
+    return {**failure_report(rows,attempts,maximum=maximum),'gaps':failure_attempt_gaps(rows,maximum=maximum),'digest':failure_history_digest(rows,maximum=maximum)}

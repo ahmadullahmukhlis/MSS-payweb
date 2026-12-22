@@ -184,3 +184,50 @@ def envelope_inventory_report(rows, *, maximum=1000):
     times = tuple(row.occurred_datetime() for row in selected)
     return {"count": len(selected), "names": event_name_counts(selected, maximum=maximum),
             "first": min(times, default=None), "last": max(times, default=None)}
+
+def envelope_require_unique(rows,*,maximum=1000):
+    rows=_event_rows(rows,maximum)
+    if len({r.event_id for r in rows})!=len(rows): raise ValueError('Duplicate event')
+    return rows
+
+def envelope_require_names(rows,names,*,maximum=1000):
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid event names')
+    rows=envelope_require_unique(rows,maximum=maximum)
+    if any(r.name not in names for r in rows): raise ValueError('Unapproved event name')
+    return rows
+
+def envelope_require_time(rows,*,start,end,maximum=1000):
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (start,end)) or start>=end: raise ValueError('Invalid window')
+    rows=envelope_require_unique(rows,maximum=maximum)
+    if any(not r.within_window(start,end) for r in rows): raise ValueError('Event outside replay window')
+    return rows
+
+def envelope_require_budget(rows,*,max_payload_bytes,maximum=1000):
+    if type(max_payload_bytes) is not int or not 0<=max_payload_bytes<=104857600: raise ValueError('Invalid budget')
+    rows=envelope_require_unique(rows,maximum=maximum)
+    if sum(r.payload_bytes() for r in rows)>max_payload_bytes: raise ValueError('Replay budget exceeded')
+    return rows
+
+def envelope_changes(before,after,*,maximum=1000):
+    a,b=(envelope_index(v,maximum=maximum) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k].digest()!=b[k].digest()))}
+
+def envelope_require_append_only(before,after,*,maximum=1000):
+    r=envelope_changes(before,after,maximum=maximum)
+    if r['removed'] or r['changed']: raise ValueError('Event inventory changed')
+    return r
+
+def envelope_replay_plan(rows,*,names,start,end,max_payload_bytes,maximum=1000):
+    rows=envelope_require_names(rows,names,maximum=maximum);rows=envelope_require_time(rows,start=start,end=end,maximum=maximum);rows=envelope_require_budget(rows,max_payload_bytes=max_payload_bytes,maximum=maximum)
+    return chronological_envelopes(rows,maximum=maximum)
+
+def envelope_replay_plan_report(rows,**policy):
+    selected=envelope_replay_plan(rows,**policy)
+    return {'ids':tuple(v.event_id for v in selected),'bytes':sum(v.payload_bytes() for v in selected),'digest':envelope_inventory_digest(selected,maximum=policy.get('maximum',1000))}
+
+def envelope_replay_checked(rows,handler,*,actor,authorize,**policy):
+    selected=envelope_replay_plan(rows,**policy)
+    return envelope_replay_authorized(selected,handler,actor=actor,authorize=authorize,maximum=policy.get('maximum',1000))
+
+def envelope_payload_sizes(rows,*,maximum=1000):
+    return {v.event_id:v.payload_bytes() for v in envelope_require_unique(rows,maximum=maximum)}

@@ -133,3 +133,65 @@ def event_migration_compose(*registries):
     for registry in registries:
         for (name,source),transform in registry._steps.items(): result.register(name,source,transform)
     return result
+
+def event_version_validator(validators,name,version):
+    if not isinstance(validators,Mapping) or len(validators)>1000 or any(not isinstance(k,tuple) or len(k)!=2 or not isinstance(k[0],str) or type(k[1]) is not int or k[1]<1 or not callable(v) for k,v in validators.items()): raise ValueError('Invalid validators')
+    try: return validators[(name,version)]
+    except KeyError: raise ValueError('Missing version validator') from None
+
+def validate_event_version_payload(document,validators):
+    from .orm_tools import sync_call
+    if not isinstance(document,dict) or set(document)!={'name','version','payload'}: raise ValueError('Invalid document')
+    row=event_version_document(**document);fn=event_version_validator(validators,row['name'],row['version'])
+    if sync_call(fn,deepcopy(row['payload'])) is not True: raise ValueError('Invalid version payload')
+    return row
+
+def event_version_validation_plan(registry,document,target,validators):
+    row=event_version_document(**document);plan=event_version_require(registry,row['name'],row['version'],target)
+    for version in range(row['version'],target+1): event_version_validator(validators,row['name'],version)
+    return plan
+
+def upgrade_validated_event(registry,document,target,validators):
+    plan=event_version_validation_plan(registry,document,target,validators);row=validate_event_version_payload(document,validators)
+    for version in plan['steps']: row=validate_event_version_payload(upgrade_event_document(registry,row,version+1),validators)
+    return row
+
+def upgrade_validated_batch(registry,documents,targets,validators,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(targets,Mapping): raise ValueError('Invalid batch')
+    rows=tuple(islice(documents,maximum+1))
+    if len(rows)>maximum: raise ValueError('Batch exceeded')
+    for row in rows: event_version_validation_plan(registry,row,targets[row['name']],validators)
+    return tuple(upgrade_validated_event(registry,row,targets[row['name']],validators) for row in rows)
+
+def event_migration_validator_report(registry,name,source,target,validators):
+    plan=event_version_plan(registry,name,source,target);missing=[]
+    for v in range(source,target+1):
+        try: event_version_validator(validators,name,v)
+        except ValueError: missing.append(v)
+    return {**plan,'missing_validators':tuple(missing),'ready':plan['ready'] and not missing}
+
+def event_version_require_target(document,name,target):
+    row=event_version_document(**document)
+    if row['name']!=name or row['version']!=target: raise ValueError('Unexpected version')
+    return row
+
+def event_version_batch_counts(documents,*,maximum=1000):
+    from itertools import islice
+    from collections import Counter
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(documents,maximum+1))
+    if len(rows)>maximum: raise ValueError('Budget exceeded')
+    return dict(Counter((v['name'],v['version']) for v in map(lambda row:event_version_document(**row),rows)))
+
+def event_version_schema_coverage(registry,targets,validators):
+    if not isinstance(targets,Mapping) or len(targets)>1000: raise ValueError('Invalid targets')
+    return {name:event_migration_validator_report(registry,name,1,target,validators) for name,target in targets.items()}
+
+def validated_migration_handler(registry,name,target,validators,handler):
+    from .orm_tools import sync_call
+    if not callable(handler): raise TypeError('Expected handler')
+    def receive(document):
+        if document.get('name')!=name: raise ValueError('Unexpected event')
+        return sync_call(handler,upgrade_validated_event(registry,document,target,validators)['payload'])
+    return receive

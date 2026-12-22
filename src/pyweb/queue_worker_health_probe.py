@@ -58,3 +58,45 @@ def probe_queues(queues,*,maximum=0,clock=time.time):
 def fleet_health_report(results):
     return {"healthy":not unhealthy_queues(results),"unhealthy_queues":unhealthy_queues(results),"expired":sum(validate_health(r)["expired"] for r in results.values()),"missing":sum(r["missing"] for r in results.values())}
 
+def validate_fleet_health(results):
+    if not isinstance(results,dict) or not 1<=len(results)<=100 or any(not isinstance(k,str) or not k for k in results): raise ValueError('Invalid fleet')
+    return {k:dict(validate_health(v)) for k,v in results.items()}
+
+def lease_healthy_queues(results):
+    return tuple(sorted(k for k,v in validate_fleet_health(results).items() if v['healthy']))
+
+def lease_fleet_unhealthy_count(results):
+    return sum(unhealthy_leases(v) for v in validate_fleet_health(results).values())
+
+def lease_fleet_require_budget(results,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    rows=validate_fleet_health(results)
+    if lease_fleet_unhealthy_count(rows)>maximum: raise RuntimeError('Fleet lease budget exceeded')
+    return rows
+
+def lease_fleet_changes(previous,current):
+    a,b=map(validate_fleet_health,(previous,current))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changes':{k:lease_changes(a[k],b[k]) for k in sorted(a.keys()&b.keys())}}
+
+def lease_fleet_recovered(previous,current):
+    a,b=map(validate_fleet_health,(previous,current))
+    return tuple(sorted(k for k in a.keys()&b.keys() if not a[k]['healthy'] and b[k]['healthy']))
+
+def lease_fleet_regressed(previous,current):
+    a,b=map(validate_fleet_health,(previous,current))
+    return tuple(sorted(k for k in a.keys()&b.keys() if a[k]['healthy'] and not b[k]['healthy']))
+
+def lease_fleet_require_healthy(results):
+    rows=validate_fleet_health(results)
+    for row in rows.values(): require_healthy_leases(row)
+    return rows
+
+def lease_ranked_queues(results):
+    rows=validate_fleet_health(results)
+    return tuple(sorted(rows,key=lambda k:(-unhealthy_leases(rows[k]),k)))
+
+def lease_fleet_policy_report(results,*,maximum):
+    rows=validate_fleet_health(results)
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    count=lease_fleet_unhealthy_count(rows)
+    return {**fleet_health_report(rows),'unhealthy_leases':count,'remaining':max(0,maximum-count),'within_budget':count<=maximum}

@@ -121,3 +121,57 @@ class MigrationGenerator:
     def assert_no_drift(self):
         if self.drift(): raise RuntimeError('Unapplied schema changes')
         return True
+
+def migration_change_inventory(changes,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid budget")
+    rows=tuple(islice(changes,maximum+1))
+    if len(rows)>maximum:raise ValueError("Migration operation budget exceeded")
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"operation","table","column"} or not isinstance(row["operation"],str) or not row["operation"] or any(v is not None and not isinstance(v,str) for v in (row["table"],row["column"])):raise ValueError("Invalid migration operation")
+    return tuple(dict(row) for row in rows)
+
+def migration_review_policy(*,allowed_tables,allowed_operations,maximum=100):
+    for values in (allowed_tables,allowed_operations):
+        if not isinstance(values,(list,tuple)) or not values or len(values)>1000 or any(not isinstance(v,str) or not v for v in values):raise ValueError("Invalid migration allowlist")
+    migration_change_inventory([],maximum=maximum)
+    return {"allowed_tables":tuple(dict.fromkeys(allowed_tables)),"allowed_operations":tuple(dict.fromkeys(allowed_operations)),"maximum":maximum}
+
+def migration_review_changes(changes,policy):
+    policy=migration_review_policy(**policy)
+    rows=migration_change_inventory(changes,maximum=policy["maximum"])
+    denied=tuple(row for row in rows if row["table"] not in policy["allowed_tables"] or row["operation"] not in policy["allowed_operations"])
+    return {"allowed":not denied,"changes":rows,"denied":denied}
+
+def migration_require_review(changes,policy):
+    report=migration_review_changes(changes,policy)
+    if not report["allowed"]:raise PermissionError("Migration operation denied")
+    return report
+
+def migration_review_digest(changes):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(migration_change_inventory(changes),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def migration_review_snapshot(generator,policy):
+    report=migration_review_changes(generator.changes(),policy)
+    return {**report,"digest":migration_review_digest(report["changes"])}
+
+def migration_review_unchanged(generator,policy,expected):
+    import hmac
+    report=migration_review_snapshot(generator,policy)
+    if not report["allowed"] or not isinstance(expected,str) or not hmac.compare_digest(report["digest"],expected):raise PermissionError("Migration plan changed or denied")
+    return report
+
+def migration_review_table_report(changes):
+    from collections import Counter
+    return dict(Counter(row["table"] for row in migration_change_inventory(changes)))
+
+def migration_review_schema_gate(generator,expected):
+    import hmac
+    if not isinstance(expected,str) or not hmac.compare_digest(generator.schema_digest(),expected):raise RuntimeError("Schema digest mismatch")
+    return True
+
+def migration_review_release(generator,policy,expected_schema):
+    migration_review_schema_gate(generator,expected_schema)
+    report=migration_review_snapshot(generator,policy)
+    return {**report,"ready":report["allowed"] and not report["changes"] and not generator.pending()}

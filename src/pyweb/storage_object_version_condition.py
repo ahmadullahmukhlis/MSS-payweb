@@ -114,3 +114,55 @@ def replace_report(storage,name,data,expected,*,lock,max_bytes=1048576):
     plan=replacement_plan(data,expected,max_bytes=max_bytes)
     applied=replace_bounded(storage,name,data,expected,lock=lock,max_bytes=max_bytes)
     return {"applied":applied,"bytes":plan["bytes"] if applied else 0}
+
+def object_version_token(data):
+    if not isinstance(data,bytes): raise TypeError('Expected bytes')
+    return hashlib.sha256(data).hexdigest()
+
+def conditional_snapshot(storage,name,*,max_bytes=1048576):
+    data=bounded_read(storage,name,max_bytes=max_bytes)
+    return {'data':data,'sha256':object_version_token(data),'bytes':len(data)}
+
+def version_unchanged(snapshot,expected):
+    if not isinstance(snapshot,dict) or set(snapshot)!={'data','sha256','bytes'} or not isinstance(snapshot['data'],bytes) or type(snapshot['bytes']) is not int or snapshot['bytes']!=len(snapshot['data']) or not hmac.compare_digest(validate_digest(snapshot['sha256']),object_version_token(snapshot['data'])): raise ValueError('Invalid snapshot')
+    return hmac.compare_digest(snapshot['sha256'],validate_digest(expected))
+
+def conditional_transform_report(storage,name,expected,transform,*,lock,max_bytes=1048576):
+    from .orm_tools import sync_call
+    validate_digest(expected)
+    if not callable(transform): raise TypeError('Expected transform')
+    with lock:
+        snapshot=conditional_snapshot(storage,name,max_bytes=max_bytes)
+        if not version_unchanged(snapshot,expected): return {'applied':False,'reason':'conflict','sha256':snapshot['sha256']}
+        data=sync_call(transform,snapshot['data']);plan=replacement_plan(data,expected,max_bytes=max_bytes)
+        if data==snapshot['data']: return {'applied':False,'reason':'unchanged','sha256':expected}
+        storage.put(name,data)
+        return {'applied':True,'reason':'updated','sha256':plan['next']}
+
+def conditional_prepend(storage,name,prefix,expected,**options):
+    if not isinstance(prefix,bytes): raise TypeError('Expected bytes')
+    return conditional_transform_report(storage,name,expected,lambda data:prefix+data,**options)
+
+def conditional_slice(storage,name,start,end,expected,**options):
+    if type(start) is not int or type(end) is not int or not 0<=start<=end: raise ValueError('Invalid slice')
+    return conditional_transform_report(storage,name,expected,lambda data:data[start:end],**options)
+
+def conditional_patch(storage,name,offset,replacement,expected,**options):
+    if type(offset) is not int or offset<0 or not isinstance(replacement,bytes): raise ValueError('Invalid patch')
+    def patch(data):
+        if offset+len(replacement)>len(data): raise ValueError('Patch exceeds object')
+        return data[:offset]+replacement+data[offset+len(replacement):]
+    return conditional_transform_report(storage,name,expected,patch,**options)
+
+def conditional_transform_authorized(storage,name,expected,transform,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Update denied')
+    return conditional_transform_report(storage,name,expected,transform,**options)
+
+def conditional_require_applied(report):
+    if not isinstance(report,dict) or report.get('applied') is not True: raise RuntimeError('Object update not applied')
+    return validate_digest(report.get('sha256'))
+
+def conditional_replace_report(storage,name,data,expected,**options):
+    if not isinstance(data,bytes): raise TypeError('Expected bytes')
+    return conditional_transform_report(storage,name,expected,lambda _:data,**options)

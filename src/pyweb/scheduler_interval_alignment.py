@@ -65,3 +65,55 @@ def next_slots(anchor,now,interval,count,*,inclusive=False):
 
 def alignment_report(anchor,now,interval):
     return {'aligned':is_aligned(anchor,now,interval),'previous':previous_aligned_run(anchor,now,interval,inclusive=True),'next':aligned_run(anchor,now,interval),'seconds_until_next':seconds_until_slot(anchor,now,interval)}
+
+def aligned_slot_bounds(anchor,start,end,interval):
+    count=slots_count(anchor,start,end,interval)
+    if not count: return None
+    first=aligned_run(anchor,start,interval,inclusive=True)
+    return slot_index(anchor,first,interval),slot_index(anchor,first,interval)+count-1
+
+def aligned_slot_pages(anchor,start,end,interval,*,page_size=100,maximum=10000):
+    if type(page_size) is not int or not 1<=page_size<=1000: raise ValueError('Invalid page size')
+    rows=slots_between(anchor,start,end,interval,maximum=maximum)
+    return tuple(rows[i:i+page_size] for i in range(0,len(rows),page_size))
+
+def aligned_slot_select(anchor,indices,interval,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(indices,maximum+1))
+    if len(rows)>maximum: raise ValueError('Too many indices')
+    return tuple(slot_at(anchor,i,interval) for i in rows)
+
+def aligned_slot_require(anchor,instants,interval,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(instants,maximum+1))
+    if len(rows)>maximum: raise ValueError('Too many instants')
+    return tuple(slot_index(anchor,v,interval) for v in rows)
+
+def aligned_slot_missing(anchor,start,end,interval,observed,*,maximum=1000):
+    rows=slots_between(anchor,start,end,interval,maximum=maximum);indices=aligned_slot_require(anchor,observed,interval,maximum=maximum);seen=set(indices)
+    return tuple(v for v in rows if slot_index(anchor,v,interval) not in seen)
+
+def aligned_slot_drift(anchor,instant,interval):
+    near=nearest_slot(anchor,instant,interval)
+    return (instant.astimezone(timezone.utc)-near).total_seconds()
+
+def aligned_slot_within_tolerance(anchor,instant,interval,*,seconds):
+    from math import isfinite
+    if type(seconds) not in (int,float) or not isfinite(seconds) or seconds<0: raise ValueError('Invalid tolerance')
+    return abs(aligned_slot_drift(anchor,instant,interval))<=seconds
+
+def aligned_slot_deadline(anchor,now,interval,deadline):
+    if deadline.utcoffset() is None: raise ValueError('Timezone required')
+    value=aligned_run(anchor,now,interval)
+    return value if value<=deadline.astimezone(timezone.utc) else None
+
+def aligned_slot_budget_report(anchor,start,end,interval,*,maximum):
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    count=slots_count(anchor,start,end,interval)
+    return {'count':count,'maximum':maximum,'remaining':max(0,maximum-count),'within_budget':count<=maximum}
+
+def aligned_slot_observation_report(anchor,start,end,interval,observed,*,maximum=1000):
+    rows=slots_between(anchor,start,end,interval,maximum=maximum);expected={slot_index(anchor,v,interval) for v in rows};actual=set(aligned_slot_require(anchor,observed,interval,maximum=maximum))
+    return {'expected':len(expected),'observed':len(expected&actual),'missing':tuple(sorted(expected-actual)),'outside':tuple(sorted(actual-expected))}

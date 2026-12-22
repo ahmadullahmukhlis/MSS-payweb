@@ -191,3 +191,48 @@ def snapshot_manifest_digest(entries,**limits):
     import json
     rows=snapshot_manifest_budget(entries,**limits)
     return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def signed_snapshot_entries(signer,document,*,max_total=16777216):
+    from .storage_authenticated_manifest import open_signed_manifest
+    return snapshot_manifest_budget(open_signed_manifest(signer,document),max_total=max_total)
+
+def signed_snapshot_names(signer,document,**limits):
+    return tuple(m for m in signed_snapshot_entries(signer,document,**limits))
+
+def signed_snapshot_require_entry(signer,document,name,**limits):
+    rows=signed_snapshot_entries(signer,document,**limits)
+    if not isinstance(name,str) or name not in rows: raise LookupError('Object not in manifest')
+    return rows[name]
+
+def signed_snapshot_read(storage,signer,document,name,*,actor,authorize,max_total=16777216):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Read denied')
+    entry=signed_snapshot_require_entry(signer,document,name,max_total=max_total)
+    return read_manifest_entry(storage,name,entry,max_bytes=entry['size'])
+
+def signed_snapshot_batch(storage,signer,document,*,actor,authorize,max_total=16777216):
+    rows=signed_snapshot_entries(signer,document,max_total=max_total)
+    return read_manifest_batch(storage,rows,actor=actor,authorize=authorize,max_total=max_total)
+
+def signed_snapshot_select(signer,document,names,**limits):
+    rows=signed_snapshot_entries(signer,document,**limits)
+    if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(k,str) or k not in rows for k in names) or len(set(names))!=len(names): raise ValueError('Invalid selection')
+    return {k:rows[k] for k in names}
+
+def signed_snapshot_read_selection(storage,signer,document,names,*,actor,authorize,max_total=16777216):
+    rows=signed_snapshot_select(signer,document,names,max_total=max_total)
+    return read_manifest_batch(storage,rows,actor=actor,authorize=authorize,max_total=max_total)
+
+def signed_snapshot_report(signer,document,**limits):
+    rows=signed_snapshot_entries(signer,document,**limits)
+    return {'count':len(rows),'bytes':sum(v['size'] for v in rows.values()),'digest':snapshot_manifest_digest(rows,**limits)}
+
+def signed_snapshot_attachment(storage,signer,document,name,*,filename,actor,authorize,max_total=16777216):
+    from .http_content_disposition import download_response
+    raw=signed_snapshot_read(storage,signer,document,name,actor=actor,authorize=authorize,max_total=max_total)
+    response=download_response(raw,filename,maximum=max_total);response.headers['Cache-Control']='no-store'
+    return response
+
+def signed_snapshot_verify_all(storage,signer,document,*,actor,authorize,max_total=16777216):
+    rows=signed_snapshot_batch(storage,signer,document,actor=actor,authorize=authorize,max_total=max_total)
+    return {k:snapshot_manifest(v) for k,v in rows.items()}

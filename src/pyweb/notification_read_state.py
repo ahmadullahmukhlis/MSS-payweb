@@ -109,3 +109,72 @@ def read_from_documents(rows):
 def read_merge_inventory(left,right):
     a,b=read_inventory(left),read_inventory(right)
     return read_inventory({**a,**{k:a[k].merge(v) if k in a else v for k,v in b.items()}})
+
+from sqlalchemy import String,BigInteger,select,update,func,delete
+from sqlalchemy.orm import Mapped,mapped_column
+from .database import Model
+
+class InboxReadRow(Model):
+    __tablename__="pyweb_notification_read_states"
+    recipient:Mapped[str]=mapped_column(String(128),primary_key=True)
+    notification_id:Mapped[str]=mapped_column(String(128),primary_key=True)
+    created:Mapped[int]=mapped_column(BigInteger)
+    read_at:Mapped[int|None]=mapped_column(BigInteger,nullable=True)
+
+class InboxReadStore:
+    def __init__(self,db):self.db=db
+
+    def identity(self,recipient,notification_id):
+        if any(not isinstance(v,str) or not 1<=len(v)<=128 or any(ord(c)<32 for c in v) for v in (recipient,notification_id)):raise ValueError("Invalid notification identity")
+        return recipient,notification_id
+
+    def timestamp(self,value):
+        if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError("Aware datetime required")
+        value=int(value.timestamp())
+        if not 0<=value<=253402300799:raise ValueError("Invalid timestamp")
+        return value
+
+    def create(self,recipient,notification_id,created):
+        recipient,notification_id=self.identity(recipient,notification_id)
+        with self.db.transaction() as s:s.add(InboxReadRow(recipient=recipient,notification_id=notification_id,created=self.timestamp(created),read_at=None))
+
+    def get(self,recipient,notification_id):
+        key=self.identity(recipient,notification_id)
+        with self.db.transaction() as s:
+            row=s.get(InboxReadRow,key)
+            if row is None:return None
+            return ReadState(datetime.fromtimestamp(row.created,timezone.utc),None if row.read_at is None else datetime.fromtimestamp(row.read_at,timezone.utc))
+
+    def mark_read(self,recipient,notification_id,now):
+        self.identity(recipient,notification_id);stamp=self.timestamp(now)
+        with self.db.transaction() as s:
+            return s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id==notification_id,InboxReadRow.created<=stamp,InboxReadRow.read_at.is_(None)).values(read_at=stamp)).rowcount==1
+
+    def mark_unread(self,recipient,notification_id):
+        self.identity(recipient,notification_id)
+        with self.db.transaction() as s:
+            return s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id==notification_id,InboxReadRow.read_at.is_not(None)).values(read_at=None)).rowcount==1
+
+    def unread_count(self,recipient):
+        self.identity(recipient,"validation")
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.read_at.is_(None)))
+
+    def unread_page(self,recipient,*,after="",limit=100):
+        self.identity(recipient,"validation")
+        if not isinstance(after,str) or len(after)>128 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=tuple(s.scalars(select(InboxReadRow.notification_id).where(InboxReadRow.recipient==recipient,InboxReadRow.read_at.is_(None),InboxReadRow.notification_id>after).order_by(InboxReadRow.notification_id).limit(limit+1)))
+        return {"ids":rows[:limit],"next":rows[limit-1] if len(rows)>limit else None}
+
+    def mark_many(self,recipient,ids,now):
+        if not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=500 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid selection")
+        for i in ids:self.identity(recipient,i)
+        stamp=self.timestamp(now)
+        with self.db.transaction() as s:
+            return s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.created<=stamp,InboxReadRow.read_at.is_(None)).values(read_at=stamp)).rowcount
+
+    def authorized_page(self,recipient,*,actor,authorize,**options):
+        from .orm_tools import sync_call
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,recipient) is not True:raise PermissionError("Inbox denied")
+        return self.unread_page(recipient,**options)

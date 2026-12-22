@@ -84,3 +84,67 @@ def copy_results_total(results):
     if len(rows)>1000: raise ValueError("Too many results")
     documents=tuple(map(copy_result_document,rows))
     return CopyResult(sum(r["bytes_written"] for r in documents),sum(r["chunks"] for r in documents))
+
+def copy_transfer_policy(*,maximum=10485760,chunk_size=65536,expected_size=None,expected_digest=None):
+    import re
+    if type(maximum) is not int or not 0<=maximum<=2**40 or type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid copy policy")
+    if expected_size is not None and (type(expected_size) is not int or not 0<=expected_size<=maximum):raise ValueError("Invalid expected size")
+    if expected_digest is not None and (not isinstance(expected_digest,str) or not re.fullmatch(r"[a-f0-9]{64}",expected_digest)):raise ValueError("Invalid digest")
+    return dict(maximum=maximum,chunk_size=chunk_size,expected_size=expected_size,expected_digest=expected_digest)
+
+def copy_validate_transfer(result,policy):
+    import hmac
+    policy=copy_transfer_policy(**policy)
+    if result["bytes_written"]>policy["maximum"] or policy["expected_size"] is not None and result["bytes_written"]!=policy["expected_size"]:raise ValueError("Size mismatch")
+    if policy["expected_digest"] is not None and not hmac.compare_digest(result["sha256"],policy["expected_digest"]):raise ValueError("Digest mismatch")
+    return result
+
+def copy_stage(source,stage,policy):
+    policy=copy_transfer_policy(**policy)
+    return copy_validate_transfer(copy_digest(source,stage,maximum=policy["maximum"],chunk_size=policy["chunk_size"]),policy)
+
+def copy_atomic_publish(source,target,*,policy=None,exclusive=False):
+    import os
+    from tempfile import NamedTemporaryFile
+    from pathlib import Path
+    policy=copy_transfer_policy(**(policy or {}))
+    if type(exclusive) is not bool:raise ValueError("Invalid publication mode")
+    target=Path(target);temporary=None
+    try:
+        with NamedTemporaryFile(dir=target.parent,prefix=".copy-",delete=False) as stage:
+            temporary=stage.name;result=copy_stage(source,stage,policy)
+            stage.flush();os.fsync(stage.fileno())
+        if exclusive:os.link(temporary,target)
+        else:os.replace(temporary,target);temporary=None
+        return result
+    finally:
+        if temporary is not None:
+            try:os.unlink(temporary)
+            except FileNotFoundError:pass
+
+def copy_verified_file(source,target,*,policy=None,exclusive=False):
+    with open(source,"rb") as reader:return copy_atomic_publish(reader,target,policy=policy,exclusive=exclusive)
+
+def copy_verified_bytes(data,target,*,policy=None,exclusive=False):
+    from io import BytesIO
+    if not isinstance(data,bytes):raise TypeError("Expected bytes")
+    return copy_atomic_publish(BytesIO(data),target,policy=policy,exclusive=exclusive)
+
+def copy_verify_only(source,policy):
+    class Sink:
+        def write(self,data):return len(data)
+    return copy_stage(source,Sink(),policy)
+
+def copy_verified_under(source,root,relative,*,policy=None,exclusive=False):
+    from .filesystem_paths import resolve_under
+    return copy_atomic_publish(source,resolve_under(root,relative),policy=policy,exclusive=exclusive)
+
+def copy_authorized_publish(source,target,*,actor,authorize,policy=None,exclusive=False):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,target) is not True:raise PermissionError("Copy denied")
+    return copy_atomic_publish(source,target,policy=policy,exclusive=exclusive)
+
+def copy_staged_bytes(source,*,policy=None):
+    from io import BytesIO
+    output=BytesIO();result=copy_stage(source,output,copy_transfer_policy(**(policy or {})))
+    return output.getvalue(),result

@@ -58,3 +58,44 @@ def require_jitter_budget(name,instant,actual,maximum_seconds):
     expected=jittered_run(name,instant,maximum_seconds)
     if expected!=actual.astimezone(timezone.utc): raise ValueError('Schedule jitter mismatch')
     return actual
+
+def jitter_deadline_plan(deadlines,instant,maximum_seconds):
+    if not isinstance(deadlines,dict) or len(deadlines)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,datetime) or v.utcoffset() is None for k,v in deadlines.items()): raise ValueError('Invalid deadlines')
+    return {k:jitter_before(k,instant,v,maximum_seconds) for k,v in deadlines.items()}
+
+def jitter_deadline_offsets(deadlines,instant,maximum_seconds):
+    return {k:int((v-instant.astimezone(timezone.utc)).total_seconds()) for k,v in jitter_deadline_plan(deadlines,instant,maximum_seconds).items()}
+
+def jitter_deadline_slack(deadlines,instant,maximum_seconds):
+    return {k:(deadlines[k].astimezone(timezone.utc)-v).total_seconds() for k,v in jitter_deadline_plan(deadlines,instant,maximum_seconds).items()}
+
+def jitter_verify_plan(plan,deadlines,instant,maximum_seconds):
+    if not isinstance(plan,dict) or plan!=jitter_deadline_plan(deadlines,instant,maximum_seconds): raise ValueError('Jitter plan mismatch')
+    return plan
+
+def jitter_offset_histogram(names,instant,maximum_seconds):
+    from collections import Counter
+    plan=jitter_batch(names,instant,maximum_seconds)
+    return dict(sorted(Counter(int((v-instant.astimezone(timezone.utc)).total_seconds()) for v in plan.values()).items()))
+
+def jitter_max_concurrency(names,instant,maximum_seconds):
+    return max(jitter_offset_histogram(names,instant,maximum_seconds).values(),default=0)
+
+def jitter_require_concurrency(names,instant,maximum_seconds,*,capacity):
+    if type(capacity) is not int or capacity<1: raise ValueError('Invalid capacity')
+    plan=jitter_batch(names,instant,maximum_seconds)
+    if jitter_max_concurrency(list(plan),instant,maximum_seconds)>capacity: raise ValueError('Jitter capacity exceeded')
+    return plan
+
+def jitter_minimum_offset(names,instant,maximum_seconds):
+    return min(jitter_offset_histogram(names,instant,maximum_seconds),default=None)
+
+def jitter_mean_offset(names,instant,maximum_seconds):
+    from fractions import Fraction
+    hist=jitter_offset_histogram(names,instant,maximum_seconds);count=sum(hist.values())
+    return Fraction(sum(k*v for k,v in hist.items()),count) if count else None
+
+def jitter_capacity_report(names,instant,maximum_seconds,*,capacity):
+    if type(capacity) is not int or capacity<1: raise ValueError('Invalid capacity')
+    hist=jitter_offset_histogram(names,instant,maximum_seconds);peak=max(hist.values(),default=0)
+    return {'peak':peak,'capacity':capacity,'overloaded':tuple(k for k,v in hist.items() if v>capacity),'ready':peak<=capacity}

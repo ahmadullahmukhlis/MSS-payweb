@@ -99,3 +99,72 @@ def basic_challenge_headers(realm,*,utf8=True):
 def basic_forbidden():
     from starlette.responses import Response
     return Response(status_code=403,headers={"Cache-Control":"no-store"})
+
+def basic_parse_optional(value):
+    try: return parse_basic(value)
+    except ValueError: return None
+
+def basic_require_single_header(values,*,realm):
+    from fastapi import HTTPException
+    headers=basic_challenge_headers(realm)
+    try: result=basic_from_headers(values)
+    except ValueError: result=None
+    if result is None: raise HTTPException(401,'Authentication required',headers=headers)
+    return result
+
+async def async_basic_verify(value,verify):
+    from inspect import isawaitable
+    if not callable(verify): raise TypeError('Expected credential verifier')
+    credentials=basic_parse_optional(value)
+    if credentials is None: return False
+    result=verify(*credentials)
+    if isawaitable(result): result=await result
+    if type(result) is not bool: raise TypeError('Expected boolean verification')
+    return result
+
+async def async_basic_authenticate(value,verify,*,realm):
+    from fastapi import HTTPException
+    headers=basic_challenge_headers(realm)
+    if not await async_basic_verify(value,verify): raise HTTPException(401,'Authentication required',headers=headers)
+    return parse_basic(value)[0]
+
+def async_basic_dependency(verify,*,realm):
+    from fastapi import Request
+    if not callable(verify): raise TypeError('Expected credential verifier')
+    basic_challenge(realm)
+    async def dependency(request:Request):
+        username,password=basic_require_single_header(request.headers.getlist('authorization'),realm=realm)
+        return await async_basic_authenticate(basic_credentials_header(username,password),verify,realm=realm)
+    return dependency
+
+def basic_authenticate_headers(values,verify,*,realm):
+    username,password=basic_require_single_header(values,realm=realm)
+    return basic_authenticate(basic_credentials_header(username,password),verify,realm=realm)
+
+async def async_basic_authenticate_headers(values,verify,*,realm):
+    username,password=basic_require_single_header(values,realm=realm)
+    return await async_basic_authenticate(basic_credentials_header(username,password),verify,realm=realm)
+
+def basic_require_permission(identity,authorize):
+    from .orm_tools import sync_call
+    from fastapi import HTTPException
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    if sync_call(authorize,identity) is not True: raise HTTPException(403,'Access denied',headers={'Cache-Control':'no-store'})
+    return identity
+
+async def async_basic_require_permission(identity,authorize):
+    from inspect import isawaitable
+    from fastapi import HTTPException
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    result=authorize(identity)
+    if isawaitable(result): result=await result
+    if result is not True: raise HTTPException(403,'Access denied',headers={'Cache-Control':'no-store'})
+    return identity
+
+def async_basic_authorized_dependency(verify,authorize,*,realm):
+    from fastapi import Request
+    base=async_basic_dependency(verify,realm=realm)
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    async def dependency(request:Request):
+        return await async_basic_require_permission(await base(request),authorize)
+    return dependency

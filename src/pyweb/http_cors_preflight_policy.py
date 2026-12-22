@@ -72,3 +72,40 @@ def cors_policy_restrict(provider,*,origins,methods,headers):
 def cors_policy_changes(before,after):
     a,b=map(cors_policy_document,(before,after))
     return {k:(a[k],b[k]) for k in a if a[k]!=b[k]}
+
+def cors_policy_digest(provider):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(cors_policy_document(provider),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def cors_policy_origins(provider):
+    return cors_policy_document(provider)['origins']
+
+def cors_policy_methods(provider):
+    methods=cors_policy_document(provider)['methods']
+    return ('DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT') if '*' in methods else tuple(methods)
+
+def cors_policy_headers(provider):
+    return tuple(sorted(set(v.lower() for v in cors_policy_document(provider)['headers'])|{'accept','accept-language','content-language','content-type'}))
+
+def cors_policy_missing_origins(provider,origins):
+    rows=_items(origins,100)
+    return tuple(v for v in dict.fromkeys(rows) if not cors_origin_allowed(provider,v))
+
+def cors_policy_missing_methods(provider,methods):
+    return tuple(v for v in dict.fromkeys(_items(methods,32)) if not cors_method_allowed(provider,v))
+
+def cors_policy_missing_headers(provider,headers):
+    return tuple(v for v in cors_header_names(headers) if not cors_headers_allowed(provider,[v]))
+
+def cors_preflight_batch(provider,requests):
+    if not isinstance(requests,(tuple,list)) or len(requests)>100 or any(not isinstance(v,dict) or not {'origin','method'}<=v.keys() or not v.keys()<={'origin','method','headers'} for v in requests): raise ValueError('Invalid preflight requests')
+    return tuple(cors_preflight_report(provider,**v) for v in requests)
+
+def cors_require_preflight_batch(provider,requests):
+    rows=cors_preflight_batch(provider,requests)
+    if any(not v['allowed'] for v in rows): raise PermissionError('CORS preflight denied')
+    return rows
+
+def cors_policy_review(provider,*,origins=(),methods=(),headers=()):
+    missing={'origins':cors_policy_missing_origins(provider,origins),'methods':cors_policy_missing_methods(provider,methods),'headers':cors_policy_missing_headers(provider,headers)}
+    return {**missing,'ready':not any(missing.values()),'digest':cors_policy_digest(provider)}

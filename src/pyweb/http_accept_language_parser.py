@@ -13,3 +13,69 @@ def language_preferences(header: str):
         q=float(quality) if quality is not None else 1.0
         items.append((tag.lower(),q,index))
     return tuple((tag,q) for tag,q,index in sorted(items,key=lambda row:(-row[1],row[2])) if q>0)
+
+def language_range_inventory(header):
+    if not isinstance(header,str) or len(header)>8192 or any(ord(c)<32 and c!='\t' or ord(c)==127 for c in header): raise ValueError('Invalid language header')
+    result={}
+    for part in header.split(','):
+        if not part.strip(): continue
+        match=re.fullmatch(r'([A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*|\*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?',part.strip())
+        if match is None: raise ValueError('Invalid language range')
+        tag,q=match.groups();tag=tag.lower()
+        if tag in result or len(result)>=100: raise ValueError('Duplicate or excessive language ranges')
+        result[tag]=1000 if q is None else int((q.split('.')[0] or '0'))*1000+int((q.partition('.')[2]+'000')[:3])
+    return result
+
+def supported_languages(languages):
+    from itertools import islice
+    if isinstance(languages,(str,bytes)): raise ValueError('Expected languages')
+    rows=tuple(islice(languages,101))
+    if not 1<=len(rows)<=100 or any(not isinstance(v,str) or not re.fullmatch(r'[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*',v) for v in rows) or len({v.lower() for v in rows})!=len(rows): raise ValueError('Invalid supported languages')
+    return rows
+
+def language_quality(header,language):
+    supported_languages([language]);rows=language_range_inventory(header);tag=language.lower()
+    if not rows: return 1000
+    matches=[(len(k),v) for k,v in rows.items() if k=='*' or tag==k or tag.startswith(k+'-')]
+    return max(matches)[1] if matches else 0
+
+def rank_languages(header,languages):
+    rows=supported_languages(languages);scores=[(v,language_quality(header,v)) for v in rows]
+    return tuple(v for v,q in sorted(scores,key=lambda item:-item[1]) if q>0)
+
+def select_language(header,languages,*,default=None):
+    rows=supported_languages(languages)
+    if default is not None and default not in rows: raise ValueError('Unsupported default')
+    if not language_range_inventory(header) and default is not None: return default
+    return next(iter(rank_languages(header,rows)),None)
+
+def language_header(languages):
+    return ', '.join(supported_languages(languages))
+
+def language_from_headers(values):
+    from itertools import islice
+    if isinstance(values,(str,bytes)): raise ValueError('Expected headers')
+    rows=tuple(islice(values,33))
+    if len(rows)>32 or any(not isinstance(v,str) for v in rows): raise ValueError('Invalid headers')
+    header=','.join(rows);language_range_inventory(header)
+    return header
+
+def language_decision(header,languages,*,default=None):
+    rows=supported_languages(languages);selected=select_language(header,rows,default=default)
+    return {'selected':selected,'acceptable':rank_languages(header,rows),'excluded':tuple(v for v in rows if language_quality(header,v)==0)}
+
+def language_response(response,language):
+    supported_languages([language])
+    from .http_response_vary_policy import vary
+    response.headers['Content-Language']=language
+    return vary(response,'Accept-Language')
+
+def language_dependency(languages,*,default=None):
+    from fastapi import Request,HTTPException
+    rows=supported_languages(languages);select_language('',rows,default=default)
+    def dependency(request:Request):
+        try: chosen=select_language(language_from_headers(request.headers.getlist('accept-language')),rows,default=default)
+        except ValueError: raise HTTPException(400,'Invalid language preferences') from None
+        if chosen is None: raise HTTPException(406,'No acceptable language')
+        return chosen
+    return dependency

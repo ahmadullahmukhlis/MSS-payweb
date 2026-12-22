@@ -90,3 +90,72 @@ def schedule_document(schedule):
 def schedule_from_document(document):
     if not isinstance(document,list) or not 1<=len(document)<=120 or any(not isinstance(v,dict) or set(v)!={'sequence','due','amount_minor','currency'} for v in document): raise ValueError('Invalid document')
     return validate_schedule(Installment(v['sequence'],date.fromisoformat(v['due']),v['amount_minor'],v['currency']) for v in document)
+
+def installment_payment_inventory(payments,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid payment budget")
+    rows=tuple(islice(payments,maximum+1))
+    if len(rows)>maximum:raise ValueError("Payment budget exceeded")
+    result={}
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"id","amount_minor","currency","date","state"} or not isinstance(row["id"],str) or not row["id"] or row["id"] in result or type(row["amount_minor"]) is not int or not 1<=row["amount_minor"]<=10**15 or not isinstance(row["currency"],str) or type(row["date"]) is not date or row["state"] not in ("settled","pending","reversed"):
+            raise ValueError("Invalid payment record")
+        result[row["id"]]=dict(row)
+    return result
+
+def installment_payment_totals(schedule,payments,as_of):
+    rows=validate_schedule(schedule)
+    if type(as_of) is not date:raise TypeError("Expected date")
+    totals=dict.fromkeys(("settled","pending","reversed"),0)
+    for payment in installment_payment_inventory(payments).values():
+        if payment["currency"]!=rows[0].currency:raise ValueError("Currency mismatch")
+        if payment["date"]<=as_of:totals[payment["state"]]+=payment["amount_minor"]
+    if totals["settled"]>schedule_total(rows):raise ValueError("Payment exceeds schedule")
+    return totals
+
+def installment_payment_report(schedule,payments,as_of):
+    rows=validate_schedule(schedule);totals=installment_payment_totals(rows,payments,as_of)
+    return {**installment_balance(rows,totals["settled"],as_of),"pending_minor":totals["pending"],"reversed_minor":totals["reversed"]}
+
+def installment_statement(schedule,payments,as_of):
+    rows=validate_schedule(schedule);totals=installment_payment_totals(rows,payments,as_of)
+    allocation=schedule_payment_allocation(rows,totals["settled"])
+    return tuple({"sequence":row.sequence,"due":row.due,"amount_minor":row.amount_minor,**allocation[row.sequence]} for row in rows)
+
+def installment_aging(schedule,payments,as_of):
+    result={"current":0,"1_30":0,"31_60":0,"61_plus":0}
+    for row in installment_statement(schedule,payments,as_of):
+        days=(as_of-row["due"]).days
+        key="current" if days<=0 else "1_30" if days<=30 else "31_60" if days<=60 else "61_plus"
+        result[key]+=row["outstanding_minor"]
+    return result
+
+def installment_payment_transition(previous,current):
+    a=next(iter(installment_payment_inventory([previous]).values()))
+    b=next(iter(installment_payment_inventory([current]).values()))
+    if any(a[k]!=b[k] for k in ("id","amount_minor","currency","date")):raise ValueError("Payment identity changed")
+    if a["state"]!=b["state"] and b["state"] not in {"pending":{"settled","reversed"},"settled":{"reversed"},"reversed":set()}[a["state"]]:
+        raise ValueError("Invalid payment transition")
+    return b
+
+def installment_payment_reconcile(previous,current):
+    a,b=map(installment_payment_inventory,(previous,current))
+    if not a.keys()<=b.keys():raise ValueError("Payment record removed")
+    for key in a:installment_payment_transition(a[key],b[key])
+    return tuple(b.values())
+
+def installment_payment_admission(schedule,payments,request,as_of):
+    rows=validate_schedule(schedule);inventory=installment_payment_inventory(payments)
+    proposed=next(iter(installment_payment_inventory([request]).values()))
+    if proposed["id"] in inventory or proposed["state"]!="pending" or proposed["date"]>as_of:raise ValueError("Invalid reservation")
+    report=installment_payment_report(rows,[*inventory.values(),proposed],as_of)
+    if report["pending_minor"]>report["outstanding_minor"]:raise ValueError("Payment reservation exceeds balance")
+    return report
+
+def installment_next_unpaid(schedule,payments,as_of):
+    return next((row for row in installment_statement(schedule,payments,as_of) if row["outstanding_minor"]),None)
+
+def installment_require_paid(schedule,payments,as_of):
+    report=installment_payment_report(schedule,payments,as_of)
+    if report["outstanding_minor"]:raise RuntimeError("Installments outstanding")
+    return report

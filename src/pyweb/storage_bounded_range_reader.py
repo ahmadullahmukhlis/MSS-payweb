@@ -144,3 +144,64 @@ def range_read_verified(storage,name,start,end,expected,*,max_bytes=1048576):
 def range_batch_report(size,ranges,*,max_bytes=1048576):
     rows=validate_ranges(ranges,max_bytes=max_bytes);covered=range_coverage(size,rows,max_bytes=max_bytes)
     return {'requested':sum(range_length(*v) for v in rows),'covered':covered,'size':size}
+
+def range_plan_many(size,ranges,*,max_bytes=1048576):
+    spans=validate_ranges(ranges,max_bytes=max_bytes)
+    return tuple(range_plan(size,*span) for span in spans)
+
+def range_require_disjoint(ranges,*,max_bytes=1048576):
+    spans=sorted(validate_ranges(ranges,max_bytes=max_bytes))
+    if any(a[1]>=b[0] for a,b in zip(spans,spans[1:])): raise ValueError('Overlapping ranges')
+    return tuple(spans)
+
+def range_collect_snapshot(storage,name,ranges,*,max_bytes=1048576):
+    spans=validate_ranges(ranges,max_bytes=max_bytes)
+    with storage.open_read(name) as stream:
+        stream.seek(0,2);size=stream.tell();range_plan_many(size,spans,max_bytes=max_bytes)
+        result=[]
+        for start,end in spans:
+            stream.seek(start);length=range_length(start,end);data=bytearray()
+            while len(data)<length:
+                n=min(65536,length-len(data));chunk=stream.read(n)
+                if not isinstance(chunk,bytes) or not 1<=len(chunk)<=n: raise IOError('Truncated read')
+                data.extend(chunk)
+            result.append(bytes(data))
+    return tuple(result)
+
+def range_authorized_snapshot(storage,name,ranges,*,actor,authorize,max_bytes=1048576):
+    from .orm_tools import sync_call
+    spans=validate_ranges(ranges,max_bytes=max_bytes)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name,*span) is not True for span in spans): raise PermissionError('Read denied')
+    return range_collect_snapshot(storage,name,spans,max_bytes=max_bytes)
+
+def range_snapshot_manifest(storage,name,ranges,*,max_bytes=1048576):
+    import hashlib
+    spans=validate_ranges(ranges,max_bytes=max_bytes);rows=range_collect_snapshot(storage,name,spans,max_bytes=max_bytes)
+    return tuple({'start':a,'end':b,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()} for (a,b),raw in zip(spans,rows))
+
+def range_require_full_coverage(size,ranges,*,max_bytes=1048576):
+    spans=range_require_disjoint(ranges,max_bytes=max_bytes)
+    if range_coverage(size,spans,max_bytes=max_bytes)!=size: raise ValueError('Incomplete coverage')
+    return spans
+
+def range_reassemble(storage,name,ranges,*,size,max_bytes=1048576):
+    spans=range_require_full_coverage(size,ranges,max_bytes=max_bytes)
+    return b''.join(range_collect_snapshot(storage,name,spans,max_bytes=max_bytes))
+
+def range_split_plan(size,*,chunk_size=65536,max_ranges=100):
+    if type(size) is not int or not 1<=size<2**63 or type(max_ranges) is not int or not 1<=max_ranges<=100: raise ValueError('Invalid split')
+    validate_range(0,size-1,chunk_size=chunk_size)
+    if (size+chunk_size-1)//chunk_size>max_ranges: raise ValueError('Too many ranges')
+    return tuple(range_windows(0,size-1,window=chunk_size))
+
+def range_snapshot_verified(storage,name,ranges,digests,*,max_bytes=1048576):
+    import hashlib,hmac,re
+    spans=validate_ranges(ranges,max_bytes=max_bytes)
+    if not isinstance(digests,(list,tuple)) or len(digests)!=len(spans) or any(not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for v in digests): raise ValueError('Invalid digest inventory')
+    rows=range_collect_snapshot(storage,name,spans,max_bytes=max_bytes)
+    if any(not hmac.compare_digest(hashlib.sha256(v).hexdigest(),d) for v,d in zip(rows,digests)): raise ValueError('Integrity mismatch')
+    return rows
+
+def range_plan_overhead(size,ranges,*,max_bytes=1048576):
+    row=range_batch_report(size,ranges,max_bytes=max_bytes)
+    return {**row,'duplicate_bytes':row['requested']-row['covered'],'missing_bytes':size-row['covered']}

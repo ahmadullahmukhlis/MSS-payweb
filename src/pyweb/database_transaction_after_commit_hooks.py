@@ -89,3 +89,64 @@ def run_commit_transaction(db,callback,*,maximum=100):
     if not callable(callback): raise TypeError("Expected transaction callback")
     with keyed_commit_transaction(db,maximum=maximum) as (session,hooks):
         return sync_call(callback,session,hooks)
+
+class SavepointCommitHooks:
+    """Callbacks registered in a rolled-back savepoint are discarded."""
+    def __init__(self,session,maximum=100):
+        if not session.in_transaction():raise RuntimeError("Transaction required")
+        self.session=session;self.callbacks=CommitCallbacks(maximum);self._closed=False
+
+    def defer(self,key,callback):
+        if self._closed:raise RuntimeError("Hooks closed")
+        return self.callbacks.register(key,callback)
+
+    def defer_call(self,key,callback,*args,**kwargs):
+        from functools import partial
+        if not callable(callback):raise TypeError("Expected callback")
+        return self.defer(key,partial(callback,*args,**kwargs))
+
+    def pending(self):
+        return self.callbacks.pending()
+
+    def remaining(self):
+        return self.callbacks.remaining()
+
+    @contextmanager
+    def savepoint(self):
+        if self._closed or not self.session.in_transaction():raise RuntimeError("Transaction required")
+        original=dict(self.callbacks._callbacks)
+        try:
+            with self.session.begin_nested():yield self
+        except BaseException:
+            self.callbacks._callbacks=original
+            raise
+
+    def cancel(self,key):
+        return self.callbacks.cancel(key)
+
+    def discard(self):
+        self._closed=True
+        self.callbacks.discard()
+
+    def execute(self):
+        if self.session.in_transaction():raise RuntimeError("Transaction still active")
+        self._closed=True
+        return self.callbacks.execute()
+
+@contextmanager
+def savepoint_hook_transaction(db,*,maximum=100):
+    hooks=None
+    try:
+        with db.transaction() as session:
+            hooks=SavepointCommitHooks(session,maximum)
+            yield session,hooks
+    except BaseException:
+        if hooks is not None:hooks.discard()
+        raise
+    else:hooks.execute()
+
+def run_savepoint_hooks(db,callback,*,maximum=100):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected callback")
+    with savepoint_hook_transaction(db,maximum=maximum) as (session,hooks):
+        return sync_call(callback,session,hooks)

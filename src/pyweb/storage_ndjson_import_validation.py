@@ -160,3 +160,64 @@ def record_import_authorized(storage,name,consume,*,identity,actor,authorize,**l
     plan=record_import_plan(storage,name,identity=identity,**limits)
     if any(sync_call(authorize,actor,dict(v)) is not True for v in plan['records']):raise PermissionError('Import denied')
     return tuple(sync_call(consume,v) for v in plan['records'])
+
+def import_schema(fields,required=()):
+    if not isinstance(fields,dict) or not fields or len(fields)>100 or any(not isinstance(k,str) or not k or not isinstance(v,type) for k,v in fields.items()): raise ValueError('Invalid schema')
+    if isinstance(required,(str,bytes)): raise ValueError('Invalid required fields')
+    keys=tuple(islice(required,101))
+    if len(keys)>100 or any(not isinstance(k,str) for k in keys) or not set(keys)<=fields.keys(): raise ValueError('Invalid required fields')
+    return dict(fields),keys
+
+def typed_import_plan(storage,name,*,identity,fields,required=(),**limits):
+    fields,required=import_schema(fields,required)
+    if identity not in fields or identity not in required: raise ValueError('Identity must be required')
+    rows=tuple(typed_records(storage,name,fields,required=required,**limits));keys=tuple(record_identity(v,identity) for v in rows)
+    if len(set(keys))!=len(keys): raise ValueError('Duplicate identity')
+    return {'records':rows,'identities':keys,'count':len(rows)}
+
+def typed_import_report(storage,name,**options):
+    plan=typed_import_plan(storage,name,**options)
+    return {'count':plan['count'],'fields':record_field_counts(plan['records'])}
+
+def typed_import_transaction(db,storage,name,consume,**options):
+    from .orm_tools import sync_call
+    if not callable(consume): raise TypeError('Expected consumer')
+    plan=typed_import_plan(storage,name,**options)
+    with db.transaction() as session:
+        for row in plan['records']: sync_call(consume,session,row)
+    return plan['count']
+
+def import_identity_difference(before,after):
+    a,b=map(set,(before,after))
+    return {'added':b-a,'removed':a-b,'retained':a&b}
+
+def require_import_count(plan,expected):
+    if type(expected) is not int or expected<0 or plan['count']!=expected: raise ValueError('Unexpected record count')
+    return plan
+
+def require_import_identities(plan,expected):
+    keys=tuple(islice(expected,plan['count']+1))
+    if keys!=plan['identities']: raise ValueError('Unexpected identities')
+    return plan
+
+def import_field_projection(plan,fields):
+    if isinstance(fields,(str,bytes)): raise ValueError('Invalid projection')
+    fields=tuple(islice(fields,101))
+    if len(fields)>100 or any(not isinstance(k,str) for k in fields): raise ValueError('Invalid projection')
+    return tuple({k:v[k] for k in fields} for v in plan['records'])
+
+def typed_import_checked(storage,name,consume,*,expected_count,**options):
+    from .orm_tools import sync_call
+    if not callable(consume): raise TypeError('Expected consumer')
+    plan=require_import_count(typed_import_plan(storage,name,**options),expected_count)
+    return tuple(sync_call(consume,row) for row in plan['records'])
+
+def typed_import_authorized_transaction(db,storage,name,consume,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or not callable(consume): raise PermissionError('Import denied')
+    plan=typed_import_plan(storage,name,**options)
+    if any(sync_call(authorize,actor,deepcopy(row)) is not True for row in plan['records']): raise PermissionError('Import denied')
+    with db.transaction() as session:
+        for row in plan['records']: sync_call(consume,session,row)
+    return plan['count']

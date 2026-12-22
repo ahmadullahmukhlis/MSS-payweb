@@ -168,3 +168,61 @@ def deferred_loader_changes(previous,current):
 def deferred_resolve_report(groups,names):
     values=resolve_deferred_props(groups,names)
     return {'values':values,'selection':deferred_selection_report(groups,names)}
+
+def deferred_policy(groups,permissions):
+    rows=validate_groups(groups)
+    if not isinstance(permissions,dict) or set(permissions)!=set(prop_groups(rows)) or any(not callable(v) for v in permissions.values()):
+        raise ValueError("Explicit permission required for every prop")
+    return {"groups":rows,"permissions":dict(permissions)}
+
+def deferred_allowed(policy,principal,name):
+    from .orm_tools import sync_call
+    if principal is None or name not in policy["permissions"]:return False
+    return sync_call(policy["permissions"][name],principal) is True
+
+def deferred_authorized_names(policy,principal):
+    return tuple(name for name in policy["permissions"] if deferred_allowed(policy,principal,name))
+
+def deferred_authorized_groups(policy,principal):
+    names=set(deferred_authorized_names(policy,principal))
+    result={group:{name:loader for name,loader in loaders.items() if name in names} for group,loaders in policy["groups"].items()}
+    return {group:loaders for group,loaders in result.items() if loaders}
+
+def deferred_authorized_selection(policy,principal,names):
+    rows=select_props(policy["groups"],names)
+    if any(not deferred_allowed(policy,principal,name) for name in names):raise PermissionError("Deferred prop denied")
+    return rows
+
+def deferred_authorized_resolve(policy,principal,names):
+    from .orm_tools import sync_call
+    rows=deferred_authorized_selection(policy,principal,names)
+    return {name:sync_call(loader) for loaders in rows.values() for name,loader in loaders.items()}
+
+def deferred_budgeted_loader(loader,maximum):
+    from .orm_tools import sync_call
+    import json
+    from fastapi.encoders import jsonable_encoder
+    if not callable(loader) or type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError("Invalid loader budget")
+    def resolve():
+        value=jsonable_encoder(sync_call(loader))
+        if len(json.dumps(value,allow_nan=False,ensure_ascii=False).encode())>maximum:raise ValueError("Deferred prop exceeds budget")
+        return value
+    return resolve
+
+def deferred_budgeted_groups(groups,limits):
+    rows=validate_groups(groups)
+    if not isinstance(limits,dict) or set(limits)!=set(prop_groups(rows)):raise ValueError("Explicit prop limits required")
+    return {group:{name:deferred_budgeted_loader(loader,limits[name]) for name,loader in loaders.items()} for group,loaders in rows.items()}
+
+def deferred_authorized_provider(groups,permissions,principal_for,*,limits):
+    from .orm_tools import sync_call
+    if not callable(principal_for):raise TypeError("Expected principal resolver")
+    policy=deferred_policy(deferred_budgeted_groups(groups,limits),permissions)
+    def provider(request):
+        allowed=deferred_authorized_groups(policy,sync_call(principal_for,request))
+        return compose_groups(allowed) if allowed else {}
+    return provider
+
+def deferred_authorization_report(policy,principal):
+    names=deferred_authorized_names(policy,principal)
+    return {"allowed":names,"denied":tuple(name for name in policy["permissions"] if name not in names)}

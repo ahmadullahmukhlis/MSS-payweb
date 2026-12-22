@@ -67,3 +67,70 @@ def bearer_dependency(resolve,*,realm):
 def bearer_unauthorized(realm):
     from starlette.responses import Response
     return Response(status_code=401,headers=bearer_challenge_headers(realm))
+
+def bearer_parse_optional(value):
+    try: return parse_bearer(value)
+    except ValueError: return None
+
+def bearer_require_single_header(values,*,realm):
+    from fastapi import HTTPException
+    headers=bearer_challenge_headers(realm)
+    try: token=bearer_from_headers(values)
+    except ValueError: token=None
+    if token is None: raise HTTPException(401,'Authentication required',headers=headers)
+    return token
+
+async def async_bearer_identity(value,resolve):
+    from inspect import isawaitable
+    if not callable(resolve): raise TypeError('Expected resolver')
+    token=bearer_parse_optional(value)
+    if token is None: return None
+    result=resolve(token)
+    return await result if isawaitable(result) else result
+
+async def async_bearer_authenticate(value,resolve,*,realm):
+    from fastapi import HTTPException
+    headers=bearer_challenge_headers(realm)
+    identity=await async_bearer_identity(value,resolve)
+    if identity is None: raise HTTPException(401,'Authentication required',headers=headers)
+    return identity
+
+def bearer_authenticate_headers(values,resolve,*,realm):
+    token=bearer_require_single_header(values,realm=realm)
+    return bearer_authenticate(bearer_header(token),resolve,realm=realm)
+
+async def async_bearer_authenticate_headers(values,resolve,*,realm):
+    token=bearer_require_single_header(values,realm=realm)
+    return await async_bearer_authenticate(bearer_header(token),resolve,realm=realm)
+
+def async_bearer_dependency(resolve,*,realm):
+    from fastapi import Request
+    if not callable(resolve): raise TypeError('Expected resolver')
+    bearer_challenge(realm)
+    async def dependency(request:Request):
+        return await async_bearer_authenticate_headers(request.headers.getlist('authorization'),resolve,realm=realm)
+    return dependency
+
+def bearer_require_permission(identity,authorize):
+    from .orm_tools import sync_call
+    from fastapi import HTTPException
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    if sync_call(authorize,identity) is not True: raise HTTPException(403,'Access denied',headers={'Cache-Control':'no-store'})
+    return identity
+
+async def async_bearer_require_permission(identity,authorize):
+    from inspect import isawaitable
+    from fastapi import HTTPException
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    result=authorize(identity)
+    if isawaitable(result): result=await result
+    if result is not True: raise HTTPException(403,'Access denied',headers={'Cache-Control':'no-store'})
+    return identity
+
+def async_bearer_authorized_dependency(resolve,authorize,*,realm):
+    from fastapi import Request
+    base=async_bearer_dependency(resolve,realm=realm)
+    if not callable(authorize): raise TypeError('Expected authorization callback')
+    async def dependency(request:Request):
+        return await async_bearer_require_permission(await base(request),authorize)
+    return dependency

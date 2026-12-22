@@ -164,3 +164,70 @@ def _lru_entries(entries):
     if len({key for key,_ in rows})!=len(rows):
         raise ValueError("Duplicate key")
     return rows
+
+class ExpiringLRU:
+    """In-process cache with monotonic expiration and LRU eviction."""
+    def __init__(self,capacity,*,clock=None):
+        from time import monotonic
+        from threading import RLock
+        self._cache=BoundedLRU(capacity);self._clock=clock or monotonic;self._guard=RLock()
+
+    def put(self,key,value,ttl):
+        import math
+        if type(ttl) not in (int,float) or not math.isfinite(ttl) or ttl<=0:raise ValueError("Invalid TTL")
+        with self._guard:
+            self.prune()
+            return self._cache.put(key,(self._clock()+ttl,value))
+
+    def get(self,key,default=None):
+        with self._guard:
+            row=self._cache.peek(key)
+            if row is None:return default
+            if row[0]<=self._clock():
+                self._cache.delete(key);return default
+            self._cache.touch(key);return row[1]
+
+    def ttl(self,key):
+        with self._guard:
+            row=self._cache.peek(key)
+            if row is None:return None
+            remaining=row[0]-self._clock()
+            if remaining<=0:self._cache.delete(key);return None
+            return remaining
+
+    def prune(self):
+        with self._guard:
+            now=self._clock()
+            keys=tuple(k for k,(until,_) in self._cache.snapshot() if until<=now)
+            self._cache.delete_many(keys) if len(keys)<=1000 else [self._cache.delete(k) for k in keys]
+            return keys
+
+    def forget(self,key):
+        with self._guard:return self._cache.delete(key)
+
+    def add(self,key,value,ttl):
+        with self._guard:
+            if self.ttl(key) is not None:return False
+            self.put(key,value,ttl);return True
+
+    def touch(self,key,ttl):
+        with self._guard:
+            if self.ttl(key) is None:return False
+            self.put(key,self.get(key),ttl);return True
+
+    def pull(self,key,default=None):
+        with self._guard:
+            value=self.get(key,default);self.forget(key);return value
+
+    def snapshot(self):
+        with self._guard:
+            self.prune()
+            return {key:value for key,(_,value) in self._cache.snapshot()}
+
+    def remember(self,key,loader,ttl):
+        from .orm_tools import sync_call
+        with self._guard:
+            missing=object();value=self.get(key,missing)
+            if value is missing:
+                value=sync_call(loader);self.put(key,value,ttl)
+            return value

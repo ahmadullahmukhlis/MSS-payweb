@@ -71,3 +71,67 @@ def insert_report(session,model,rows,**options):
     records=insert_checked(session,model,rows,**options)
     return {"inserted":len(records),"records":records}
 
+def insertion_policy(model,*,allowed,required=(),max_rows=1000,unique=()):
+    permitted=validate_fields(model,allowed);validate_row_budget(max_rows)
+    if not isinstance(required,(tuple,list,set,frozenset)) or not isinstance(unique,(tuple,list,set,frozenset)) or not set(required)<=permitted or not set(unique)<=permitted:raise ValueError("Invalid insertion fields")
+    return {"allowed":tuple(sorted(permitted)),"required":tuple(sorted(set(required))),"max_rows":max_rows,"unique":tuple(sorted(set(unique)))}
+
+def insertion_validate(model,rows,policy):
+    policy=insertion_policy(model,**policy)
+    prepared=prepare_rows(model,rows,allowed=policy["allowed"],required=policy["required"],max_rows=policy["max_rows"])
+    for field in policy["unique"]:require_unique_field(prepared,field)
+    return prepared
+
+def insertion_transform(model,rows,policy,transforms):
+    from .orm_tools import sync_call
+    policy=insertion_policy(model,**policy)
+    if not isinstance(transforms,dict) or not transforms.keys()<=set(policy["allowed"]) or any(not callable(v) for v in transforms.values()):raise ValueError("Invalid transforms")
+    prepared=insertion_validate(model,rows,policy)
+    return insertion_validate(model,({k:sync_call(transforms[k],v) if k in transforms else v for k,v in row.items()} for row in prepared),policy)
+
+def insertion_defaults(model,rows,policy,defaults):
+    policy=insertion_policy(model,**policy)
+    if not isinstance(defaults,dict) or not defaults.keys()<=set(policy["allowed"]):raise ValueError("Invalid defaults")
+    prepared=prepare_rows(model,rows,allowed=policy["allowed"],max_rows=policy["max_rows"])
+    return insertion_validate(model,({**defaults,**row} for row in prepared),policy)
+
+def insertion_validate_callbacks(model,rows,policy,validators):
+    from .orm_tools import sync_call
+    policy=insertion_policy(model,**policy)
+    if not isinstance(validators,dict) or not validators.keys()<=set(policy["allowed"]) or any(not callable(v) for v in validators.values()):raise ValueError("Invalid validators")
+    prepared=insertion_validate(model,rows,policy)
+    for row in prepared:
+        if any(k in row and sync_call(check,row[k]) is not True for k,check in validators.items()):raise ValueError("Row validation failed")
+    return prepared
+
+def insertion_authorize(model,rows,policy,actor,authorize):
+    from .orm_tools import sync_call
+    prepared=insertion_validate(model,rows,policy)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,dict(row)) is not True for row in prepared):raise PermissionError("Insert denied")
+    return prepared
+
+def insertion_execute(session,model,rows,policy):
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    prepared=insertion_validate(model,rows,policy)
+    with session.begin_nested():
+        return insert_rows(session,model,prepared,allowed=policy["allowed"],required=policy["required"],max_rows=policy["max_rows"])
+
+def insertion_transaction(db,model,rows,policy):
+    prepared=insertion_validate(model,rows,policy)
+    with db.transaction() as session:
+        records=insertion_execute(session,model,prepared,policy)
+        return len(records)
+
+def insertion_chunks(session,model,rows,policy,*,chunk_size=100):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1000:raise ValueError("Invalid chunk size")
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    prepared=insertion_validate(model,rows,policy)
+    result=[]
+    with session.begin_nested():
+        for start in range(0,len(prepared),chunk_size):
+            result.extend(insert_rows(session,model,prepared[start:start+chunk_size],allowed=policy["allowed"],required=policy["required"],max_rows=policy["max_rows"]))
+    return result
+
+def insertion_plan_report(model,rows,policy):
+    prepared=insertion_validate(model,rows,policy)
+    return {"rows":len(prepared),"fields":row_field_counts(prepared),"unique":policy["unique"]}
