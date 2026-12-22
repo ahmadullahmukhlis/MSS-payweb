@@ -134,3 +134,61 @@ def delay_plan_report(rules,requests):
     delay_registry_document(rules)
     if not isinstance(requests,dict) or len(requests)>200 or any(not isinstance(k,str) or type(v) is not int for k,v in requests.items()): raise ValueError('Invalid requests')
     return {'allowed':{k:v for k,v in requests.items() if k in rules and delay_permits(rules[k],v)},'denied':tuple(k for k,v in requests.items() if k not in rules or not delay_permits(rules[k],v))}
+
+def scheduled_job_entry(name,payload,target):
+    from datetime import datetime
+    if not isinstance(name,str) or not name or not isinstance(target,datetime) or target.utcoffset() is None:raise ValueError("Invalid scheduled job")
+    return {"name":name,"payload":payload,"target":target}
+
+def scheduled_job_plan(admission,entries,*,now,maximum=100):
+    from itertools import islice
+    from .queue_transactional_dispatch_batch import encode_payload
+    if type(maximum) is not int or not 1<=maximum<=200:raise ValueError("Invalid batch limit")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Too many jobs")
+    result=[]
+    for entry in rows:
+        row=scheduled_job_entry(**entry)
+        lo,hi=admission.delay_bounds(row["name"])
+        delay=delay_at(JobDelay(lo,hi),row["target"],now=now)
+        encode_payload(row["payload"])
+        result.append({"name":row["name"],"payload":row["payload"],"delay":delay})
+    return tuple(result)
+
+def scheduled_plan_bytes(plan):
+    from .queue_transactional_dispatch_batch import encode_payload
+    return sum(len(encode_payload(row["payload"])) for row in plan)
+
+def scheduled_plan_budget(plan,maximum):
+    if type(maximum) is not int or not 1<=maximum<=16777216 or scheduled_plan_bytes(plan)>maximum:raise ValueError("Scheduled payload budget exceeded")
+    return plan
+
+def scheduled_plan_report(plan):
+    from collections import Counter
+    return {"jobs":len(plan),"bytes":scheduled_plan_bytes(plan),"handlers":dict(Counter(r["name"] for r in plan)),"latest_delay":max((r["delay"] for r in plan),default=None)}
+
+def scheduled_batch_dispatch(admission,actor,entries,*,session,now,maximum=100,max_bytes=1048576):
+    if actor is None:raise PermissionError("Actor required")
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    rows=scheduled_plan_budget(scheduled_job_plan(admission,entries,now=now,maximum=maximum),max_bytes)
+    with session.begin_nested():
+        return tuple(admission.dispatch(actor,r["name"],r["payload"],delay=r["delay"],session=session) for r in rows)
+
+def scheduled_batch_transaction(db,admission,actor,entries,**options):
+    with db.transaction() as session:return scheduled_batch_dispatch(admission,actor,entries,session=session,**options)
+
+def scheduled_plan_authorize(plan,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["name"],deepcopy(r["payload"]),r["delay"]) is not True for r in plan):raise PermissionError("Schedule denied")
+    return plan
+
+def scheduled_authorized_batch(admission,actor,entries,*,session,now,authorize,maximum=100,max_bytes=1048576):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    rows=scheduled_plan_authorize(scheduled_plan_budget(scheduled_job_plan(admission,entries,now=now,maximum=maximum),max_bytes),actor,authorize)
+    with session.begin_nested():
+        return tuple(admission.dispatch(actor,r["name"],r["payload"],delay=r["delay"],session=session) for r in rows)
+
+def scheduled_plan_fingerprint(plan):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(plan,sort_keys=True,allow_nan=False,separators=(",",":")).encode()).hexdigest()
