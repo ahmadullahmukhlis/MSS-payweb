@@ -78,3 +78,56 @@ def operation_execute_transaction(db,operations,handlers,actor,authorize,*,maxim
 def operation_plan(operations,allowed_actions,*,maximum=50):
     rows=validate_batch(operations,allowed_actions,maximum=maximum)
     return {"count":len(rows),"ids":tuple(r.operation_id for r in rows),"actions":tuple(dict.fromkeys(r.action for r in rows))}
+
+def operation_dependency_graph(operations,actions,dependencies,*,maximum=50):
+    from .queue_job_dependency_graph import normalized_graph
+    rows=operation_index(operations,actions,maximum=maximum)
+    if not isinstance(dependencies,dict) or dependencies.keys()!=rows.keys():raise ValueError("Dependency inventory mismatch")
+    return normalized_graph(dependencies)
+
+def operation_dependency_order(operations,actions,dependencies,**options):
+    from .queue_job_dependency_graph import dependency_order
+    return dependency_order(operation_dependency_graph(operations,actions,dependencies,**options))
+
+def operation_dependency_plan(operations,actions,dependencies,**options):
+    from .queue_job_dependency_graph import dependency_layers
+    graph=operation_dependency_graph(operations,actions,dependencies,**options)
+    return {"order":operation_dependency_order(operations,actions,dependencies,**options),"layers":dependency_layers(graph)}
+
+def operation_dependency_prepare(operations,validators,dependencies,*,maximum=50):
+    rows=operation_validate_data(operations,validators,maximum=maximum)
+    documents=tuple(map(operation_document,rows))
+    return operation_dependency_graph(documents,validators,dependencies,maximum=maximum),{r.operation_id:r for r in rows}
+
+def operation_dependency_execute(db,operations,validators,handlers,dependencies,*,actor,authorize,maximum=50):
+    from .orm_tools import sync_call
+    from .queue_job_dependency_graph import dependency_order
+    graph,rows=operation_dependency_prepare(operations,validators,dependencies,maximum=maximum)
+    if not isinstance(handlers,dict) or handlers.keys()!=validators.keys() or any(not callable(v) for v in handlers.values()):raise ValueError("Invalid handlers")
+    operation_authorize(tuple(map(operation_document,rows.values())),handlers,actor,authorize,maximum=maximum)
+    results={}
+    with db.transaction() as session:
+        for key in dependency_order(graph):
+            row=rows[key];results[key]=sync_call(handlers[row.action],session,actor,deepcopy(row.data),{k:deepcopy(results[k]) for k in graph[key]})
+    return results
+
+def operation_dependency_targets(operations,actions,dependencies,targets,**options):
+    from .queue_job_dependency_graph import job_subgraph
+    graph=operation_dependency_graph(operations,actions,dependencies,**options)
+    return job_subgraph(graph,targets)
+
+def operation_dependency_blocked(operations,actions,dependencies,failed,**options):
+    from .queue_job_dependency_graph import blocked_jobs
+    return blocked_jobs(operation_dependency_graph(operations,actions,dependencies,**options),failed)
+
+def operation_dependency_ready(operations,actions,dependencies,completed,**options):
+    from .queue_job_dependency_graph import ready_jobs
+    return ready_jobs(operation_dependency_graph(operations,actions,dependencies,**options),completed)
+
+def operation_dependency_response(results,expected):
+    if not isinstance(results,dict) or set(results)!=set(expected):raise ValueError("Incomplete result inventory")
+    return {"results":[{"id":k,"result":results[k]} for k in expected]}
+
+def operation_dependency_service(db,validators,handlers,authorize):
+    if not callable(authorize):raise TypeError("Expected authorization")
+    return lambda operations,dependencies,actor:operation_dependency_execute(db,operations,validators,handlers,dependencies,actor=actor,authorize=authorize)
