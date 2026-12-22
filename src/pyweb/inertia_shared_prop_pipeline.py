@@ -200,3 +200,72 @@ def merge_page_props(pipeline,request,props):
     shared=pipeline(request)
     if shared.keys()&props.keys() or len(shared)+len(props)>pipeline.max_props: raise ValueError('Page prop collision or budget exceeded')
     return {**shared,**props}
+
+def provider_graph_order(providers,dependencies):
+    if not isinstance(providers,dict) or not 1<=len(providers)<=100 or any(not key(k) or not callable(v) for k,v in providers.items()) or not isinstance(dependencies,dict) or providers.keys()!=dependencies.keys():raise ValueError('Invalid provider graph')
+    pending={}
+    for k,v in dependencies.items():
+        if not isinstance(v,(tuple,list)) or len(v)>100 or len(set(v))!=len(v) or not set(v)<=providers.keys():raise ValueError('Invalid dependency')
+        pending[k]=set(v)
+    order=[]
+    while pending:
+        ready=[k for k,v in pending.items() if not v]
+        if not ready:raise ValueError('Provider cycle')
+        for k in ready:del pending[k];order.append(k)
+        for v in pending.values():v.difference_update(ready)
+    return tuple(order)
+
+def provider_graph_resolve(providers,dependencies,request,*,max_props=256):
+    from .orm_tools import sync_call
+    from types import MappingProxyType
+    if type(max_props) is not int or not 1<=max_props<=4096:raise ValueError('Invalid budget')
+    order=provider_graph_order(providers,dependencies);result={};outputs={}
+    for k in order:
+        context={p:v for dep in dependencies[k] for p,v in outputs[dep].items()}
+        values=sync_call(providers[k],request,MappingProxyType(context))
+        if not isinstance(values,dict) or any(not key(n) for n in values) or values.keys()&result.keys() or len(values)+len(result)>max_props:raise ValueError('Invalid graph props')
+        outputs[k]=dict(values);result.update(values)
+    return result
+
+def provider_graph_pipeline(providers,dependencies,*,max_props=256):
+    provider_graph_order(providers,dependencies);providers=dict(providers);dependencies={k:tuple(v) for k,v in dependencies.items()}
+    return SharedProps([lambda request:provider_graph_resolve(providers,dependencies,request,max_props=max_props)],max_props=max_props)
+
+def provider_graph_ancestors(providers,dependencies,name):
+    order=provider_graph_order(providers,dependencies)
+    if name not in providers:raise KeyError(name)
+    seen=set();pending=list(dependencies[name])
+    while pending:
+        k=pending.pop()
+        if k not in seen:seen.add(k);pending.extend(dependencies[k])
+    return tuple(k for k in order if k in seen)
+
+def provider_graph_subset(providers,dependencies,names):
+    order=provider_graph_order(providers,dependencies)
+    if not isinstance(names,(tuple,list)) or not names or not set(names)<=providers.keys():raise ValueError('Unknown providers')
+    selected=set(names)
+    for k in names:selected.update(provider_graph_ancestors(providers,dependencies,k))
+    return {k:providers[k] for k in order if k in selected},{k:tuple(dependencies[k]) for k in order if k in selected}
+
+def provider_graph_resolve_subset(providers,dependencies,names,request,**options):
+    a,b=provider_graph_subset(providers,dependencies,names)
+    return provider_graph_resolve(a,b,request,**options)
+
+def provider_graph_levels(providers,dependencies):
+    levels={}
+    for k in provider_graph_order(providers,dependencies):levels[k]=1+max((levels[v] for v in dependencies[k]),default=-1)
+    return tuple(tuple(k for k,v in levels.items() if v==i) for i in range(max(levels.values())+1))
+
+def provider_graph_report(providers,dependencies):
+    order=provider_graph_order(providers,dependencies)
+    return {'order':order,'levels':provider_graph_levels(providers,dependencies),'edges':sum(map(len,dependencies.values()))}
+
+def provider_graph_require_depth(providers,dependencies,maximum):
+    if type(maximum) is not int or maximum<1 or len(provider_graph_levels(providers,dependencies))>maximum:raise ValueError('Graph depth exceeded')
+    return provider_graph_order(providers,dependencies)
+
+def provider_graph_authorized(providers,dependencies,request,*,authorize,max_props=256):
+    from .orm_tools import sync_call
+    order=provider_graph_order(providers,dependencies)
+    if not callable(authorize) or any(sync_call(authorize,request,k) is not True for k in order):raise PermissionError('Provider graph denied')
+    return provider_graph_resolve(providers,dependencies,request,max_props=max_props)
