@@ -79,3 +79,59 @@ def dispatch_batch_report(queue,requests,**limits):
     from collections import Counter
     rows=prepare_dispatch_batch(queue,requests,**limits)
     return {'count':len(rows),'handlers':dict(Counter(v['name'] for v in rows)),'bytes':sum(payload_size(v['payload'],max_bytes=limits.get('max_bytes',65536)) for v in rows)}
+
+def job_dispatch_schema(*,required=(),allowed=(),validators=None,max_bytes=65536):
+    if not isinstance(allowed,(list,tuple)) or not isinstance(required,(list,tuple)) or len(allowed)>1000 or any(not isinstance(k,str) or not k for k in allowed) or len(set(allowed))!=len(allowed) or not set(required)<=set(allowed):raise ValueError("Invalid field schema")
+    validators={} if validators is None else validators
+    if not isinstance(validators,dict) or not validators.keys()<=set(allowed) or any(not callable(v) for v in validators.values()):raise ValueError("Invalid validators")
+    prepare_payload({},max_bytes=max_bytes)
+    return {"required":tuple(required),"allowed":tuple(allowed),"validators":dict(validators),"max_bytes":max_bytes}
+
+def job_dispatch_registry(queue,schemas):
+    if not isinstance(schemas,dict) or not 1<=len(schemas)<=1000 or not schemas.keys()<=queue.handlers.keys():raise ValueError("Invalid handler registry")
+    return {k:job_dispatch_schema(**v) for k,v in schemas.items()}
+
+def job_dispatch_validate(payload,schema):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    schema=job_dispatch_schema(**schema)
+    row=dispatch_payload_contract(payload,required=schema["required"],allowed=schema["allowed"],max_bytes=schema["max_bytes"])
+    if any(k in row and sync_call(rule,deepcopy(row[k])) is not True for k,rule in schema["validators"].items()):raise ValueError("Payload validation failed")
+    return row
+
+def job_dispatch_prepare(queue,schemas,name,payload):
+    schemas=job_dispatch_registry(queue,schemas)
+    if name not in schemas:raise PermissionError("Handler not admitted")
+    return {"name":name,"payload":job_dispatch_validate(payload,schemas[name])}
+
+def job_dispatch_plan(queue,schemas,requests,*,maximum=100,max_bytes=1048576):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000 or type(max_bytes) is not int or not 1<=max_bytes<=16777216:raise ValueError("Invalid batch limit")
+    rows=tuple(islice(requests,maximum+1))
+    if len(rows)>maximum or any(not isinstance(r,dict) or set(r)!={"name","payload"} for r in rows):raise ValueError("Invalid requests")
+    plan=tuple(job_dispatch_prepare(queue,schemas,**r) for r in rows)
+    if sum(payload_size(r["payload"],max_bytes=1048576) for r in plan)>max_bytes:raise ValueError("Payload budget exceeded")
+    return plan
+
+def job_dispatch_plan_authorize(plan,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["name"],deepcopy(r["payload"])) is not True for r in plan):raise PermissionError("Dispatch denied")
+    return plan
+
+def job_dispatch_atomic(queue,schemas,requests,*,session,actor,authorize,maximum=100,max_bytes=1048576):
+    if not session.in_transaction():raise RuntimeError("Transaction required")
+    rows=job_dispatch_plan_authorize(job_dispatch_plan(queue,schemas,requests,maximum=maximum,max_bytes=max_bytes),actor,authorize)
+    with session.begin_nested():return tuple(queue.dispatch(r["name"],r["payload"],session=session) for r in rows)
+
+def job_dispatch_schema_report(queue,schemas):
+    return {k:{"required":v["required"],"allowed":v["allowed"],"max_bytes":v["max_bytes"],"validated":tuple(v["validators"])} for k,v in job_dispatch_registry(queue,schemas).items()}
+
+def job_dispatch_one(queue,schemas,name,payload,*,actor,authorize,session=None):
+    row=job_dispatch_prepare(queue,schemas,name,payload)
+    job_dispatch_plan_authorize([row],actor,authorize)
+    return queue.dispatch(row["name"],row["payload"],session=session)
+
+def job_dispatch_service(queue,schemas,authorize):
+    schemas=job_dispatch_registry(queue,schemas)
+    return lambda actor,name,payload:job_dispatch_one(queue,schemas,name,payload,actor=actor,authorize=authorize)

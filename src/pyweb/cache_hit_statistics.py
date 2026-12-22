@@ -117,3 +117,49 @@ def statistics_from_documents(rows):
 def statistics_slo_report(rows,target,*,min_samples=1):
     rows=statistics_inventory(rows)
     return {'global':statistics_global(rows).as_dict(),'below_target':statistics_below_target(rows,target,min_samples=min_samples),'insufficient':statistics_low_samples(rows,min_samples)}
+
+def statistics_exact_rate(statistics):
+    if not isinstance(statistics,CacheStatistics): raise TypeError('Expected statistics')
+    from fractions import Fraction
+    return Fraction(statistics.hits,statistics.total) if statistics.total else None
+
+def statistics_window(previous,current):
+    return statistics_fleet_delta(previous,current)
+
+def statistics_miss_budget(statistics,target):
+    from fractions import Fraction
+    if not isinstance(statistics,CacheStatistics) or type(target) not in (int,float) or not 0<=target<=1: raise ValueError('Invalid target')
+    p=Fraction(str(target))
+    return statistics.total*(1-p)-statistics.misses
+
+def statistics_window_report(previous,current,target,*,min_samples=1):
+    rows=statistics_window(previous,current)
+    return {**statistics_slo_report(rows,target,min_samples=min_samples),'samples':{k:v.total for k,v in rows.items()}}
+
+def statistics_require_target(rows,target,*,min_samples=1):
+    report=statistics_slo_report(rows,target,min_samples=min_samples)
+    if report['below_target'] or report['insufficient']: raise RuntimeError('Cache SLO failed')
+    return report
+
+def statistics_target_transitions(before,after,target,*,min_samples=1):
+    a,b=map(statistics_inventory,(before,after));CacheStatistics().meets_target(target,min_samples=min_samples)
+    common=a.keys()&b.keys()
+    return {'regressed':tuple(sorted(k for k in common if a[k].meets_target(target,min_samples=min_samples) and not b[k].meets_target(target,min_samples=min_samples))),'recovered':tuple(sorted(k for k in common if not a[k].meets_target(target,min_samples=min_samples) and b[k].meets_target(target,min_samples=min_samples)))}
+
+def statistics_miss_contributors(rows):
+    rows=statistics_inventory(rows);total=sum(v.misses for v in rows.values())
+    from fractions import Fraction
+    return {k:Fraction(v.misses,total) if total else None for k,v in rows.items()}
+
+def statistics_merge_fleets(*inventories):
+    if not 1<=len(inventories)<=32: raise ValueError('Invalid fleets')
+    result={}
+    for fleet in inventories:
+        for k,v in statistics_inventory(fleet).items(): result[k]=result.get(k,CacheStatistics()).merge(v)
+    return statistics_inventory(result)
+
+def statistics_error_budget_report(rows,target):
+    return {k:statistics_miss_budget(v,target) for k,v in statistics_inventory(rows).items()}
+
+def statistics_window_require_target(previous,current,target,*,min_samples=1):
+    return statistics_require_target(statistics_window(previous,current),target,min_samples=min_samples)

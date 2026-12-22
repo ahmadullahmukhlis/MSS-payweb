@@ -102,3 +102,61 @@ def drain_authorized(outbox,*,actor,authorize,limit=100,confirmed=False):
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
     if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"drain") is not True:raise PermissionError("Drain denied")
     return outbox.drain(limit=limit)
+
+def outbox_consumer_registry(handlers):
+    if not isinstance(handlers,dict) or not 1<=len(handlers)<=1000 or any(not callable(v) for v in handlers.values()):raise ValueError("Invalid handlers")
+    for name in handlers:prepare_event(name,None)
+    return dict(handlers)
+
+def outbox_consumer_select(session,handlers,*,limit=100):
+    handlers=outbox_consumer_registry(handlers)
+    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
+    require_transaction(session)
+    rows=session.execute(select(OutboxEvent.id,OutboxEvent.name).where(OutboxEvent.delivered==0,OutboxEvent.name.in_(handlers)).order_by(OutboxEvent.id).limit(limit)).all()
+    return tuple({"id":i,"name":name} for i,name in rows)
+
+def outbox_consumer_claim(session,identity,name):
+    if type(identity) is not int or identity<1:raise ValueError("Invalid identity")
+    prepare_event(name,None);require_transaction(session)
+    return session.execute(update(OutboxEvent).where(OutboxEvent.id==identity,OutboxEvent.name==name,OutboxEvent.delivered==0).values(delivered=1).returning(OutboxEvent.payload)).scalar_one_or_none()
+
+def outbox_consumer_process(session,identity,name,handler):
+    from .orm_tools import sync_call
+    if not callable(handler):raise TypeError("Expected handler")
+    require_transaction(session)
+    with session.begin_nested():
+        raw=outbox_consumer_claim(session,identity,name)
+        if raw is None:return False
+        # Handler must perform its database work in this same transaction.
+        sync_call(handler,session,identity,json.loads(raw))
+        session.flush()
+        return True
+
+def outbox_consumer_batch(session,handlers,*,limit=100):
+    handlers=outbox_consumer_registry(handlers)
+    rows=outbox_consumer_select(session,handlers,limit=limit)
+    return tuple(row["id"] for row in rows if outbox_consumer_process(session,row["id"],row["name"],handlers[row["name"]]))
+
+def outbox_consumer_transaction(db,handlers,*,limit=100):
+    with db.transaction() as s:return outbox_consumer_batch(s,handlers,limit=limit)
+
+def outbox_consumer_authorized(db,handlers,*,actor,authorize,limit=100):
+    from .orm_tools import sync_call
+    handlers=outbox_consumer_registry(handlers)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in handlers):raise PermissionError("Outbox consumption denied")
+    return outbox_consumer_transaction(db,handlers,limit=limit)
+
+def outbox_consumer_backlog(db,handlers):
+    handlers=outbox_consumer_registry(handlers)
+    with db.transaction() as s:
+        rows=dict(s.execute(select(OutboxEvent.name,func.count()).where(OutboxEvent.delivered==0,OutboxEvent.name.in_(handlers)).group_by(OutboxEvent.name)).all())
+    return {k:rows.get(k,0) for k in handlers}
+
+def outbox_consumer_require_empty(db,handlers):
+    report=outbox_consumer_backlog(db,handlers)
+    if any(report.values()):raise RuntimeError("Outbox backlog remains")
+    return report
+
+def outbox_consumer_service(db,handlers,*,limit=100):
+    handlers=outbox_consumer_registry(handlers)
+    return lambda:outbox_consumer_transaction(db,handlers,limit=limit)

@@ -317,7 +317,9 @@ class Factory:
         objects=self.make_many(count,**overrides)
         session.add_all(objects)
         session.flush()
-        return objects    def raw(self, **overrides):
+        return objects
+
+    def raw(self, **overrides):
         from collections.abc import Mapping
         from .orm_tools import sync_call
         defaults=sync_call(self.defaults)
