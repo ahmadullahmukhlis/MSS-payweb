@@ -110,3 +110,43 @@ def environment_json_summary(root='.',*,environ=None):
     import json
     return json.dumps(environment_public_report(environment_checks(root,environ=environ)),sort_keys=True)
 
+def environment_name_policy(names):
+    import re
+    from itertools import islice
+    if isinstance(names,(str,bytes)):raise ValueError("Expected names")
+    rows=tuple(islice(names,1001))
+    if len(rows)>1000 or any(not isinstance(v,str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]{0,127}",v) for v in rows) or len(set(rows))!=len(rows):raise ValueError("Invalid variable names")
+    return rows
+
+def environment_group_presence(environ,groups):
+    if not isinstance(groups,dict) or len(groups)>100:raise ValueError("Invalid groups")
+    return {group:environment_required_presence(environ,environment_name_policy(names)) for group,names in groups.items()}
+
+def environment_group_issues(environ,groups):
+    rows=environment_group_presence(environ,groups)
+    return tuple(group for group,values in rows.items() if any(values.values()) and not all(values.values()))
+
+def environment_forbidden_presence(environ,names):
+    return tuple(k for k,v in environment_required_presence(environ,environment_name_policy(names)).items() if v)
+
+def environment_boolean_status(environ,names):
+    return {k:environ.get(k,"").strip().lower() in ("true","false","0","1") if isinstance(environ.get(k),str) else False for k in environment_name_policy(names)}
+
+def environment_contract_report(environ,*,required=(),forbidden=(),groups=None,booleans=()):
+    return {"missing":tuple(k for k,v in environment_required_presence(environ,environment_name_policy(required)).items() if not v),"forbidden":environment_forbidden_presence(environ,forbidden),"incomplete_groups":environment_group_issues(environ,groups or {}),"invalid_booleans":tuple(k for k,v in environment_boolean_status(environ,booleans).items() if not v)}
+
+def environment_contract_ready(report):
+    return not any(report.values())
+
+def require_environment_contract(environ,**policy):
+    report=environment_contract_report(environ,**policy)
+    if not environment_contract_ready(report):raise RuntimeError("Deployment configuration contract failed")
+    return report
+
+def environment_contract_changes(before,after,**policy):
+    a,b=environment_contract_report(before,**policy),environment_contract_report(after,**policy)
+    return {k:{"resolved":tuple(sorted(set(a[k])-set(b[k]))),"introduced":tuple(sorted(set(b[k])-set(a[k])))} for k in a}
+
+def environment_contract_json(environ,**policy):
+    import json
+    return json.dumps(environment_contract_report(environ,**policy),sort_keys=True)

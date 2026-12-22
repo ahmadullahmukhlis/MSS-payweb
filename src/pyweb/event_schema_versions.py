@@ -195,3 +195,57 @@ def validated_migration_handler(registry,name,target,validators,handler):
         if document.get('name')!=name: raise ValueError('Unexpected event')
         return sync_call(handler,upgrade_validated_event(registry,document,target,validators)['payload'])
     return receive
+
+def event_target_inventory(targets):
+    if not isinstance(targets,Mapping) or not 1<=len(targets)<=1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<1 for k,v in targets.items()):raise ValueError('Invalid targets')
+    return dict(targets)
+
+def event_target_require(document,targets):
+    row=event_version_document(**document);targets=event_target_inventory(targets)
+    if row['name'] not in targets or row['version']>targets[row['name']]:raise ValueError('Unsupported version')
+    return targets[row['name']]
+
+def event_upgrade_admission_plan(registry,documents,targets,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
+    targets=event_target_inventory(targets);rows=tuple(islice(documents,maximum+1))
+    if len(rows)>maximum:raise ValueError('Batch exceeded')
+    return tuple({'index':i,'name':v['name'],**event_version_require(registry,v['name'],v['version'],event_target_require(v,targets))} for i,v in enumerate(rows))
+
+def event_upgrade_step_budget(registry,documents,targets,*,max_steps,maximum=100):
+    if type(max_steps) is not int or max_steps<0:raise ValueError('Invalid step budget')
+    rows=event_upgrade_admission_plan(registry,documents,targets,maximum=maximum)
+    if sum(len(v['steps']) for v in rows)>max_steps:raise ValueError('Migration budget exceeded')
+    return rows
+
+def event_upgrade_budgeted(registry,documents,targets,*,max_steps,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
+    rows=tuple(islice(documents,maximum+1));event_upgrade_step_budget(registry,rows,targets,max_steps=max_steps,maximum=maximum)
+    return upgrade_event_batch(registry,rows,targets,maximum=maximum)
+
+def event_upgrade_authorized(registry,documents,targets,*,actor,authorize,maximum=100):
+    from itertools import islice
+    from .orm_tools import sync_call
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
+    rows=tuple(islice(documents,maximum+1));plan=event_upgrade_admission_plan(registry,rows,targets,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r['name'],r['target']) is not True for r in plan):raise PermissionError('Migration denied')
+    return upgrade_event_batch(registry,rows,targets,maximum=maximum)
+
+def event_target_digest(targets):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(event_target_inventory(targets),sort_keys=True).encode()).hexdigest()
+
+def event_target_verify(targets,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(event_target_digest(targets),digest):raise ValueError('Target mismatch')
+    return event_target_inventory(targets)
+
+def event_target_require_monotonic(before,after):
+    a,b=map(event_target_inventory,(before,after))
+    if not a.keys()<=b.keys() or any(b[k]<v for k,v in a.items()):raise ValueError('Schema regression')
+    return b
+
+def event_upgrade_admission_report(registry,documents,targets,*,maximum=100):
+    rows=event_upgrade_admission_plan(registry,documents,targets,maximum=maximum)
+    return {'documents':len(rows),'steps':sum(len(v['steps']) for v in rows),'upgraded':sum(v['source']!=v['target'] for v in rows)}

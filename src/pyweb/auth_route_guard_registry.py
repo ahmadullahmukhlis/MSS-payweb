@@ -95,3 +95,105 @@ class GuardProfiles:
             if not isinstance(name,str) or not name or not isinstance(policy,dict) or set(policy)!={"profile","mode"}: raise ValueError("Invalid route policy")
             result[name]=Depends(self.dependency(policy["profile"],mode=policy["mode"]))
         return result
+
+def guard_route_key(method,path):
+    import re
+    if not isinstance(method,str) or method.upper() not in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS") or not isinstance(path,str) or not path.startswith("/") or len(path)>512 or any(ord(c)<32 for c in path):raise ValueError("Invalid route")
+    return method.upper()+" "+path
+
+def guard_route_catalog(app):
+    result={}
+    for route in app.routes:
+        for method in getattr(route,"methods",()) or ():
+            key=guard_route_key(method,route.path)
+            if key in result:raise ValueError("Duplicate route")
+            result[key]=route
+    return result
+
+def guard_route_policy(profiles,policies):
+    if not isinstance(policies,dict) or len(policies)>1000:raise ValueError("Invalid route policies")
+    result={}
+    for key,row in policies.items():
+        method,sep,path=key.partition(" ")
+        if not sep or guard_route_key(method,path)!=key or not isinstance(row,dict) or set(row)!={"profile","mode"} or not profiles.has(row["profile"]) or row["mode"] not in ("required","optional","guest"):raise ValueError("Invalid policy")
+        result[key]=dict(row)
+    return result
+
+def guard_route_coverage(app,profiles,policies,*,exempt=()):
+    routes=guard_route_catalog(app);policy=guard_route_policy(profiles,policies)
+    if not isinstance(exempt,(list,tuple)) or not set(exempt)<=routes.keys():raise ValueError("Invalid exemptions")
+    return {"missing":tuple(k for k in routes if k not in policy and k not in exempt),"unknown":tuple(k for k in policy if k not in routes),"covered":tuple(k for k in routes if k in policy)}
+
+def guard_route_require_coverage(app,profiles,policies,**options):
+    report=guard_route_coverage(app,profiles,policies,**options)
+    if report["missing"] or report["unknown"]:raise RuntimeError("Route policy coverage incomplete")
+    return report
+
+def guard_route_required_mutations(profiles,policies):
+    rows=guard_route_policy(profiles,policies)
+    return tuple(k for k,v in rows.items() if k.split(" ",1)[0] in ("POST","PUT","PATCH","DELETE") and v["mode"]!="required")
+
+def guard_route_policy_changes(profiles,previous,current):
+    a,b=guard_route_policy(profiles,previous),guard_route_policy(profiles,current)
+    return {"removed":tuple(k for k in a if k not in b),"added":tuple(k for k in b if k not in a),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def guard_route_policy_digest(profiles,policies):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(guard_route_policy(profiles,policies),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def guard_route_policy_confirm(profiles,policies,expected):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(guard_route_policy_digest(profiles,policies),expected):raise ValueError("Route policy changed")
+    return guard_route_policy(profiles,policies)
+
+def guard_route_dependency(profiles,policies,method,path):
+    rows=guard_route_policy(profiles,policies)
+    key=guard_route_key(method,path)
+    if key not in rows:raise LookupError("Route policy missing")
+    row=rows[key]
+    return profiles.dependency(row["profile"],mode=row["mode"])
+
+
+def guard_named_route_policy(profiles,routes):
+    if not isinstance(profiles,GuardProfiles) or not isinstance(routes,dict) or not 1<=len(routes)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,dict) or set(v)!={'profile','mode'} or not profiles.has(v['profile']) or v['mode'] not in ('required','optional','guest') for k,v in routes.items()):raise ValueError('Invalid route policy')
+    return {k:dict(v) for k,v in routes.items()}
+
+def guard_route_require_auth(profiles,routes,names):
+    rows=guard_named_route_policy(profiles,routes)
+    if not isinstance(names,(list,tuple)) or any(k not in rows or rows[k]['mode']!='required' for k in names):raise ValueError('Authentication required')
+    return tuple(names)
+
+def guard_route_report(profiles,routes):
+    rows=guard_named_route_policy(profiles,routes)
+    return {k:{**v,'guards':profiles.guards(v['profile'])} for k,v in rows.items()}
+
+def guard_route_mode_counts(profiles,routes):
+    from collections import Counter
+    return dict(Counter(v['mode'] for v in guard_named_route_policy(profiles,routes).values()))
+
+def guard_route_profile_usage(profiles,routes):
+    rows=guard_named_route_policy(profiles,routes)
+    return {k:tuple(n for n,v in rows.items() if v['profile']==k) for k in profiles.names()}
+
+def guard_route_require_guard(profiles,routes,name,guard):
+    rows=guard_route_report(profiles,routes)
+    if name not in rows or guard not in rows[name]['guards']:raise ValueError('Required guard missing')
+    return rows[name]
+
+def guard_route_digest(profiles,routes):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(guard_route_report(profiles,routes),sort_keys=True).encode()).hexdigest()
+
+def guard_route_verify(profiles,routes,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(guard_route_digest(profiles,routes),digest):raise ValueError('Route policy mismatch')
+    return guard_named_route_policy(profiles,routes)
+
+def guard_route_changes(before_profiles,before,after_profiles,after):
+    a,b=guard_route_report(before_profiles,before),guard_route_report(after_profiles,after)
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def guard_route_release_gate(before_profiles,before,after_profiles,after):
+    a,b=guard_route_report(before_profiles,before),guard_route_report(after_profiles,after)
+    if not a.keys()<=b.keys() or any(v['mode']!=b[k]['mode'] or v['guards']!=b[k]['guards'] for k,v in a.items()):raise ValueError('Existing authentication contract changed')
+    return guard_named_route_policy(after_profiles,after)

@@ -104,3 +104,106 @@ def audit_pages(queue,*,limit=100,max_pages=100,states=ACTIVE):
         if after is not None and cursor<=after: raise RuntimeError('Audit cursor did not advance')
         after=cursor
     raise RuntimeError('Audit page budget exceeded')
+
+def handler_registry_digest(names):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(sorted(_handler_names(names))).encode()).hexdigest()
+
+def handler_registry_verify(queue,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(handler_registry_digest(registered_names(queue)),digest):raise ValueError('Registry mismatch')
+    return registered_names(queue)
+
+def handler_registry_manifest(queue):
+    rows=registered_names(queue)
+    return {'handlers':rows,'digest':handler_registry_digest(rows)}
+
+def handler_manifest_validate(manifest):
+    if not isinstance(manifest,dict) or set(manifest)!={'handlers','digest'}:raise ValueError('Invalid manifest')
+    rows=tuple(sorted(_handler_names(manifest['handlers'])))
+    if manifest['digest']!=handler_registry_digest(rows):raise ValueError('Manifest mismatch')
+    return rows
+
+def handler_manifest_compare(queue,manifest):
+    return handler_inventory_diff(handler_manifest_validate(manifest),registered_names(queue))
+
+def handler_registry_require_retained(queue,manifest):
+    rows=handler_manifest_validate(manifest)
+    if missing_handlers(queue,rows):raise RuntimeError('Required handler removed')
+    return registered_names(queue)
+
+def handler_orphan_inventory(queue,*,limit=100,max_pages=100,states=ACTIVE):
+    result={}
+    for page in audit_pages(queue,limit=limit,max_pages=max_pages,states=states):
+        if result.keys()&page['items'].keys():raise RuntimeError('Repeated audit rows')
+        result.update(page['items'])
+    return result
+
+def handler_removal_plan(queue,expected,*,limit=100,max_pages=100):
+    wanted=_handler_names(expected);current=set(registered_names(queue))
+    orphans=handler_orphan_inventory(queue,limit=limit,max_pages=max_pages)
+    return {'removed':tuple(sorted(current-wanted)),'missing':tuple(sorted(wanted-current)),'existing_orphans':orphans}
+
+def handler_registry_release_report(queue,manifest,*,limit=100,max_pages=100):
+    changes=handler_manifest_compare(queue,manifest);orphans=handler_orphan_inventory(queue,limit=limit,max_pages=max_pages)
+    return {'ready':not changes['removed'] and not orphans,'changes':changes,'orphan_jobs':sum(orphans.values())}
+
+def handler_registry_release_gate(queue,manifest,**options):
+    row=handler_registry_release_report(queue,manifest,**options)
+    if not row['ready']:raise RuntimeError('Queue release denied')
+    return row
+
+def handler_dependency_graph(queue,dependencies):
+    if not isinstance(dependencies,dict) or len(dependencies)>1000:raise ValueError('Invalid dependency graph')
+    known=set(registered_names(queue));graph={}
+    for name,values in dependencies.items():
+        if name not in known:raise ValueError('Unregistered handler')
+        graph[name]=tuple(sorted(_handler_names(values)))
+    return graph
+
+def handler_dependency_missing(queue,dependencies):
+    graph=handler_dependency_graph(queue,dependencies);known=set(registered_names(queue))
+    return {k:tuple(v for v in values if v not in known) for k,values in graph.items() if set(values)-known}
+
+def handler_dependency_order(queue,dependencies):
+    from graphlib import TopologicalSorter
+    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
+    graph=handler_dependency_graph(queue,dependencies)
+    return tuple(TopologicalSorter(graph).static_order())
+
+def handler_dependency_layers(queue,dependencies):
+    from graphlib import TopologicalSorter
+    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
+    sorter=TopologicalSorter(handler_dependency_graph(queue,dependencies));sorter.prepare();layers=[]
+    while sorter.is_active():
+        ready=tuple(sorted(sorter.get_ready()));layers.append(ready);sorter.done(*ready)
+    return tuple(layers)
+
+def handler_dependency_ready(queue,dependencies):
+    from graphlib import CycleError
+    try:handler_dependency_order(queue,dependencies);return True
+    except (ValueError,CycleError):return False
+
+def handler_dependency_direct(queue,dependencies,name):
+    graph=handler_dependency_graph(queue,dependencies)
+    return graph.get(name,())
+
+def handler_dependency_dependents(queue,dependencies,name):
+    return tuple(sorted(k for k,values in handler_dependency_graph(queue,dependencies).items() if name in values))
+
+def handler_dependency_closure(queue,dependencies,name):
+    graph=handler_dependency_graph(queue,dependencies)
+    if name not in registered_names(queue):raise ValueError('Unknown handler')
+    seen=set();stack=list(graph.get(name,()))
+    while stack:
+        value=stack.pop()
+        if value not in seen:seen.add(value);stack.extend(graph.get(value,()))
+    return tuple(sorted(seen))
+
+def handler_dependency_report(queue,dependencies):
+    graph=handler_dependency_graph(queue,dependencies)
+    return {'handlers':len(graph),'edges':sum(map(len,graph.values())),'missing':handler_dependency_missing(queue,dependencies),'ready':handler_dependency_ready(queue,dependencies)}
+
+def handler_dependency_require(queue,dependencies):
+    if not handler_dependency_ready(queue,dependencies):raise RuntimeError('Handler dependency graph not ready')
+    return handler_dependency_order(queue,dependencies)
