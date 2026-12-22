@@ -221,3 +221,55 @@ def typed_import_authorized_transaction(db,storage,name,consume,*,actor,authoriz
     with db.transaction() as session:
         for row in plan['records']: sync_call(consume,session,row)
     return plan['count']
+
+def import_plan_validate(plan):
+    if not isinstance(plan,dict) or set(plan)!={'records','identities','count'} or type(plan['count']) is not int or not isinstance(plan['records'],(list,tuple)) or not isinstance(plan['identities'],(list,tuple)) or len(plan['records'])!=plan['count'] or len(plan['identities'])!=plan['count'] or not 0<=plan['count']<=10000 or any(type(k) not in (int,str) or k=='' for k in plan['identities']) or len(set(plan['identities']))!=plan['count'] or any(not isinstance(v,dict) for v in plan['records']):raise ValueError('Invalid plan')
+    return plan
+
+def import_plan_digest(plan):
+    import hashlib
+    row=import_plan_validate(plan)
+    return hashlib.sha256(json.dumps(row,sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
+
+def import_checkpoint(plan,offset=0):
+    row=import_plan_validate(plan)
+    if type(offset) is not int or not 0<=offset<=row['count']:raise ValueError('Invalid offset')
+    return {'digest':import_plan_digest(row),'offset':offset}
+
+def import_checkpoint_validate(plan,checkpoint):
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={'digest','offset'} or checkpoint!=import_checkpoint(plan,checkpoint['offset']):raise ValueError('Checkpoint mismatch')
+    return dict(checkpoint)
+
+def import_checkpoint_pending(plan,checkpoint,*,batch_size=100):
+    row=import_checkpoint_validate(plan,checkpoint)
+    if type(batch_size) is not int or not 1<=batch_size<=1000:raise ValueError('Invalid batch size')
+    return tuple(plan['records'][row['offset']:row['offset']+batch_size])
+
+def import_checkpoint_advance(plan,checkpoint,count):
+    row=import_checkpoint_validate(plan,checkpoint)
+    if type(count) is not int or count<0:raise ValueError('Invalid count')
+    return import_checkpoint(plan,row['offset']+count)
+
+def import_checkpoint_report(plan,checkpoint):
+    row=import_checkpoint_validate(plan,checkpoint)
+    return {'completed':row['offset'],'remaining':plan['count']-row['offset'],'complete':row['offset']==plan['count']}
+
+def import_checkpoint_transaction(db,plan,checkpoint,consume,*,batch_size=100):
+    from .orm_tools import sync_call
+    if not callable(consume):raise TypeError('Expected consumer')
+    rows=import_checkpoint_pending(plan,checkpoint,batch_size=batch_size)
+    with db.transaction() as session:
+        for v in rows:sync_call(consume,session,dict(v))
+    return import_checkpoint_advance(plan,checkpoint,len(rows))
+
+def import_checkpoint_authorized(db,plan,checkpoint,consume,*,actor,authorize,batch_size=100):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    rows=import_checkpoint_pending(plan,checkpoint,batch_size=batch_size)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,deepcopy(v)) is not True for v in rows):raise PermissionError('Import denied')
+    return import_checkpoint_transaction(db,plan,checkpoint,consume,batch_size=batch_size)
+
+def import_checkpoint_require_complete(plan,checkpoint):
+    report=import_checkpoint_report(plan,checkpoint)
+    if not report['complete']:raise RuntimeError('Import incomplete')
+    return report
