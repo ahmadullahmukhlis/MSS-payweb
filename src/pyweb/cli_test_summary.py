@@ -87,3 +87,53 @@ def run_test_suites(suites,*,runner=None,clock=perf_counter,fail_fast=False):
 def test_exit_status(reports):
     summary=test_suite_report(reports)
     return 0 if summary['success'] else 1
+
+def named_suite_plan(suites):
+    import re
+    if not isinstance(suites,dict) or not 1<=len(suites)<=100:raise ValueError("Invalid named suites")
+    if any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}",k) for k in suites):raise ValueError("Invalid suite name")
+    return {k:pytest_arguments(v) for k,v in suites.items()}
+
+def named_suite_selection(suites,names=None):
+    from itertools import islice
+    suites=named_suite_plan(suites)
+    if names is None:return suites
+    if isinstance(names,(str,bytes)):raise ValueError("Expected suite names")
+    rows=tuple(islice(names,101))
+    if not rows or len(rows)>100 or len(set(rows))!=len(rows) or any(k not in suites for k in rows):raise ValueError("Invalid selection")
+    return {k:suites[k] for k in rows}
+
+def named_suite_commands(suites,names=None):
+    return {k:pytest_command(v) for k,v in named_suite_selection(suites,names).items()}
+
+def named_suite_run(suites,*,names=None,runner=None,clock=perf_counter,fail_fast=False):
+    if type(fail_fast) is not bool:raise ValueError("Invalid fail-fast flag")
+    plan=named_suite_selection(suites,names);reports={}
+    for name,args in plan.items():
+        row=run_test_report(args,runner=runner,clock=clock);reports[name]=row
+        if fail_fast and not row["success"]:break
+    return {"reports":reports,"skipped":tuple(k for k in plan if k not in reports),**test_suite_report(reports.values())}
+
+def named_suite_failures(report):
+    return tuple(k for k,v in report["reports"].items() if not test_exit_report(v["exit_code"],v["duration_ms"])["success"])
+
+def named_suite_retry(suites,report,*,runner=None,clock=perf_counter):
+    failed=named_suite_failures(report)
+    if not failed:return {"reports":{},"skipped":(),**test_suite_report(())}
+    return named_suite_run(suites,names=failed,runner=runner,clock=clock)
+
+def named_suite_require(report,required):
+    if not isinstance(required,(list,tuple)) or not required:raise ValueError("Expected required suites")
+    if any(k not in report["reports"] or report["reports"][k]["exit_code"]!=0 for k in required):raise RuntimeError("Required test suites did not pass")
+    return report
+
+def named_suite_durations(report):
+    return {k:test_exit_report(v["exit_code"],v["duration_ms"])["duration_ms"] for k,v in report["reports"].items()}
+
+def named_suite_compare(previous,current):
+    a,b=previous["reports"],current["reports"]
+    return {"regressed":tuple(k for k in a.keys()&b.keys() if a[k]["exit_code"]==0 and b[k]["exit_code"]!=0),"recovered":tuple(k for k in a.keys()&b.keys() if a[k]["exit_code"]!=0 and b[k]["exit_code"]==0),"missing":tuple(sorted(a.keys()-b.keys()))}
+
+def named_suite_json(report):
+    import json
+    return json.dumps({"reports":{k:test_exit_report(v["exit_code"],v["duration_ms"]) for k,v in report["reports"].items()},"skipped":list(report["skipped"])},sort_keys=True)
