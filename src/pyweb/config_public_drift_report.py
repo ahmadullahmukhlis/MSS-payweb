@@ -85,3 +85,47 @@ def drift_health_check(expected,load,**options):
     def check():
         return public_drift(expected,sync_call(load),**options).ready
     return check
+
+def drift_inventory(reports):
+    if not isinstance(reports,dict) or not 1<=len(reports)<=1000 or any(not isinstance(k,str) or not k for k in reports): raise ValueError('Invalid inventory')
+    return {k:drift_from_document(drift_document(v)) for k,v in reports.items()}
+
+def drift_critical_inventory(reports):
+    return {k:v.critical for k,v in drift_inventory(reports).items() if v.critical}
+
+def drift_changed_inventory(reports):
+    return {k:v.changed for k,v in drift_inventory(reports).items() if v.changed}
+
+def drift_require_budget(reports,*,maximum_changed):
+    if type(maximum_changed) is not int or maximum_changed<0: raise ValueError('Invalid budget')
+    rows=drift_inventory(reports)
+    if any(not v.ready for v in rows.values()) or sum(len(v.changed) for v in rows.values())>maximum_changed: raise RuntimeError('Configuration drift budget exceeded')
+    return rows
+
+def drift_inventory_digest(reports):
+    import hashlib,json
+    rows={k:drift_document(v) for k,v in drift_inventory(reports).items()}
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def drift_inventory_require_digest(reports,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(drift_inventory_digest(reports),expected): raise ValueError('Drift inventory mismatch')
+    return drift_inventory(reports)
+
+def drift_inventory_transitions(before,after):
+    a,b=map(drift_inventory,(before,after));common=a.keys()&b.keys()
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'regressed':tuple(sorted(k for k in common if a[k].ready and not b[k].ready)),'recovered':tuple(sorted(k for k in common if not a[k].ready and b[k].ready))}
+
+def drift_require_quorum(reports,minimum):
+    rows=drift_inventory(reports)
+    if type(minimum) is not int or not 1<=minimum<=len(rows): raise ValueError('Invalid quorum')
+    ready=tuple(sorted(k for k,v in rows.items() if v.ready))
+    if len(ready)<minimum: raise RuntimeError('Deployment quorum unavailable')
+    return ready
+
+def drift_inventory_summary(reports):
+    rows=drift_inventory(reports)
+    return {'deployments':len(rows),'ready':sum(v.ready for v in rows.values()),'changed_fields':sum(len(v.changed) for v in rows.values()),'critical_fields':sum(len(v.critical) for v in rows.values())}
+
+def drift_inventory_documents(reports):
+    return {k:drift_document(v) for k,v in drift_inventory(reports).items()}
