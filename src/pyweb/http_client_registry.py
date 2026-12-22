@@ -217,3 +217,63 @@ def http_service_dependency(registry,name,authorize,current_user):
         try:return http_service_resolve(registry,name,actor=user,authorize=authorize)
         except PermissionError:raise HTTPException(403,"HTTP service denied") from None
     return dependency
+
+def service_lease_registry(registry):
+    from threading import RLock
+    if not isinstance(registry,HttpClients):raise TypeError("Expected registry")
+    return {"registry":registry,"leases":{},"retired":set(),"lock":RLock()}
+
+def service_lease_acquire(state,name):
+    name=_name(name)
+    with state["lock"]:
+        if name in state["retired"]:raise RuntimeError("Service retired")
+        client=state["registry"].client(name)
+        state["leases"][name]=state["leases"].get(name,0)+1
+        return client
+
+def service_lease_release(state,name):
+    with state["lock"]:
+        count=state["leases"].get(name,0)
+        if not count:raise RuntimeError("No active lease")
+        if count>1:state["leases"][name]=count-1
+        else:
+            del state["leases"][name]
+            if name in state["retired"]:state["registry"].close(name)
+        return count-1
+
+def service_lease_scope(state,name):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        client=service_lease_acquire(state,name)
+        try:yield client
+        finally:service_lease_release(state,name)
+    return scope()
+
+def service_lease_retire(state,name):
+    with state["lock"]:
+        state["registry"].require_names([name]);state["retired"].add(name)
+        if not state["leases"].get(name):state["registry"].close(name)
+        return not state["leases"].get(name)
+
+def service_lease_reactivate(state,name):
+    with state["lock"]:
+        if name not in state["retired"] or state["leases"].get(name):raise RuntimeError("Service not retired or still leased")
+        state["retired"].remove(name)
+        return name
+
+def service_lease_report(state):
+    with state["lock"]:
+        return {"active":dict(state["leases"]),"retired":tuple(sorted(state["retired"]))}
+
+def service_lease_call(state,name,callback):
+    from .orm_tools import sync_call
+    with service_lease_scope(state,name) as client:return sync_call(callback,client)
+
+def service_lease_authorized(state,name,*,actor,authorize):
+    http_service_authorize(state["registry"],[name],actor=actor,authorize=authorize)
+    return service_lease_scope(state,name)
+
+def service_lease_shutdown(state):
+    with state["lock"]:
+        return {name:service_lease_retire(state,name) for name in state["registry"].names()}
