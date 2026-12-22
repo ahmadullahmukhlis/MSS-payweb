@@ -75,3 +75,72 @@ def identity_model_key(model):
 def identity_find(session,model,attributes):
     identity=identity_for_model(model);key=identity.key(attributes)
     return session.get(model,key[0] if len(key)==1 else key)
+
+def identity_model_columns(model):
+    from sqlalchemy import inspect
+    mapper=inspect(model)
+    identity=identity_for_model(model)
+    return identity,{key:getattr(model,key) for key in identity.fields},frozenset(mapper.column_attrs.keys())
+
+def identity_update_values(model,values,*,allowed):
+    identity,_,columns=identity_model_columns(model)
+    if not isinstance(allowed,(list,tuple,set,frozenset)) or not set(allowed)<=columns-set(identity.fields) or not isinstance(values,dict) or not values or not values.keys()<=set(allowed):raise ValueError("Invalid mutable fields")
+    return dict(values)
+
+def identity_select_one(session,model,attributes,*,predicates=()):
+    from sqlalchemy import select
+    identity,columns,_=identity_model_columns(model)
+    return session.execute(identity_filter_query(identity,select(model).where(*predicates),columns,attributes)).scalar_one_or_none()
+
+def identity_require_one(session,model,attributes,*,predicates=()):
+    row=identity_select_one(session,model,attributes,predicates=predicates)
+    if row is None:raise LookupError("Record missing")
+    return row
+
+def identity_update_one(session,model,attributes,values,*,allowed,predicates=()):
+    from sqlalchemy import update
+    identity,columns,_=identity_model_columns(model)
+    values=identity_update_values(model,values,allowed=allowed)
+    return session.execute(identity_filter_query(identity,update(model).where(*predicates),columns,attributes).values(**values)).rowcount==1
+
+def identity_delete_one(session,model,attributes,*,predicates=()):
+    from sqlalchemy import delete
+    identity,columns,_=identity_model_columns(model)
+    return session.execute(identity_filter_query(identity,delete(model).where(*predicates),columns,attributes)).rowcount==1
+
+def identity_update_batch(session,model,entries,*,allowed,maximum=100,predicates=()):
+    from itertools import islice
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid limit")
+    identity,_,_=identity_model_columns(model)
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch limit exceeded")
+    prepared=[];seen=set()
+    for attributes,values in rows:
+        key=identity.key(attributes)
+        if key in seen:raise ValueError("Duplicate identity")
+        seen.add(key);prepared.append((identity.filters(attributes),identity_update_values(model,values,allowed=allowed)))
+    with session.begin_nested():
+        for attributes,values in prepared:
+            if not identity_update_one(session,model,attributes,values,allowed=allowed,predicates=predicates):raise LookupError("Record missing or out of scope")
+    return len(prepared)
+
+def identity_authorized_update(session,model,attributes,values,*,actor,authorize,allowed,predicates=()):
+    from .orm_tools import sync_call
+    identity,_,_=identity_model_columns(model)
+    key=identity.filters(attributes);values=identity_update_values(model,values,allowed=allowed)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,key,dict(values)) is not True:raise PermissionError("Update denied")
+    return identity_update_one(session,model,key,values,allowed=allowed,predicates=predicates)
+
+def identity_select_many(session,model,attributes,*,maximum=100,predicates=()):
+    from sqlalchemy import select
+    identity,columns,_=identity_model_columns(model)
+    statement=identity_filter_batch(identity,select(model).where(*predicates),columns,attributes,maximum=maximum)
+    return {identity_model_key(row):row for row in session.scalars(statement).unique()}
+
+def identity_require_many(session,model,attributes,*,maximum=100,predicates=()):
+    identity,_,_=identity_model_columns(model)
+    expected=identity_index(identity,attributes,maximum=maximum)
+    rows=identity_select_many(session,model,expected.values(),maximum=maximum,predicates=predicates)
+    if rows.keys()!=expected.keys():raise LookupError("Record inventory incomplete")
+    return rows
