@@ -152,3 +152,48 @@ def guard_route_dependency(profiles,policies,method,path):
     if key not in rows:raise LookupError("Route policy missing")
     row=rows[key]
     return profiles.dependency(row["profile"],mode=row["mode"])
+
+
+def guard_named_route_policy(profiles,routes):
+    if not isinstance(profiles,GuardProfiles) or not isinstance(routes,dict) or not 1<=len(routes)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,dict) or set(v)!={'profile','mode'} or not profiles.has(v['profile']) or v['mode'] not in ('required','optional','guest') for k,v in routes.items()):raise ValueError('Invalid route policy')
+    return {k:dict(v) for k,v in routes.items()}
+
+def guard_route_require_auth(profiles,routes,names):
+    rows=guard_named_route_policy(profiles,routes)
+    if not isinstance(names,(list,tuple)) or any(k not in rows or rows[k]['mode']!='required' for k in names):raise ValueError('Authentication required')
+    return tuple(names)
+
+def guard_route_report(profiles,routes):
+    rows=guard_named_route_policy(profiles,routes)
+    return {k:{**v,'guards':profiles.guards(v['profile'])} for k,v in rows.items()}
+
+def guard_route_mode_counts(profiles,routes):
+    from collections import Counter
+    return dict(Counter(v['mode'] for v in guard_named_route_policy(profiles,routes).values()))
+
+def guard_route_profile_usage(profiles,routes):
+    rows=guard_named_route_policy(profiles,routes)
+    return {k:tuple(n for n,v in rows.items() if v['profile']==k) for k in profiles.names()}
+
+def guard_route_require_guard(profiles,routes,name,guard):
+    rows=guard_route_report(profiles,routes)
+    if name not in rows or guard not in rows[name]['guards']:raise ValueError('Required guard missing')
+    return rows[name]
+
+def guard_route_digest(profiles,routes):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(guard_route_report(profiles,routes),sort_keys=True).encode()).hexdigest()
+
+def guard_route_verify(profiles,routes,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(guard_route_digest(profiles,routes),digest):raise ValueError('Route policy mismatch')
+    return guard_named_route_policy(profiles,routes)
+
+def guard_route_changes(before_profiles,before,after_profiles,after):
+    a,b=guard_route_report(before_profiles,before),guard_route_report(after_profiles,after)
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def guard_route_release_gate(before_profiles,before,after_profiles,after):
+    a,b=guard_route_report(before_profiles,before),guard_route_report(after_profiles,after)
+    if not a.keys()<=b.keys() or any(v['mode']!=b[k]['mode'] or v['guards']!=b[k]['guards'] for k,v in a.items()):raise ValueError('Existing authentication contract changed')
+    return guard_named_route_policy(after_profiles,after)
