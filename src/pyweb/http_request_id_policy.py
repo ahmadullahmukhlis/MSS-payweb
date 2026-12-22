@@ -142,3 +142,96 @@ def request_id_require_response(response,expected):
 
 def request_id_header_consistency(scope,response):
     return request_id_scope_value(scope)==request_id_response_value(response)
+
+def correlation_context_variable():
+    return _request_context_id
+
+from contextvars import ContextVar
+_request_context_id=ContextVar("pyweb_request_id",default=None)
+
+def correlation_current():
+    value=_request_context_id.get()
+    if not request_id_valid(value):raise RuntimeError("No request context")
+    return value
+
+def correlation_bind(identifier):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        token=_request_context_id.set(request_id(identifier))
+        try:yield correlation_current()
+        finally:_request_context_id.reset(token)
+    return scope()
+
+def correlation_optional():
+    return _request_context_id.get()
+
+def correlation_outbound(headers=None):
+    return request_id_headers(correlation_current(),headers)
+
+def correlation_fields(fields=None):
+    if fields is not None and not isinstance(fields,dict):raise TypeError("Expected fields")
+    return {**(fields or {}),"request_id":correlation_current()}
+
+def correlation_call(handler,*args,**kwargs):
+    if not callable(handler):raise TypeError("Expected handler")
+    return handler(correlation_outbound(),*args,**kwargs)
+
+async def correlation_async_call(handler,*args,**kwargs):
+    if not callable(handler):raise TypeError("Expected handler")
+    return await handler(correlation_outbound(),*args,**kwargs)
+
+def correlation_context_middleware(app,*,authorize=None):
+    if not callable(app):raise TypeError("Expected application")
+    async def scoped(scope,receive,send):
+        if scope["type"]!="http":return await app(scope,receive,send)
+        with correlation_bind(request_id_scope_value(scope)):
+            return await app(scope,receive,send)
+    return request_id_trusted_middleware(scoped,authorize=authorize)
+
+def correlation_install_context(app,*,authorize=None):
+    if authorize is not None and not callable(authorize):raise TypeError("Expected trust callback")
+    app.add_middleware(correlation_context_middleware,authorize=authorize)
+    return app
+
+
+def request_id_source_value(scope):
+    source=scope.get('state',{}).get('request_id_source')
+    if source not in ('trusted','generated'):raise ValueError('Invalid request ID source')
+    return source
+
+def request_correlation_document(scope):
+    return {'request_id':request_id_scope_value(scope),'source':request_id_source_value(scope)}
+
+def request_correlation_validate(document):
+    if not isinstance(document,dict) or set(document)!={'request_id','source'} or not request_id_valid(document['request_id']) or document['source'] not in ('trusted','generated'):raise ValueError('Invalid correlation document')
+    return dict(document)
+
+def request_correlation_restore(scope,document):
+    row=request_correlation_validate(document);result=request_id_scope(scope,row['request_id']);result['state']['request_id_source']=row['source']
+    return result
+
+def request_correlation_outbound(scope,headers=None):
+    row=request_correlation_document(scope)
+    return request_id_headers(row['request_id'],headers)
+
+def request_correlation_response(scope,response):
+    return request_id_response(response,request_id_scope_value(scope))
+
+def request_correlation_require(scope,response):
+    return request_id_require_response(response,request_id_scope_value(scope))
+
+def request_correlation_log(scope,fields=None):
+    if fields is not None and not isinstance(fields,dict):raise TypeError('Expected fields')
+    row=request_correlation_document(scope)
+    return {**(fields or {}),'request_id':row['request_id'],'request_id_source':row['source']}
+
+def request_correlation_inventory(documents):
+    from itertools import islice
+    rows=tuple(islice(documents,1001))
+    if len(rows)>1000:raise ValueError('Inventory exceeded')
+    return tuple(request_correlation_validate(v) for v in rows)
+
+def request_correlation_counts(documents):
+    from collections import Counter
+    return dict(Counter(v['source'] for v in request_correlation_inventory(documents)))

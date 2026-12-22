@@ -80,3 +80,67 @@ def cursor_next_token(codec,page,fields):
 def cursor_page_response(codec,records,fields,*,limit=20,descending=False):
     page=cursor_page(records,fields,limit=limit,descending=descending)
     return {**page,"next_cursor":cursor_next_token(codec,page,fields)}
+
+class ExpiringCursorCodec:
+    """Signed pagination state; tokens are not encrypted and must not hold secrets."""
+    def __init__(self,keys,*,active,context,clock=None,max_ttl=3600):
+        from time import time
+        if not isinstance(keys,dict) or not 1<=len(keys)<=8 or active not in keys or any(not isinstance(k,str) or not k.isascii() or not k.isalnum() or len(k)>32 for k in keys):raise ValueError("Invalid cursor key ring")
+        if not isinstance(context,str) or not context or len(context)>256 or type(max_ttl) is not int or not 1<=max_ttl<=86400:raise ValueError("Invalid cursor policy")
+        self._keys={k:CursorCodec(v,context="expiring:"+context+":"+k) for k,v in keys.items()}
+        self.active,self.max_ttl,self.clock=active,max_ttl,clock or time
+
+    def now(self):
+        import math
+        value=self.clock()
+        if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<2**53:raise ValueError("Invalid clock")
+        return int(value)
+
+    def encode(self,position,*,ttl=300):
+        if not isinstance(position,list) or len(position)>20 or type(ttl) is not int or not 1<=ttl<=self.max_ttl:raise ValueError("Invalid cursor position or TTL")
+        now=self.now()
+        return self.active+"."+self._keys[self.active].encode([now,now+ttl,position])
+
+    def inspect(self,token):
+        if not isinstance(token,str) or len(token)>4130 or token.count(".")!=1:raise ValueError("Invalid cursor")
+        key,encoded=token.split(".",1)
+        if key not in self._keys:raise ValueError("Unknown cursor key")
+        values=self._keys[key].decode(encoded)
+        if len(values)!=3:raise ValueError("Invalid cursor envelope")
+        issued,expires,position=values
+        if type(issued) is not int or type(expires) is not int or not 0<=issued<expires<=issued+self.max_ttl or not isinstance(position,list) or len(position)>20:raise ValueError("Invalid cursor envelope")
+        now=self.now()
+        if not issued<=now<expires:raise ValueError("Cursor expired or not yet valid")
+        return {"key":key,"issued":issued,"expires":expires,"position":position}
+
+    def decode(self,token):
+        return self.inspect(token)["position"]
+
+    def remaining(self,token):
+        result=self.inspect(token)
+        return max(0,result["expires"]-self.now())
+
+    def valid(self,token):
+        try:self.decode(token)
+        except (ValueError,UnicodeError,RecursionError):return False
+        return True
+
+    def encode_named(self,position,fields,*,ttl=300):
+        fields=_cursor_fields(fields)
+        if not isinstance(position,dict) or position.keys()!=set(fields):raise ValueError("Cursor field mismatch")
+        return self.encode([position[k] for k in fields],ttl=ttl)
+
+    def decode_named(self,token,fields):
+        fields=_cursor_fields(fields);position=self.decode(token)
+        if len(fields)!=len(position):raise ValueError("Cursor field mismatch")
+        return dict(zip(fields,position))
+
+    def reissue(self,token):
+        info=self.inspect(token)
+        if info["key"]==self.active:return token
+        return self.active+"."+self._keys[self.active].encode([info["issued"],info["expires"],info["position"]])
+
+    def page(self,records,fields,*,limit=20,descending=False,ttl=300):
+        page=cursor_page(records,fields,limit=limit,descending=descending)
+        page["next_cursor"]=self.encode(list(cursor_position(page["data"][-1],fields)),ttl=ttl) if page["has_more"] else None
+        return page
