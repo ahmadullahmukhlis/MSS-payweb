@@ -144,3 +144,57 @@ def asset_release_diff(previous,current):
 def release_preflight(manifest,root,*,maximum=104857600):
     sizes=asset_file_sizes(manifest,root,maximum=maximum)
     return {**release_report(manifest),'sizes':sizes,'total_bytes':sum(sizes.values()),'integrity':asset_integrity(manifest,root,maximum=maximum)}
+
+def asset_dependency_graph(manifest,*,include_dynamic=False):
+    rows=validate_manifest(manifest)
+    if type(include_dynamic) is not bool:raise ValueError('Invalid dynamic policy')
+    out={}
+    for name,row in rows.items():
+        deps=[]
+        for field in ('imports','dynamicImports') if include_dynamic else ('imports',):
+            values=row.get(field,[])
+            if not isinstance(values,list) or len(values)>100 or any(not isinstance(v,str) or v not in rows for v in values):raise ValueError('Missing asset dependency')
+            deps.extend(values)
+        out[name]=tuple(dict.fromkeys(deps))
+    return out
+
+def asset_dependency_order(manifest,entry,*,include_dynamic=False):
+    graph=asset_dependency_graph(manifest,include_dynamic=include_dynamic)
+    if entry not in graph:raise KeyError(entry)
+    seen=set();active=set();out=[]
+    def visit(k):
+        if k in active:raise ValueError('Asset dependency cycle')
+        if k in seen:return
+        if len(active)>=100:raise ValueError('Asset graph depth exceeded')
+        active.add(k)
+        for v in graph[k]:visit(v)
+        active.remove(k);seen.add(k);out.append(k)
+    visit(entry)
+    return tuple(out)
+
+def asset_dependency_files(manifest,entry,**options):
+    return tuple(dict.fromkeys(v for k in asset_dependency_order(manifest,entry,**options) for v in entry_assets(manifest,k)))
+
+def asset_dependency_stylesheets(manifest,entry,**options):
+    return tuple(dict.fromkeys(asset_path(v) for k in asset_dependency_order(manifest,entry,**options) for v in manifest[k].get('css',[])))
+
+def asset_dependency_preload(manifest,entry,**options):
+    return tuple(asset_path(manifest[k]['file']) for k in asset_dependency_order(manifest,entry,**options) if k!=entry)
+
+def asset_dependency_subset(manifest,entry,**options):
+    return {k:manifest_entry(manifest,k) for k in asset_dependency_order(manifest,entry,**options)}
+
+def asset_dependency_report(manifest,entry,**options):
+    return {'entries':asset_dependency_order(manifest,entry,**options),'files':asset_dependency_files(manifest,entry,**options),'stylesheets':asset_dependency_stylesheets(manifest,entry,**options),'preload':asset_dependency_preload(manifest,entry,**options)}
+
+def asset_dependency_preflight(manifest,entry,root,*,maximum=104857600,include_dynamic=False):
+    subset=asset_dependency_subset(manifest,entry,include_dynamic=include_dynamic)
+    return release_preflight(subset,root,maximum=maximum)
+
+def asset_dependency_version(manifest,entry,**options):
+    return asset_version(asset_dependency_subset(manifest,entry,**options))
+
+def asset_dependency_require_version(manifest,entry,expected,**options):
+    version=asset_dependency_version(manifest,entry,**options)
+    if expected!=version:raise ValueError('Asset dependency version mismatch')
+    return version

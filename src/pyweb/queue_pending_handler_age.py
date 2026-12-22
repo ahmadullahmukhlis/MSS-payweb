@@ -58,3 +58,43 @@ def has_overdue_jobs(queue,seconds,*,now=None):
 def assert_queue_age(queue,seconds,*,now=None):
     if has_overdue_jobs(queue,seconds,now=now):raise RuntimeError("Pending queue age threshold exceeded")
     return True
+
+def handler_age_slo_policy(thresholds,*,default=300):
+    validate_age_threshold(default)
+    if not isinstance(thresholds,dict) or len(thresholds)>1000 or any(not isinstance(k,str) or not k for k in thresholds):raise ValueError('Invalid thresholds')
+    return {'default':default,'handlers':{k:validate_age_threshold(v) for k,v in thresholds.items()}}
+
+def handler_age_slo_threshold(policy,name):
+    return policy['handlers'].get(name,policy['default'])
+
+def handler_age_slo_entry(row,policy):
+    age=validate_age_threshold(row['age_seconds']);threshold=handler_age_slo_threshold(policy,row['name'])
+    return {'name':row['name'],'age_seconds':age,'threshold_seconds':threshold,'breached':age>=threshold,'excess_seconds':max(0,age-threshold),'ready_count':row['ready_count']}
+
+def handler_age_slo_entries(rows,policy):
+    items=tuple(islice(rows,1001))
+    if len(items)>1000 or len({r['name'] for r in items})!=len(items):raise ValueError('Invalid age inventory')
+    return tuple(handler_age_slo_entry(r,policy) for r in items)
+
+def handler_age_slo_breaches(rows,policy):
+    return tuple(sorted((r for r in handler_age_slo_entries(rows,policy) if r['breached']),key=lambda r:(-r['excess_seconds'],r['name'])))
+
+def handler_age_slo_summary(rows,policy):
+    entries=handler_age_slo_entries(rows,policy);breaches=[r for r in entries if r['breached']]
+    return {'handlers':len(entries),'breached':len(breaches),'ready_jobs_on_breached_handlers':sum(r['ready_count'] for r in breaches),'worst_excess_seconds':max((r['excess_seconds'] for r in breaches),default=0)}
+
+def handler_age_slo_compliant(rows,policy):
+    return not handler_age_slo_breaches(rows,policy)
+
+def handler_age_slo_changes(before,after,policy):
+    a={r['name'] for r in handler_age_slo_breaches(before,policy)};b={r['name'] for r in handler_age_slo_breaches(after,policy)}
+    return {'new':tuple(sorted(b-a)),'resolved':tuple(sorted(a-b)),'ongoing':tuple(sorted(a&b))}
+
+def handler_age_slo_report(queue,policy,*,now=None,limit=100):
+    sample=pending_age(queue,now=now,limit=limit)
+    return {'summary':handler_age_slo_summary(sample,policy),'breaches':handler_age_slo_breaches(sample,policy),'possibly_truncated':len(sample)==limit}
+
+def handler_age_slo_require(rows,policy):
+    report=handler_age_slo_summary(rows,policy)
+    if report['breached']:raise RuntimeError('Queue age SLO breached')
+    return report

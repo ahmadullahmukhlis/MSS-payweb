@@ -148,3 +148,53 @@ def revision_fleet_startup(databases,policy,callback):
     if not callable(callback):raise TypeError("Expected startup callback")
     report=revision_fleet_require(databases,policy)
     return sync_call(callback,report)
+
+def revision_digest(revisions):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(sorted(validate_revisions(revisions)),separators=(",",":")).encode()).hexdigest()
+
+def revision_policy_digest(policy):
+    import hashlib,json
+    p=revision_fleet_policy(**policy)
+    p["optional"]=sorted(p["optional"])
+    return hashlib.sha256(json.dumps(p,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def revision_policy_require_digest(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(revision_policy_digest(policy),digest): raise ValueError("Policy digest mismatch")
+    return revision_fleet_policy(**policy)
+
+def revision_policy_checkpoint(policy):
+    return {"policy":revision_fleet_policy(**policy),"digest":revision_policy_digest(policy)}
+
+def revision_checkpoint_restore(checkpoint):
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={"policy","digest"}: raise ValueError("Invalid checkpoint")
+    return revision_policy_require_digest(checkpoint["policy"],checkpoint["digest"])
+
+def revision_rollout_select(policy,names):
+    p=revision_fleet_policy(**policy)
+    if not isinstance(names,(list,tuple)) or not names or len(names)>100 or any(not isinstance(n,str) or n not in p["expected"] for n in names) or len(set(names))!=len(names): raise ValueError("Invalid database selection")
+    return revision_fleet_policy({n:p["expected"][n] for n in names},optional=[n for n in names if n in p["optional"]])
+
+def revision_rollout_batches(policy,*,size=10):
+    p=revision_fleet_policy(**policy)
+    if type(size) is not int or not 1<=size<=100: raise ValueError("Invalid batch size")
+    names=tuple(p["expected"])
+    return tuple(revision_rollout_select(p,names[i:i+size]) for i in range(0,len(names),size))
+
+def revision_report_validate(expected,report):
+    if not isinstance(report,dict) or "actual" not in report: raise ValueError("Invalid report")
+    canonical=revision_summary(expected,report["actual"])
+    if report!=canonical: raise ValueError("Inconsistent report")
+    return canonical
+
+def revision_verified_fleet(policy,reports):
+    p=revision_fleet_policy(**policy)
+    if not isinstance(reports,dict) or reports.keys()!=p["expected"].keys(): raise ValueError("Report inventory mismatch")
+    return revision_fleet_evaluate(p,{k:revision_report_validate(p["expected"][k],v) for k,v in reports.items()})
+
+def revision_rollout_admit(policy,reports,digest):
+    p=revision_policy_require_digest(policy,digest)
+    result=revision_verified_fleet(p,reports)
+    if not result["ready"]: raise RuntimeError("Migration rollout blocked")
+    return result
