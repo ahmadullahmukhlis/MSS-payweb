@@ -182,3 +182,62 @@ def listener_registry_contract(events,expected):
     if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<0 for k,v in expected.items()): raise ValueError('Invalid contract')
     actual=listener_counts(events)
     return {k:{'expected':v,'actual':actual.get(k,0)} for k,v in expected.items() if actual.get(k,0)!=v}
+
+def priority_async_candidates(events,event):
+    if not isinstance(event,str) or not 1<=len(event)<=200:raise ValueError("Invalid event")
+    with events._lock:return tuple(sorted(((t,v) for t,v in events._listeners.items() if v[0]==event),key=lambda r:(-r[1][2],r[0])))
+
+def priority_async_claim(events,token,entry):
+    with events._lock:
+        if events._listeners.get(token) is not entry:return False
+        if entry[3]:events._listeners.pop(token)
+        return True
+
+async def priority_async_invoke(listener,payload):
+    import inspect
+    result=listener(payload)
+    return await result if inspect.isawaitable(result) else result
+
+async def priority_async_dispatch(events,event,payload=None):
+    result=[]
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):result.append(await priority_async_invoke(entry[1],payload))
+    return result
+
+async def priority_async_until(events,event,payload=None):
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):
+            result=await priority_async_invoke(entry[1],payload)
+            if result is not None:return result
+    return None
+
+async def priority_async_settled(events,event,payload=None):
+    results=[];errors={}
+    for token,entry in priority_async_candidates(events,event):
+        if priority_async_claim(events,token,entry):
+            try:results.append((token,await priority_async_invoke(entry[1],payload)))
+            except Exception as exc:errors[token]=type(exc).__name__
+    return {"results":tuple(results),"errors":errors}
+
+async def priority_async_timeout(events,event,payload=None,*,seconds):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds):return await priority_async_dispatch(events,event,payload)
+
+async def priority_async_authorized(events,event,payload=None,*,actor,authorize):
+    if actor is None or not callable(authorize):raise PermissionError("Dispatch denied")
+    if await priority_async_invoke(lambda p:authorize(actor,event,p),payload) is not True:raise PermissionError("Dispatch denied")
+    return await priority_async_dispatch(events,event,payload)
+
+def priority_async_service(events,event):
+    priority_async_candidates(events,event)
+    async def dispatch(payload=None):return await priority_async_dispatch(events,event,payload)
+    return dispatch
+
+async def priority_async_batch(events,rows,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid limit")
+    rows=tuple(islice(rows,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch too large")
+    for event,_ in rows:priority_async_candidates(events,event)
+    return tuple([await priority_async_dispatch(events,event,payload) for event,payload in rows])
