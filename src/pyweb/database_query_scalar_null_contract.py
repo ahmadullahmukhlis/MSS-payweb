@@ -109,3 +109,45 @@ def scalar_batch_report(queries,column,*,maximum=100):
     rows=tuple(islice(queries,maximum+1))
     if len(rows)>maximum: raise ValueError('Too many queries')
     return tuple(scalar_report(q,column) for q in rows)
+
+def scalar_result_validate(result):
+    if not isinstance(result,dict) or set(result)!={"found","value"} or type(result["found"]) is not bool or not result["found"] and result["value"] is not None:raise ValueError("Invalid scalar result")
+    return dict(result)
+
+def scalar_type_contract(expected,*,allow_null=False,allow_missing=False):
+    if not isinstance(expected,type) or type(allow_null) is not bool or type(allow_missing) is not bool:raise ValueError("Invalid scalar contract")
+    return {"expected":expected,"allow_null":allow_null,"allow_missing":allow_missing}
+
+def scalar_validate_type(result,contract):
+    result=scalar_result_validate(result);contract=scalar_type_contract(**contract);state=scalar_state(result)
+    if state=="missing" and not contract["allow_missing"] or state=="null" and not contract["allow_null"] or state=="value" and type(result["value"]) is not contract["expected"]:raise ValueError("Scalar contract mismatch")
+    return result
+
+def scalar_checked(query,column,contract):
+    return scalar_validate_type(scalar_or_missing(query,column),contract)
+
+def scalar_checked_transform(query,column,contract,transform):
+    from .orm_tools import sync_call
+    result=scalar_checked(query,column,contract)
+    return sync_call(transform,result["value"]) if scalar_state(result)=="value" else None
+
+def scalar_contract_batch(queries,column,contract,*,maximum=100):
+    rows=scalar_batch_report(queries,column,maximum=maximum)
+    return tuple(scalar_validate_type({"found":r["found"],"value":r["value"]},contract) for r in rows)
+
+def scalar_contract_counts(results,contract):
+    from collections import Counter
+    return dict(Counter(scalar_state(scalar_validate_type(r,contract)) for r in results))
+
+def scalar_contract_match(left,right):
+    a,b=map(scalar_result_validate,(left,right))
+    return a["found"]==b["found"] and type(a["value"]) is type(b["value"]) and a["value"]==b["value"]
+
+def scalar_authorized(query,column,contract,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,column) is not True:raise PermissionError("Scalar denied")
+    return scalar_checked(query,column,contract)
+
+def scalar_contract_report(query,column,contract):
+    result=scalar_checked(query,column,contract)
+    return {"column":column,"state":scalar_state(result),"type":type(result["value"]).__name__ if result["found"] else None}
