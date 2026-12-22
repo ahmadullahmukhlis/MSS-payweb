@@ -123,3 +123,61 @@ def utc_minute_window_can_finish(now,estimate,**policy):
     if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
     bounds=utc_minute_bounds(now,**policy)
     return bounds is not None and now.astimezone(timezone.utc)+estimate<=bounds[1]
+
+def utc_window_inventory(windows):
+    if not isinstance(windows,(list,tuple)) or not 1<=len(windows)<=100 or any(not isinstance(v,dict) or not {'start_hour','end_hour'}<=v.keys() or not v.keys()<={'start_hour','end_hour','start_minute','end_minute'} for v in windows):raise ValueError('Invalid UTC windows')
+    return tuple(dict(v) for v in windows if window_minutes(**v)>0)
+
+def utc_window_union_minutes(windows):
+    return tuple(sorted({minute for p in utc_window_inventory(windows) for minute in window_minute_indices(**p)}))
+
+def utc_window_union_contains(windows,instant):
+    if instant.utcoffset() is None:raise ValueError('Aware clock required')
+    now=instant.astimezone(timezone.utc)
+    return now.hour*60+now.minute in utc_window_union_minutes(windows)
+
+def utc_window_union_bounds(windows,instant):
+    if not utc_window_union_contains(windows,instant):return None
+    from datetime import timedelta
+    minutes=set(utc_window_union_minutes(windows));now=instant.astimezone(timezone.utc)
+    if len(minutes)==1440:return None
+    base=now.replace(second=0,microsecond=0);index=base.hour*60+base.minute;left=right=0
+    while (index-left-1)%1440 in minutes:left+=1
+    while (index+right+1)%1440 in minutes:right+=1
+    return base-timedelta(minutes=left),base+timedelta(minutes=right+1)
+
+def utc_window_union_next(windows,instant):
+    from datetime import timedelta
+    if instant.utcoffset() is None:raise ValueError('Aware clock required')
+    now=instant.astimezone(timezone.utc)
+    if utc_window_union_contains(windows,now):return now
+    minutes=utc_window_union_minutes(windows);index=now.hour*60+now.minute
+    delta=min((v-index)%1440 for v in minutes)
+    return now.replace(second=0,microsecond=0)+timedelta(minutes=delta)
+
+def utc_window_union_can_finish(windows,instant,estimate):
+    from datetime import timedelta
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0):raise ValueError('Invalid estimate')
+    if not utc_window_union_contains(windows,instant):return False
+    bounds=utc_window_union_bounds(windows,instant)
+    return bounds is None or instant.astimezone(timezone.utc)+estimate<=bounds[1]
+
+def utc_window_union_report(windows,instant):
+    allowed=utc_window_union_contains(windows,instant)
+    return {'allowed':allowed,'minutes':len(utc_window_union_minutes(windows)),'next':utc_window_union_next(windows,instant),'bounds':utc_window_union_bounds(windows,instant)}
+
+def utc_window_union_require(windows,instant,estimate):
+    if not utc_window_union_can_finish(windows,instant,estimate):raise RuntimeError('Execution window insufficient')
+    return instant
+
+def utc_window_union_exclusions(windows,excluded):
+    return tuple(sorted(set(utc_window_union_minutes(windows))-set(utc_window_union_minutes(excluded))))
+
+def utc_window_union_task(callback,windows,estimate,*,clock):
+    from .orm_tools import sync_call
+    if not callable(callback) or not callable(clock):raise TypeError('Expected callbacks')
+    windows=utc_window_inventory(windows)
+    def run():
+        instant=sync_call(clock)
+        if utc_window_union_can_finish(windows,instant,estimate):return sync_call(callback)
+    return run

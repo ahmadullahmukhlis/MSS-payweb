@@ -116,3 +116,52 @@ def attempt_history_append(attempts,instant,*,succeeded=False,maximum_attempts=5
 def attempt_retry_history(attempts,now,*,deadline=None,**policy):
     rows=attempt_history(attempts)
     return attempt_retry_report(rows[-1],now,deadline=deadline,**policy) if rows else None
+
+def attempt_history_require_backoff(attempts,**policy):
+    rows=attempt_history(attempts)
+    for a,b in zip(rows,rows[1:]):
+        retry=a.retry_with_backoff(**policy)
+        if retry is None or b.attempted_at.astimezone(timezone.utc)<retry:raise ValueError('Retry too early')
+    return rows
+
+def attempt_history_require_deadline(attempts,deadline):
+    if deadline.utcoffset() is None:raise ValueError('Aware deadline required')
+    rows=attempt_history(attempts)
+    if any(v.attempted_at>=deadline for v in rows):raise ValueError('Deadline exceeded')
+    return rows
+
+def attempt_history_require_success(attempts):
+    rows=attempt_history(attempts)
+    if not rows or not rows[-1].succeeded:raise RuntimeError('Delivery incomplete')
+    return rows[-1]
+
+def attempt_history_digest(attempts):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(attempt_history_documents(attempts),sort_keys=True).encode()).hexdigest()
+
+def attempt_history_verify(attempts,digest):
+    import hmac
+    rows=attempt_history(attempts)
+    if not isinstance(digest,str) or not hmac.compare_digest(attempt_history_digest(rows),digest):raise ValueError('History mismatch')
+    return rows
+
+def attempt_history_extension(previous,current):
+    a,b=map(attempt_history,(previous,current))
+    if b[:len(a)]!=a:raise ValueError('History changed')
+    return b[len(a):]
+
+def attempt_history_budget(attempts,maximum_attempts):
+    if type(maximum_attempts) is not int or not 1<=maximum_attempts<=1000:raise ValueError('Invalid budget')
+    rows=attempt_history(attempts,maximum=maximum_attempts)
+    return {'remaining':0 if rows and rows[-1].succeeded else maximum_attempts-len(rows),'used':len(rows)}
+
+def attempt_history_fleet(histories):
+    if not isinstance(histories,dict) or len(histories)>1000 or any(not isinstance(k,str) or not k for k in histories):raise ValueError('Invalid inventory')
+    return {k:attempt_history(v) for k,v in histories.items()}
+
+def attempt_history_retry_plan(histories,now,**policy):
+    return {k:v for k,rows in attempt_history_fleet(histories).items() if rows and (v:=attempt_retry_history(rows,now,**policy))['due']}
+
+def attempt_history_fleet_report(histories):
+    rows=attempt_history_fleet(histories)
+    return {'deliveries':len(rows),'succeeded':sum(bool(v and v[-1].succeeded) for v in rows.values()),'attempts':sum(map(len,rows.values()))}

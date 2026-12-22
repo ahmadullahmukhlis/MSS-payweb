@@ -3,13 +3,13 @@ from pyweb.mail_delivery_receipt import *
 T=datetime(2026,1,1,tzinfo=timezone.utc)
 R=DeliveryReceipt("a",("x",),("y",),T)
 def test_inventory():assert receipt_expected_recipients(["x"])==("x",)
-def test_reconcile():assert receipt_reconcile(R,["x","z"])["unexpected"]==("y",)
+def test_reconcile():assert receipt_reconcile_recipient_inventory(R,["x","z"])["unexpected"]==("y",)
 def test_require():
     with pytest.raises(ValueError):receipt_require_expected(R,["x"])
 def test_batch():assert receipt_reconcile_batch([R],{"a":["x","y"],"b":["z"]})["b"]["missing"]==("z",)
 def test_totals():assert receipt_reconcile_totals(receipt_reconcile_batch([R],{"a":["x","y"]}))["refused"]==1
 def test_gate():
-    with pytest.raises(RuntimeError):receipt_require_reconciled([R],{"a":["x","y"]})
+    with pytest.raises(RuntimeError):receipt_require_inventory_reconciled([R],{"a":["x","y"]})
 def test_retry():assert receipt_retry_unresolved([R],{"a":["x","y","z"]})=={"a":("z","y")}
 def test_window():
     from datetime import timedelta

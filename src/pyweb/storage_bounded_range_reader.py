@@ -205,3 +205,56 @@ def range_snapshot_verified(storage,name,ranges,digests,*,max_bytes=1048576):
 def range_plan_overhead(size,ranges,*,max_bytes=1048576):
     row=range_batch_report(size,ranges,max_bytes=max_bytes)
     return {**row,'duplicate_bytes':row['requested']-row['covered'],'missing_bytes':size-row['covered']}
+
+def range_checkpoint(size,ranges,*,max_bytes=1048576):
+    rows=range_require_full_coverage(size,ranges,max_bytes=max_bytes)
+    return {'size':size,'ranges':rows,'completed':()}
+
+def range_checkpoint_validate(document,*,max_bytes=1048576):
+    if not isinstance(document,dict) or set(document)!={'size','ranges','completed'}:raise ValueError('Invalid checkpoint')
+    row=range_checkpoint(document['size'],document['ranges'],max_bytes=max_bytes)
+    done=document['completed']
+    if not isinstance(done,(tuple,list)) or len(done)>len(row['ranges']) or any(type(i) is not int or not 0<=i<len(row['ranges']) for i in done) or len(set(done))!=len(done):raise ValueError('Invalid completed ranges')
+    return {**row,'completed':tuple(sorted(done))}
+
+def range_checkpoint_pending(document,**limits):
+    row=range_checkpoint_validate(document,**limits)
+    return tuple((i,v) for i,v in enumerate(row['ranges']) if i not in row['completed'])
+
+def range_checkpoint_ack(document,index,**limits):
+    row=range_checkpoint_validate(document,**limits)
+    if type(index) is not int or not 0<=index<len(row['ranges']):raise ValueError('Unknown range')
+    return {**row,'completed':tuple(sorted(set(row['completed'])|{index}))}
+
+def range_checkpoint_report(document,**limits):
+    row=range_checkpoint_validate(document,**limits);done=sum(range_length(*row['ranges'][i]) for i in row['completed'])
+    return {'bytes':done,'remaining':row['size']-done,'complete':done==row['size']}
+
+def range_checkpoint_merge(left,right,**limits):
+    a,b=(range_checkpoint_validate(v,**limits) for v in (left,right))
+    if (a['size'],a['ranges'])!=(b['size'],b['ranges']):raise ValueError('Range plan mismatch')
+    return {**a,'completed':tuple(sorted(set(a['completed'])|set(b['completed'])))}
+
+def range_checkpoint_digest(document,**limits):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(range_checkpoint_validate(document,**limits),sort_keys=True).encode()).hexdigest()
+
+def range_checkpoint_verify(document,digest,**limits):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(range_checkpoint_digest(document,**limits),digest):raise ValueError('Checkpoint mismatch')
+    return range_checkpoint_validate(document,**limits)
+
+def range_checkpoint_read(storage,name,document,digests,*,actor,authorize,max_bytes=1048576):
+    from .orm_tools import sync_call
+    row=range_checkpoint_validate(document,max_bytes=max_bytes);pending=range_checkpoint_pending(row,max_bytes=max_bytes)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name,*v) is not True for _,v in pending):raise PermissionError('Read denied')
+    if object_size(storage,name)!=row['size']:raise ValueError('Object size changed')
+    if not pending:return ()
+    if not isinstance(digests,(list,tuple)) or len(digests)!=len(row['ranges']):raise ValueError('Invalid digests')
+    data=range_snapshot_verified(storage,name,[v for _,v in pending],[digests[i] for i,_ in pending],max_bytes=max_bytes)
+    return tuple((i,v) for (i,_),v in zip(pending,data))
+
+def range_checkpoint_require_complete(document,**limits):
+    report=range_checkpoint_report(document,**limits)
+    if not report['complete']:raise ValueError('Incomplete read')
+    return report

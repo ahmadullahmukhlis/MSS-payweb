@@ -111,3 +111,55 @@ class ContentStore:
 
     def size(self,digest):
         return len(self.get(digest))
+
+    def plan_content(self,items,*,max_total=10485760):
+        if not isinstance(items,(tuple,list)) or len(items)>100 or type(max_total) is not int or max_total<0:raise ValueError('Invalid batch')
+        rows={}
+        for raw in items:rows[self.digest_for(raw)]=raw
+        if sum(map(len,rows.values()))>max_total:raise ValueError('Batch budget exceeded')
+        return rows
+
+    def content_manifest(self,items,**limits):
+        return {k:len(v) for k,v in self.plan_content(items,**limits).items()}
+
+    def put_deduplicated(self,items,**limits):
+        rows=self.plan_content(items,**limits)
+        return {k:self.put_verified(v,k) for k,v in rows.items() if not self.exists(k)}
+
+    def manifest_validate(self,manifest,*,max_total=10485760):
+        if not isinstance(manifest,dict) or len(manifest)>100 or type(max_total) is not int or max_total<0:raise ValueError('Invalid manifest')
+        for k,v in manifest.items():
+            self.path(k)
+            if type(v) is not int or not 0<=v<=self.max_bytes:raise ValueError('Invalid content size')
+        if sum(manifest.values())>max_total:raise ValueError('Batch budget exceeded')
+        return dict(manifest)
+
+    def manifest_missing(self,manifest,**limits):
+        rows=self.manifest_validate(manifest,**limits)
+        return tuple(k for k in rows if not self.exists(k))
+
+    def manifest_read(self,manifest,**limits):
+        rows=self.manifest_validate(manifest,**limits);result={}
+        for k,size in rows.items():
+            raw=self.get(k)
+            if len(raw)!=size:raise ValueError('Content size mismatch')
+            result[k]=raw
+        return result
+
+    def manifest_copy(self,manifest,target,**limits):
+        rows=self.manifest_read(manifest,**limits);target.manifest_validate(manifest,**limits)
+        return tuple(target.put_verified(v,k) for k,v in rows.items() if not target.exists(k))
+
+    def manifest_report(self,manifest,**limits):
+        rows=self.manifest_validate(manifest,**limits);missing=self.manifest_missing(rows,**limits)
+        return {'objects':len(rows),'bytes':sum(rows.values()),'missing':missing,'missing_bytes':sum(rows[k] for k in missing)}
+
+    def manifest_require_complete(self,manifest,**limits):
+        rows=self.manifest_read(manifest,**limits)
+        return {'objects':len(rows),'bytes':sum(map(len,rows.values()))}
+
+    def manifest_authorized_copy(self,manifest,target,*,actor,authorize,**limits):
+        from .orm_tools import sync_call
+        rows=self.manifest_validate(manifest,**limits)
+        if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows):raise PermissionError('Transfer denied')
+        return self.manifest_copy(rows,target,**limits)

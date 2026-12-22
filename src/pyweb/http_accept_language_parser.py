@@ -79,3 +79,60 @@ def language_dependency(languages,*,default=None):
         if chosen is None: raise HTTPException(406,'No acceptable language')
         return chosen
     return dependency
+
+def language_catalog_contract(catalogs,default):
+    if not isinstance(catalogs,dict):raise ValueError("Invalid catalog")
+    rows=supported_languages(catalogs)
+    if default not in rows or any(not isinstance(v,dict) or len(v)>10000 or any(not isinstance(k,str) or not isinstance(t,str) for k,t in v.items()) for v in catalogs.values()):raise ValueError("Invalid translations")
+    return {"catalogs":{k:dict(v) for k,v in catalogs.items()},"default":default}
+
+def language_catalog_missing(contract,language):
+    contract=language_catalog_contract(**contract);base=contract["catalogs"][contract["default"]]
+    return tuple(sorted(base.keys()-contract["catalogs"][language].keys()))
+
+def language_catalog_require(contract):
+    contract=language_catalog_contract(**contract)
+    if any(language_catalog_missing(contract,k) for k in contract["catalogs"]):raise ValueError("Translation coverage incomplete")
+    return contract
+
+def language_catalog_select(header,contract):
+    contract=language_catalog_contract(**contract)
+    selected=select_language(header,contract["catalogs"],default=contract["default"])
+    if selected is None:raise ValueError("No acceptable language")
+    return selected
+
+def language_catalog_translate(header,contract,key):
+    contract=language_catalog_contract(**contract);selected=language_catalog_select(header,contract)
+    values=contract["catalogs"][selected]
+    if key not in values:raise LookupError("Translation missing in selected language")
+    return {"language":selected,"text":values[key]}
+
+def language_catalog_response(header,contract,key):
+    from starlette.responses import JSONResponse
+    row=language_catalog_translate(header,contract,key)
+    return language_response(JSONResponse({"message":row["text"]}),row["language"])
+
+def language_catalog_coverage(contract):
+    contract=language_catalog_contract(**contract);total=len(contract["catalogs"][contract["default"]])
+    return {k:{"missing":language_catalog_missing(contract,k),"total":total} for k in contract["catalogs"]}
+
+def language_catalog_changes(previous,current):
+    a,b=map(lambda v:language_catalog_contract(**v),(previous,current))
+    return {"added":tuple(sorted(b["catalogs"].keys()-a["catalogs"].keys())),"removed":tuple(sorted(a["catalogs"].keys()-b["catalogs"].keys())),"changed":tuple(sorted(k for k in a["catalogs"].keys()&b["catalogs"].keys() if a["catalogs"][k]!=b["catalogs"][k]))}
+
+def language_catalog_dependency(contract):
+    from fastapi import Depends
+    contract=language_catalog_contract(**contract)
+    negotiate=language_dependency(contract["catalogs"],default=contract["default"])
+    def dependency(language=Depends(negotiate)):
+        return {"language":language,"catalog":dict(contract["catalogs"][language])}
+    return dependency
+
+def language_catalog_router(contract):
+    from fastapi import APIRouter,Depends
+    from starlette.responses import JSONResponse
+    router=APIRouter();dependency=language_catalog_dependency(contract)
+    @router.get("/translations")
+    def translations(row=Depends(dependency)):
+        return language_response(JSONResponse(row["catalog"]),row["language"])
+    return router
