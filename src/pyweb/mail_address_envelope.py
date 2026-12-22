@@ -56,3 +56,57 @@ class MailEnvelope:
     def from_dict(cls,value):
         if not isinstance(value,dict) or set(value)!={'sender','recipients'} or not isinstance(value['recipients'],(tuple,list)) or not 1<=len(value['recipients'])<=100: raise ValueError('Invalid envelope')
         return cls(value['sender'],value['recipients'])
+
+def canonical_mailbox(value):
+    address=Address(addr_spec=mailbox(value))
+    return Address(username=address.username,domain=address.domain.encode("idna").decode("ascii").lower()).addr_spec
+
+def mailbox_domain(value):
+    return Address(addr_spec=canonical_mailbox(value)).domain
+
+def envelope_canonical(envelope):
+    return MailEnvelope(canonical_mailbox(envelope.sender),tuple(canonical_mailbox(v) for v in envelope.recipients))
+
+def domain_policy(domains):
+    from itertools import islice
+    if isinstance(domains,(str,bytes)):raise ValueError("Expected domains")
+    rows=tuple(islice(domains,101))
+    if not rows or len(rows)>100:raise ValueError("Invalid domain inventory")
+    import re
+    result=set()
+    for domain in rows:
+        if not isinstance(domain,str) or not domain or len(domain)>253:raise ValueError("Invalid domain")
+        domain=domain.encode("idna").decode("ascii").lower()
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*",domain):raise ValueError("Invalid domain")
+        result.add(domain)
+    return frozenset(result)
+
+def envelope_domain_groups(envelope):
+    result={}
+    for address in envelope_canonical(envelope).recipients:result.setdefault(mailbox_domain(address),[]).append(address)
+    return {k:tuple(v) for k,v in result.items()}
+
+def envelope_require_domains(envelope,allowed):
+    allowed=domain_policy(allowed);result=envelope_canonical(envelope)
+    if not set(result.recipient_domains())<=allowed:raise PermissionError("Recipient domain denied")
+    return result
+
+def envelope_domain_batches(envelope,maximum=20):
+    result=envelope_canonical(envelope)
+    if type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid batch size")
+    return tuple(batch for rows in envelope_domain_groups(result).values() for batch in result.with_recipients(rows).split(maximum))
+
+def envelope_sender_policy(envelope,allowed):
+    result=envelope_canonical(envelope)
+    if mailbox_domain(result.sender) not in domain_policy(allowed):raise PermissionError("Sender domain denied")
+    return result
+
+def envelope_delivery_report(envelope):
+    result=envelope_canonical(envelope)
+    return {"recipient_count":result.recipient_count(),"domains":{k:len(v) for k,v in envelope_domain_groups(result).items()}}
+
+def envelope_authorized_route(envelope,*,actor,authorize,allowed):
+    from .orm_tools import sync_call
+    result=envelope_require_domains(envelope,allowed)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in result.recipients):raise PermissionError("Envelope denied")
+    return result
