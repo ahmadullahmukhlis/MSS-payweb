@@ -144,3 +144,63 @@ async def drain_async_queue_set(queues,*,max_iterations=100,max_seconds=30,clock
 def drain_queue_set_report(report):
     rows=report['reports'];summary=drain_report_counts(rows.values())
     return {**summary,'unvisited':tuple(report['unvisited']),'complete':not report['unvisited'] and all(is_idle(v) for v in rows.values())}
+
+def drain_fair(queues,*,max_iterations=100,max_seconds=30,clock=monotonic,cancelled=None):
+    validate_drain_bounds(max_iterations,max_seconds)
+    if not isinstance(queues,dict) or not 1<=len(queues)<=100 or any(not isinstance(k,str) or not k or not callable(getattr(v,'once',None)) for k,v in queues.items()) or cancelled is not None and not callable(cancelled):raise ValueError('Invalid queues')
+    from collections import deque
+    pending=deque(queues);counts=dict.fromkeys(queues,0);idle=[];start=previous=drain_clock(clock);count=0
+    while pending and count<max_iterations:
+        if cancelled is not None:
+            stop=cancelled()
+            if type(stop) is not bool:raise ValueError('Invalid cancellation')
+            if stop:return {'counts':counts,'idle':tuple(idle),'reason':'cancelled'}
+        previous=drain_clock(clock,previous)
+        if previous-start>=max_seconds:return {'counts':counts,'idle':tuple(idle),'reason':'deadline'}
+        key=pending.popleft();result=queues[key].once()
+        if type(result) is not bool:raise TypeError('Expected boolean queue result')
+        if result:counts[key]+=1;count+=1;pending.append(key)
+        else:idle.append(key)
+    return {'counts':counts,'idle':tuple(idle),'reason':'idle' if not pending else 'limit'}
+
+def drain_fair_validate(report):
+    if not isinstance(report,dict) or set(report)!={'counts','idle','reason'} or not isinstance(report['counts'],dict) or not 1<=len(report['counts'])<=100 or any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in report['counts'].items()) or not isinstance(report['idle'],(tuple,list)) or not set(report['idle'])<=report['counts'].keys() or len(set(report['idle']))!=len(report['idle']) or report['reason'] not in ('idle','limit','deadline','cancelled') or (report['reason']=='idle')!=(set(report['idle'])==report['counts'].keys()):raise ValueError('Invalid fair drain')
+    return report
+
+def drain_fair_total(report):
+    return sum(drain_fair_validate(report)['counts'].values())
+
+def drain_fair_pending(report):
+    r=drain_fair_validate(report)
+    return tuple(k for k in r['counts'] if k not in r['idle'])
+
+def drain_fair_require_idle(report):
+    r=drain_fair_validate(report)
+    if r['reason']!='idle':raise RuntimeError('Queues not idle')
+    return r
+
+def drain_fair_remaining(report,maximum):
+    validate_drain_bounds(maximum,1);total=drain_fair_total(report)
+    if total>maximum:raise ValueError('Invalid budget')
+    return maximum-total
+
+def drain_fair_resume(queues,report,*,max_iterations=100,max_seconds=30,clock=monotonic):
+    r=drain_fair_validate(report)
+    if not isinstance(queues,dict) or queues.keys()!=r['counts'].keys():raise ValueError('Queue inventory changed')
+    pending=drain_fair_pending(r)
+    if not pending:return r
+    next_report=drain_fair({k:queues[k] for k in pending},max_iterations=max_iterations,max_seconds=max_seconds,clock=clock)
+    return {'counts':{k:v+next_report['counts'].get(k,0) for k,v in r['counts'].items()},'idle':(*r['idle'],*next_report['idle']),'reason':next_report['reason']}
+
+def drain_fair_summary(report):
+    r=drain_fair_validate(report)
+    return {'processed':drain_fair_total(r),'queues':len(r['counts']),'idle':len(r['idle']),'reason':r['reason']}
+
+def drain_fair_checkpoint(report):
+    r=drain_fair_validate(report)
+    return {'counts':dict(r['counts']),'idle':list(r['idle']),'reason':r['reason']}
+
+def drain_fair_authorized(queues,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or not isinstance(queues,dict) or any(sync_call(authorize,actor,k) is not True for k in queues):raise PermissionError('Drain denied')
+    return drain_fair(queues,**options)

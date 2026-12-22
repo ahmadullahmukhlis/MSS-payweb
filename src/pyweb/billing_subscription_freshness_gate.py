@@ -134,3 +134,60 @@ def entitlement_batch_dependency(db,current_user,customers_for,authorize,*,max_a
 
 def entitlement_health(db,customers,*,actor,authorize,**options):
     return entitlement_batch_summary(entitlement_batch_authorized(db,customers,actor=actor,authorize=authorize,**options))
+
+def entitlement_policy_inventory(policies,*,now):
+    if not isinstance(policies,dict) or not 1<=len(policies)<=100:raise ValueError('Invalid policies')
+    result={}
+    for k,v in policies.items():
+        if not isinstance(v,dict) or set(v)!={'statuses','max_age'}:raise ValueError('Invalid policy')
+        result[k]={'statuses':validate_freshness(k,v['statuses'],v['max_age'],now),'max_age':v['max_age']}
+    return result
+
+def entitlement_policy_groups(policies,*,now):
+    rows=entitlement_policy_inventory(policies,now=now);groups={}
+    for k,v in rows.items():groups.setdefault((tuple(sorted(v['statuses'])),v['max_age']),[]).append(k)
+    return {k:tuple(v) for k,v in groups.items()}
+
+def entitlement_policy_evaluate(db,policies,*,now):
+    groups=entitlement_policy_groups(policies,now=now);out={}
+    for (statuses,max_age),customers in groups.items():out.update(entitlement_batch(db,customers,statuses=statuses,max_age=max_age,now=now))
+    return {k:out[k] for k in policies}
+
+def entitlement_policy_authorized(db,policies,*,actor,authorize,now):
+    from .orm_tools import sync_call
+    rows=entitlement_policy_inventory(policies,now=now)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows):raise PermissionError('Entitlement denied')
+    return entitlement_policy_evaluate(db,rows,now=now)
+
+def entitlement_policy_require(db,policies,**options):
+    result=entitlement_policy_authorized(db,policies,**options)
+    if not all(result.values()):raise PermissionError('Fresh entitlement unavailable')
+    return result
+
+def entitlement_policy_report(db,policies,**options):
+    rows=entitlement_policy_authorized(db,policies,**options)
+    return {**entitlement_batch_summary(rows),'results':rows}
+
+def entitlement_policy_changes(before,after,*,now):
+    a,b=(entitlement_policy_inventory(v,now=now) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def entitlement_policy_restrict(before,after,*,now):
+    a,b=(entitlement_policy_inventory(v,now=now) for v in (before,after))
+    if not b.keys()<=a.keys() or any(not set(v['statuses'])<=set(a[k]['statuses']) or v['max_age']>a[k]['max_age'] for k,v in b.items()):raise ValueError('Entitlement policy expanded')
+    return b
+
+def entitlement_policy_digest(policies,*,now):
+    import hashlib,json
+    rows=entitlement_policy_inventory(policies,now=now)
+    return hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
+
+def entitlement_policy_dependency(db,current_user,policies_for,authorize,*,clock=time.time):
+    from fastapi import Depends,HTTPException
+    from .orm_tools import sync_call
+    if not all(callable(v) for v in (current_user,policies_for,authorize,clock)):raise TypeError('Expected callbacks')
+    def dependency(user=Depends(current_user)):
+        if user is None:raise HTTPException(401,'Authentication required')
+        try:return entitlement_policy_require(db,sync_call(policies_for,user),actor=user,authorize=authorize,now=int(clock()))
+        except (ValueError,PermissionError):raise HTTPException(403,'Entitlement unavailable') from None
+    return dependency
