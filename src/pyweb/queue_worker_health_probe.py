@@ -100,3 +100,48 @@ def lease_fleet_policy_report(results,*,maximum):
     if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
     count=lease_fleet_unhealthy_count(rows)
     return {**fleet_health_report(rows),'unhealthy_leases':count,'remaining':max(0,maximum-count),'within_budget':count<=maximum}
+
+def lease_quorum_policy(*,minimum_healthy,maximum_unhealthy,required=()):
+    if type(minimum_healthy) is not int or minimum_healthy<1 or type(maximum_unhealthy) is not int or maximum_unhealthy<0 or not isinstance(required,(list,tuple)) or len(required)>100 or any(not isinstance(k,str) or not k for k in required):raise ValueError('Invalid quorum policy')
+    return {'minimum_healthy':minimum_healthy,'maximum_unhealthy':maximum_unhealthy,'required':tuple(dict.fromkeys(required))}
+
+def lease_quorum_report(results,policy):
+    rows=validate_fleet_health(results);p=lease_quorum_policy(**policy);healthy=lease_healthy_queues(rows);count=lease_fleet_unhealthy_count(rows)
+    return {'ready':len(healthy)>=p['minimum_healthy'] and count<=p['maximum_unhealthy'] and set(p['required'])<=set(healthy),'healthy':healthy,'unhealthy':unhealthy_queues(rows),'unhealthy_leases':count}
+
+def lease_quorum_require(results,policy):
+    r=lease_quorum_report(results,policy)
+    if not r['ready']:raise RuntimeError('Lease quorum failed')
+    return r
+
+def lease_fleet_snapshot(results):
+    rows=validate_fleet_health(results)
+    return {k:{n:v[n] for n in ('healthy','expired','missing')} for k,v in rows.items()}
+
+def lease_fleet_digest(results):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(lease_fleet_snapshot(results),sort_keys=True).encode()).hexdigest()
+
+def lease_fleet_verify(results,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(lease_fleet_digest(results),digest):raise ValueError('Health snapshot mismatch')
+    return lease_fleet_snapshot(results)
+
+def lease_fleet_require_improvement(before,after):
+    a,b=map(validate_fleet_health,(before,after))
+    if a.keys()!=b.keys() or lease_fleet_regressed(a,b) or any(unhealthy_leases(b[k])>unhealthy_leases(a[k]) for k in a):raise RuntimeError('Fleet regressed')
+    return lease_fleet_changes(a,b)
+
+def lease_queue_budgets(results,limits):
+    rows=validate_fleet_health(results)
+    if not isinstance(limits,dict) or rows.keys()!=limits.keys() or any(type(v) is not int or v<0 for v in limits.values()):raise ValueError('Invalid budgets')
+    return {k:lease_budget_exceeded(v,limits[k]) for k,v in rows.items()}
+
+def lease_queue_require_budgets(results,limits):
+    r=lease_queue_budgets(results,limits)
+    if any(r.values()):raise RuntimeError('Queue budget exceeded')
+    return r
+
+def lease_quorum_probe(queues,policy,*,clock=time.time):
+    p=lease_quorum_policy(**policy)
+    return lease_quorum_report(probe_queues(queues,maximum=0,clock=clock),p)
