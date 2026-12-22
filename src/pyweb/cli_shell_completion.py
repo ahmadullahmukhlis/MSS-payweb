@@ -34,3 +34,43 @@ def shell_completion(shell, parsers):
                 lines.append(f"complete -c pyweb -n '__fish_seen_subcommand_from {name}' -l {option[2:]}")
         return "\n".join(lines)
     raise ValueError("Unsupported shell")
+
+def completion_shells():
+    return ("bash","zsh","fish")
+
+def completion_command_names(parsers):
+    return tuple(option_inventory(parsers))
+
+def completion_options(parsers,command):
+    rows=option_inventory(parsers)
+    if command not in rows:raise LookupError("Unknown command")
+    return tuple(rows[command])
+
+def completion_candidates(parsers,prefix="",*,command=None):
+    if not isinstance(prefix,str) or len(prefix)>128:raise ValueError("Invalid prefix")
+    values=completion_command_names(parsers) if command is None else completion_options(parsers,command)
+    return tuple(v for v in values if v.startswith(prefix))
+
+def completion_inventory_document(parsers):
+    return {name:tuple(options) for name,options in option_inventory(parsers).items()}
+
+def completion_inventory_changes(previous,current):
+    a,b=completion_inventory_document(previous),completion_inventory_document(current)
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"options":{k:{"added":tuple(sorted(set(b[k])-set(a[k]))),"removed":tuple(sorted(set(a[k])-set(b[k])))} for k in sorted(a.keys()&b.keys()) if a[k]!=b[k]}}
+
+def completion_require_compatible(previous,current):
+    result=completion_inventory_changes(previous,current)
+    if result["removed"] or any(v["removed"] for v in result["options"].values()):raise ValueError("Completion compatibility failure")
+    return result
+
+def completion_bundle(parsers):
+    return {shell:shell_completion(shell,parsers) for shell in completion_shells()}
+
+def completion_bundle_digest(parsers):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(completion_bundle(parsers),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def completion_validate_script(shell,parsers,script):
+    if shell not in completion_shells() or not isinstance(script,str):raise ValueError("Invalid completion script")
+    if script!=shell_completion(shell,parsers):raise ValueError("Completion script differs from generated inventory")
+    return True

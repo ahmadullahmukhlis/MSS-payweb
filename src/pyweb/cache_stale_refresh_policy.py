@@ -174,3 +174,70 @@ def require_fresh_inventory(stale,keys):
 def record_remaining(record,now):
     state=record_status(record,now)
     return {'state':state,'fresh':max(0,record['fresh_until']-now) if record else 0,'total':max(0,record['expires']-now) if record else 0}
+
+def stale_snapshot_inventory(stale,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100 or len(set(keys))!=len(keys) or any(not isinstance(k,str) or not k for k in keys): raise ValueError('Invalid keys')
+    now=stale._now();result={}
+    for key in keys:
+        row=stale.cache.get(key);state=record_status(row,now)
+        result[key]={'state':state,'value':None if state=='miss' else row['value'],'remaining':record_remaining(row,now)['total']}
+    return result
+
+def stale_refresh_plan(stale,keys,*,minimum_remaining=0):
+    from math import isfinite
+    if type(minimum_remaining) not in (float,int) or not isfinite(minimum_remaining) or minimum_remaining<0: raise ValueError('Invalid remaining lifetime')
+    rows=stale_snapshot_inventory(stale,keys)
+    return tuple(k for k,v in rows.items() if v['state']!='fresh' or v['remaining']<minimum_remaining)
+
+def stale_refresh_budget(stale,keys,*,maximum,minimum_remaining=0):
+    if type(maximum) is not int or not 0<=maximum<=100: raise ValueError('Invalid refresh budget')
+    rows=stale_refresh_plan(stale,keys,minimum_remaining=minimum_remaining)
+    if len(rows)>maximum: raise ValueError('Refresh budget exceeded')
+    return rows
+
+def stale_refresh_validated(stale,key,loader,validate,*,fresh_seconds,stale_seconds):
+    from .orm_tools import sync_call
+    validate_lifetimes(fresh_seconds,stale_seconds)
+    if not callable(loader) or not callable(validate): raise TypeError('Expected callbacks')
+    value=sync_call(loader)
+    if sync_call(validate,value) is not True: raise ValueError('Invalid cache value')
+    return put_checked(stale,key,value,fresh_seconds=fresh_seconds,stale_seconds=stale_seconds)
+
+def stale_refresh_batch_validated(stale,loaders,validate,*,fresh_seconds,stale_seconds,maximum=100):
+    from .orm_tools import sync_call
+    validate_lifetimes(fresh_seconds,stale_seconds)
+    if not isinstance(loaders,dict) or len(loaders)>100 or any(not callable(v) for v in loaders.values()) or not callable(validate): raise ValueError('Invalid loaders')
+    keys=stale_refresh_budget(stale,list(loaders),maximum=maximum);values={k:sync_call(loaders[k]) for k in keys}
+    if any(sync_call(validate,k,v) is not True for k,v in values.items()): raise ValueError('Cache value rejected')
+    for k,v in values.items(): put_checked(stale,k,v,fresh_seconds=fresh_seconds,stale_seconds=stale_seconds)
+    return values
+
+def stale_require_lifetime(stale,key,minimum):
+    from math import isfinite
+    if type(minimum) not in (float,int) or not isfinite(minimum) or minimum<0: raise ValueError('Invalid lifetime')
+    row=stale_snapshot_inventory(stale,[key])[key]
+    if row['state']=='miss' or row['remaining']<minimum: raise LookupError('Cache lifetime insufficient')
+    return row['value']
+
+def stale_authorized_read(stale,key,*,actor,authorize,allow_stale=False):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,key) is not True: raise PermissionError('Cache read denied')
+    if type(allow_stale) is not bool: raise ValueError('Invalid stale policy')
+    state,value=read_checked(stale,key)
+    if state=='miss' or state=='stale' and not allow_stale: raise LookupError('Cache value unavailable')
+    return value
+
+def stale_inventory_counts(stale,keys):
+    from collections import Counter
+    return dict(Counter(v['state'] for v in stale_snapshot_inventory(stale,keys).values()))
+
+def stale_inventory_require_fresh(stale,keys,*,minimum_remaining=0):
+    rows=stale_snapshot_inventory(stale,keys)
+    from math import isfinite
+    if type(minimum_remaining) not in (int,float) or not isfinite(minimum_remaining) or minimum_remaining<0: raise ValueError('Invalid lifetime')
+    if any(v['state']!='fresh' or v['remaining']<minimum_remaining for v in rows.values()): raise LookupError('Fresh inventory required')
+    return {k:v['value'] for k,v in rows.items()}
+
+def stale_refresh_plan_report(stale,keys,*,minimum_remaining=0):
+    rows=stale_snapshot_inventory(stale,keys);plan=stale_refresh_plan(stale,keys,minimum_remaining=minimum_remaining)
+    return {'count':len(rows),'refresh':plan,'remaining':{k:v['remaining'] for k,v in rows.items()}}
