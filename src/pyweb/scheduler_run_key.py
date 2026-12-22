@@ -85,3 +85,54 @@ def run_identity_claim(document,claim,dispatch):
     row=parse_run_identity(document)
     if sync_call(claim,row['key']) is not True: return None
     return sync_call(dispatch,row)
+
+def run_identity_inventory_digest(documents):
+    rows=run_identity_index(documents)
+    return hashlib.sha256(json.dumps([rows[k] for k in sorted(rows)],sort_keys=True).encode()).hexdigest()
+
+def run_identity_inventory_verify(documents,digest):
+    import hmac
+    rows=run_identity_index(documents)
+    if not isinstance(digest,str) or not hmac.compare_digest(run_identity_inventory_digest(rows.values()),digest):raise ValueError('Inventory mismatch')
+    return rows
+
+def run_identity_due(documents,now):
+    from datetime import datetime
+    if now.utcoffset() is None:raise ValueError('Aware clock required')
+    return tuple(v for v in run_identity_index(documents).values() if datetime.fromisoformat(v['instant'])<=now)
+
+def run_identity_due_pending(documents,completed,now):
+    return run_identity_due(run_identity_pending(documents,completed),now)
+
+def run_identity_due_plan(documents,completed,now,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
+    due=sorted(run_identity_due_pending(documents,completed,now),key=lambda v:(v['instant'],v['key']))
+    return {'dispatch':tuple(due[:maximum]),'remaining':len(due[maximum:])}
+
+def run_identity_require_namespace(documents,namespace):
+    rows=run_identity_index(documents)
+    if not isinstance(namespace,str) or not namespace or any(v['namespace']!=namespace for v in rows.values()):raise ValueError('Namespace mismatch')
+    return tuple(rows.values())
+
+def run_identity_dispatch_due(documents,completed,now,claim,dispatch,*,maximum=100):
+    from .orm_tools import sync_call
+    if not callable(claim) or not callable(dispatch):raise TypeError('Expected callbacks')
+    plan=run_identity_due_plan(documents,completed,now,maximum=maximum);out=[]
+    for row in plan['dispatch']:
+        if sync_call(claim,row['key']) is True:
+            out.append({'key':row['key'],'result':sync_call(dispatch,row)})
+    return {'results':tuple(out),'remaining':plan['remaining']}
+
+def run_identity_require_retained(before,after):
+    r=run_identity_changes(before,after)
+    if r['removed']:raise ValueError('Run inventory removed')
+    return r
+
+def run_identity_completed_report(documents,completed):
+    rows=run_identity_index(documents);pending=run_identity_pending(rows.values(),completed)
+    return {'total':len(rows),'pending':len(pending),'completed':len(rows)-len(pending)}
+
+def run_identity_require_complete(documents,completed):
+    r=run_identity_completed_report(documents,completed)
+    if r['pending']:raise RuntimeError('Runs pending')
+    return r
