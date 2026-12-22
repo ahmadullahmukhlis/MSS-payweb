@@ -6,13 +6,13 @@ def test_action_path():
     assert m.action_path(a)=='/inbox/1'
 
 def test_action_require_path():
-    assert m.action_require_path(a,['/inbox'])==a
+    assert m.action_require_path_prefix(a,['/inbox'])==a
 
 def test_action_require_no_fragment():
-    assert m.action_require_no_fragment(a)==a
+    assert m.action_require_fragment_free(a)==a
 
 def test_action_query_keys():
-    assert m.action_query_keys(a)==()
+    assert m.action_checked_query_keys(a)==()
 
 def test_action_require_query_keys():
     assert m.action_require_query_keys(a,[])==a
