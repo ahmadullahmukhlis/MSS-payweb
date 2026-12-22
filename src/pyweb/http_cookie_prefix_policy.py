@@ -110,3 +110,65 @@ def auth_cookie_dependency(name):
         try: return cookie_require_value(request.headers.getlist('cookie'),name)
         except (ValueError,PermissionError): raise HTTPException(401,'Authentication required',headers={'Cache-Control':'no-store'}) from None
     return dependency
+
+def auth_cookie_registry(names):
+    from itertools import islice
+    if isinstance(names,(str,bytes)):raise ValueError("Expected names")
+    rows=tuple(islice(names,101))
+    if not rows or len(rows)>100 or len(set(rows))!=len(rows):raise ValueError("Invalid registry")
+    for name in rows:auth_cookie_attributes(name)
+    return rows
+
+def auth_cookie_registry_values(values,names):
+    names=auth_cookie_registry(names);inventory=cookie_header_inventory(values)
+    return {name:inventory[name] for name in names if name in inventory}
+
+def auth_cookie_registry_require(values,names):
+    names=auth_cookie_registry(names);found=auth_cookie_registry_values(values,names)
+    if set(found)!=set(names) or any(not v for v in found.values()):raise PermissionError("Cookie unavailable")
+    return found
+
+def auth_cookie_set_many(response,values,*,max_age=None,samesite="lax"):
+    if not isinstance(values,dict):raise ValueError("Invalid cookie map")
+    names=auth_cookie_registry(values);cookie_max_age(max_age);cookie_samesite(samesite)
+    for name in names:cookie_value(values[name])
+    for name in names:auth_cookie_set(response,name,values[name],max_age=max_age,samesite=samesite)
+    response.headers["Cache-Control"]="no-store"
+    return response
+
+def auth_cookie_clear_many(response,names,*,samesite="lax"):
+    names=auth_cookie_registry(names);cookie_samesite(samesite)
+    for name in names:auth_cookie_delete(response,name,samesite=samesite)
+    response.headers["Cache-Control"]="no-store";return response
+
+def auth_cookie_rotate(response,previous,current,*,max_age=None,samesite="lax"):
+    previous=auth_cookie_registry(previous)
+    if not isinstance(current,dict):raise ValueError("Invalid cookie map")
+    names=auth_cookie_registry(current);cookie_max_age(max_age);cookie_samesite(samesite)
+    for value in current.values():cookie_value(value)
+    for name in previous:
+        if name not in current:auth_cookie_delete(response,name,samesite=samesite)
+    return auth_cookie_set_many(response,current,max_age=max_age,samesite=samesite)
+
+def auth_cookie_registry_dependency(names):
+    from fastapi import Request,HTTPException
+    names=auth_cookie_registry(names)
+    def dependency(request:Request):
+        try:return auth_cookie_registry_require(request.headers.getlist("cookie"),names)
+        except (ValueError,PermissionError):raise HTTPException(401,"Authentication required",headers={"Cache-Control":"no-store"}) from None
+    return dependency
+
+def auth_cookie_single_credential(values,names):
+    found=auth_cookie_registry_values(values,names)
+    if len(found)!=1 or not next(iter(found.values())):raise PermissionError("Exactly one credential required")
+    return next(iter(found.items()))
+
+def auth_cookie_rotation_report(previous,current):
+    a,b=set(auth_cookie_registry(previous)),set(auth_cookie_registry(current))
+    return {"retired":tuple(sorted(a-b)),"introduced":tuple(sorted(b-a)),"retained":tuple(sorted(a&b))}
+
+def auth_cookie_registry_matches(values,expected):
+    import hmac
+    if not isinstance(expected,dict):raise ValueError("Expected cookie map")
+    actual=auth_cookie_registry_values(values,expected)
+    return actual.keys()==expected.keys() and all(hmac.compare_digest(v,cookie_value(expected[k])) for k,v in actual.items())
