@@ -135,3 +135,85 @@ class GenerationTracker:
         rows=self._checkpoint_values({"generations":expected})
         if set(names)!=set(rows): raise ValueError("Missing expected generations")
         return self.advance_if_all_current(rows)
+
+from sqlalchemy import String,BigInteger,select,update
+from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy.exc import IntegrityError
+from .database import Model
+
+class CacheGenerationRow(Model):
+    __tablename__="pyweb_cache_generations"
+    namespace:Mapped[str]=mapped_column(String(256),primary_key=True)
+    generation:Mapped[int]=mapped_column(BigInteger)
+
+class SQLGenerationTracker:
+    """Shared generation counters. Create the mapped table through a migration first."""
+    def __init__(self,db):self.db=db
+
+    def ensure(self,session,namespace):
+        GenerationTracker._validate(namespace)
+        if not session.in_transaction():raise RuntimeError("Transaction required")
+        if session.get(CacheGenerationRow,namespace) is None:
+            try:
+                with session.begin_nested():
+                    session.add(CacheGenerationRow(namespace=namespace,generation=0));session.flush()
+            except IntegrityError:
+                if session.get(CacheGenerationRow,namespace) is None:raise
+
+    def current(self,namespace):
+        GenerationTracker._validate(namespace)
+        with self.db.transaction() as s:
+            value=s.scalar(select(CacheGenerationRow.generation).where(CacheGenerationRow.namespace==namespace))
+            return 0 if value is None else value
+
+    def current_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>500:raise ValueError("Invalid namespace inventory")
+        for name in names:GenerationTracker._validate(name)
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(CacheGenerationRow.namespace,CacheGenerationRow.generation).where(CacheGenerationRow.namespace.in_(names))).all())
+        return {k:rows.get(k,0) for k in names}
+
+    def advance(self,namespace):
+        with self.db.transaction() as s:
+            self.ensure(s,namespace)
+            value=s.execute(update(CacheGenerationRow).where(CacheGenerationRow.namespace==namespace,CacheGenerationRow.generation<2**63-1).values(generation=CacheGenerationRow.generation+1).returning(CacheGenerationRow.generation)).scalar_one_or_none()
+            if value is None:raise OverflowError("Generation exhausted")
+            return value
+
+    def advance_if_current(self,namespace,expected):
+        if type(expected) is not int or not 0<=expected<2**63-1:raise ValueError("Invalid generation")
+        with self.db.transaction() as s:
+            self.ensure(s,namespace)
+            return s.execute(update(CacheGenerationRow).where(CacheGenerationRow.namespace==namespace,CacheGenerationRow.generation==expected).values(generation=expected+1).returning(CacheGenerationRow.generation)).scalar_one_or_none()
+
+    def advance_if_all_current(self,expected):
+        if not isinstance(expected,dict) or not 1<=len(expected)<=500 or any(type(v) is not int or not 0<=v<2**63-1 for v in expected.values()):raise ValueError("Invalid generations")
+        for k in expected:GenerationTracker._validate(k)
+        class Conflict(Exception):pass
+        try:
+            with self.db.transaction() as s:
+                for k in sorted(expected):
+                    self.ensure(s,k)
+                    if s.execute(update(CacheGenerationRow).where(CacheGenerationRow.namespace==k,CacheGenerationRow.generation==expected[k]).values(generation=expected[k]+1)).rowcount!=1:raise Conflict()
+        except Conflict:return None
+        return {k:v+1 for k,v in expected.items()}
+
+    def matches(self,namespace,generation):
+        if type(generation) is not int or generation<0:raise ValueError("Invalid generation")
+        return self.current(namespace)==generation
+
+    def changed(self,expected):
+        if not isinstance(expected,dict) or any(type(v) is not int or v<0 for v in expected.values()):raise ValueError("Invalid generations")
+        rows=self.current_many(list(expected))
+        return tuple(k for k,v in expected.items() if rows[k]!=v)
+
+    def versioned_key(self,namespace,key):
+        import hashlib,json
+        if not isinstance(key,str) or not key or len(key)>1024:raise ValueError("Invalid cache key")
+        return "generation:"+hashlib.sha256(json.dumps([namespace,self.current(namespace),key],separators=(",",":")).encode()).hexdigest()
+
+    def authorized_advance(self,namespace,*,actor,authorize):
+        from .orm_tools import sync_call
+        GenerationTracker._validate(namespace)
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,namespace) is not True:raise PermissionError("Generation advance denied")
+        return self.advance(namespace)
