@@ -180,3 +180,64 @@ def media_parameter_difference(left,right):
 def media_json_body_contract(value,body,*,maximum=1048576):
     media_require_json_parameters(value)
     return decode_json_media(value,body,maximum=maximum)
+
+def media_representation_policy(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=100:raise ValueError('Invalid rules')
+    out={}
+    for kind,row in rules.items():
+        k=media_type(kind)
+        if k in out or not isinstance(row,dict) or set(row)!={'required','allowed'} or not isinstance(row['required'],dict) or not isinstance(row['allowed'],(list,tuple)) or len(row['allowed'])>32:raise ValueError('Invalid rule')
+        names=tuple(row['allowed'])
+        if any(not isinstance(v,str) or not re.fullmatch(TOKEN,v) or v!=v.lower() for v in names) or len(set(names))!=len(names) or not set(row['required'])<=set(names):raise ValueError('Invalid parameters')
+        media_header(k,row['required']);out[k]={'required':dict(row['required']),'allowed':names}
+    return out
+
+def media_representation_validate(value,rules):
+    policy=media_representation_policy(rules);kind=media_type(value)
+    if kind not in policy:raise ValueError('Unsupported representation')
+    r=policy[kind];params=media_parameter_policy(value,required=list(r['required']),allowed=r['allowed'])
+    if any(params[k]!=v for k,v in r['required'].items()):raise ValueError('Parameter mismatch')
+    return media_canonical_header(value)
+
+def media_representation_accepts(value,rules):
+    policy=media_representation_policy(rules)
+    try:media_representation_validate(value,policy)
+    except ValueError:return False
+    return True
+
+def media_representation_inventory(rules):
+    return tuple(sorted(media_representation_policy(rules)))
+
+def media_representation_digest(rules):
+    import hashlib,json
+    policy=media_representation_policy(rules)
+    for row in policy.values():row['allowed']=sorted(row['allowed'])
+    return hashlib.sha256(json.dumps(policy,sort_keys=True).encode()).hexdigest()
+
+def media_representation_verify(rules,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(media_representation_digest(rules),digest):raise ValueError('Policy mismatch')
+    return media_representation_policy(rules)
+
+def media_representation_batch(values,rules):
+    from itertools import islice
+    policy=media_representation_policy(rules);rows=tuple(islice(values,101))
+    if len(rows)>100:raise ValueError('Too many values')
+    return tuple(media_representation_validate(v,policy) for v in rows)
+
+def media_representation_changes(before,after):
+    a,b=map(media_representation_policy,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def media_representation_dependency(rules):
+    from fastapi import Request,HTTPException
+    policy=media_representation_policy(rules)
+    def dependency(request:Request):
+        try:return media_representation_validate(content_type_from_headers(request.headers.getlist('content-type')),policy)
+        except ValueError:raise HTTPException(415,'Unsupported media type') from None
+    return dependency
+
+def media_representation_decode_text(value,body,rules,*,maximum=1048576):
+    media_representation_validate(value,rules);require_utf8(value)
+    if not is_text(value) or not isinstance(body,bytes) or type(maximum) is not int or not 0<=maximum<=16777216 or len(body)>maximum:raise ValueError('Invalid text representation')
+    return body.decode('utf-8')

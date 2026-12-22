@@ -55,3 +55,57 @@ def require_cleanup_complete(result):
     if not cleanup_complete(result):raise RuntimeError("Selected rows were not all deleted")
     return result
 
+def cleanup_identity_plan(session,model,predicate,*,limit=100):
+    validate_cleanup_limit(limit);keys=inspect(model).primary_key
+    if len(keys)!=1: raise ValueError('Single primary key required')
+    return tuple(session.scalars(select(keys[0]).where(predicate).order_by(keys[0]).limit(limit)))
+
+def cleanup_validate_identities(identities,*,limit=1000):
+    validate_cleanup_limit(limit)
+    if not isinstance(identities,(tuple,list)) or len(identities)>limit or any(v is None for v in identities) or len(set(identities))!=len(identities): raise ValueError('Invalid identity plan')
+    return tuple(identities)
+
+def cleanup_confirmed_identities(session,model,predicate,identities,*,confirmed=False):
+    if confirmed is not True: raise PermissionError('Cleanup not confirmed')
+    if not session.in_transaction(): raise RuntimeError('Active transaction required')
+    rows=cleanup_validate_identities(identities);keys=inspect(model).primary_key
+    if len(keys)!=1: raise ValueError('Single primary key required')
+    if not rows: return {'selected':0,'deleted':0}
+    result=session.execute(delete(model).where(keys[0].in_(rows),predicate))
+    return validate_cleanup_result({'selected':len(rows),'deleted':result.rowcount})
+
+def cleanup_require_identities(session,model,predicate,identities,*,confirmed=False):
+    if not session.in_transaction(): raise RuntimeError('Active transaction required')
+    with session.begin_nested(): return require_cleanup_complete(cleanup_confirmed_identities(session,model,predicate,identities,confirmed=confirmed))
+
+def cleanup_authorized_identities(session,model,predicate,identities,*,actor,authorize,confirmed=False):
+    from .orm_tools import sync_call
+    rows=cleanup_validate_identities(identities)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in rows): raise PermissionError('Cleanup denied')
+    return cleanup_require_identities(session,model,predicate,rows,confirmed=confirmed)
+
+def cleanup_plan_difference(before,after):
+    a,b=map(cleanup_validate_identities,(before,after))
+    return {'added':tuple(v for v in b if v not in a),'removed':tuple(v for v in a if v not in b)}
+
+def cleanup_require_plan(session,model,predicate,expected,*,limit=100):
+    rows=cleanup_validate_identities(expected,limit=limit);current=cleanup_identity_plan(session,model,predicate,limit=limit)
+    if rows!=current: raise RuntimeError('Cleanup selection changed')
+    return current
+
+def cleanup_execute_plan(session,model,predicate,expected,*,limit=100,confirmed=False):
+    rows=cleanup_require_plan(session,model,predicate,expected,limit=limit)
+    return cleanup_require_identities(session,model,predicate,rows,confirmed=confirmed)
+
+def cleanup_plan_report(session,model,predicate,*,limit=100):
+    rows=cleanup_identity_plan(session,model,predicate,limit=limit)
+    return {'count':len(rows),'limit':limit,'full':len(rows)==limit,'identities':rows}
+
+def cleanup_require_deletion_budget(results,maximum):
+    from itertools import islice
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid deletion budget')
+    rows=tuple(islice(results,101))
+    if len(rows)>100: raise ValueError('Too many results')
+    report=cleanup_summary(rows)
+    if report['deleted']>maximum: raise ValueError('Deletion budget exceeded')
+    return report

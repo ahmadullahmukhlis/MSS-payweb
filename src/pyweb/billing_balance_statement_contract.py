@@ -66,3 +66,62 @@ def statement_require_turnover(report,maximum):
     if type(maximum) is not int or maximum<0: raise ValueError('Invalid turnover budget')
     if statement_turnover(report)>maximum: raise ValueError('Turnover exceeded')
     return statement_reconcile(report)
+
+def statement_entry_document(row):
+    if not isinstance(row,dict) or set(row)!={"id","sequence","amount_minor","ending_minor","currency"}:raise ValueError("Invalid movement document")
+    return dict(row)
+
+def statement_page(opening,entries,*,currency,maximum=1000,previous_sequence=None):
+    rows=tuple(islice(entries,maximum+1))
+    report=balance_statement(opening,rows,currency=currency,maximum=maximum)
+    if previous_sequence is not None and (type(previous_sequence) is not int or previous_sequence<0 or rows and rows[0]["sequence"]<=previous_sequence):raise ValueError("Statement sequence mismatch")
+    return {"report":report,"entries":tuple(statement_entry_document(row) for row in rows),"last_sequence":rows[-1]["sequence"] if rows else previous_sequence}
+
+def statement_pages(opening,pages,*,currency,max_pages=100,maximum=1000):
+    if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError("Invalid page budget")
+    pages=tuple(islice(pages,max_pages+1))
+    if len(pages)>max_pages:raise ValueError("Page limit exceeded")
+    seen=set();last=None;result=[]
+    for entries in pages:
+        page=statement_page(opening,entries,currency=currency,maximum=maximum,previous_sequence=last)
+        ids={r["id"] for r in page["entries"]}
+        if seen&ids:raise ValueError("Duplicate movement across pages")
+        seen.update(ids);last=page["last_sequence"];opening=page["report"]["closing_minor"];result.append(page)
+    return tuple(result)
+
+def statement_pages_report(opening,pages,*,currency,**options):
+    result=balance_statement(opening,[],currency=currency)
+    for page in statement_pages(opening,pages,currency=currency,**options):result=statement_join(result,page["report"])
+    return result
+
+def statement_entry_fingerprint(row):
+    import hashlib,json
+    row=statement_entry_document(row)
+    balance_statement(row["ending_minor"]-row["amount_minor"],[row],currency=row["currency"])
+    return hashlib.sha256(json.dumps(row,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def statement_page_fingerprint(page):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(page,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def statement_require_page(page,expected):
+    import hmac
+    if not isinstance(expected,str) or not re.fullmatch(r"[0-9a-f]{64}",expected) or not hmac.compare_digest(statement_page_fingerprint(page),expected):raise ValueError("Statement page changed")
+    return page
+
+def statement_movement_index(pages):
+    result={}
+    for page in pages:
+        for row in page["entries"]:
+            if row["id"] in result:raise ValueError("Duplicate movement")
+            result[row["id"]]=statement_entry_fingerprint(row)
+    return result
+
+def statement_movement_changes(before,after):
+    a,b=statement_movement_index(before),statement_movement_index(after)
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def statement_authorized_report(opening,pages,*,currency,actor,customer,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,customer) is not True:raise PermissionError("Statement denied")
+    return statement_pages_report(opening,pages,currency=currency,**options)
