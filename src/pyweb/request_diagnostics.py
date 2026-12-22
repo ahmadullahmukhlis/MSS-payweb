@@ -127,3 +127,50 @@ class RequestDiagnosticsMiddleware:
             except Exception:
                 # Diagnostics must not replace the original response or exception.
                 logging.getLogger(__name__).warning('Request diagnostics write failed')
+
+def diagnostic_window(start,end):
+    if type(start) is not int or type(end) is not int or not 0<=start<end<2**63 or end-start>31*86400: raise ValueError('Invalid diagnostic window')
+    return start,end
+
+def diagnostic_window_statement(start,end,*,route=None):
+    start,end=diagnostic_window(start,end)
+    stmt=select(RequestEntry).where(RequestEntry.recorded>=start,RequestEntry.recorded<end)
+    if route is not None:
+        if not isinstance(route,str) or not route or len(route)>255: raise ValueError('Invalid route')
+        stmt=stmt.where(RequestEntry.route==route)
+    return stmt
+
+def diagnostic_window_rows(db,start,end,*,limit=1000,route=None):
+    if type(limit) is not int or not 1<=limit<=10000: raise ValueError('Invalid diagnostic budget')
+    stmt=diagnostic_window_statement(start,end,route=route).order_by(RequestEntry.id).limit(limit+1)
+    with db.transaction() as session:
+        rows=session.scalars(stmt).all()
+        if len(rows)>limit: raise ValueError('Diagnostic window exceeds budget')
+        return tuple({'route':r.route,'status':r.status,'duration_ms':r.duration_ms,'queries':r.queries,'incomplete':r.incomplete} for r in rows)
+
+def diagnostic_counts(rows):
+    return {'requests':len(rows),'errors':sum(r['status']>=500 for r in rows),'incomplete':sum(bool(r['incomplete']) for r in rows)}
+
+def diagnostic_latency(rows):
+    values=sorted(r['duration_ms'] for r in rows)
+    return {'mean_ms':sum(values)/len(values) if values else None,'max_ms':values[-1] if values else None,'p95_ms':values[(95*len(values)+99)//100-1] if values else None}
+
+def diagnostic_query_summary(rows):
+    values=[r['queries'] for r in rows]
+    return {'total':sum(values),'max':max(values,default=0),'mean':sum(values)/len(values) if values else None}
+
+def diagnostic_route_groups(rows):
+    groups={}
+    for row in rows: groups.setdefault(row['route'],[]).append(row)
+    return {k:tuple(v) for k,v in groups.items()}
+
+def diagnostic_route_summary(rows):
+    return {k:{**diagnostic_counts(v),**diagnostic_latency(v),'query_summary':diagnostic_query_summary(v)} for k,v in diagnostic_route_groups(rows).items()}
+
+def diagnostic_slow_routes(rows,*,threshold_ms=100):
+    if type(threshold_ms) is not int or threshold_ms<0: raise ValueError('Invalid latency threshold')
+    return tuple(sorted(k for k,v in diagnostic_route_summary(rows).items() if v['p95_ms']>=threshold_ms))
+
+def diagnostic_window_report(db,start,end,*,limit=1000,route=None):
+    rows=diagnostic_window_rows(db,start,end,limit=limit,route=route)
+    return {'start':start,'end':end,**diagnostic_counts(rows),'routes':diagnostic_route_summary(rows)}

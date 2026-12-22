@@ -106,3 +106,48 @@ def group_require_disjoint(groups):
 def group_batch_report(data,groups):
     rows=group_inventory(groups)
     return {k:group_population_report(data,v) for k,v in rows.items()}
+
+def group_policy(fields,*,minimum=0,maximum=None):
+    rows=field_group(fields);maximum=len(rows) if maximum is None else maximum
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=len(rows): raise ValueError('Invalid group policy')
+    return {'fields':rows,'minimum':minimum,'maximum':maximum}
+
+def group_policy_inventory(policies):
+    if not isinstance(policies,Mapping) or len(policies)>100 or any(not isinstance(k,str) or not k or not isinstance(v,dict) for k,v in policies.items()): raise ValueError('Invalid policies')
+    return {k:group_policy(**v) for k,v in policies.items()}
+
+def group_policy_violations(data,policies):
+    rows=group_policy_inventory(policies)
+    return {k:group_population_report(data,v['fields'])['count'] for k,v in rows.items() if not field_group_cardinality(data,**v)}
+
+def group_policy_require(data,policies):
+    rows=group_policy_inventory(policies)
+    if group_policy_violations(data,rows): raise ValueError('Group contract failed')
+    return {k:group_require_cardinality(data,**v) for k,v in rows.items()}
+
+def group_policy_report(data,policies):
+    rows=group_policy_inventory(policies);violations=group_policy_violations(data,rows)
+    return {'valid':not violations,'violations':violations,'groups':{k:group_population_report(data,v['fields']) for k,v in rows.items()}}
+
+def group_policy_disjoint(policies):
+    rows=group_policy_inventory(policies);group_require_disjoint({k:v['fields'] for k,v in rows.items()})
+    return rows
+
+def group_policy_batch(records,policies,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid batch budget')
+    rows=tuple(islice(records,maximum+1));policies=group_policy_inventory(policies)
+    if len(rows)>maximum: raise ValueError('Batch exceeds budget')
+    return tuple(group_policy_report(v,policies) for v in rows)
+
+def group_policy_require_batch(records,policies,**options):
+    rows=group_policy_batch(records,policies,**options)
+    if any(not v['valid'] for v in rows): raise ValueError('Invalid group batch')
+    return rows
+
+def group_policy_invalid_indices(records,policies,**options):
+    return tuple(i for i,v in enumerate(group_policy_batch(records,policies,**options)) if not v['valid'])
+
+def group_policy_dependency(policies):
+    rows=group_policy_inventory(policies)
+    return lambda data:group_policy_require(data,rows)

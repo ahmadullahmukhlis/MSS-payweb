@@ -182,3 +182,57 @@ def subscription_require_delivery(report):
     summary=subscription_delivery_report(report)
     if not summary['count'] or summary['failed']: raise RuntimeError('Subscription delivery incomplete')
     return summary
+
+def subscription_delivery_index(report):
+    if not isinstance(report,(list,tuple)) or len(report)>256:raise ValueError('Invalid report')
+    rows={}
+    for v in report:
+        if not isinstance(v,dict) or type(v.get('ok')) is not bool or v.get('pattern') in rows:raise ValueError('Invalid outcome')
+        matches_subscription(v['pattern'],'event');rows[v['pattern']]=dict(v)
+    return rows
+
+def subscription_delivery_merge(before,retried):
+    a,b=map(subscription_delivery_index,(before,retried))
+    if any(k not in a or a[k]['ok'] for k in b):raise ValueError('Invalid retry')
+    return tuple(b.get(k,v) for k,v in a.items())
+
+def subscription_retry_plan(registry,event,report,*,maximum=256):
+    if type(maximum) is not int or not 0<=maximum<=256:raise ValueError('Invalid budget')
+    rows=subscription_delivery_index(report);routes=dict(subscription_route(registry,event))
+    if rows.keys()!=routes.keys():raise ValueError('Route inventory mismatch')
+    failed=tuple(k for k,v in rows.items() if not v['ok'])
+    if len(failed)>maximum:raise ValueError('Retry budget exceeded')
+    return {k:routes[k] for k in failed}
+
+def subscription_retry_failed(registry,event,payload,report,*,actor,authorize,maximum=256):
+    from .orm_tools import sync_call
+    plan=subscription_retry_plan(registry,event,report,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,event,k) is not True for k in plan):raise PermissionError('Retry denied')
+    return subscription_delivery_merge(report,subscription_dispatch_isolated(plan,event,payload))
+
+def subscription_delivery_progress(before,retried):
+    merged=subscription_delivery_merge(before,retried)
+    return {'recovered':tuple(k for k in subscription_delivery_failures(before) if k in subscription_delivery_successes(merged)),'remaining':subscription_delivery_failures(merged)}
+
+def subscription_delivery_require_patterns(report,patterns):
+    rows=subscription_delivery_index(report)
+    if set(subscription_inventory(patterns))!=rows.keys():raise ValueError('Delivery inventory mismatch')
+    return rows
+
+def subscription_delivery_ratio(report):
+    from fractions import Fraction
+    rows=subscription_delivery_index(report)
+    return Fraction(sum(v['ok'] for v in rows.values()),len(rows)) if rows else None
+
+def subscription_delivery_require_ratio(report,minimum):
+    if type(minimum) not in (int,float) or not 0<=minimum<=1:raise ValueError('Invalid ratio')
+    ratio=subscription_delivery_ratio(report)
+    if ratio is None or ratio<minimum:raise RuntimeError('Delivery ratio too low')
+    return report
+
+def subscription_delivery_safe_document(report):
+    return tuple({'pattern':k,'ok':v['ok'],**({'error_type':v.get('error_type')} if not v['ok'] else {})} for k,v in subscription_delivery_index(report).items())
+
+def subscription_delivery_digest(report):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(subscription_delivery_safe_document(report),sort_keys=True).encode()).hexdigest()

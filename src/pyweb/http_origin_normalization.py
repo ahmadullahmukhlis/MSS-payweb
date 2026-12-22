@@ -76,3 +76,52 @@ def apply_cors_origin(response,value,allowed,*,credentials=False):
     for key,val in headers.items(): response.headers[key]=val
     if not credentials and "Access-Control-Allow-Credentials" in response.headers: del response.headers["Access-Control-Allow-Credentials"]
     return response
+
+def origin_policy(origins,*,require_https=True,credentials=False):
+    if type(require_https) is not bool or type(credentials) is not bool:raise ValueError('Invalid policy')
+    rows=origin_inventory(origins)
+    if not rows or require_https and any(not v.startswith('https://') for v in rows):raise ValueError('Invalid origins')
+    return {'origins':rows,'require_https':require_https,'credentials':credentials}
+
+def origin_policy_digest(policy):
+    import hashlib,json
+    row=origin_policy(**policy);row['origins']=sorted(row['origins'])
+    return hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+
+def origin_policy_verify(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(origin_policy_digest(policy),digest):raise ValueError('Policy mismatch')
+    return origin_policy(**policy)
+
+def origin_policy_require(value,policy):
+    return require_origin(value,origin_policy(**policy)['origins'])
+
+def origin_policy_apply(response,value,policy):
+    row=origin_policy(**policy)
+    return apply_cors_origin(response,value,row['origins'],credentials=row['credentials'])
+
+def origin_policy_changes(before,after):
+    a,b=map(lambda v:origin_policy(**v),(before,after))
+    return {'added':origin_difference(b['origins'],a['origins']),'removed':origin_difference(a['origins'],b['origins']),'credentials_changed':a['credentials']!=b['credentials'],'https_changed':a['require_https']!=b['require_https']}
+
+def origin_policy_restrict(before,after):
+    a,b=map(lambda v:origin_policy(**v),(before,after))
+    if origin_difference(b['origins'],a['origins']) or b['credentials'] and not a['credentials'] or a['require_https'] and not b['require_https']:raise ValueError('Origin policy expanded')
+    return b
+
+def origin_policy_dependency(policy):
+    from fastapi import Request,HTTPException
+    row=origin_policy(**policy)
+    def dependency(request:Request):
+        try:return origin_policy_require(origin_from_headers(request.headers.getlist('origin')),row)
+        except (ValueError,PermissionError):raise HTTPException(403,'Origin denied') from None
+    return dependency
+
+def origin_policy_report(policy,values):
+    row=origin_policy(**policy);values=origin_inventory(values)
+    return {'allowed':origin_intersection(values,row['origins']),'denied':origin_difference(values,row['origins'])}
+
+def origin_policy_require_batch(policy,values):
+    r=origin_policy_report(policy,values)
+    if r['denied']:raise PermissionError('Origin denied')
+    return r['allowed']

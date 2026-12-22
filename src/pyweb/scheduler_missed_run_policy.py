@@ -107,3 +107,53 @@ def backlog_batch_count(first,now,interval,*,batch_size):
 def backlog_recovery_report(first,now,interval,*,limit=100):
     plan=backlog_plan(first,now,interval,limit=limit)
     return {**plan,'resume':backlog_cursor(first,now,interval,limit=limit),'oldest_age':backlog_age(first,now,interval)}
+
+def backlog_recovery_policy(*,limit=100,maximum_age=None):
+    if type(limit) is not int or not 1<=limit<=10000 or maximum_age is not None and (not isinstance(maximum_age,timedelta) or maximum_age<timedelta(0)):raise ValueError('Invalid recovery policy')
+    return {'limit':limit,'maximum_age':maximum_age}
+
+def backlog_recovery_admit(first,now,interval,policy):
+    p=backlog_recovery_policy(**policy)
+    if p['maximum_age'] is not None and backlog_age(first,now,interval)>p['maximum_age']:raise RuntimeError('Backlog too old')
+    return missed_runs(first,now,interval,limit=p['limit'])
+
+def backlog_recovery_execute(first,now,interval,handler,save,*,policy):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(save):raise TypeError('Expected callbacks')
+    cursor=first.astimezone(timezone.utc);count=0
+    for instant in backlog_recovery_admit(first,now,interval,policy):
+        sync_call(handler,instant);cursor=instant+interval;sync_call(save,cursor);count+=1
+    return {'processed':count,'cursor':cursor}
+
+def backlog_cursor_document(cursor,interval):
+    missed_runs(cursor,cursor,interval,limit=1)
+    return {'cursor':cursor.astimezone(timezone.utc).isoformat(),'interval_us':interval//timedelta(microseconds=1)}
+
+def backlog_cursor_restore(document):
+    if not isinstance(document,dict) or set(document)!={'cursor','interval_us'} or type(document['interval_us']) is not int or document['interval_us']<1:raise ValueError('Invalid document')
+    cursor=datetime.fromisoformat(document['cursor']);interval=timedelta(microseconds=document['interval_us']);backlog_cursor_document(cursor,interval)
+    return cursor,interval
+
+def backlog_cursor_advance(document,processed):
+    cursor,interval=backlog_cursor_restore(document)
+    if type(processed) is not int or not 0<=processed<=10000:raise ValueError('Invalid progress')
+    return backlog_cursor_document(cursor+processed*interval,interval)
+
+def backlog_cursor_digest(document):
+    import hashlib,json
+    cursor,interval=backlog_cursor_restore(document)
+    return hashlib.sha256(json.dumps(backlog_cursor_document(cursor,interval),sort_keys=True).encode()).hexdigest()
+
+def backlog_cursor_verify(document,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(backlog_cursor_digest(document),digest):raise ValueError('Cursor mismatch')
+    return backlog_cursor_restore(document)
+
+def backlog_cursor_report(document,now):
+    cursor,interval=backlog_cursor_restore(document)
+    return {'cursor':cursor,'pending':backlog_count(cursor,now,interval),'age':backlog_age(cursor,now,interval)}
+
+def backlog_cursor_require_empty(document,now):
+    r=backlog_cursor_report(document,now)
+    if r['pending']:raise RuntimeError('Backlog remains')
+    return r

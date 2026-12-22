@@ -127,3 +127,48 @@ def unpadded_json(value,*,maximum=65536):
         if not math.isfinite(n): raise ValueError('Invalid number')
         return n
     return json.loads(unpadded_text(value,maximum=maximum),object_pairs_hook=pairs,parse_constant=reject,parse_float=finite)
+
+def payload_manifest(value,**options):
+    import hashlib
+    raw=decode_payload(value,**options)
+    return {'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+
+def payload_validate_manifest(manifest,*,maximum=65536):
+    import re
+    if type(maximum) is not int or not 0<=maximum<=16777216 or not isinstance(manifest,dict) or set(manifest)!={'bytes','sha256'} or type(manifest['bytes']) is not int or not 0<=manifest['bytes']<=maximum or not isinstance(manifest['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',manifest['sha256']): raise ValueError('Invalid manifest')
+    return dict(manifest)
+
+def payload_require_manifest(value,manifest,*,maximum=65536,urlsafe=False):
+    import hashlib,hmac
+    row=payload_validate_manifest(manifest,maximum=maximum);raw=decode_payload(value,maximum=row['bytes'],urlsafe=urlsafe)
+    if len(raw)!=row['bytes'] or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),row['sha256']): raise ValueError('Payload integrity mismatch')
+    return raw
+
+def payload_encode_document(data,*,maximum=65536,urlsafe=False):
+    value=encode_payload(data,maximum=maximum,urlsafe=urlsafe)
+    return {'value':value,'manifest':payload_manifest(value,maximum=maximum,urlsafe=urlsafe),'urlsafe':urlsafe}
+
+def payload_decode_document(document,*,maximum=65536):
+    if not isinstance(document,dict) or set(document)!={'value','manifest','urlsafe'} or type(document['urlsafe']) is not bool: raise ValueError('Invalid payload document')
+    return payload_require_manifest(document['value'],document['manifest'],maximum=maximum,urlsafe=document['urlsafe'])
+
+def payload_document_batch(documents,*,maximum=65536,max_total=1048576):
+    if not isinstance(documents,(tuple,list)) or len(documents)>100 or type(max_total) is not int or not 0<=max_total<=16777216: raise ValueError('Invalid batch')
+    rows=[];total=0
+    for v in documents:
+        raw=payload_decode_document(v,maximum=min(maximum,max_total-total));total+=len(raw);rows.append(raw)
+    return tuple(rows)
+
+def payload_document_text(document,**options):
+    return payload_decode_document(document,**options).decode('utf-8')
+
+def payload_document_json(document,**options):
+    from .http_json_body_strict import decode_strict_json
+    return decode_strict_json(payload_decode_document(document,**options),max_bytes=max(1,options.get('maximum',65536)))
+
+def payload_document_report(documents,**options):
+    rows=payload_document_batch(documents,**options)
+    return {'count':len(rows),'bytes':sum(map(len,rows))}
+
+def payload_document_transcode(document,*,urlsafe,maximum=65536):
+    return payload_encode_document(payload_decode_document(document,maximum=maximum),maximum=maximum,urlsafe=urlsafe)

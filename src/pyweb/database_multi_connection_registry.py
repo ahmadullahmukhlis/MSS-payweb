@@ -112,3 +112,61 @@ class Connections:
         for name,fn in callbacks.items():
             with self.transaction(name) as session: results[name]=sync_call(fn,session)
         return results
+
+def connection_selection(registry,names=None):
+    names=registry.names() if names is None else names
+    registry.require_connections(names)
+    if len(set(names))!=len(names): raise ValueError('Duplicate connection')
+    return tuple(names)
+
+def connection_require_dialect(registry,name,dialect):
+    if not isinstance(dialect,str) or not dialect: raise ValueError('Invalid dialect')
+    registry.require_connections([name])
+    if registry.connection(name).engine.dialect.name!=dialect: raise ValueError('Dialect mismatch')
+    return registry.connection(name)
+
+def connection_require_dialects(registry,expected):
+    if not isinstance(expected,dict) or len(expected)>100 or any(not isinstance(v,str) or not v for v in expected.values()): raise ValueError('Invalid dialect contract')
+    return {k:connection_require_dialect(registry,k,v) for k,v in expected.items()}
+
+def connection_default_contract(registry,*,name,dialect=None):
+    registry.require_connections([name])
+    if registry.default_name()!=name: raise ValueError('Default mismatch')
+    return registry.connection(name) if dialect is None else connection_require_dialect(registry,name,dialect)
+
+def connection_inventory_delta(before,after):
+    a,b=before.dialects(),after.dialects()
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])),'default_changed':before.default_name()!=after.default_name()}
+
+def connection_select_healthy(registry,*,names=None):
+    rows=registry.health_report(connection_selection(registry,names))
+    return tuple(k for k,v in rows.items() if v['healthy'] is True)
+
+def connection_require_quorum(registry,minimum,*,names=None):
+    names=connection_selection(registry,names)
+    if type(minimum) is not int or not 1<=minimum<=len(names): raise ValueError('Invalid quorum')
+    rows=connection_select_healthy(registry,names=names)
+    if len(rows)<minimum: raise RuntimeError('Connection quorum unavailable')
+    return rows
+
+def connection_probe_isolated(registry,probe,*,names=None):
+    from .orm_tools import sync_call
+    if not callable(probe): raise TypeError('Expected probe')
+    result={}
+    for name in connection_selection(registry,names):
+        try: result[name]={'healthy':sync_call(probe,registry.connection(name)) is True,'error_type':None}
+        except Exception as exc: result[name]={'healthy':False,'error_type':type(exc).__name__}
+    return result
+
+def connection_transaction_gate(registry,name,callback,*,dialect=None):
+    from .orm_tools import sync_call
+    if not callable(callback): raise TypeError('Expected callback')
+    registry.require_connections([name])
+    if dialect is not None: connection_require_dialect(registry,name,dialect)
+    registry.require_healthy([name])
+    with registry.transaction(name) as session: return sync_call(callback,session)
+
+def connection_require_inventory(registry,expected,*,default=None):
+    if not isinstance(expected,dict) or registry.dialects()!=expected: raise ValueError('Connection inventory mismatch')
+    if default is not None: connection_default_contract(registry,name=default)
+    return registry.connection_report()

@@ -65,3 +65,60 @@ def apply_link_header(response,links,**options):
     if "Link" in response.headers: raise ValueError("Link header already exists")
     response.headers["Link"]=link_header(normalized,**options)
     return response
+
+def resource_path_segments(segments):
+    from itertools import islice
+    from urllib.parse import quote
+    if isinstance(segments,(str,bytes)):raise ValueError("Expected segments")
+    rows=tuple(islice(segments,33))
+    if len(rows)>32 or any(not isinstance(v,str) or not v or v in (".","..") or "/" in v or "\\" in v or "%" in v or len(v)>256 or any(ord(c)<32 for c in v) for v in rows):raise ValueError("Invalid path segment")
+    return tuple(quote(v,safe="") for v in rows)
+
+def resource_url(origin,segments,*,query=()):
+    from urllib.parse import urlencode
+    from itertools import islice
+    from .http_forwarded_port import canonical_origin
+    base=canonical_origin(origin)
+    rows=tuple(islice(query,101))
+    if len(rows)>100 or any(not isinstance(v,(list,tuple)) or len(v)!=2 or any(not isinstance(x,str) or len(x)>512 for x in v) for v in rows):raise ValueError("Invalid query")
+    url=base.rstrip("/")+"/"+"/".join(resource_path_segments(segments))
+    if rows:url+="?"+urlencode(rows)
+    return link_urls({"self":url},https_only=True)["self"]
+
+def resource_link_contract(origin,relations):
+    if not isinstance(relations,dict) or len(relations)>20:raise ValueError("Invalid relations")
+    return link_same_origin({k:resource_url(origin,v) for k,v in relations.items()},origin,https_only=True)
+
+def resource_authorized_links(links,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=link_urls(links,https_only=True)
+    if actor is None or not callable(authorize):raise PermissionError("Links denied")
+    return {k:v for k,v in rows.items() if sync_call(authorize,actor,k,v) is True}
+
+def resource_link_required(links,required,*,actor,authorize):
+    return link_require(resource_authorized_links(links,actor=actor,authorize=authorize),*required)
+
+def resource_action_link(origin,collection,identity,action):
+    if not isinstance(collection,str) or not isinstance(action,str):raise ValueError("Invalid action")
+    return resource_url(origin,[collection,str(identity),action])
+
+def resource_link_response(data,links,*,actor,authorize):
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+    rows=resource_authorized_links(links,actor=actor,authorize=authorize)
+    response=JSONResponse(jsonable_encoder(link_document(data,rows)),headers={"Cache-Control":"no-store"})
+    if rows:apply_link_header(response,rows)
+    return response
+
+def resource_link_changes(previous,current):
+    a,b=link_urls(previous),link_urls(current)
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def resource_link_digest(links):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(link_urls(links),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def resource_link_confirm(links,expected):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(resource_link_digest(links),expected):raise ValueError("Link contract changed")
+    return link_urls(links)

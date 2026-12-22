@@ -59,13 +59,64 @@ class MailEnvelope:
 
 def canonical_mailbox(value):
     address=Address(addr_spec=mailbox(value))
-    return Address(username=address.username,domain=address.domain.encode("idna").decode("ascii").lower()).addr_spec
+    return Address(username=address.username,domain=address.domain.lower()).addr_spec
 
 def mailbox_domain(value):
     return Address(addr_spec=canonical_mailbox(value)).domain
 
+def mail_domain_inventory(domains):
+    from itertools import islice
+    import re
+    if isinstance(domains,(str,bytes)): raise ValueError('Expected domains')
+    rows=tuple(islice(domains,101))
+    if not 1<=len(rows)<=100 or any(not isinstance(v,str) or len(v)>253 or any(not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',label) for label in v.split('.')) for v in rows): raise ValueError('Invalid domains')
+    return tuple(dict.fromkeys(v.lower() for v in rows))
+
+def envelope_recipient_groups(envelope):
+    if not isinstance(envelope,MailEnvelope): raise TypeError('Expected envelope')
+    result={}
+    for v in envelope.recipients: result.setdefault(mailbox_domain(v),[]).append(v)
+    return {k:tuple(v) for k,v in result.items()}
+
+def envelope_require_domains(envelope,domains):
+    allowed=set(mail_domain_inventory(domains));groups=envelope_recipient_groups(envelope)
+    if not set(groups)<=allowed: raise PermissionError('Recipient domain denied')
+    return envelope
+
+def envelope_require_sender_domain(envelope,domains):
+    if not isinstance(envelope,MailEnvelope): raise TypeError('Expected envelope')
+    if mailbox_domain(envelope.sender) not in mail_domain_inventory(domains): raise PermissionError('Sender domain denied')
+    return envelope
+
+def envelope_domain_report(envelope,domains):
+    allowed=set(mail_domain_inventory(domains));groups=envelope_recipient_groups(envelope)
+    return {'domains':tuple(groups),'denied':tuple(k for k in groups if k not in allowed),'count':sum(map(len,groups.values()))}
+
 def envelope_canonical(envelope):
-    return MailEnvelope(canonical_mailbox(envelope.sender),tuple(canonical_mailbox(v) for v in envelope.recipients))
+    if not isinstance(envelope,MailEnvelope): raise TypeError('Expected envelope')
+    return MailEnvelope(canonical_mailbox(envelope.sender),tuple(dict.fromkeys(canonical_mailbox(v) for v in envelope.recipients)))
+
+def envelope_require_unique(envelope):
+    row=envelope_canonical(envelope)
+    if len(row.recipients)!=len(envelope.recipients): raise ValueError('Duplicate canonical recipients')
+    return row
+
+def envelope_authorized(envelope,*,actor,authorize,domains):
+    from .orm_tools import sync_call
+    row=envelope_require_domains(envelope_require_unique(envelope),domains)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in row.recipients): raise PermissionError('Envelope denied')
+    return row
+
+
+def canonical_idna_mailbox(value):
+    address=Address(addr_spec=mailbox(value))
+    return Address(username=address.username,domain=address.domain.encode("idna").decode("ascii").lower()).addr_spec
+
+def idna_mailbox_domain(value):
+    return Address(addr_spec=canonical_idna_mailbox(value)).domain
+
+def envelope_idna_canonical(envelope):
+    return MailEnvelope(canonical_idna_mailbox(envelope.sender),tuple(canonical_idna_mailbox(v) for v in envelope.recipients))
 
 def domain_policy(domains):
     from itertools import islice
@@ -83,30 +134,30 @@ def domain_policy(domains):
 
 def envelope_domain_groups(envelope):
     result={}
-    for address in envelope_canonical(envelope).recipients:result.setdefault(mailbox_domain(address),[]).append(address)
+    for address in envelope_idna_canonical(envelope).recipients:result.setdefault(idna_mailbox_domain(address),[]).append(address)
     return {k:tuple(v) for k,v in result.items()}
 
-def envelope_require_domains(envelope,allowed):
-    allowed=domain_policy(allowed);result=envelope_canonical(envelope)
+def envelope_require_idna_domains(envelope,allowed):
+    allowed=domain_policy(allowed);result=envelope_idna_canonical(envelope)
     if not set(result.recipient_domains())<=allowed:raise PermissionError("Recipient domain denied")
     return result
 
 def envelope_domain_batches(envelope,maximum=20):
-    result=envelope_canonical(envelope)
+    result=envelope_idna_canonical(envelope)
     if type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid batch size")
     return tuple(batch for rows in envelope_domain_groups(result).values() for batch in result.with_recipients(rows).split(maximum))
 
 def envelope_sender_policy(envelope,allowed):
-    result=envelope_canonical(envelope)
-    if mailbox_domain(result.sender) not in domain_policy(allowed):raise PermissionError("Sender domain denied")
+    result=envelope_idna_canonical(envelope)
+    if idna_mailbox_domain(result.sender) not in domain_policy(allowed):raise PermissionError("Sender domain denied")
     return result
 
 def envelope_delivery_report(envelope):
-    result=envelope_canonical(envelope)
+    result=envelope_idna_canonical(envelope)
     return {"recipient_count":result.recipient_count(),"domains":{k:len(v) for k,v in envelope_domain_groups(result).items()}}
 
 def envelope_authorized_route(envelope,*,actor,authorize,allowed):
     from .orm_tools import sync_call
-    result=envelope_require_domains(envelope,allowed)
+    result=envelope_require_idna_domains(envelope,allowed)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in result.recipients):raise PermissionError("Envelope denied")
     return result

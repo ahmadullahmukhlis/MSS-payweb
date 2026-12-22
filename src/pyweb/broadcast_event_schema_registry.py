@@ -97,3 +97,58 @@ class EventSchemas:
     def payload_size(self,event,payload):
         from .json_serialization import dumps
         return len(dumps({'event':event,'payload':self.validate(event,payload)}).encode())
+
+def versioned_event_registry(registries):
+    if not isinstance(registries,dict) or not 1<=len(registries)<=32 or any(type(k) is not int or k<1 or not isinstance(v,EventSchemas) for k,v in registries.items()):raise ValueError("Invalid registry")
+    return dict(registries)
+
+def versioned_event_validate(registries,version,event,payload):
+    rows=versioned_event_registry(registries)
+    if type(version) is not int or version not in rows:raise ValueError("Unknown version")
+    return {"version":version,"event":event,"payload":rows[version].validate(event,payload)}
+
+def versioned_event_document(registries,version,event,payload):
+    import json
+    row=versioned_event_validate(registries,version,event,payload)
+    return json.dumps(row,allow_nan=False,separators=(",",":"),ensure_ascii=False)
+
+def versioned_event_decode(registries,raw):
+    import json
+    if not isinstance(raw,str) or len(raw.encode())>1048576:raise ValueError("Invalid envelope")
+    def pairs(items):
+        result={}
+        for k,v in items:
+            if k in result:raise ValueError("Duplicate key")
+            result[k]=v
+        return result
+    row=json.loads(raw,object_pairs_hook=pairs)
+    if not isinstance(row,dict) or set(row)!={"version","event","payload"}:raise ValueError("Invalid envelope")
+    return versioned_event_validate(registries,**row)
+
+def versioned_event_publish(registries,transport,channel,version,event,payload,*,actor,authorize):
+    from .orm_tools import sync_call
+    row=versioned_event_validate(registries,version,event,payload)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,channel,event,version) is not True:raise PermissionError("Publication denied")
+    return checked_publish(transport,channel,event,{"version":version,"payload":row["payload"]},max_bytes=registries[version].max_bytes)
+
+def versioned_event_catalog(registries):
+    return {k:v.catalog() for k,v in versioned_event_registry(registries).items()}
+
+def versioned_event_changes(registries,previous,current):
+    rows=versioned_event_registry(registries)
+    return rows[previous].schema_changes(rows[current])
+
+def versioned_event_require_compatible(registries,previous,current):
+    report=versioned_event_changes(registries,previous,current)
+    if report["removed"] or report["changed"]:raise ValueError("Schema compatibility broken")
+    return report
+
+def versioned_event_latest(registries,event):
+    rows=versioned_event_registry(registries)
+    return max((k for k,v in rows.items() if v.has(event)),default=None)
+
+def versioned_event_dispatch(registries,raw,handlers):
+    from .orm_tools import sync_call
+    row=versioned_event_decode(registries,raw);key=(row["version"],row["event"])
+    if key not in handlers or not callable(handlers[key]):raise LookupError("Event handler unavailable")
+    return sync_call(handlers[key],row["payload"])

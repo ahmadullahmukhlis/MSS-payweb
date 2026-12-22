@@ -135,3 +135,54 @@ def recipient_dispatch_batches(recipients,*,authorize,dispatch,size=50,maximum=1
 def recipient_plan_digest(recipients,*,maximum=10000):
     from .json_serialization import json_digest
     return json_digest(list(recipient_inventory(recipients,maximum=maximum)))
+
+def recipient_checkpoint(recipients,offset=0,*,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    if type(offset) is not int or not 0<=offset<=len(rows): raise ValueError("Invalid offset")
+    return {"digest":recipient_plan_digest(rows,maximum=maximum),"offset":offset,"total":len(rows)}
+
+def recipient_validate_checkpoint(recipients,checkpoint,*,maximum=10000):
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={"digest","offset","total"} or type(checkpoint["total"]) is not int: raise ValueError("Invalid checkpoint")
+    expected=recipient_checkpoint(recipients,checkpoint["offset"],maximum=maximum)
+    if checkpoint!=expected: raise ValueError("Recipient inventory changed")
+    return expected
+
+def recipient_resume_checkpoint(recipients,checkpoint,*,size=50,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    state=recipient_validate_checkpoint(rows,checkpoint,maximum=maximum)
+    return recipient_batch_resume(rows,state["offset"],size=size,maximum=maximum)
+
+def recipient_checkpoint_advance(recipients,checkpoint,count,*,maximum=10000):
+    rows=recipient_inventory(recipients,maximum=maximum)
+    state=recipient_validate_checkpoint(rows,checkpoint,maximum=maximum)
+    if type(count) is not int or count<0: raise ValueError("Invalid count")
+    return recipient_checkpoint(rows,state["offset"]+count,maximum=maximum)
+
+def recipient_checkpoint_complete(recipients,checkpoint,*,maximum=10000):
+    state=recipient_validate_checkpoint(recipients,checkpoint,maximum=maximum)
+    return state["offset"]==state["total"]
+
+def recipient_require_complete(recipients,checkpoint,*,maximum=10000):
+    if not recipient_checkpoint_complete(recipients,checkpoint,maximum=maximum): raise ValueError("Recipient plan incomplete")
+    return True
+
+def recipient_require_authorized(recipients,authorize,*,maximum=10000):
+    plan=recipient_authorized_plan(recipients,authorize=authorize,maximum=maximum)
+    if plan["denied"]: raise PermissionError("Recipient denied")
+    return plan["allowed"]
+
+def recipient_require_domain_budget(recipients,limit,*,maximum=10000):
+    if type(limit) is not int or limit<1: raise ValueError("Invalid limit")
+    rows=recipient_inventory(recipients,maximum=maximum)
+    if any(n>limit for n in recipient_domain_counts(rows,maximum=maximum).values()): raise ValueError("Domain budget exceeded")
+    return rows
+
+def recipient_batch_budget(recipients,*,size=50,batches=100,maximum=10000):
+    if type(batches) is not int or batches<0: raise ValueError("Invalid batch budget")
+    groups=recipient_batches(recipients,size=size,maximum=maximum)
+    if len(groups)>batches: raise ValueError("Batch budget exceeded")
+    return groups
+
+def recipient_checkpoint_report(recipients,checkpoint,*,maximum=10000):
+    state=recipient_validate_checkpoint(recipients,checkpoint,maximum=maximum)
+    return {**state,"remaining":state["total"]-state["offset"],"complete":state["total"]==state["offset"]}
