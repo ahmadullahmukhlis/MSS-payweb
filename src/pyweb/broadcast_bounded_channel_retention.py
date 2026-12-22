@@ -112,3 +112,60 @@ def require_complete(result):
 
 def execute_report(bus,preview,**options):
     return retention_result(execute_retention(bus,preview,**options))
+
+def retention_preview_inventory(previews):
+    if not isinstance(previews,(list,tuple)) or not 1<=len(previews)<=100:raise ValueError('Invalid previews')
+    rows=tuple(validate_preview(v) for v in previews)
+    if len({v['channel'] for v in rows})!=len(rows) or sum(len(v['ids']) for v in rows)>10000:raise ValueError('Invalid selection inventory')
+    return rows
+
+def retention_inventory_report(previews):
+    rows=retention_preview_inventory(previews)
+    return {'channels':tuple(v['channel'] for v in rows),'selected':sum(len(v['ids']) for v in rows),'counts':{v['channel']:len(v['ids']) for v in rows}}
+
+def retention_inventory_require_budget(previews,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid budget')
+    rows=retention_preview_inventory(previews)
+    if sum(len(v['ids']) for v in rows)>maximum:raise ValueError('Retention budget exceeded')
+    return rows
+
+def retention_inventory_digest(previews):
+    import json,hashlib
+    rows=sorted(retention_preview_inventory(previews),key=lambda v:v['channel'])
+    return hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
+
+def retention_inventory_verify(previews,digest):
+    import hmac
+    rows=retention_preview_inventory(previews)
+    if not isinstance(digest,str) or not hmac.compare_digest(retention_inventory_digest(rows),digest):raise ValueError('Preview mismatch')
+    return rows
+
+def retention_inventory_authorize(previews,*,actor,authorize):
+    rows=retention_preview_inventory(previews)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v['channel'],'delete') is not True for v in rows):raise PermissionError('Retention denied')
+    return rows
+
+def retention_inventory_execute(bus,previews,digest,*,actor,authorize,confirmed,maximum):
+    if confirmed is not True:raise PermissionError('Confirmation required')
+    rows=retention_inventory_require_budget(retention_inventory_verify(previews,digest),maximum);rows=retention_inventory_authorize(rows,actor=actor,authorize=authorize)
+    with bus.db.transaction() as session:
+        result={}
+        for v in rows:
+            ids=v['ids'];count=0
+            if ids:count=session.execute(delete(Broadcast).where(Broadcast.id.in_(ids),Broadcast.channel==v['channel'],Broadcast.created<v['before'])).rowcount
+            if count!=len(ids):raise RuntimeError('Retention inventory changed')
+            result[v['channel']]={'selected':len(ids),'deleted':count}
+    return result
+
+def retention_inventory_changes(before,after):
+    a,b=({v['channel']:v for v in retention_preview_inventory(rows)} for rows in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def retention_inventory_results(results):
+    if not isinstance(results,dict) or len(results)>100 or any(not isinstance(k,str) or not k for k in results):raise ValueError('Invalid results')
+    return {**retention_summary(results.values()),'channels':len(results)}
+
+def retention_inventory_require_complete(results):
+    row=retention_inventory_results(results)
+    if row['remaining_selected']:raise RuntimeError('Retention incomplete')
+    return row
