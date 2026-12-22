@@ -158,3 +158,46 @@ def transport_cache_stale_if_error(response,metadata,now,*,shared=False):
     if result["state"]=="forbidden" or any(k in d for k in ("no-cache","must-revalidate")) or shared and any(k in d for k in ("proxy-revalidate","s-maxage")):return False
     limit=age_seconds(d.get("stale-if-error","0"))
     return 0<=result["age"]-result["lifetime"]<limit
+
+
+def corrected_age_entry(entry):
+    if not isinstance(entry,dict) or not {'date','request_time','response_time','age','max_age'}<=entry.keys() or not entry.keys()<={'date','request_time','response_time','age','max_age','stale_while_revalidate'}:raise ValueError('Invalid entry')
+    corrected_initial_age(entry['date'],entry['request_time'],entry['response_time'],entry['age']);freshness_remaining(entry['max_age'],0);freshness_remaining(entry.get('stale_while_revalidate',0),0)
+    return dict(entry)
+
+def corrected_age_at(entry,now):
+    r=corrected_age_entry(entry)
+    return current_age(r['date'],r['request_time'],r['response_time'],now,r['age'])
+
+def corrected_age_decision(entry,now):
+    r=corrected_age_entry(entry)
+    return cache_age_decision(r['max_age'],corrected_age_at(r,now),stale_while_revalidate=r.get('stale_while_revalidate',0))
+
+def corrected_age_deadline(entry):
+    from datetime import timedelta
+    r=corrected_age_entry(entry);initial=corrected_initial_age(r['date'],r['request_time'],r['response_time'],r['age'])
+    return r['response_time'].astimezone(timezone.utc)+timedelta(seconds=max(0,r['max_age']-initial))
+
+def corrected_age_inventory(entries,now):
+    if not isinstance(entries,dict) or len(entries)>1000:raise ValueError('Invalid entries')
+    return {k:corrected_age_decision(v,now) for k,v in entries.items()}
+
+def corrected_age_revalidate_keys(entries,now):
+    return tuple(k for k,v in corrected_age_inventory(entries,now).items() if v['revalidate'])
+
+def corrected_age_require_fresh(entry,now):
+    r=corrected_age_decision(entry,now)
+    if not r['fresh']:raise LookupError('Response stale')
+    return r
+
+def corrected_age_header(entry,now):
+    return age_header(int(corrected_age_at(entry,now)))
+
+def corrected_age_apply(response,entry,now):
+    response.headers['Age']=corrected_age_header(entry,now)
+    return response
+
+def corrected_age_summary(entries,now):
+    from collections import Counter
+    rows=corrected_age_inventory(entries,now)
+    return {'count':len(rows),'states':dict(Counter(v['state'] for v in rows.values()))}
