@@ -162,3 +162,58 @@ def page_merge_sequence(pages,*,key=None):
             seen.update(ids)
         result.extend(row['data'])
     return result
+
+def page_sequence_report(pages,*,key=None):
+    rows=page_merge_sequence(pages,key=key);first=validate_payload(pages[0]);last=validate_payload(pages[-1])
+    return {'items':rows,'first_page':first['current_page'],'last_page':last['current_page'],'total':first['total'],'complete':first['current_page']==1 and last['current_page']==last['last_page']}
+
+def page_sequence_require_complete(pages,*,key=None):
+    r=page_sequence_report(pages,key=key)
+    if not r['complete']:raise ValueError('Page sequence incomplete')
+    return r['items']
+
+def page_sequence_checkpoint(pages,*,key):
+    import hashlib,json
+    r=page_sequence_report(pages,key=key);ids=tuple(v[key] for v in r['items'])
+    return {'first_page':r['first_page'],'last_page':r['last_page'],'total':r['total'],'identities':ids,'digest':hashlib.sha256(json.dumps(r['items'],sort_keys=True,allow_nan=False).encode()).hexdigest()}
+
+def page_sequence_verify(pages,checkpoint,*,key):
+    row=page_sequence_checkpoint(pages,key=key)
+    if not isinstance(checkpoint,dict) or checkpoint!=row:raise ValueError('Page snapshot changed')
+    return row
+
+def page_sequence_continue(previous,current,*,key):
+    page_sequence_report(previous,key=key);page_merge_adjacent(previous[-1],current,key=key)
+    return page_sequence_report([*previous,current],key=key)
+
+def page_sequence_changes(previous,current,*,key):
+    a,b=({v[key]:v for v in page_sequence_report(rows,key=key)['items']} for rows in (previous,current))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def page_authorized_projection(payload,fields,*,actor,authorize):
+    from .orm_tools import sync_call
+    from .inertia_page_prop_projection import checked_projection
+    row=validate_payload(payload)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in row['data']):raise PermissionError('Page denied')
+    return map_items(row,lambda v:checked_projection(v,fields))
+
+def page_sequence_project(pages,fields,*,key=None):
+    page_sequence_report(pages,key=key)
+    return tuple(page_slice_fields(v,fields) for v in pages)
+
+def page_sequence_fetch(fetch,*,start=1,maximum=100,key=None):
+    from .orm_tools import sync_call
+    if not callable(fetch) or type(start) is not int or start<1 or type(maximum) is not int or not 1<=maximum<=100:raise ValueError('Invalid fetch policy')
+    rows=[]
+    for i in range(start,start+maximum):
+        row=require_full_page(sync_call(fetch,i))
+        if row['current_page']!=i:raise ValueError('Wrong page')
+        if rows:page_merge_adjacent(rows[-1],row,key=key)
+        rows.append(row)
+        if next_page(row) is None:break
+    return page_sequence_report(rows,key=key)
+
+def page_sequence_require_total(pages,expected,*,key=None):
+    r=page_sequence_report(pages,key=key)
+    if type(expected) is not int or expected<0 or r['total']!=expected:raise ValueError('Total changed')
+    return r
