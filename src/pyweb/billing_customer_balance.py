@@ -95,3 +95,47 @@ def type_totals(rows,*,currency):
 def reconciliation_report(balance,rows,*,currency):
     report=chain_totals(rows,currency=currency)
     return {**report,"matches":balance_matches(balance,rows,currency=currency),"by_type":type_totals(rows,currency=currency)}
+
+def balance_chain_window(rows,*,currency,start,end):
+    data=validate_chain(rows,currency=currency)
+    if type(start) is not int or type(end) is not int or not 0<=start<=end:raise ValueError('Invalid window')
+    return tuple(v for v in data if start<=v['created']<end)
+
+def balance_chain_window_report(rows,*,currency,start,end):
+    return chain_totals(balance_chain_window(rows,currency=currency,start=start,end=end),currency=currency)
+
+def balance_chain_append(previous,new,*,currency):
+    a,b=(validate_chain(v,currency=currency) for v in (previous,new))
+    return validate_chain((*a,*b),currency=currency)
+
+def balance_chain_checkpoint(rows,*,currency):
+    import hashlib,json
+    data=validate_chain(rows,currency=currency)
+    return {'currency':currency,'count':len(data),'last_id':data[-1]['id'] if data else None,'closing':data[-1]['ending_balance'] if data else None,'digest':hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()}
+
+def balance_chain_verify(rows,checkpoint,*,currency):
+    if checkpoint!=balance_chain_checkpoint(rows,currency=currency):raise ValueError('Balance checkpoint mismatch')
+    return validate_chain(rows,currency=currency)
+
+def balance_chain_reconcile_extension(previous,current,*,currency):
+    a,b=(validate_chain(v,currency=currency) for v in (previous,current))
+    if b[:len(a)]!=a:raise ValueError('History changed')
+    return b[len(a):]
+
+def balance_chain_require_opening(rows,expected,*,currency):
+    data=validate_chain(rows,currency=currency)
+    if not data or opening_balance(data[0])!=validate_amount(expected):raise ValueError('Opening balance mismatch')
+    return data
+
+def balance_chain_require_closing(rows,expected,*,currency):
+    data=validate_chain(rows,currency=currency)
+    if not data or data[-1]['ending_balance']!=validate_amount(expected):raise ValueError('Closing balance mismatch')
+    return data
+
+def balance_chain_reconcile_statement(rows,*,currency,opening,closing):
+    data=balance_chain_require_opening(rows,opening,currency=currency);balance_chain_require_closing(data,closing,currency=currency)
+    return chain_totals(data,currency=currency)
+
+def balance_chain_delta_report(previous,current,*,currency):
+    extension=balance_chain_reconcile_extension(previous,current,currency=currency)
+    return {'added':tuple(v['id'] for v in extension),'delta':sum(v['amount'] for v in extension),'statement':chain_totals(current,currency=currency)}
