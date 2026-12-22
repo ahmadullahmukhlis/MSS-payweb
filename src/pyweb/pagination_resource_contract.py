@@ -145,3 +145,53 @@ def page_install_route(app,path,fetch,serialize,authorize,current_user,**options
 def page_request_report(query,**options):
     values=page_query_options(query,**options)
     return {**values,"offset":page_offset(**values)}
+
+def page_sequence_metadata(resource):
+    if not isinstance(resource,dict) or not isinstance(resource.get('meta'),dict) or not isinstance(resource.get('data'),list): raise ValueError('Invalid resource')
+    m=resource['meta']; total,page,size=m['total'],m['current_page'],m['per_page']
+    checked_page_items(resource['data'],total=total,page=page,size=size,maximum_size=10000)
+    if m.get('last_page')!=page_count(total,size) or (m.get('from'),m.get('to'))!=item_bounds(total,page,size): raise ValueError('Invalid metadata')
+    return total,page,size
+
+def page_sequence_validate(resources,*,maximum_pages=100):
+    if type(maximum_pages) is not int or not 1<=maximum_pages<=1000: raise ValueError('Invalid page budget')
+    rows=tuple(islice(resources,maximum_pages+1))
+    if not rows or len(rows)>maximum_pages: raise ValueError('Invalid sequence length')
+    meta=[page_sequence_metadata(r) for r in rows]
+    total,start,size=meta[0]
+    if any(m!=(total,start+i,size) for i,m in enumerate(meta)): raise ValueError('Inconsistent page sequence')
+    return rows
+
+def page_sequence_items(resources):
+    return tuple(item for page in page_sequence_validate(resources) for item in page['data'])
+
+def page_sequence_identities(resources,identity):
+    if not callable(identity): raise TypeError('Expected identity')
+    keys=tuple(identity(x) for x in page_sequence_items(resources))
+    if None in keys or len(set(keys))!=len(keys): raise ValueError('Duplicate or missing identity')
+    return keys
+
+def page_sequence_complete(resources):
+    rows=page_sequence_validate(resources);total,start,size=page_sequence_metadata(rows[0])
+    return start==1 and len(rows)==page_count(total,size)
+
+def page_sequence_bounds(resources):
+    rows=page_sequence_validate(resources)
+    return rows[0]['meta']['from'],rows[-1]['meta']['to']
+
+def page_sequence_missing(resources):
+    rows=page_sequence_validate(resources);total,start,size=page_sequence_metadata(rows[0])
+    return {'before':start-1,'after':page_count(total,size)-start-len(rows)+1}
+
+def page_sequence_report(resources,identity):
+    rows=page_sequence_validate(resources);keys=page_sequence_identities(rows,identity)
+    return {'pages':len(rows),'items':len(keys),'complete':page_sequence_complete(rows),'missing':page_sequence_missing(rows)}
+
+def page_sequence_export(resources,identity):
+    rows=page_sequence_validate(resources);page_sequence_identities(rows,identity)
+    if not page_sequence_complete(rows): raise ValueError('Incomplete export')
+    return page_sequence_items(rows)
+
+def page_sequence_compare(before,after,identity):
+    a=set(page_sequence_identities(before,identity));b=set(page_sequence_identities(after,identity))
+    return {'added':b-a,'removed':a-b,'retained':a&b}
