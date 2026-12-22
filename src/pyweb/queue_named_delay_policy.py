@@ -192,3 +192,47 @@ def scheduled_authorized_batch(admission,actor,entries,*,session,now,authorize,m
 def scheduled_plan_fingerprint(plan):
     import json,hashlib
     return hashlib.sha256(json.dumps(plan,sort_keys=True,allow_nan=False,separators=(",",":")).encode()).hexdigest()
+
+
+def delay_registry_digest(rules):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(delay_registry_document(rules),sort_keys=True).encode()).hexdigest()
+
+def delay_registry_verify(rules,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(delay_registry_digest(rules),digest):raise ValueError('Policy mismatch')
+    return rules
+
+def delay_require_restriction(before,after):
+    a,b=map(delay_registry_document,(before,after))
+    if not b.keys()<=a.keys() or any(not delay_contains(before[k],after[k]) for k in b):raise ValueError('Policy expanded')
+    return after
+
+def delay_plan_slack(rules,requests):
+    return {k:rules[k].maximum-v for k,v in delay_plan(rules,requests).items()}
+
+def delay_plan_total(rules,requests):
+    return sum(delay_plan(rules,requests).values())
+
+def delay_plan_budget(rules,requests,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid budget')
+    rows=delay_plan(rules,requests)
+    if sum(rows.values())>maximum:raise ValueError('Delay budget exceeded')
+    return rows
+
+def delay_registry_select(rules,names):
+    delay_registry_document(rules)
+    if not isinstance(names,(list,tuple)) or len(names)>200 or not set(names)<=rules.keys():raise ValueError('Unknown rules')
+    return {k:rules[k] for k in names}
+
+def delay_registry_common(left,right):
+    delay_registry_document(left);delay_registry_document(right)
+    return {k:v for k in left.keys()&right.keys() if (v:=delay_intersection(left[k],right[k])) is not None}
+
+def delay_plan_order(rules,requests):
+    rows=delay_plan(rules,requests)
+    return tuple(sorted(rows,key=lambda k:(rows[k],k)))
+
+def delay_release_gate(before,after,requests):
+    delay_require_restriction(before,after)
+    return delay_plan(after,requests)
