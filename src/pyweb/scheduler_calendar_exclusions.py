@@ -110,3 +110,46 @@ class CalendarGuard:
     def run_at(self,now):
         from .orm_tools import sync_call
         return sync_call(self.callback) if self.permits(now) else None
+
+def calendar_first_permitted(guard,start,end):
+    rows=guard.permitted_dates(start,end)
+    return rows[0] if rows else None
+
+def calendar_last_permitted(guard,start,end):
+    rows=guard.permitted_dates(start,end)
+    return rows[-1] if rows else None
+
+def calendar_date_plan(guard,start,end):
+    from datetime import timedelta
+    guard.permitted_dates(start,end)
+    return tuple({'date':day,'allowed':guard.permits_date(day)} for i in range((end-start).days+1) for day in [start+timedelta(days=i)])
+
+def calendar_count_denied(guard,start,end):
+    return len(guard.denied_dates(start,end))
+
+def calendar_common_dates(guards,start,end):
+    rows=tuple(islice(guards,33))
+    if not rows or len(rows)>32 or any(not isinstance(v,CalendarGuard) for v in rows): raise ValueError('Invalid calendar inventory')
+    return tuple(day for day in rows[0].permitted_dates(start,end) if all(v.permits_date(day) for v in rows[1:]))
+
+def calendar_any_dates(guards,start,end):
+    rows=tuple(islice(guards,33))
+    if not rows or len(rows)>32 or any(not isinstance(v,CalendarGuard) for v in rows): raise ValueError('Invalid calendar inventory')
+    return tuple(sorted({day for v in rows for day in v.permitted_dates(start,end)}))
+
+def calendar_date_batches(guard,start,end,*,batch_size=30):
+    if type(batch_size) is not int or not 1<=batch_size<=366: raise ValueError('Invalid batch size')
+    rows=guard.permitted_dates(start,end)
+    return tuple(rows[i:i+batch_size] for i in range(0,len(rows),batch_size))
+
+def calendar_require_permitted(guard,day):
+    if not guard.permits_date(day): raise ValueError('Calendar date denied')
+    return day
+
+def calendar_plan_difference(before,after,start,end):
+    a,b=map(set,(before.permitted_dates(start,end),after.permitted_dates(start,end)))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+def calendar_plan_report(guard,start,end):
+    rows=calendar_date_plan(guard,start,end)
+    return {'total':len(rows),'permitted':sum(v['allowed'] for v in rows),'denied':sum(not v['allowed'] for v in rows)}
