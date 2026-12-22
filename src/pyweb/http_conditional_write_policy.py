@@ -150,3 +150,61 @@ def conditional_operation_report(operation,header,current):
     elif operation in ('update','delete'):status=conditional_update_status(header,current)
     else:raise ValueError('Invalid operation')
     return {'operation':operation,'allowed':status is None,'status':status}
+
+def conditional_header_value(headers,name):
+    values=headers.getlist(name)
+    if len(values)>1:raise HTTPException(400,"Ambiguous precondition")
+    return values[0] if values else None
+
+def conditional_write_admission(operation,headers,current):
+    if operation not in ("create","update","delete"):raise ValueError("Invalid operation")
+    header=conditional_header_value(headers,"if-none-match" if operation=="create" else "if-match")
+    if operation=="create":require_conditional_create(header,current)
+    else:require_conditional_update(header,current)
+    return current
+
+def conditional_write_apply(operation,headers,load,mutate):
+    from .orm_tools import sync_call
+    current=sync_call(load)
+    conditional_write_admission(operation,headers,current)
+    result=sync_call(mutate,current)
+    if not isinstance(result,dict) or result.get("applied") is not True:raise HTTPException(412,"Resource version changed")
+    return result
+
+def conditional_write_transaction(db,operation,headers,load,mutate):
+    from .orm_tools import sync_call
+    with db.transaction() as session:
+        return conditional_write_apply(operation,headers,lambda:sync_call(load,session),lambda current:sync_call(mutate,session,current))
+
+def conditional_write_authorized(operation,headers,load,mutate,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,operation) is not True:raise HTTPException(403,"Mutation denied")
+    return conditional_write_apply(operation,headers,load,mutate)
+
+def conditional_write_result(result):
+    if not isinstance(result,dict) or result.get("applied") is not True:raise ValueError("Invalid result")
+    tag=result.get("etag")
+    return {"Cache-Control":"no-store",**({"ETag":validate_strong_etag(tag)} if tag is not None else {})}
+
+def conditional_write_response(result,*,status=200):
+    from starlette.responses import Response,JSONResponse
+    headers=conditional_write_result(result)
+    if status==204:return Response(status_code=204,headers=headers)
+    if status not in (200,201,202):raise ValueError("Invalid status")
+    return JSONResponse(result.get("body"),status_code=status,headers=headers)
+
+def conditional_write_service(operation,load,mutate):
+    if operation not in ("create","update","delete") or not callable(load) or not callable(mutate):raise ValueError("Invalid mutation service")
+    return lambda headers:conditional_write_apply(operation,headers,load,mutate)
+
+def conditional_write_dependency(operation,load):
+    from fastapi import Request
+    from .orm_tools import sync_call
+    if operation not in ("create","update","delete") or not callable(load):raise ValueError("Invalid dependency")
+    def dependency(request:Request):return conditional_write_admission(operation,request.headers,sync_call(load,request))
+    return dependency
+
+def conditional_write_error(status):
+    from starlette.responses import JSONResponse
+    if status not in (400,403,412,428):raise ValueError("Invalid error")
+    return JSONResponse({"message":"Conditional mutation rejected"},status_code=status,headers={"Cache-Control":"no-store"})
