@@ -137,3 +137,43 @@ def named_suite_compare(previous,current):
 def named_suite_json(report):
     import json
     return json.dumps({"reports":{k:test_exit_report(v["exit_code"],v["duration_ms"]) for k,v in report["reports"].items()},"skipped":list(report["skipped"])},sort_keys=True)
+
+
+
+def named_suite_select(suites,names):
+    plan=named_suite_plan(suites)
+    return {name:plan[name] for name in dict.fromkeys(names)}
+
+
+def named_suite_execute(suites,*,runner,clock,fail_fast=False):
+    reports={}
+    for name,command in named_suite_commands(suites).items():
+        start=clock()
+        code=runner(command)
+        reports[name]=test_exit_report(code,max(0,round((clock()-start)*1000)))
+        if fail_fast and code!=0:
+            break
+    return reports
+
+def named_suite_pending(suites,reports):
+    return tuple(name for name in named_suite_plan(suites) if name not in reports)
+
+def named_suite_failed(reports):
+    return tuple(name for name,report in reports.items() if report["exit_code"]!=0)
+
+def named_suite_retry_plan(suites,reports):
+    return named_suite_select(suites,named_suite_failed(reports))
+
+def named_suite_budget(reports,*,maximum_ms):
+    if maximum_ms<0:
+        raise ValueError("negative budget")
+    elapsed=sum(report["duration_ms"] for report in reports.values())
+    return {"duration_ms":elapsed,"maximum_ms":maximum_ms,"within_budget":elapsed<=maximum_ms}
+
+def named_suite_require_complete(suites,reports):
+    if named_suite_pending(suites,reports) or named_suite_failed(reports) or set(reports)!=set(suites):
+        raise ValueError("suite execution incomplete or failed")
+    return reports
+
+def named_suite_summary(suites,reports):
+    return {"planned":len(named_suite_plan(suites)),"executed":len(reports),"failed":named_suite_failed(reports),"pending":named_suite_pending(suites,reports)}
