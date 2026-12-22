@@ -58,3 +58,51 @@ class JitteredCache:
     def ttl_samples(self,ttl,count):
         if type(count) is not int or not 1<=count<=1000:raise ValueError("Invalid sample count")
         return tuple(self.sample_ttl(ttl) for _ in range(count))
+
+def jitter_stable_ttl(cache,key,ttl,*,salt="default"):
+    import hashlib,json
+    if not isinstance(key,str) or not key or len(key)>1024 or not isinstance(salt,str) or not 1<=len(salt)<=128:raise ValueError("Invalid jitter key")
+    low,high=cache.ttl_bounds(ttl)
+    digest=hashlib.sha256(json.dumps([salt,key],separators=(",",":")).encode()).digest()
+    return high-int.from_bytes(digest[:8],"big")%(high-low+1)
+
+def jitter_stable_plan(cache,ttls,*,salt="default"):
+    if not isinstance(ttls,dict) or len(ttls)>1000:raise ValueError("Invalid plan")
+    return {k:jitter_stable_ttl(cache,k,v,salt=salt) for k,v in ttls.items()}
+
+def jitter_stable_put(cache,key,value,ttl,*,salt="default"):
+    effective=jitter_stable_ttl(cache,key,ttl,salt=salt)
+    cache.cache.put(key,value,effective)
+    return effective
+
+def jitter_stable_batch(cache,values,*,salt="default"):
+    if not isinstance(values,dict) or len(values)>1000:raise ValueError("Invalid batch")
+    plan=jitter_stable_plan(cache,{k:v[1] for k,v in values.items()},salt=salt)
+    for k,ttl in plan.items():cache.cache.put(k,values[k][0],ttl)
+    return plan
+
+def jitter_plan_histogram(plan):
+    from collections import Counter
+    if not isinstance(plan,dict) or any(type(v) is not int or v<1 for v in plan.values()):raise ValueError("Invalid plan")
+    return dict(sorted(Counter(plan.values()).items()))
+
+def jitter_plan_peak(plan):
+    return max(jitter_plan_histogram(plan).values(),default=0)
+
+def jitter_plan_report(plan):
+    return {"keys":len(plan),"minimum":min(plan.values(),default=None),"maximum":max(plan.values(),default=None),"peak":jitter_plan_peak(plan)}
+
+def jitter_plan_require_peak(plan,maximum):
+    if type(maximum) is not int or maximum<1:raise ValueError("Invalid peak")
+    if jitter_plan_peak(plan)>maximum:raise RuntimeError("Expiry concentration exceeded")
+    return plan
+
+def jitter_refresh_candidates(plan,*,now,created,within=30):
+    if any(type(v) is not int or v<0 for v in (now,created,within)) or now<created:raise ValueError("Invalid window")
+    jitter_plan_histogram(plan)
+    return tuple(k for k,v in sorted(plan.items(),key=lambda row:row[1]) if created+v<=now+within)
+
+def jitter_authorized_batch(cache,values,*,actor,authorize,salt="default"):
+    from .orm_tools import sync_call
+    if not isinstance(values,dict) or actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in values):raise PermissionError("Cache write denied")
+    return jitter_stable_batch(cache,values,salt=salt)

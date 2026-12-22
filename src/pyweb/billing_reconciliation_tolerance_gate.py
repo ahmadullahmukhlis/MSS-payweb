@@ -79,3 +79,56 @@ def gate_aggregate_remaining(report,aggregate_tolerances):
 
 def gate_summary(report):
     return {'references':gate_reference_count(report),'exceptions':gate_exception_count(report),'rejected':len(report['rejected']),'ready':report['ready']}
+
+def reconciliation_review_policy(tolerances,aggregate_tolerances):
+    individual=tolerance_policy(tolerances)
+    if not isinstance(aggregate_tolerances,dict) or aggregate_tolerances.keys()!=individual.keys() or any(type(v) is not int or not 0<=v<=10**19 for v in aggregate_tolerances.values()):raise ValueError("Invalid aggregate policy")
+    return {"tolerances":individual,"aggregate_tolerances":dict(aggregate_tolerances)}
+
+def reconciliation_review_rows(expected,actual,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid budget")
+    left=tuple(islice(expected,maximum+1));right=tuple(islice(actual,maximum+1))
+    if len(left)>maximum or len(right)>maximum:raise ValueError("Ledger inventory exceeded")
+    result=reconcile(left,right)
+    return tuple({"reference":r["reference"],"expected":r["expected"],"actual":r["actual"]} for r in result["exceptions"])
+
+def reconciliation_exception_kind(row):
+    a,b=row["expected"],row["actual"]
+    if a is None:return "unexpected"
+    if b is None:return "missing"
+    return "currency" if a[0]!=b[0] else "amount"
+
+def reconciliation_exception_counts(rows):
+    from collections import Counter
+    return dict(Counter(reconciliation_exception_kind(r) for r in rows))
+
+def reconciliation_review_preview(expected,actual,policy,*,maximum=1000):
+    policy=reconciliation_review_policy(**policy)
+    left=tuple(islice(expected,maximum+1));right=tuple(islice(actual,maximum+1))
+    report=cumulative_reconciliation_gate(left,right,**policy,maximum=maximum)
+    rows=reconciliation_review_rows(left,right,maximum=maximum)
+    return {"gate":report,"exceptions":rows,"policy":policy}
+
+def reconciliation_review_digest(preview):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(preview,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def reconciliation_review_confirm(expected,actual,policy,digest,*,maximum=1000):
+    import hmac
+    result=reconciliation_review_preview(expected,actual,policy,maximum=maximum)
+    if not isinstance(digest,str) or not digest.isascii() or not hmac.compare_digest(reconciliation_review_digest(result),digest):raise ValueError("Reconciliation changed")
+    return result
+
+def reconciliation_review_authorize(preview,*,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,deepcopy(preview)) is not True:raise PermissionError("Review denied")
+    return preview
+
+def reconciliation_review_release(preview,*,actor,authorize):
+    result=reconciliation_review_authorize(preview,actor=actor,authorize=authorize)
+    if not result["gate"]["ready"]:raise RuntimeError("Unresolved reconciliation exceptions")
+    return {"digest":reconciliation_review_digest(result),"summary":gate_summary(result["gate"])}
+
+def reconciliation_review_report(preview):
+    return {**gate_summary(preview["gate"]),"kinds":reconciliation_exception_counts(preview["exceptions"]),"digest":reconciliation_review_digest(preview)}

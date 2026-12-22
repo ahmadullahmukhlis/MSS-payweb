@@ -87,3 +87,63 @@ def coalesced_dispatch(records,send,*,authorize,**options):
     for row in coalesced_records(records,**options):
         if sync_call(authorize,row['key'],dict(row['record'])) is True: result.append(sync_call(send,dict(row['record'])))
     return tuple(result)
+
+def coalescing_window_seconds(seconds):
+    if type(seconds) is not int or not 1<=seconds<=86400:raise ValueError("Invalid window")
+    return seconds
+
+def coalescing_timed_inventory(records,*,timestamp="created_at",maximum=10000):
+    from datetime import datetime,timezone
+    rows=coalescing_inventory(records,maximum=maximum)
+    for r in rows:
+        value=r.get(timestamp)
+        if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError("Aware timestamp required")
+        r[timestamp]=value.astimezone(timezone.utc)
+    return rows
+
+def coalescing_window_groups(records,*,seconds=60,timestamp="created_at",key_fields=("recipient","topic"),maximum=10000):
+    from datetime import timedelta
+    seconds=coalescing_window_seconds(seconds)
+    rows=coalescing_timed_inventory(records,timestamp=timestamp,maximum=maximum)
+    groups=[]
+    for key,indices in coalesce_notifications(rows,key_fields=key_fields,maximum=maximum):
+        current=[];start=None
+        for i in sorted(indices,key=lambda i:(rows[i][timestamp],i)):
+            stamp=rows[i][timestamp]
+            if start is None or stamp>=start+timedelta(seconds=seconds):
+                if current:groups.append((key,tuple(current)))
+                start=stamp;current=[]
+            current.append(i)
+        if current:groups.append((key,tuple(current)))
+    return tuple(groups)
+
+def coalescing_window_plan(records,*,keep="last",timestamp="created_at",maximum=10000,**options):
+    if keep not in ("first","last"):raise ValueError("Invalid selection")
+    rows=coalescing_timed_inventory(records,timestamp=timestamp,maximum=maximum)
+    return tuple({"key":k,"count":len(ids),"first":rows[ids[0]][timestamp],"last":rows[ids[-1]][timestamp],"record":rows[ids[0 if keep=="first" else -1]]} for k,ids in coalescing_window_groups(rows,timestamp=timestamp,maximum=maximum,**options))
+
+def coalescing_window_report(records,**options):
+    rows=coalescing_window_plan(records,**options);total=sum(v["count"] for v in rows)
+    return {"input":total,"deliveries":len(rows),"saved":total-len(rows)}
+
+def coalescing_window_due(records,now,*,seconds=60,**options):
+    from datetime import timedelta
+    if now.utcoffset() is None:raise ValueError("Timezone required")
+    return tuple(r for r in coalescing_window_plan(records,seconds=seconds,**options) if r["first"]+timedelta(seconds=seconds)<=now)
+
+def coalescing_window_waiting(records,now,*,seconds=60,**options):
+    from datetime import timedelta
+    if now.utcoffset() is None:raise ValueError("Timezone required")
+    return tuple(r for r in coalescing_window_plan(records,seconds=seconds,**options) if r["first"]+timedelta(seconds=seconds)>now)
+
+def coalescing_window_deadline(row,seconds):
+    from datetime import timedelta
+    return row["first"]+timedelta(seconds=coalescing_window_seconds(seconds))
+
+def coalescing_window_dispatch(records,now,send,*,authorize,seconds=60,**options):
+    from .orm_tools import sync_call
+    if not callable(send) or not callable(authorize):raise TypeError("Expected callbacks")
+    return tuple(sync_call(send,dict(r["record"])) for r in coalescing_window_due(records,now,seconds=seconds,**options) if sync_call(authorize,r["key"],dict(r["record"])) is True)
+
+def coalescing_window_next(records,now,*,seconds=60,**options):
+    return min((coalescing_window_deadline(r,seconds) for r in coalescing_window_waiting(records,now,seconds=seconds,**options)),default=None)

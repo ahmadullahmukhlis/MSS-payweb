@@ -163,3 +163,48 @@ def fanout_channel_limits(entries,policy,limits):
     counts=batch_summary(rows)["channels"]
     if any(n>limits.get(k,0) for k,n in counts.items()):raise ValueError("Channel budget exceeded")
     return rows
+
+def broadcast_publication_plan(entries,*,maximum=100,max_total=1048576):
+    rows=prepare_batch(entries,max_events=maximum,max_total=max_total)
+    return tuple({"channel":r["channel"],"payload":r["payload"]} for r in rows)
+
+def broadcast_plan_digest(plan):
+    import hashlib
+    return hashlib.sha256(json.dumps(plan,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+def broadcast_plan_authorize(plan,*,actor,authorize):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["channel"],deepcopy(r["payload"])) is not True for r in plan):raise PermissionError("Broadcast denied")
+    return plan
+
+def broadcast_plan_confirm(entries,expected,*,maximum=100,max_total=1048576):
+    import hmac
+    rows=broadcast_publication_plan(entries,maximum=maximum,max_total=max_total)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(broadcast_plan_digest(rows),expected):raise ValueError("Broadcast plan changed")
+    return rows
+
+def broadcast_checkpoint_publish(session,entries,expected,*,actor,authorize,maximum=100,max_total=1048576):
+    require_transaction(session)
+    rows=broadcast_plan_authorize(broadcast_plan_confirm(entries,expected,maximum=maximum,max_total=max_total),actor=actor,authorize=authorize)
+    with session.begin_nested():
+        return tuple(publish_in_transaction(session,r["channel"],r["payload"]) for r in rows)
+
+def broadcast_checkpoint_transaction(db,entries,expected,*,actor,authorize,**limits):
+    with db.transaction() as session:return broadcast_checkpoint_publish(session,entries,expected,actor=actor,authorize=authorize,**limits)
+
+def broadcast_checkpoint_report(plan,ids):
+    if not isinstance(ids,(list,tuple)) or len(ids)!=len(plan) or len(set(ids))!=len(ids) or any(type(i) is not int or i<1 for i in ids):raise ValueError("Invalid publication IDs")
+    return {"digest":broadcast_plan_digest(plan),"count":len(ids),"publications":tuple({"id":i,"channel":r["channel"]} for i,r in zip(ids,plan))}
+
+def broadcast_plan_channel_counts(plan):
+    from collections import Counter
+    return dict(Counter(r["channel"] for r in plan))
+
+def broadcast_plan_filter(plan,channels):
+    if not isinstance(channels,(list,tuple,set,frozenset)):raise ValueError("Invalid channel filter")
+    return tuple(r for r in plan if r["channel"] in channels)
+
+def broadcast_checkpoint_service(db,authorize):
+    if not callable(authorize):raise TypeError("Expected policy")
+    return lambda actor,entries,digest:broadcast_checkpoint_transaction(db,entries,digest,actor=actor,authorize=authorize)

@@ -130,3 +130,53 @@ def identity_scope_props(principal,fields,permissions,authorize,props=None):
     rights=identity_permissions(principal,permissions,authorize)
     if any(not key(k) for k in rights): raise ValueError('Invalid permission prop')
     return {**result,'permissions':rights}
+
+def identity_projection_policy(fields,*,max_bytes=16384):
+    names=validate_fields(fields)
+    validate_identity({},max_bytes=max_bytes)
+    return {'fields':names,'max_bytes':max_bytes}
+
+def identity_policy_project(principal,policy):
+    if not isinstance(policy,dict) or set(policy)!={'fields','max_bytes'}:raise ValueError('Invalid policy')
+    p=identity_projection_policy(**policy)
+    if principal is None:return None
+    return validate_identity(project_identity(principal,p['fields']),max_bytes=p['max_bytes'])
+
+def identity_policy_provider(policy,lookup):
+    from .orm_tools import sync_call
+    p=identity_projection_policy(**policy)
+    if not callable(lookup):raise TypeError('Expected lookup')
+    def provider(request):return {'auth':{'user':identity_policy_project(sync_call(lookup,request),p)}}
+    return provider
+
+def identity_require_fields(identity,fields):
+    row=validate_identity(identity)
+    if not set(validate_fields(fields))<=row.keys():raise ValueError('Missing identity field')
+    return row
+
+def identity_require_types(identity,types):
+    row=validate_identity(identity)
+    if not isinstance(types,dict) or not types or any(k not in row or v not in (str,int,float,bool,type(None)) for k,v in types.items()):raise ValueError('Invalid field types')
+    if any(type(row[k]) is not v for k,v in types.items()):raise ValueError('Identity type mismatch')
+    return row
+
+def identity_projection_changes(previous,current,policy):
+    a=identity_policy_project(previous,policy) or {};b=identity_policy_project(current,policy) or {}
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if type(a[k]) is not type(b[k]) or a[k]!=b[k]))}
+
+def identity_policy_props(principal,policy,props=None):
+    return combine_props(props,{'auth':{'user':identity_policy_project(principal,policy)}})
+
+def identity_policy_render(inertia,request,component,*,principal,policy,authorize,props=None,**options):
+    from .orm_tools import sync_call
+    if principal is None or not callable(authorize) or sync_call(authorize,request,principal,component) is not True:raise PermissionError('Page denied')
+    return inertia.render(request,component,identity_policy_props(principal,policy,props),**options)
+
+def identity_policy_fingerprint(principal,policy):
+    import hashlib,json
+    row=identity_policy_project(principal,policy)
+    return hashlib.sha256(json.dumps(row,sort_keys=True,allow_nan=False,separators=(',',':')).encode()).hexdigest()
+
+def identity_policy_require_unchanged(previous,current,policy):
+    if any(identity_projection_changes(previous,current,policy).values()):raise ValueError('Identity projection changed')
+    return identity_policy_project(current,policy)
