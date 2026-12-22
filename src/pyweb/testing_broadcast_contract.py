@@ -64,3 +64,48 @@ def broadcast_checkpoint(bus,channel,after=0):
 def assert_unique_broadcast_ids(bus,channel,after=0):
     ids=broadcast_ids(bus,channel,after)
     if len(ids)!=len(set(ids)):raise AssertionError("Duplicate broadcast identifiers")
+
+def broadcast_complete_rows(bus,channel,after=0,*,max_pages=10):
+    return tuple(broadcast_rows(bus,channel,after,max_pages=max_pages))
+
+def broadcast_complete_payloads(bus,channel,after=0,*,max_pages=10):
+    return tuple(v['payload'] for v in broadcast_complete_rows(bus,channel,after,max_pages=max_pages))
+
+def broadcast_complete_ids(bus,channel,after=0,*,max_pages=10):
+    return tuple(v['id'] for v in broadcast_complete_rows(bus,channel,after,max_pages=max_pages))
+
+def assert_complete_sequence(bus,channel,expected,after=0,*,max_pages=10):
+    if not isinstance(expected,(list,tuple)) or len(expected)>10000: raise ValueError('Invalid expected sequence')
+    actual=broadcast_complete_payloads(bus,channel,after,max_pages=max_pages)
+    if actual!=tuple(expected): raise AssertionError('Unexpected broadcast sequence')
+    return actual
+
+def assert_complete_absence(bus,channel,predicate,after=0,*,max_pages=10):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    rows=broadcast_complete_rows(bus,channel,after,max_pages=max_pages)
+    if any(sync_call(predicate,v['payload']) is True for v in rows): raise AssertionError('Unexpected matching broadcast')
+    return True
+
+def broadcast_complete_checkpoint(bus,channel,after=0,*,max_pages=10):
+    rows=broadcast_complete_ids(bus,channel,after,max_pages=max_pages)
+    return rows[-1] if rows else after
+
+def broadcast_complete_matches(bus,channel,predicate,after=0,*,max_pages=10):
+    from .orm_tools import sync_call
+    if not callable(predicate): raise TypeError('Expected predicate')
+    return tuple(v['id'] for v in broadcast_complete_rows(bus,channel,after,max_pages=max_pages) if sync_call(predicate,v['payload']) is True)
+
+def assert_broadcast_match_count(bus,channel,predicate,count,after=0,*,max_pages=10):
+    if type(count) is not int or count<0: raise ValueError('Invalid count')
+    rows=broadcast_complete_matches(bus,channel,predicate,after,max_pages=max_pages)
+    if len(rows)!=count: raise AssertionError('Unexpected matching count')
+    return rows
+
+def broadcast_channel_report(bus,channel,after=0,*,max_pages=10):
+    rows=broadcast_complete_rows(bus,channel,after,max_pages=max_pages)
+    return {'channel':channel,'count':len(rows),'first':rows[0]['id'] if rows else None,'last':rows[-1]['id'] if rows else None}
+
+def broadcast_channels_report(bus,channels,*,max_pages=10):
+    if not isinstance(channels,(list,tuple)) or not 1<=len(channels)<=100 or any(not isinstance(v,str) or not v for v in channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channels')
+    return {k:broadcast_channel_report(bus,k,max_pages=max_pages) for k in channels}
