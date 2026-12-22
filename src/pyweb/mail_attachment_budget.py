@@ -180,3 +180,51 @@ def attach_stream_batch(message,entries,*,maximum=10485760,count_limit=20):
     slots=attachment_remaining_count(message,maximum=maximum,count_limit=count_limit)
     if slots<1:raise ValueError("No attachment capacity")
     return attach_unique(message,attachment_stream_batch(entries,maximum=remaining,count_limit=slots),maximum=maximum,count_limit=count_limit)
+
+
+def attachment_scan_policy(scanner,*,maximum=10485760,count_limit=20):
+    if not callable(scanner) or type(maximum) is not int or not 1<=maximum<=104857600 or type(count_limit) is not int or not 1<=count_limit<=100:raise ValueError("Invalid scan policy")
+    return {"scanner":scanner,"maximum":maximum,"count_limit":count_limit}
+
+def attachment_scan_selection(attachments,policy):
+    policy=attachment_scan_policy(**policy)
+    rows=require_unique_attachments(attachments,maximum=policy["count_limit"])
+    if sum(len(v.content) for v in rows)>policy["maximum"]:raise ValueError("Attachment budget exceeded")
+    return rows
+
+def attachment_scan_results(attachments,policy):
+    from .orm_tools import sync_call
+    rows=attachment_scan_selection(attachments,policy)
+    return {v.filename:sync_call(policy["scanner"],v) is True for v in rows}
+
+def attachment_require_scan(attachments,policy):
+    rows=attachment_scan_selection(attachments,policy)
+    if not all(attachment_scan_results(rows,policy).values()):raise PermissionError("Attachment scan rejected")
+    return rows
+
+def attachment_scan_attach(message,attachments,policy):
+    rows=attachment_require_scan(attachments,policy)
+    return attach_unique(message,rows,maximum=policy["maximum"],count_limit=policy["count_limit"])
+
+def attachment_scan_message(message,policy):
+    rows=attachment_inventory(message,count_limit=policy["count_limit"],maximum=policy["maximum"])
+    return attachment_scan_results(rows,policy)
+
+def attachment_scan_report(attachments,policy):
+    rows=attachment_scan_selection(attachments,policy);results=attachment_scan_results(rows,policy)
+    return {"accepted":tuple(k for k,v in results.items() if v),"rejected":tuple(k for k,v in results.items() if not v),"bytes":sum(len(v.content) for v in rows)}
+
+def attachment_scan_authorized(attachments,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=attachment_scan_selection(attachments,policy)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,attachment_metadata(v)) is not True for v in rows):raise PermissionError("Attachment denied")
+    return attachment_require_scan(rows,policy)
+
+def attachment_scan_manifest(attachments,policy):
+    rows=attachment_require_scan(attachments,policy)
+    return attachment_digest_map(rows)
+
+def attachment_scan_confirm(message,attachments,policy,expected):
+    rows=attachment_scan_selection(attachments,policy)
+    if not attachment_verify_manifest(rows,expected):raise ValueError("Attachment changed")
+    return attachment_scan_attach(message,rows,policy)
