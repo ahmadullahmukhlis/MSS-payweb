@@ -185,3 +185,54 @@ def scenario_assert_distinct_header(responses,name):
     values=tuple(r.headers.get(name) for r in responses)
     if None in values or len(set(values))!=len(values):raise AssertionError('Header missing or duplicated')
     return values
+
+def response_header_values(responses,name):
+    if not isinstance(name,str) or not name: raise ValueError('Invalid header')
+    return tuple(v.headers.get(name) for v in responses)
+
+def scenario_assert_header_sequence(responses,name,expected):
+    actual=response_header_values(responses,name)
+    if actual!=tuple(expected): raise AssertionError('Header sequence mismatch')
+    return actual
+
+def scenario_assert_body_budget(responses,maximum):
+    if type(maximum) is not int or maximum<0: raise ValueError('Invalid budget')
+    rows=tuple(responses)
+    if sum(len(v.content) for v in rows)>maximum: raise AssertionError('Response budget exceeded')
+    return rows
+
+def scenario_assert_json_fields(responses,fields):
+    if not isinstance(fields,(list,tuple)) or len(fields)>100 or any(not isinstance(k,str) for k in fields): raise ValueError('Invalid fields')
+    rows=tuple(responses)
+    for response in rows:
+        value=response.json()
+        if not isinstance(value,dict) or not set(fields)<=value.keys(): raise AssertionError('Missing response fields')
+    return rows
+
+def scenario_assert_unique_json(responses,field):
+    rows=scenario_assert_json_fields(responses,[field]);values=tuple(v.json()[field] for v in rows)
+    if any(type(v) not in (str,int) for v in values) or len(set(values))!=len(values): raise AssertionError('Non-unique response identities')
+    return values
+
+def scenario_assert_no_redirects(responses):
+    rows=tuple(responses)
+    if any(300<=v.status_code<400 for v in rows): raise AssertionError('Unexpected redirect')
+    return rows
+
+def scenario_assert_status_budget(responses,*,maximum_errors=0):
+    if type(maximum_errors) is not int or maximum_errors<0: raise ValueError('Invalid error budget')
+    rows=tuple(responses)
+    if sum(v.status_code>=400 for v in rows)>maximum_errors: raise AssertionError('Error budget exceeded')
+    return rows
+
+def scenario_response_summary(responses):
+    rows=tuple(responses)
+    return {**response_report(rows),'successes':sum(v.is_success for v in rows),'redirects':sum(300<=v.status_code<400 for v in rows),'errors':sum(v.status_code>=400 for v in rows)}
+
+async def execute_scenario_budgeted(app,rows,*,maximum_body_bytes,**options):
+    responses=await execute_payload_checked(app,rows,**options)
+    return scenario_assert_body_budget(responses,maximum_body_bytes)
+
+async def execute_scenario_json_contract(app,rows,*,fields,**options):
+    responses=await execute_payload_checked(app,rows,**options)
+    return scenario_assert_json_fields(responses,fields)
