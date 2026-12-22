@@ -108,3 +108,60 @@ def page_require_complete_inventory(pages,**options):
     result=page_merge_metadata(pages,**options)
     if result['next_cursor'] is not None: raise ValueError('Incomplete inventory')
     return result['items']
+
+def record_checkpoint(collection,after=""):
+    if not isinstance(collection,str) or not 1<=len(collection)<=120 or not isinstance(after,str) or len(after)>180:raise ValueError("Invalid checkpoint")
+    return {"collection":collection,"after":after}
+
+def record_checkpoint_document(checkpoint):
+    import json
+    if not isinstance(checkpoint,dict) or set(checkpoint)!={"collection","after"}:raise ValueError("Invalid checkpoint")
+    return json.dumps(record_checkpoint(**checkpoint),sort_keys=True,separators=(",",":"))
+
+def record_checkpoint_digest(checkpoint):
+    import hashlib
+    return hashlib.sha256(record_checkpoint_document(checkpoint).encode()).hexdigest()
+
+def record_checkpoint_parse(raw,collection):
+    import json
+    if not isinstance(raw,str) or len(raw)>2048:raise ValueError("Invalid checkpoint document")
+    row=json.loads(raw)
+    if not isinstance(row,dict) or set(row)!={"collection","after"}:raise ValueError("Invalid checkpoint")
+    row=record_checkpoint(**row)
+    if row["collection"]!=collection:raise PermissionError("Checkpoint collection mismatch")
+    return row
+
+def record_checkpoint_advance(checkpoint,page):
+    checkpoint=record_checkpoint(**checkpoint);page=validate_page(page,checkpoint["after"])
+    return record_checkpoint(checkpoint["collection"],page["next_cursor"]) if page["next_cursor"] is not None else None
+
+def record_checkpoint_page(db,checkpoint,*,actor,authorize,limit=50):
+    checkpoint=record_checkpoint(**checkpoint)
+    if actor is None or not callable(authorize):raise PermissionError("Collection unavailable")
+    page=validate_page(record_page(db,checkpoint["collection"],actor=actor,authorize=authorize,after=checkpoint["after"],limit=limit),checkpoint["after"])
+    return {"page":page,"checkpoint":record_checkpoint_advance(checkpoint,page)}
+
+def record_checkpoint_iter(db,checkpoint,*,actor,authorize,limit=50,max_pages=20):
+    if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError("Invalid page budget")
+    checkpoint=record_checkpoint(**checkpoint)
+    for _ in range(max_pages):
+        row=record_checkpoint_page(db,checkpoint,actor=actor,authorize=authorize,limit=limit)
+        yield row
+        checkpoint=row["checkpoint"]
+        if checkpoint is None:return
+
+def record_checkpoint_collect(db,checkpoint,*,actor,authorize,max_characters=1000000,**options):
+    if type(max_characters) is not int or not 0<=max_characters<=100000000:raise ValueError("Invalid character budget")
+    result=[];total=0;cursor=checkpoint
+    for row in record_checkpoint_iter(db,checkpoint,actor=actor,authorize=authorize,**options):
+        size=page_characters(row["page"])
+        if total+size>max_characters:break
+        result.extend(row["page"]["items"]);total+=size;cursor=row["checkpoint"]
+    return {"items":result,"characters":total,"checkpoint":cursor}
+
+def record_checkpoint_require_complete(result):
+    if result.get("checkpoint") is not None:raise ValueError("Inventory incomplete")
+    return result["items"]
+
+def record_checkpoint_summary(result):
+    return {"count":len(result["items"]),"characters":result["characters"],"complete":result["checkpoint"] is None}

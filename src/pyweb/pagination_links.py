@@ -217,3 +217,47 @@ def simple_paginated_resource(items,page,size,url,serialize,*,parameter='page'):
     page_offset(page,size)
     rows,more=bounded_page(items,size)
     return {'data':[serialize(row) for row in rows],'meta':{'current_page':page,'per_page':size,'has_more':more},'links':simple_navigation(url,page,more,parameter)}
+
+def trusted_page_base(url,origin,path):
+    p=urlsplit(url); o=urlsplit(origin)
+    if o.scheme not in ('https','http') or not o.netloc or o.path not in ('','/') or o.query or o.fragment or o.username is not None or o.password is not None: raise ValueError('Invalid origin')
+    if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or p.scheme!=o.scheme or p.netloc!=o.netloc or p.path!=path or p.fragment or any(ord(c)<33 or ord(c)==127 or c=='\\' for c in url): raise ValueError('Untrusted pagination URL')
+    return urlunsplit((o.scheme,o.netloc,path,'',''))
+
+def trusted_page_pairs(url,allowed):
+    pairs=parse_qsl(urlsplit(url).query,keep_blank_values=True,max_num_fields=100,strict_parsing=True)
+    if len({k for k,v in pairs})!=len(pairs) or any(k not in allowed for k,v in pairs): raise ValueError('Unexpected query field')
+    return tuple(pairs)
+
+def trusted_page_query(url,origin,path,allowed):
+    base=trusted_page_base(url,origin,path)
+    return base,dict(trusted_page_pairs(url,allowed))
+
+def trusted_page_link(url,origin,path,allowed,page):
+    base,query=trusted_page_query(url,origin,path,(*allowed,'page'))
+    query.pop('page',None)
+    return page_url(base+'?'+urlencode(query),page)
+
+def trusted_cursor_link(url,origin,path,allowed,cursor):
+    base,query=trusted_page_query(url,origin,path,(*allowed,'cursor'))
+    query.pop('cursor',None)
+    return cursor_url(base+'?'+urlencode(query),cursor)
+
+def trusted_page_navigation(url,origin,path,allowed,page,total,size):
+    if not page_exists(page,total,size): raise ValueError('Page outside inventory')
+    base=trusted_page_link(url,origin,path,allowed,page)
+    return navigation_links(base,page,total,size)
+
+def trusted_cursor_navigation(url,origin,path,allowed,*,previous=None,next_cursor=None):
+    base=trusted_cursor_link(url,origin,path,allowed,None)
+    return cursor_navigation(base,previous=previous,next_cursor=next_cursor)
+
+def trusted_page_filter_key(url,origin,path,allowed):
+    base,query=trusted_page_query(url,origin,path,(*allowed,'page','cursor'))
+    return base,tuple(sorted((k,v) for k,v in query.items() if k not in ('page','cursor')))
+
+def trusted_page_same_filters(first,second,origin,path,allowed):
+    return trusted_page_filter_key(first,origin,path,allowed)==trusted_page_filter_key(second,origin,path,allowed)
+
+def trusted_page_link_header(url,origin,path,allowed,page,total,size):
+    return link_header(trusted_page_navigation(url,origin,path,allowed,page,total,size))

@@ -103,3 +103,59 @@ class ListenerRegistry:
     def dispatch_many(self,entries):
         if not isinstance(entries,(list,tuple)) or len(entries)>100 or any(not isinstance(e,(list,tuple)) or len(e)!=2 or not isinstance(e[0],str) or not e[0] for e in entries): raise ValueError('Invalid event batch')
         return tuple(self.dispatch_if(True,event,payload) for event,payload in entries)
+
+    def snapshot(self):
+        return {k:tuple(rows) for k,rows in self._listeners.items() if rows}
+
+    def restore_snapshot(self,snapshot):
+        if not isinstance(snapshot,dict) or len(snapshot)>1000:raise ValueError('Invalid snapshot')
+        new=ListenerRegistry()
+        for name,rows in snapshot.items():
+            if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=100:raise ValueError('Invalid entries')
+            new.add_many(name,[(fn,p) for p,fn in rows])
+        self._listeners=new._listeners
+        return self
+
+    def clone(self):
+        return ListenerRegistry().restore_snapshot(self.snapshot())
+
+    def merge_disjoint(self,other):
+        if not isinstance(other,ListenerRegistry):raise TypeError('Expected registry')
+        a,b=self.snapshot(),other.snapshot()
+        if a.keys()&b.keys():raise ValueError('Overlapping events')
+        return self.restore_snapshot({**a,**b})
+
+    def replace_event(self,event,entries):
+        new=ListenerRegistry();new.add_many(event,entries)
+        return self.restore_snapshot({**self.snapshot(),**new.snapshot()})
+
+    def add_events(self,events):
+        if not isinstance(events,dict) or len(events)>100:raise ValueError('Invalid events')
+        new=self.clone()
+        for event,entries in events.items():new.add_many(event,entries)
+        return self.restore_snapshot(new.snapshot())
+
+    def dispatch_isolated(self,event,payload):
+        from copy import deepcopy
+        from .orm_tools import sync_call
+        out=[]
+        for i,fn in enumerate(self.listeners(event)):
+            try:result=sync_call(fn,deepcopy(payload))
+            except Exception as exc:out.append({'index':i,'ok':False,'error_type':type(exc).__name__})
+            else:out.append({'index':i,'ok':True,'result':result})
+        return tuple(out)
+
+    def require_events(self,events):
+        if not isinstance(events,(tuple,list)) or len(events)>1000 or any(not isinstance(k,str) or not self.has_event(k) for k in events):raise ValueError('Required event missing')
+        return tuple(events)
+
+    def dispatch_authorized(self,event,payload,*,actor,authorize):
+        from .orm_tools import sync_call
+        rows=self.listeners(event)
+        if actor is None or not callable(authorize) or any(sync_call(authorize,actor,event,fn) is not True for fn in rows):raise PermissionError('Dispatch denied')
+        return tuple(sync_call(fn,payload) for fn in rows)
+
+    def require_capacity(self,maximum):
+        if type(maximum) is not int or maximum<0:raise ValueError('Invalid capacity')
+        if self.total_count()>maximum:raise RuntimeError('Registry capacity exceeded')
+        return maximum-self.total_count()
