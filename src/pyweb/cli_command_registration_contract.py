@@ -46,3 +46,43 @@ def require_registration_policy(group,*,required=(),allowed=None,documented=Fals
 def registration_changes(previous,current):
     a,b=set(command_names(previous)),set(command_names(current))
     return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b)),"changed":tuple(sorted(n for n in a&b if command_metadata(previous,n)!=command_metadata(current,n)))}
+
+def command_parameter_contract(group,name):
+    import click
+    ctx=click.Context(group)
+    command=group.get_command(ctx,name)
+    if command is None:
+        raise ValueError("unknown command")
+    return tuple({"name":p.name,"kind":"option" if isinstance(p,click.Option) else "argument","required":bool(p.required),"nargs":p.nargs,"type":p.type.name,"flags":tuple(p.opts) if isinstance(p,click.Option) else ()} for p in command.params)
+
+def command_option_flags(group,name):
+    return tuple(flag for p in command_parameter_contract(group,name) for flag in p["flags"])
+
+def command_required_parameters(group,name):
+    return tuple(p["name"] for p in command_parameter_contract(group,name) if p["required"])
+
+def command_argument_names(group,name):
+    return tuple(p["name"] for p in command_parameter_contract(group,name) if p["kind"]=="argument")
+
+def command_parameter_snapshot(group):
+    return {name:command_parameter_contract(group,name) for name in command_names(group)}
+
+def command_parameter_changes(before,after):
+    return {"added":tuple(sorted(set(after)-set(before))),"removed":tuple(sorted(set(before)-set(after))),"changed":tuple(sorted(k for k in set(before)&set(after) if before[k]!=after[k]))}
+
+def command_flag_coverage(group,requirements):
+    return {name:tuple(flag for flag in flags if flag not in command_option_flags(group,name)) for name,flags in requirements.items()}
+
+def require_command_flags(group,requirements):
+    missing=command_flag_coverage(group,requirements)
+    if any(missing.values()):
+        raise ValueError("required command flags missing")
+    return missing
+
+def command_contract_digest(group):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(command_parameter_snapshot(group),sort_keys=True).encode()).hexdigest()
+
+def command_contract_report(group):
+    snapshot=command_parameter_snapshot(group)
+    return {"commands":len(snapshot),"parameters":sum(map(len,snapshot.values())),"required":sum(p["required"] for params in snapshot.values() for p in params),"digest":command_contract_digest(group)}
