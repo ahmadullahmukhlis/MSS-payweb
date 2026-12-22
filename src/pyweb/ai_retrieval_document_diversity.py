@@ -127,3 +127,65 @@ def document_selection_digest(hits,**options):
 def document_context_report(hits,**options):
     result=diverse_context(hits,**options)
     return {'bytes':result['bytes'],'count':len(result['hits']),'documents':document_ids(result['hits'])}
+
+def source_quota_policy(quotas,default=1):
+    if not isinstance(quotas,dict) or len(quotas)>1000 or type(default) is not int or not 0<=default<=100 or any(not _valid_identity(k) or type(v) is not int or not 0<=v<=100 for k,v in quotas.items()):raise ValueError("Invalid source quotas")
+    return {"quotas":dict(quotas),"default":default}
+
+def source_hit_inventory(hits,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid inventory")
+    rows=tuple(islice(hits,maximum+1))
+    if len(rows)>maximum:raise ValueError("Inventory exceeded")
+    seen=set()
+    for row in rows:
+        if not isinstance(row,dict) or not all(_valid_identity(row.get(k)) for k in ("id","document","source")) or row["id"] in seen or type(row.get("score")) not in (int,float) or not isfinite(row["score"]) or not -1<=row["score"]<=1:raise ValueError("Invalid hit")
+        seen.add(row["id"])
+    return tuple(dict(v) for v in rows)
+
+def source_quota_hits(hits,policy,*,limit=5,per_document=1,threshold=-1,maximum=1000):
+    policy=source_quota_policy(**policy)
+    if type(limit) is not int or not 1<=limit<=100 or type(per_document) is not int or not 1<=per_document<=limit or type(threshold) not in (int,float) or not isfinite(threshold) or not -1<=threshold<=1:raise ValueError("Invalid selection")
+    rows=source_hit_inventory(hits,maximum=maximum);sources={};documents={};result=[]
+    for row in sorted(rows,key=lambda v:(-v["score"],v["id"])):
+        s,d=row["source"],row["document"]
+        if row["score"]<threshold or sources.get(s,0)>=policy["quotas"].get(s,policy["default"]) or documents.get(d,0)>=per_document:continue
+        result.append(row);sources[s]=sources.get(s,0)+1;documents[d]=documents.get(d,0)+1
+        if len(result)==limit:break
+    return tuple(result)
+
+def source_counts(hits,**options):
+    from collections import Counter
+    return dict(Counter(r["source"] for r in source_hit_inventory(hits,**options)))
+
+def source_quota_report(hits,policy,**options):
+    rows=source_quota_hits(hits,policy,**options)
+    return {"hits":rows,"sources":source_counts(rows),"documents":document_counts(rows)}
+
+def source_require_coverage(hits,policy,minimum,**options):
+    if type(minimum) is not int or not 1<=minimum<=100:raise ValueError("Invalid minimum")
+    report=source_quota_report(hits,policy,**options)
+    if len(report["sources"])<minimum:raise LookupError("Insufficient sources")
+    return report["hits"]
+
+def source_quota_authorized(hits,policy,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    rows=source_hit_inventory(hits,maximum=options.get("maximum",1000))
+    if actor is None or not callable(authorize):raise PermissionError("Retrieval denied")
+    return source_quota_hits((r for r in rows if sync_call(authorize,actor,r["source"],r["id"]) is True),policy,**options)
+
+def source_quota_remaining(hits,policy):
+    policy=source_quota_policy(**policy)
+    return {k:max(0,policy["quotas"].get(k,policy["default"])-n) for k,n in source_counts(hits).items()}
+
+def source_quota_violations(hits,policy):
+    policy=source_quota_policy(**policy)
+    return {k:n for k,n in source_counts(hits).items() if n>policy["quotas"].get(k,policy["default"])}
+
+def source_quota_context(hits,policy,*,max_bytes=65536,**options):
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid budget")
+    result=[];total=0
+    for r in source_quota_hits(hits,policy,**options):
+        if not isinstance(r.get("text"),str):raise ValueError("Invalid text")
+        size=len(r["text"].encode())
+        if total+size<=max_bytes:result.append(r);total+=size
+    return {"hits":tuple(result),"bytes":total}

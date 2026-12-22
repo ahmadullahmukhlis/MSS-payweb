@@ -62,3 +62,51 @@ class RetentionPolicy:
         eligible=set(self.due(records,now))
         if any(k not in eligible or authorize(k) is not True for k in keys): raise PermissionError("Retention deletion denied")
         return tuple(keys)
+
+def retention_manifest(policy,records,now,*,limit=100):
+    rows=policy.inventory(records)
+    keys=policy.batch(((k,*v) for k,v in rows.items()),now,limit=limit)
+    return tuple({"key":k,"created":rows[k][0].astimezone(timezone.utc).isoformat(),"deadline":policy.deadline(rows[k][0]).isoformat()} for k in keys)
+
+def retention_manifest_digest(manifest):
+    import hashlib,json
+    if not isinstance(manifest,(list,tuple)) or len(manifest)>1000:raise ValueError("Invalid manifest")
+    return hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def retention_manifest_report(manifest):
+    return {"count":len(manifest),"keys":tuple(row["key"] for row in manifest),"digest":retention_manifest_digest(manifest)}
+
+def retention_manifest_authorize(manifest,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,row["key"]) is not True for row in manifest):raise PermissionError("Retention denied")
+    return manifest
+
+def retention_preview(policy,records,now,*,actor,authorize,limit=100):
+    rows=retention_manifest_authorize(retention_manifest(policy,records,now,limit=limit),actor=actor,authorize=authorize)
+    return {"manifest":rows,**retention_manifest_report(rows)}
+
+def retention_confirm(policy,records,now,expected,*,actor,authorize,limit=100):
+    import hmac
+    preview=retention_preview(policy,records,now,actor=actor,authorize=authorize,limit=limit)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(preview["digest"],expected):raise ValueError("Retention plan changed")
+    return preview["manifest"]
+
+def retention_manifest_changes(previous,current):
+    a={row["key"]:row for row in previous};b={row["key"]:row for row in current}
+    return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def retention_execute_confirmed(policy,records,now,expected,delete_if_unchanged,*,actor,authorize,limit=100):
+    from .orm_tools import sync_call
+    if not callable(delete_if_unchanged):raise TypeError("Conditional delete callback required")
+    rows=retention_confirm(policy,records,now,expected,actor=actor,authorize=authorize,limit=limit)
+    # Adapter must atomically check creation time and protection before deletion.
+    return {r["key"]:sync_call(delete_if_unchanged,r["key"],datetime.fromisoformat(r["created"])) is True for r in rows}
+
+def retention_execution_report(results):
+    if not isinstance(results,dict) or any(type(v) is not bool for v in results.values()):raise ValueError("Invalid result")
+    return {"deleted":tuple(k for k,v in results.items() if v),"skipped":tuple(k for k,v in results.items() if not v)}
+
+def retention_require_complete(results):
+    report=retention_execution_report(results)
+    if report["skipped"]:raise RuntimeError("Retention cleanup incomplete")
+    return report
