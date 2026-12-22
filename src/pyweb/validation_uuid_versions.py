@@ -84,3 +84,49 @@ def uuid_require_inventory(values,expected,*,versions=(4,)):
     actual=uuid_unique(values,versions=versions);wanted=uuid_unique(expected,versions=versions)
     if set(actual)!=set(wanted): raise ValueError('UUID inventory mismatch')
     return actual
+
+def uuid_v7_milliseconds(value):
+    return parse_uuid(value,versions=(7,)).int>>80
+
+def uuid_v7_window(value,start,end):
+    from datetime import datetime
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (start,end)) or start>end: raise ValueError('Invalid time window')
+    return start<=uuid_timestamp_v7(value)<end
+
+def uuid_v7_require_window(value,start,end):
+    if not uuid_v7_window(value,start,end): raise ValueError('UUID timestamp outside window')
+    return parse_uuid(value,versions=(7,))
+
+def uuid_v7_sorted(values,*,maximum=1000):
+    return tuple(str(v) for v in sorted(uuid_batch(values,versions=(7,),maximum=maximum)))
+
+def uuid_v7_require_order(values,*,maximum=1000):
+    rows=uuid_batch(values,versions=(7,),maximum=maximum,distinct=True)
+    if any(a.int>=b.int for a,b in zip(rows,rows[1:])): raise ValueError('UUID order mismatch')
+    return tuple(str(v) for v in rows)
+
+def uuid_v7_time_groups(values,*,maximum=1000):
+    result={}
+    for row in uuid_batch(values,versions=(7,),maximum=maximum): result.setdefault(row.int>>80,[]).append(str(row))
+    return {k:tuple(v) for k,v in sorted(result.items())}
+
+def uuid_v7_time_span(values,*,maximum=1000):
+    rows=uuid_batch(values,versions=(7,),maximum=maximum);times=[v.int>>80 for v in rows]
+    return None if not times else max(times)-min(times)
+
+def uuid_v7_require_span(values,maximum_ms,*,maximum=1000):
+    if type(maximum_ms) is not int or maximum_ms<0: raise ValueError('Invalid span')
+    rows=uuid_batch(values,versions=(7,),maximum=maximum);span=uuid_v7_time_span([str(v) for v in rows],maximum=maximum)
+    if span is not None and span>maximum_ms: raise ValueError('UUID time span exceeded')
+    return rows
+
+def uuid_v7_batch_window(values,start,end,*,maximum=1000):
+    rows=uuid_batch(values,versions=(7,),maximum=maximum)
+    return tuple(str(v) for v in rows if uuid_v7_window(str(v),start,end))
+
+def uuid_v7_require_fresh(value,now,*,max_age_ms,clock_skew_ms=0):
+    from datetime import datetime,timedelta
+    if not isinstance(now,datetime) or now.utcoffset() is None or any(type(v) is not int or not 0<=v<=86400000 for v in (max_age_ms,clock_skew_ms)): raise ValueError('Invalid freshness policy')
+    stamp=uuid_timestamp_v7(value)
+    if stamp<now-timedelta(milliseconds=max_age_ms) or stamp>now+timedelta(milliseconds=clock_skew_ms): raise ValueError('UUID timestamp outside freshness budget')
+    return stamp

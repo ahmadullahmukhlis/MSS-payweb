@@ -153,3 +153,50 @@ def calendar_plan_difference(before,after,start,end):
 def calendar_plan_report(guard,start,end):
     rows=calendar_date_plan(guard,start,end)
     return {'total':len(rows),'permitted':sum(v['allowed'] for v in rows),'denied':sum(not v['allowed'] for v in rows)}
+
+def calendar_policy_document(guard):
+    if not isinstance(guard,CalendarGuard):raise TypeError('Expected calendar')
+    return {'zone':guard.zone.key,'weekdays':sorted(guard.days),'excluded':[d.isoformat() for d in sorted(guard.excluded)],'included':[d.isoformat() for d in sorted(guard.included)]}
+
+def calendar_policy_restore(document,callback,*,clock=None):
+    if not isinstance(document,dict) or set(document)!={'zone','weekdays','excluded','included'} or any(not isinstance(document[k],(list,tuple)) or len(document[k])>3660 for k in ('excluded','included')):raise ValueError('Invalid calendar document')
+    return CalendarGuard(callback,zone=document['zone'],weekdays=document['weekdays'],excluded=[date.fromisoformat(v) for v in document['excluded']],included=[date.fromisoformat(v) for v in document['included']],clock=clock)
+
+def calendar_policy_digest(guard):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(calendar_policy_document(guard),sort_keys=True).encode()).hexdigest()
+
+def calendar_policy_verify(document,digest,callback):
+    import hmac
+    guard=calendar_policy_restore(document,callback)
+    if not isinstance(digest,str) or not hmac.compare_digest(calendar_policy_digest(guard),digest):raise ValueError('Calendar mismatch')
+    return guard
+
+def calendar_policy_changes(before,after):
+    a,b=map(calendar_policy_document,(before,after))
+    return {k:(a[k],b[k]) for k in a if a[k]!=b[k]}
+
+def calendar_policy_restrict_range(before,after,start,end):
+    row=calendar_plan_difference(before,after,start,end)
+    if row['added']:raise ValueError('Calendar permissions expanded')
+    return row
+
+def calendar_policy_require_count(guard,start,end,minimum):
+    if type(minimum) is not int or minimum<0:raise ValueError('Invalid minimum')
+    rows=guard.permitted_dates(start,end)
+    if len(rows)<minimum:raise RuntimeError('Insufficient calendar dates')
+    return rows
+
+def calendar_policy_intersection_report(guards,start,end):
+    rows=calendar_common_dates(guards,start,end)
+    return {'count':len(rows),'first':rows[0] if rows else None,'last':rows[-1] if rows else None}
+
+def calendar_policy_run_required(guard,instant):
+    from .orm_tools import sync_call
+    if not guard.permits(instant):raise RuntimeError('Calendar denied')
+    return sync_call(guard.callback)
+
+def calendar_policy_next_batch(guard,day,*,count=1,maximum=366):
+    if type(count) is not int or not 1<=count<=1000 or type(maximum) is not int or not 1<=maximum<=3660:raise ValueError('Invalid search')
+    from datetime import timedelta
+    return guard.permitted_dates(day,day+timedelta(days=maximum))[:count]
