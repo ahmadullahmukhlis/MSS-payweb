@@ -97,3 +97,81 @@ def include_dependency(allowed):
         try: return include_from_headers(request.query_params.getlist("include"),allowed)
         except ValueError: raise HTTPException(400,"Invalid includes") from None
     return dependency
+
+def include_loader_registry(loaders):
+    if not isinstance(loaders,dict) or not 1<=len(loaders)<=1000 or any(not callable(v) for v in loaders.values()):raise ValueError("Invalid loader registry")
+    for key in loaders:
+        include_tree([key],max_depth=8)
+        if any(ancestor not in loaders for ancestor in (".".join(key.split(".")[:i]) for i in range(1,len(key.split(".")))):raise ValueError("Missing ancestor loader")
+    return dict(loaders)
+
+def include_expanded_paths(value,loaders,*,maximum=20):
+    registry=include_loader_registry(loaders)
+    requested=parse_includes(value,registry,maximum=maximum,max_depth=8)
+    expanded=set()
+    for path in requested:
+        parts=path.split(".")
+        expanded.update(".".join(parts[:i]) for i in range(1,len(parts)+1))
+    if len(expanded)>maximum:raise ValueError("Expanded include budget exceeded")
+    return tuple(sorted(expanded,key=lambda k:(k.count("."),k)))
+
+def include_authorized_paths(value,loaders,*,actor,authorize,maximum=20):
+    from .orm_tools import sync_call
+    paths=include_expanded_paths(value,loaders,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,path) is not True for path in paths):raise PermissionError("Include denied")
+    return paths
+
+def include_load_value(loader,record):
+    from .orm_tools import sync_call
+    from collections.abc import Mapping
+    value=sync_call(loader,record)
+    if value is None:return None
+    if isinstance(value,Mapping):return dict(value)
+    if isinstance(value,(list,tuple)) and len(value)<=1000 and all(isinstance(v,Mapping) for v in value):return [dict(v) for v in value]
+    raise ValueError("Invalid relationship representation")
+
+def include_resolve(record,value,loaders,*,actor,authorize,maximum=20,max_nodes=1000):
+    from collections.abc import Mapping
+    if not isinstance(record,Mapping) or type(max_nodes) is not int or not 1<=max_nodes<=10000:raise ValueError("Invalid resource")
+    registry=include_loader_registry(loaders)
+    paths=include_authorized_paths(value,registry,actor=actor,authorize=authorize,maximum=maximum)
+    remaining=max_nodes
+    def visit(row,tree,prefix=""):
+        nonlocal remaining
+        remaining-=1
+        if remaining<0:raise ValueError("Include node budget exceeded")
+        out={}
+        for name,children in tree.items():
+            path=prefix+name
+            relation=include_load_value(registry[path],row)
+            if isinstance(relation,list):
+                if len(relation)>remaining:raise ValueError("Include node budget exceeded")
+                out[name]=[{**v,**visit(v,children,path+".")} for v in relation]
+            elif relation is None:out[name]=None
+            else:out[name]={**relation,**visit(relation,children,path+".")}
+        return out
+    return visit(record,include_tree(paths,max_depth=8))
+
+def include_resolve_batch(records,value,loaders,*,actor,authorize,maximum=20,max_records=100,max_nodes=1000):
+    from itertools import islice
+    if type(max_records) is not int or not 1<=max_records<=500:raise ValueError("Invalid resource budget")
+    rows=tuple(islice(records,max_records+1))
+    if len(rows)>max_records:raise ValueError("Resource budget exceeded")
+    return tuple(include_resolve(row,value,loaders,actor=actor,authorize=authorize,maximum=maximum,max_nodes=max_nodes) for row in rows)
+
+def include_registry_report(loaders):
+    registry=include_loader_registry(loaders)
+    return {"paths":tuple(registry),"depth":max(k.count(".")+1 for k in registry)}
+
+def include_plan_authorized(value,loaders,*,actor,authorize,maximum=20):
+    paths=include_authorized_paths(value,loaders,actor=actor,authorize=authorize,maximum=maximum)
+    return {"paths":paths,"tree":include_tree(paths,max_depth=8)}
+
+def include_resolver(loaders,authorize,*,maximum=20,max_nodes=1000):
+    registry=include_loader_registry(loaders)
+    return lambda actor,record,value:include_resolve(record,value,registry,actor=actor,authorize=authorize,maximum=maximum,max_nodes=max_nodes)
+
+def include_response(record,value,loaders,*,actor,authorize,maximum=20,max_nodes=1000):
+    from starlette.responses import JSONResponse
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(jsonable_encoder({"data":dict(record),"included":include_resolve(record,value,loaders,actor=actor,authorize=authorize,maximum=maximum,max_nodes=max_nodes)}),headers={"Cache-Control":"no-store"})

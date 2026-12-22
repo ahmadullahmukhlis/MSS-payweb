@@ -75,3 +75,62 @@ def install_aliases_checked(group,aliases):
     rows=validate_aliases(group,aliases);installed=install_aliases(group,rows)
     for alias,target in rows.items(): require_alias(group,alias,target)
     return installed
+
+def alias_manifest(group,aliases):
+    if not isinstance(aliases,dict) or len(aliases)>100:raise ValueError("Invalid aliases")
+    for alias,target in aliases.items():require_alias(group,alias,target)
+    return dict(sorted(aliases.items()))
+
+def alias_remove_many(group,aliases):
+    rows=alias_manifest(group,aliases)
+    if set(rows)&set(rows.values()):raise ValueError("Overlapping targets")
+    for alias in rows:del group.commands[alias]
+    return tuple(rows)
+
+def alias_replace_plan(group,previous,current):
+    before=alias_manifest(group,previous)
+    probe=click.Group(commands={k:v for k,v in group.commands.items() if k not in before})
+    if current:validate_aliases(probe,current)
+    elif not isinstance(current,dict):raise ValueError("Invalid aliases")
+    return alias_changes(before,current)
+
+def alias_replace_registry(group,previous,current):
+    plan=alias_replace_plan(group,previous,current)
+    original=dict(group.commands)
+    try:
+        alias_remove_many(group,previous)
+        if current:install_aliases_checked(group,current)
+    except BaseException:
+        group.commands.clear();group.commands.update(original);raise
+    return plan
+
+def alias_registry_snapshot(group):
+    return dict(group.commands)
+
+def alias_restore_registry(group,snapshot):
+    if not isinstance(snapshot,dict) or any(not isinstance(k,str) or not isinstance(v,click.Command) for k,v in snapshot.items()):raise ValueError("Invalid snapshot")
+    group.commands.clear();group.commands.update(snapshot);return group
+
+def alias_transaction(group,previous,current):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        original=alias_registry_snapshot(group)
+        alias_replace_registry(group,previous,current)
+        try:yield group
+        except BaseException:
+            alias_restore_registry(group,original);raise
+    return scope()
+
+def alias_manifest_matches(group,aliases):
+    try:alias_manifest(group,aliases);return True
+    except (ValueError,LookupError):return False
+
+def alias_require_canonical(group,aliases):
+    rows=alias_manifest(group,aliases)
+    if set(rows)&set(rows.values()):raise ValueError("Alias chains denied")
+    return rows
+
+def alias_visible_commands(group,aliases):
+    rows=alias_require_canonical(group,aliases)
+    return tuple(sorted(k for k,v in group.commands.items() if k not in rows and not v.hidden))

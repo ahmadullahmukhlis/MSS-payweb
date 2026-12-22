@@ -81,3 +81,67 @@ def apply_version_header(response,value,supported,*,default):
     response.headers["X-API-Version"]=selected
     response.headers["Vary"]=merge_vary(response.headers.get("Vary",""),"X-API-Version")
     return response
+
+def version_header_policy(supported,*,default,header="X-API-Version"):
+    versions=sorted_versions(supported)
+    negotiate_version(None,versions,default=default)
+    if not isinstance(header,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}",header):raise ValueError("Invalid version header")
+    return {"supported":versions,"default":default,"header":header}
+
+def version_request_selection(request,policy):
+    policy=version_header_policy(**policy)
+    return version_from_headers(request.headers.getlist(policy["header"]),policy["supported"],default=policy["default"])
+
+def version_handler_registry(handlers,policy):
+    policy=version_header_policy(**policy)
+    if not isinstance(handlers,dict) or handlers.keys()!=set(policy["supported"]) or any(not callable(v) for v in handlers.values()):raise ValueError("Handler inventory mismatch")
+    return dict(handlers)
+
+def version_authorized_selection(request,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    version=version_request_selection(request,policy)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,version) is not True:raise PermissionError("Version denied")
+    return version
+
+def version_dispatch(request,handlers,policy,*,actor,authorize):
+    from .orm_tools import sync_call
+    handlers=version_handler_registry(handlers,policy)
+    version=version_authorized_selection(request,policy,actor=actor,authorize=authorize)
+    return version,sync_call(handlers[version],request,actor)
+
+def version_response(response,version,policy):
+    from .header_vary import merge_vary
+    policy=version_header_policy(**policy)
+    selected=negotiate_version(version,policy["supported"],default=policy["default"])
+    response.headers[policy["header"]]=selected
+    response.headers["Vary"]=merge_vary(response.headers.get("Vary",""),policy["header"])
+    return response
+
+def version_json_response(result,version,policy):
+    from fastapi.encoders import jsonable_encoder
+    from starlette.responses import JSONResponse
+    response=JSONResponse(jsonable_encoder(result),headers={"Cache-Control":"no-store"})
+    return version_response(response,version,policy)
+
+def version_dispatch_endpoint(handlers,policy,authorize,current_user):
+    from fastapi import Request,Depends,HTTPException
+    policy=version_header_policy(**policy);handlers=version_handler_registry(handlers,policy)
+    if not callable(authorize) or not callable(current_user):raise TypeError("Expected policies")
+    def endpoint(request:Request,user=Depends(current_user)):
+        if user is None:raise HTTPException(401)
+        try:version,result=version_dispatch(request,handlers,policy,actor=user,authorize=authorize)
+        except PermissionError:raise HTTPException(403,"Version denied") from None
+        except ValueError:raise HTTPException(400,"Invalid version") from None
+        return version_json_response(result,version,policy)
+    return endpoint
+
+def version_dispatch_install(app,path,handlers,policy,authorize,current_user):
+    if not isinstance(path,str) or not path.startswith("/") or path.startswith("//"):raise ValueError("Invalid route")
+    if any(getattr(r,"path",None)==path and "GET" in (getattr(r,"methods",None) or ()) for r in app.routes):raise ValueError("Duplicate route")
+    endpoint=version_dispatch_endpoint(handlers,policy,authorize,current_user)
+    app.add_api_route(path,endpoint,methods=["GET"])
+    return endpoint
+
+def version_request_report(request,policy):
+    policy=version_header_policy(**policy)
+    return {"selected":version_request_selection(request,policy),"explicit":bool(request.headers.getlist(policy["header"])),"latest":latest_version(policy["supported"])}
