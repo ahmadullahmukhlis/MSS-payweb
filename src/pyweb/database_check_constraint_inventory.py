@@ -99,3 +99,47 @@ def check_release_gate(rows,expected,*,allow_unnamed=False):
     if type(allow_unnamed) is not bool: raise ValueError('Invalid policy')
     rows=validate_check_rows(rows)
     return not expression_mismatches(rows,expected) and (allow_unnamed or not unnamed_checks(rows))
+
+def check_table_policy(expected,*,allow_unnamed=False,exact=False):
+    if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or not isinstance(v,str) or not v for k,v in expected.items()) or type(allow_unnamed) is not bool or type(exact) is not bool:raise ValueError("Invalid check policy")
+    return {"expected":dict(expected),"allow_unnamed":allow_unnamed,"exact":exact}
+
+def check_policy_report(rows,policy):
+    rows=validate_check_rows(rows);policy=check_table_policy(**policy)
+    missing=missing_checks(rows,policy["expected"])
+    extra=extra_checks(rows,policy["expected"]) if policy["exact"] else ()
+    mismatches=expression_mismatches(rows,policy["expected"])
+    unnamed=() if policy["allow_unnamed"] else unnamed_checks(rows)
+    return {"missing":missing,"extra":extra,"mismatches":mismatches,"unnamed":unnamed,"ready":not (missing or extra or mismatches or unnamed)}
+
+def check_policy_require(rows,policy):
+    report=check_policy_report(rows,policy)
+    if not report["ready"]:raise RuntimeError("Check policy rejected")
+    return report
+
+def check_policy_catalog(policies):
+    if not isinstance(policies,dict) or not 1<=len(policies)<=100 or any(not isinstance(k,str) or not k for k in policies):raise ValueError("Invalid policy catalog")
+    return {k:check_table_policy(**v) for k,v in policies.items()}
+
+def check_policy_audit(db,policies,*,schema=None):
+    return {k:check_policy_report(check_inventory(db,k,schema=schema),v) for k,v in check_policy_catalog(policies).items()}
+
+def check_policy_failed(reports):
+    return tuple(sorted(k for k,v in reports.items() if v["ready"] is not True))
+
+def check_policy_require_batch(db,policies,*,schema=None):
+    reports=check_policy_audit(db,policies,schema=schema)
+    if check_policy_failed(reports):raise RuntimeError("Check policy batch rejected")
+    return reports
+
+def check_policy_digest(policies):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(check_policy_catalog(policies),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def check_policy_changes(previous,current):
+    a,b=map(check_policy_catalog,(previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def check_policy_release_gate(db,policies,*,schema=None):
+    policies=check_policy_catalog(policies)
+    return lambda:not check_policy_failed(check_policy_audit(db,policies,schema=schema))

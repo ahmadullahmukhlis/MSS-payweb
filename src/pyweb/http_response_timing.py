@@ -146,3 +146,47 @@ def timing_install_metrics(app,collect):
             await send(message)
         return await app(scope,receive,observed)
     return wrapped
+
+def timing_slo_policy(budgets,*,maximum_total):
+    limits=dict(timing_metrics_from_mapping(budgets));timing_metric('total',maximum_total)
+    return {'budgets':limits,'maximum_total':maximum_total}
+
+def timing_slo_report(metrics,policy):
+    p=timing_slo_policy(**policy);rows=dict(timing_metrics_from_mapping(metrics));summary=timing_summary(rows.items());missing=tuple(sorted(p['budgets'].keys()-rows.keys()));over=tuple(k for k,v in p['budgets'].items() if k in rows and rows[k]>v)
+    return {**summary,'missing':missing,'exceeded':over,'ready':not missing and not over and summary['total_ms']<=p['maximum_total']}
+
+def timing_slo_require(metrics,policy):
+    r=timing_slo_report(metrics,policy)
+    if not r['ready']:raise RuntimeError('Timing SLO failed')
+    return r
+
+def timing_slo_fleet(metrics,policies):
+    if not isinstance(metrics,dict) or not isinstance(policies,dict) or metrics.keys()!=policies.keys() or len(metrics)>100:raise ValueError('Invalid inventory')
+    return {k:timing_slo_report(v,policies[k]) for k,v in metrics.items()}
+
+def timing_slo_gate(metrics,policies):
+    report=timing_slo_fleet(metrics,policies)
+    if any(not v['ready'] for v in report.values()):raise RuntimeError('Timing fleet failed')
+    return report
+
+def timing_delta(before,after):
+    a,b=(dict(timing_metrics_from_mapping(v)) for v in (before,after))
+    return {k:b[k]-a[k] for k in sorted(a.keys()&b.keys())}
+
+def timing_require_regression_budget(before,after,budget):
+    timing_metric('budget',budget);a,b=(dict(timing_metrics_from_mapping(v)) for v in (before,after))
+    if a.keys()!=b.keys() or any(v>budget for v in timing_delta(a,b).values()):raise RuntimeError('Timing regression')
+    return b
+
+def timing_policy_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(timing_slo_policy(**policy),sort_keys=True).encode()).hexdigest()
+
+def timing_policy_verify(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(timing_policy_digest(policy),digest):raise ValueError('Policy mismatch')
+    return timing_slo_policy(**policy)
+
+def timing_checked_response(response,metrics,policy):
+    timing_slo_require(metrics,policy)
+    return timed_response(response,timing_metrics_from_mapping(metrics))

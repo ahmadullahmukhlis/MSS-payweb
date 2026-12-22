@@ -67,3 +67,49 @@ def record_disjoint(left,right,fields,**options):
 def record_key_changes(before,after,fields,**options):
     a,b=map(lambda rows:set(record_keys(rows,fields,**options)),(before,after))
     return {'added':len(b-a),'removed':len(a-b),'retained':len(a&b)}
+
+def record_key_index(records,fields,*,maximum=1000,casefold=False):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid budget')
+    rows=tuple(islice(records,maximum+1));keys=record_keys(rows,fields,maximum=maximum,casefold=casefold)
+    if len(set(keys))!=len(keys): raise ValueError('Duplicate record identity')
+    return dict(zip(keys,map(dict,rows)))
+
+def record_key_merge(left,right,fields,*,conflict='error',**options):
+    if conflict not in ('error','first','last'): raise ValueError('Invalid conflict policy')
+    a,b=(record_key_index(v,fields,**options) for v in (left,right))
+    if conflict=='error' and a.keys()&b.keys(): raise ValueError('Duplicate identity')
+    return tuple(({**b,**a} if conflict=='first' else {**a,**b}).values())
+
+def record_key_join(left,right,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (left,right))
+    return tuple((a[k],b[k]) for k in a if k in b)
+
+def record_key_left_only(left,right,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (left,right))
+    return tuple(v for k,v in a.items() if k not in b)
+
+def record_key_right_only(left,right,fields,**options):
+    return record_key_left_only(right,left,fields,**options)
+
+def record_key_changed_rows(before,after,fields,**options):
+    return tuple({'before':a,'after':b} for a,b in record_key_join(before,after,fields,**options) if a!=b)
+
+def record_key_require_unchanged(before,after,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (before,after))
+    if a!=b: raise ValueError('Record inventory changed')
+    return True
+
+def record_key_require_subset(requested,allowed,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (requested,allowed))
+    if not a.keys()<=b.keys(): raise ValueError('Unknown record identity')
+    return tuple(a.values())
+
+def record_key_reconciliation(before,after,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (before,after))
+    return {'added':sum(k not in a for k in b),'removed':sum(k not in b for k in a),'changed':sum(a[k]!=b[k] for k in a.keys()&b.keys()),'unchanged':sum(a[k]==b[k] for k in a.keys()&b.keys())}
+
+def record_key_require_append_only(before,after,fields,**options):
+    a,b=(record_key_index(v,fields,**options) for v in (before,after))
+    if not a.keys()<=b.keys() or any(a[k]!=b[k] for k in a): raise ValueError('Record history changed')
+    return tuple(v for k,v in b.items() if k not in a)

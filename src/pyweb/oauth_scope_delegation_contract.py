@@ -83,3 +83,55 @@ def delegation_guard(policy,handler,*,audience,required,clock):
         delegation_require(policy,grant,subject=grant.subject,audience=audience,required=required,now=sync_call(clock))
         return sync_call(handler,*args,**kwargs)
     return invoke
+
+def delegation_chain(policy,grants,*,now,maximum=8):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=32:raise ValueError("Invalid depth")
+    rows=tuple(islice(grants,maximum+1))
+    if not rows or len(rows)>maximum:raise ValueError("Invalid lineage")
+    result=tuple(delegation_load(policy,delegation_document(g)) for g in rows)
+    for grant in result:
+        if delegation_remaining(grant,now)==0:raise PermissionError("Expired grant")
+    for parent,child in zip(result,result[1:]):
+        if parent.subject!=child.subject or parent.audience!=child.audience or child.expires_at>parent.expires_at or not policy.request(child.scopes)<=policy.request(parent.scopes):raise PermissionError("Delegation escalates")
+    return result
+
+def delegation_chain_terminal(policy,grants,*,now):
+    return delegation_chain(policy,grants,now=now)[-1]
+
+def delegation_chain_report(policy,grants,*,now):
+    rows=delegation_chain(policy,grants,now=now)
+    return {"depth":len(rows),"subject":rows[-1].subject,"audience":rows[-1].audience,"scopes":rows[-1].scopes,"remaining":delegation_remaining(rows[-1],now)}
+
+def delegation_chain_require(policy,grants,*,now,subject,audience,required):
+    terminal=delegation_chain_terminal(policy,grants,now=now)
+    return delegation_require(policy,terminal,subject=subject,audience=audience,required=required,now=now)
+
+def delegation_chain_documents(policy,grants,*,now):
+    return tuple(delegation_document(g) for g in delegation_chain(policy,grants,now=now))
+
+def delegation_chain_load(policy,documents,*,now):
+    from itertools import islice
+    rows=tuple(islice(documents,9))
+    return delegation_chain(policy,(delegation_load(policy,r) for r in rows),now=now)
+
+def delegation_chain_digest(policy,grants,*,now):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(delegation_chain_documents(policy,grants,now=now),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def delegation_chain_confirm(policy,grants,expected,*,now):
+    import hmac
+    rows=delegation_chain(policy,grants,now=now)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(delegation_chain_digest(policy,rows,now=now),expected):raise ValueError("Lineage changed")
+    return rows
+
+def delegation_chain_append(policy,grants,requested,*,now,ceiling,expires_at):
+    rows=delegation_chain(policy,grants,now=now);parent=rows[-1]
+    child=delegation_child(policy,parent,requested,audience=parent.audience,ceiling=ceiling,expires_at=expires_at,now=now)
+    return delegation_chain(policy,(*rows,child),now=now)
+
+def delegation_chain_authorized(policy,grants,*,now,actor,authorize):
+    from .orm_tools import sync_call
+    rows=delegation_chain(policy,grants,now=now)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,rows[-1]) is not True:raise PermissionError("Delegation denied")
+    return rows[-1]
