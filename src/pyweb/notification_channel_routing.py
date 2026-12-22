@@ -133,3 +133,57 @@ def channel_dispatch_first(requested,available,recipient,message,*,actor,authori
 def channel_registry_report(available):
     rows=channel_registry(available)
     return {"count":len(rows),"names":tuple(rows)}
+
+def channel_fallback_policy(requested,available,*,disabled=(),maximum=3):
+    if type(maximum) is not int or not 1<=maximum<=32:raise ValueError('Invalid attempts')
+    return {'channels':resolve_channels(requested,channel_registry(available),disabled=disabled),'maximum':maximum}
+
+def channel_fallback_execute(available,policy,recipient,message,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=channel_registry(available);p=channel_fallback_policy(policy['channels'],rows,maximum=policy['maximum'])
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,recipient,k) is not True for k in p['channels']):raise PermissionError('Delivery denied')
+    out=[]
+    for k in p['channels'][:p['maximum']]:
+        try:result=sync_call(rows[k],recipient,message)
+        except Exception as exc:out.append({'channel':k,'ok':False,'error_type':type(exc).__name__});continue
+        if type(result) is not bool:raise TypeError('Expected boolean delivery result')
+        out.append({'channel':k,'ok':result})
+        if result:break
+    return tuple(out)
+
+def channel_fallback_outcomes(outcomes):
+    if not isinstance(outcomes,(list,tuple)) or len(outcomes)>32 or any(not isinstance(v,dict) or not isinstance(v.get('channel'),str) or type(v.get('ok')) is not bool for v in outcomes):raise ValueError('Invalid outcomes')
+    if len({v['channel'] for v in outcomes})!=len(outcomes) or any(v['ok'] for v in outcomes[:-1]):raise ValueError('Invalid fallback history')
+    return tuple(dict(v) for v in outcomes)
+
+def channel_fallback_report(outcomes):
+    rows=channel_fallback_outcomes(outcomes)
+    return {'attempted':len(rows),'delivered':bool(rows and rows[-1]['ok']),'channel':rows[-1]['channel'] if rows and rows[-1]['ok'] else None}
+
+def channel_fallback_require(outcomes):
+    row=channel_fallback_report(outcomes)
+    if not row['delivered']:raise RuntimeError('Delivery failed')
+    return row
+
+def channel_fallback_pending(policy,outcomes):
+    rows=channel_fallback_outcomes(outcomes);names=tuple(policy['channels'])
+    if tuple(v['channel'] for v in rows)!=names[:len(rows)]:raise ValueError('History mismatch')
+    return () if rows and rows[-1]['ok'] else names[len(rows):policy['maximum']]
+
+def channel_fallback_resume(available,policy,outcomes,recipient,message,*,actor,authorize):
+    rows=channel_fallback_outcomes(outcomes);pending=channel_fallback_pending(policy,rows)
+    if not pending:return rows
+    next_policy=channel_fallback_policy(pending,available,maximum=len(pending))
+    return (*rows,*channel_fallback_execute(available,next_policy,recipient,message,actor=actor,authorize=authorize))
+
+def channel_fallback_remaining(policy,outcomes):
+    return len(channel_fallback_pending(policy,outcomes))
+
+def channel_fallback_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(policy,sort_keys=True).encode()).hexdigest()
+
+def channel_fallback_verified(available,policy,digest,recipient,message,**options):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(channel_fallback_digest(policy),digest):raise ValueError('Policy mismatch')
+    return channel_fallback_execute(available,policy,recipient,message,**options)

@@ -220,3 +220,110 @@ class SQLEventReceipts:
         if len(set(keys))!=len(keys):raise ValueError("Duplicate event")
         with self.db.transaction() as s:
             return tuple(i for i,payload in rows if self.claim(s,consumer,i,created) and (sync_call(handler,s,payload),True)[1])
+
+def receipt_checkpoint_digest(document):
+    import hashlib,json
+    row=EventIdempotencyStore.from_checkpoint(document).checkpoint()
+    return hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+
+def receipt_checkpoint_verify(document,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(receipt_checkpoint_digest(document),digest):raise ValueError('Receipt checkpoint mismatch')
+    return EventIdempotencyStore.from_checkpoint(document)
+
+def receipt_checkpoint_changes(before,after):
+    a,b=[tuple(map(tuple,EventIdempotencyStore.from_checkpoint(v).checkpoint()['entries'])) for v in (before,after)]
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b)}
+
+def receipt_checkpoint_require_retained(before,after):
+    row=receipt_checkpoint_changes(before,after)
+    if row['removed']:raise ValueError('Receipt retention lost')
+    return row
+
+def receipt_checkpoint_consumer_select(document,consumer):
+    s=EventIdempotencyStore.from_checkpoint(document);s._key(consumer,'validation')
+    return {'capacity':s.capacity(),'entries':[r for r in s.checkpoint()['entries'] if r[0]==consumer]}
+
+def receipt_checkpoint_report(document):
+    s=EventIdempotencyStore.from_checkpoint(document)
+    return {'count':len(s),'remaining':s.remaining(),'consumers':s.consumer_report()}
+
+def receipt_checkpoint_require_capacity(document,count):
+    s=EventIdempotencyStore.from_checkpoint(document)
+    if type(count) is not int or count<0 or count>s.remaining():raise ValueError('Receipt capacity exceeded')
+    return s
+
+def receipt_checkpoint_merge_verified(store,document,digest):
+    receipt_checkpoint_verify(document,digest)
+    return store.merge_checkpoint(document)
+
+def receipt_checkpoint_restore_verified(store,document,digest):
+    receipt_checkpoint_verify(document,digest)
+    return store.restore(document)
+
+def receipt_checkpoint_consumer_budget(document,limits):
+    rows=receipt_checkpoint_report(document)['consumers']
+    if not isinstance(limits,dict) or any(type(v) is not int or v<0 for v in limits.values()) or not rows.keys()<=limits.keys():raise ValueError('Invalid consumer limits')
+    if any(v>limits[k] for k,v in rows.items()):raise ValueError('Consumer budget exceeded')
+    return {k:limits[k]-rows.get(k,0) for k in limits}
+
+
+def receipt_batch_entries(consumer,entries,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid receipt budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Too many receipts")
+    result={}
+    for identity,created in rows:
+        EventIdempotencyStore._key(consumer,identity)
+        if identity in result or type(created) is not int or not 0<=created<2**63:raise ValueError("Invalid receipt")
+        result[identity]=created
+    return result
+
+def receipt_batch_process(store,consumer,entries,handler,*,maximum=100):
+    from .orm_tools import sync_call
+    rows=receipt_batch_entries(consumer,entries,maximum=maximum)
+    if not callable(handler):raise TypeError("Expected handler")
+    with store.db.transaction() as session:
+        return {identity:{"processed":True,"result":sync_call(handler,session,identity)} if store.claim(session,consumer,identity,created) else {"processed":False} for identity,created in rows.items()}
+
+def receipt_batch_authorized(store,consumer,entries,handler,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    rows=receipt_batch_entries(consumer,entries,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,consumer,k) is not True for k in rows):raise PermissionError("Receipt denied")
+    return receipt_batch_process(store,consumer,rows.items(),handler,maximum=maximum)
+
+def receipt_batch_report(results):
+    if not isinstance(results,dict) or any(type(v.get("processed")) is not bool for v in results.values()):raise ValueError("Invalid results")
+    return {"processed":tuple(k for k,v in results.items() if v["processed"]),"duplicates":tuple(k for k,v in results.items() if not v["processed"])}
+
+def receipt_batch_lookup(store,consumer,entries):
+    rows=receipt_batch_entries(consumer,entries)
+    with store.db.transaction() as s:
+        result=s.execute(select(EventReceipt.event_id,EventReceipt.created).where(EventReceipt.consumer==consumer,EventReceipt.event_id.in_(rows))).all()
+        return dict(result)
+
+def receipt_batch_verify(store,consumer,entries):
+    rows=receipt_batch_entries(consumer,entries);actual=receipt_batch_lookup(store,consumer,rows.items())
+    return {"missing":tuple(k for k in rows if k not in actual),"changed":tuple(k for k in rows if k in actual and rows[k]!=actual[k])}
+
+def receipt_batch_require(store,consumer,entries):
+    report=receipt_batch_verify(store,consumer,entries)
+    if any(report.values()):raise RuntimeError("Receipt inventory incomplete")
+    return report
+
+def receipt_batch_digest(consumer,entries):
+    import hashlib,json
+    rows=receipt_batch_entries(consumer,entries)
+    return hashlib.sha256(json.dumps([consumer,rows],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def receipt_batch_confirm(consumer,entries,expected):
+    import hmac
+    rows=receipt_batch_entries(consumer,entries)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(receipt_batch_digest(consumer,rows.items()),expected):raise ValueError("Receipt inventory changed")
+    return rows
+
+def receipt_batch_service(store,consumer,handler):
+    EventIdempotencyStore._key(consumer,"validation")
+    if not callable(handler):raise TypeError("Expected handler")
+    return lambda entries:receipt_batch_process(store,consumer,entries,handler)
