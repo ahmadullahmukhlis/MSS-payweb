@@ -79,3 +79,60 @@ def gate_aggregate_remaining(report,aggregate_tolerances):
 
 def gate_summary(report):
     return {'references':gate_reference_count(report),'exceptions':gate_exception_count(report),'rejected':len(report['rejected']),'ready':report['ready']}
+
+def tolerance_policy_digest(tolerances):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(tolerance_policy(tolerances),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def tolerance_require_digest(tolerances,expected):
+    import hmac
+    rows=tolerance_policy(tolerances)
+    if not isinstance(expected,str) or not hmac.compare_digest(tolerance_policy_digest(rows),expected):raise ValueError('Tolerance policy changed')
+    return rows
+
+def tolerance_policy_merge(left,right):
+    a,b=map(tolerance_policy,(left,right))
+    if any(a[k]!=b[k] for k in a.keys()&b.keys()):raise ValueError('Conflicting tolerance')
+    return tolerance_policy({**a,**b})
+
+def tolerance_policy_tighten(previous,current):
+    a,b=map(tolerance_policy,(previous,current))
+    if a.keys()!=b.keys() or any(b[k]>a[k] for k in a):raise ValueError('Tolerance expanded')
+    return b
+
+def gate_validate_report(report):
+    if not isinstance(report,dict) or any(k not in report for k in ('matched','within_tolerance','rejected','ready','difference_minor')) or type(report['ready']) is not bool:raise ValueError('Invalid gate report')
+    rows=[]
+    for k in ('matched','within_tolerance','rejected'):
+        v=report[k]
+        if not isinstance(v,(tuple,list)) or len(v)>10000 or any(not isinstance(x,str) or not x for x in v):raise ValueError('Invalid references')
+        rows.extend(v)
+    if len(rows)!=len(set(rows)) or report['ready'] and report['rejected']:raise ValueError('Inconsistent gate')
+    d=report['difference_minor']
+    if not isinstance(d,dict) or any(not isinstance(k,str) or not re.fullmatch(r'[A-Z]{3}',k) or type(v) is not int for k,v in d.items()):raise ValueError('Invalid differences')
+    return report
+
+def gate_reference_status(report):
+    row=gate_validate_report(report)
+    return {v:k for k in ('matched','within_tolerance','rejected') for v in row[k]}
+
+def gate_status_changes(previous,current):
+    a,b=map(gate_reference_status,(previous,current))
+    return {k:(a.get(k),b.get(k)) for k in sorted(a.keys()|b.keys()) if a.get(k)!=b.get(k)}
+
+def gate_require_acceptance(report,*,numerator,denominator):
+    from fractions import Fraction
+    if type(numerator) is not int or type(denominator) is not int or not 0<=numerator<=denominator or denominator<1:raise ValueError('Invalid acceptance target')
+    ratio=gate_acceptance_ratio(gate_validate_report(report))
+    if ratio is None or ratio<Fraction(numerator,denominator):raise RuntimeError('Acceptance target not met')
+    return ratio
+
+def gate_require_no_regression(previous,current):
+    a,b=map(gate_reference_status,(previous,current))
+    if any(v!='rejected' and b.get(k) in (None,'rejected') for k,v in a.items()):raise RuntimeError('Reconciliation regressed')
+    return gate_status_changes(previous,current)
+
+def gate_audit_document(report,tolerances):
+    row=gate_validate_report(report);policy=tolerance_policy(tolerances)
+    if not row['difference_minor'].keys()<=policy.keys():raise ValueError('Unknown currency')
+    return {'policy_digest':tolerance_policy_digest(policy),'summary':gate_summary(row),'references':gate_reference_status(row),'difference_minor':dict(row['difference_minor'])}
