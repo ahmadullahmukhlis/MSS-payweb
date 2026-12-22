@@ -121,3 +121,53 @@ def require_receipt_batch_complete(receipts,**limits):
     rows=receipt_merge_retries(receipts,**limits)
     if any(not r.complete for r in rows.values()):raise RuntimeError('Incomplete delivery batch')
     return rows
+
+def receipt_expected_recipients(recipients):
+    from itertools import islice
+    if isinstance(recipients,(str,bytes)):raise ValueError("Expected recipients")
+    rows=tuple(islice(recipients,1001))
+    if not rows or len(rows)>1000 or any(not isinstance(v,str) or not v for v in rows) or len(set(rows))!=len(rows):raise ValueError("Invalid recipients")
+    return rows
+
+def receipt_reconcile(receipt,recipients):
+    expected=receipt_expected_recipients(recipients);actual=set((*receipt.accepted,*receipt.refused))
+    return {"missing":tuple(k for k in expected if k not in actual),"unexpected":tuple(k for k in (*receipt.accepted,*receipt.refused) if k not in expected),"refused":tuple(k for k in expected if k in receipt.refused)}
+
+def receipt_require_expected(receipt,recipients):
+    report=receipt_reconcile(receipt,recipients)
+    if report["missing"] or report["unexpected"]:raise ValueError("Receipt inventory mismatch")
+    return receipt
+
+def receipt_reconcile_batch(receipts,expected):
+    rows=receipt_merge_retries(receipts)
+    if not isinstance(expected,dict) or len(expected)>1000:raise ValueError("Invalid expected messages")
+    if not rows.keys()<=expected.keys():raise ValueError("Unexpected message")
+    return {k:receipt_reconcile(rows[k],v) if k in rows else {"missing":receipt_expected_recipients(v),"unexpected":(),"refused":()} for k,v in expected.items()}
+
+def receipt_reconcile_totals(report):
+    return {k:sum(len(r[k]) for r in report.values()) for k in ("missing","unexpected","refused")}
+
+def receipt_require_reconciled(receipts,expected):
+    report=receipt_reconcile_batch(receipts,expected)
+    if any(receipt_reconcile_totals(report).values()):raise RuntimeError("Delivery reconciliation incomplete")
+    return report
+
+def receipt_retry_unresolved(receipts,expected):
+    report=receipt_reconcile_batch(receipts,expected)
+    if any(v["unexpected"] for v in report.values()):raise ValueError("Unexpected recipients")
+    return {k:(*v["missing"],*v["refused"]) for k,v in report.items() if v["missing"] or v["refused"]}
+
+def receipt_time_window(receipts,start,end):
+    if start.utcoffset() is None or end.utcoffset() is None or start>end:raise ValueError("Invalid time window")
+    return tuple(r for r in receipt_inventory(receipts) if start<=r.recorded_at<end)
+
+def receipt_retry_age(receipts,now):
+    if now.utcoffset() is None:raise ValueError("Timezone required")
+    rows=receipt_merge_retries(receipts)
+    if any(r.recorded_at>now for r in rows.values()):raise ValueError("Future receipt")
+    return {k:(now-r.recorded_at).total_seconds() for k,r in rows.items() if r.refused}
+
+def receipt_reconcile_authorized(receipts,expected,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in expected):raise PermissionError("Receipt denied")
+    return receipt_reconcile_batch(receipts,expected)
