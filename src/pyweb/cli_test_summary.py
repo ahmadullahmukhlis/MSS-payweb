@@ -87,3 +87,57 @@ def run_test_suites(suites,*,runner=None,clock=perf_counter,fail_fast=False):
 def test_exit_status(reports):
     summary=test_suite_report(reports)
     return 0 if summary['success'] else 1
+
+def named_suite_plan(suites):
+    if not isinstance(suites,dict) or len(suites)>100:
+        raise ValueError("invalid suite plan")
+    result={}
+    for name,args in suites.items():
+        if not isinstance(name,str) or not name.strip() or isinstance(args,str):
+            raise ValueError("invalid suite")
+        args=tuple(args)
+        if len(args)>100 or any(not isinstance(arg,str) for arg in args):
+            raise ValueError("invalid suite arguments")
+        result[name]=args
+    return result
+
+def named_suite_select(suites,names):
+    plan=named_suite_plan(suites)
+    return {name:plan[name] for name in dict.fromkeys(names)}
+
+def named_suite_commands(suites):
+    import sys
+    return {name:[sys.executable,"-m","pytest",*args] for name,args in named_suite_plan(suites).items()}
+
+def named_suite_execute(suites,*,runner,clock,fail_fast=False):
+    reports={}
+    for name,command in named_suite_commands(suites).items():
+        start=clock()
+        code=runner(command)
+        reports[name]=test_exit_report(code,max(0,round((clock()-start)*1000)))
+        if fail_fast and code!=0:
+            break
+    return reports
+
+def named_suite_pending(suites,reports):
+    return tuple(name for name in named_suite_plan(suites) if name not in reports)
+
+def named_suite_failed(reports):
+    return tuple(name for name,report in reports.items() if report["exit_code"]!=0)
+
+def named_suite_retry_plan(suites,reports):
+    return named_suite_select(suites,named_suite_failed(reports))
+
+def named_suite_budget(reports,*,maximum_ms):
+    if maximum_ms<0:
+        raise ValueError("negative budget")
+    elapsed=sum(report["duration_ms"] for report in reports.values())
+    return {"duration_ms":elapsed,"maximum_ms":maximum_ms,"within_budget":elapsed<=maximum_ms}
+
+def named_suite_require_complete(suites,reports):
+    if named_suite_pending(suites,reports) or named_suite_failed(reports) or set(reports)!=set(suites):
+        raise ValueError("suite execution incomplete or failed")
+    return reports
+
+def named_suite_summary(suites,reports):
+    return {"planned":len(named_suite_plan(suites)),"executed":len(reports),"failed":named_suite_failed(reports),"pending":named_suite_pending(suites,reports)}
