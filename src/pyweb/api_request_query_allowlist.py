@@ -142,3 +142,60 @@ def query_page(params,*,default_size=20,maximum_size=100):
 def query_encode(params,*,allowed):
     from urllib.parse import urlencode
     return urlencode(query_select(params,allowed))
+
+def query_raw_budget(scope,*,maximum=8192):
+    if type(maximum) is not int or not 1<=maximum<=65536:raise ValueError("Invalid query budget")
+    raw=scope.get("query_string",b"")
+    if not isinstance(raw,bytes) or len(raw)>maximum:raise HTTPException(400,"Query exceeds budget")
+    return raw
+
+def query_field_limits(limits):
+    if not isinstance(limits,dict) or len(limits)>256:raise ValueError("Invalid limits")
+    _names(limits)
+    if any(type(v) is not int or not 1<=v<=65536 for v in limits.values()):raise ValueError("Invalid field limit")
+    return dict(limits)
+
+def query_enforce_limits(params,limits):
+    limits=query_field_limits(limits)
+    for k,v in query_inventory(params):
+        if k in limits and len(v.encode())>limits[k]:raise HTTPException(400,"Query value exceeds budget")
+    return params
+
+def query_presence_groups(groups):
+    if not isinstance(groups,(list,tuple)) or len(groups)>100:raise ValueError("Invalid groups")
+    result=tuple(_names(group) for group in groups)
+    if any(len(group)<2 for group in result):raise ValueError("Group requires multiple fields")
+    return result
+
+def query_require_together(params,groups):
+    seen={k for k,_ in query_inventory(params)}
+    if any(seen&group and not group<=seen for group in query_presence_groups(groups)):raise HTTPException(400,"Incomplete query group")
+    return params
+
+def query_exclude_together(params,groups):
+    seen={k for k,_ in query_inventory(params)}
+    if any(len(seen&group)>1 for group in query_presence_groups(groups)):raise HTTPException(400,"Conflicting query parameters")
+    return params
+
+def query_contract_dependency(*,allowed,repeatable=(),required=(),limits=None,together=(),exclusive=(),max_bytes=8192):
+    allowed=_names(allowed);limits=query_field_limits(limits or {});together=query_presence_groups(together);exclusive=query_presence_groups(exclusive)
+    if not limits.keys()<=allowed or any(not group<=allowed for group in (*together,*exclusive)):raise ValueError("Unknown contract field")
+    validate=query_policy(allowed=allowed,repeatable=repeatable,required=required)
+    async def dependency(request:Request):
+        query_raw_budget(request.scope,maximum=max_bytes)
+        params=await validate(request)
+        query_enforce_limits(params,limits);query_require_together(params,together);query_exclude_together(params,exclusive)
+        return params
+    return dependency
+
+def query_normalized_pairs(params,*,allowed):
+    return tuple(sorted(query_select(params,allowed),key=lambda row:row[0]))
+
+def query_fingerprint(params,*,allowed):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(query_normalized_pairs(params,allowed=allowed),separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+def query_redacted_report(params,*,allowed):
+    from collections import Counter
+    rows=query_select(params,allowed)
+    return {"pairs":len(rows),"counts":dict(Counter(k for k,_ in rows)),"bytes":sum(len(v.encode()) for _,v in rows)}
