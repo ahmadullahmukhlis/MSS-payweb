@@ -148,3 +148,80 @@ class QuotaReservations:
 
     def report(self):
         with self._guard:return {**self._quota.report(),"pending":self.pending(),"available":self.remaining(),"reservations":len(self._reservations)}
+
+    def reserve_batch(self,sizes):
+        from itertools import islice
+        rows=tuple(islice(sizes,101))
+        if not 1<=len(rows)<=100 or any(type(v) is not int or v<1 for v in rows):raise ValueError('Invalid reservations')
+        with self._guard:
+            if sum(rows)>self.remaining():raise ValueError('Quota exceeded')
+            tokens=[]
+            try:
+                for size in rows:tokens.append(self.reserve(size))
+            except BaseException:
+                for token in tokens:self.cancel(token)
+                raise
+            return tuple(tokens)
+
+    def commit_batch(self,actual):
+        if not isinstance(actual,dict) or not 1<=len(actual)<=100:raise ValueError('Invalid commitments')
+        with self._guard:
+            if any(k not in self._reservations or type(v) is not int or not 0<=v<=self._reservations[k] for k,v in actual.items()):raise ValueError('Invalid commitment')
+            next_quota=self._quota.reserve(sum(actual.values()))
+            for k in actual:del self._reservations[k]
+            self._quota=next_quota
+            return next_quota
+
+    def cancel_batch(self,tokens):
+        if not isinstance(tokens,(list,tuple)) or len(tokens)>100 or any(not isinstance(v,str) for v in tokens):raise ValueError('Invalid tokens')
+        with self._guard:return sum(self.cancel(v) for v in dict.fromkeys(tokens))
+
+    def batch_scope(self,sizes):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            tokens=self.reserve_batch(sizes)
+            try:yield tokens
+            finally:self.cancel_batch(tokens)
+        return scope()
+
+    def reservation_size(self,token):
+        with self._guard:return self._reservations[token]
+
+    def reservation_count(self):
+        with self._guard:return len(self._reservations)
+
+    def require_available(self,size):
+        if type(size) is not int or size<0:raise ValueError('Invalid size')
+        with self._guard:
+            if size>self.remaining():raise ValueError('Quota exceeded')
+            return self.remaining()-size
+
+    def reservation_resize(self,token,size):
+        if type(size) is not int or size<1:raise ValueError('Invalid size')
+        with self._guard:
+            old=self._reservations[token]
+            if size-old>self.remaining():raise ValueError('Quota exceeded')
+            self._reservations[token]=size
+            return size
+
+    def reservation_split(self,token,sizes):
+        from itertools import islice
+        rows=tuple(islice(sizes,101))
+        if not 1<=len(rows)<=100 or any(type(v) is not int or v<1 for v in rows):raise ValueError('Invalid split')
+        with self._guard:
+            original=self._reservations[token]
+            if sum(rows)!=original:raise ValueError('Split must preserve reservation size')
+            del self._reservations[token]
+            try:return self.reserve_batch(rows)
+            except BaseException:
+                self._reservations[token]=original
+                raise
+
+    def write_batch(self,sizes,writer):
+        from .orm_tools import sync_call
+        if not callable(writer):raise TypeError('Expected writer')
+        with self.batch_scope(sizes) as tokens:
+            actual=sync_call(writer,tuple(self.reservation_size(t) for t in tokens))
+            if not isinstance(actual,(list,tuple)) or len(actual)!=len(tokens):raise ValueError('Invalid writer results')
+            return self.commit_batch(dict(zip(tokens,actual)))
