@@ -112,3 +112,48 @@ def require_session_capacity(page,maximum):
     require_complete_expiry_sample(page)
     if len(page["expires"])>=maximum:raise RuntimeError("Session capacity reached")
     return maximum-len(page["expires"])
+
+def session_expiry_window(now,through):
+    if type(now) is not int or type(through) is not int or not 0<=now<through<=253402300799:raise ValueError("Invalid expiry window")
+    return now,through
+
+def session_expiry_window_count(auth,uid,now,through):
+    validate_user_id(uid);session_expiry_window(now,through)
+    with auth.db.transaction() as s:return s.scalar(select(func.count()).select_from(BrowserSession).where(BrowserSession.user_id==uid,BrowserSession.expires>now,BrowserSession.expires<=through))
+
+def session_expiry_window_authorized(auth,uid,now,through,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,uid) is not True:raise PermissionError("Inventory denied")
+    return session_expiry_window_count(auth,uid,now,through)
+
+def session_expiry_boundaries(now,boundaries):
+    if not isinstance(boundaries,(list,tuple)) or not 1<=len(boundaries)<=20:raise ValueError("Invalid boundaries")
+    for a,b in zip((now,*boundaries),boundaries):session_expiry_window(a,b)
+    return tuple(boundaries)
+
+def session_expiry_distribution(auth,uid,now,boundaries):
+    validate_user_id(uid);boundaries=session_expiry_boundaries(now,boundaries)
+    expressions=[func.count().filter(BrowserSession.expires>a,BrowserSession.expires<=b) for a,b in zip((now,*boundaries),boundaries)]
+    with auth.db.transaction() as s:values=s.execute(select(*expressions).select_from(BrowserSession).where(BrowserSession.user_id==uid)).one()
+    return {end:count for end,count in zip(boundaries,values)}
+
+def session_expiry_distribution_report(distribution):
+    if not isinstance(distribution,dict) or any(type(k) is not int or type(v) is not int or v<0 for k,v in distribution.items()):raise ValueError("Invalid distribution")
+    return {"total":sum(distribution.values()),"windows":tuple(sorted(distribution.items()))}
+
+def session_capacity_report(inventory,maximum):
+    if type(maximum) is not int or maximum<1 or type(inventory.get("active")) is not int or inventory["active"]<0:raise ValueError("Invalid capacity")
+    return {"maximum":maximum,"active":inventory["active"],"available":max(0,maximum-inventory["active"]),"admitted":inventory["active"]<maximum}
+
+def session_capacity_require(inventory,maximum):
+    row=session_capacity_report(inventory,maximum)
+    if not row["admitted"]:raise RuntimeError("Session capacity reached")
+    return row
+
+def session_capacity_fleet(inventories,maximum):
+    if not isinstance(inventories,dict) or len(inventories)>1000:raise ValueError("Invalid fleet")
+    return {k:session_capacity_report(v,maximum) for k,v in inventories.items()}
+
+def session_capacity_response(inventory,maximum):
+    from starlette.responses import JSONResponse
+    return JSONResponse(session_capacity_report(inventory,maximum),headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})
