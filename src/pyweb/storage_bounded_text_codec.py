@@ -152,3 +152,57 @@ class TextDisk:
 
     def copy_verified(self,source,destination,expected,*,overwrite=False):
         return self.put_verified(destination,self.require_digest(source,expected),expected,overwrite=overwrite)
+
+    def transform_preview(self,name,transform):
+        from .orm_tools import sync_call
+        import hashlib
+        if not callable(transform):raise TypeError('Expected transform')
+        before=self.get(name);after=sync_call(transform,before);raw=self.encode_checked(after)
+        return {'before':hashlib.sha256(before.encode()).hexdigest(),'after':hashlib.sha256(raw).hexdigest(),'text':after,'bytes':len(raw)}
+
+    def transform_copy(self,source,destination,transform,*,overwrite=False):
+        row=self.transform_preview(source,transform)
+        return self.put_verified(destination,row['text'],row['after'],overwrite=overwrite)
+
+    def transform_authorized(self,source,destination,transform,*,actor,authorize,overwrite=False):
+        from .orm_tools import sync_call
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,source,'read') is not True or sync_call(authorize,actor,destination,'write') is not True:raise PermissionError('Transform denied')
+        return self.transform_copy(source,destination,transform,overwrite=overwrite)
+
+    def filter_lines_to(self,source,destination,predicate,*,overwrite=False):
+        from .orm_tools import sync_call
+        if not callable(predicate):raise TypeError('Expected predicate')
+        return self.transform_copy(source,destination,lambda text:'\n'.join(v for v in text.splitlines() if sync_call(predicate,v) is True),overwrite=overwrite)
+
+    def map_lines_to(self,source,destination,transform,*,overwrite=False):
+        from .orm_tools import sync_call
+        if not callable(transform):raise TypeError('Expected transform')
+        def change(text):
+            rows=[sync_call(transform,v) for v in text.splitlines()]
+            if any(not isinstance(v,str) or '\n' in v or '\r' in v for v in rows):raise ValueError('Expected single lines')
+            return '\n'.join(rows)
+        return self.transform_copy(source,destination,change,overwrite=overwrite)
+
+    def read_with_encoding(self,name,encoding):
+        if encoding not in ('utf-8','utf-8-sig','utf-16-le','utf-16-be'):raise ValueError('Unsupported encoding')
+        with self.storage.open_read(name) as stream:raw=stream.read(self.max_bytes+1)
+        if not isinstance(raw,bytes) or len(raw)>self.max_bytes:raise ValueError('Text exceeds limit')
+        return raw.decode(encoding,errors='strict')
+
+    def transcode_to_utf8(self,source,destination,encoding,*,overwrite=False):
+        return self.put(destination,self.read_with_encoding(source,encoding),overwrite=overwrite)
+
+    def read_line_batches(self,name,*,size=100):
+        if type(size) is not int or not 1<=size<=1000:raise ValueError('Invalid batch size')
+        rows=self.get_lines(name)
+        return tuple(rows[i:i+size] for i in range(0,len(rows),size))
+
+    def require_line_length(self,name,maximum):
+        if type(maximum) is not int or maximum<0:raise ValueError('Invalid limit')
+        rows=self.get_lines(name)
+        if any(len(v)>maximum for v in rows):raise ValueError('Line exceeds limit')
+        return rows
+
+    def text_compare(self,left,right):
+        a,b=self.get(left),self.get(right)
+        return {'equal':a==b,'byte_delta':len(b.encode())-len(a.encode()),'line_delta':len(b.splitlines())-len(a.splitlines())}
