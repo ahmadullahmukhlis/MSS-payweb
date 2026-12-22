@@ -84,3 +84,58 @@ def checkpoint_require_progress(result):
     row=checkpoint_result_document(result)
     if not row['processed'] or not row['pages']: raise RuntimeError('No checkpoint progress')
     return result
+
+def checkpoint_page_key(model,rows):
+    mapper=inspect(model)
+    if len(mapper.primary_key)!=1 or not rows:raise ValueError("Invalid page")
+    attr=mapper.get_property_by_column(mapper.primary_key[0]).key
+    return getattr(rows[-1],attr)
+
+def checkpoint_page_validate(model,rows,after,*,size):
+    checkpoint_bounds(size,1)
+    if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=size:raise ValueError("Invalid page")
+    keys=[checkpoint_page_key(model,[r]) for r in rows]
+    if any(a>=b for a,b in zip(keys,keys[1:])) or after is not None and keys[0]<=after:raise ValueError("Nonmonotonic page")
+    return keys[-1]
+
+def checkpoint_page_consume(session,model,rows,after,handler,save,*,size=100):
+    from .orm_tools import sync_call
+    last=checkpoint_page_validate(model,rows,after,size=size)
+    with session.begin_nested():
+        sync_call(handler,session,tuple(rows))
+        if sync_call(save,session,after,last) is not True:raise RuntimeError("Checkpoint conflict")
+    return CheckpointResult(len(rows),1,last)
+
+def checkpoint_page_run(model,session,handler,save,*,after=None,size=100,max_pages=10,predicates=()):
+    checkpoint_bounds(size,max_pages);result=CheckpointResult(0,0,after)
+    from itertools import islice
+    for rows in islice(batches(model,session,size=size,after=after,predicates=predicates),max_pages):
+        result=checkpoint_result_merge(result,checkpoint_page_consume(session,model,rows,result.last_key,handler,save,size=size))
+    return result
+
+def checkpoint_page_transaction(db,model,handler,save,**options):
+    with db.transaction() as session:return checkpoint_page_run(model,session,handler,save,**options)
+
+def checkpoint_page_resume(db,model,handler,save,load,**options):
+    from .orm_tools import sync_call
+    if "after" in options:raise ValueError("Watermark already supplied")
+    with db.transaction() as session:return checkpoint_page_run(model,session,handler,save,after=sync_call(load,session),**options)
+
+def checkpoint_page_authorized(db,model,handler,save,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,model) is not True:raise PermissionError("Checkpoint denied")
+    return checkpoint_page_transaction(db,model,handler,save,**options)
+
+def checkpoint_page_progress(previous,current):
+    a,b=map(checkpoint_result_document,(previous,current))
+    if b["pages"]<a["pages"] or b["processed"]<a["processed"]:raise ValueError("Progress regressed")
+    return {"processed":b["processed"]-a["processed"],"pages":b["pages"]-a["pages"]}
+
+def checkpoint_page_service(db,model,handler,save):
+    if not callable(handler) or not callable(save):raise TypeError("Expected callbacks")
+    return lambda **options:checkpoint_page_transaction(db,model,handler,save,**options)
+
+def checkpoint_page_complete(result,*,size,max_pages):
+    report=checkpoint_result_budget(result,size=size,max_pages=max_pages)
+    if not report["within_budget"]:raise ValueError("Invalid progress")
+    return not report["page_limit_reached"]
