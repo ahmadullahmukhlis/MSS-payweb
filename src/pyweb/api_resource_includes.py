@@ -102,7 +102,9 @@ def include_loader_registry(loaders):
     if not isinstance(loaders,dict) or not 1<=len(loaders)<=1000 or any(not callable(v) for v in loaders.values()):raise ValueError("Invalid loader registry")
     for key in loaders:
         include_tree([key],max_depth=8)
-        if any(ancestor not in loaders for ancestor in (".".join(key.split(".")[:i]) for i in range(1,len(key.split(".")))):raise ValueError("Missing ancestor loader")
+        parts = key.split(".")
+        if any(".".join(parts[:i]) not in loaders for i in range(1, len(parts))):
+            raise ValueError("Missing ancestor loader")
     return dict(loaders)
 
 def include_expanded_paths(value,loaders,*,maximum=20):
