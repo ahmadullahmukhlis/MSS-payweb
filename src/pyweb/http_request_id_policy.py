@@ -142,3 +142,44 @@ def request_id_require_response(response,expected):
 
 def request_id_header_consistency(scope,response):
     return request_id_scope_value(scope)==request_id_response_value(response)
+
+def request_id_source_value(scope):
+    source=scope.get('state',{}).get('request_id_source')
+    if source not in ('trusted','generated'):raise ValueError('Invalid request ID source')
+    return source
+
+def request_correlation_document(scope):
+    return {'request_id':request_id_scope_value(scope),'source':request_id_source_value(scope)}
+
+def request_correlation_validate(document):
+    if not isinstance(document,dict) or set(document)!={'request_id','source'} or not request_id_valid(document['request_id']) or document['source'] not in ('trusted','generated'):raise ValueError('Invalid correlation document')
+    return dict(document)
+
+def request_correlation_restore(scope,document):
+    row=request_correlation_validate(document);result=request_id_scope(scope,row['request_id']);result['state']['request_id_source']=row['source']
+    return result
+
+def request_correlation_outbound(scope,headers=None):
+    row=request_correlation_document(scope)
+    return request_id_headers(row['request_id'],headers)
+
+def request_correlation_response(scope,response):
+    return request_id_response(response,request_id_scope_value(scope))
+
+def request_correlation_require(scope,response):
+    return request_id_require_response(response,request_id_scope_value(scope))
+
+def request_correlation_log(scope,fields=None):
+    if fields is not None and not isinstance(fields,dict):raise TypeError('Expected fields')
+    row=request_correlation_document(scope)
+    return {**(fields or {}),'request_id':row['request_id'],'request_id_source':row['source']}
+
+def request_correlation_inventory(documents):
+    from itertools import islice
+    rows=tuple(islice(documents,1001))
+    if len(rows)>1000:raise ValueError('Inventory exceeded')
+    return tuple(request_correlation_validate(v) for v in rows)
+
+def request_correlation_counts(documents):
+    from collections import Counter
+    return dict(Counter(v['source'] for v in request_correlation_inventory(documents)))
