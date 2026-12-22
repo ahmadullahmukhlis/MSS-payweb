@@ -146,3 +146,50 @@ def resolve_strict_sources(layers,allowed_sources):
     rows=tuple(islice(layers,101))
     if source_history_violations(rows,allowed_sources) or layer_required_sources(rows,allowed_sources):raise ValueError('Source contract failed')
     return resolve_layers(rows)
+
+def layer_inventory(layers):
+    from itertools import islice
+    rows=tuple(islice(layers,101));resolve_layers(rows)
+    return tuple((name,dict(values)) for name,values in rows)
+
+def layer_validate_order(layers,expected):
+    rows=layer_inventory(layers)
+    if not isinstance(expected,(list,tuple)) or len(expected)>100 or tuple(n for n,_ in rows)!=tuple(expected): raise ValueError('Layer order mismatch')
+    return rows
+
+def layer_required_keys_by_source(layers,required):
+    policy=source_policy(required);rows=layer_inventory(layers);history=layer_history(rows)
+    return tuple(sorted(k for k,v in policy.items() if not v<=set(history.get(k,()))))
+
+def layer_require_history(layers,required):
+    rows=layer_inventory(layers)
+    if layer_required_keys_by_source(rows,required): raise ValueError('Required source history missing')
+    return resolve_layers(rows)
+
+def layer_override_budget(layers,*,maximum):
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError('Invalid override budget')
+    rows=layer_override_report(layers)
+    if len(rows)>maximum: raise ValueError('Override budget exceeded')
+    return rows
+
+def layer_source_document(layers):
+    rows=layer_inventory(layers);return {'order':tuple(n for n,_ in rows),'sources':resolve_layers(rows)[1],'history':layer_history(rows)}
+
+def layer_provenance_digest(layers):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(layer_source_document(layers),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def layer_require_digest(layers,expected):
+    import hmac,re
+    rows=layer_inventory(layers)
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(layer_provenance_digest(rows),expected): raise ValueError('Provenance mismatch')
+    return resolve_layers(rows)
+
+def layer_release_report(layers,*,required,protected=()):
+    rows=layer_inventory(layers);missing=layer_required_sources(rows,required);conflicts=layer_conflicts(rows,protected)
+    return {'missing_sources':missing,'protected_conflicts':conflicts,'ready':not missing and not conflicts}
+
+def layer_release_gate(layers,*,required,protected=()):
+    rows=layer_inventory(layers)
+    if not layer_release_report(rows,required=required,protected=protected)['ready']: raise ValueError('Configuration release denied')
+    return resolve_layers(rows)
