@@ -72,3 +72,60 @@ def route_digest(app,names):
 def route_report(app,names):
     rows=route_metadata(app,names)
     return {"routes":rows,"count":len(rows),"parameterized":tuple(n for n,r in rows.items() if r["parameters"])}
+
+def route_query_pairs(query):
+    if not isinstance(query,dict) or len(query)>100:raise ValueError("Invalid query")
+    pairs=[]
+    for k,v in query.items():
+        if not isinstance(k,str) or not k or len(k)>128:raise ValueError("Invalid query key")
+        values=v if isinstance(v,(list,tuple)) else [v]
+        if len(values)>100:raise ValueError("Too many query values")
+        for item in values:
+            if type(item) not in (str,int,bool) or len(str(item))>2048:raise ValueError("Invalid query value")
+            pairs.append((k,str(item).lower() if type(item) is bool else str(item)))
+    return pairs
+
+def route_query_url(app,names,name,parameters,query):
+    from urllib.parse import urlencode
+    url=route_url(app,names,name,parameters);encoded=urlencode(route_query_pairs(query))
+    if len(encoded)>8192:raise ValueError("Query exceeds budget")
+    return url+("?"+encoded if encoded else "")
+
+def route_require_methods(routes,required):
+    for name,methods in required.items():
+        if name not in routes or not set(methods)<=set(routes[name]["methods"]):raise ValueError("Required route method missing")
+    return routes
+
+def route_compatibility(previous,current):
+    changes=route_changes(previous,current);common=previous.keys()&current.keys()
+    return {"removed":changes["removed"],"path_changed":tuple(sorted(k for k in common if previous[k]["path"]!=current[k]["path"])),"methods_removed":{k:tuple(sorted(set(previous[k]["methods"])-set(current[k]["methods"]))) for k in sorted(common) if set(previous[k]["methods"])-set(current[k]["methods"])}}
+
+def route_require_compatible(previous,current):
+    report=route_compatibility(previous,current)
+    if any(report.values()):raise ValueError("Breaking route changes")
+    return report
+
+def route_prefix_inventory(routes,prefix):
+    if not isinstance(prefix,str) or not prefix.startswith("/"):raise ValueError("Invalid prefix")
+    prefix=prefix.rstrip("/")
+    return {k:v for k,v in routes.items() if v["path"]==prefix or v["path"].startswith(prefix+"/")}
+
+def route_parameter_inventory(routes):
+    return {k:route_parameters(v["path"]) for k,v in routes.items()}
+
+def route_method_inventory(routes):
+    return {method:routes_for_method(routes,method) for method in sorted({m for v in routes.values() for m in v["methods"]})}
+
+def route_require_unique_paths(routes):
+    seen=set()
+    for row in routes.values():
+        for method in row["methods"]:
+            key=method,row["path"]
+            if key in seen:raise ValueError("Duplicate method and path")
+            seen.add(key)
+    return routes
+
+def route_release_contract(app,names,previous,required):
+    current=route_metadata(app,names)
+    route_require_unique_paths(current);route_require_methods(current,required);route_require_compatible(previous,current)
+    return {"routes":current,"digest":route_digest(app,names),"methods":route_method_inventory(current)}

@@ -150,3 +150,51 @@ def conditional_operation_report(operation,header,current):
     elif operation in ('update','delete'):status=conditional_update_status(header,current)
     else:raise ValueError('Invalid operation')
     return {'operation':operation,'allowed':status is None,'status':status}
+
+def conditional_version_inventory(versions):
+    if not isinstance(versions,dict) or len(versions)>1000 or any(not isinstance(k,str) or not k for k in versions):raise ValueError('Invalid versions')
+    return {k:validate_strong_etag(v) if v is not None else None for k,v in versions.items()}
+
+def conditional_write_batch(operations,versions):
+    versions=conditional_version_inventory(versions)
+    if not isinstance(operations,(list,tuple)) or len(operations)>1000:raise ValueError('Invalid operations')
+    rows=[];seen=set()
+    for op in operations:
+        if not isinstance(op,dict) or set(op)!={'resource','operation','header'} or op['resource'] not in versions or op['resource'] in seen:raise ValueError('Invalid operation')
+        key=op['resource'];seen.add(key);rows.append({'resource':key,**conditional_operation_report(op['operation'],op['header'],versions[key])})
+    return tuple(rows)
+
+def conditional_write_require_batch(operations,versions):
+    rows=conditional_write_batch(operations,versions)
+    for v in rows:
+        if not v['allowed']:raise HTTPException(v['status'],'Conditional batch denied')
+    return rows
+
+def conditional_write_batch_report(operations,versions):
+    rows=conditional_write_batch(operations,versions)
+    return {'ready':all(v['allowed'] for v in rows),'denied':tuple(v['resource'] for v in rows if not v['allowed']),'count':len(rows)}
+
+def conditional_version_changes(before,after):
+    a,b=map(conditional_version_inventory,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def conditional_version_digest(versions):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(conditional_version_inventory(versions),sort_keys=True).encode()).hexdigest()
+
+def conditional_version_verify(versions,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(conditional_version_digest(versions),digest):raise ValueError('Version inventory mismatch')
+    return conditional_version_inventory(versions)
+
+def conditional_version_checkpoint(versions):
+    return {'versions':conditional_version_inventory(versions),'digest':conditional_version_digest(versions)}
+
+def conditional_version_restore(document):
+    if not isinstance(document,dict) or set(document)!={'versions','digest'}:raise ValueError('Invalid checkpoint')
+    return conditional_version_verify(document['versions'],document['digest'])
+
+def conditional_write_checkpoint_gate(operations,versions,checkpoint):
+    expected=conditional_version_restore(checkpoint);actual=conditional_version_inventory(versions)
+    if expected!=actual:raise HTTPException(412,'Resource inventory changed')
+    return conditional_write_require_batch(operations,actual)

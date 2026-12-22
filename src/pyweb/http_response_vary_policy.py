@@ -241,3 +241,48 @@ def vary_sensitive_dimensions(response):
 
 def vary_reuse_report(response,*,shared=False):
     return {'fields':vary_fields(response),'reusable':vary_response_reusable(response,shared=shared),'sensitive_dimensions':vary_sensitive_dimensions(response),'sets_cookie':vary_response_has_set_cookie(response)}
+
+def vary_cache_contract(fields,*,shared=False):
+    if not isinstance(fields,(tuple,list)) or len(fields)>100 or type(shared) is not bool:raise ValueError('Invalid contract')
+    rows=tuple(sorted(set(validate_field(v) for v in fields)))
+    if shared and set(rows)&{'cookie','authorization'}:raise ValueError('Sensitive shared cache dimensions')
+    return {'fields':rows,'shared':shared}
+
+def vary_cache_contract_report(response,policy):
+    row=vary_cache_contract(**policy);actual=vary_fields(response);expected=set(row['fields']);reusable=vary_response_reusable(response,shared=row['shared'])
+    return {'ready':set(actual)==expected and reusable,'missing':tuple(sorted(expected-set(actual))),'extra':tuple(sorted(set(actual)-expected)),'reusable':reusable}
+
+def vary_cache_contract_require(response,policy):
+    if not vary_cache_contract_report(response,policy)['ready']:raise ValueError('Cache contract mismatch')
+    return response
+
+def vary_cache_contract_key(response,headers,policy,*,namespace='default'):
+    vary_cache_contract_require(response,policy)
+    return vary_safe_variant_key(response,headers,namespace=namespace,shared=policy['shared'])
+
+def vary_cache_contract_digest(policy):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(vary_cache_contract(**policy),sort_keys=True).encode()).hexdigest()
+
+def vary_cache_contract_verify(policy,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(vary_cache_contract_digest(policy),digest):raise ValueError('Contract mismatch')
+    return vary_cache_contract(**policy)
+
+def vary_cache_contract_apply(response,policy):
+    row=vary_cache_contract(**policy)
+    set_vary(response,*row['fields'])
+    return vary_cache_contract_require(response,row)
+
+def vary_cache_contract_fleet(responses,policies):
+    if not isinstance(responses,dict) or not isinstance(policies,dict) or responses.keys()!=policies.keys() or len(responses)>100:raise ValueError('Invalid fleet')
+    return {k:vary_cache_contract_report(v,policies[k]) for k,v in responses.items()}
+
+def vary_cache_contract_gate(responses,policies):
+    r=vary_cache_contract_fleet(responses,policies)
+    if any(not v['ready'] for v in r.values()):raise RuntimeError('Cache contract failed')
+    return r
+
+def vary_cache_contract_changes(before,after):
+    a,b=map(lambda v:vary_cache_contract(**v),(before,after))
+    return {'added':tuple(sorted(set(b['fields'])-set(a['fields']))),'removed':tuple(sorted(set(a['fields'])-set(b['fields']))),'shared_changed':a['shared']!=b['shared']}

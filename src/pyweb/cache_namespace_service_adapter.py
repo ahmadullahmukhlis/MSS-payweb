@@ -134,3 +134,64 @@ class NamespacedCache:
     def replace_many(self,values):
         if not isinstance(values,dict): raise ValueError('Invalid batch')
         return {name:self.cache.replace(key,values[name]) for name,key in self.keys(values).items()}
+
+def namespace_contract(cache,validators):
+    if not isinstance(cache,NamespacedCache) or not isinstance(validators,dict) or not 1<=len(validators)<=500 or any(not callable(v) for v in validators.values()):raise ValueError("Invalid contract")
+    cache.keys(validators)
+    return dict(validators)
+
+def namespace_validate(cache,validators,key,value):
+    from .orm_tools import sync_call
+    rules=namespace_contract(cache,validators)
+    if key not in rules or sync_call(rules[key],value) is not True:raise ValueError("Cache value rejected")
+    return value
+
+def namespace_checked_put(cache,validators,key,value,*,ttl=60):
+    return cache.put(key,namespace_validate(cache,validators,key,value),ttl)
+
+def namespace_checked_get(cache,validators,key,default=None):
+    rules=namespace_contract(cache,validators)
+    if key not in rules:raise LookupError("Unknown key")
+    absent=object();value=cache.get(key,absent)
+    return default if value is absent else namespace_validate(cache,rules,key,value)
+
+def namespace_checked_many(cache,validators,values,*,ttl=60):
+    if not isinstance(values,dict):raise ValueError("Invalid batch")
+    rules=namespace_contract(cache,validators)
+    checked={k:namespace_validate(cache,rules,k,v) for k,v in values.items()}
+    return cache.put_many(checked,ttl=ttl)
+
+def namespace_checked_remember(cache,validators,key,loader,*,ttl=60):
+    from .orm_tools import sync_call
+    rules=namespace_contract(cache,validators)
+    if key not in rules or not callable(loader):raise ValueError("Invalid loader")
+    absent=object();value=namespace_checked_get(cache,rules,key,absent)
+    if value is absent:
+        value=namespace_validate(cache,rules,key,sync_call(loader));cache.put(key,value,ttl)
+    return value
+
+def namespace_contract_report(cache,validators):
+    rules=namespace_contract(cache,validators);absent=object();result={}
+    for k in rules:
+        try:result[k]="missing" if namespace_checked_get(cache,rules,k,absent) is absent else "valid"
+        except ValueError:result[k]="invalid"
+    return result
+
+def namespace_contract_require(cache,validators):
+    result=namespace_contract_report(cache,validators)
+    if any(v!="valid" for v in result.values()):raise RuntimeError("Cache contract incomplete")
+    return result
+
+def namespace_authorized_get(cache,validators,key,*,actor,authorize,default=None):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,key) is not True:raise PermissionError("Cache denied")
+    return namespace_checked_get(cache,validators,key,default)
+
+def namespace_checked_dependency(cache,validators,key,authorize,current_user):
+    from fastapi import Depends,HTTPException
+    rules=namespace_contract(cache,validators)
+    if key not in rules or not callable(authorize) or not callable(current_user):raise ValueError("Invalid dependency")
+    def dependency(user=Depends(current_user)):
+        try:return namespace_authorized_get(cache,rules,key,actor=user,authorize=authorize)
+        except PermissionError:raise HTTPException(403,"Cache denied") from None
+    return dependency

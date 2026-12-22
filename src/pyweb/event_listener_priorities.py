@@ -182,3 +182,68 @@ def listener_registry_contract(events,expected):
     if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k or type(v) is not int or v<0 for k,v in expected.items()): raise ValueError('Invalid contract')
     actual=listener_counts(events)
     return {k:{'expected':v,'actual':actual.get(k,0)} for k,v in expected.items() if actual.get(k,0)!=v}
+
+def listener_scope_entries(entries,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid listener budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Listener budget exceeded")
+    return tuple(validate_registration(*entry) for entry in rows)
+
+def listener_scope_register(events,entries,*,maximum=100):
+    rows=listener_scope_entries(entries,maximum=maximum)
+    with events._lock:
+        if len(events._listeners)+len(rows)>events.maximum:raise ValueError("Listener budget exceeded")
+        return tuple(events.listen(e,f,priority=p,once=o) for e,f,p,o in rows)
+
+def listener_scope_remove(events,tokens):
+    return tuple(token for token in tokens if events.remove(token))
+
+def listener_scope(events,entries,*,maximum=100):
+    from contextlib import contextmanager
+    @contextmanager
+    def managed():
+        tokens=listener_scope_register(events,entries,maximum=maximum)
+        try:yield tokens
+        finally:listener_scope_remove(events,tokens)
+    return managed()
+
+def listener_when(predicate,listener):
+    from .orm_tools import sync_call
+    if not callable(predicate) or not callable(listener):raise TypeError("Expected callbacks")
+    def invoke(payload):
+        decision=sync_call(predicate,payload)
+        if type(decision) is not bool:raise TypeError("Predicate must return boolean")
+        return sync_call(listener,payload) if decision else None
+    return invoke
+
+def listener_transform(transform,listener):
+    from .orm_tools import sync_call
+    if not callable(transform) or not callable(listener):raise TypeError("Expected callbacks")
+    return lambda payload:sync_call(listener,sync_call(transform,payload))
+
+def listener_authorized(authorize,listener,actor):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or not callable(listener):raise ValueError("Invalid policy")
+    def invoke(payload):
+        if sync_call(authorize,actor,payload) is not True:raise PermissionError("Listener denied")
+        return sync_call(listener,payload)
+    return invoke
+
+def listener_observed(listener,observer):
+    from .orm_tools import sync_call
+    if not callable(listener) or not callable(observer):raise TypeError("Expected callbacks")
+    def invoke(payload):
+        sync_call(observer,"start")
+        try:result=sync_call(listener,payload)
+        except Exception:
+            sync_call(observer,"failed");raise
+        sync_call(observer,"completed");return result
+    return invoke
+
+def listener_scope_dispatch(events,entries,event,payload=None):
+    with listener_scope(events,entries):return events.dispatch_settled(event,payload)
+
+def listener_require_settled(report):
+    if report["errors"]:raise RuntimeError("Listener dispatch incomplete")
+    return report["results"]

@@ -77,3 +77,62 @@ def asset_report(manifest,entry):
 
 def unreachable_entries(manifest,entries):
     return tuple(sorted(set(entry_names(manifest))-set(validate_manifest(manifest,entries))))
+
+def asset_size_inventory(manifest,entries,size_for):
+    from .orm_tools import sync_call
+    if not callable(size_for):raise TypeError("Expected size provider")
+    sizes={}
+    for path in asset_inventory(manifest,entries):
+        size=sync_call(size_for,path)
+        if type(size) is not int or size<0:raise ValueError("Invalid asset size")
+        sizes[path]=size
+    return sizes
+
+def asset_initial_inventory(manifest,entry):
+    names=(entry,*static_dependencies(manifest,entry));result=set()
+    for name in names:
+        row=manifest[name]
+        result.add(row["file"]);result.update(row.get("css",[]));result.update(row.get("assets",[]))
+    return tuple(sorted(result))
+
+def asset_lazy_inventory(manifest,entry):
+    return tuple(sorted(set(asset_inventory(manifest,[entry]))-set(asset_initial_inventory(manifest,entry))))
+
+def asset_delivery_report(manifest,entry,size_for):
+    sizes=asset_size_inventory(manifest,[entry],size_for);initial=asset_initial_inventory(manifest,entry);lazy=asset_lazy_inventory(manifest,entry)
+    return {"initial":initial,"lazy":lazy,"initial_bytes":sum(sizes[p] for p in initial),"lazy_bytes":sum(sizes[p] for p in lazy),"total_bytes":sum(sizes.values())}
+
+def asset_require_budget(manifest,entry,size_for,*,initial_max,total_max):
+    if any(type(v) is not int or v<0 for v in (initial_max,total_max)):raise ValueError("Invalid budget")
+    result=asset_delivery_report(manifest,entry,size_for)
+    if result["initial_bytes"]>initial_max or result["total_bytes"]>total_max:raise ValueError("Asset budget exceeded")
+    return result
+
+def asset_delivery_digest(manifest,entries):
+    import json,hashlib
+    names=validate_manifest(manifest,entries)
+    rows={name:manifest[name] for name in names}
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,allow_nan=False,separators=(",",":")).encode()).hexdigest()
+
+def asset_delivery_changes(previous,current,entries):
+    entries=tuple(entries)
+    a=set(asset_inventory(previous,entries));b=set(asset_inventory(current,entries))
+    return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
+
+def asset_shared_files(manifest,entries):
+    from collections import Counter
+    counts=Counter(p for e in entries for p in asset_initial_inventory(manifest,e))
+    return tuple(sorted(p for p,n in counts.items() if n>1))
+
+def asset_entry_budgets(manifest,entries,size_for):
+    return {name:asset_delivery_report(manifest,name,size_for) for name in validate_manifest(manifest,entries)}
+
+def asset_preload_budget(manifest,entry,size_for,*,maximum):
+    from .orm_tools import sync_call
+    if type(maximum) is not int or maximum<0:raise ValueError("Invalid preload budget")
+    selected=[];total=0
+    for path in preload_files(manifest,entry):
+        size=sync_call(size_for,path)
+        if type(size) is not int or size<0:raise ValueError("Invalid size")
+        if total+size<=maximum:selected.append(path);total+=size
+    return {"files":tuple(selected),"bytes":total}

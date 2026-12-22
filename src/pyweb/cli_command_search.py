@@ -82,3 +82,57 @@ def command_catalog_json(rows):
 def require_command_namespace(rows,namespace):
     if namespace not in command_namespaces(rows): raise LookupError('Unknown command namespace')
     return tuple(find_commands(command_inventory(rows),namespace=namespace))
+
+def command_search_score(row,query):
+    row=command_inventory([row])[0]
+    if not isinstance(query,str) or not query.strip() or len(query)>200:raise ValueError("Invalid query")
+    q=query.casefold().strip();name=row["name"].casefold();description=row["description"].casefold()
+    if name==q:return 1000
+    if name.startswith(q):return 500
+    if q in name:return 250
+    if all(w in name+" "+description for w in q.split()):return 100
+    return 0
+
+def ranked_command_search(rows,query,*,limit=20):
+    if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid limit")
+    result=[(command_search_score(row,query),row) for row in command_inventory(rows)]
+    return tuple(row for score,row in sorted(result,key=lambda x:(-x[0],x[1]["name"])) if score)[:limit]
+
+def command_namespace_counts(rows):
+    return {k:len(v) for k,v in group_commands(rows).items()}
+
+def command_catalog_digest(rows):
+    import hashlib,json
+    data=sorted(command_inventory(rows),key=lambda r:r["name"])
+    return hashlib.sha256(json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+
+def command_catalog_snapshot(rows):
+    rows=command_inventory(rows)
+    return {"commands":rows,"digest":command_catalog_digest(rows)}
+
+def verify_command_catalog_snapshot(snapshot):
+    import hmac
+    if not isinstance(snapshot,dict) or set(snapshot)!={"commands","digest"} or not isinstance(snapshot["digest"],str):raise ValueError("Invalid snapshot")
+    rows=command_inventory(snapshot["commands"])
+    if not hmac.compare_digest(command_catalog_digest(rows),snapshot["digest"]):raise ValueError("Invalid digest")
+    return rows
+
+def require_commands(rows,names):
+    rows=command_inventory(rows)
+    if not isinstance(names,(tuple,list)) or not set(names)<={r["name"] for r in rows}:raise LookupError("Required command missing")
+    return rows
+
+def command_namespace_select(rows,namespaces):
+    if not isinstance(namespaces,(list,tuple)) or any(not isinstance(n,str) for n in namespaces):raise ValueError("Invalid namespaces")
+    groups=group_commands(rows)
+    return tuple(r for n in namespaces for r in groups.get(n,[]))
+
+def command_release_compatibility(previous,current):
+    a,b=map(verify_command_catalog_snapshot,(previous,current))
+    changes=command_catalog_changes(a,b)
+    return {**changes,"compatible":not changes["removed"]}
+
+def require_command_release(previous,current):
+    report=command_release_compatibility(previous,current)
+    if not report["compatible"]:raise ValueError("Command removed")
+    return report

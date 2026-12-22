@@ -105,3 +105,60 @@ def schedule_plan_apply(queue,items,*,actor,authorize,confirmed):
 
 def schedule_plan_report(queue,items,**options):
     return schedule_report(schedule_plan_apply(queue,items,**options))
+
+def schedule_plan_limits(items,*,maximum_advance,maximum_delay):
+    if any(type(v) is not int or v<0 for v in (maximum_advance,maximum_delay)):raise ValueError('Invalid limits')
+    rows=schedule_change_plan(items)
+    if any(not -maximum_advance<=r['available']-r['expected']<=maximum_delay for r in rows):raise ValueError('Schedule shift exceeds policy')
+    return rows
+
+def schedule_plan_digest(items):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(schedule_change_plan(items),sort_keys=True).encode()).hexdigest()
+
+def schedule_plan_verify(items,digest):
+    import hmac
+    rows=schedule_change_plan(items)
+    if not isinstance(digest,str) or not hmac.compare_digest(schedule_plan_digest(items),digest):raise ValueError('Plan mismatch')
+    return rows
+
+def schedule_plan_checkpoint(items):
+    return {'items':schedule_change_plan(items),'digest':schedule_plan_digest(items)}
+
+def schedule_plan_restore(document):
+    if not isinstance(document,dict) or set(document)!={'items','digest'} or not isinstance(document['items'],(tuple,list)):raise ValueError('Invalid document')
+    rows=[]
+    for v in document['items']:
+        if not isinstance(v,dict) or set(v)!={'id','expected','available'}:raise ValueError('Invalid item')
+        rows.append((v['id'],v['expected'],v['available']))
+    schedule_plan_verify(rows,document['digest'])
+    return tuple(rows)
+
+def schedule_plan_atomic(queue,items,*,actor,authorize,confirmed):
+    from .orm_tools import sync_call
+    rows=schedule_change_plan(items)
+    if actor is None or confirmed is not True or not callable(authorize):raise PermissionError('Schedule denied')
+    with queue.db.transaction() as s:
+        for r in rows:
+            row=s.get(Job,r['id'])
+            if not eligible_for_schedule(row) or row.available!=r['expected'] or sync_call(authorize,actor,row) is not True:raise RuntimeError('Schedule conflict')
+        for r in rows:
+            result=s.execute(update(Job).where(Job.id==r['id'],Job.state=='pending',Job.group_id.is_(None),Job.available==r['expected']).values(available=r['available']))
+            if result.rowcount!=1:raise RuntimeError('Schedule conflict')
+    return tuple(r['id'] for r in rows)
+
+def schedule_plan_apply_checkpoint(queue,document,**options):
+    return schedule_plan_atomic(queue,schedule_plan_restore(document),**options)
+
+def schedule_plan_shift_total(items):
+    return sum(abs(v) for _,v in schedule_plan_delta(items))
+
+def schedule_plan_require_total(items,maximum):
+    if type(maximum) is not int or maximum<0 or schedule_plan_shift_total(items)>maximum:raise ValueError('Shift budget exceeded')
+    return schedule_change_plan(items)
+
+def schedule_plan_admission_report(items,*,maximum_advance,maximum_delay):
+    rows=schedule_change_plan(items)
+    if any(type(v) is not int or v<0 for v in (maximum_advance,maximum_delay)):raise ValueError('Invalid limits')
+    denied=tuple(r['id'] for r in rows if not -maximum_advance<=r['available']-r['expected']<=maximum_delay)
+    return {**schedule_plan_summary(items),'denied':denied,'ready':not denied,'total_shift':schedule_plan_shift_total(items)}
