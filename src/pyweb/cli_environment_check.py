@@ -150,3 +150,51 @@ def environment_contract_changes(before,after,**policy):
 def environment_contract_json(environ,**policy):
     import json
     return json.dumps(environment_contract_report(environ,**policy),sort_keys=True)
+
+def feature_requirements(groups):
+    if not isinstance(groups,dict) or len(groups)>100:
+        raise ValueError("invalid feature groups")
+    result={}
+    for name,keys in groups.items():
+        if not isinstance(name,str) or not name or isinstance(keys,str):
+            raise ValueError("invalid group")
+        keys=tuple(keys)
+        if len(keys)>100 or any(not isinstance(k,str) or not k or not k.replace("_","").isalnum() for k in keys):
+            raise ValueError("invalid setting names")
+        result[name]=tuple(dict.fromkeys(keys))
+    return result
+
+def feature_setting_present(environ,key):
+    value=environ.get(key)
+    return isinstance(value,str) and bool(value.strip())
+
+def feature_missing_settings(environ,keys):
+    return tuple(k for k in dict.fromkeys(keys) if not feature_setting_present(environ,k))
+
+def feature_environment_report(environ,groups):
+    return {name:{"ready":not missing,"missing":missing} for name,keys in feature_requirements(groups).items() for missing in [feature_missing_settings(environ,keys)]}
+
+def feature_environment_ready(environ,groups):
+    return all(item["ready"] for item in feature_environment_report(environ,groups).values())
+
+def require_feature_environment(environ,groups):
+    report=feature_environment_report(environ,groups)
+    if not all(item["ready"] for item in report.values()):
+        raise ValueError("required feature settings missing")
+    return report
+
+def feature_environment_summary(environ,groups):
+    report=feature_environment_report(environ,groups)
+    return {"ready":sum(v["ready"] for v in report.values()),"total":len(report),"blocked":tuple(k for k,v in report.items() if not v["ready"])}
+
+def feature_environment_changes(before,after,groups):
+    old=feature_environment_report(before,groups)
+    new=feature_environment_report(after,groups)
+    return {k:{"added":tuple(x for x in old[k]["missing"] if x not in new[k]["missing"]),"removed":tuple(x for x in new[k]["missing"] if x not in old[k]["missing"])} for k in old}
+
+def feature_required_setting_names(groups):
+    return tuple(sorted({k for keys in feature_requirements(groups).values() for k in keys}))
+
+def feature_environment_json(environ,groups):
+    import json
+    return json.dumps(feature_environment_report(environ,groups),sort_keys=True)
