@@ -178,3 +178,65 @@ def embed_partitioned(provider,texts,*,dimension,batch_bytes,**limits):
     groups=input_batch_partition(texts,batch_bytes=batch_bytes,**limits)
     if type(dimension) is not int or not 1<=dimension<=8192: raise ValueError('Invalid dimension')
     return tuple(embedding_vector(provider.embed(v),dimension=dimension) for group in groups for v in group)
+
+def embedding_async_limits(dimension,concurrency):
+    if type(dimension) is not int or not 1<=dimension<=8192 or type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid execution limits")
+    return dimension,concurrency
+
+async def embedding_async_call(provider,text,*,dimension,max_bytes=16384):
+    import inspect
+    require_input(text,max_bytes=max_bytes);embedding_async_limits(dimension,1)
+    result=provider.embed(text)
+    if inspect.isawaitable(result):result=await result
+    return embedding_vector(result,dimension=dimension)
+
+async def embedding_async_batch(provider,texts,*,dimension,concurrency=4,**limits):
+    import asyncio
+    embedding_async_limits(dimension,concurrency)
+    rows=prepare_batch(texts,**limits);semaphore=asyncio.Semaphore(concurrency)
+    async def work(text):
+        async with semaphore:return await embedding_async_call(provider,text,dimension=dimension,max_bytes=limits.get("max_bytes",16384))
+    async with asyncio.TaskGroup() as group:
+        tasks=[group.create_task(work(text)) for text in rows]
+    return tuple(t.result() for t in tasks)
+
+async def embedding_async_deduplicated(provider,texts,*,dimension,concurrency=4,**limits):
+    unique,indices=deduplicate_inputs(texts,**limits)
+    rows=await embedding_async_batch(provider,unique,dimension=dimension,concurrency=concurrency,**limits)
+    return tuple(rows[i] for i in indices)
+
+async def embedding_async_authorize(texts,actor,authorize,**limits):
+    import inspect
+    rows=prepare_batch(texts,**limits)
+    if actor is None or not callable(authorize):raise PermissionError("Embedding denied")
+    for text in rows:
+        result=authorize(actor,text)
+        if inspect.isawaitable(result):result=await result
+        if result is not True:raise PermissionError("Embedding denied")
+    return rows
+
+async def embedding_async_authorized(provider,texts,*,actor,authorize,dimension,concurrency=4,**limits):
+    rows=await embedding_async_authorize(texts,actor,authorize,**limits)
+    return await embedding_async_deduplicated(provider,rows,dimension=dimension,concurrency=concurrency,**limits)
+
+async def embedding_async_timeout(provider,texts,*,seconds,dimension,concurrency=4,**limits):
+    import asyncio
+    if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds):
+        return await embedding_async_batch(provider,texts,dimension=dimension,concurrency=concurrency,**limits)
+
+def embedding_async_service(provider,*,dimension,concurrency=4,**limits):
+    embedding_async_limits(dimension,concurrency)
+    async def run(texts):return await embedding_async_batch(provider,texts,dimension=dimension,concurrency=concurrency,**limits)
+    return run
+
+async def embedding_async_report(provider,texts,*,dimension,concurrency=4,**limits):
+    rows=prepare_batch(texts,**limits)
+    result=await embedding_async_deduplicated(provider,rows,dimension=dimension,concurrency=concurrency,**limits)
+    return {"vectors":result,"plan":embedding_input_plan(rows,**limits),"dimension":dimension}
+
+async def embedding_async_partitioned(provider,texts,*,dimension,batch_bytes,concurrency=4,**limits):
+    groups=input_batch_partition(texts,batch_bytes=batch_bytes,**limits);result=[]
+    for group in groups:
+        result.extend(await embedding_async_batch(provider,group,dimension=dimension,concurrency=concurrency,**limits))
+    return tuple(result)
