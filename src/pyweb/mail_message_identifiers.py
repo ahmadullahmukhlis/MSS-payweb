@@ -157,3 +157,53 @@ def thread_report(messages,*,maximum=1000):
     index=thread_validate(thread_index(messages,maximum=maximum))
     return {"messages":len(index),"roots":thread_roots(index),"orphans":thread_orphans(index),
             "max_depth":max((thread_depth(index,k) for k in index),default=0)}
+
+def thread_require_complete(index):
+    thread_validate(index)
+    if thread_orphans(index): raise ValueError('Thread parent missing')
+    return index
+
+def thread_require_reference_chain(index):
+    thread_require_complete(index)
+    for identifier,row in index.items():
+        if tuple(reversed(thread_ancestors(index,identifier)))!=tuple(row['references']): raise ValueError('Reference chain mismatch')
+    return index
+
+def thread_descendants(index,identifier):
+    identifier=canonical_message_id(identifier);thread_validate(index)
+    if identifier not in index: raise KeyError(identifier)
+    return tuple(k for k in index if identifier in thread_ancestors(index,k))
+
+def thread_root_for(index,identifier):
+    identifier=canonical_message_id(identifier);thread_require_complete(index);rows=thread_ancestors(index,identifier)
+    return rows[-1] if rows else identifier
+
+def thread_group_roots(index):
+    thread_require_complete(index);groups={}
+    for identifier in index: groups.setdefault(thread_root_for(index,identifier),[]).append(identifier)
+    return {k:tuple(v) for k,v in groups.items()}
+
+def thread_require_depth(index,maximum):
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError('Invalid depth budget')
+    thread_validate(index)
+    if any(thread_depth(index,k)>maximum for k in index): raise ValueError('Thread depth exceeded')
+    return index
+
+def thread_inventory_changes(before,after):
+    a,b=map(thread_validate,(before,after))
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k]!=b[k])}
+
+def thread_require_append_only(before,after):
+    row=thread_inventory_changes(before,after)
+    if row['removed'] or row['changed']: raise ValueError('Thread history changed')
+    return row
+
+def thread_consistency_report(messages,*,maximum=1000):
+    rows=thread_require_reference_chain(thread_index(messages,maximum=maximum));groups=thread_group_roots(rows)
+    return {'messages':len(rows),'threads':len(groups),'sizes':tuple(len(v) for v in groups.values())}
+
+def thread_require_domain(index,domains):
+    if not isinstance(domains,(tuple,list)) or not 1<=len(domains)<=100 or any(not isinstance(v,str) for v in domains): raise ValueError('Invalid domains')
+    thread_validate(index);allowed={message_id_domain('<x@'+v+'>') for v in domains}
+    if any(message_id_domain(k) not in allowed for k in index): raise ValueError('Message domain denied')
+    return index
