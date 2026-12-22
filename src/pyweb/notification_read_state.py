@@ -178,3 +178,52 @@ class InboxReadStore:
         from .orm_tools import sync_call
         if actor is None or not callable(authorize) or sync_call(authorize,actor,recipient) is not True:raise PermissionError("Inbox denied")
         return self.unread_page(recipient,**options)
+
+    def validate_selection(self,recipient,ids):
+        if not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=500 or any(not isinstance(v,str) for v in ids) or len(set(ids))!=len(ids):raise ValueError('Invalid selection')
+        return tuple(self.identity(recipient,k)[1] for k in ids)
+
+    def authorize_recipient(self,recipient,actor,authorize):
+        from .orm_tools import sync_call
+        self.identity(recipient,'validation')
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,recipient) is not True:raise PermissionError('Inbox denied')
+        return recipient
+
+    def authorized_mark_many(self,recipient,ids,now,*,actor,authorize):
+        self.authorize_recipient(recipient,actor,authorize)
+        return self.mark_many(recipient,self.validate_selection(recipient,ids),now)
+
+    def mark_unread_many(self,recipient,ids):
+        rows=self.validate_selection(recipient,ids)
+        with self.db.transaction() as s:
+            return s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(rows),InboxReadRow.read_at.is_not(None)).values(read_at=None)).rowcount
+
+    def authorized_mark_unread_many(self,recipient,ids,*,actor,authorize):
+        self.authorize_recipient(recipient,actor,authorize)
+        return self.mark_unread_many(recipient,ids)
+
+    def read_count(self,recipient):
+        self.identity(recipient,'validation')
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.read_at.is_not(None)))
+
+    def read_page(self,recipient,*,after='',limit=100):
+        self.identity(recipient,'validation')
+        if not isinstance(after,str) or len(after)>128 or type(limit) is not int or not 1<=limit<=500:raise ValueError('Invalid page')
+        with self.db.transaction() as s:
+            rows=tuple(s.scalars(select(InboxReadRow.notification_id).where(InboxReadRow.recipient==recipient,InboxReadRow.read_at.is_not(None),InboxReadRow.notification_id>after).order_by(InboxReadRow.notification_id).limit(limit+1)))
+        return {'ids':rows[:limit],'next':rows[limit-1] if len(rows)>limit else None}
+
+    def authorized_read_page(self,recipient,*,actor,authorize,**options):
+        self.authorize_recipient(recipient,actor,authorize)
+        return self.read_page(recipient,**options)
+
+    def inbox_counts(self,recipient):
+        self.identity(recipient,'validation')
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(InboxReadRow.read_at.is_(None),func.count()).where(InboxReadRow.recipient==recipient).group_by(InboxReadRow.read_at.is_(None))).all())
+        return {'unread':counts.get(True,0),'read':counts.get(False,0),'total':sum(counts.values())}
+
+    def authorized_counts(self,recipient,*,actor,authorize):
+        self.authorize_recipient(recipient,actor,authorize)
+        return self.inbox_counts(recipient)
