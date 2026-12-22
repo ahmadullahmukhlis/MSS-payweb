@@ -191,3 +191,49 @@ def upload_stream_chunks(stream,*,maximum=1048576,chunk_size=65536):
 
 def upload_stream_verified(stream,expected,*,maximum=1048576):
     return upload_stage(upload_stream_chunks(stream,maximum=maximum),expected,maximum=maximum)
+
+def upload_validate_manifest(manifest,*,maximum=1048576):
+    if not isinstance(manifest,dict) or set(manifest)!={'bytes','sha256'}: raise ValueError('Invalid manifest')
+    return upload_expected_manifest(manifest['sha256'],manifest['bytes'],maximum=maximum)
+
+def upload_manifest_inventory(manifests,*,max_total=16777216,max_objects=100):
+    validate_limits(max_total,1)
+    if not isinstance(manifests,dict) or type(max_objects) is not int or not 1<=max_objects<=1000 or len(manifests)>max_objects or any(not isinstance(k,str) or not k for k in manifests): raise ValueError('Invalid inventory')
+    rows={k:upload_validate_manifest(v,maximum=max_total) for k,v in manifests.items()}
+    if sum(v['bytes'] for v in rows.values())>max_total: raise ValueError('Total budget exceeded')
+    return rows
+
+def upload_manifest_total(manifests,**limits):
+    return sum(v['bytes'] for v in upload_manifest_inventory(manifests,**limits).values())
+
+def upload_manifest_difference(before,after,**limits):
+    a,b=(upload_manifest_inventory(v,**limits) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def upload_stage_report(chunks,expected,*,maximum=1048576,max_chunks=10000):
+    data=upload_stage(chunks,expected,maximum=maximum,max_chunks=max_chunks)
+    return {'data':data,'manifest':{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()}}
+
+def upload_stage_commit(storage,name,stage,*,overwrite=False,maximum=1048576):
+    if type(overwrite) is not bool or not isinstance(stage,dict) or set(stage)!={'data','manifest'}: raise ValueError('Invalid stage')
+    data=upload_require_bytes(stage['data'],stage['manifest'],maximum=maximum)
+    return storage.put_stream(name,[data],max_bytes=maximum,overwrite=overwrite)
+
+def upload_authorize_manifest(manifests,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    rows=upload_manifest_inventory(manifests,**limits)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,dict(v)) is not True for k,v in rows.items()): raise PermissionError('Upload denied')
+    return rows
+
+def upload_stage_authorized(name,chunks,expected,*,actor,authorize,maximum=1048576,max_chunks=10000):
+    row=upload_authorize_manifest({name:expected},actor=actor,authorize=authorize,max_total=maximum)[name]
+    return upload_stage_report(chunks,row,maximum=maximum,max_chunks=max_chunks)
+
+def upload_batch_verify_bytes(staged,manifests,*,max_total=16777216):
+    rows=upload_manifest_inventory(manifests,max_total=max_total)
+    if not isinstance(staged,dict) or staged.keys()!=rows.keys(): raise ValueError('Object inventory mismatch')
+    return {k:upload_require_bytes(staged[k],v,maximum=max_total) for k,v in rows.items()}
+
+def upload_batch_admission_report(staged,manifests,*,max_total=16777216):
+    rows=upload_batch_verify_bytes(staged,manifests,max_total=max_total)
+    return {'objects':len(rows),'bytes':sum(map(len,rows.values())),'verified':True}
