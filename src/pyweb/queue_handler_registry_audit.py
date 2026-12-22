@@ -104,3 +104,58 @@ def audit_pages(queue,*,limit=100,max_pages=100,states=ACTIVE):
         if after is not None and cursor<=after: raise RuntimeError('Audit cursor did not advance')
         after=cursor
     raise RuntimeError('Audit page budget exceeded')
+
+def handler_dependency_graph(queue,dependencies):
+    if not isinstance(dependencies,dict) or len(dependencies)>1000:raise ValueError('Invalid dependency graph')
+    known=set(registered_names(queue));graph={}
+    for name,values in dependencies.items():
+        if name not in known:raise ValueError('Unregistered handler')
+        graph[name]=tuple(sorted(_handler_names(values)))
+    return graph
+
+def handler_dependency_missing(queue,dependencies):
+    graph=handler_dependency_graph(queue,dependencies);known=set(registered_names(queue))
+    return {k:tuple(v for v in values if v not in known) for k,values in graph.items() if set(values)-known}
+
+def handler_dependency_order(queue,dependencies):
+    from graphlib import TopologicalSorter
+    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
+    graph=handler_dependency_graph(queue,dependencies)
+    return tuple(TopologicalSorter(graph).static_order())
+
+def handler_dependency_layers(queue,dependencies):
+    from graphlib import TopologicalSorter
+    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
+    sorter=TopologicalSorter(handler_dependency_graph(queue,dependencies));sorter.prepare();layers=[]
+    while sorter.is_active():
+        ready=tuple(sorted(sorter.get_ready()));layers.append(ready);sorter.done(*ready)
+    return tuple(layers)
+
+def handler_dependency_ready(queue,dependencies):
+    from graphlib import CycleError
+    try:handler_dependency_order(queue,dependencies);return True
+    except (ValueError,CycleError):return False
+
+def handler_dependency_direct(queue,dependencies,name):
+    graph=handler_dependency_graph(queue,dependencies)
+    return graph.get(name,())
+
+def handler_dependency_dependents(queue,dependencies,name):
+    return tuple(sorted(k for k,values in handler_dependency_graph(queue,dependencies).items() if name in values))
+
+def handler_dependency_closure(queue,dependencies,name):
+    graph=handler_dependency_graph(queue,dependencies)
+    if name not in registered_names(queue):raise ValueError('Unknown handler')
+    seen=set();stack=list(graph.get(name,()))
+    while stack:
+        value=stack.pop()
+        if value not in seen:seen.add(value);stack.extend(graph.get(value,()))
+    return tuple(sorted(seen))
+
+def handler_dependency_report(queue,dependencies):
+    graph=handler_dependency_graph(queue,dependencies)
+    return {'handlers':len(graph),'edges':sum(map(len,graph.values())),'missing':handler_dependency_missing(queue,dependencies),'ready':handler_dependency_ready(queue,dependencies)}
+
+def handler_dependency_require(queue,dependencies):
+    if not handler_dependency_ready(queue,dependencies):raise RuntimeError('Handler dependency graph not ready')
+    return handler_dependency_order(queue,dependencies)
