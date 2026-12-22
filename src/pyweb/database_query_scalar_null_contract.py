@@ -109,3 +109,61 @@ def scalar_batch_report(queries,column,*,maximum=100):
     rows=tuple(islice(queries,maximum+1))
     if len(rows)>maximum: raise ValueError('Too many queries')
     return tuple(scalar_report(q,column) for q in rows)
+
+def validate_scalar_result(result):
+    if not isinstance(result,dict) or set(result)!={"found","value"} or type(result["found"]) is not bool or (not result["found"] and result["value"] is not None): raise ValueError("Invalid scalar result")
+    return dict(result)
+
+def scalar_matches_strict(query,column,expected):
+    r=validate_scalar_result(scalar_or_missing(query,column))
+    return r["found"] and type(r["value"]) is type(expected) and r["value"]==expected
+
+def scalar_require_type(query,column,expected_type):
+    if not isinstance(expected_type,type): raise TypeError("Expected type")
+    value=require_scalar(query,column)
+    if type(value) is not expected_type: raise TypeError("Unexpected scalar type")
+    return value
+
+def scalar_require_predicate(query,column,predicate):
+    if not scalar_compare(query,column,predicate): raise ValueError("Scalar predicate failed")
+    return True
+
+def scalar_result_map(result,transform):
+    from .orm_tools import sync_call
+    r=validate_scalar_result(result)
+    if not callable(transform): raise TypeError("Expected transform")
+    return {"found":True,"value":sync_call(transform,r["value"])} if r["found"] else r
+
+def scalar_result_coalesce(results,default=None):
+    from itertools import islice
+    rows=tuple(islice(results,1001))
+    if len(rows)>1000: raise ValueError("Too many results")
+    for r in map(validate_scalar_result,rows):
+        if r["found"] and r["value"] is not None: return r["value"]
+    return default
+
+def scalar_state_counts(results):
+    from itertools import islice
+    rows=tuple(islice(results,1001))
+    if len(rows)>1000: raise ValueError("Too many results")
+    counts={"missing":0,"null":0,"value":0}
+    for r in rows: counts[scalar_state(validate_scalar_result(r))]+=1
+    return counts
+
+def scalar_result_changed(before,after):
+    a,b=map(validate_scalar_result,(before,after))
+    return a["found"]!=b["found"] or type(a["value"]) is not type(b["value"]) or a["value"]!=b["value"]
+
+def scalar_result_require_state(result,state):
+    if state not in ("missing","null","value"): raise ValueError("Invalid state")
+    r=validate_scalar_result(result)
+    if scalar_state(r)!=state: raise ValueError("Unexpected state")
+    return r
+
+def scalar_result_partition(results):
+    from itertools import islice
+    rows=tuple(islice(results,1001))
+    if len(rows)>1000: raise ValueError("Too many results")
+    groups={"missing":[],"null":[],"value":[]}
+    for i,r in enumerate(rows): groups[scalar_state(validate_scalar_result(r))].append(i)
+    return {k:tuple(v) for k,v in groups.items()}
