@@ -148,3 +148,62 @@ def copy_staged_bytes(source,*,policy=None):
     from io import BytesIO
     output=BytesIO();result=copy_stage(source,output,copy_transfer_policy(**(policy or {})))
     return output.getvalue(),result
+
+def resume_policy(offset,expected_size,expected_digest,*,chunk_size=65536):
+    policy=copy_transfer_policy(maximum=expected_size,chunk_size=chunk_size,expected_size=expected_size,expected_digest=expected_digest)
+    if type(offset) is not int or not 0<=offset<=expected_size or expected_digest is None:raise ValueError("Invalid resume offset")
+    return {"offset":offset,"policy":policy}
+
+def resume_prefix_digest(prefix,offset,*,chunk_size=65536):
+    import hashlib
+    if type(offset) is not int or offset<0 or type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid prefix")
+    h=hashlib.sha256();remaining=offset
+    while remaining:
+        chunk=prefix.read(min(remaining,chunk_size))
+        if not isinstance(chunk,bytes) or not chunk or len(chunk)>remaining:raise ValueError("Invalid prefix")
+        h.update(chunk);remaining-=len(chunk)
+    if prefix.read(1)!=b"":raise ValueError("Prefix size mismatch")
+    return h.hexdigest()
+
+def resume_verify_prefix(prefix,offset,expected,**options):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected) or not hmac.compare_digest(resume_prefix_digest(prefix,offset,**options),expected):raise ValueError("Prefix digest mismatch")
+    prefix.seek(0)
+    return prefix
+
+def resume_source(prefix,suffix,offset):
+    if type(offset) is not int or offset<0:raise ValueError("Invalid offset")
+    class Reader:
+        remaining=offset
+        def read(self,size):
+            if self.remaining:
+                chunk=prefix.read(min(size,self.remaining))
+                if not isinstance(chunk,bytes) or not chunk or len(chunk)>min(size,self.remaining):raise ValueError("Prefix truncated")
+                self.remaining-=len(chunk)
+                return chunk
+            return suffix.read(size)
+    return Reader()
+
+def resume_publish(prefix,suffix,target,contract,*,prefix_digest,exclusive=False):
+    contract=resume_policy(contract["offset"],contract["policy"]["expected_size"],contract["policy"]["expected_digest"],chunk_size=contract["policy"]["chunk_size"])
+    prefix=resume_verify_prefix(prefix,contract["offset"],prefix_digest,chunk_size=contract["policy"]["chunk_size"])
+    return copy_atomic_publish(resume_source(prefix,suffix,contract["offset"]),target,policy=contract["policy"],exclusive=exclusive)
+
+def resume_remaining(contract):
+    return contract["policy"]["expected_size"]-contract["offset"]
+
+def resume_request_headers(contract):
+    return {"Range":f'bytes={contract["offset"]}-'} if resume_remaining(contract) else {}
+
+def resume_content_range(contract,value):
+    expected=f'bytes {contract["offset"]}-{contract["policy"]["expected_size"]-1}/{contract["policy"]["expected_size"]}'
+    if not resume_remaining(contract) or value!=expected:raise ValueError("Unexpected content range")
+    return value
+
+def resume_report(contract):
+    return {"offset":contract["offset"],"remaining":resume_remaining(contract),"total":contract["policy"]["expected_size"]}
+
+def resume_authorized_publish(prefix,suffix,target,contract,*,prefix_digest,actor,authorize,exclusive=False):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,target) is not True:raise PermissionError("Resume denied")
+    return resume_publish(prefix,suffix,target,contract,prefix_digest=prefix_digest,exclusive=exclusive)
