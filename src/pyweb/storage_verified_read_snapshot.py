@@ -236,3 +236,45 @@ def signed_snapshot_attachment(storage,signer,document,name,*,filename,actor,aut
 def signed_snapshot_verify_all(storage,signer,document,*,actor,authorize,max_total=16777216):
     rows=signed_snapshot_batch(storage,signer,document,actor=actor,authorize=authorize,max_total=max_total)
     return {k:snapshot_manifest(v) for k,v in rows.items()}
+
+def snapshot_select_entries(entries,names,*,max_total=16777216):
+    rows=snapshot_manifest_budget(entries,max_total=max_total)
+    if not isinstance(names,(list,tuple)) or len(names)>100 or len(set(names))!=len(names) or any(k not in rows for k in names):raise ValueError('Invalid selection')
+    return {k:rows[k] for k in names}
+
+def snapshot_selection_bytes(entries,names,**limits):
+    return sum(v['size'] for v in snapshot_select_entries(entries,names,**limits).values())
+
+def snapshot_require_selection_budget(entries,names,maximum,**limits):
+    validate_snapshot_limit(maximum)
+    rows=snapshot_select_entries(entries,names,**limits)
+    if sum(v['size'] for v in rows.values())>maximum:raise ValueError('Selection exceeds budget')
+    return rows
+
+def snapshot_read_selection(storage,entries,names,*,actor,authorize,max_total=16777216):
+    rows=snapshot_select_entries(entries,names,max_total=max_total)
+    return read_manifest_batch(storage,rows,actor=actor,authorize=authorize,max_total=max_total)
+
+def snapshot_selection_digest(entries,names,**limits):
+    return snapshot_manifest_digest(snapshot_select_entries(entries,names,**limits),**limits)
+
+def snapshot_require_manifest_digest(entries,expected,**limits):
+    rows=snapshot_manifest_budget(entries,**limits)
+    if not hmac.compare_digest(snapshot_manifest_digest(rows,**limits),validate_digest(expected)):raise ValueError('Manifest changed')
+    return rows
+
+def snapshot_confirmed_batch(storage,entries,expected,*,actor,authorize,max_total=16777216):
+    rows=snapshot_require_manifest_digest(entries,expected,max_total=max_total)
+    return read_manifest_batch(storage,rows,actor=actor,authorize=authorize,max_total=max_total)
+
+def snapshot_manifest_changes(before,after,**limits):
+    a,b=(snapshot_manifest_budget(v,**limits) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def snapshot_read_changed(storage,before,after,*,actor,authorize,max_total=16777216):
+    changes=snapshot_manifest_changes(before,after,max_total=max_total)
+    return snapshot_read_selection(storage,after,[*changes['added'],*changes['changed']],actor=actor,authorize=authorize,max_total=max_total)
+
+def snapshot_selection_report(entries,names,**limits):
+    rows=snapshot_select_entries(entries,names,**limits)
+    return {'count':len(rows),'bytes':sum(v['size'] for v in rows.values()),'digest':snapshot_manifest_digest(rows,**limits)}
