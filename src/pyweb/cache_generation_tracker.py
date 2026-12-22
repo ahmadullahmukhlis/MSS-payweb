@@ -135,3 +135,51 @@ class GenerationTracker:
         rows=self._checkpoint_values({"generations":expected})
         if set(names)!=set(rows): raise ValueError("Missing expected generations")
         return self.advance_if_all_current(rows)
+
+def generation_document(values):
+    return {'generations':GenerationTracker._checkpoint_values({'generations':values})}
+
+def generation_checkpoint_delta(before,after):
+    a,b=map(GenerationTracker._checkpoint_values,(before,after))
+    return {k:b.get(k,0)-a.get(k,0) for k in sorted(a.keys()|b.keys()) if a.get(k,0)!=b.get(k,0)}
+
+def generation_require_monotonic(before,after):
+    if any(v<0 for v in generation_checkpoint_delta(before,after).values()): raise ValueError('Generation moved backward')
+    return generation_document(GenerationTracker._checkpoint_values(after))
+
+def generation_checkpoint_digest(document):
+    import hashlib,json
+    rows=GenerationTracker._checkpoint_values(document)
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def generation_merge_documents(*documents):
+    if not 1<=len(documents)<=32: raise ValueError('Invalid checkpoint inventory')
+    result={}
+    for doc in documents:
+        for k,v in GenerationTracker._checkpoint_values(doc).items(): result[k]=max(result.get(k,0),v)
+    return generation_document(result)
+
+def generation_select_document(document,names):
+    rows=GenerationTracker._checkpoint_values(document)
+    if not isinstance(names,(tuple,list)) or len(names)>500 or len(set(names))!=len(names): raise ValueError('Invalid selection')
+    for name in names: GenerationTracker._validate(name)
+    return generation_document({k:rows.get(k,0) for k in names})
+
+def generation_checkpoint_report(local,remote):
+    a,b=map(GenerationTracker._checkpoint_values,(local,remote));delta=generation_checkpoint_delta(local,remote)
+    return {'behind':tuple(k for k,v in delta.items() if v>0),'ahead':tuple(k for k,v in delta.items() if v<0),'equal':tuple(sorted(k for k in a.keys()|b.keys() if a.get(k,0)==b.get(k,0)))}
+
+def generation_compare_and_advance(tracker,document):
+    rows=GenerationTracker._checkpoint_values(document)
+    return tracker.advance_if_all_current(rows)
+
+def generation_require_current(tracker,document):
+    rows=GenerationTracker._checkpoint_values(document)
+    if not tracker.matches_many(rows): raise RuntimeError('Stale cache generation')
+    return generation_document(rows)
+
+def generation_guarded_read(tracker,names,reader):
+    from .orm_tools import sync_call
+    if not callable(reader): raise TypeError('Expected reader')
+    before=tracker.current_many(names);value=sync_call(reader);generation_require_current(tracker,generation_document(before))
+    return value
