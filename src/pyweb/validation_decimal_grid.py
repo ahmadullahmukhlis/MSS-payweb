@@ -144,3 +144,51 @@ def grid_previous(value,**policy):
 def grid_batch_report(values,**policy):
     bad=grid_invalid_indices(values,**policy)
     return {'count':len(values),'invalid':bad,'valid':len(values)-len(bad)}
+
+def grid_slice(start,stop,**policy):
+    count=grid_count(**policy)
+    if type(start) is not int or type(stop) is not int or not 0<=start<=stop<=count or stop-start>10000: raise ValueError('Invalid slice')
+    return tuple(grid_at_position(i,**policy) for i in range(start,stop))
+
+def grid_page(page,*,size=100,**policy):
+    if type(page) is not int or page<1 or type(size) is not int or not 1<=size<=1000: raise ValueError('Invalid page')
+    count=grid_count(**policy);start=min(count,(page-1)*size)
+    return {'total':count,'values':grid_slice(start,min(count,start+size),**policy)}
+
+def grid_snap_batch(values,**policy):
+    if not isinstance(values,(list,tuple)) or len(values)>1000: raise ValueError('Invalid batch')
+    return tuple(grid_clamp_nearest(v,**policy) for v in values)
+
+def grid_snap_report(values,**policy):
+    rows=grid_snap_batch(values,**policy)
+    return tuple({'index':i,'value':v,'delta':v-_bounded(values[i])} for i,v in enumerate(rows))
+
+def grid_require_distinct(values,**policy):
+    if not isinstance(values,(tuple,list)) or len(values)>1000: raise ValueError('Invalid batch')
+    rows=tuple(require_grid(v,**policy) for v in values)
+    if len(set(rows))!=len(rows): raise ValueError('Duplicate grid point')
+    return rows
+
+def grid_missing_positions(values,**policy):
+    rows=grid_require_distinct(values,**policy);count=grid_count(**policy)
+    if count>10000: raise ValueError('Grid exceeds budget')
+    seen={int((v-_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))[0])/_bounded(policy['step']))-_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))[2] for v in rows}
+    return tuple(i for i in range(count) if i not in seen)
+
+def grid_require_contiguous(values,**policy):
+    rows=grid_require_distinct(values,**policy);positions=sorted(int((v-_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))[0])/_bounded(policy['step']))-_grid_bounds(policy['minimum'],policy['maximum'],policy['step'],policy.get('anchor'))[2] for v in rows)
+    if any(b!=a+1 for a,b in zip(positions,positions[1:])): raise ValueError('Grid gap')
+    return rows
+
+def grid_fraction_document(value):
+    v=_bounded(value)
+    return {'numerator':v.numerator,'denominator':v.denominator}
+
+def grid_coverage_report(values,**policy):
+    rows=grid_require_distinct(values,**policy);count=grid_count(**policy)
+    return {'total':count,'present':len(rows),'coverage':Fraction(len(rows),count) if count else None}
+
+def grid_require_sum(values,expected,**policy):
+    rows=grid_require_distinct(values,**policy)
+    if sum(rows)!=_bounded(expected): raise ValueError('Unexpected grid sum')
+    return rows
