@@ -201,3 +201,52 @@ def encode_negotiated_response(data,accept,headers=None,*,maximum=1048576,minimu
 def negotiation_report(value):
     options=acceptable_encodings(value)
     return {"acceptable":options,"selected":options[0] if options else None}
+
+def encoded_representation_manifest(data,encoding,*,maximum=1048576):
+    import hashlib
+    body=decode_body(data,encoding,maximum=maximum)
+    return {'encoding':require_single_encoding(encoding,supported=('gzip','identity')),'encoded_bytes':len(data),'decoded_bytes':len(body),'sha256':hashlib.sha256(body).hexdigest()}
+
+def encoded_manifest_validate(manifest,*,maximum=1048576):
+    if type(maximum) is not int or not 0<=maximum<=16777216 or not isinstance(manifest,dict) or set(manifest)!={'encoding','encoded_bytes','decoded_bytes','sha256'} or manifest['encoding'] not in ('gzip','identity') or any(type(manifest[k]) is not int or not 0<=manifest[k]<=16777216 for k in ('encoded_bytes','decoded_bytes')) or manifest['decoded_bytes']>maximum or not isinstance(manifest['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',manifest['sha256']):raise ValueError('Invalid manifest')
+    return dict(manifest)
+
+def encoded_manifest_decode(data,manifest,*,maximum=1048576):
+    import hashlib,hmac
+    row=encoded_manifest_validate(manifest,maximum=maximum)
+    if not isinstance(data,bytes) or len(data)!=row['encoded_bytes']:raise ValueError('Encoded size mismatch')
+    body=decode_body(data,row['encoding'],maximum=min(maximum,row['decoded_bytes']))
+    if len(body)!=row['decoded_bytes'] or not hmac.compare_digest(hashlib.sha256(body).hexdigest(),row['sha256']):raise ValueError('Decoded integrity mismatch')
+    return body
+
+def encoded_manifest_encode(body,encoding,*,maximum=1048576):
+    data=encode_body(body,encoding,maximum=maximum)
+    return data,encoded_representation_manifest(data,encoding,maximum=maximum)
+
+def encoded_ratio(manifest):
+    from fractions import Fraction
+    row=encoded_manifest_validate(manifest,maximum=16777216)
+    return Fraction(row['decoded_bytes'],row['encoded_bytes']) if row['encoded_bytes'] else None
+
+def encoded_require_ratio(manifest,maximum):
+    from math import isfinite
+    if type(maximum) not in (float,int) or not isfinite(maximum) or maximum<1:raise ValueError('Invalid ratio')
+    ratio=encoded_ratio(manifest)
+    if ratio is not None and ratio>maximum:raise ValueError('Expansion ratio exceeded')
+    return manifest
+
+def encoded_ratio_decode(data,manifest,*,maximum_ratio,maximum=1048576):
+    encoded_require_ratio(manifest,maximum_ratio)
+    return encoded_manifest_decode(data,manifest,maximum=maximum)
+
+def encoded_manifest_headers(manifest):
+    row=encoded_manifest_validate(manifest,maximum=16777216)
+    return negotiated_headers({},row['encoding'],row['encoded_bytes'])
+
+def encoded_negotiated_manifest(data,accept,*,maximum=1048576,minimum=256):
+    body,encoding=negotiated_body(data,accept,maximum=maximum,minimum=minimum)
+    return body,encoded_representation_manifest(body,encoding,maximum=maximum)
+
+def encoded_manifest_reencode(data,manifest,encoding,*,maximum=1048576):
+    body=encoded_manifest_decode(data,manifest,maximum=maximum)
+    return encoded_manifest_encode(body,encoding,maximum=maximum)
