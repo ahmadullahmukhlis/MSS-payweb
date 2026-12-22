@@ -89,3 +89,66 @@ def aging_require_overdue_budget(invoices,limits,**options):
 def aging_comparison(previous,current,*,as_of,maximum=1000):
     a,b=(aging_report(v,as_of=as_of,maximum=maximum) for v in (previous,current))
     return {k:{bucket:b.get(k,{}).get(bucket,0)-a.get(k,{}).get(bucket,0) for bucket in ('current','1_30','31_60','61_90','90_plus')} for k in sorted(a.keys()|b.keys())}
+
+def aging_invoice_index(invoices,*,as_of,maximum=1000):
+    rows=tuple(islice(invoices,maximum+1))
+    aging_report(rows,as_of=as_of,maximum=maximum)
+    return {v['id']:dict(v) for v in rows}
+
+def aging_transition_rows(previous,current,*,previous_date,current_date,maximum=1000):
+    if type(previous_date) is not date or type(current_date) is not date or current_date<previous_date: raise ValueError('Invalid dates')
+    a=aging_invoice_index(previous,as_of=previous_date,maximum=maximum);b=aging_invoice_index(current,as_of=current_date,maximum=maximum)
+    result=[]
+    for k in sorted(a.keys()|b.keys()):
+        old=a.get(k);new=b.get(k)
+        if old and new and old['currency']!=new['currency']: raise ValueError('Invoice currency changed')
+        result.append({'id':k,'currency':(new or old)['currency'],'before':old['outstanding_minor'] if old else 0,'after':new['outstanding_minor'] if new else 0,'from_bucket':aging_bucket(old['due'],previous_date) if old else None,'to_bucket':aging_bucket(new['due'],current_date) if new else None})
+    return tuple(result)
+
+def aging_transition_totals(previous,current,**options):
+    result={}
+    for row in aging_transition_rows(previous,current,**options):
+        v=result.setdefault(row['currency'],{'increased':0,'decreased':0,'net':0})
+        delta=row['after']-row['before'];v['increased']+=max(0,delta);v['decreased']+=max(0,-delta);v['net']+=delta
+    return result
+
+def aging_migration_matrix(previous,current,**options):
+    result={}
+    for row in aging_transition_rows(previous,current,**options):
+        if row['before'] and row['after']:
+            key=(row['from_bucket'],row['to_bucket'])
+            matrix=result.setdefault(row['currency'],{})
+            matrix[key]=matrix.get(key,0)+min(row['before'],row['after'])
+    return result
+
+def aging_require_nonincreasing(previous,current,**options):
+    rows=aging_transition_rows(previous,current,**options)
+    if any(v['after']>v['before'] for v in rows): raise ValueError('Outstanding balance increased')
+    return rows
+
+def aging_collectible(invoices,*,as_of,minimum_days=1,maximum=1000):
+    if type(minimum_days) is not int or minimum_days<0: raise ValueError('Invalid days')
+    rows=aging_invoice_index(invoices,as_of=as_of,maximum=maximum)
+    return tuple(dict(v) for v in sorted(rows.values(),key=lambda v:(v['due'],v['id'])) if v['outstanding_minor'] and (as_of-v['due']).days>=minimum_days)
+
+def aging_collection_plan(invoices,limits,*,as_of,minimum_days=1,maximum=1000):
+    if not isinstance(limits,dict) or any(type(v) is not int or v<0 for v in limits.values()): raise ValueError('Invalid limits')
+    remaining=dict(limits);result=[]
+    for v in aging_collectible(invoices,as_of=as_of,minimum_days=minimum_days,maximum=maximum):
+        c=v['currency'];amount=min(v['outstanding_minor'],remaining.get(c,0))
+        if amount: result.append({'id':v['id'],'currency':c,'amount_minor':amount});remaining[c]-=amount
+    return tuple(result)
+
+def aging_invoice_documents(invoices,*,as_of,maximum=1000):
+    return tuple({'id':v['id'],'currency':v['currency'],'due':v['due'].isoformat(),'outstanding_minor':v['outstanding_minor']} for v in sorted(aging_invoice_index(invoices,as_of=as_of,maximum=maximum).values(),key=lambda v:v['id']))
+
+def aging_snapshot_digest(invoices,*,as_of,maximum=1000):
+    import json,hashlib
+    rows=aging_invoice_documents(invoices,as_of=as_of,maximum=maximum)
+    return hashlib.sha256(json.dumps({'date':as_of.isoformat(),'rows':rows},sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def aging_require_snapshot(invoices,expected,*,as_of,maximum=1000):
+    import hmac
+    rows=tuple(islice(invoices,maximum+1))
+    if not isinstance(expected,str) or not hmac.compare_digest(aging_snapshot_digest(rows,as_of=as_of,maximum=maximum),expected): raise ValueError('Invoice snapshot mismatch')
+    return aging_report(rows,as_of=as_of,maximum=maximum)
