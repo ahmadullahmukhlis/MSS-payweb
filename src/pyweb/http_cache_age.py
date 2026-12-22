@@ -102,6 +102,64 @@ def cache_age_report(entries,*,now):
 def cache_age_revalidate(response,*,now,max_age,stale_while_revalidate=0):
     return cache_age_decision(max_age,age_from_response(response,now=now),stale_while_revalidate=stale_while_revalidate)
 
+def transport_age_metadata(*,date,request_time,response_time,age=0):
+    corrected_initial_age(date,request_time,response_time,age)
+    return {"date":date,"request_time":request_time,"response_time":response_time,"age":age}
+
+def transport_age_from_response(response,*,request_time,response_time):
+    dates=response.headers.getlist("date");ages=response.headers.getlist("age")
+    if len(dates)!=1 or len(ages)>1:raise ValueError("Ambiguous cache metadata")
+    return transport_age_metadata(date=parse_http_date(dates[0]),request_time=request_time,response_time=response_time,age=parse_age(ages[0]) if ages else 0)
+
+def transport_current_age(metadata,now):
+    return current_age(**metadata,now=now)
+
+def transport_age_header(metadata,now):
+    from math import ceil
+    return age_header(ceil(transport_current_age(metadata,now)))
+
+def transport_cache_directives(response):
+    from .http_cache_policy import parse_directives
+    lines=response.headers.getlist("cache-control")
+    return parse_directives(",".join(lines)) if lines else {}
+
+def transport_freshness_lifetime(response,*,shared=False):
+    from .http_cache_policy import age_seconds
+    if type(shared) is not bool:raise ValueError("Invalid cache mode")
+    d=transport_cache_directives(response)
+    value=d.get("s-maxage",d.get("max-age")) if shared else d.get("max-age")
+    return age_seconds(value) if value is not None else 0
+
+def transport_cache_decision(response,metadata,now,*,shared=False):
+    from .http_cache_policy import age_seconds
+    d=transport_cache_directives(response);age=transport_current_age(metadata,now);lifetime=transport_freshness_lifetime(response,shared=shared)
+    if "no-store" in d or shared and ("private" in d or response.headers.getlist("set-cookie")):state="forbidden"
+    elif "no-cache" in d:state="revalidate"
+    elif age<lifetime:state="fresh"
+    elif "must-revalidate" in d or shared and ("proxy-revalidate" in d or "s-maxage" in d):state="revalidate"
+    elif age<lifetime+age_seconds(d.get("stale-while-revalidate","0")):state="stale"
+    else:state="revalidate"
+    return {"state":state,"age":age,"lifetime":lifetime,"serve":state in ("fresh","stale")}
+
+def transport_cache_apply(response,metadata,now,*,shared=False):
+    report=transport_cache_decision(response,metadata,now,shared=shared)
+    if not report["serve"]:raise ValueError("Cached response not reusable")
+    response.headers["Age"]=transport_age_header(metadata,now)
+    return response
+
+def transport_cache_require_fresh(response,metadata,now,*,shared=False):
+    result=transport_cache_decision(response,metadata,now,shared=shared)
+    if result["state"]!="fresh":raise ValueError("Fresh response required")
+    return result
+
+def transport_cache_stale_if_error(response,metadata,now,*,shared=False):
+    from .http_cache_policy import age_seconds
+    d=transport_cache_directives(response);result=transport_cache_decision(response,metadata,now,shared=shared)
+    if result["state"]=="forbidden" or any(k in d for k in ("no-cache","must-revalidate")) or shared and any(k in d for k in ("proxy-revalidate","s-maxage")):return False
+    limit=age_seconds(d.get("stale-if-error","0"))
+    return 0<=result["age"]-result["lifetime"]<limit
+
+
 def corrected_age_entry(entry):
     if not isinstance(entry,dict) or not {'date','request_time','response_time','age','max_age'}<=entry.keys() or not entry.keys()<={'date','request_time','response_time','age','max_age','stale_while_revalidate'}:raise ValueError('Invalid entry')
     corrected_initial_age(entry['date'],entry['request_time'],entry['response_time'],entry['age']);freshness_remaining(entry['max_age'],0);freshness_remaining(entry.get('stale_while_revalidate',0),0)

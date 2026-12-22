@@ -99,3 +99,55 @@ def jitter_capacity_report(names,instant,maximum_seconds,*,capacity):
     if type(capacity) is not int or capacity<1: raise ValueError('Invalid capacity')
     hist=jitter_offset_histogram(names,instant,maximum_seconds);peak=max(hist.values(),default=0)
     return {'peak':peak,'capacity':capacity,'overloaded':tuple(k for k,v in hist.items() if v>capacity),'ready':peak<=capacity}
+
+def jitter_capacity_plan(names,instant,maximum_seconds,*,capacity):
+    if type(capacity) is not int or not 1<=capacity<=1000:raise ValueError('Invalid capacity')
+    preferred=jitter_batch(names,instant,maximum_seconds);counts={};result={};rejected=[]
+    for name,target in sorted(preferred.items(),key=lambda v:(v[1],v[0])):
+        start=int((target-instant.astimezone(timezone.utc)).total_seconds())
+        for offset in (*range(start,maximum_seconds+1),*range(start)):
+            if counts.get(offset,0)<capacity:
+                counts[offset]=counts.get(offset,0)+1;result[name]=instant.astimezone(timezone.utc)+timedelta(seconds=offset);break
+        else:rejected.append(name)
+    return {'scheduled':result,'rejected':tuple(rejected)}
+
+def jitter_capacity_verify(plan,names,instant,maximum_seconds,*,capacity):
+    from collections import Counter
+    jitter_batch(names,instant,maximum_seconds)
+    if type(capacity) is not int or capacity<1 or not isinstance(plan,dict) or set(plan)!={'scheduled','rejected'}:raise ValueError('Invalid plan')
+    rows=plan['scheduled'];rejected=plan['rejected']
+    if set(rows)&set(rejected) or set(rows)|set(rejected)!=set(names) or len(set(rejected))!=len(rejected):raise ValueError('Invalid inventory')
+    if any(v.utcoffset() is None or not instant<=v<=instant+timedelta(seconds=maximum_seconds) for v in rows.values()) or any(n>capacity for n in Counter(rows.values()).values()):raise ValueError('Capacity violation')
+    return plan
+
+def jitter_capacity_require_complete(plan,names,instant,maximum_seconds,*,capacity):
+    jitter_capacity_verify(plan,names,instant,maximum_seconds,capacity=capacity)
+    if plan['rejected']:raise RuntimeError('Insufficient slots')
+    return plan
+
+def jitter_capacity_available(maximum_seconds,capacity):
+    if type(maximum_seconds) is not int or not 0<=maximum_seconds<=86400 or type(capacity) is not int or not 1<=capacity<=1000:raise ValueError('Invalid capacity')
+    return (maximum_seconds+1)*capacity
+
+def jitter_capacity_required(count,maximum_seconds):
+    jitter_capacity_available(maximum_seconds,1)
+    if type(count) is not int or not 0<=count<=1000:raise ValueError('Invalid count')
+    return (count+maximum_seconds)//(maximum_seconds+1)
+
+def jitter_capacity_groups(plan):
+    rows={}
+    for k,v in plan['scheduled'].items():rows.setdefault(v,[]).append(k)
+    return {k:tuple(v) for k,v in rows.items()}
+
+def jitter_capacity_peak(plan):
+    return max(map(len,jitter_capacity_groups(plan).values()),default=0)
+
+def jitter_capacity_report_plan(plan):
+    return {'scheduled':len(plan['scheduled']),'rejected':len(plan['rejected']),'peak':jitter_capacity_peak(plan)}
+
+def jitter_capacity_offsets(plan,instant):
+    return {k:int((v-instant).total_seconds()) for k,v in plan['scheduled'].items()}
+
+def jitter_capacity_admit(names,instant,maximum_seconds,*,capacity):
+    plan=jitter_capacity_plan(names,instant,maximum_seconds,capacity=capacity)
+    return jitter_capacity_require_complete(plan,names,instant,maximum_seconds,capacity=capacity)

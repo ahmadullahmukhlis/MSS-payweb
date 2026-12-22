@@ -142,3 +142,54 @@ def request_id_require_response(response,expected):
 
 def request_id_header_consistency(scope,response):
     return request_id_scope_value(scope)==request_id_response_value(response)
+
+def correlation_context_variable():
+    return _request_context_id
+
+from contextvars import ContextVar
+_request_context_id=ContextVar("pyweb_request_id",default=None)
+
+def correlation_current():
+    value=_request_context_id.get()
+    if not request_id_valid(value):raise RuntimeError("No request context")
+    return value
+
+def correlation_bind(identifier):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        token=_request_context_id.set(request_id(identifier))
+        try:yield correlation_current()
+        finally:_request_context_id.reset(token)
+    return scope()
+
+def correlation_optional():
+    return _request_context_id.get()
+
+def correlation_outbound(headers=None):
+    return request_id_headers(correlation_current(),headers)
+
+def correlation_fields(fields=None):
+    if fields is not None and not isinstance(fields,dict):raise TypeError("Expected fields")
+    return {**(fields or {}),"request_id":correlation_current()}
+
+def correlation_call(handler,*args,**kwargs):
+    if not callable(handler):raise TypeError("Expected handler")
+    return handler(correlation_outbound(),*args,**kwargs)
+
+async def correlation_async_call(handler,*args,**kwargs):
+    if not callable(handler):raise TypeError("Expected handler")
+    return await handler(correlation_outbound(),*args,**kwargs)
+
+def correlation_context_middleware(app,*,authorize=None):
+    if not callable(app):raise TypeError("Expected application")
+    async def scoped(scope,receive,send):
+        if scope["type"]!="http":return await app(scope,receive,send)
+        with correlation_bind(request_id_scope_value(scope)):
+            return await app(scope,receive,send)
+    return request_id_trusted_middleware(scoped,authorize=authorize)
+
+def correlation_install_context(app,*,authorize=None):
+    if authorize is not None and not callable(authorize):raise TypeError("Expected trust callback")
+    app.add_middleware(correlation_context_middleware,authorize=authorize)
+    return app

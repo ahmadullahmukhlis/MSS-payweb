@@ -117,3 +117,53 @@ def aligned_slot_budget_report(anchor,start,end,interval,*,maximum):
 def aligned_slot_observation_report(anchor,start,end,interval,observed,*,maximum=1000):
     rows=slots_between(anchor,start,end,interval,maximum=maximum);expected={slot_index(anchor,v,interval) for v in rows};actual=set(aligned_slot_require(anchor,observed,interval,maximum=maximum))
     return {'expected':len(expected),'observed':len(expected&actual),'missing':tuple(sorted(expected-actual)),'outside':tuple(sorted(actual-expected))}
+
+def slot_checkpoint(anchor,interval,index):
+    return {'anchor':anchor.astimezone(timezone.utc).isoformat(),'interval_us':interval//timedelta(microseconds=1),'index':slot_index(anchor,slot_at(anchor,index,interval),interval)}
+
+def slot_checkpoint_read(document):
+    from datetime import datetime
+    if not isinstance(document,dict) or set(document)!={'anchor','interval_us','index'} or type(document['interval_us']) is not int or document['interval_us']<1: raise ValueError('Invalid checkpoint')
+    anchor=datetime.fromisoformat(document['anchor']);interval=timedelta(microseconds=document['interval_us'])
+    slot_at(anchor,document['index'],interval)
+    return anchor,interval,document['index']
+
+def slot_checkpoint_advance(document,instant):
+    anchor,interval,index=slot_checkpoint_read(document);next_index=slot_index(anchor,instant,interval)
+    if next_index!=index+1: raise ValueError('Slot gap')
+    return slot_checkpoint(anchor,interval,next_index)
+
+def slot_checkpoint_pending(document,now,*,maximum=1000):
+    anchor,interval,index=slot_checkpoint_read(document);start=slot_at(anchor,index+1,interval)
+    if now.utcoffset() is None: raise ValueError('Timezone required')
+    if now<start:return ()
+    return slots_between(anchor,start,now,interval,maximum=maximum)
+
+def slot_checkpoint_lag(document,now):
+    anchor,interval,index=slot_checkpoint_read(document);last=previous_aligned_run(anchor,now,interval,inclusive=True)
+    return max(0,slot_index(anchor,last,interval)-index) if last else 0
+
+def slot_checkpoint_report(document,now):
+    anchor,interval,index=slot_checkpoint_read(document)
+    return {'index':index,'lag':slot_checkpoint_lag(document,now),'next':slot_at(anchor,index+1,interval)}
+
+def slot_checkpoint_require_current(document,now):
+    if slot_checkpoint_lag(document,now):raise RuntimeError('Slot replay pending')
+    return document
+
+def slot_checkpoint_digest(document):
+    import hashlib,json
+    anchor,interval,index=slot_checkpoint_read(document)
+    return hashlib.sha256(json.dumps(slot_checkpoint(anchor,interval,index),sort_keys=True).encode()).hexdigest()
+
+def slot_checkpoint_require_digest(document,expected):
+    import hmac
+    if not isinstance(expected,str) or not hmac.compare_digest(slot_checkpoint_digest(document),expected):raise ValueError('Checkpoint mismatch')
+    return document
+
+def slot_checkpoint_replay(document,now,handler,save,*,maximum=1000):
+    from .orm_tools import sync_call
+    if not callable(handler) or not callable(save):raise TypeError('Expected callbacks')
+    for instant in slot_checkpoint_pending(document,now,maximum=maximum):
+        sync_call(handler,instant);document=slot_checkpoint_advance(document,instant);sync_call(save,document)
+    return document

@@ -122,3 +122,71 @@ class FormRequest:
             result=await resolve(request,user)
             return {k:v for k,v in result.items() if k not in keys}
         return selected
+
+def form_rule_registry(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in rules.items()):raise ValueError("Invalid rule registry")
+    return dict(rules)
+
+def form_cross_errors(data,rules):
+    from .orm_tools import sync_call
+    if not isinstance(data,Mapping):raise TypeError("Expected validated mapping")
+    errors={}
+    for key,rule in form_rule_registry(rules).items():
+        result=sync_call(rule,deepcopy(dict(data)))
+        if result is None:continue
+        if not isinstance(result,str) or not result or len(result)>500:raise TypeError("Rule must return an error message or None")
+        errors[key]=[result]
+    return errors
+
+def form_cross_validate(form,data,rules):
+    values=form.validate(data)
+    errors=form_cross_errors(values,rules)
+    if errors:raise ValidationError(errors)
+    return values
+
+def form_same_fields(left,right,message="Fields must match."):
+    if not all(isinstance(v,str) and v for v in (left,right,message)):raise ValueError("Invalid field rule")
+    return lambda data:None if left in data and right in data and data[left]==data[right] else message
+
+def form_ordered_fields(first,last,message="Invalid field order."):
+    if not all(isinstance(v,str) and v for v in (first,last,message)):raise ValueError("Invalid field rule")
+    def check(data):
+        try:return None if data[first]<=data[last] else message
+        except (KeyError,TypeError):return message
+    return check
+
+def form_required_when(field,predicate,message="Field is required."):
+    from .orm_tools import sync_call
+    if not isinstance(field,str) or not field or not callable(predicate):raise ValueError("Invalid conditional field")
+    def check(data):
+        result=sync_call(predicate,deepcopy(data))
+        if type(result) is not bool:raise TypeError("Predicate must return boolean")
+        return message if result and (field not in data or data[field] is None or data[field]=="") else None
+    return check
+
+def form_cross_result(form,data,rules):
+    try:return {"valid":True,"data":form_cross_validate(form,data,rules),"errors":{}}
+    except ValidationError as exc:return {"valid":False,"data":None,"errors":deepcopy(exc.errors)}
+
+def form_cross_dependency(form,current_user,rules):
+    rules=form_rule_registry(rules)
+    if not callable(current_user):raise TypeError("Expected current user")
+    async def dependency(request:Request,user=Depends(current_user)):
+        values=await form.resolve(user,request)
+        errors=await run_in_threadpool(form_cross_errors,values,rules)
+        if errors:raise HTTPException(422,detail={"message":"Validation failed","errors":errors},headers={"Cache-Control":"no-store"})
+        return values
+    return dependency
+
+def form_authorized_action(form,user,request,data,action,*,rules):
+    from .orm_tools import sync_call
+    if not callable(action):raise TypeError("Expected action")
+    form.authorize(user,request)
+    return sync_call(action,user,form_cross_validate(form,data,rules))
+
+def form_transaction_action(db,form,user,request,data,action,*,rules):
+    from .orm_tools import sync_call
+    if not callable(action):raise TypeError("Expected action")
+    form.authorize(user,request)
+    values=form_cross_validate(form,data,rules)
+    with db.transaction() as session:return sync_call(action,session,user,values)
