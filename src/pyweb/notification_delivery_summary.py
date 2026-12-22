@@ -116,3 +116,47 @@ def delivery_require_success_ratio(results,minimum):
     ratio=acceptance_ratio(results)
     if ratio is None or ratio<minimum: raise RuntimeError("Delivery acceptance below target")
     return ratio
+
+def recipient_delivery_inventory(recipients):
+    if not isinstance(recipients,dict) or len(recipients)>1000 or any(not isinstance(k,str) or not k for k in recipients):raise ValueError('Invalid recipients')
+    return {k:tuple(delivery_index(v).values()) for k,v in recipients.items()}
+
+def recipient_delivery_report(recipients):
+    return {k:delivery_report(v) for k,v in recipient_delivery_inventory(recipients).items()}
+
+def recipient_delivery_summary(recipients):
+    from itertools import chain
+    inventory=recipient_delivery_inventory(recipients)
+    return {'recipients':len(inventory),'complete':sum(delivery_complete(v) for v in inventory.values()),'outcomes':delivery_summary(chain.from_iterable(inventory.values()))}
+
+def recipient_delivery_retry_plan(recipients,*,maximum=1000,allow_deferred=True):
+    if type(maximum) is not int or not 0<=maximum<=10000:raise ValueError('Invalid retry budget')
+    plan={k:v for k,r in recipient_delivery_inventory(recipients).items() if (v:=delivery_retry_plan(r,allow_deferred=allow_deferred))}
+    if sum(map(len,plan.values()))>maximum:raise ValueError('Retry budget exceeded')
+    return plan
+
+def recipient_delivery_merge(previous,retried):
+    a,b=map(recipient_delivery_inventory,(previous,retried))
+    if not b.keys()<=a.keys():raise ValueError('Unknown recipient')
+    return {k:delivery_merge_retry(v,b[k]) if k in b else v for k,v in a.items()}
+
+def recipient_delivery_require_complete(recipients):
+    r=recipient_delivery_summary(recipients)
+    if r['complete']!=r['recipients']:raise RuntimeError('Recipient delivery incomplete')
+    return r
+
+def recipient_delivery_documents(recipients):
+    return {k:delivery_documents(v) for k,v in recipient_delivery_inventory(recipients).items()}
+
+def recipient_delivery_restore(documents):
+    if not isinstance(documents,dict) or len(documents)>1000:raise ValueError('Invalid documents')
+    return recipient_delivery_inventory({k:parse_delivery_documents(v) for k,v in documents.items()})
+
+def recipient_delivery_recovered(previous,retried):
+    a=recipient_delivery_inventory(previous);b=recipient_delivery_merge(a,retried)
+    return tuple(k for k in a if not delivery_complete(a[k]) and delivery_complete(b[k]))
+
+def recipient_delivery_require_channels(recipients,requirements):
+    rows=recipient_delivery_inventory(recipients)
+    if not isinstance(requirements,dict) or not requirements.keys()<=rows.keys():raise ValueError('Unknown recipient')
+    return {k:require_channels(rows[k],v) for k,v in requirements.items()}
