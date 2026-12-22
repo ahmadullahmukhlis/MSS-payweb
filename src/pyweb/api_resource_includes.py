@@ -97,3 +97,60 @@ def include_dependency(allowed):
         try: return include_from_headers(request.query_params.getlist("include"),allowed)
         except ValueError: raise HTTPException(400,"Invalid includes") from None
     return dependency
+
+def include_loader_contract(loaders):
+    if not isinstance(loaders,dict) or not 1<=len(loaders)<=100 or any(not callable(v) for v in loaders.values()):raise ValueError("Invalid loaders")
+    include_tree(loaders)
+    return dict(loaders)
+
+def include_loader_paths(value,loaders):
+    return parse_includes(value,include_loader_contract(loaders))
+
+def include_loader_authorize(value,loaders,*,actor,authorize):
+    from .orm_tools import sync_call
+    paths=include_loader_paths(value,loaders)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,path) is not True for path in paths):raise PermissionError("Include denied")
+    return paths
+
+def include_loader_fields(fields,paths):
+    from .event_payload_projection import projection_schema
+    if not isinstance(fields,dict) or not set(paths)<=fields.keys():raise ValueError("Missing projection")
+    return {k:projection_schema(fields[k]) for k in paths}
+
+def include_loader_project(value,schema,*,maximum=1000):
+    from .event_payload_projection import project_schema
+    if value is None:return None
+    if isinstance(value,dict):return project_schema(value,schema)
+    if not isinstance(value,(list,tuple)) or len(value)>maximum:raise ValueError("Relationship budget exceeded")
+    return [project_schema(r,schema) for r in value]
+
+def include_loader_execute(resource,value,loaders,fields,*,actor,authorize,maximum=1000):
+    from .orm_tools import sync_call
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid budget")
+    paths=include_loader_authorize(value,loaders,actor=actor,authorize=authorize)
+    schemas=include_loader_fields(fields,paths);result={};remaining=maximum
+    for path in paths:
+        if remaining<1:raise ValueError("Relationship budget exceeded")
+        projected=include_loader_project(sync_call(loaders[path],resource),schemas[path],maximum=remaining)
+        remaining-=len(projected) if isinstance(projected,list) else 1
+        result[path]=projected
+    return result
+
+def include_loader_response(resource,value,loaders,fields,**options):
+    return {"includes":include_loader_execute(resource,value,loaders,fields,**options)}
+
+def include_loader_report(value,loaders,fields):
+    paths=include_loader_paths(value,loaders);schemas=include_loader_fields(fields,paths)
+    return {"paths":paths,"fields":{k:v["fields"] for k,v in schemas.items()}}
+
+def include_loader_service(loaders,fields,authorize):
+    loaders=include_loader_contract(loaders)
+    include_loader_fields(fields,loaders)
+    return lambda resource,value,actor:include_loader_execute(resource,value,loaders,fields,actor=actor,authorize=authorize)
+
+def include_loader_cost(value,loaders,weights,*,maximum):
+    paths=include_loader_paths(value,loaders)
+    if type(maximum) is not int or maximum<0 or not isinstance(weights,dict) or not set(paths)<=weights.keys() or any(type(v) is not int or v<1 for v in weights.values()):raise ValueError("Invalid cost")
+    cost=sum(weights[k] for k in paths)
+    if cost>maximum:raise ValueError("Include cost exceeded")
+    return cost
