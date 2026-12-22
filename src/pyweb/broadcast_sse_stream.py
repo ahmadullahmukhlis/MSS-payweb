@@ -156,3 +156,63 @@ def bounded_sse_router(bus,current_user,authorize,**options):
         if user is None or await asyncio.to_thread(authorize,user,channel) is not True:raise HTTPException(403)
         return stream_response(bounded_stream_frames(bus,request,user,channel,authorize,cursor=request_cursor(request),**options))
     return router
+
+def stream_byte_policy(*,max_events=1000,max_bytes=1048576,max_frame_bytes=65536):
+    validate_bounded_stream_settings(1,1,max_events,max_frame_bytes)
+    if type(max_bytes) is not int or not 64<=max_bytes<=1073741824:raise ValueError('Invalid byte budget')
+    return {'max_events':max_events,'max_bytes':max_bytes,'max_frame_bytes':max_frame_bytes}
+
+def stream_page_budget(rows,cursor,policy,*,used_bytes=0,used_events=0):
+    p=stream_byte_policy(**policy)
+    if type(used_bytes) is not int or not 0<=used_bytes<=p['max_bytes'] or type(used_events) is not int or not 0<=used_events<=p['max_events']:raise ValueError('Invalid usage')
+    frames=prepare_frames(rows,cursor,max_frame_bytes=p['max_frame_bytes']);out=[]
+    for ident,frame in frames:
+        if used_events>=p['max_events'] or used_bytes+len(frame)>p['max_bytes']:break
+        out.append((ident,frame));used_events+=1;used_bytes+=len(frame);cursor=ident
+    return {'frames':tuple(out),'cursor':cursor,'used_bytes':used_bytes,'used_events':used_events,'truncated':len(out)!=len(frames)}
+
+def stream_budget_remaining(policy,*,used_bytes,used_events):
+    p=stream_byte_policy(**policy)
+    if type(used_bytes) is not int or not 0<=used_bytes<=p['max_bytes'] or type(used_events) is not int or not 0<=used_events<=p['max_events']:raise ValueError('Invalid usage')
+    return {'bytes':p['max_bytes']-used_bytes,'events':p['max_events']-used_events}
+
+def stream_budget_exhausted(policy,**usage):
+    return not all(stream_budget_remaining(policy,**usage).values())
+
+def stream_cursor_header(cursor):
+    if type(cursor) is not int or not 0<=cursor<10**18:raise ValueError('Invalid cursor')
+    return {'Last-Event-ID':str(cursor)}
+
+def stream_checkpoint(cursor,policy,*,used_bytes=0,used_events=0):
+    stream_cursor_header(cursor);p=stream_byte_policy(**policy);stream_budget_remaining(p,used_bytes=used_bytes,used_events=used_events)
+    return {'cursor':cursor,'policy':p,'used_bytes':used_bytes,'used_events':used_events}
+
+def stream_checkpoint_restore(document):
+    if not isinstance(document,dict) or set(document)!={'cursor','policy','used_bytes','used_events'}:raise ValueError('Invalid checkpoint')
+    return stream_checkpoint(**document)
+
+def stream_checkpoint_page(document,rows):
+    state=stream_checkpoint_restore(document);page=stream_page_budget(rows,state['cursor'],state['policy'],used_bytes=state['used_bytes'],used_events=state['used_events'])
+    return page,stream_checkpoint(page['cursor'],state['policy'],used_bytes=page['used_bytes'],used_events=page['used_events'])
+
+async def stream_budgeted_frames(bus,request,user,channel,authorize,*,checkpoint,interval=1,max_polls=300):
+    state=stream_checkpoint_restore(checkpoint);validate_stream_settings(interval,max_polls,100)
+    for i in range(max_polls):
+        if stream_budget_exhausted(state['policy'],used_bytes=state['used_bytes'],used_events=state['used_events']) or user is None or await request.is_disconnected() or await asyncio.to_thread(authorize,user,channel) is not True:return
+        rows=await asyncio.to_thread(bus.poll,channel,state['cursor'],100)
+        page,next_state=stream_checkpoint_page(state,rows)
+        for _,frame in page['frames']:
+            if await request.is_disconnected() or await asyncio.to_thread(authorize,user,channel) is not True:return
+            yield frame
+        state=next_state
+        if page['truncated']:return
+        if not rows:
+            raw=heartbeat_bytes()
+            if state['used_bytes']+len(raw)>state['policy']['max_bytes']:return
+            if await request.is_disconnected() or await asyncio.to_thread(authorize,user,channel) is not True:return
+            yield raw
+            state['used_bytes']+=len(raw)
+        if i+1<max_polls:await asyncio.sleep(interval)
+
+def stream_budgeted_response(bus,request,user,channel,authorize,**options):
+    return stream_response(stream_budgeted_frames(bus,request,user,channel,authorize,**options))
