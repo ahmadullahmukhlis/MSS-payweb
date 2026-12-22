@@ -114,3 +114,58 @@ def cost_estimate_compare(model,input_tokens,output_tokens,prices):
 def cost_quote(model,input_tokens,output_tokens,prices,*,budget):
     cost=estimate_token_budget(model,input_tokens,output_tokens,prices);cap=_rate(budget)
     return {'model':model,'estimated_cost':cost,'admitted':cost<=cap}
+
+def cost_reservation_catalog(requests,prices):
+    if not isinstance(requests,dict) or len(requests)>1000:raise ValueError("Invalid request inventory")
+    result={}
+    for key,row in requests.items():
+        if not isinstance(key,str) or not key or not isinstance(row,dict) or set(row)!={"model","input_tokens","output_tokens"}:raise ValueError("Invalid request")
+        result[key]=estimate_token_budget(**row,prices=prices)
+    return result
+
+def cost_reservation_total(reservations):
+    if not isinstance(reservations,dict) or len(reservations)>1000 or any(not isinstance(v,Decimal) or not v.is_finite() or v<0 for v in reservations.values()):raise ValueError("Invalid reservation")
+    with localcontext() as ctx:
+        ctx.prec=100
+        return sum(reservations.values(),Decimal(0))
+
+def cost_reservation_plan(requests,prices,*,budget):
+    rows=cost_reservation_catalog(requests,prices);cap=_rate(budget);total=cost_reservation_total(rows)
+    with localcontext() as ctx:
+        ctx.prec=100
+        return {"reservations":rows,"reserved":total,"remaining":max(Decimal(0),cap-total),"admitted":total<=cap}
+
+def cost_reservation_require(requests,prices,*,budget):
+    row=cost_reservation_plan(requests,prices,budget=budget)
+    if not row["admitted"]:raise ValueError("Cost budget exceeded")
+    return row
+
+def cost_reservation_settle(reservations,actual):
+    cost_reservation_total(reservations);cost_reservation_total(actual)
+    if not actual.keys()<=reservations.keys():raise ValueError("Unknown reservation")
+    with localcontext() as ctx:
+        ctx.prec=100
+        return {k:{"reserved":reservations[k],"actual":v,"delta":v-reservations[k],"overrun":v>reservations[k]} for k,v in actual.items()}
+
+def cost_reservation_pending(reservations,actual):
+    cost_reservation_settle(reservations,actual)
+    return {k:v for k,v in reservations.items() if k not in actual}
+
+def cost_reservation_release(reservations,actual):
+    rows=cost_reservation_settle(reservations,actual)
+    with localcontext() as ctx:
+        ctx.prec=100
+        return sum((max(Decimal(0),-r["delta"]) for r in rows.values()),Decimal(0))
+
+def cost_reservation_overruns(reservations,actual):
+    return tuple(k for k,v in cost_reservation_settle(reservations,actual).items() if v["overrun"])
+
+def cost_reservation_reconcile(reservations,actual,*,budget):
+    pending=cost_reservation_pending(reservations,actual);cap=_rate(budget)
+    with localcontext() as ctx:
+        ctx.prec=100
+        spent=cost_reservation_total(actual);reserved=cost_reservation_total(pending)
+        return {"spent":spent,"pending":reserved,"remaining":max(Decimal(0),cap-spent-reserved),"within_budget":spent+reserved<=cap,"overruns":cost_reservation_overruns(reservations,actual)}
+
+def cost_reservation_document(report):
+    return {k:str(v) if isinstance(v,Decimal) else v for k,v in report.items()}
