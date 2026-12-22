@@ -123,3 +123,49 @@ def job_envelope_authorized(jobs,*,actor,authorize,**limits):
     rows=job_envelope_inventory(jobs,**limits)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,row.name,row.validate()) is not True for row in rows): raise PermissionError('Dispatch denied')
     return rows
+
+def job_canonical_bytes(job):
+    return json.dumps(job.validate(),sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
+
+def job_canonical_identity(job):
+    import hashlib
+    return hashlib.sha256(job.name.encode()+b'\x00'+job_canonical_bytes(job)).hexdigest()
+
+def job_manifest(jobs,**limits):
+    rows=job_envelope_inventory(jobs,**limits)
+    return tuple({'name':v.name,'bytes':len(job_canonical_bytes(v)),'digest':job_canonical_identity(v)} for v in rows)
+
+def job_manifest_digest(jobs,**limits):
+    import hashlib
+    return hashlib.sha256(json.dumps(job_manifest(jobs,**limits),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def job_manifest_verify(jobs,digest,**limits):
+    import hmac
+    rows=job_envelope_inventory(jobs,**limits)
+    if not isinstance(digest,str) or not hmac.compare_digest(job_manifest_digest(rows,**limits),digest):raise ValueError('Manifest mismatch')
+    return rows
+
+def job_canonical_unique(jobs,**limits):
+    rows=job_envelope_inventory(jobs,**limits);result={}
+    for v in rows:result.setdefault(job_canonical_identity(v),v)
+    return tuple(result.values())
+
+def job_handler_byte_counts(jobs,**limits):
+    out={}
+    for v in job_envelope_inventory(jobs,**limits):out[v.name]=out.get(v.name,0)+v.size()
+    return out
+
+def job_handler_require_budgets(jobs,budgets,**limits):
+    rows=job_envelope_inventory(jobs,**limits);counts=job_handler_byte_counts(rows,**limits)
+    if not isinstance(budgets,dict) or any(type(v) is not int or v<0 for v in budgets.values()) or not counts.keys()<=budgets.keys() or any(v>budgets[k] for k,v in counts.items()):raise ValueError('Handler budget exceeded')
+    return rows
+
+def job_manifest_dispatch(jobs,digest,dispatch,*,actor,authorize,**limits):
+    from .orm_tools import sync_call
+    if not callable(dispatch):raise TypeError('Expected dispatcher')
+    rows=job_manifest_verify(jobs,digest,**limits);rows=job_envelope_authorized(rows,actor=actor,authorize=authorize,**limits)
+    return tuple(sync_call(dispatch,v.name,v.validate()) for v in rows)
+
+def job_manifest_report(jobs,**limits):
+    rows=job_envelope_inventory(jobs,**limits)
+    return {**job_envelope_report(rows,**limits),'digest':job_manifest_digest(rows,**limits),'handler_bytes':job_handler_byte_counts(rows,**limits)}
