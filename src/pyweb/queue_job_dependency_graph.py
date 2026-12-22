@@ -287,3 +287,51 @@ def schedule_capacity_lower_bound(graph,durations,capacity):
 
 def schedule_dependency_report(graph,durations):
     return {'duration':critical_path(graph,durations)['duration'],'work':schedule_total_work(graph,durations),'peak':schedule_parallel_peak(graph,durations),'critical':schedule_critical_jobs(graph,durations),'jobs':schedule_parallel_plan(graph,durations)}
+
+def recovery_checkpoint(run):
+    row=run.checkpoint()
+    return JobGraphRun.restore(row).checkpoint()
+
+def recovery_abandoned(run):
+    row=recovery_checkpoint(run)
+    return tuple(row["running"])
+
+def recovery_mark_abandoned(run):
+    row=recovery_checkpoint(run)
+    row["failed"].extend(row["running"])
+    row["running"]=[]
+    return JobGraphRun.restore(row)
+
+def recovery_retry_candidates(run,allowed):
+    row=recovery_checkpoint(run)
+    if not isinstance(allowed,(tuple,list,set,frozenset)) or not set(allowed)<=run.graph.keys():raise ValueError("Invalid job selection")
+    return tuple(k for k in row["failed"] if k in allowed)
+
+def recovery_retry(run,allowed):
+    copy=JobGraphRun.restore(recovery_checkpoint(run))
+    for key in recovery_retry_candidates(copy,allowed):copy.retry(key)
+    return copy
+
+def recovery_plan(run,allowed,capacity):
+    copy=recovery_retry(recovery_mark_abandoned(run),allowed)
+    return {"checkpoint":copy.checkpoint(),"dispatch":copy.candidates(capacity)}
+
+def recovery_require_graph(run,graph):
+    if normalized_graph(graph)!=normalized_graph(run.graph):raise ValueError("Graph changed")
+    return run
+
+def recovery_checkpoint_digest(run):
+    import json,hashlib
+    return hashlib.sha256(json.dumps(recovery_checkpoint(run),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def recovery_compare_exchange(run,expected,allowed,capacity):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(recovery_checkpoint_digest(run),expected):raise RuntimeError("Checkpoint changed")
+    return recovery_plan(run,allowed,capacity)
+
+def recovery_save(run,allowed,capacity,save):
+    from .orm_tools import sync_call
+    digest=recovery_checkpoint_digest(run)
+    plan=recovery_compare_exchange(run,digest,allowed,capacity)
+    if sync_call(save,digest,plan["checkpoint"]) is not True:raise RuntimeError("Checkpoint conflict")
+    return plan
