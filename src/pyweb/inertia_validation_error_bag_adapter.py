@@ -123,3 +123,64 @@ def error_props(bags,*,selected=None):
 def bag_changes(before,after):
     a=validate_bags(before);b=validate_bags(after)
     return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def error_path_segments(field):
+    error_bag({field:''});parts=tuple(field.split('.'))
+    if len(parts)>32 or any(not v for v in parts):raise ValueError('Invalid error path')
+    return parts
+
+def error_tree(errors):
+    rows=error_bag(errors);root={}
+    for field,message in rows.items():
+        parts=error_path_segments(field);node=root
+        for part in parts[:-1]:
+            if part in node and not isinstance(node[part],dict):raise ValueError('Conflicting error paths')
+            node=node.setdefault(part,{})
+        if parts[-1] in node:raise ValueError('Conflicting error paths')
+        node[parts[-1]]=message
+    return root
+
+def flatten_error_tree(tree):
+    result={}
+    def visit(node,prefix=()):
+        if not isinstance(node,dict) or len(prefix)>32:raise ValueError('Invalid error tree')
+        for k,v in node.items():
+            if not isinstance(k,str) or not k or '.' in k:raise ValueError('Invalid tree segment')
+            if isinstance(v,dict):visit(v,(*prefix,k))
+            else:
+                result['.'.join((*prefix,k))]=v
+                if len(result)>100:raise ValueError('Error budget exceeded')
+    visit(tree)
+    return error_bag(result)
+
+def errors_under(errors,prefix,*,strip=True):
+    parts=error_path_segments(prefix)
+    if type(strip) is not bool:raise ValueError('Invalid strip policy')
+    result={}
+    for k,v in error_bag(errors).items():
+        path=error_path_segments(k)
+        if path[:len(parts)]==parts and len(path)>len(parts):result['.'.join(path[len(parts):]) if strip else k]=v
+    return result
+
+def error_group_prefixes(errors):
+    result={}
+    for k,v in error_bag(errors).items():result.setdefault(error_path_segments(k)[0],{})[k]=v
+    return result
+
+def error_clear_subtree(errors,prefix):
+    parts=error_path_segments(prefix)
+    return {k:v for k,v in error_bag(errors).items() if error_path_segments(k)[:len(parts)]!=parts}
+
+def error_replace_subtree(errors,prefix,replacement):
+    rows=error_clear_subtree(errors,prefix);updates=prefix_fields(replacement,prefix)
+    return error_bag({**rows,**updates})
+
+def error_field_changes(before,after):
+    a,b=map(error_bag,(before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def error_tree_bags(bags):
+    return {k:error_tree(v) for k,v in validate_bags(bags).items()}
+
+def error_bag_subtree_props(bags,name,prefix):
+    return {'errors':errors_under(select_bag(bags,name),prefix)}

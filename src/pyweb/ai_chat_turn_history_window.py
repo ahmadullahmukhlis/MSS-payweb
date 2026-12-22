@@ -147,3 +147,60 @@ def history_require_no_truncation(messages,**options):
     result=history_window_report(messages,**options)
     if result['report']['dropped_messages']: raise ValueError('History truncated')
     return result['messages']
+
+def history_token_count(message,estimate,*,overhead=0):
+    from .orm_tools import sync_call
+    if not callable(estimate) or type(overhead) is not int or not 0<=overhead<=10000:raise ValueError("Invalid token estimator")
+    count=sync_call(estimate,message["content"])
+    if type(count) is not int or not 0<=count<=10**9:raise ValueError("Invalid token estimate")
+    return count+overhead
+
+def history_token_inventory(messages,estimate,*,overhead=0,maximum=256):
+    system,turns=split_history(messages,maximum=maximum)
+    return {"system":history_token_count(system,estimate,overhead=overhead) if system else 0,"turns":tuple(sum(history_token_count(r,estimate,overhead=overhead) for r in t) for t in turns)}
+
+def history_token_window(messages,estimate,*,max_tokens,overhead=0,maximum=256):
+    if type(max_tokens) is not int or not 1<=max_tokens<=10**9:raise ValueError("Invalid token budget")
+    system,turns=split_history(messages,maximum=maximum)
+    counts=history_token_inventory(messages if isinstance(messages,(list,tuple)) else ([system] if system else [])+[r for t in turns for r in t],estimate,overhead=overhead,maximum=maximum)
+    used=counts["system"];chosen=[]
+    for turn,cost in reversed(tuple(zip(turns,counts["turns"]))):
+        if used+cost>max_tokens:
+            if not chosen:raise ValueError("Latest turn exceeds token budget")
+            break
+        chosen.insert(0,turn);used+=cost
+    return ([system] if system else [])+[r for turn in chosen for r in turn]
+
+def history_token_report(messages,estimate,**options):
+    rows=tuple(islice(messages,options.get("maximum",256)+1))
+    selected=history_token_window(rows,estimate,**options)
+    inventory=history_token_inventory(selected,estimate,overhead=options.get("overhead",0),maximum=options.get("maximum",256))
+    total=inventory["system"]+sum(inventory["turns"])
+    return {"messages":selected,"retained_tokens":total,"remaining_tokens":options["max_tokens"]-total,"dropped_messages":len(rows)-len(selected)}
+
+def history_completion_tokens(messages,estimate,*,max_tokens,reserve_output,**options):
+    if type(reserve_output) is not int or not 0<=reserve_output<max_tokens:raise ValueError("Invalid output reserve")
+    rows=history_token_window(messages,estimate,max_tokens=max_tokens-reserve_output,**options)
+    if rows[-1]["role"]!="user":raise ValueError("Pending user turn required")
+    return rows
+
+def history_token_require_full(messages,estimate,**options):
+    report=history_token_report(messages,estimate,**options)
+    if report["dropped_messages"]:raise ValueError("History truncated")
+    return report["messages"]
+
+def history_token_turn_sizes(messages,estimate,**options):
+    return history_token_inventory(messages,estimate,**options)["turns"]
+
+def history_token_budget_check(messages,estimate,*,max_tokens,**options):
+    counts=history_token_inventory(messages,estimate,**options)
+    if type(max_tokens) is not int or max_tokens<1:raise ValueError("Invalid budget")
+    return counts["system"]+sum(counts["turns"])<=max_tokens
+
+def history_token_append_user(messages,content,estimate,*,max_tokens,**options):
+    rows=append_user_turn(messages,content,max_bytes=1048576,max_messages=options.get("maximum",256),maximum=options.get("maximum",256))
+    return history_token_window(rows,estimate,max_tokens=max_tokens,**options)
+
+def history_token_service(estimate,*,max_tokens,**options):
+    if not callable(estimate):raise TypeError("Expected estimator")
+    return lambda messages:history_token_report(messages,estimate,max_tokens=max_tokens,**options)
