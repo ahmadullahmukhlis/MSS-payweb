@@ -231,3 +231,62 @@ class ExpiringLRU:
             if value is missing:
                 value=sync_call(loader);self.put(key,value,ttl)
             return value
+
+def expiry_batch(cache,entries,ttl):
+    import math
+    rows=_lru_entries(entries)
+    if type(ttl) not in (int,float) or not math.isfinite(ttl) or ttl<=0:raise ValueError("Invalid TTL")
+    with cache._guard:
+        cache.prune()
+        end=cache._clock()+ttl
+        return cache._cache.put_many([(k,(end,v)) for k,v in rows])
+
+def expiry_peek(cache,key,default=None):
+    with cache._guard:
+        if cache.ttl(key) is None:return default
+        return cache._cache.peek(key)[1]
+
+def expiry_get_many(cache,keys,default=None):
+    keys=_lru_keys(keys)
+    with cache._guard:return {k:cache.get(k,default) for k in keys}
+
+def expiry_delete_many(cache,keys):
+    keys=_lru_keys(keys)
+    with cache._guard:
+        cache.prune()
+        return cache._cache.delete_many(keys)
+
+def expiry_remaining(cache):
+    with cache._guard:
+        cache.prune()
+        return cache._cache.remaining_capacity()
+
+def expiry_ttl_inventory(cache):
+    with cache._guard:
+        cache.prune()
+        now=cache._clock()
+        return {k:max(0,end-now) for k,(end,_) in cache._cache.snapshot()}
+
+def expiry_resize(cache,capacity):
+    with cache._guard:
+        cache.prune()
+        return tuple((k,v) for k,(_,v) in cache._cache.resize(capacity))
+
+def expiry_compare_exchange(cache,key,expected,replacement,ttl):
+    with cache._guard:
+        missing=object()
+        current=cache.get(key,missing)
+        if current is missing or current!=expected:return False
+        cache.put(key,replacement,ttl)
+        return True
+
+def expiry_pop_oldest(cache):
+    with cache._guard:
+        cache.prune()
+        row=cache._cache.pop_oldest()
+        return None if row is None else (row[0],row[1][1])
+
+def expiry_clear(cache):
+    with cache._guard:
+        cache.prune()
+        return cache._cache.clear()
