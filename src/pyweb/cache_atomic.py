@@ -210,3 +210,71 @@ def run_locked(cache,name,callback,*,ttl=30):
     from .orm_tools import sync_call
     with cache.hold(_name(name),_ttl(ttl)) as lock:
         return sync_call(callback,lock)
+
+TAG_SNAPSHOT = """
+local result={}
+for i=1,#KEYS do
+  local v=redis.call('GET',KEYS[i])
+  if not v then
+    v=ARGV[1]
+    redis.call('SET',KEYS[i],v)
+  end
+  result[i]=v
+end
+return result
+"""
+TAG_PUT_IF_CURRENT = """
+for i=2,#KEYS do
+  local v=redis.call('GET',KEYS[i])
+  if not v or v~=ARGV[i+1] then return 0 end
+end
+for i=2,#KEYS do redis.call('HSET',KEYS[1],'v'..i,ARGV[i+1]) end
+redis.call('HSET',KEYS[1],'data',ARGV[1])
+redis.call('EXPIRE',KEYS[1],ARGV[2])
+return 1
+"""
+
+def tag_snapshot(tagged):
+    values=tagged.cache.client.eval(TAG_SNAPSHOT,len(tagged._tags),*tagged._tags,secrets.token_hex(32))
+    if len(values)!=len(tagged._tags):raise RuntimeError("Tag inventory mismatch")
+    return tuple(v.decode("ascii") if isinstance(v,bytes) else v for v in values)
+
+def tag_snapshot_validate(tagged,versions):
+    import re
+    if not isinstance(versions,(list,tuple)) or len(versions)!=len(tagged._tags) or any(not isinstance(v,str) or not re.fullmatch(r"[0-9a-f]{64}",v) for v in versions):raise ValueError("Invalid snapshot")
+    return tuple(versions)
+
+def tag_snapshot_current(tagged,versions):
+    return tag_snapshot(tagged)==tag_snapshot_validate(tagged,versions)
+
+def tag_value_encode(value):
+    raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+    if len(raw.encode())>1048576:raise ValueError("Cache value too large")
+    return raw
+
+def tag_put_if_current(tagged,key,value,versions,*,ttl=60):
+    versions=tag_snapshot_validate(tagged,versions);raw=tag_value_encode(value)
+    keys=(tagged._key(key),*tagged._tags)
+    return bool(tagged.cache.client.eval(TAG_PUT_IF_CURRENT,len(keys),*keys,raw,_ttl(ttl),*versions))
+
+def tag_load_if_current(tagged,key,loader,*,ttl=60):
+    from .orm_tools import sync_call
+    absent=object();value=tagged.get(key,absent)
+    if value is not absent:return {"value":value,"hit":True,"stored":False}
+    versions=tag_snapshot(tagged);value=sync_call(loader)
+    return {"value":value,"hit":False,"stored":tag_put_if_current(tagged,key,value,versions,ttl=ttl)}
+
+def tag_snapshot_digest(tagged,versions):
+    versions=tag_snapshot_validate(tagged,versions)
+    return _hash(json.dumps([tagged._tags,versions],separators=(",",":")))
+
+def tag_snapshot_report(tagged,versions):
+    return {"tags":len(tagged._tags),"digest":tag_snapshot_digest(tagged,versions),"current":tag_snapshot_current(tagged,versions)}
+
+def tag_require_snapshot(tagged,versions):
+    if not tag_snapshot_current(tagged,versions):raise RuntimeError("Tags invalidated")
+    return tuple(versions)
+
+def tag_load_locked(tagged,key,loader,*,ttl=60,lock_ttl=30):
+    with tagged.cache.hold("tagload:"+_hash(tagged._key(key)),lock_ttl):
+        return tag_load_if_current(tagged,key,loader,ttl=ttl)

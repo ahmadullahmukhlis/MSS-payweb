@@ -264,3 +264,66 @@ async def async_pipeline_outcomes(pipeline,payloads,*,maximum=100):
         except Exception as exc: result.append({'index':i,'ok':False,'error_type':type(exc).__name__})
         else: result.append({'index':i,'ok':True,'result':value})
     return tuple(result)
+
+def async_validate_payload_middleware(validate):
+    if not callable(validate):raise TypeError('Expected validator')
+    async def middleware(payload,proceed):
+        if await async_pipeline_call(validate,payload) is not True:raise ValueError('Payload rejected')
+        return await proceed(payload)
+    return middleware
+
+def async_validate_result_middleware(validate):
+    if not callable(validate):raise TypeError('Expected validator')
+    async def middleware(payload,proceed):
+        result=await proceed(payload)
+        if await async_pipeline_call(validate,result) is not True:raise ValueError('Result rejected')
+        return result
+    return middleware
+
+def async_timeout_middleware(seconds):
+    from math import isfinite
+    if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=3600:raise ValueError('Invalid timeout')
+    async def middleware(payload,proceed):
+        import asyncio
+        async with asyncio.timeout(seconds):return await proceed(payload)
+    return middleware
+
+def async_finally_middleware(callback):
+    if not callable(callback):raise TypeError('Expected callback')
+    async def middleware(payload,proceed):
+        try:return await proceed(payload)
+        finally:await async_pipeline_call(callback)
+    return middleware
+
+async def async_pipeline_bounded_outcomes(pipeline,payloads,*,maximum=100,concurrency=4):
+    import asyncio
+    if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError('Invalid batch')
+    rows=tuple(islice(payloads,maximum+1))
+    if len(rows)>maximum:raise ValueError('Batch exceeded')
+    sem=asyncio.Semaphore(concurrency)
+    async def one(i,v):
+        async with sem:
+            try:result=await async_pipeline_call(pipeline,v)
+            except Exception as exc:return {'index':i,'ok':False,'error_type':type(exc).__name__}
+            return {'index':i,'ok':True,'result':result}
+    return tuple(await asyncio.gather(*(one(i,v) for i,v in enumerate(rows))))
+
+def pipeline_outcome_index(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>1000 or any(not isinstance(v,dict) or type(v.get('index')) is not int or v['index']!=i or type(v.get('ok')) is not bool for i,v in enumerate(rows)):raise ValueError('Invalid outcomes')
+    return {v['index']:v for v in rows}
+
+def pipeline_outcome_report(rows):
+    rows=pipeline_outcome_index(rows)
+    return {'count':len(rows),'failed':tuple(k for k,v in rows.items() if not v['ok']),'succeeded':sum(v['ok'] for v in rows.values())}
+
+def pipeline_outcome_require(rows):
+    r=pipeline_outcome_report(rows)
+    if r['failed']:raise RuntimeError('Pipeline batch failed')
+    return r
+
+async def async_pipeline_require_batch(pipeline,payloads,**options):
+    rows=await async_pipeline_bounded_outcomes(pipeline,payloads,**options);pipeline_outcome_require(rows)
+    return tuple(v['result'] for v in rows)
+
+def async_admitted_pipeline(handler,validate,authorize,*middleware):
+    return async_pipeline(handler,async_validate_payload_middleware(validate),async_authorize_middleware(authorize),*middleware)

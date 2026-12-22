@@ -6,7 +6,7 @@ def profiles():
 routes={'/a':{'profile':'staff','mode':'required'}}
 
 def test_guard_route_policy():
-    assert m.guard_route_policy(profiles(),routes)==routes
+    assert m.guard_named_route_policy(profiles(),routes)==routes
 
 def test_guard_route_require_auth():
     assert m.guard_route_require_auth(profiles(),routes,['/a'])==('/a',)

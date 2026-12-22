@@ -162,3 +162,48 @@ class MemoryTransport:
             if part is not None and text in part.get_content():
                 return
         raise AssertionError("Expected HTML text not found")
+
+    def mailbox_raw_snapshot(self):
+        with self._lock: return tuple(self._messages)
+
+    def mailbox_digest_inventory(self):
+        import hashlib
+        return tuple(hashlib.sha256(v).hexdigest() for v in self.mailbox_raw_snapshot())
+
+    def mailbox_byte_sizes(self):
+        return tuple(map(len,self.mailbox_raw_snapshot()))
+
+    def mailbox_require_budget(self,maximum):
+        if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte budget')
+        rows=self.mailbox_byte_sizes()
+        if sum(rows)>maximum: raise AssertionError('Mailbox byte budget exceeded')
+        return sum(rows)
+
+    def mailbox_recipient_counts(self):
+        from collections import Counter
+        return dict(Counter(a.addr_spec for m in self.messages() for h in ('To','Cc','Bcc') for v in m.get_all(h,[]) for a in v.addresses))
+
+    def mailbox_require_recipients(self,expected):
+        if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or type(v) is not int or v<1 for k,v in expected.items()): raise ValueError('Invalid recipient contract')
+        rows=self.mailbox_recipient_counts()
+        if rows!=expected: raise AssertionError('Recipient inventory mismatch')
+        return rows
+
+    def mailbox_subject_counts(self):
+        from collections import Counter
+        return dict(Counter(self.subjects()))
+
+    def mailbox_assert_no_bcc(self):
+        if any(m.get_all('Bcc',[]) for m in self.messages()): raise AssertionError('Bcc header exposed')
+        return True
+
+    def mailbox_assert_content_type(self,subject,media_type):
+        if not isinstance(media_type,str) or '/' not in media_type: raise ValueError('Invalid media type')
+        if not any(part.get_content_type()==media_type for m in self.matching_subject(subject) for part in m.walk()): raise AssertionError('Expected media type absent')
+        return True
+
+    def mailbox_assert_digest_sequence(self,expected):
+        if not isinstance(expected,(tuple,list)) or len(expected)>self.capacity: raise ValueError('Invalid digest sequence')
+        actual=self.mailbox_digest_inventory()
+        if actual!=tuple(expected): raise AssertionError('Message digest sequence mismatch')
+        return actual

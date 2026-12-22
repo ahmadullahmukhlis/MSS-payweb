@@ -25,3 +25,84 @@ def sunset_header(app,path):
     for prefix in sorted(registry,key=len,reverse=True):
         if path==prefix or path.startswith(prefix+"/"):return {"Sunset":registry[prefix]}
     return {}
+
+def version_lifecycle_policy(version,*,deprecated_at=None,sunset=None,replacement=None):
+    if type(version) is not int or not 1<=version<=999:raise ValueError("Invalid version")
+    def aware(value):
+        if value is None:return None
+        if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError("Aware datetime required")
+        return value.astimezone(timezone.utc)
+    deprecated_at,sunset=aware(deprecated_at),aware(sunset)
+    if deprecated_at is not None and sunset is not None and deprecated_at>sunset:raise ValueError("Invalid retirement order")
+    if replacement is not None and (type(replacement) is not int or not version<replacement<=999):raise ValueError("Invalid replacement")
+    return {"version":version,"deprecated_at":deprecated_at,"sunset":sunset,"replacement":replacement}
+
+def version_lifecycle_registry(policies):
+    if not isinstance(policies,(list,tuple)) or len(policies)>999:raise ValueError("Invalid policies")
+    rows=[version_lifecycle_policy(**p) for p in policies]
+    registry={p["version"]:p for p in rows}
+    if len(registry)!=len(rows):raise ValueError("Duplicate policy")
+    return registry
+
+def version_lifecycle_state(policy,now):
+    policy=version_lifecycle_policy(**policy)
+    if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware clock required")
+    if policy["sunset"] is not None and now>=policy["sunset"]:return "retired"
+    if policy["deprecated_at"] is not None and now>=policy["deprecated_at"]:return "deprecated"
+    return "active"
+
+def version_lifecycle_headers(policy,now,*,prefix="/api"):
+    if not isinstance(prefix,str) or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+",prefix):raise ValueError("Invalid prefix")
+    policy=version_lifecycle_policy(**policy);state=version_lifecycle_state(policy,now)
+    headers={}
+    if state in ("deprecated","retired") and policy["deprecated_at"] is not None:headers["Deprecation"]="@"+str(int(policy["deprecated_at"].timestamp()))
+    if policy["sunset"] is not None:headers["Sunset"]=format_datetime(policy["sunset"],usegmt=True)
+    if policy["replacement"] is not None:headers["Link"]='<'+prefix+'/v'+str(policy["replacement"])+'>; rel="successor-version"'
+    return headers
+
+def version_lifecycle_path(path,prefix="/api"):
+    if not isinstance(prefix,str) or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+",prefix):raise ValueError("Invalid prefix")
+    if not isinstance(path,str):return None
+    match=re.match(re.escape(prefix)+r"/v([1-9][0-9]{0,2})(?:/|$)",path)
+    return int(match.group(1)) if match else None
+
+def version_lifecycle_report(policies,now):
+    return {version:version_lifecycle_state(policy,now) for version,policy in version_lifecycle_registry(policies).items()}
+
+def version_lifecycle_middleware(app,policies,*,prefix="/api",clock=None):
+    from starlette.datastructures import MutableHeaders
+    from starlette.responses import JSONResponse
+    registry=version_lifecycle_registry(policies);version_lifecycle_path("",prefix)
+    clock=clock or (lambda:datetime.now(timezone.utc))
+    async def middleware(scope,receive,send):
+        if scope.get("type")!="http":return await app(scope,receive,send)
+        policy=registry.get(version_lifecycle_path(scope.get("path"),prefix))
+        if policy is None:return await app(scope,receive,send)
+        now=clock();headers=version_lifecycle_headers(policy,now,prefix=prefix)
+        if version_lifecycle_state(policy,now)=="retired":
+            return await JSONResponse({"detail":"API version retired"},status_code=410,headers={**headers,"Cache-Control":"no-store"})(scope,receive,send)
+        async def wrapped(message):
+            if message["type"]=="http.response.start":
+                message=dict(message);message["headers"]=list(message.get("headers",[]));out=MutableHeaders(scope=message)
+                for key,value in headers.items():
+                    if key=="Link":out.append(key,value)
+                    else:out[key]=value
+            await send(message)
+        return await app(scope,receive,wrapped)
+    return middleware
+
+def version_lifecycle_install(api,policies,*,clock=None):
+    registry=version_lifecycle_registry(policies)
+    if not registry.keys()<=api.versions:raise ValueError("Unregistered API version")
+    if getattr(api.app.state,"version_lifecycle_installed",False):raise ValueError("Already installed")
+    api.app.add_middleware(version_lifecycle_middleware,policies=tuple(registry.values()),prefix=api.prefix,clock=clock)
+    api.app.state.version_lifecycle_installed=True
+
+def version_lifecycle_active(policies,now):
+    return tuple(k for k,v in version_lifecycle_report(policies,now).items() if v=="active")
+
+def version_lifecycle_require_supported(policy,now):
+    if version_lifecycle_state(policy,now)=="retired":
+        from fastapi import HTTPException
+        raise HTTPException(410,"API version retired")
+    return policy["version"]

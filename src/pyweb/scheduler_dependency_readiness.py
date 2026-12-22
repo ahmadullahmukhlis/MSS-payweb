@@ -137,3 +137,53 @@ def dependency_guard_report(task,checks):
     if not callable(task): raise TypeError('Expected task')
     report=dependency_safe_report(checks)
     return {'readiness':report,'executed':report['ready'],'result':task() if report['ready'] else None}
+
+def dependency_quorum_policy(checks,minimum,*,required=()):
+    rows=validate_checks(checks)
+    if type(minimum) is not int or not 1<=minimum<=len(rows) or not isinstance(required,(list,tuple)) or not set(required)<=rows.keys():raise ValueError('Invalid quorum')
+    return {'minimum':minimum,'required':tuple(dict.fromkeys(required))}
+
+def dependency_quorum_report(checks,minimum,*,required=()):
+    p=dependency_quorum_policy(checks,minimum,required=required);r=dependency_safe_report(checks);ready=ready_dependencies(r['checks'])
+    return {**r,'ready':len(ready)>=minimum and set(p['required'])<=set(ready),'count':len(ready),'minimum':minimum}
+
+def dependency_quorum_require(checks,minimum,**options):
+    r=dependency_quorum_report(checks,minimum,**options)
+    if not r['ready']:raise RuntimeError('Dependency quorum failed')
+    return r
+
+def dependency_quorum_task(task,checks,minimum,*,required=()):
+    from .orm_tools import sync_call
+    if not callable(task):raise TypeError('Expected task')
+    checks=validate_checks(checks);dependency_quorum_policy(checks,minimum,required=required)
+    def run():
+        report=dependency_quorum_report(checks,minimum,required=required)
+        return sync_call(task) if report['ready'] else None
+    return run
+
+def dependency_quorum_deficit(checks,minimum,**options):
+    r=dependency_quorum_report(checks,minimum,**options)
+    return max(0,minimum-r['count'])
+
+def dependency_outcome_document(outcomes):
+    if not isinstance(outcomes,dict) or len(outcomes)>100 or any(not isinstance(k,str) or not k or type(v) is not bool for k,v in outcomes.items()):raise ValueError('Invalid outcomes')
+    return dict(outcomes)
+
+def dependency_outcome_transition(before,after):
+    a,b=map(dependency_outcome_document,(before,after))
+    return {'regressed':tuple(k for k in a.keys()&b.keys() if a[k] and not b[k]),'recovered':tuple(k for k in a.keys()&b.keys() if not a[k] and b[k])}
+
+def dependency_outcome_digest(outcomes):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(dependency_outcome_document(outcomes),sort_keys=True).encode()).hexdigest()
+
+def dependency_outcome_require(outcomes,required):
+    rows=dependency_outcome_document(outcomes)
+    if not isinstance(required,(list,tuple)) or any(rows.get(k) is not True for k in required):raise RuntimeError('Dependency blocked')
+    return rows
+
+def dependency_quorum_observe(checks,minimum,observer,**options):
+    from .orm_tools import sync_call
+    if not callable(observer):raise TypeError('Expected observer')
+    report=dependency_quorum_report(checks,minimum,**options);sync_call(observer,report)
+    return report
