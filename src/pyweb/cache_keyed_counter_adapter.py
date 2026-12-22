@@ -75,3 +75,53 @@ class LeasedCounter:
         if type(expected) is not int or self.value(key)!=expected:raise ValueError("Unexpected counter value")
         return expected
 
+    def bounded_value(self,key):
+        v=self.value(key)
+        if not self.minimum<=v<=self.maximum: raise ValueError("Invalid stored counter")
+        return v
+
+    def bounded_mutate(self,key,transform):
+        from .orm_tools import sync_call
+        if not callable(transform): raise TypeError("Expected transform")
+        name=self.counter_key(key);token=self.leases.acquire(name,self.lease_seconds)
+        if token is None: raise RuntimeError("Counter busy")
+        try:
+            old=self.bounded_value(key);new=sync_call(transform,old)
+            if type(new) is not int or not self.minimum<=new<=self.maximum: raise ValueError("Counter outside bounds")
+            self.cache.put(name,new,self.ttl)
+            return new
+        finally:self.leases.release(name,token)
+
+    def bounded_reset(self,key,value=0):
+        return self.bounded_mutate(key,lambda _:value)
+
+    def bounded_compare_set(self,key,expected,replacement):
+        if type(expected) is not int or type(replacement) is not int or not self.minimum<=replacement<=self.maximum: raise ValueError("Invalid comparison")
+        name=self.counter_key(key);token=self.leases.acquire(name,self.lease_seconds)
+        if token is None: raise RuntimeError("Counter busy")
+        try:
+            if self.bounded_value(key)!=expected:return False
+            self.cache.put(name,replacement,self.ttl);return True
+        finally:self.leases.release(name,token)
+
+    def bounded_clamp_add(self,key,amount):
+        if type(amount) is not int: raise ValueError("Invalid amount")
+        return self.bounded_mutate(key,lambda n:max(self.minimum,min(self.maximum,n+amount)))
+
+    def bounded_capacity(self,key):
+        n=self.bounded_value(key)
+        return {"value":n,"increase":self.maximum-n,"decrease":n-self.minimum}
+
+    def bounded_values(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500: raise ValueError("Invalid selection")
+        return {k:self.bounded_value(k) for k in keys}
+
+    def bounded_total(self,keys):
+        return sum(self.bounded_values(keys).values())
+
+    def bounded_report(self,keys):
+        rows=self.bounded_values(keys)
+        return {"values":rows,"total":sum(rows.values()),"at_minimum":tuple(k for k,v in rows.items() if v==self.minimum),"at_maximum":tuple(k for k,v in rows.items() if v==self.maximum)}
+
+    def bounded_with_lifetimes(self,*,ttl,lease_seconds):
+        return LeasedCounter(self.cache,self.leases,ttl=ttl,lease_seconds=lease_seconds,minimum=self.minimum,maximum=self.maximum)
