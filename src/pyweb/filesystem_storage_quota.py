@@ -148,3 +148,74 @@ class QuotaReservations:
 
     def report(self):
         with self._guard:return {**self._quota.report(),"pending":self.pending(),"available":self.remaining(),"reservations":len(self._reservations)}
+
+def quota_batch_sizes(sizes,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch size")
+    rows=tuple(islice(sizes,maximum+1))
+    if len(rows)>maximum or any(type(v) is not int or v<1 for v in rows):raise ValueError("Invalid sizes")
+    return rows
+
+def quota_reserve_batch(manager,sizes,*,maximum=100):
+    rows=quota_batch_sizes(sizes,maximum=maximum)
+    with manager._guard:
+        if sum(rows)>manager.remaining():raise ValueError("Quota exceeded")
+        tokens=[]
+        try:
+            for size in rows:tokens.append(manager.reserve(size))
+        except BaseException:
+            for token in tokens:manager.cancel(token)
+            raise
+        return tuple(tokens)
+
+def quota_cancel_batch(manager,tokens):
+    tokens=tuple(tokens)
+    if len(tokens)>1000 or len(set(tokens))!=len(tokens):raise ValueError("Invalid reservation selection")
+    with manager._guard:return tuple(token for token in tokens if manager.cancel(token))
+
+def quota_commit_batch(manager,actual):
+    if not isinstance(actual,dict) or len(actual)>1000:raise ValueError("Invalid actual sizes")
+    with manager._guard:
+        if any(k not in manager._reservations or type(v) is not int or not 0<=v<=manager._reservations[k] for k,v in actual.items()):raise ValueError("Invalid reservation")
+        candidate=manager._quota.reserve(sum(actual.values()))
+        manager._quota=candidate
+        for k in actual:del manager._reservations[k]
+        return candidate
+
+def quota_batch_scope(manager,sizes,*,maximum=100):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        tokens=quota_reserve_batch(manager,sizes,maximum=maximum)
+        try:yield tokens
+        finally:quota_cancel_batch(manager,tokens)
+    return scope()
+
+def quota_batch_write(manager,sizes,writer,*,maximum=100):
+    from .orm_tools import sync_call
+    if not callable(writer):raise TypeError("Expected writer")
+    rows=quota_batch_sizes(sizes,maximum=maximum)
+    with quota_batch_scope(manager,rows,maximum=maximum) as tokens:
+        actual=sync_call(writer,rows)
+        if not isinstance(actual,(list,tuple)) or len(actual)!=len(tokens):raise ValueError("Size inventory mismatch")
+        return quota_commit_batch(manager,dict(zip(tokens,actual)))
+
+def quota_reservation_size(manager,token):
+    with manager._guard:return manager._reservations[token]
+
+def quota_reduce_reservation(manager,token,size):
+    with manager._guard:
+        if type(size) is not int or not 1<=size<=manager._reservations[token]:raise ValueError("Invalid reduced size")
+        manager._reservations[token]=size
+        return size
+
+def quota_reservation_report(manager,tokens):
+    tokens=tuple(tokens)
+    if len(tokens)>1000 or len(set(tokens))!=len(tokens):raise ValueError("Invalid token selection")
+    with manager._guard:return {k:manager._reservations[k] for k in tokens}
+
+def quota_authorized_reserve(manager,sizes,*,actor,authorize,maximum=100):
+    from .orm_tools import sync_call
+    rows=quota_batch_sizes(sizes,maximum=maximum)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,rows) is not True:raise PermissionError("Reservation denied")
+    return quota_reserve_batch(manager,rows,maximum=maximum)
