@@ -223,3 +223,121 @@ def window_plan_report(plan,windows,estimates,now):
 
 def window_verified_serial_plan(windows,estimates,now):
     return window_plan_validate(window_serial_plan(windows,estimates,now),windows,estimates,now)
+
+def window_parallel_plan(windows,estimates,now,*,workers=1):
+    window_estimated_batch(windows,estimates,now)
+    if type(workers) is not int or not 1<=workers<=100: raise ValueError('Invalid worker count')
+    cursors=[now.astimezone(timezone.utc)]*workers; scheduled=[]; rejected=[]
+    for key in sorted(windows,key=lambda k:window_latest_start(windows[k],estimates[k])):
+        candidates=[(start,i) for i,cursor in enumerate(cursors) if (start:=window_dispatch_at(windows[key],cursor,estimate=estimates[key])) is not None]
+        if not candidates: rejected.append(key);continue
+        start,i=min(candidates);finish=start+estimates[key];cursors[i]=finish
+        scheduled.append({'job':key,'worker':i,'start':start,'finish':finish})
+    return {'workers':workers,'scheduled':tuple(scheduled),'rejected':tuple(rejected)}
+
+def window_parallel_validate(plan,windows,estimates,now):
+    if not isinstance(plan,dict) or set(plan)!={'workers','scheduled','rejected'} or type(plan['workers']) is not int or not 1<=plan['workers']<=100: raise ValueError('Invalid plan')
+    window_estimated_batch(windows,estimates,now);seen=set();cursors=[now.astimezone(timezone.utc)]*plan['workers']
+    for row in plan['scheduled']:
+        k,i,a,b=(row[v] for v in ('job','worker','start','finish'))
+        if type(i) is not int or not 0<=i<len(cursors) or k not in windows or k in seen or a<cursors[i] or not windows[k].fits(a,estimates[k]) or b-a!=estimates[k]: raise ValueError('Invalid schedule')
+        seen.add(k);cursors[i]=b
+    for k in plan['rejected']:
+        if k not in windows or k in seen: raise ValueError('Invalid rejection')
+        seen.add(k)
+    if seen!=windows.keys(): raise ValueError('Incomplete schedule')
+    return plan
+
+def window_parallel_require_complete(plan,windows,estimates,now):
+    row=window_parallel_validate(plan,windows,estimates,now)
+    if row['rejected']: raise ValueError('Rejected jobs')
+    return row
+
+def window_parallel_worker_jobs(plan):
+    return {i:tuple(r['job'] for r in plan['scheduled'] if r['worker']==i) for i in range(plan['workers'])}
+
+def window_parallel_finish(plan,now):
+    return max((r['finish'] for r in plan['scheduled']),default=now)
+
+def window_parallel_busy(plan):
+    return {i:sum((r['finish']-r['start']).total_seconds() for r in plan['scheduled'] if r['worker']==i) for i in range(plan['workers'])}
+
+def window_parallel_utilization(plan,now):
+    elapsed=(window_parallel_finish(plan,now)-now).total_seconds()*plan['workers']
+    return sum(window_parallel_busy(plan).values())/elapsed if elapsed else None
+
+def window_parallel_report(plan,windows,estimates,now):
+    window_parallel_validate(plan,windows,estimates,now)
+    return {'scheduled':len(plan['scheduled']),'rejected':len(plan['rejected']),'finish':window_parallel_finish(plan,now),'utilization':window_parallel_utilization(plan,now)}
+
+def window_parallel_minimum(windows,estimates,now,*,maximum=10):
+    if type(maximum) is not int or not 1<=maximum<=100: raise ValueError('Invalid maximum')
+    for n in range(1,maximum+1):
+        plan=window_parallel_plan(windows,estimates,now,workers=n)
+        if not plan['rejected']: return plan
+    return None
+
+def window_parallel_deadline_gate(plan,windows,estimates,now,deadline):
+    window_parallel_require_complete(plan,windows,estimates,now)
+    if deadline.utcoffset() is None or window_parallel_finish(plan,now)>deadline: raise ValueError('Deadline exceeded')
+    return plan
+
+
+def parallel_window_plan(windows,estimates,now,*,workers):
+    if type(workers) is not int or not 1<=workers<=100:raise ValueError("Invalid worker count")
+    window_estimated_batch(windows,estimates,now)
+    clocks=[now.astimezone(timezone.utc)]*workers;pending=list(windows);scheduled=[];rejected=[]
+    while pending:
+        worker=min(range(workers),key=lambda i:(clocks[i],i));cursor=clocks[worker]
+        candidates=[(k,window_dispatch_at(windows[k],cursor,estimate=estimates[k])) for k in pending]
+        rejected.extend(k for k,start in candidates if start is None)
+        candidates=[(k,start) for k,start in candidates if start is not None]
+        if not candidates:break
+        key,start=min(candidates,key=lambda v:(v[1],window_latest_start(windows[v[0]],estimates[v[0]]),v[0]))
+        finish=start+estimates[key];clocks[worker]=finish
+        scheduled.append({"job":key,"worker":worker,"start":start,"finish":finish})
+        pending=[k for k,_ in candidates if k!=key]
+    return {"workers":workers,"scheduled":tuple(scheduled),"rejected":tuple(rejected)}
+
+def parallel_window_validate(plan,windows,estimates,now):
+    window_estimated_batch(windows,estimates,now)
+    count=plan["workers"]
+    if type(count) is not int or not 1<=count<=100:raise ValueError("Invalid workers")
+    seen=set()
+    for i in range(count):
+        rows=sorted((r for r in plan["scheduled"] if r["worker"]==i),key=lambda r:r["start"])
+        keys={r["job"] for r in rows}
+        if len(keys)!=len(rows) or seen&keys:raise ValueError("Duplicate job")
+        window_plan_validate({"scheduled":tuple({k:r[k] for k in ("job","start","finish")} for r in rows),"rejected":()}, {k:windows[k] for k in keys},{k:estimates[k] for k in keys},now)
+        seen.update(keys)
+    rejected=plan["rejected"]
+    if len(seen)!=len(plan["scheduled"]) or len(set(rejected))!=len(rejected) or seen&set(rejected) or seen|set(rejected)!=windows.keys():raise ValueError("Invalid inventory")
+    return plan
+
+def parallel_window_worker_load(plan):
+    return {i:sum((r["finish"]-r["start"]).total_seconds() for r in plan["scheduled"] if r["worker"]==i) for i in range(plan["workers"])}
+
+def parallel_window_makespan(plan,now):
+    return (max((r["finish"] for r in plan["scheduled"]),default=now)-now).total_seconds()
+
+def parallel_window_utilization(plan,now):
+    duration=parallel_window_makespan(plan,now)
+    return sum(parallel_window_worker_load(plan).values())/(duration*plan["workers"]) if duration else None
+
+def parallel_window_require(plan,windows,estimates,now):
+    parallel_window_validate(plan,windows,estimates,now)
+    if plan["rejected"]:raise RuntimeError("Unscheduled jobs")
+    return plan
+
+def parallel_window_dispatches(plan,now):
+    return tuple(r for r in plan["scheduled"] if r["start"]<=now<r["finish"])
+
+def parallel_window_waiting(plan,now):
+    return tuple(r for r in plan["scheduled"] if r["start"]>now)
+
+def parallel_window_report(plan,now):
+    return {"workers":plan["workers"],"scheduled":len(plan["scheduled"]),"rejected":len(plan["rejected"]),"makespan":parallel_window_makespan(plan,now),"utilization":parallel_window_utilization(plan,now)}
+
+def parallel_window_compare(windows,estimates,now,counts):
+    if not isinstance(counts,(tuple,list)) or not 1<=len(counts)<=20 or len(set(counts))!=len(counts):raise ValueError("Invalid worker selection")
+    return {n:parallel_window_report(parallel_window_plan(windows,estimates,now,workers=n),now) for n in counts}
