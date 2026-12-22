@@ -114,3 +114,52 @@ def safe_attachment_response(data,filename,*,extensions,media_type='application/
     filename_require_extension(filename,extensions);filename_byte_budget(filename)
     response=download_response(data,filename,media_type=media_type,maximum=maximum);response.headers['Cache-Control']='no-store'
     return response
+
+def download_type_policy(types):
+    import re
+    if not isinstance(types,dict) or not 1<=len(types)<=100:raise ValueError("Invalid download policy")
+    result={}
+    for ext,media in types.items():
+        if not isinstance(ext,str) or not re.fullmatch(r"[a-z0-9]{1,16}",ext) or not isinstance(media,str) or not re.fullmatch(r"[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+",media):raise ValueError("Invalid download rule")
+        result[ext]=media.lower()
+    return result
+
+def download_type_for(filename,policy):
+    policy=download_type_policy(policy)
+    ext=filename_extension(filename)
+    if ext not in policy:raise PermissionError("Extension denied")
+    return policy[ext]
+
+def download_require_type(filename,media_type,policy):
+    if download_type_for(filename,policy)!=media_type.lower():raise ValueError("Content type mismatch")
+    return filename
+
+def download_content_digest(data,*,maximum=10485760):
+    import hashlib
+    if not isinstance(data,bytes) or type(maximum) is not int or not 0<=len(data)<=maximum:raise ValueError("Invalid download")
+    return hashlib.sha256(data).hexdigest()
+
+def download_verify_content(data,expected,**options):
+    import re,hmac
+    if not isinstance(expected,str) or not re.fullmatch(r"[0-9a-f]{64}",expected) or not hmac.compare_digest(download_content_digest(data,**options),expected):raise ValueError("Content changed")
+    return data
+
+def download_policy_response(data,filename,policy,*,maximum=10485760):
+    media=download_type_for(filename,policy)
+    return safe_attachment_response(data,filename,extensions=list(policy),media_type=media,maximum=maximum)
+
+def download_verified_response(data,filename,policy,expected,*,maximum=10485760):
+    return download_policy_response(download_verify_content(data,expected,maximum=maximum),filename,policy,maximum=maximum)
+
+def download_policy_authorized(data,filename,policy,*,actor,authorize,maximum=10485760):
+    from .orm_tools import sync_call
+    media=download_type_for(filename,policy)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,filename,media) is not True:raise PermissionError("Download denied")
+    return download_policy_response(data,filename,policy,maximum=maximum)
+
+def download_policy_manifest(data,filename,policy,*,maximum=10485760):
+    return {"filename":filename_byte_budget(filename),"type":download_type_for(filename,policy),"sha256":download_content_digest(data,maximum=maximum),"bytes":len(data)}
+
+def download_policy_changes(previous,current):
+    a,b=map(download_type_policy,(previous,current))
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
