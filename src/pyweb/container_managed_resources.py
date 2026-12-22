@@ -210,3 +210,47 @@ def resource_health_checks(container,contracts,checks):
     contracts=resource_value_contract(container,contracts)
     if not isinstance(checks,dict) or not checks.keys()<=contracts.keys() or any(not callable(v) for v in checks.values()):raise ValueError("Invalid checks")
     with resource_checked_scope(container,contracts) as values:return {k:sync_call(check,values[k]) is True for k,check in checks.items()}
+
+def resource_dependency_graph(graph):
+    from .queue_job_dependency_graph import normalized_graph
+    if not isinstance(graph,dict) or not 1<=len(graph)<=100:raise ValueError("Invalid resource graph")
+    return normalized_graph(graph)
+
+def resource_dependency_order(graph):
+    from .queue_job_dependency_graph import dependency_order
+    return dependency_order(resource_dependency_graph(graph))
+
+def resource_dependency_selection(graph,targets):
+    from .queue_job_dependency_graph import job_subgraph
+    return job_subgraph(resource_dependency_graph(graph),targets)
+
+def resource_dependency_require(container,graph):
+    return require_resources(container,resource_dependency_order(graph))
+
+@contextmanager
+def resource_ordered_scope(container,graph):
+    with managed_scope(container,resource_dependency_require(container,graph)) as values:yield values
+
+@asynccontextmanager
+async def resource_ordered_async_scope(container,graph):
+    async with async_managed_scope(container,resource_dependency_require(container,graph)) as values:yield values
+
+def resource_ordered_call(container,graph,callback):
+    from .orm_tools import sync_call
+    with resource_ordered_scope(container,graph) as values:return sync_call(callback,values)
+
+async def resource_ordered_async_call(container,graph,callback):
+    from inspect import isawaitable
+    async with resource_ordered_async_scope(container,graph) as values:
+        result=callback(values)
+        return await result if isawaitable(result) else result
+
+def resource_ordered_dependency(container,graph):
+    graph=resource_dependency_graph(graph)
+    def dependency():
+        with resource_ordered_scope(container,graph) as values:yield values
+    return dependency
+
+def resource_dependency_report(container,graph):
+    rows=resource_dependency_graph(graph);order=resource_dependency_order(rows)
+    return {"order":order,"missing":tuple(k for k in order if not container.bound(k)),"edges":sum(map(len,rows.values()))}
