@@ -204,3 +204,63 @@ def async_observe_middleware(observe):
 
 def async_guarded_pipeline(handler,authorize,*middleware):
     return AsyncJobPipeline(handler,(async_authorize_middleware(authorize),*middleware))
+
+async def async_pipeline_call(fn,*args):
+    import inspect
+    if not callable(fn): raise TypeError('Expected callback')
+    value=fn(*args)
+    return await value if inspect.isawaitable(value) else value
+
+def async_pipeline(handler,*middleware):
+    rows=validate_middleware(middleware)
+    if not callable(handler): raise TypeError('Expected handler')
+    async def run(payload):
+        async def invoke(index,value):
+            if index==len(rows): return await async_pipeline_call(handler,value)
+            active=True;used=False
+            async def proceed(next_value):
+                nonlocal used
+                if used or not active: raise RuntimeError('Continuation consumed or expired')
+                used=True;return await invoke(index+1,next_value)
+            try: return await async_pipeline_call(rows[index],value,proceed)
+            finally: active=False
+        return await invoke(0,payload)
+    return run
+
+def async_conditional_middleware(predicate,middleware):
+    if not callable(predicate) or not callable(middleware): raise TypeError('Expected callbacks')
+    async def run(payload,proceed):
+        choice=await async_pipeline_call(predicate,payload)
+        if type(choice) is not bool: raise ValueError('Invalid predicate')
+        return await async_pipeline_call(middleware,payload,proceed) if choice else await proceed(payload)
+    return run
+
+def async_tap_middleware(callback):
+    if not callable(callback): raise TypeError('Expected callback')
+    async def run(payload,proceed):
+        await async_pipeline_call(callback,payload);return await proceed(payload)
+    return run
+
+def async_recovery_middleware(exceptions,callback):
+    if not isinstance(exceptions,tuple) or not exceptions or any(not isinstance(v,type) or not issubclass(v,Exception) for v in exceptions) or not callable(callback): raise ValueError('Invalid recovery')
+    async def run(payload,proceed):
+        try: return await proceed(payload)
+        except exceptions as exc: return await async_pipeline_call(callback,exc)
+    return run
+
+async def async_pipeline_batch(pipeline,payloads,*,maximum=100):
+    if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    rows=tuple(islice(payloads,maximum+1))
+    if len(rows)>maximum: raise ValueError('Batch budget exceeded')
+    return tuple([await async_pipeline_call(pipeline,v) for v in rows])
+
+async def async_pipeline_outcomes(pipeline,payloads,*,maximum=100):
+    if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    rows=tuple(islice(payloads,maximum+1))
+    if len(rows)>maximum: raise ValueError('Batch budget exceeded')
+    result=[]
+    for i,v in enumerate(rows):
+        try: value=await async_pipeline_call(pipeline,v)
+        except Exception as exc: result.append({'index':i,'ok':False,'error_type':type(exc).__name__})
+        else: result.append({'index':i,'ok':True,'result':value})
+    return tuple(result)
