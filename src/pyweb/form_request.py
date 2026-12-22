@@ -122,3 +122,45 @@ class FormRequest:
             result=await resolve(request,user)
             return {k:v for k,v in result.items() if k not in keys}
         return selected
+
+def form_operation_registry(contracts):
+    if not isinstance(contracts,dict) or not 1<=len(contracts)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,FormRequest) for k,v in contracts.items()):raise ValueError("Invalid form registry")
+    return dict(contracts)
+
+def form_operation_select(contracts,operation):
+    return form_operation_registry(contracts)[operation]
+
+def form_operation_validate(contracts,operation,data):
+    return form_operation_select(contracts,operation).validate(data)
+
+def form_operation_authorized(contracts,operation,user,request,data):
+    return form_operation_select(contracts,operation).authorized_validation(user,request,data)
+
+def form_operation_errors(contracts,operation,data):
+    return form_operation_select(contracts,operation).errors(data)
+
+async def form_operation_resolve(contracts,operation,user,request):
+    return await form_operation_select(contracts,operation).resolve(user,request)
+
+def form_operation_dependency(contracts,selector,current_user):
+    from .orm_tools import sync_call
+    rows=form_operation_registry(contracts)
+    if not callable(selector) or not callable(current_user):raise TypeError("Expected callbacks")
+    async def dependency(request:Request,user=Depends(current_user)):
+        key=await run_in_threadpool(sync_call,selector,request)
+        if key not in rows:raise HTTPException(400,"Unsupported operation")
+        return await form_operation_resolve(rows,key,user,request)
+    return dependency
+
+def form_operation_batch(contracts,operations,user,request,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(operations,(list,tuple)) or len(operations)>maximum:raise ValueError("Invalid batch")
+    rows=form_operation_registry(contracts)
+    return tuple(form_operation_authorized(rows,k,user,request,v) for k,v in operations)
+
+def form_operation_report(contracts):
+    return {k:{"max_bytes":v.max_bytes,"prepares":v.preparer is not None} for k,v in form_operation_registry(contracts).items()}
+
+def form_operation_require(contracts,operations):
+    rows=form_operation_registry(contracts)
+    if not isinstance(operations,(tuple,list)) or not set(operations)<=rows.keys():raise ValueError("Missing operation")
+    return {k:rows[k] for k in operations}
