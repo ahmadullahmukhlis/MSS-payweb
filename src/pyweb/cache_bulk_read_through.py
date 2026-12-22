@@ -168,3 +168,55 @@ def bulk_invalid_keys(bulk,keys,validate):
 
 def bulk_purge_invalid(bulk,keys,validate):
     return bulk.forget_many(bulk_invalid_keys(bulk,keys,validate))
+
+def async_bulk_keys(bulk,keys):
+    return bulk.validate_keys(keys)
+
+def async_bulk_ttl(ttl):
+    return bulk_ttl_policy(ttl)
+
+def async_bulk_lookup(bulk,keys):
+    return bulk.lookup_report(keys)
+
+async def async_bulk_call(loader,keys):
+    import inspect
+    if not callable(loader):raise TypeError("Expected loader")
+    result=loader(keys)
+    return await result if inspect.isawaitable(result) else result
+
+async def async_bulk_validate(values,keys,validate):
+    if not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid loaded keys")
+    for k in keys:
+        if await async_bulk_call(lambda pair:validate(*pair),(k,values[k])) is not True:raise ValueError("Invalid loaded value")
+    return values
+
+async def async_bulk_load(bulk,keys,loader,*,validate,ttl=60):
+    ttl=bulk_ttl_policy(ttl)
+    report=bulk.lookup_report(keys);hits=report["hits"];missing=report["missing"]
+    await async_bulk_validate(hits,tuple(hits),validate)
+    if missing:
+        values=await async_bulk_validate(await async_bulk_call(loader,missing),missing,validate)
+        bulk.put_many(values,ttl=ttl);hits.update(values)
+    return hits
+
+async def async_bulk_refresh(bulk,keys,loader,*,validate,ttl=60):
+    keys=bulk.validate_keys(keys);ttl=bulk_ttl_policy(ttl)
+    values=await async_bulk_validate(await async_bulk_call(loader,keys),keys,validate)
+    bulk.put_many(values,ttl=ttl)
+    return values
+
+async def async_bulk_authorized(bulk,keys,loader,*,actor,authorize,validate,ttl=60):
+    keys=bulk.validate_keys(keys)
+    if actor is None or not callable(authorize):raise PermissionError("Cache denied")
+    for key in keys:
+        if await async_bulk_call(lambda k:authorize(actor,k),key) is not True:raise PermissionError("Cache denied")
+    return await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+
+async def async_bulk_timeout(bulk,keys,loader,*,seconds,validate,ttl=60):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:raise ValueError("Invalid timeout")
+    async with asyncio.timeout(seconds):return await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+
+async def async_bulk_report(bulk,keys,loader,*,validate,ttl=60):
+    keys=bulk.validate_keys(keys);values=await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
+    return {"count":len(values),"keys":keys}
