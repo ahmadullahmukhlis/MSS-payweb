@@ -283,3 +283,53 @@ class Validator:
             return self.validate(data)
         except ValidationError as exc:
             raise HTTPException(422, detail={'message': str(exc), 'errors': exc.errors}) from None
+
+def cross_field_rule(fields,check,message):
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields) or not callable(check) or not isinstance(message,str) or not 1<=len(message)<=500:raise ValueError("Invalid cross-field rule")
+    return {"fields":tuple(fields),"check":check,"message":message}
+
+def cross_field_rules(rules):
+    if not isinstance(rules,dict) or not 1<=len(rules)<=100:raise ValueError("Invalid rule inventory")
+    return {k:cross_field_rule(**v) for k,v in rules.items()}
+
+def cross_field_errors(data,rules):
+    from .orm_tools import sync_call
+    if not isinstance(data,Mapping):raise TypeError("Expected mapping")
+    errors={}
+    for name,rule in cross_field_rules(rules).items():
+        if not all(k in data for k in rule["fields"]):continue
+        if sync_call(rule["check"],{k:data[k] for k in rule["fields"]}) is not True:errors.setdefault(rule["fields"][0],[]).append(rule["message"])
+    return errors
+
+def cross_field_validate(validator,data,rules):
+    row=validator.validate(data)
+    errors=cross_field_errors(row,rules)
+    if errors:raise ValidationError(errors)
+    return row
+
+def cross_field_order(left,right,*,strict=False):
+    if type(strict) is not bool:raise ValueError("Invalid ordering")
+    return cross_field_rule([left,right],lambda v:v[left]<v[right] if strict else v[left]<=v[right],"Invalid order")
+
+def cross_field_distinct(fields):
+    return cross_field_rule(fields,lambda v:all(a!=b for i,a in enumerate(v.values()) for b in list(v.values())[i+1:]),"Values must be distinct")
+
+def cross_field_sum_limit(fields,maximum):
+    if type(maximum) not in (int,float) or not math.isfinite(maximum):raise ValueError("Invalid maximum")
+    return cross_field_rule(fields,lambda v:all(type(n) in (int,float) and math.isfinite(n) for n in v.values()) and sum(v.values())<=maximum,"Combined value exceeds limit")
+
+def cross_field_report(validator,data,rules):
+    try:cross_field_validate(validator,data,rules)
+    except ValidationError as exc:return {"valid":False,"errors":exc.errors}
+    return {"valid":True,"errors":{}}
+
+def cross_field_callback(validator,rules):
+    rules=cross_field_rules(rules)
+    return lambda data:cross_field_validate(validator,data,rules)
+
+def cross_field_batch(validator,rows,rules,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid budget")
+    rows=tuple(islice(rows,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch too large")
+    return tuple(cross_field_validate(validator,r,rules) for r in rows)
