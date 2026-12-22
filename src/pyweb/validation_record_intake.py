@@ -125,3 +125,73 @@ def intake_require_count(records,*,minimum=0,maximum_count=1000,**policy):
     rows=admit_records(records,**policy)
     if not minimum<=len(rows)<=maximum_count: raise ValueError('Record count mismatch')
     return rows
+
+def intake_policy(*,required,allowed,identity,maximum=1000,validators=None):
+    from .orm_tools import sync_call
+    def keys(values):
+        if isinstance(values,(str,bytes)): raise ValueError('Invalid fields')
+        rows=tuple(islice(values,1001))
+        if len(rows)>1000 or any(not isinstance(k,str) or not k for k in rows) or len(set(rows))!=len(rows): raise ValueError('Invalid fields')
+        return rows
+    required,allowed=keys(required),keys(allowed)
+    if type(maximum) is not int or not 1<=maximum<=10000 or not set(required)<=set(allowed) or identity not in required: raise ValueError('Invalid policy')
+    validators={} if validators is None else dict(validators)
+    if not validators.keys()<=set(allowed) or any(not callable(v) for v in validators.values()): raise ValueError('Invalid validators')
+    return {'required':required,'allowed':allowed,'identity':identity,'maximum':maximum,'validators':{k:(lambda value,fn=v:sync_call(fn,value) is True) for k,v in validators.items()}}
+
+def intake_strict(records,**policy):
+    from copy import deepcopy
+    return deepcopy(admit_records(records,**intake_policy(**policy)))
+
+def intake_strict_types(records,*,types,**policy):
+    p=intake_policy(**policy)
+    if not isinstance(types,dict) or not types.keys()<=set(p['allowed']) or any(not isinstance(v,type) for v in types.values()): raise ValueError('Invalid field types')
+    rows=admit_records(records,**p)
+    if any(type(row[k]) is not v for row in rows for k,v in types.items() if k in row): raise ValueError('Type mismatch')
+    return rows
+
+def intake_require_exact_ids(records,identities,**policy):
+    if not isinstance(identities,(list,tuple)) or len(identities)>10000 or any(type(v) not in (str,int) for v in identities) or len(set(identities))!=len(identities): raise ValueError('Invalid identities')
+    rows=intake_strict(records,**policy)
+    if {v[policy['identity']] for v in rows}!=set(identities): raise ValueError('Identity mismatch')
+    return rows
+
+def intake_require_fields(records,fields,**policy):
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or not set(fields)<=set(policy['allowed']): raise ValueError('Invalid fields')
+    rows=intake_strict(records,**policy)
+    if any(not set(fields)<=row.keys() for row in rows): raise ValueError('Missing fields')
+    return rows
+
+def intake_authorized(records,*,actor,authorize,**policy):
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize): raise PermissionError('Admission denied')
+    rows=intake_strict(records,**policy)
+    if any(sync_call(authorize,actor,deepcopy(v)) is not True for v in rows): raise PermissionError('Admission denied')
+    return rows
+
+def intake_checked_transform(records,transform,**policy):
+    from .orm_tools import sync_call
+    if not callable(transform): raise TypeError('Expected transform')
+    rows=intake_strict(records,**policy)
+    return intake_strict((sync_call(transform,v) for v in rows),**policy)
+
+def intake_identity_report(records,**policy):
+    rows=intake_strict(records,**policy);key=policy['identity']
+    return {'count':len(rows),'integer_ids':sum(type(v[key]) is int for v in rows),'string_ids':sum(type(v[key]) is str for v in rows)}
+
+def intake_transaction(db,records,consume,**policy):
+    from .orm_tools import sync_call
+    if not callable(consume): raise TypeError('Expected consumer')
+    rows=intake_strict(records,**policy)
+    with db.transaction() as session:
+        for row in rows: sync_call(consume,session,row)
+    return len(rows)
+
+def intake_require_predicate(records,predicate,**policy):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if not callable(predicate): raise TypeError('Expected predicate')
+    rows=intake_strict(records,**policy)
+    if any(sync_call(predicate,deepcopy(row)) is not True for row in rows): raise ValueError('Predicate denied')
+    return rows

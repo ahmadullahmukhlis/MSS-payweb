@@ -226,3 +226,59 @@ def deferred_authorized_provider(groups,permissions,principal_for,*,limits):
 def deferred_authorization_report(policy,principal):
     names=deferred_authorized_names(policy,principal)
     return {"allowed":names,"denied":tuple(name for name in policy["permissions"] if name not in names)}
+
+async def async_deferred_call(callback,*args):
+    import inspect
+    if not callable(callback):raise TypeError("Expected callback")
+    value=callback(*args)
+    return await value if inspect.isawaitable(value) else value
+
+async def async_deferred_allowed(policy,principal,name):
+    if principal is None or name not in policy["permissions"]:return False
+    return await async_deferred_call(policy["permissions"][name],principal) is True
+
+async def async_deferred_selection(policy,principal,names):
+    rows=select_props(policy["groups"],names)
+    for name in names:
+        if not await async_deferred_allowed(policy,principal,name):raise PermissionError("Deferred prop denied")
+    return rows
+
+def async_deferred_limits(concurrency,maximum):
+    if type(concurrency) is not int or not 1<=concurrency<=32 or type(maximum) is not int or not 1<=maximum<=16777216:raise ValueError("Invalid limits")
+    return concurrency,maximum
+
+def async_deferred_encode(value,maximum):
+    import json
+    from fastapi.encoders import jsonable_encoder
+    result=jsonable_encoder(value)
+    if len(json.dumps(result,allow_nan=False,ensure_ascii=False).encode())>maximum:raise ValueError("Deferred prop exceeds budget")
+    return result
+
+async def async_deferred_resolve(groups,names,*,concurrency=4,maximum=1048576):
+    import asyncio
+    async_deferred_limits(concurrency,maximum)
+    rows=select_props(groups,names);semaphore=asyncio.Semaphore(concurrency)
+    async def load(loader):
+        async with semaphore:return async_deferred_encode(await async_deferred_call(loader),maximum)
+    tasks={}
+    async with asyncio.TaskGroup() as batch:
+        for loaders in rows.values():
+            for name,loader in loaders.items():tasks[name]=batch.create_task(load(loader))
+    return async_deferred_encode({name:tasks[name].result() for name in names},maximum)
+
+async def async_deferred_authorized_resolve(policy,principal,names,**options):
+    rows=await async_deferred_selection(policy,principal,names)
+    return await async_deferred_resolve(rows,names,**options)
+
+async def async_deferred_group_resolve(groups,group,**options):
+    rows=select_groups(groups,[group])
+    return await async_deferred_resolve(rows,list(rows[group]),**options)
+
+async def async_deferred_authorization_report(policy,principal):
+    allowed=[]
+    for name in policy["permissions"]:
+        if await async_deferred_allowed(policy,principal,name):allowed.append(name)
+    return {"allowed":tuple(allowed),"denied":tuple(k for k in policy["permissions"] if k not in allowed)}
+
+async def async_deferred_resolve_report(groups,names,**options):
+    return {"values":await async_deferred_resolve(groups,names,**options),"selection":deferred_selection_report(groups,names)}
