@@ -220,3 +220,49 @@ class SQLEventReceipts:
         if len(set(keys))!=len(keys):raise ValueError("Duplicate event")
         with self.db.transaction() as s:
             return tuple(i for i,payload in rows if self.claim(s,consumer,i,created) and (sync_call(handler,s,payload),True)[1])
+
+def receipt_checkpoint_digest(document):
+    import hashlib,json
+    row=EventIdempotencyStore.from_checkpoint(document).checkpoint()
+    return hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+
+def receipt_checkpoint_verify(document,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(receipt_checkpoint_digest(document),digest):raise ValueError('Receipt checkpoint mismatch')
+    return EventIdempotencyStore.from_checkpoint(document)
+
+def receipt_checkpoint_changes(before,after):
+    a,b=[tuple(map(tuple,EventIdempotencyStore.from_checkpoint(v).checkpoint()['entries'])) for v in (before,after)]
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b)}
+
+def receipt_checkpoint_require_retained(before,after):
+    row=receipt_checkpoint_changes(before,after)
+    if row['removed']:raise ValueError('Receipt retention lost')
+    return row
+
+def receipt_checkpoint_consumer_select(document,consumer):
+    s=EventIdempotencyStore.from_checkpoint(document);s._key(consumer,'validation')
+    return {'capacity':s.capacity(),'entries':[r for r in s.checkpoint()['entries'] if r[0]==consumer]}
+
+def receipt_checkpoint_report(document):
+    s=EventIdempotencyStore.from_checkpoint(document)
+    return {'count':len(s),'remaining':s.remaining(),'consumers':s.consumer_report()}
+
+def receipt_checkpoint_require_capacity(document,count):
+    s=EventIdempotencyStore.from_checkpoint(document)
+    if type(count) is not int or count<0 or count>s.remaining():raise ValueError('Receipt capacity exceeded')
+    return s
+
+def receipt_checkpoint_merge_verified(store,document,digest):
+    receipt_checkpoint_verify(document,digest)
+    return store.merge_checkpoint(document)
+
+def receipt_checkpoint_restore_verified(store,document,digest):
+    receipt_checkpoint_verify(document,digest)
+    return store.restore(document)
+
+def receipt_checkpoint_consumer_budget(document,limits):
+    rows=receipt_checkpoint_report(document)['consumers']
+    if not isinstance(limits,dict) or any(type(v) is not int or v<0 for v in limits.values()) or not rows.keys()<=limits.keys():raise ValueError('Invalid consumer limits')
+    if any(v>limits[k] for k,v in rows.items()):raise ValueError('Consumer budget exceeded')
+    return {k:limits[k]-rows.get(k,0) for k in limits}
