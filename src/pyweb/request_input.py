@@ -293,3 +293,58 @@ class RequestInput:
     def validated(self, rules):
         from .validation import Validator
         return RequestInput(Validator(rules, reject_unknown=True).validate(self.all()))
+
+def patch_field_policy(schema):
+    if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
+    result={}
+    for k,v in schema.items():
+        if not isinstance(k,str) or not k or not isinstance(v,Mapping) or set(v)-{'type','nullable','required'} or not isinstance(v.get('type'),type) or any(type(v.get(flag,False)) is not bool for flag in ('nullable','required')): raise ValueError('Invalid patch field')
+        result[k]=(v['type'],v.get('nullable',False),v.get('required',False))
+    return result
+
+def patch_input_states(data,schema):
+    rules=patch_field_policy(schema); values=RequestInput(data)
+    values.reject_unknown(*rules)
+    return {k:'missing' if not values.has(k) else 'null' if values.is_null(k) else 'present' for k in rules}
+
+def patch_input_validate(data,schema):
+    rules=patch_field_policy(schema);values=RequestInput(data);values.reject_unknown(*rules)
+    for k,(kind,nullable,required) in rules.items():
+        if not values.has(k):
+            if required: raise ValueError('Missing patch field')
+            continue
+        v=values.required(k)
+        if (v is None and not nullable) or (v is not None and type(v) is not kind): raise ValueError('Invalid patch value')
+    return values.all()
+
+def patch_input_apply(current,data,schema):
+    original=RequestInput(current).all();original.update(patch_input_validate(data,schema))
+    return original
+
+def patch_input_changed(current,data,schema):
+    old=RequestInput(current);changes=patch_input_validate(data,schema)
+    return {k:v for k,v in changes.items() if not old.has(k) or type(old.input(k)) is not type(v) or old.input(k)!=v}
+
+def patch_input_nulls(data,schema):
+    return tuple(k for k,v in patch_input_validate(data,schema).items() if v is None)
+
+def patch_input_restrict(data,schema,allowed):
+    changes=patch_input_validate(data,schema)
+    if set(changes)-set(allowed): raise PermissionError('Patch field denied')
+    return changes
+
+def patch_input_merge(first,second,schema):
+    a=patch_input_validate(first,schema);b=patch_input_validate(second,schema)
+    return {**a,**b}
+
+def patch_input_preview(current,data,schema):
+    changed=patch_input_changed(current,data,schema)
+    return {'changed':tuple(changed),'nulls':tuple(k for k,v in changed.items() if v is None),'count':len(changed)}
+
+def patch_input_commit(current,data,schema,save,*,expected_version):
+    from .orm_tools import sync_call
+    if type(expected_version) is not int or expected_version<0 or not callable(save): raise ValueError('Invalid update contract')
+    changes=patch_input_changed(current,data,schema)
+    if not changes: return False
+    if sync_call(save,expected_version,changes) is not True: raise RuntimeError('Concurrent update conflict')
+    return True
