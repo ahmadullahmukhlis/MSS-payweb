@@ -114,3 +114,53 @@ class LocalLeaseStore:
         if not 1<=len(rows)<=1000 or len(set(rows))!=len(rows): raise ValueError("Invalid keys")
         for key in rows: self._validate(key,now)
         return rows
+
+def lease_token_inventory(leases):
+    if not isinstance(leases,dict) or not 1<=len(leases)<=1000 or any(not isinstance(k,str) or not k or not isinstance(v,Lease) or not isinstance(v.token,str) or not v.token or not isinstance(v.expires_at,datetime) or v.expires_at.utcoffset() is None for k,v in leases.items()): raise ValueError('Invalid lease inventory')
+    return {k:v.token for k,v in leases.items()}
+
+def lease_expiry_inventory(leases):
+    lease_token_inventory(leases)
+    return {k:v.expires_at.astimezone(timezone.utc) for k,v in leases.items()}
+
+def lease_owns_many(store,tokens,now):
+    if not isinstance(tokens,dict) or not 1<=len(tokens)<=1000 or any(not isinstance(v,str) or not v for v in tokens.values()): raise ValueError('Invalid tokens')
+    keys=store._keys(list(tokens),now);now=now.astimezone(timezone.utc)
+    with store._lock: return all(k in store._leases and store._leases[k].token==tokens[k] and store._leases[k].expires_at>now for k in keys)
+
+def lease_require_ownership(store,tokens,now):
+    if not lease_owns_many(store,tokens,now): raise RuntimeError('Lease ownership lost')
+    return True
+
+def lease_acquire_required(store,keys,now,ttl):
+    rows=store.acquire_many(keys,now,ttl)
+    if rows is None: raise RuntimeError('Lease unavailable')
+    return rows
+
+def lease_renew_required(store,tokens,now,ttl):
+    rows=store.renew_many(tokens,now,ttl)
+    if rows is None: raise RuntimeError('Lease ownership lost')
+    return rows
+
+def lease_release_required(store,tokens):
+    if not store.release_many(tokens): raise RuntimeError('Lease release denied')
+    return True
+
+def lease_scope(store,keys,now,ttl):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        rows=lease_acquire_required(store,keys,now,ttl)
+        try: yield rows
+        finally: store.release_many(lease_token_inventory(rows))
+    return scope()
+
+def lease_guarded_operation(store,keys,now,ttl,operation):
+    from .orm_tools import sync_call
+    if not callable(operation): raise TypeError('Expected operation')
+    with lease_scope(store,keys,now,ttl) as rows: return sync_call(operation,rows)
+
+def lease_remaining_report(store,keys,now):
+    rows=store._keys(keys,now);now=now.astimezone(timezone.utc)
+    with store._lock:
+        return {k:max(timedelta(0),store._leases[k].expires_at-now) if k in store._leases else timedelta(0) for k in rows}

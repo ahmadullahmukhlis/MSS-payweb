@@ -125,6 +125,63 @@ def attach_with_policy(message,attachments,*,media_types,each_maximum,maximum=10
     rows=attachment_require_each_size(attachment_require_media(attachments,media_types),each_maximum)
     return attach_unique(message,rows,maximum=maximum,count_limit=count_limit)
 
+def attachment_stream_budget(maximum):
+    if type(maximum) is not int or not 0<=maximum<=100*1024*1024:raise ValueError("Invalid stream budget")
+    return maximum
+
+def attachment_stream_chunks(stream,*,chunk_size=65536):
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576 or not callable(getattr(stream,"read",None)):raise ValueError("Invalid stream")
+    while True:
+        chunk=stream.read(chunk_size)
+        if not isinstance(chunk,bytes) or len(chunk)>chunk_size:raise ValueError("Invalid stream chunk")
+        if not chunk:return
+        yield chunk
+
+def attachment_read_stream(stream,*,maximum=10485760):
+    maximum=attachment_stream_budget(maximum)
+    result=bytearray()
+    for chunk in attachment_stream_chunks(stream):
+        if len(result)+len(chunk)>maximum:raise ValueError("Attachment exceeds budget")
+        result.extend(chunk)
+    return bytes(result)
+
+def attachment_from_stream(filename,stream,*,media_type="application/octet-stream",maximum=10485760):
+    Attachment(filename,b"",media_type)
+    return Attachment(filename,attachment_read_stream(stream,maximum=maximum),media_type)
+
+def attachment_verified_stream(filename,stream,expected,**policy):
+    item=attachment_from_stream(filename,stream,**policy)
+    if not verify_attachment(item,expected):raise ValueError("Attachment digest mismatch")
+    return item
+
+def attachment_stream_batch(entries,*,maximum=10485760,count_limit=20):
+    maximum=attachment_stream_budget(maximum)
+    if type(count_limit) is not int or not 1<=count_limit<=1000:raise ValueError("Invalid count")
+    rows=[];remaining=maximum
+    for name,stream,media in entries:
+        if len(rows)>=count_limit:raise ValueError("Too many attachments")
+        item=attachment_from_stream(name,stream,media_type=media,maximum=remaining)
+        rows.append(item);remaining-=len(item.content)
+    return require_unique_attachments(rows,maximum=count_limit)
+
+def attachment_manifest_details(attachments):
+    return {item.filename:attachment_metadata(item) for item in require_unique_attachments(attachments,maximum=1000)}
+
+def attachment_require_manifest_details(attachments,expected):
+    rows=require_unique_attachments(attachments,maximum=1000)
+    if attachment_manifest_details(rows)!=expected:raise ValueError("Attachment manifest mismatch")
+    return rows
+
+def attach_verified_manifest(message,attachments,expected,**policy):
+    return attach_unique(message,attachment_require_manifest_details(attachments,expected),**policy)
+
+def attach_stream_batch(message,entries,*,maximum=10485760,count_limit=20):
+    remaining=attachment_remaining_bytes(message,maximum=maximum,count_limit=count_limit)
+    slots=attachment_remaining_count(message,maximum=maximum,count_limit=count_limit)
+    if slots<1:raise ValueError("No attachment capacity")
+    return attach_unique(message,attachment_stream_batch(entries,maximum=remaining,count_limit=slots),maximum=maximum,count_limit=count_limit)
+
+
 def attachment_scan_policy(scanner,*,maximum=10485760,count_limit=20):
     if not callable(scanner) or type(maximum) is not int or not 1<=maximum<=104857600 or type(count_limit) is not int or not 1<=count_limit<=100:raise ValueError("Invalid scan policy")
     return {"scanner":scanner,"maximum":maximum,"count_limit":count_limit}

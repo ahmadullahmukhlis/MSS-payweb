@@ -203,3 +203,59 @@ def template_context_report(templates,name,values):
 def template_digest(templates,name):
     from .json_serialization import json_digest
     return json_digest(template_registry(templates)[name])
+
+def template_required_fields(templates,name):
+    return template_registry_fields(templates)[name]
+
+def template_render_manifest(templates,name,values):
+    import hashlib,json
+    row=template_render_named(templates,name,values);raw=json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    return {'subject_bytes':len(row['subject'].encode()),'body_bytes':len(row['body'].encode()),'sha256':hashlib.sha256(raw).hexdigest()}
+
+def template_render_checked(templates,name,values,*,expected_sha256):
+    import hmac,re
+    if not isinstance(expected_sha256,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_sha256): raise ValueError('Invalid digest')
+    row=template_render_named(templates,name,values)
+    if not hmac.compare_digest(template_render_manifest(templates,name,values)['sha256'],expected_sha256): raise ValueError('Render mismatch')
+    return row
+
+def template_render_authorized(templates,name,values,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Rendering denied')
+    return template_render_named(templates,name,values)
+
+def template_batch_preflight(templates,entries,*,maximum=100,max_total=1048576):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum: raise ValueError('Batch exceeds budget')
+    return template_render_batch(templates,rows,maximum=maximum,max_total=max_total)
+
+def template_batch_authorized(templates,entries,*,actor,authorize,maximum=100,max_total=1048576):
+    from itertools import islice
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize): raise PermissionError('Rendering denied')
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum or any(not isinstance(v,(list,tuple)) or len(v)!=2 for v in rows): raise ValueError('Invalid batch')
+    if any(sync_call(authorize,actor,name) is not True for name,_ in rows): raise PermissionError('Rendering denied')
+    return template_batch_preflight(templates,rows,maximum=maximum,max_total=max_total)
+
+def template_batch_report(templates,entries,**limits):
+    rows=template_batch_preflight(templates,entries,**limits)
+    return {'count':len(rows),'subject_bytes':sum(len(v['subject'].encode()) for v in rows),'body_bytes':sum(len(v['body'].encode()) for v in rows)}
+
+def template_require_names(templates,names):
+    rows=template_registry(templates)
+    if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(k,str) or k not in rows for k in names): raise ValueError('Unknown templates')
+    return {k:rows[k] for k in dict.fromkeys(names)}
+
+def template_registry_digest(templates):
+    import hashlib,json
+    rows=template_registry(templates)
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()).hexdigest()
+
+def template_require_registry_digest(templates,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected) or not hmac.compare_digest(template_registry_digest(templates),expected): raise ValueError('Registry mismatch')
+    return template_registry(templates)

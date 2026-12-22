@@ -121,3 +121,50 @@ class OriginPolicy:
         if not isinstance(other,OriginPolicy): raise TypeError("Expected origin policy")
         a,b=set(self.allowed_origins()),set(other.allowed_origins())
         return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
+
+def origin_path_rule(policy,origin,prefix,methods):
+    import re
+    policy.origin(origin,base=True);policy.check(origin)
+    if not isinstance(prefix,str) or not prefix.startswith('/') or prefix.startswith('//') or any(c in prefix for c in ('?','#','\\','%')) or any(v in ('.','..') for v in prefix.split('/')): raise ValueError('Invalid path prefix')
+    if isinstance(methods,str): raise ValueError('Invalid methods')
+    values=tuple(islice(methods,21))
+    if not values or len(values)>20 or any(not isinstance(m,str) or not re.fullmatch('[A-Z]{1,20}',m) for m in values): raise ValueError('Invalid methods')
+    return (policy.origin(origin),prefix.rstrip('/') or '/',frozenset(values))
+
+def origin_path_rules(policy,rules):
+    rows=tuple(islice(rules,101))
+    if not rows or len(rows)>100: raise ValueError('Invalid rule count')
+    return tuple(origin_path_rule(policy,*r) for r in rows)
+
+def origin_path_check(policy,rules,method,url):
+    policy.check(url);p=urlsplit(url);path=p.path or '/'
+    if '%' in path or any(v in ('.','..') for v in path.split('/')): raise ValueError('Ambiguous path')
+    if not any(policy.origin(url)==o and method in methods and (prefix=='/' or path==prefix or path.startswith(prefix+'/')) for o,prefix,methods in origin_path_rules(policy,rules)): raise PermissionError('Path or method denied')
+    return url
+
+def origin_path_permits(policy,rules,method,url):
+    try: origin_path_check(policy,rules,method,url);return True
+    except (ValueError,PermissionError):return False
+
+def origin_path_prepare(policy,rules,method,url,**options):
+    origin_path_check(policy,rules,method,url)
+    return policy.prepare_request(method,url,**options)
+
+def origin_path_request(policy,rules,client,method,url,**options):
+    m,u,opts=origin_path_prepare(policy,rules,method,url,**options)
+    return client.request(m,u,**opts)
+
+async def origin_path_async_request(policy,rules,client,method,url,**options):
+    m,u,opts=origin_path_prepare(policy,rules,method,url,**options)
+    return await client.request(m,u,**opts)
+
+def origin_path_plan(policy,rules,requests):
+    rows=tuple(islice(requests,101))
+    if not rows or len(rows)>100: raise ValueError('Invalid request batch')
+    return tuple(origin_path_prepare(policy,rules,**row) for row in rows)
+
+def origin_path_batch(policy,rules,client,requests):
+    return tuple(client.request(m,u,**opts) for m,u,opts in origin_path_plan(policy,rules,requests))
+
+def origin_path_report(policy,rules,method,url):
+    return {'origin':policy.format_origin(policy.origin(url)),'method':method,'allowed':origin_path_permits(policy,rules,method,url)}

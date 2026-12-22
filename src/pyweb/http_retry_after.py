@@ -115,3 +115,50 @@ def retry_after_client_decision(response,method,*,now=None,maximum=86400):
     if not status_retry_method(response.status_code,method): return {"retry":False,"delay":None}
     delay=retry_after_from_response(response,now=now,maximum=maximum)
     return {"retry":True,"delay":delay}
+
+def retry_budget_policy(*,maximum_attempts=5,maximum_delay=60,total_seconds=300):
+    if type(maximum_attempts) is not int or not 1<=maximum_attempts<=100 or type(maximum_delay) is not int or not 0<=maximum_delay<=86400 or type(total_seconds) is not int or not 0<=total_seconds<=8640000:raise ValueError('Invalid retry policy')
+    return {'maximum_attempts':maximum_attempts,'maximum_delay':maximum_delay,'total_seconds':total_seconds}
+
+def retry_budget_history(delays,policy):
+    p=retry_budget_policy(**policy)
+    if not isinstance(delays,(tuple,list)) or len(delays)>p['maximum_attempts'] or any(type(v) is not int or not 0<=v<=p['maximum_delay'] for v in delays) or sum(delays)>p['total_seconds']:raise ValueError('Retry history exceeds budget')
+    return tuple(delays)
+
+def retry_budget_remaining(delays,policy):
+    p=retry_budget_policy(**policy);rows=retry_budget_history(delays,p)
+    return {'attempts':p['maximum_attempts']-len(rows),'seconds':p['total_seconds']-sum(rows)}
+
+def retry_budget_admit(value,delays,policy,*,now,fallback=1):
+    p=retry_budget_policy(**policy);remaining=retry_budget_remaining(delays,p)
+    if not remaining['attempts']:return None
+    delay=retry_delay(value,fallback=min(fallback,p['maximum_delay']),now=now,maximum=p['maximum_delay'])
+    return delay if delay<=remaining['seconds'] else None
+
+def retry_budget_append(value,delays,policy,*,now,fallback=1):
+    rows=retry_budget_history(delays,policy);delay=retry_budget_admit(value,rows,policy,now=now,fallback=fallback)
+    if delay is None:raise RuntimeError('Retry budget exhausted')
+    return (*rows,delay)
+
+def retry_budget_deadline(value,delays,policy,*,now,deadline):
+    from datetime import timedelta
+    if now.utcoffset() is None or deadline.utcoffset() is None:raise ValueError('Aware clock required')
+    delay=retry_budget_admit(value,delays,policy,now=now)
+    return now+timedelta(seconds=delay) if delay is not None and now+timedelta(seconds=delay)<=deadline else None
+
+def retry_budget_response(response,method,delays,policy,*,now):
+    from .http_status_classification import status_retry_method
+    if not status_retry_method(response.status_code,method):return None
+    p=retry_budget_policy(**policy);delay=retry_after_from_response(response,now=now,maximum=p['maximum_delay'])
+    return retry_budget_admit(str(delay) if delay is not None else None,delays,p,now=now)
+
+def retry_budget_report(delays,policy):
+    rows=retry_budget_history(delays,policy);remaining=retry_budget_remaining(rows,policy)
+    return {'used_attempts':len(rows),'used_seconds':sum(rows),'remaining':remaining,'exhausted':remaining['attempts']==0}
+
+def retry_budget_checkpoint(delays,policy):
+    return {'policy':retry_budget_policy(**policy),'delays':retry_budget_history(delays,policy)}
+
+def retry_budget_restore(document):
+    if not isinstance(document,dict) or set(document)!={'policy','delays'}:raise ValueError('Invalid checkpoint')
+    return retry_budget_checkpoint(document['delays'],document['policy'])

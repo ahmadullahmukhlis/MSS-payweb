@@ -54,3 +54,57 @@ def retry_summary(requests):
     rows=batch_decisions(requests)
     return {"allowed":sum(r["allowed"] for r in rows),"denied":sum(not r["allowed"] for r in rows),"reasons":dict(Counter(r["reason"] for r in rows))}
 
+def retry_budget_policy(*,max_attempts=3,max_elapsed=30):
+    from math import isfinite
+    if type(max_attempts) is not int or not 1<=max_attempts<=100 or type(max_elapsed) not in (int,float) or not isfinite(max_elapsed) or max_elapsed<=0:raise ValueError("Invalid retry budget")
+    return {"max_attempts":max_attempts,"max_elapsed":max_elapsed}
+
+def retry_elapsed_budget(elapsed,*,max_elapsed):
+    from math import isfinite
+    retry_budget_policy(max_elapsed=max_elapsed)
+    if type(elapsed) not in (int,float) or not isfinite(elapsed) or elapsed<0:raise ValueError("Invalid elapsed time")
+    return max(0,max_elapsed-elapsed)
+
+def retry_same_operation(original,current):
+    from .http_idempotency_fingerprint import envelope_validate_v2,envelope_decision_v2
+    return envelope_decision_v2(envelope_validate_v2(original),envelope_validate_v2(current))=="match"
+
+def retry_contract_decision(method,*,body_replayable,provider_idempotency=False,application_idempotency=False,original=None,current=None):
+    result=retry_decision(method,body_replayable=body_replayable,provider_idempotency=provider_idempotency,application_idempotency=application_idempotency)
+    if result.allowed and mutation_method(method):
+        if original is None or current is None or not retry_same_operation(original,current):return RetryDecision(False,"operation-changed")
+    return result
+
+def retry_budget_decision(method,*,attempt,elapsed,delay=0,max_attempts=3,max_elapsed=30,**contract):
+    from math import isfinite
+    retry_budget_policy(max_attempts=max_attempts,max_elapsed=max_elapsed)
+    if type(attempt) is not int or not 1<=attempt<=max_attempts or type(delay) not in (int,float) or not isfinite(delay) or delay<0:raise ValueError("Invalid retry attempt")
+    remaining=retry_elapsed_budget(elapsed,max_elapsed=max_elapsed)
+    result=retry_contract_decision(method,**contract)
+    if not result.allowed:return result
+    if attempt>=max_attempts:return RetryDecision(False,"attempt-budget-exhausted")
+    if remaining<=delay:return RetryDecision(False,"elapsed-budget-exhausted")
+    return result
+
+def retry_contract_report(method,**options):
+    result=retry_budget_decision(method,**options)
+    return {"method":validate_method(method),"allowed":result.allowed,"reason":result.reason}
+
+def retry_contract_require(method,**options):
+    result=retry_budget_decision(method,**options)
+    if not result.allowed:raise PermissionError(result.reason)
+    return result
+
+def retry_status_eligible(status):
+    if type(status) is not int or not 100<=status<=599:raise ValueError("Invalid status")
+    return status in (408,425,429,502,503,504)
+
+def retry_response_decision(method,status,**options):
+    result=retry_budget_decision(method,**options)
+    return result if not result.allowed or retry_status_eligible(status) else RetryDecision(False,"status-not-retryable")
+
+def retry_contract_execute(method,status,operation,**options):
+    if not callable(operation):raise TypeError("Expected operation")
+    decision=retry_response_decision(method,status,**options)
+    if not decision.allowed:raise PermissionError(decision.reason)
+    return operation()
