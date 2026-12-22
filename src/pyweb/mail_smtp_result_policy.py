@@ -125,3 +125,51 @@ def smtp_failure_budget(responses,maximum):
     if type(maximum) is not int or maximum<0: raise ValueError('Invalid failure budget')
     if len(smtp_failed_recipients(responses))>maximum: raise RuntimeError('Permanent failure budget exceeded')
     return dict(responses)
+
+def enhanced_status(code,value):
+    import re
+    code=smtp_code(code)
+    if not isinstance(value,str) or not re.fullmatch(r"[245]\.[0-9]{1,3}\.[0-9]{1,3}",value) or int(value[0])!=code//100:raise ValueError("Invalid enhanced status")
+    return tuple(map(int,value.split(".")))
+
+def enhanced_response(code,value):
+    return {"code":smtp_code(code),"enhanced":enhanced_status(code,value)}
+
+def enhanced_inventory(responses):
+    if not isinstance(responses,dict) or len(responses)>1000:raise ValueError("Invalid responses")
+    result={k:enhanced_response(*v) for k,v in responses.items()}
+    recipient_outcomes({k:v["code"] for k,v in result.items()})
+    return result
+
+def enhanced_subject_counts(responses):
+    from collections import Counter
+    return dict(Counter(v["enhanced"][1] for v in enhanced_inventory(responses).values()))
+
+def enhanced_retryable(responses,*,denied_subjects=()):
+    if not isinstance(denied_subjects,(tuple,list)) or any(type(v) is not int or not 0<=v<=999 for v in denied_subjects):raise ValueError("Invalid subject policy")
+    return tuple(k for k,v in enhanced_inventory(responses).items() if v["enhanced"][0]==4 and v["enhanced"][1] not in denied_subjects)
+
+def enhanced_retry_report(responses,*,attempt,maximum_attempts=5,denied_subjects=()):
+    rows=enhanced_inventory(responses)
+    plan=smtp_retry_plan({k:v["code"] for k,v in rows.items()},attempt=attempt,maximum_attempts=maximum_attempts)
+    eligible=set(enhanced_retryable(responses,denied_subjects=denied_subjects))
+    retry=tuple(k for k in plan["retry"] if k in eligible)
+    return {"retry":retry,"blocked":tuple(k for k in plan["retry"] if k not in eligible),"exhausted":plan["exhausted"],"delay_seconds":plan["delay_seconds"] if retry else None}
+
+def enhanced_merge_retry(previous,current):
+    a,b=map(enhanced_inventory,(previous,current))
+    if not b.keys()<=set(enhanced_retryable(previous)):raise ValueError("Unexpected retry")
+    return {**previous,**current}
+
+def enhanced_public_report(responses):
+    rows=enhanced_inventory(responses)
+    return {"counts":smtp_outcome_counts({k:v["code"] for k,v in rows.items()}),"subjects":enhanced_subject_counts(responses)}
+
+def enhanced_require_final(responses):
+    rows=enhanced_inventory(responses)
+    return smtp_require_final({k:v["code"] for k,v in rows.items()})
+
+def enhanced_delivery_receipt(message_id,responses,recorded_at):
+    from .mail_delivery_receipt import DeliveryReceipt
+    groups=recipient_outcomes(enhanced_require_final(responses))
+    return DeliveryReceipt(message_id,groups["accepted"],(*groups["retry"],*groups["failed"]),recorded_at)

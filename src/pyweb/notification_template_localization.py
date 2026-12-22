@@ -127,3 +127,55 @@ def localized_release_gate(catalog,requirements,locales,expected,*,allow_fallbac
     report=localized_require_contract(catalog,requirements,locales,allow_fallback=allow_fallback)
     if not isinstance(expected,str) or not hmac.compare_digest(localized_catalog_digest(catalog),expected):raise ValueError("Catalog changed")
     return report
+
+def localized_exact_template(catalog,locale,name):
+    locale=Translator._locale(locale)
+    if name not in catalog.catalog.get(locale,{}):raise KeyError(name)
+    return catalog.catalog[locale][name]
+
+def localized_render_exact(catalog,locale,name,values,*,max_output=100000):
+    localized_exact_template(catalog,locale,name)
+    return catalog.render(locale,name,values,max_output=max_output)
+
+def localized_context_for(catalog,locale,name,values):
+    if not isinstance(values,Mapping):raise ValueError('Invalid values')
+    _,fields=localized_template_variables(catalog,locale,name)
+    if not fields<=values.keys():raise ValueError('Missing context')
+    return {k:values[k] for k in sorted(fields)}
+
+def localized_render_projected(catalog,locale,name,values,*,max_output=100000):
+    return catalog.render(locale,name,localized_context_for(catalog,locale,name,values),max_output=max_output)
+
+def localized_render_inventory(catalog,locales,name,values,*,max_total=1048576):
+    if not isinstance(locales,(tuple,list)) or not 1<=len(locales)<=64 or type(max_total) is not int or not 1<=max_total<=10485760:raise ValueError('Invalid batch')
+    rows={}
+    for locale in locales:
+        k=Translator._locale(locale)
+        if k in rows:raise ValueError('Duplicate locale')
+        rows[k]=localized_render_exact(catalog,k,name,values)
+        if sum(len(v.encode()) for v in rows.values())>max_total:raise ValueError('Rendering budget exceeded')
+    return rows
+
+def localized_template_coverage(catalog,names,locales):
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or not isinstance(locales,(list,tuple)) or len(locales)>64:raise ValueError('Invalid inventory')
+    return {Translator._locale(k):tuple(n for n in names if n not in catalog.catalog.get(Translator._locale(k),{})) for k in locales}
+
+def localized_require_coverage(catalog,names,locales):
+    rows=localized_template_coverage(catalog,names,locales)
+    if any(rows.values()):raise ValueError('Locale coverage incomplete')
+    return rows
+
+def localized_render_comparison(catalog,locales,name,values,**limits):
+    rows=localized_render_inventory(catalog,locales,name,values,**limits)
+    return {k:{'characters':len(v),'bytes':len(v.encode())} for k,v in rows.items()}
+
+def localized_render_with_validators(catalog,locale,name,values,validators):
+    from .orm_tools import sync_call
+    context=localized_context_for(catalog,locale,name,values)
+    if not isinstance(validators,dict) or validators.keys()!=context.keys() or any(not callable(v) for v in validators.values()) or any(sync_call(validators[k],v) is not True for k,v in context.items()):raise ValueError('Invalid rendering context')
+    return localized_render_exact(catalog,locale,name,context)
+
+def localized_render_authorized(catalog,locale,name,values,*,actor,authorize):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,Translator._locale(locale),name) is not True:raise PermissionError('Rendering denied')
+    return localized_render_projected(catalog,locale,name,values)
