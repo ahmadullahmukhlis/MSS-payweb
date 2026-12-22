@@ -78,3 +78,59 @@ def expectation_require_unchanged(before,after):
 def checked_catalog_report(catalog,expectations):
     rows=validate_expectations(expectations);actual=checked_prices(catalog,list(rows),rows)
     return {'checked':tuple(sorted(actual)),'digest':expectation_digest(rows)}
+
+def expectation_require_digest(expectations,expected):
+    import hmac
+    rows=validate_expectations(expectations)
+    if not isinstance(expected,str) or not hmac.compare_digest(expectation_digest(rows),expected):raise ValueError('Price contract mismatch')
+    return rows
+
+def expectation_select(expectations,plans):
+    rows=validate_expectations(expectations)
+    if not isinstance(plans,(list,tuple)) or not plans or len(plans)>100 or len(set(plans))!=len(plans) or any(k not in rows for k in plans):raise ValueError('Unknown plan')
+    return {k:rows[k] for k in plans}
+
+def expectation_merge(left,right):
+    a,b=map(validate_expectations,(left,right))
+    if any(a[k]!=b[k] for k in a.keys()&b.keys()):raise ValueError('Conflicting price expectation')
+    return validate_expectations({**a,**b})
+
+def expectation_require_currency(expectations,currency):
+    rows=validate_expectations(expectations)
+    if any(v.currency!=currency for v in rows.values()):raise ValueError('Currency mismatch')
+    return rows
+
+def expectation_require_interval(expectations,interval):
+    rows=validate_expectations(expectations)
+    if any(v.interval!=interval for v in rows.values()):raise ValueError('Interval mismatch')
+    return rows
+
+def expectation_require_compatible(before,after):
+    a,b=map(validate_expectations,(before,after))
+    if a.keys()!=b.keys() or any((a[k].currency,a[k].interval)!=(b[k].currency,b[k].interval) for k in a):raise ValueError('Incompatible price contracts')
+    return expectation_price_deltas(a,b)
+
+def expectation_require_delta_budget(before,after,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid price delta budget')
+    deltas=expectation_require_compatible(before,after)
+    if any(abs(v)>maximum for v in deltas.values()):raise ValueError('Price delta exceeds budget')
+    return deltas
+
+def expectation_quote_total(expectations,quantities):
+    rows=validate_expectations(expectations)
+    if not isinstance(quantities,dict) or not quantities or len(quantities)>100 or any(k not in rows or type(v) is not int or not 1<=v<=1000000 for k,v in quantities.items()):raise ValueError('Invalid quantities')
+    selected=expectation_select(rows,list(quantities));groups=expectation_groups(selected)
+    if len(groups)!=1:raise ValueError('Mixed price units')
+    currency,interval=next(iter(groups))
+    return {'currency':currency,'interval':interval,'amount_minor':sum(rows[k].amount_minor*v for k,v in quantities.items())}
+
+def expectation_require_quote_budget(expectations,quantities,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError('Invalid quote budget')
+    quote=expectation_quote_total(expectations,quantities)
+    if quote['amount_minor']>maximum:raise ValueError('Quote exceeds budget')
+    return quote
+
+def checked_catalog_quote(catalog,expectations,quantities,*,maximum):
+    quote=expectation_require_quote_budget(expectations,quantities,maximum)
+    checked=checked_prices(catalog,list(quantities),expectations)
+    return {**quote,'prices':checked,'contract':expectation_digest(expectation_select(expectations,list(quantities)))}
