@@ -121,3 +121,58 @@ def require_receipt_batch_complete(receipts,**limits):
     rows=receipt_merge_retries(receipts,**limits)
     if any(not r.complete for r in rows.values()):raise RuntimeError('Incomplete delivery batch')
     return rows
+
+def receipt_require_recipients(receipt,expected):
+    if not isinstance(receipt,DeliveryReceipt) or not isinstance(expected,(tuple,list)) or len(expected)>1000 or any(not isinstance(v,str) or not v for v in expected) or len(set(expected))!=len(expected): raise ValueError('Invalid recipient inventory')
+    if set(expected)!=set((*receipt.accepted,*receipt.refused)): raise ValueError('Recipient mismatch')
+    return receipt
+
+def receipt_attempt_chain(receipts,**limits):
+    rows=receipt_inventory(receipts,**limits)
+    if not rows: raise ValueError('Empty receipt chain')
+    merged=rows[0];result=[merged]
+    for row in rows[1:]:
+        if row.recorded_at<=merged.recorded_at: raise ValueError('Nonadvancing receipt time')
+        merged=merged.merge_retry(row);result.append(merged)
+    return tuple(result)
+
+def receipt_chain_report(receipts,**limits):
+    rows=receipt_attempt_chain(receipts,**limits);final=rows[-1]
+    return {'attempts':len(rows),'complete':final.complete,'accepted':len(final.accepted),'remaining':len(final.refused),'elapsed_seconds':(final.recorded_at-rows[0].recorded_at).total_seconds()}
+
+def receipt_attempt_budget(receipts,*,maximum=3,**limits):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid attempt budget')
+    rows=receipt_attempt_chain(receipts,**limits)
+    return {'remaining':max(0,maximum-len(rows)),'retry_allowed':len(rows)<maximum and bool(rows[-1].refused)}
+
+def receipt_retry_candidates(receipts,*,maximum=3,**limits):
+    rows=receipt_inventory(receipts,**limits);result={}
+    for k,group in receipt_group_by_message(rows,**limits).items():
+        if receipt_attempt_budget(group,maximum=maximum,**limits)['retry_allowed']: result[k]=receipt_attempt_chain(group,**limits)[-1].refused
+    return result
+
+def receipt_reconcile(receipts,expected,**limits):
+    rows=receipt_merge_retries(receipts,**limits)
+    if not isinstance(expected,dict) or rows.keys()!=expected.keys(): raise ValueError('Message inventory mismatch')
+    return {k:receipt_require_recipients(v,expected[k]) for k,v in rows.items()}
+
+def receipt_reconciliation_report(receipts,expected,**limits):
+    rows=receipt_reconcile(receipts,expected,**limits)
+    return {'totals':receipt_totals(rows.values(),**limits),'incomplete':tuple(k for k,v in rows.items() if not v.complete)}
+
+def receipt_require_reconciled(receipts,expected,**limits):
+    rows=receipt_reconcile(receipts,expected,**limits)
+    if any(not v.complete for v in rows.values()): raise RuntimeError('Incomplete delivery')
+    return rows
+
+def receipt_retry_delta(before,after):
+    if not isinstance(before,DeliveryReceipt) or not isinstance(after,DeliveryReceipt): raise TypeError('Expected receipts')
+    merged=before.merge_retry(after)
+    return {'newly_accepted':len(merged.accepted)-len(before.accepted),'remaining':len(merged.refused)}
+
+def receipt_retry_authorized(receipts,*,actor,authorize,maximum=3,**limits):
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize): raise PermissionError('Retry denied')
+    rows=receipt_retry_candidates(receipts,maximum=maximum,**limits)
+    if any(sync_call(authorize,actor,k,v) is not True for k,v in rows.items()): raise PermissionError('Retry denied')
+    return rows

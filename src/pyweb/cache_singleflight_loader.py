@@ -113,3 +113,54 @@ class AsyncSingleFlight:
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
         self._tasks.clear()
+
+def singleflight_inventory(loaders,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=10000 or not isinstance(loaders,dict) or len(loaders)>maximum or any(not callable(v) for v in loaders.values()): raise ValueError('Invalid loader inventory')
+    return dict(loaders)
+
+def singleflight_validate_report(report):
+    if not isinstance(report,dict) or set(report)!={'started','joined','failed','pending'} or any(type(v) is not int or v<0 for v in report.values()) or report['failed']>report['started'] or report['pending']>report['started']: raise ValueError('Invalid statistics')
+    return dict(report)
+
+def singleflight_stats_delta(before,after):
+    a,b=map(singleflight_validate_report,(before,after));result={k:b[k]-a[k] for k in a}
+    if any(result[k]<0 for k in ('started','joined','failed')): raise ValueError('Counters moved backward')
+    return result
+
+def singleflight_report(report):
+    from fractions import Fraction
+    row=singleflight_validate_report(report);total=row['started']+row['joined']
+    return {**row,'requests':total,'coalesced_ratio':Fraction(row['joined'],total) if total else None,'failure_ratio':Fraction(row['failed'],row['started']) if row['started'] else None}
+
+def singleflight_timeout_policy(seconds):
+    from math import isfinite
+    if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=3600: raise ValueError('Invalid timeout')
+    return seconds
+
+async def singleflight_load_batch(flight,loaders,*,timeout,maximum=100):
+    import asyncio
+    rows=singleflight_inventory(loaders,maximum=maximum);singleflight_timeout_policy(timeout)
+    async with asyncio.timeout(timeout): return await flight.load_many(rows)
+
+async def singleflight_load_outcomes(flight,loaders,*,timeout,maximum=100):
+    import asyncio
+    rows=singleflight_inventory(loaders,maximum=maximum);singleflight_timeout_policy(timeout)
+    async def one(key,loader):
+        try: return {'ok':True,'value':await flight.load(key,loader)}
+        except Exception as exc: return {'ok':False,'error_type':type(exc).__name__}
+    async with asyncio.timeout(timeout): values=await asyncio.gather(*(one(k,v) for k,v in rows.items()))
+    return dict(zip(rows,values))
+
+def singleflight_require_idle(flight):
+    rows=flight.statistics()
+    if rows['pending']: raise RuntimeError('Flight still pending')
+    return singleflight_validate_report(rows)
+
+async def singleflight_wait_bounded(flight,seconds):
+    import asyncio
+    singleflight_timeout_policy(seconds)
+    async with asyncio.timeout(seconds): return await flight.wait()
+
+async def singleflight_run_observed(flight,loaders,*,timeout,maximum=100):
+    before=flight.statistics();values=await singleflight_load_outcomes(flight,loaders,timeout=timeout,maximum=maximum);after=flight.statistics()
+    return {'outcomes':values,'delta':singleflight_stats_delta(before,after)}
