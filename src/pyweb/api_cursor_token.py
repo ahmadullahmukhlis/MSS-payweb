@@ -80,3 +80,66 @@ def cursor_next_token(codec,page,fields):
 def cursor_page_response(codec,records,fields,*,limit=20,descending=False):
     page=cursor_page(records,fields,limit=limit,descending=descending)
     return {**page,"next_cursor":cursor_next_token(codec,page,fields)}
+
+def cursor_timed_contract(fields,types,*,ttl=300):
+    fields=_cursor_fields(fields)
+    if not isinstance(types,dict) or set(types)!=set(fields) or any(v not in (str,int,float,bool) for v in types.values()) or type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid cursor contract")
+    return {"fields":fields,"types":dict(types),"ttl":ttl}
+
+def cursor_timed_position(position,contract):
+    contract=cursor_timed_contract(**contract)
+    if not isinstance(position,dict) or position.keys()!=contract["types"].keys() or any(type(position[k]) is not v for k,v in contract["types"].items()):raise ValueError("Cursor type mismatch")
+    return [position[k] for k in contract["fields"]]
+
+def cursor_query_digest(query):
+    raw=json.dumps(query,sort_keys=True,allow_nan=False,separators=(",",":")).encode()
+    if len(raw)>65536:raise ValueError("Query exceeds budget")
+    return hashlib.sha256(raw).hexdigest()
+
+def cursor_timed_codec(secret,context,query,contract):
+    contract=cursor_timed_contract(**contract)
+    if not isinstance(context,str) or not context or len(context)>128:raise ValueError("Invalid context")
+    digest=cursor_query_digest([context,query,list(contract["fields"]),[contract["types"][k].__name__ for k in contract["fields"]],contract["ttl"]])
+    return CursorCodec(secret,context=digest)
+
+def cursor_timed_encode(codec,position,contract,now):
+    if type(now) is not int or now<0:raise ValueError("Invalid clock")
+    values=cursor_timed_position(position,contract)
+    return codec.encode([now,values])
+
+def cursor_timed_decode(codec,token,contract,now):
+    contract=cursor_timed_contract(**contract)
+    if type(now) is not int or now<0:raise ValueError("Invalid clock")
+    issued,values=codec.decode_length(token,2)
+    if type(issued) is not int or not 0<=issued<=now<issued+contract["ttl"] or not isinstance(values,list) or len(values)!=len(contract["fields"]):raise ValueError("Invalid or expired cursor")
+    row=dict(zip(contract["fields"],values));cursor_timed_position(row,contract)
+    return row
+
+def cursor_timed_page(codec,records,contract,now,*,limit=20,descending=False):
+    contract=cursor_timed_contract(**contract)
+    page=cursor_page(records,contract["fields"],limit=limit,descending=descending)
+    for row in page["data"]:cursor_timed_position({k:row[k] for k in contract["fields"]},contract)
+    token=cursor_timed_encode(codec,{k:page["data"][-1][k] for k in contract["fields"]},contract,now) if page["has_more"] else None
+    return {**page,"next_cursor":token}
+
+def cursor_timed_resume(codec,token,contract,now,records,*,limit=20,descending=False):
+    position=cursor_timed_decode(codec,token,contract,now)
+    fields=contract["fields"]
+    return cursor_timed_page(codec,(r for r in records if cursor_after(r,cursor_position(position,fields),fields,descending=descending)),contract,now,limit=limit,descending=descending)
+
+def cursor_timed_valid(codec,token,contract,now):
+    try:cursor_timed_decode(codec,token,contract,now)
+    except (ValueError,TypeError,UnicodeError):return False
+    return True
+
+def cursor_timed_dependency(secret,context,query,contract,clock):
+    from fastapi import Request,HTTPException
+    codec=cursor_timed_codec(secret,context,query,contract)
+    def dependency(request:Request):
+        rows=request.query_params.getlist("cursor")
+        if not rows:return None
+        try:
+            if len(rows)!=1:raise ValueError("Ambiguous cursor")
+            return cursor_timed_decode(codec,rows[0],contract,clock())
+        except ValueError:raise HTTPException(400,"Invalid cursor") from None
+    return dependency
