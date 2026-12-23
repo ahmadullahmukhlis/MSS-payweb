@@ -484,7 +484,8 @@ def main(argv=None):
             import uvicorn
             process=None
             if getattr(args,'with_frontend',False):
-                if not Path('frontend/node_modules').exists(): raise ValueError('Run npm install in frontend first')
+                if not Path('frontend/package.json').is_file(): raise ValueError('No npm frontend found. Run pyweb frontend angular (or next or nuxt) first.')
+                if not Path('frontend/node_modules').is_dir(): raise ValueError('Frontend dependencies missing. Run: cd frontend && npm install --progress && cd ..; then retry pyweb dev --with-frontend')
                 from .cli_server_display import server_url
                 env={**os.environ,'PYWEB_API_URL':server_url(args.host,args.port)}
                 process=subprocess.Popen(['npm','run','dev'],cwd='frontend',env=env,start_new_session=True)

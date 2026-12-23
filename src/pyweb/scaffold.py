@@ -32,7 +32,8 @@ def frontend(root, kind, install=False):
     for name, content in template_files('frontends', kind).items():
         write(target, name, content)
     if install:
-        subprocess.run(['npm', 'install'], cwd=target, check=True)
+        print('Installing frontend dependencies with npm...', flush=True)
+        subprocess.run(['npm', 'install', '--progress'], cwd=target, check=True)
 
 
 def new_project(name, kind='html', install=False):
