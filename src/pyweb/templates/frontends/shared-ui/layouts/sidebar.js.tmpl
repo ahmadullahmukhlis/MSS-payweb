@@ -1,0 +1,4 @@
+import { uiConfig } from '../mss-config.js';
+import { el, action } from '../core/dom.js';
+export function createSidebar(){const brand=el('aside');brand.className='mss-brand';const logo=el('img');logo.src=uiConfig.logo;logo.alt=uiConfig.brand;brand.append(logo,el('strong',uiConfig.brand),el('p','One workspace. Endless possibilities.'));return brand;}
+export function mountNavigation(brand,items,active,onNavigate){const nav=el('nav');nav.setAttribute('aria-label','Main navigation');for(const item of items){const link=action(item.label,()=>onNavigate(item.key));if(active===item.key)link.setAttribute('aria-current','page');nav.append(link);}brand.append(nav);return nav;}

@@ -1,9 +1,10 @@
+import { createSidebar } from './sidebar.js';
 import { uiConfig } from '../mss-config.js';
 import { getLocale, localeControl } from '../mss-locale.js';
 import { el } from '../core/dom.js';
 export function createLayout({authenticated,onLocaleChange}){
  const shell=el('div');shell.className='mss-shell '+(authenticated?'mss-dashboard':'mss-auth');
- const brand=el('aside');brand.className='mss-brand';const logo=el('img');logo.src=uiConfig.logo;logo.alt=uiConfig.brand;brand.append(logo,el('strong',uiConfig.brand),el('p','One workspace. Endless possibilities.'));
+ const brand=createSidebar();
  const panel=el('section');panel.className='mss-panel';const toast=el('mss-toast');const status=el('p');status.setAttribute('role','status');status.className='mss-status';
  const report=message=>{status.textContent=message;toast.show(message);};
  shell.lang=getLocale();shell.dir=shell.lang==='en'?'ltr':'rtl';if(uiConfig.multilingual)brand.append(localeControl(onLocaleChange));
