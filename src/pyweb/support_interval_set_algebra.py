@@ -49,3 +49,73 @@ def interval_gaps(items):
 
 def interval_clip(items,start,end):
     return interval_intersection(items,[(start,end)])
+
+
+def interval_bounds(items):
+    merged = _intervals(items)
+    return (merged[0][0], merged[-1][1]) if merged else None
+
+
+def interval_count(items):
+    return len(_intervals(items))
+
+
+def interval_overlap_measure(left, right):
+    return interval_measure(interval_intersection(left, right))
+
+
+def interval_disjoint(left, right):
+    return not interval_intersection(left, right)
+
+
+def interval_shift(items, delta):
+    if type(delta) is not int:
+        raise TypeError("Expected integer offset")
+    return [(a+delta,b+delta) for a,b in _intervals(items)]
+
+
+def interval_split(items, point):
+    if type(point) is not int:
+        raise TypeError("Expected integer boundary")
+    merged = _intervals(items)
+    return ([(a,min(b,point)) for a,b in merged if a < point],
+            [(max(a,point),b) for a,b in merged if b > point])
+
+
+def interval_allocate(items, size):
+    """Allocate the first contiguous interval with sufficient capacity."""
+    if type(size) is not int or size <= 0:
+        raise ValueError("Invalid allocation size")
+    for start,end in _intervals(items):
+        if end-start >= size:
+            return start,start+size
+    return None
+
+
+def interval_allocate_many(items, sizes, *, maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1 <= maximum <= 10000:
+        raise ValueError("Invalid allocation budget")
+    requested = tuple(islice(sizes,maximum+1))
+    if len(requested) > maximum or any(type(size) is not int or size <= 0 for size in requested):
+        raise ValueError("Invalid allocation sizes")
+    remaining = _intervals(items)
+    allocated = []
+    for size in requested:
+        allocation = interval_allocate(remaining,size)
+        if allocation is None:
+            return None
+        allocated.append(allocation)
+        remaining = interval_difference(remaining,[allocation])
+    return {"allocated": tuple(allocated), "remaining": tuple(remaining)}
+
+
+def interval_coverage_ratio(items,start,end):
+    if type(start) is not int or type(end) is not int or start >= end:
+        raise ValueError("Invalid coverage interval")
+    return interval_measure(interval_clip(items,start,end))/(end-start)
+
+
+def interval_longest(items):
+    merged = _intervals(items)
+    return max(merged,key=lambda interval: interval[1]-interval[0],default=None)
