@@ -197,3 +197,43 @@ class Mail:
 
     def public_recipient_count(self):
         return len(set((*self.to_addresses(),*self.cc_addresses())))
+
+    def sender_address(self):
+        return self.message["From"].addresses[0].addr_spec
+
+    def reply_to_addresses(self):
+        return tuple(a.addr_spec for a in self.message["Reply-To"].addresses) if "Reply-To" in self.message else ()
+
+    def clone(self):
+        from copy import deepcopy
+        return deepcopy(self)
+
+    def attachment_digests(self):
+        import hashlib
+        return tuple((p.get_filename(),hashlib.sha256(p.get_payload(decode=True) or b"").hexdigest()) for p in self.message.iter_attachments())
+
+    def serialized_size(self):
+        return len(self.as_bytes())
+
+    def enforce_message_budget(self,maximum):
+        if type(maximum) is not int or not 1<=maximum<=150*1024*1024: raise ValueError("Invalid message budget")
+        if self.serialized_size()>maximum: raise ValueError("Message exceeds budget")
+        return self
+
+    def recipient_domains(self):
+        return tuple(dict.fromkeys(address.rsplit("@",1)[1].casefold() for address in self.recipients()))
+
+    def require_recipient_domains(self,domains):
+        if not isinstance(domains,(list,tuple)) or not domains or any(not isinstance(d,str) or not d for d in domains): raise ValueError("Invalid domain policy")
+        if not set(self.recipient_domains())<=set(d.casefold() for d in domains): raise ValueError("Recipient domain denied")
+        return self
+
+    def delivery_preflight(self,*,max_bytes=25000000,max_recipients=100):
+        if not self.recipients(): raise ValueError("Recipients required")
+        if "Bcc" in self.message: raise ValueError("Bcc must not be serialized")
+        self.enforce_recipient_budget(max_recipients).enforce_message_budget(max_bytes)
+        return {"recipients":self.recipient_count(),"bytes":self.serialized_size(),"attachments":len(self.attachment_inventory())}
+
+    def clear_reply_to(self):
+        if "Reply-To" in self.message: del self.message["Reply-To"]
+        return self

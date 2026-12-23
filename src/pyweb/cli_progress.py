@@ -65,3 +65,58 @@ def status(label,*,stream=None,color_mode=None):
         raise
     else:
         print(paint("DONE","32",color)+"  "+label,file=stream,flush=True)
+
+def progress_remaining(progress):
+    return progress.total - progress.current
+
+def progress_fraction(progress):
+    return progress.current / progress.total if progress.total else 1.0
+
+def progress_report(progress):
+    return {"total": progress.total, "completed": progress.current, "remaining": progress_remaining(progress), "fraction": progress_fraction(progress)}
+
+def progress_advance_to(progress, completed):
+    if type(completed) is not int or not progress.current <= completed <= progress.total:
+        raise ValueError("invalid completed count")
+    progress.advance(completed - progress.current)
+    return progress_report(progress)
+
+def progress_assert_complete(progress):
+    if progress_remaining(progress):
+        raise ValueError("progress incomplete")
+    return progress_report(progress)
+
+def progress_iter(items, total, **options):
+    with Progress(total, **options) as progress:
+        for item in items:
+            if not progress_remaining(progress):
+                raise ValueError("too many items")
+            yield item
+            progress.advance()
+        progress_assert_complete(progress)
+
+def progress_map(function, items, total, **options):
+    return [function(item) for item in progress_iter(items, total, **options)]
+
+def progress_each(function, items, total, **options):
+    count = 0
+    for item in progress_iter(items, total, **options):
+        function(item)
+        count += 1
+    return count
+
+def progress_chunks(items, total, size, **options):
+    if type(size) is not int or size < 1:
+        raise ValueError("invalid chunk size")
+    chunk = []
+    for item in progress_iter(items, total, **options):
+        chunk.append(item)
+        if len(chunk) == size:
+            yield tuple(chunk)
+            chunk.clear()
+    if chunk:
+        yield tuple(chunk)
+
+def progress_run(operations, **options):
+    operations = tuple(operations)
+    return progress_map(lambda operation: operation(), operations, len(operations), **options)

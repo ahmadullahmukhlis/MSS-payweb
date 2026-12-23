@@ -238,3 +238,52 @@ class AsyncPipeline:
             if decision:
                 break
         return tuple(results)
+
+    def contains(self,step):
+        return any(fn is step for fn in self.steps)
+
+    def slice(self,start=None,stop=None):
+        if any(v is not None and type(v) is not int for v in (start,stop)): raise ValueError("Invalid slice")
+        return AsyncPipeline(self.steps[slice(start,stop)])
+
+    def reverse(self):
+        return AsyncPipeline(tuple(reversed(self.steps)))
+
+    def unique(self):
+        seen=set(); result=[]
+        for fn in self.steps:
+            if id(fn) not in seen: result.append(fn); seen.add(id(fn))
+        return AsyncPipeline(tuple(result))
+
+    def remove_at(self,index):
+        if type(index) is not int or not 0<=index<len(self.steps): raise ValueError("Invalid position")
+        return AsyncPipeline(self.steps[:index]+self.steps[index+1:])
+
+    def replace_at(self,index,middleware):
+        if type(index) is not int or not 0<=index<len(self.steps): raise ValueError("Invalid position")
+        return AsyncPipeline(self.steps[:index]+(middleware,)+self.steps[index+1:])
+
+    async def run_named(self,values,destination,*,maximum=100):
+        from collections.abc import Mapping
+        if not isinstance(values,Mapping) or type(maximum) is not int or not 1<=maximum<=1000 or len(values)>maximum or any(not isinstance(k,str) or not k for k in values): raise ValueError("Invalid named batch")
+        if not callable(destination): raise TypeError("Expected destination")
+        return {k:await self.run(v,destination) for k,v in values.items()}
+
+    async def run_named_concurrent(self,values,destination,*,concurrency=4,maximum=100):
+        from collections.abc import Mapping
+        if not isinstance(values,Mapping) or type(maximum) is not int or not 1<=maximum<=1000 or len(values)>maximum or any(not isinstance(k,str) or not k for k in values): raise ValueError("Invalid named batch")
+        keys=tuple(values)
+        return dict(zip(keys,await self.run_concurrent([values[k] for k in keys],destination,concurrency=concurrency,maximum=maximum)))
+
+    async def run_reduce(self,values,destination,reducer,initial,*,maximum=100):
+        if not callable(reducer): raise TypeError("Expected reducer")
+        result=initial
+        for value in await self.run_many(values,destination,maximum=maximum): result=await _invoke(reducer,result,value)
+        return result
+
+    def map_destination(self,callback):
+        if not callable(callback): raise TypeError("Expected callback")
+        async def execute(value,destination):
+            async def mapped(item): return await _invoke(callback,await _invoke(destination,item))
+            return await self.run(value,mapped)
+        return execute

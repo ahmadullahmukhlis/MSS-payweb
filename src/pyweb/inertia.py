@@ -162,3 +162,45 @@ class Inertia:
                 markup=rendered
             except Exception:logging.getLogger(__name__).warning('Inertia SSR failed; using client rendering')
         return HTMLResponse(self.template.render(asset=self.asset_url,page=encoded,ssr=markup),status_code=status_code,headers=SAFE)
+
+    def with_version(self,version):
+        return Inertia(self.asset_url,version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr)
+
+    def with_asset(self,asset_url):
+        return Inertia(asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr)
+
+    def with_history_encryption(self,enabled=True):
+        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=enabled,ssr=self.ssr)
+
+    def with_renderer(self,renderer):
+        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=renderer)
+
+    def with_shared(self,callback):
+        if not callable(callback):raise TypeError('Shared callback required')
+        previous=self.shared
+        def combined(request):
+            old=previous(request) if previous else {}
+            new=callback(request)
+            if not isinstance(old,dict) or not isinstance(new,dict):raise TypeError('Shared props must be dictionaries')
+            return {**old,**new}
+        return Inertia(self.asset_url,self.version,shared=combined,encrypt_history=self.encrypt_history,ssr=self.ssr)
+
+    def is_inertia_request(self,request):
+        return request.headers.getlist('x-inertia')==['true']
+
+    def version_matches(self,request):
+        values=request.headers.getlist('x-inertia-version')
+        return not values or values==[self.version]
+
+    def partial_selection(self,request,component):
+        if not self.is_inertia_request(request) or request.headers.getlist('x-inertia-partial-component')!=[component]:return None
+        headers=('x-inertia-partial-data','x-inertia-partial-except','x-inertia-reset')
+        if any(len(request.headers.getlist(h))>1 for h in headers):raise ValueError('Ambiguous selection')
+        return {h:tuple(sorted(_keys(request,h))) for h in headers}
+
+    def render_validation(self,request,component,errors,props=None):
+        if not isinstance(errors,dict):raise TypeError('Errors must be a dictionary')
+        return self.render(request,component,props,errors=errors,status_code=422)
+
+    def render_logout(self,request,component,props=None):
+        return self.render(request,component,props,clear_history=True,encrypt_history=True)

@@ -239,3 +239,54 @@ def audit_context_batch(events,schema,*,maximum=100):
 def audit_context_report(fields,schema):
     schema=audit_context_schema(**schema);fields=validated_context(fields)
     return {"missing":tuple(k for k in schema["required"] if k not in fields),"excluded":tuple(k for k in fields if k not in (*schema["required"],*schema["optional"]))}
+
+def context_diff(before,after):
+    a,b=validated_context(before),validated_context(after)
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if type(a[k]) is not type(b[k]) or a[k]!=b[k]))}
+
+def context_require_types(fields,schema):
+    if not isinstance(schema,dict) or len(schema)>32 or any(t not in (str,int,float,bool,type(None)) for t in schema.values()): raise ValueError("Invalid schema")
+    values=validated_context(fields); validated_context(dict.fromkeys(schema))
+    if any(k not in values or type(values[k]) is not t for k,t in schema.items()): raise TypeError("Context type mismatch")
+    return {k:values[k] for k in schema}
+
+def context_allow_only(fields,keys):
+    values=validated_context(fields)
+    allowed=set(keys)
+    if not values.keys()<=allowed: raise ValueError("Unexpected context field")
+    return values
+
+def context_rename_fields(fields,names):
+    values=validated_context(fields)
+    if not isinstance(names,dict) or not names.keys()<=values.keys(): raise ValueError("Invalid rename")
+    result={names.get(k,k):v for k,v in values.items()}
+    if len(result)!=len(values): raise ValueError("Name collision")
+    return validated_context(result)
+
+def context_encode_bounded(fields,*,maximum_bytes=8192):
+    if type(maximum_bytes) is not int or not 1<=maximum_bytes<=65536: raise ValueError("Invalid context budget")
+    raw=json.dumps(validated_context(fields),ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(",",":")).encode("utf-8")
+    if len(raw)>maximum_bytes: raise ValueError("Context budget exceeded")
+    return raw
+
+def context_digest(fields):
+    import hashlib
+    return hashlib.sha256(context_encode_bounded(fields,maximum_bytes=65536)).hexdigest()
+
+def context_project_record(record,keys):
+    fields=log_record_context(record)
+    return {k:fields[k] for k in keys if k in fields}
+
+def context_require_disjoint(base,extra):
+    a,b=validated_context(base),validated_context(extra)
+    if a.keys()&b.keys(): raise ValueError("Context overlap")
+    return merge_context(a,b)
+
+def context_mask_fields(fields,keys,*,replacement='[redacted]'):
+    values=validated_context(fields); selected=set(keys)
+    return validated_context({k:replacement if k in selected else v for k,v in values.items()})
+
+def context_require_values(fields,expected):
+    a,b=validated_context(fields),validated_context(expected)
+    if any(k not in a or type(a[k]) is not type(v) or a[k]!=v for k,v in b.items()): raise ValueError("Context value mismatch")
+    return a

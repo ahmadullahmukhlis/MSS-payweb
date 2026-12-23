@@ -1,0 +1,24 @@
+import { Component, Input, OnChanges } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+export type GridRow = Record<string, string | number | boolean | null>;
+export interface GridColumn { key: string; label: string; sortable?: boolean; filterable?: boolean }
+@Component({selector:'mss-data-table', standalone:true, imports:[FormsModule], template: `
+<section class="mss-grid" aria-label="Data table">
+<div class="toolbar"><label>Search records<input [(ngModel)]="query" (ngModelChange)="page=0" placeholder="Search all columns"></label><label>Rows per page<select [(ngModel)]="size" (ngModelChange)="page=0"><option [ngValue]="10">10</option><option [ngValue]="25">25</option><option [ngValue]="50">50</option></select></label><button type="button" class="secondary" (click)="reset()">Reset filters</button><button type="button" (click)="exportCsv()">Export CSV</button></div>
+<details><summary>Columns and advanced filters</summary><div class="toolbar">@for(c of columns;track c.key){<label><input class="grid-checkbox" type="checkbox" [checked]="!hidden.has(c.key)" (change)="toggle(c.key)"> {{c.label}}</label>}</div><div class="toolbar">@for(c of visible;track c.key){@if(c.filterable!==false){<label>{{c.label}}<input [(ngModel)]="filters[c.key]" (ngModelChange)="page=0" placeholder="Contains"></label>}}</div></details>
+<div class="table-wrap"><table><caption class="sr-only">Filtered records</caption><thead><tr>@for(c of visible;track c.key){<th scope="col" [attr.aria-sort]="sortKey===c.key?(ascending?'ascending':'descending'):'none'">@if(c.sortable!==false){<button type="button" (click)="sort(c.key)">{{c.label}} {{sortKey===c.key?(ascending?'↑':'↓'):''}}</button>}@else{ {{c.label}} }</th>}</tr></thead><tbody>@for(row of paged;track $index){<tr>@for(c of visible;track c.key){<td>{{row[c.key] ?? '—'}}</td>}</tr>}@empty{<tr><td [attr.colspan]="visible.length || 1">No matching records</td></tr>}</tbody></table></div>
+<div class="table-footer"><span aria-live="polite">{{matched.length}} records · Page {{currentPage+1}} of {{pages}}</span><div><button class="secondary" type="button" [disabled]="currentPage===0" (click)="page=currentPage-1">Previous</button><button class="secondary" type="button" [disabled]="currentPage+1>=pages" (click)="page=currentPage+1">Next</button></div></div></section>`})
+export class DataTable implements OnChanges {
+ @Input() rows: GridRow[]=[]; @Input() columns: GridColumn[]=[];
+ query=''; filters:Record<string,string>={}; hidden=new Set<string>(); sortKey=''; ascending=true; page=0; size=10;
+ ngOnChanges(){this.page=0;this.hidden=new Set([...this.hidden].filter(k=>this.columns.some(c=>c.key===k)));}
+ get visible(){return this.columns.filter(c=>!this.hidden.has(c.key));}
+ get matched(){const q=this.query.trim().toLowerCase();const str=(v:unknown)=>String(v??'').toLowerCase();const rows=this.rows.filter(r=>this.visible.some(c=>str(r[c.key]).includes(q))&&this.visible.every(c=>str(r[c.key]).includes(str(this.filters[c.key]))));return this.sortKey?rows.sort((a,b)=>{const x=a[this.sortKey],y=b[this.sortKey];return (typeof x==='number'&&typeof y==='number'?x-y:String(x??'').localeCompare(String(y??''),undefined,{numeric:true}))*(this.ascending?1:-1)}):rows;}
+ get pages(){return Math.max(1,Math.ceil(this.matched.length/this.size));}
+ get currentPage(){return Math.min(this.page,this.pages-1);}
+ get paged(){return this.matched.slice(this.currentPage*this.size,(this.currentPage+1)*this.size);}
+ sort(key:string){this.ascending=this.sortKey===key?!this.ascending:true;this.sortKey=key;this.page=0;}
+ toggle(key:string){if(this.hidden.has(key))this.hidden.delete(key);else if(this.visible.length>1){this.hidden.add(key);delete this.filters[key];if(this.sortKey===key)this.sortKey='';}this.page=0;}
+ reset(){this.query='';this.filters={};this.hidden.clear();this.sortKey='';this.page=0;}
+ exportCsv(){const escape=(v:unknown)=>{let s=String(v??'');if(/^[\s]*[=+@-]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const lines=[this.visible.map(c=>escape(c.label)).join(','),...this.matched.map(r=>this.visible.map(c=>escape(r[c.key])).join(','))];const url=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='records.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}

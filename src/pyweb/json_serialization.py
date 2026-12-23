@@ -260,3 +260,49 @@ def pointer_walk(document,*,maximum=1000):
 
 def pointer_leaf_paths(document,*,maximum=1000):
     return tuple(p for p in pointer_walk(document,maximum=maximum) if not pointer_children(document,p))
+
+def pointer_require_type(document,pointer,expected):
+    actual=pointer_type(document,pointer)
+    if actual!=expected: raise ValueError("Unexpected JSON type")
+    return json_clone(pointer_get(document,pointer))
+
+def pointer_replace_many(document,replacements):
+    if not isinstance(replacements,dict) or len(replacements)>1000: raise ValueError("Invalid replacements")
+    return apply_json_patch(document,[{"op":"replace","path":p,"value":v} for p,v in replacements.items()],max_operations=1000)
+
+def pointer_test_many(document,expected):
+    if not isinstance(expected,dict) or len(expected)>1000: raise ValueError("Invalid expectations")
+    return all(pointer_exists(document,p) and pointer_test(document,p,v) for p,v in expected.items())
+
+def pointer_compare_exchange(document,pointer,expected,value):
+    if not pointer_test(document,pointer,expected): raise ValueError("Comparison failed")
+    return pointer_replace(document,pointer,value)
+
+def pointer_increment(document,pointer,amount=1):
+    current=pointer_get(document,pointer)
+    if type(current) is not int or type(amount) is not int: raise TypeError("Expected integers")
+    return pointer_replace(document,pointer,current+amount)
+
+def pointer_toggle(document,pointer):
+    current=pointer_get(document,pointer)
+    if type(current) is not bool: raise TypeError("Expected boolean")
+    return pointer_replace(document,pointer,not current)
+
+def pointer_append(document,pointer,value):
+    if not isinstance(pointer_get(document,pointer),list): raise TypeError("Expected array")
+    return pointer_add(document,pointer_child(pointer,"-"),value)
+
+def pointer_redact(document,pointers,replacement=None):
+    if not isinstance(pointers,(list,tuple)) or len(pointers)>1000: raise ValueError("Invalid pointers")
+    result=json_clone(document)
+    for p in pointers:
+        if pointer_exists(result,p): result=pointer_replace(result,p,replacement)
+    return result
+
+def pointer_type_report(document,*,maximum=1000):
+    return {p:pointer_type(document,p) for p in pointer_walk(document,maximum=maximum)}
+
+def pointer_assert_paths(document,pointers):
+    missing=pointer_missing(document,pointers)
+    if missing: raise ValueError("Required JSON paths missing")
+    return pointer_select(document,pointers,maximum=1000)

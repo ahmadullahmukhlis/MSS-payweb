@@ -195,6 +195,61 @@ class CronScheduler:
             for result in self.tick():print(json.dumps(result),flush=True)
             time.sleep(1)
 
+
+    def names(self):
+        return tuple(self.tasks)
+
+    def has(self,name):
+        return name in self.tasks
+
+    def count(self):
+        return len(self.tasks)
+
+    def forget(self,name):
+        return self.tasks.pop(name,None) is not None
+
+    def clear(self):
+        self.tasks.clear()
+
+    def task_info(self,name):
+        task=self.tasks[name]
+        return {"name":name,"expression":task.cron.expression,"timezone":task.zone.key,
+                "overlap_seconds":task.overlap_seconds,"conditional":task.condition is not None}
+
+    def reschedule(self,name,expression,*,timezone_name=None):
+        from dataclasses import replace
+        task=self.tasks[name]
+        zone=task.zone if timezone_name is None else ZoneInfo(timezone_name)
+        self.tasks[name]=replace(task,cron=Cron(expression),zone=zone)
+
+    def replace_callback(self,name,callback):
+        from dataclasses import replace
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        self.tasks[name]=replace(self.tasks[name],callback=callback)
+
+    def register_many(self,definitions):
+        from itertools import islice
+        rows=list(islice(definitions,129))
+        if len(rows)>128:
+            raise ValueError("Too many tasks")
+        staged=CronScheduler(self.leases.db,namespace=self.namespace)
+        staged.tasks=dict(self.tasks)
+        for definition in rows:
+            staged.cron(**definition)
+        self.tasks.update(staged.tasks)
+        return len(rows)
+
+    def selected_due_tasks(self,now,names):
+        from itertools import islice
+        instant=cron_aware(now)
+        names=tuple(dict.fromkeys(islice(names,129)))
+        if len(names)>128:
+            raise ValueError("Too many names")
+        return tuple(name for name in names if self.tasks[name].cron.matches(instant.astimezone(self.tasks[name].zone)))
+
+
+
 def cron_aware(instant):
     if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError("Aware datetime required")
     return instant.astimezone(timezone.utc)

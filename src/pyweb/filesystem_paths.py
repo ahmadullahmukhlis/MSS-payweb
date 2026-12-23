@@ -149,3 +149,47 @@ def path_destination(root,value,*,overwrite=False):
     if target.is_dir() or (target.exists() and not overwrite):
         raise ValueError("Destination occupied")
     return target
+
+def path_top_level(value):
+    return _path(value).parts[0]
+
+def path_is_sibling(left,right):
+    a,b=_path(left),_path(right)
+    return a!=b and a.parent==b.parent
+
+def path_without_extension(value):
+    return str(_path(value).with_suffix(''))
+
+def path_by_top_level(values):
+    result={}
+    for value in path_inventory(values): result.setdefault(path_top_level(value),[]).append(value)
+    return {k:tuple(v) for k,v in result.items()}
+
+def path_at_depth(values,depth):
+    if type(depth) is not int or depth<1: raise ValueError('Invalid depth')
+    return tuple(v for v in path_inventory(values) if relative_depth(v)==depth)
+
+def path_select_names(values,names):
+    if not isinstance(names,(tuple,list)) or any(not isinstance(n,str) or len(_path(n).parts)!=1 for n in names): raise ValueError('Invalid filenames')
+    return tuple(v for v in path_inventory(values) if filename(v) in names)
+
+def path_inventory_diff(before,after):
+    a,b=set(path_inventory(before)),set(path_inventory(after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'retained':tuple(sorted(a&b))}
+
+def path_copy_plan(values,source,target):
+    paths=path_inventory(values)
+    plan={v:path_rebase(v,source,target) for v in paths if is_descendant(v,source)}
+    final=path_inventory((*paths,*plan.values()))
+    if path_file_directory_conflicts(final): raise ValueError('File-directory collision')
+    return plan
+
+def path_missing_directories(root,values):
+    return tuple(v for v in path_inventory(values) if not resolve_under(root,v).is_dir())
+
+def path_verify_destinations(root,values,*,overwrite=False):
+    paths=path_inventory(values)
+    if path_file_directory_conflicts(paths): raise ValueError('File-directory collision')
+    result={v:path_destination(root,v,overwrite=overwrite) for v in paths}
+    if len(set(result.values()))!=len(result): raise ValueError('Aliased destinations')
+    return result

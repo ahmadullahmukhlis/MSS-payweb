@@ -85,3 +85,55 @@ class FeatureRollout:
         counts=[0]*groups
         for bucket in self.buckets(feature,subjects).values():counts[bucket*groups//10000]+=1
         return tuple(counts)
+
+
+    def decisions_for(self,feature,eligibility,*,basis_points):
+        from sqlalchemy import select
+        if not isinstance(eligibility,dict) or len(eligibility)>500 or any(type(v) is not bool for v in eligibility.values()):
+            raise ValueError("Invalid eligibility map")
+        if type(basis_points) is not int or not 0<=basis_points<=10000:
+            raise ValueError("Invalid rollout rate")
+        buckets=self.buckets(feature,list(eligibility))
+        with self.db.transaction() as session:
+            overrides=dict(session.execute(select(FeatureAssignment.subject,FeatureAssignment.enabled).where(
+                FeatureAssignment.feature==feature,FeatureAssignment.subject.in_(list(eligibility)))).all())
+        return {s:{"enabled":False if not eligibility[s] else overrides.get(s,b<basis_points),
+                   "reason":"ineligible" if not eligibility[s] else "override" if s in overrides else "bucket",
+                   "bucket":b} for s,b in buckets.items()}
+
+    def enabled_subjects(self,feature,eligibility,*,basis_points):
+        return tuple(s for s,row in self.decisions_for(feature,eligibility,basis_points=basis_points).items() if row["enabled"])
+
+    def disabled_subjects(self,feature,eligibility,*,basis_points):
+        return tuple(s for s,row in self.decisions_for(feature,eligibility,basis_points=basis_points).items() if not row["enabled"])
+
+    def decision_summary(self,feature,eligibility,*,basis_points):
+        rows=self.decisions_for(feature,eligibility,basis_points=basis_points)
+        return {"total":len(rows),"enabled":sum(r["enabled"] for r in rows.values()),
+                "ineligible":sum(r["reason"]=="ineligible" for r in rows.values()),
+                "overrides":sum(r["reason"]=="override" for r in rows.values())}
+
+    def bucket_range(self,feature,subjects,*,lower,upper):
+        if type(lower) is not int or type(upper) is not int or not 0<=lower<=upper<=10000:
+            raise ValueError("Invalid bucket interval")
+        return tuple(s for s,b in self.buckets(feature,subjects).items() if lower<=b<upper)
+
+    def ordered_cohort(self,feature,subjects):
+        return tuple(sorted(self.buckets(feature,subjects).items(),key=lambda row:(row[1],row[0])))
+
+    def minimum_rate_for(self,feature,subjects):
+        return max(self.buckets(feature,subjects).values(),default=-1)+1
+
+    def cohort_at_rates(self,feature,subjects,rates):
+        if not isinstance(rates,(tuple,list)) or len(rates)>100 or any(type(r) is not int or not 0<=r<=10000 for r in rates):
+            raise ValueError("Invalid rates")
+        buckets=self.buckets(feature,subjects)
+        return {r:tuple(s for s,b in buckets.items() if b<r) for r in rates}
+
+    def compare_namespaces(self,feature,subjects,namespace):
+        a=self.buckets(feature,subjects)
+        b=self.with_namespace(namespace).buckets(feature,subjects)
+        return {s:(a[s],b[s]) for s in a}
+
+    def rate_for_subject(self,feature,subject):
+        return self.bucket(feature,subject)+1

@@ -46,3 +46,61 @@ def allocate_batch(totals,weights):
 def allocate_units(total,weights,unit=1):
     if type(total) is not int or type(unit) is not int or unit<1 or total%unit: raise ValueError('Invalid allocation unit')
     return tuple(v*unit for v in allocate_minor(total//unit,weights))
+
+def allocate_bounded(total,weights,minimums,maximums):
+    if type(total) is not int or total<0 or not all(isinstance(x,(list,tuple)) for x in (weights,minimums,maximums)) or not 1<=len(weights)==len(minimums)==len(maximums)<=10000 or any(type(v) is not int or v<0 for seq in (weights,minimums,maximums) for v in seq) or any(a>b for a,b in zip(minimums,maximums)) or not sum(minimums)<=total<=sum(maximums): raise ValueError("Invalid constraints")
+    parts=list(minimums); remaining=total-sum(parts)
+    while remaining:
+        active=[i for i in range(len(parts)) if parts[i]<maximums[i] and weights[i]>0]
+        if not active: raise ValueError("Insufficient weighted capacity")
+        proposed=allocate_minor(remaining,[weights[i] for i in active]); spent=0
+        for i,p in zip(active,proposed):
+            amount=min(p,maximums[i]-parts[i]); parts[i]+=amount; spent+=amount
+        remaining-=spent
+    return tuple(parts)
+
+def allocate_signed(total,weights):
+    if not isinstance(weights,(list,tuple)) or not 1<=len(weights)<=10000 or any(type(w) is not int or w<0 for w in weights): raise ValueError("Invalid weights")
+    if type(total) is not int: raise ValueError("Invalid amount")
+    if not sum(weights):
+        if total: raise ValueError("No weighted capacity")
+        return (0,)*len(weights)
+    return allocate_minor(total,weights)
+
+def allocation_delta(before,after):
+    if len(before)!=len(after) or any(type(v) is not int for seq in (before,after) for v in seq): raise ValueError("Invalid allocation")
+    return tuple(b-a for a,b in zip(before,after))
+
+def allocation_transfer(parts,source,target,amount):
+    if not isinstance(parts,(list,tuple)) or not parts or any(type(v) is not int or v<0 for v in parts) or any(type(v) is not int for v in (source,target,amount)) or not 0<=source<len(parts) or not 0<=target<len(parts) or source==target or not 0<=amount<=parts[source]: raise ValueError("Invalid transfer")
+    result=list(parts);result[source]-=amount;result[target]+=amount
+    return tuple(result)
+
+def allocation_bounds_valid(parts,minimums,maximums):
+    return len(parts)==len(minimums)==len(maximums) and bool(parts) and all(type(a) is type(b) is type(c) is int and 0<=b<=a<=c for a,b,c in zip(parts,minimums,maximums))
+
+def allocate_priority(total,caps,priority):
+    if type(total) is not int or total<0 or not isinstance(caps,(list,tuple)) or not caps or any(type(v) is not int or v<0 for v in caps) or total>sum(caps) or any(type(i) is not int for i in priority) or sorted(priority)!=list(range(len(caps))): raise ValueError("Invalid priority allocation")
+    result=[0]*len(caps)
+    for i in priority:
+        result[i]=min(total,caps[i]);total-=result[i]
+    return tuple(result)
+
+def allocate_tiers(total,tiers):
+    if type(total) is not int or total<0 or not isinstance(tiers,(list,tuple)) or not tiers or any(not isinstance(t,(list,tuple)) or not t or any(type(v) is not int or v<0 for v in t) for t in tiers) or total>sum(map(sum,tiers)): raise ValueError("Invalid tiers")
+    result=[]
+    for tier in tiers:
+        amount=min(total,sum(tier)); result.append(allocate_capped(amount,tier));total-=amount
+    return tuple(result)
+
+def allocation_basis_points(parts):
+    if not isinstance(parts,(list,tuple)) or not parts or any(type(v) is not int or v<0 for v in parts) or not sum(parts): raise ValueError("Invalid parts")
+    return allocate_minor(10000,parts)
+
+def allocate_named_bounded(total,weights,minimums,maximums):
+    if not all(isinstance(x,dict) for x in (weights,minimums,maximums)) or weights.keys()!=minimums.keys() or weights.keys()!=maximums.keys(): raise ValueError("Invalid named constraints")
+    return dict(zip(weights,allocate_bounded(total,list(weights.values()),[minimums[k] for k in weights],[maximums[k] for k in weights])))
+
+def allocation_combine(*rows):
+    if not rows or not rows[0] or any(len(r)!=len(rows[0]) or any(type(v) is not int for v in r) for r in rows): raise ValueError("Invalid allocations")
+    return tuple(map(sum,zip(*rows)))

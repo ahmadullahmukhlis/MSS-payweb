@@ -141,3 +141,45 @@ class Features:
         for decision in self.decisions(subject,principal,names=names).values():
             result[decision["reason"]]["enabled" if decision["enabled"] else "disabled"]+=1
         return result
+
+    def definition(self,name):
+        return self.definitions[name]
+
+    def with_definition(self,name,feature):
+        return Features(self.db,{**self.definitions,name:feature},namespace=self.rollout.namespace)
+
+    def without_definition(self,name):
+        if name not in self.definitions: raise KeyError(name)
+        return Features(self.db,{k:v for k,v in self.definitions.items() if k!=name},namespace=self.rollout.namespace)
+
+    def with_rollout(self,name,basis_points):
+        from dataclasses import replace
+        return self.with_definition(name,replace(self.definition(name),basis_points=basis_points))
+
+    def with_eligibility(self,name,eligible):
+        from dataclasses import replace
+        return self.with_definition(name,replace(self.definition(name),eligible=eligible))
+
+    def select_definitions(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or len(set(names))!=len(names): raise ValueError('Invalid names')
+        return Features(self.db,{k:self.definition(k) for k in names},namespace=self.rollout.namespace)
+
+    def with_namespace(self,namespace):
+        return Features(self.db,self.definitions,namespace=namespace)
+
+    def catalog_changes(self,other):
+        if not isinstance(other,Features): raise TypeError('Expected Features')
+        a,b=self.definitions,other.definitions
+        return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k]!=b[k])}
+
+    def rollouts_between(self,minimum,maximum):
+        if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=10000: raise ValueError('Invalid rollout range')
+        return tuple(k for k,v in self.definitions.items() if minimum<=v.basis_points<=maximum)
+
+    def evaluate_subjects(self,principals,*,names=None):
+        from collections.abc import Mapping
+        if not isinstance(principals,Mapping) or len(principals)>100: raise ValueError('Invalid principals')
+        if names is not None:
+            if not isinstance(names,(list,tuple)): raise ValueError('Invalid names')
+            names=tuple(names)
+        return {subject:self.snapshot(subject,principal,names=names) for subject,principal in principals.items()}

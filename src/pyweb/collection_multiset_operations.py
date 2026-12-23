@@ -38,3 +38,97 @@ def bag_symmetric_difference(a,b):
 
 def bag_duplicates(items):
     return {key:n for key,n in Counter(items).items() if n>1}
+
+def bag_shortages(actual,expected):
+    return dict(Counter(expected)-Counter(actual))
+
+def bag_surpluses(actual,expected):
+    return dict(Counter(actual)-Counter(expected))
+
+def bag_reconcile(actual,expected):
+    a,b=Counter(actual),Counter(expected)
+    return {"shortages":dict(b-a),"surpluses":dict(a-b),"matched":dict(a&b)}
+
+def bag_require_counts(items,counts):
+    if not isinstance(counts,dict) or any(type(n) is not int or n<0 for n in counts.values()): raise ValueError("Invalid counts")
+    actual=Counter(items)
+    if any(actual[k]!=v for k,v in counts.items()): raise ValueError("Multiplicity mismatch")
+    return actual
+
+def bag_scale(items,factor,*,maximum=100000):
+    if type(factor) is not int or factor<0 or type(maximum) is not int or not 0<=maximum<=1000000: raise ValueError("Invalid scale")
+    counts=Counter(items)
+    if sum(counts.values())*factor>maximum: raise ValueError("Multiplicity budget exceeded")
+    return dict((k,v*factor) for k,v in counts.items() if factor)
+
+def bag_expand(counts,*,maximum=10000):
+    if not isinstance(counts,dict) or any(type(v) is not int or v<0 for v in counts.values()) or type(maximum) is not int or not 0<=maximum<=1000000 or sum(counts.values())>maximum: raise ValueError("Invalid multiplicities")
+    return list(Counter(counts).elements())
+
+def bag_jaccard(left,right):
+    a,b=Counter(left),Counter(right); union=sum((a|b).values())
+    return sum((a&b).values())/union if union else 1.0
+
+def bag_top(items,limit=10):
+    if type(limit) is not int or not 0<=limit<=10000: raise ValueError("Invalid limit")
+    return tuple(Counter(items).most_common(limit))
+
+def bag_unique_items(items):
+    return tuple(k for k,n in Counter(items).items() if n==1)
+
+def bag_partition(items,*,minimum=2):
+    if type(minimum) is not int or minimum<1: raise ValueError("Invalid multiplicity threshold")
+    counts=Counter(items)
+    return {"frequent":{k:v for k,v in counts.items() if v>=minimum},"rare":{k:v for k,v in counts.items() if v<minimum}}
+
+def bag_validate_counts(counts,*,maximum=1000000):
+    if not isinstance(counts,dict) or type(maximum) is not int or not 0<=maximum<=1000000 or any(type(v) is not int or v<0 for v in counts.values()) or sum(counts.values())>maximum:raise ValueError('Invalid counts')
+    return {k:v for k,v in counts.items() if v}
+
+def bag_count_delta(before,after):
+    a,b=bag_validate_counts(before),bag_validate_counts(after)
+    return {k:b.get(k,0)-a.get(k,0) for k in dict.fromkeys((*a,*b)) if a.get(k,0)!=b.get(k,0)}
+
+def bag_apply_delta(counts,delta,*,maximum=1000000):
+    a=bag_validate_counts(counts,maximum=maximum)
+    if not isinstance(delta,dict) or any(type(v) is not int for v in delta.values()):raise ValueError('Invalid delta')
+    for k,v in delta.items():a[k]=a.get(k,0)+v
+    return bag_validate_counts(a,maximum=maximum)
+
+def bag_transfer(source,target,counts,*,maximum=1000000):
+    a,b,c=map(bag_validate_counts,(source,target,counts))
+    return bag_apply_delta(a,{k:-v for k,v in c.items()},maximum=maximum),bag_apply_delta(b,c,maximum=maximum)
+
+def bag_counts_merge(*inventories,maximum=1000000):
+    result={}
+    for inventory in inventories:result=bag_apply_delta(result,bag_validate_counts(inventory),maximum=maximum)
+    return result
+
+def bag_reserve(inventory,requested):
+    return bag_apply_delta(inventory,{k:-v for k,v in bag_validate_counts(requested).items()})
+
+def bag_capacity(inventory,requested):
+    a,b=bag_validate_counts(inventory),bag_validate_counts(requested)
+    if not b:raise ValueError('Empty reservation')
+    return min(a.get(k,0)//v for k,v in b.items())
+
+def bag_fulfillment(inventory,requested):
+    a,b=bag_validate_counts(inventory),bag_validate_counts(requested)
+    matched={k:min(a.get(k,0),v) for k,v in b.items()}
+    return {'fulfilled':bag_validate_counts(matched),'unfilled':bag_apply_delta(b,{k:-v for k,v in matched.items()}),'remaining':bag_apply_delta(a,{k:-v for k,v in matched.items()})}
+
+def bag_weighted_total(counts,weights):
+    from decimal import Decimal
+    rows=bag_validate_counts(counts)
+    if not isinstance(weights,dict) or not rows.keys()<=weights.keys():raise ValueError('Missing weight')
+    result=Decimal(0)
+    for k,n in rows.items():
+        v=Decimal(str(weights[k]))
+        if not v.is_finite() or v<0:raise ValueError('Invalid weight')
+        result+=v*n
+    return result
+
+def bag_compare_exchange(counts,expected,delta,*,maximum=1000000):
+    a,b=bag_validate_counts(counts,maximum=maximum),bag_validate_counts(expected,maximum=maximum)
+    if a!=b:raise ValueError('Inventory changed')
+    return bag_apply_delta(a,delta,maximum=maximum)

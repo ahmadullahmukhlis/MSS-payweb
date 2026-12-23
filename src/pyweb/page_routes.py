@@ -76,3 +76,53 @@ def page_router(root,*,authorize,context=None):
         template=env.get_template(page.template)
         router.add_api_route(page.path,endpoint(page,template),methods=['GET'],name=page.name,response_class=HTMLResponse,include_in_schema=False)
     return router
+
+
+def page_parameters(page):
+    if not isinstance(page,Page):
+        raise TypeError("Expected Page")
+    return tuple(re.findall(r"\{([A-Za-z_][A-Za-z0-9_]*)\}",page.path))
+
+def page_catalog(root):
+    return {page.name:{"path":page.path,"template":page.template,"parameters":page_parameters(page)} for page in discover_pages(root)}
+
+def page_by_name(root,name):
+    if not isinstance(name,str) or not name:
+        raise ValueError("Invalid page name")
+    return next((page for page in discover_pages(root) if page.name==name),None)
+
+def require_page(root,name):
+    page=page_by_name(root,name)
+    if page is None:
+        raise KeyError(name)
+    return page
+
+def static_pages(root):
+    return tuple(page for page in discover_pages(root) if not page_parameters(page))
+
+def dynamic_pages(root):
+    return tuple(page for page in discover_pages(root) if page_parameters(page))
+
+def pages_under(root,prefix):
+    if not isinstance(prefix,str) or not prefix.startswith("/") or "//" in prefix or any(p in (".","..") for p in prefix.split("/")):
+        raise ValueError("Invalid page prefix")
+    prefix=prefix.rstrip("/")
+    return tuple(page for page in discover_pages(root) if page.path==prefix or page.path.startswith(prefix+"/"))
+
+def page_path(page,**parameters):
+    from urllib.parse import quote
+    expected=page_parameters(page)
+    if set(parameters)!=set(expected):
+        raise ValueError("Invalid page parameters")
+    for value in parameters.values():
+        if not isinstance(value,str) or not 1<=len(value)<=1024 or value in (".","..") or any(c in "/\\%?#" or ord(c)<32 or ord(c)==127 for c in value):
+            raise ValueError("Invalid page parameter")
+    return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)\}",lambda m:quote(parameters[m[1]],safe=""),page.path)
+
+def named_page_path(root,name,**parameters):
+    return page_path(require_page(root,name),**parameters)
+
+def page_inventory(root):
+    pages=discover_pages(root)
+    dynamic=sum(bool(page_parameters(p)) for p in pages)
+    return {"total":len(pages),"static":len(pages)-dynamic,"dynamic":dynamic,"names":tuple(p.name for p in pages)}

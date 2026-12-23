@@ -212,3 +212,39 @@ class Money:
         if not other.minor:
             raise ValueError("Zero denominator")
         return Fraction(self.minor,other.minor)
+
+    def greater_than(self,other):
+        return self.compare(other)>0
+
+    def less_than(self,other):
+        return self.compare(other)<0
+
+    def same_unit(self,other):
+        return isinstance(other,Money) and (self.currency,self.places)==(other.currency,other.places)
+
+    def with_minor(self,value):
+        return Money(value,self.currency,self.places)
+
+    def add_tax(self,percent):
+        return self.plus(self.tax(percent))
+
+    def subtract_discount(self,percent):
+        return self.discount(percent)
+
+    def allocate_named(self,weights):
+        if not isinstance(weights,dict) or not 1<=len(weights)<=10000 or any(not isinstance(k,str) or not k for k in weights): raise ValueError("Invalid allocation")
+        return dict(zip(weights,self.allocate(list(weights.values()))))
+
+    def reconcile(self,parts):
+        if not isinstance(parts,(list,tuple)) or len(parts)>10000: raise ValueError("Invalid parts")
+        for part in parts: self._compatible(part)
+        return self.with_minor(self.minor-sum(p.minor for p in parts))
+
+    def require_balanced(self,parts):
+        if not self.reconcile(parts).is_zero(): raise ValueError("Unbalanced amounts")
+        return self
+
+    def remaining_after(self,paid):
+        self._compatible(paid)
+        if self.minor<0 or paid.minor<0 or paid.minor>self.minor: raise ValueError("Invalid payment")
+        return self.minus(paid)

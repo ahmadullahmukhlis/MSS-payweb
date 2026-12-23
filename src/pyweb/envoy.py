@@ -61,3 +61,48 @@ class Deployment:
             result = runner(command, shell=False, check=True, timeout=timeout)
             completed.append((name, result.returncode))
         return completed
+
+    def host_names(self):
+        return tuple(self.hosts)
+
+    def task_names(self):
+        return tuple(self.tasks)
+
+    def select_hosts(self,names):
+        if not isinstance(names,(tuple,list)) or not names or len(names)>32 or len(set(names))!=len(names):raise ValueError('Invalid host selection')
+        return {name:self.hosts[name] for name in names}
+
+    def select_tasks(self,names):
+        if not isinstance(names,(tuple,list)) or not names or len(names)>100:raise ValueError('Invalid task sequence')
+        return tuple(self.tasks[name] for name in names)
+
+    def plan(self,hosts,tasks):
+        selected=self.select_hosts(hosts)
+        operations=self.select_tasks(tasks)
+        return tuple((host,task.name,self.command(host,task.name)) for host in selected for task in operations)
+
+    def plan_digest(self,hosts,tasks):
+        import hashlib,json
+        return hashlib.sha256(json.dumps(self.plan(hosts,tasks),separators=(',',':')).encode()).hexdigest()
+
+    def verify_plan(self,hosts,tasks,expected):
+        import hmac
+        if not isinstance(expected,str) or not hmac.compare_digest(self.plan_digest(hosts,tasks),expected):raise ValueError('Deployment plan changed')
+        return self.plan(hosts,tasks)
+
+    def run_confirmed(self,hosts,tasks,*,expected,timeout=300,runner=subprocess.run):
+        plan=self.verify_plan(hosts,tasks,expected)
+        if type(timeout) is not int or not 1<=timeout<=3600:raise ValueError('Invalid timeout')
+        completed=[]
+        for host,task,command in plan:
+            result=runner(command,shell=False,check=True,timeout=timeout)
+            completed.append((host,task,result.returncode))
+        return tuple(completed)
+
+    def with_task(self,task):
+        if not isinstance(task,Task):raise TypeError('Expected task')
+        return Deployment(self.hosts,[*self.tasks.values(),task])
+
+    def without_task(self,name):
+        if name not in self.tasks:raise KeyError(name)
+        return Deployment(self.hosts,[t for k,t in self.tasks.items() if k!=name])

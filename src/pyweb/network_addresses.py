@@ -71,3 +71,47 @@ def mapped_ipv4(address):
     if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
         return str(a.ipv4_mapped)
     return str(a) if isinstance(a, ipaddress.IPv4Address) else None
+
+def address_family(value):
+    return "ipv4" if parse_address(value).version==4 else "ipv6"
+
+def address_flags(value):
+    a=parse_address(value)
+    return {k:getattr(a,"is_"+k) for k in ("private","global","loopback","link_local","multicast","unspecified","reserved")}
+
+def host_network(value):
+    a=parse_address(value)
+    return f"{a}/{a.max_prefixlen}"
+
+def network_intersection(left,right):
+    a,b=parse_network(left),parse_network(right)
+    if a.version!=b.version or not a.overlaps(b): return None
+    return str(a if a.subnet_of(b) else b)
+
+def network_contains_range(network,first,last):
+    n,a,b=parse_network(network),parse_address(first),parse_address(last)
+    if a.version!=b.version or int(a)>int(b): raise ValueError("Invalid range")
+    return a in n and b in n
+
+def address_distance(first,last):
+    a,b=parse_address(first),parse_address(last)
+    if a.version!=b.version: raise ValueError("Mixed families")
+    return int(b)-int(a)
+
+def address_shift(value,offset):
+    a=parse_address(value)
+    if type(offset) is not int: raise TypeError("Expected offset")
+    return str(a+offset)
+
+def network_coverage(networks):
+    return sum(parse_network(n).num_addresses for n in collapse_networks(networks))
+
+def longest_prefix_match(value,networks):
+    a=parse_address(value)
+    matches=[n for n in map(parse_network,networks) if a in n]
+    return str(max(matches,key=lambda n:n.prefixlen)) if matches else None
+
+def address_policy(value,allowed,denied=()):
+    a=parse_address(value)
+    allow=tuple(map(parse_network,allowed)); deny=tuple(map(parse_network,denied))
+    return any(a in n for n in allow) and not any(a in n for n in deny)

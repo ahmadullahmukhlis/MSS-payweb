@@ -82,3 +82,70 @@ def secret_read_required(path,*,minimum=1,maximum=65536,owner=None):
 def secret_read_or_missing(root,name,**options):
     try: return read_secret_at(root,name,**options)
     except FileNotFoundError: return None
+
+def secret_names(names):
+    from itertools import islice
+    if isinstance(names,(str,bytes)):raise ValueError('Expected names')
+    rows=tuple(islice(names,101))
+    if not 1<=len(rows)<=100:raise ValueError('Invalid inventory size')
+    for name in rows:secret_path_under_root('.',name)
+    if len(set(rows))!=len(rows):raise ValueError('Duplicate secret name')
+    return rows
+
+def secret_metadata(root,name,*,maximum=65536,owner=None):
+    import os,stat
+    secret_path_under_root(root,name);secret_size_limit(maximum)
+    if not hasattr(os,'O_NOFOLLOW') or not hasattr(os,'O_DIRECTORY'):raise NotImplementedError('Secure directory open unavailable')
+    rootfd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=rootfd)
+        try:
+            info=secret_descriptor_policy(fd,maximum=maximum,owner=owner)
+            return {'bytes':info.st_size,'owner':info.st_uid,'mode':stat.S_IMODE(info.st_mode)}
+        finally:os.close(fd)
+    finally:os.close(rootfd)
+
+def secret_metadata_inventory(root,names,**options):
+    return {name:secret_metadata(root,name,**options) for name in secret_names(names)}
+
+def secret_readiness(root,names,**options):
+    result={}
+    for name in secret_names(names):
+        try:secret_metadata(root,name,**options)
+        except FileNotFoundError:result[name]='missing'
+        except (OSError,ValueError):result[name]='denied'
+        else:result[name]='ready'
+    return result
+
+def secret_require_ready(root,names,**options):
+    report=secret_readiness(root,names,**options)
+    if any(v!='ready' for v in report.values()):raise RuntimeError('Secret configuration unavailable')
+    return report
+
+def secret_mapping_policy(mapping):
+    from collections.abc import Mapping
+    import re
+    if not isinstance(mapping,Mapping) or not 1<=len(mapping)<=100 or any(not isinstance(k,str) or not re.fullmatch(r'[A-Z][A-Z0-9_]{0,127}',k) for k in mapping):raise ValueError('Invalid secret configuration mapping')
+    secret_names(mapping.values())
+    return dict(mapping)
+
+def load_secret_mapping(root,mapping,**options):
+    rows=secret_mapping_policy(mapping);values=secret_file_inventory(root,rows.values(),**options)
+    return {key:values[name] for key,name in rows.items()}
+
+def secret_config_overlay(root,config,mapping,**options):
+    from collections.abc import Mapping
+    if not isinstance(config,Mapping):raise TypeError('Expected configuration')
+    rows=secret_mapping_policy(mapping)
+    if set(config)&rows.keys():raise ValueError('Secret configuration already defined')
+    return {**config,**load_secret_mapping(root,rows,**options)}
+
+def secret_config_readiness(root,mapping,**options):
+    rows=secret_mapping_policy(mapping);report=secret_readiness(root,rows.values(),**options)
+    return {key:report[name] for key,name in rows.items()}
+
+def secret_require_unchanged_metadata(root,expected,**options):
+    if not isinstance(expected,dict):raise ValueError('Expected metadata inventory')
+    actual=secret_metadata_inventory(root,expected,**options)
+    if actual!=expected:raise RuntimeError('Secret file metadata changed')
+    return actual
