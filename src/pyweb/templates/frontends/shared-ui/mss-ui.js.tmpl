@@ -42,6 +42,20 @@ class MSSTable extends HTMLElement {
     filters.append(fields);const reset=button('Reset filters',()=>{this.#query='';this.#filters.clear();this.#hidden.clear();this.#sort='';this.#page=0;this.render();});const csv=button('Export CSV',()=>{const esc=v=>{let s=value(v);if(/^[\s]*[=+@-]|^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};const data=[visible.map(c=>esc(c.label)).join(','),...matching().map(r=>visible.map(c=>esc(r[c.key])).join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([data],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='records.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});const exports=node('details');exports.className='mss-export-menu';exports.append(node('summary','Export'),csv,button('Excel (.xlsx)',()=>{try{exportXlsx(visible,matching());}catch(e){this.dispatchEvent(new CustomEvent('mss-export-error',{detail:e.message,bubbles:true}));}}),button('Download PDF',()=>{try{downloadPdf(visible,matching());}catch(e){this.dispatchEvent(new CustomEvent('mss-export-error',{detail:e.message,bubbles:true}));}}),button('Print / Save PDF',()=>printRecords(visible,matching())));toolbar.append(search,size,reset,exports);this.replaceChildren(toolbar,filters,wrap,footer);draw();
   }
 }
-class MSSDialog extends HTMLElement {connectedCallback(){if(this.querySelector('dialog'))return;const d=node('dialog');d.append(...this.childNodes,button('Close',()=>d.close()));this.append(d);}show(){this.querySelector('dialog')?.showModal();}close(){this.querySelector('dialog')?.close();}}
-class MSSToast extends HTMLElement {connectedCallback(){this.setAttribute('role','status');this.setAttribute('aria-live','polite');}show(message){this.textContent=value(message);this.hidden=false;clearTimeout(this.timer);this.timer=setTimeout(()=>{this.hidden=true;},4000);}}
-for(const [tag,cls] of [['mss-form',MSSForm],['mss-table',MSSTable],['mss-dialog',MSSDialog],['mss-toast',MSSToast]])if(!customElements.get(tag))customElements.define(tag,cls);
+class MSSDialog extends HTMLElement {
+ connectedCallback(){if(this.querySelector('dialog'))return;const d=node('dialog');const header=node('header');header.className='mss-dialog-header';const title=node('h3',this.getAttribute('title')||'Details');title.id='mss-dialog-title-'+Math.random().toString(36).slice(2);d.setAttribute('aria-labelledby',title.id);const close=button('Close',()=>d.close());header.append(title,close);const body=node('div');body.className='mss-dialog-body';body.append(...this.childNodes);d.append(header,body);this.append(d);}
+ show(){const d=this.querySelector('dialog');if(d&&!d.open)d.showModal();}
+ close(){this.querySelector('dialog')?.close();}
+}
+class MSSToast extends HTMLElement {
+ connectedCallback(){this.setAttribute('role','status');this.setAttribute('aria-live','polite');}
+ show(message,severity='info'){this.dataset.severity=['info','success','warning','error'].includes(severity)?severity:'info';this.textContent=value(message);this.hidden=false;clearTimeout(this.timer);this.timer=setTimeout(()=>{this.hidden=true;},4000);}
+ disconnectedCallback(){clearTimeout(this.timer);}
+}
+class MSSConfirm extends HTMLElement {
+ #pending=null;
+ connectedCallback(){if(this.querySelector('dialog'))return;const d=node('dialog');d.className='mss-confirm-dialog';const icon=node('div','!');icon.className='mss-confirm-icon';icon.setAttribute('aria-hidden','true');const heading=node('h2');heading.className='mss-confirm-heading';const message=node('p');message.className='mss-confirm-message';const actions=node('div');actions.className='mss-confirm-actions';actions.append(button('Cancel',()=>d.close('cancel')),button('Confirm',()=>d.close('confirm')));d.append(icon,heading,message,actions);d.addEventListener('close',()=>{const pending=this.#pending;this.#pending=null;pending?.(d.returnValue==='confirm');});this.append(d);}
+ ask({title='Confirmation',message='Are you sure you want to perform this action?',action='Confirm',danger=false}={}){const d=this.querySelector('dialog');if(!d||d.open||this.#pending)return Promise.reject(Error('Confirmation unavailable'));d.querySelector('h2').textContent=title;d.querySelector('p').textContent=message;const accept=d.querySelector('.mss-confirm-actions button:last-child');accept.textContent=action;accept.classList.toggle('mss-danger',danger);d.returnValue='cancel';d.showModal();d.querySelector('button').focus();return new Promise(resolve=>{this.#pending=resolve;});}
+ disconnectedCallback(){this.#pending?.(false);this.#pending=null;}
+}
+for(const [tag,cls] of [['mss-form',MSSForm],['mss-table',MSSTable],['mss-dialog',MSSDialog],['mss-toast',MSSToast],['mss-confirm',MSSConfirm]])if(!customElements.get(tag))customElements.define(tag,cls);
