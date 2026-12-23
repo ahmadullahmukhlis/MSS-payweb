@@ -47,3 +47,10 @@ def test_observer(session):
     calls=[]
     assert attempt_with_observer(session,insert(1),calls.append)==(True,1)
     assert calls==[True]
+
+def test_actual_first_write_rollback(engine):
+    with Session(engine) as s:
+        s.begin()
+        assert attempt(s,insert(1))==(True,1)
+        s.rollback()
+    with engine.connect() as c: assert c.scalar(text("SELECT count(*) FROM items"))==0
