@@ -381,6 +381,75 @@ class DistributedScheduler:
         if not isinstance(names,(list,tuple)) or len(names)>100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names): raise ValueError('Invalid selection')
         return sum(self.forget(n) for n in names)
 
+
+    def register_many(self,jobs):
+        if not isinstance(jobs,dict) or not 1<=len(jobs)<=100:
+            raise ValueError("Invalid schedule batch")
+        for name,spec in jobs.items():
+            if not isinstance(name,str) or not name.strip() or len(name)>180 or name in self.jobs or not isinstance(spec,(tuple,list)) or len(spec)!=2 or type(spec[0]) is not int or not 1<=spec[0]<=43200 or not callable(spec[1]):
+                raise ValueError("Invalid schedule")
+        for name,(seconds,callback) in jobs.items():
+            self.every(name,seconds,callback)
+        return self
+
+    def require_names(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid schedule selection")
+        if any(not self.has(n) for n in names):
+            raise LookupError("Unknown schedule")
+        return tuple(names)
+
+    def names_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix:
+            raise ValueError("Invalid prefix")
+        return tuple(n for n in self.names() if n.startswith(prefix))
+
+    def every_minutes(self,name,minutes,callback):
+        if type(minutes) is not int or not 1<=minutes<=720:
+            raise ValueError("Invalid minute interval")
+        self.every(name,minutes*60,callback)
+        return self
+
+    def every_hours(self,name,hours,callback):
+        if type(hours) is not int or not 1<=hours<=12:
+            raise ValueError("Invalid hour interval")
+        self.every(name,hours*3600,callback)
+        return self
+
+    def slots(self,names,now):
+        return {n:self.slot(n,now) for n in self.require_names(names)}
+
+    def next_slots(self,names,now):
+        return {n:self.next_slot(n,now) for n in self.require_names(names)}
+
+    def claim_key(self,name,now):
+        return f"schedule:{name}:{self.slot(name,now)}"
+
+    def tick_selected(self,names,*,now=None):
+        now=int(time.time()) if now is None else now
+        if type(now) is not int or now<0:
+            raise ValueError("Invalid clock")
+        selected=self.require_names(names)
+        ran=[]
+        for name in selected:
+            entry=self.jobs.get(name)
+            if entry is None:
+                continue
+            seconds,callback=entry
+            if self.leases.acquire(f"schedule:{name}:{now//seconds}",max(60,seconds*2)):
+                run_scheduled(self,callback)
+                ran.append(name)
+        return ran
+
+    def tick_prefix(self,prefix,*,now=None):
+        names=self.names_under(prefix)
+        if not names:
+            return []
+        if len(names)>100:
+            raise ValueError("Schedule budget exceeded")
+        return self.tick_selected(list(names),now=now)
+
+
 class BroadcastBus:
     """Durable polling transport, not Redis pub/sub. Application must authorize channels."""
     def __init__(self,db): self.db=db
