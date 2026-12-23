@@ -609,6 +609,22 @@ class Collection:
 
 
 
+    def top_k(self, count, *, key=None, max_items=1000000):
+        """Return the largest items in stable best-first order."""
+        from .collection_bounded_selection import ranked_items
+        return Collection(ranked_items(self, count, key=key, max_items=max_items))
+
+    def bottom_k(self, count, *, key=None, max_items=1000000):
+        """Return the smallest items in stable best-first order."""
+        from .collection_bounded_selection import ranked_items
+        return Collection(ranked_items(self, count, key=key, largest=False, max_items=max_items))
+
+    def reservoir_sample(self, count, *, rng=None, max_items=1000000):
+        """Return a bounded uniform sample without replacement in source order."""
+        from .collection_bounded_selection import reservoir_items
+        return Collection(reservoir_items(self, count, rng=rng, max_items=max_items))
+
+
 def collect(items=()):return Collection(items)
 
 
@@ -1015,3 +1031,18 @@ class LazyCollection:
             count = _count(count)
         source = self if count is None else islice(self, count)
         return sum(1 for _ in source)
+
+    def top_k(self, count, *, key=None, max_items=1000000):
+        """Return the largest items in stable best-first order."""
+        from .collection_bounded_selection import ranked_items
+        return Collection(ranked_items(self, count, key=key, max_items=max_items))
+
+    def bottom_k(self, count, *, key=None, max_items=1000000):
+        """Return the smallest items in stable best-first order."""
+        from .collection_bounded_selection import ranked_items
+        return Collection(ranked_items(self, count, key=key, largest=False, max_items=max_items))
+
+    def reservoir_sample(self, count, *, rng=None, max_items=1000000):
+        """Return a bounded uniform sample without replacement in source order."""
+        from .collection_bounded_selection import reservoir_items
+        return Collection(reservoir_items(self, count, rng=rng, max_items=max_items))
