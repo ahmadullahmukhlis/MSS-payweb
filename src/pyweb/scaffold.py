@@ -35,6 +35,9 @@ def frontend(root, kind, install=False):
             logo = Path(__file__).parent / 'templates/livewire_starter/mss-logo.png'
             content = content.replace('__MSS_LOGO_DATA__', 'data:image/png;base64,' + base64.b64encode(logo.read_bytes()).decode('ascii'))
         write(target, name, content)
+    # Share the exact same browser components across every npm starter.
+    from .shared_ui import install_shared_ui
+    install_shared_ui(target, kind)
     if install:
         print('Installing frontend dependencies with npm...', flush=True)
         subprocess.run(['npm', 'install', '--progress'], cwd=target, check=True)
