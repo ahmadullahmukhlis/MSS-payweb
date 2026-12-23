@@ -63,3 +63,55 @@ def install_frontend_errors(app,*,limit=100,statuses=(404,)):
     install_bounded_validation(app,limit=limit)
     for status in statuses:install_safe_status(app,status)
     return app
+
+def bounded_error_inventory(errors,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid error budget')
+    rows=tuple(islice(errors,maximum+1));shown=rows[:maximum]
+    if any(not isinstance(e,dict) for e in shown):raise ValueError('Invalid error')
+    return {'errors':[{'source':safe_source(e.get('loc')),'message':'Invalid input'} for e in shown],'truncated':len(rows)>maximum}
+
+def safe_validation_summary(errors,*,maximum=100):
+    from collections import Counter
+    row=bounded_error_inventory(errors,maximum=maximum)
+    return {'code':'validation_failed',**row,'source_counts':dict(Counter(v['source'] for v in row['errors']))}
+
+def safe_summary_response(errors,*,maximum=100):
+    return JSONResponse(safe_validation_summary(errors,maximum=maximum),status_code=422,headers={'Cache-Control':'no-store'})
+
+def validate_safe_summary(payload):
+    if not isinstance(payload,dict) or set(payload)!={'code','errors','truncated','source_counts'} or payload['code']!='validation_failed' or type(payload['truncated']) is not bool or not isinstance(payload['errors'],list) or len(payload['errors'])>1000:raise ValueError('Invalid summary')
+    from collections import Counter
+    for row in payload['errors']:
+        if not isinstance(row,dict) or set(row)!={'source','message'} or row['source'] not in ('body','query','path','header','cookie','request') or row['message']!='Invalid input':raise ValueError('Unsafe error row')
+    if not isinstance(payload['source_counts'],dict) or any(type(v) is not int or v<1 for v in payload['source_counts'].values()) or payload['source_counts']!=dict(Counter(v['source'] for v in payload['errors'])):raise ValueError('Invalid source counts')
+    return payload
+
+def safe_summary_sources(payload):
+    return tuple(sorted(validate_safe_summary(payload)['source_counts']))
+
+def safe_summary_require_complete(payload):
+    payload=validate_safe_summary(payload)
+    if payload['truncated']:raise ValueError('Error summary truncated')
+    return payload
+
+def safe_summary_compare(before,after):
+    a,b=map(validate_safe_summary,(before,after));a,b=a['source_counts'],b['source_counts']
+    return {k:b.get(k,0)-a.get(k,0) for k in sorted(a.keys()|b.keys())}
+
+def install_safe_summary(app,*,maximum=100):
+    bounded_error_inventory([],maximum=maximum)
+    @app.exception_handler(RequestValidationError)
+    async def handler(request,exc):return safe_summary_response(exc.errors(),maximum=maximum)
+    return app
+
+def safe_status_contract(status,response):
+    import json
+    expected=error_payload(status)
+    if response.status_code!=status or response.headers.get('Cache-Control')!='no-store' or json.loads(response.body)!=expected:raise ValueError('Unsafe error response')
+    return response
+
+def require_safe_summary_response(response):
+    import json
+    if response.status_code!=422 or response.headers.get('Cache-Control')!='no-store':raise ValueError('Invalid validation response')
+    return validate_safe_summary(json.loads(response.body))
