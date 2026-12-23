@@ -1,0 +1,31 @@
+/* Shared application widgets; all values are rendered as text, never HTML. */
+const e=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
+const btn=(label,fn)=>{const n=e('button',label);n.type='button';n.onclick=fn;return n;};
+const event=(host,name,detail)=>host.dispatchEvent(new CustomEvent(name,{detail,bubbles:true}));
+class DateRange extends HTMLElement{
+ connectedCallback(){const a=e('input'),b=e('input');a.type=b.type='date';const l=e('label','From'),r=e('label','To');l.append(a);r.append(b);const sync=()=>{b.min=a.value;a.max=b.value;b.setCustomValidity(a.value&&b.value&&a.value>b.value?'End must follow start':'');if(b.checkValidity())event(this,'mss-range',{from:a.value,to:b.value});};a.onchange=b.onchange=sync;this.replaceChildren(l,r,btn('Clear',()=>{a.value=b.value='';sync();}));}
+}
+class Autocomplete extends HTMLElement{
+ #items=[];set items(v){this.#items=Array.isArray(v)?v:[];if(this.isConnected)this.render();}
+ connectedCallback(){this.render();}
+ render(){const label=e('label',this.getAttribute('label')||'Search'),input=e('input'),list=e('ul');input.type='search';list.setAttribute('aria-label','Matching options');const draw=()=>{const q=input.value.toLowerCase();list.replaceChildren(...this.#items.filter(x=>String(x.label).toLowerCase().includes(q)).slice(0,20).map(x=>{const li=e('li');li.append(btn(x.label,()=>{input.value=x.label;list.replaceChildren();event(this,'mss-select',x.value);}));return li;}));};input.oninput=draw;label.append(input);this.replaceChildren(label,list);}
+}
+class FilePreview extends HTMLElement{
+ #urls=[];disconnectedCallback(){this.clear();}clear(){for(const u of this.#urls)URL.revokeObjectURL(u);this.#urls=[];}
+ connectedCallback(){const input=e('input'),label=e('label','Choose files'),preview=e('div');input.type='file';input.multiple=this.hasAttribute('multiple');input.accept=this.getAttribute('accept')||'';label.append(input);input.onchange=()=>{this.clear();preview.replaceChildren();const files=Array.from(input.files||[]);for(const f of files){const row=e('div',f.name+' · '+Math.ceil(f.size/1024)+' KB');if(['image/png','image/jpeg','image/webp','image/gif'].includes(f.type)){const img=e('img');const url=URL.createObjectURL(f);this.#urls.push(url);img.src=url;img.alt=f.name;row.append(img);}preview.append(row);}event(this,'mss-files',files);};this.replaceChildren(label,preview);}
+}
+class Wizard extends HTMLElement{
+ connectedCallback(){if(this.dataset.ready)return;this.dataset.ready='1';const steps=[...this.children];if(!steps.length)return;let index=0;const info=e('p'),back=btn('Previous',()=>{index--;draw();}),next=btn('Next',()=>{if([...steps[index].querySelectorAll('input,select,textarea')].some(i=>!i.reportValidity()))return;if(index+1===steps.length){event(this,'mss-finish',{});return;}index++;draw();});const draw=()=>{steps.forEach((s,i)=>s.hidden=i!==index);info.textContent='Step '+(index+1)+' of '+steps.length;back.disabled=index===0;next.textContent=index+1===steps.length?'Finish':'Next';};this.prepend(info);this.append(back,next);draw();}
+}
+class Chart extends HTMLElement{
+ #data=[];set data(v){this.#data=Array.isArray(v)?v:[];if(this.isConnected)this.render();}
+ connectedCallback(){this.render();}
+ render(){const rows=this.#data.filter(x=>Number.isFinite(x.value)&&x.value>=0),max=Math.max(1,...rows.map(x=>x.value));const list=e('div');for(const row of rows){const label=e('span',row.label+': '+row.value),bar=e('meter');bar.min=0;bar.max=max;bar.value=row.value;bar.setAttribute('aria-label',String(row.label));const item=e('div');item.className='mss-chart-row';item.append(label,bar);list.append(item);}this.replaceChildren(list);}
+}
+class Reorder extends HTMLElement{
+ #items=[];set items(v){this.#items=Array.isArray(v)?v.slice():[];if(this.isConnected)this.render();}
+ connectedCallback(){this.render();}
+ render(){const list=e('ol');const move=(i,j)=>{if(j<0||j>=this.#items.length)return;const [item]=this.#items.splice(i,1);this.#items.splice(j,0,item);this.render();event(this,'mss-reorder',this.#items.slice());};this.#items.forEach((item,i)=>{const li=e('li',item.label);li.draggable=true;li.ondragstart=ev=>{ev.dataTransfer.setData('text/plain',String(i));};li.ondragover=ev=>ev.preventDefault();li.ondrop=ev=>{ev.preventDefault();const raw=ev.dataTransfer.getData('text/plain');if(!/^\d+$/.test(raw))return;const from=Number(raw);if(from<this.#items.length)move(from,i);};li.append(btn('Up',()=>move(i,i-1)),btn('Down',()=>move(i,i+1)));list.append(li);});this.replaceChildren(list);}
+}
+for(const [tag,cls] of [['mss-date-range',DateRange],['mss-autocomplete',Autocomplete],['mss-file-preview',FilePreview],['mss-wizard',Wizard],['mss-chart',Chart],['mss-reorder',Reorder]])if(!customElements.get(tag))customElements.define(tag,cls);
+export function componentGallery(){const section=e('section');section.append(e('h2','Component library'),e('p','Interactive examples. These controls do not persist data to the server.'));const tabs=e('mss-tabs');const widgets=e('div');widgets.dataset.label='Inputs';const range=e('mss-date-range'),auto=e('mss-autocomplete');auto.items=[{label:'Products',value:'products'},{label:'Customers',value:'customers'},{label:'Orders',value:'orders'}];const file=e('mss-file-preview');file.setAttribute('accept','image/*');file.setAttribute('multiple','');widgets.append(range,auto,file);const examples=e('div');examples.dataset.label='Navigation';const wizard=e('mss-wizard');wizard.append(e('p','Step one: configure'),e('p','Step two: review'));const reorder=e('mss-reorder');reorder.items=[{label:'Overview'},{label:'Reports'},{label:'Settings'}];examples.append(wizard,reorder);const chartPanel=e('div');chartPanel.dataset.label='Charts';const chart=e('mss-chart');chart.data=[{label:'Example A',value:12},{label:'Example B',value:8},{label:'Example C',value:4}];chartPanel.append(e('p','Illustrative data only'),chart);tabs.append(widgets,examples,chartPanel);section.append(tabs);return section;}
