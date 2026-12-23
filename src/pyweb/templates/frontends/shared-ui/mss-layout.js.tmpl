@@ -5,9 +5,9 @@ import './mss-ui.js';
 const e=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const btn=(text,fn)=>{const n=e('button',text);n.type='button';n.onclick=fn;return n;};
 export function enhanceLayout(shell,brand,panel,user,view='dashboard'){
- const top=createNavbar(shell,user,view);panel.prepend(top);
- const stats=e('div');stats.className='mss-stats';for(const [label,val] of [['Account ID',String(user.id)],['Session','Signed in'],['Workspace',uiConfig.brand]]){const card=e('mss-stat');card.setAttribute('label',label);card.setAttribute('value',val);stats.append(card);}top.after(stats);
- panel.append(createFooter());
+ const top=createNavbar(shell,user,view);const content=e('main');content.className='mss-main';content.append(...panel.childNodes);panel.append(top,content);
+ const stats=e('div');stats.className='mss-stats';for(const [label,val] of [['Account ID',String(user.id)],['Session','Signed in'],['Workspace',uiConfig.brand]]){const card=e('mss-stat');card.setAttribute('label',label);card.setAttribute('value',val);stats.append(card);}content.prepend(stats);
+ content.append(createFooter());
 }
 class Stat extends HTMLElement{connectedCallback(){this.replaceChildren(e('small',this.getAttribute('label')||''),e('strong',this.getAttribute('value')||''));}}
 class Alert extends HTMLElement{connectedCallback(){this.setAttribute('role','status');this.classList.add('mss-alert');}}
