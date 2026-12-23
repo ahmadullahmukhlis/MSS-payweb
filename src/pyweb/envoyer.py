@@ -55,3 +55,50 @@ class Releases:
 
     def rollback(self,name,*,check):
         return self.activate(name,check=check)
+
+    def names(self):
+        return tuple(sorted(p.name for p in self.releases.iterdir() if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',p.name)))
+
+    def has_release(self,name):
+        try:self.target(name)
+        except ValueError:return False
+        return True
+
+    def inactive_releases(self):
+        active=self.active()
+        return tuple(name for name in self.names() if name!=active)
+
+    def release_report(self):
+        active=self.active()
+        return tuple({'name':name,'active':name==active} for name in self.names())
+
+    def require_active(self):
+        name=self.active()
+        if name is None:raise RuntimeError('No active release')
+        return name
+
+    def check_release(self,name,check):
+        if not callable(check):raise TypeError('Release check required')
+        return check(self.target(name)) is True
+
+    def check_inventory(self,check):
+        return {name:self.check_release(name,check) for name in self.names()}
+
+    def activation_plan(self,name):
+        self.target(name)
+        return {'previous':self.active(),'target':name}
+
+    def activate_if_current(self,name,*,expected,check):
+        if not callable(check):raise TypeError('Release check required')
+        with self._lock():
+            previous=self.active()
+            if previous!=expected:raise RuntimeError('Active release changed')
+            target=self.target(name)
+            if check(target) is not True:raise RuntimeError('Release check failed')
+            if previous!=name:
+                from .envoyer_health import _switch
+                _switch(self,name)
+            return previous
+
+    def rollback_candidates(self,check):
+        return tuple(name for name in self.inactive_releases() if self.check_release(name,check))

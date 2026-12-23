@@ -52,3 +52,41 @@ WantedBy=multi-user.target
     reverse_proxy 127.0.0.1:{self.port}
 }}
 """
+
+    def with_workers(self,workers):
+        from dataclasses import replace
+        return replace(self,workers=workers)
+
+    def with_port(self,port):
+        from dataclasses import replace
+        return replace(self,port=port)
+
+    def with_domain(self,domain):
+        from dataclasses import replace
+        return replace(self,domain=domain)
+
+    def with_root(self,root):
+        from dataclasses import replace
+        return replace(self,root=root)
+
+    def service_name(self):
+        return self.name+'.service'
+
+    def local_origin(self):
+        return f'http://127.0.0.1:{self.port}'
+
+    def files(self):
+        return {self.service_name():self.systemd(),self.name+'.caddy':self.caddy()}
+
+    def config_digests(self):
+        import hashlib
+        return {k:hashlib.sha256(v.encode()).hexdigest() for k,v in self.files().items()}
+
+    def configuration_diff(self,other):
+        if not isinstance(other,Site):raise TypeError('Expected site')
+        old,new=self.files(),other.files()
+        return {'added':tuple(sorted(new.keys()-old.keys())),'removed':tuple(sorted(old.keys()-new.keys())),'changed':tuple(k for k in sorted(old.keys()&new.keys()) if old[k]!=new[k])}
+
+    def verify_config(self,expected):
+        if not isinstance(expected,dict) or expected!=self.config_digests():raise ValueError('Configuration changed')
+        return True

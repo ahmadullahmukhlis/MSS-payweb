@@ -203,3 +203,52 @@ def compare_and_replace_path(data, path, expected, value):
     if type(current) is not type(expected) or current != expected:
         raise ValueError("Path comparison failed")
     return replace_path(data, path, value)
+
+def require_path_type(data,path,kind):
+    value=require_path(data,path)
+    if not isinstance(kind,type) or type(value) is not kind: raise TypeError("Unexpected path type")
+    return value
+
+def path_schema_report(data,schema):
+    if not isinstance(schema,Mapping) or len(schema)>1000 or any(not isinstance(t,type) for t in schema.values()): raise ValueError("Invalid path schema")
+    return {"missing":tuple(p for p in schema if not has_path(data,p)),"invalid":tuple(p for p,t in schema.items() if has_path(data,p) and type(get_path(data,p)) is not t)}
+
+def require_path_schema(data,schema):
+    report=path_schema_report(data,schema)
+    if any(report.values()): raise ValueError("Path schema mismatch")
+    return only_paths(data,schema)
+
+def filter_path_items(data,path,predicate):
+    if not callable(predicate): raise TypeError("Expected predicate")
+    rows=require_path_type(data,path,list)
+    return replace_path(data,path,[v for v in rows if predicate(deepcopy(v)) is True])
+
+def map_path_items(data,path,callback):
+    if not callable(callback): raise TypeError("Expected callback")
+    return replace_path(data,path,[callback(v) for v in require_path_type(data,path,list)])
+
+def insert_path_item(data,path,index,value):
+    rows=require_path_type(data,path,list)
+    if type(index) is not int or not 0<=index<=len(rows): raise ValueError("Invalid index")
+    rows.insert(index,value)
+    return replace_path(data,path,rows)
+
+def remove_path_item(data,path,value):
+    rows=require_path_type(data,path,list)
+    return replace_path(data,path,[v for v in rows if type(v) is not type(value) or v!=value])
+
+def sort_path_items(data,path,*,key=None,reverse=False):
+    if type(reverse) is not bool: raise TypeError("Invalid order")
+    return replace_path(data,path,sorted(require_path_type(data,path,list),key=key,reverse=reverse))
+
+def unique_path_items(data,path):
+    result=[]
+    for value in require_path_type(data,path,list):
+        if not any(type(v) is type(value) and v==value for v in result): result.append(value)
+    return replace_path(data,path,result)
+
+def path_defaults(data,defaults):
+    if not isinstance(defaults,Mapping) or len(defaults)>1000: raise ValueError("Invalid defaults")
+    result=deepcopy(data)
+    for path,value in defaults.items(): result=default_path(result,path,value)
+    return result

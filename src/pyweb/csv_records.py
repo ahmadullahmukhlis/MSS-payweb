@@ -244,3 +244,68 @@ def csv_stream_filter(source, target, header, predicate, *, delimiter=",", maxim
             if decision:
                 yield row
     return csv_write_stream(target, accepted(), header, delimiter=delimiter, maximum_records=maximum_records)
+
+def record_count_by(records,column):
+    from collections import Counter
+    return dict(Counter(r[column] for r in records))
+
+def require_unique(records,columns):
+    items=list(records)
+    if duplicate_keys(items,columns): raise ValueError('Duplicate record keys')
+    return items
+
+def record_key_set(records,columns):
+    columns=validate_header(columns)
+    return {tuple(r[k] for k in columns) for r in records}
+
+def record_join(left,right,columns):
+    columns=validate_header(columns)
+    index={}
+    for row in right:
+        key=tuple(row[k] for k in columns)
+        if key in index: raise ValueError('Duplicate right key')
+        index[key]=dict(row)
+    result=[]
+    for row in left:
+        match=index.get(tuple(row[k] for k in columns))
+        if match is not None: result.append((dict(row),dict(match)))
+    return result
+
+def record_difference(left,right,columns):
+    columns=validate_header(columns); keys=record_key_set(right,columns)
+    return [dict(row) for row in left if tuple(row[k] for k in columns) not in keys]
+
+def record_partition(records,predicate):
+    from .orm_tools import sync_call
+    accepted=[]; rejected=[]
+    for row in records:
+        decision=sync_call(predicate,dict(row))
+        if type(decision) is not bool: raise TypeError('Expected boolean predicate')
+        (accepted if decision else rejected).append(dict(row))
+    return accepted,rejected
+
+def record_validate(records,validator,*,maximum=1000):
+    from itertools import islice
+    from .orm_tools import sync_call
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid record budget')
+    items=list(islice(records,maximum+1))
+    if len(items)>maximum: raise ValueError('Too many records')
+    errors={}
+    for index,row in enumerate(items,2):
+        result=sync_call(validator,dict(row))
+        if result: errors[index]=result
+    return errors
+
+def record_merge_defaults(records,defaults):
+    if not isinstance(defaults,dict): raise ValueError('Expected defaults')
+    return [{**row,**{k:v for k,v in defaults.items() if k not in row or row[k] is None}} for row in records]
+
+def record_index_page(records,*,offset=0,limit=100):
+    from itertools import islice
+    if type(offset) is not int or type(limit) is not int or not 0<=offset<=100000 or not 1<=limit<=1000: raise ValueError('Invalid page')
+    items=list(islice(records,offset,offset+limit+1))
+    return {'items':[dict(r) for r in items[:limit]],'next_offset':offset+limit if len(items)>limit else None}
+
+def record_header_report(records,expected):
+    expected=validate_header(expected)
+    return {i:header_difference(tuple(row),expected) for i,row in enumerate(records,2) if set(row)!=set(expected)}

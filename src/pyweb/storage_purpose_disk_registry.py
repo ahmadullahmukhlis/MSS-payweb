@@ -53,3 +53,47 @@ class PurposeDisks:
 
     def strict(self):
         return self.with_fallback(None)
+
+    def require_configured(self,purpose):
+        if not self.configured(purpose): raise PermissionError("Purpose not explicitly configured")
+        return self.bindings[purpose]
+
+    def require_purposes(self,purposes):
+        if not isinstance(purposes,(tuple,list)) or len(purposes)>100 or len(set(purposes))!=len(purposes): raise ValueError("Invalid purposes")
+        return {p:self.require_configured(p) for p in purposes}
+
+    def only_purposes(self,purposes):
+        return PurposeDisks(self.registry,self.require_purposes(purposes),fallback=None)
+
+    def with_bindings(self,bindings):
+        if not isinstance(bindings,dict): raise TypeError("Expected mappings")
+        return PurposeDisks(self.registry,{**self.bindings,**bindings},fallback=self.fallback)
+
+    def replace_disk(self,before,after):
+        if before not in self.registry.disks or after not in self.registry.disks: raise KeyError("Unknown disk")
+        return PurposeDisks(self.registry,{k:after if v==before else v for k,v in self.bindings.items()},fallback=after if self.fallback==before else self.fallback)
+
+    def authorized_disk(self,purpose,*,actor,authorize):
+        from .orm_tools import sync_call
+        name=self.require_configured(purpose)
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,purpose,name) is not True: raise PermissionError("Disk access denied")
+        return self.registry.disk(name)
+
+    def authorized_names(self,purposes,*,actor,authorize):
+        from .orm_tools import sync_call
+        names=self.require_purposes(purposes)
+        if actor is None or not callable(authorize) or any(sync_call(authorize,actor,p,d) is not True for p,d in names.items()): raise PermissionError("Disk access denied")
+        return names
+
+    def grouped_purposes(self):
+        return {d:self.purposes_for(d) for d in dict.fromkeys(self.bindings.values())}
+
+    def policy_changes(self,other):
+        if not isinstance(other,PurposeDisks): raise TypeError("Expected policy")
+        a,b=self.bindings,other.bindings
+        return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k]),"fallback_changed":self.fallback!=other.fallback}
+
+    def require_distinct_disks(self,purposes):
+        values=self.require_purposes(purposes)
+        if len(set(values.values()))!=len(values): raise ValueError("Purposes share a disk")
+        return values

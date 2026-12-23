@@ -287,3 +287,50 @@ def canonical_date(value):
 def timestamp_milliseconds(value):
     from datetime import timedelta
     return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=integer(value))
+
+
+def signed_int64(value):
+    return bounded_integer(value,-2**63,2**63-1)
+
+def unsigned_int32(value):
+    return bounded_integer(value,0,2**32-1)
+
+def basis_points(value):
+    return bounded_integer(value,0,10000)
+
+def slug_value(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",value) or len(value)>255:
+        raise ValueError("Invalid slug")
+    return value
+
+def sha256_value(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[0-9a-fA-F]{64}",value):
+        raise ValueError("Invalid SHA-256 digest")
+    return value.lower()
+
+def duration_seconds(value,*,maximum=31536000):
+    if type(maximum) is not int or not 0<=maximum<=31536000:
+        raise ValueError("Invalid duration budget")
+    return bounded_integer(value,0,maximum)
+
+def month_value(value):
+    return bounded_integer(value,1,12)
+
+def iso_weekday(value):
+    return bounded_integer(value,1,7)
+
+def timezone_value(value):
+    from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
+    if not isinstance(value,str) or not 1<=len(value)<=128:
+        raise ValueError("Invalid timezone")
+    try:
+        return ZoneInfo(value)
+    except (ZoneInfoNotFoundError,ValueError):
+        raise ValueError("Unknown timezone") from None
+
+def strict_json_scalar(value):
+    from .json_serialization import dumps
+    if value is not None and type(value) not in (bool,int,float,str):
+        raise ValueError("Expected JSON scalar")
+    dumps(value)
+    return value

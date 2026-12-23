@@ -52,3 +52,69 @@ class CursorPaginator:
                 raise ValueError('Primary key outside supported cursor range')
             next_cursor=self.signer.sign([identity,last],ttl=self.ttl)
         return {'data':rows,'per_page':per_page,'has_more':more,'next_cursor':next_cursor}
+
+
+    def first_page(self,model,session,*filters,scope,per_page=20,descending=False):
+        return self.page(model,session,*filters,scope=scope,per_page=per_page,descending=descending)
+
+    def resume_page(self,model,session,*filters,scope,cursor,per_page=20,descending=False):
+        if not isinstance(cursor,str) or not cursor:
+            raise ValueError("Cursor required")
+        return self.page(model,session,*filters,scope=scope,per_page=per_page,cursor=cursor,descending=descending)
+
+    def pages(self,model,session,*filters,scope,per_page=20,descending=False,cursor=None,maximum_pages=100):
+        if type(maximum_pages) is not int or not 1<=maximum_pages<=1000:
+            raise ValueError("Invalid page budget")
+        for _ in range(maximum_pages):
+            row=self.page(model,session,*filters,scope=scope,per_page=per_page,cursor=cursor,descending=descending)
+            yield row
+            if not row["has_more"]:
+                return
+            next_cursor=row["next_cursor"]
+            if not next_cursor or next_cursor==cursor:
+                raise RuntimeError("Invalid pagination progress")
+            cursor=next_cursor
+        raise ValueError("Page budget exceeded")
+
+    def collect(self,model,session,*filters,scope,per_page=20,descending=False,maximum=1000):
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid record budget")
+        rows=[]
+        for page in self.pages(model,session,*filters,scope=scope,per_page=per_page,descending=descending,maximum_pages=min(1000,maximum+1)):
+            rows.extend(page["data"])
+            if len(rows)>maximum:
+                raise ValueError("Record budget exceeded")
+        return rows
+
+    def project_page(self,model,session,*filters,scope,project,per_page=20,cursor=None,descending=False):
+        from .orm_tools import sync_call
+        if not callable(project):
+            raise TypeError("Expected projection")
+        result=self.page(model,session,*filters,scope=scope,per_page=per_page,cursor=cursor,descending=descending)
+        return {**result,"data":[sync_call(project,row) for row in result["data"]]}
+
+    def first_item(self,model,session,*filters,scope,descending=False):
+        result=self.first_page(model,session,*filters,scope=scope,per_page=1,descending=descending)
+        return result["data"][0] if result["data"] else None
+
+    def has_items(self,model,session,*filters,scope):
+        return self.first_item(model,session,*filters,scope=scope) is not None
+
+    def page_ids(self,model,session,*filters,scope,per_page=20,cursor=None,descending=False):
+        mapper=inspect(model)
+        if len(mapper.primary_key)!=1:
+            raise ValueError("Expected one primary key")
+        name=mapper.get_property_by_column(mapper.primary_key[0]).key
+        return self.project_page(model,session,*filters,scope=scope,project=lambda row:getattr(row,name),per_page=per_page,cursor=cursor,descending=descending)
+
+    def cursor_metadata(self,page):
+        if not isinstance(page,dict) or not {"data","per_page","has_more","next_cursor"}<=page.keys():
+            raise ValueError("Invalid cursor page")
+        return {"count":len(page["data"]),"per_page":page["per_page"],"has_more":page["has_more"],"next_cursor":page["next_cursor"]}
+
+    def map_pages(self,model,session,*filters,scope,project,per_page=20,descending=False,maximum_pages=100):
+        from .orm_tools import sync_call
+        if not callable(project):
+            raise TypeError("Expected projection")
+        for page in self.pages(model,session,*filters,scope=scope,per_page=per_page,descending=descending,maximum_pages=maximum_pages):
+            yield {**page,"data":[sync_call(project,row) for row in page["data"]]}

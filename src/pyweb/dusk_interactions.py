@@ -22,3 +22,35 @@ class Scope:
     def click(self,selector):self.root.locator(selector).click();return self
     def fill(self,selector,text):self.root.locator(selector).fill(text);return self
     def assert_text(self,selector,text):self.expect(self.root.locator(selector)).to_have_text(text);return self
+
+    def check(self,selector):
+        self.root.locator(selector).check();return self
+
+    def uncheck(self,selector):
+        self.root.locator(selector).uncheck();return self
+
+    def press(self,selector,key):
+        self.root.locator(selector).press(key);return self
+
+    def select(self,selector,value):
+        self.root.locator(selector).select_option(value=value);return self
+
+    def hover(self,selector):
+        self.root.locator(selector).hover();return self
+
+    def assert_visible(self,selector):
+        self.expect(self.root.locator(selector)).to_be_visible();return self
+
+    def assert_hidden(self,selector):
+        self.expect(self.root.locator(selector)).to_be_hidden();return self
+
+    def assert_value(self,selector,value):
+        self.expect(self.root.locator(selector)).to_have_value(value);return self
+
+    def assert_count(self,selector,count):
+        if type(count) is not int or count<0:raise ValueError('Invalid count')
+        self.expect(self.root.locator(selector)).to_have_count(count);return self
+
+    def within(self,selector,callback):
+        from .orm_tools import sync_call
+        sync_call(callback,Scope(self.root.locator(selector),self.expect));return self

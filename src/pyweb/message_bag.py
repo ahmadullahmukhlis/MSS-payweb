@@ -230,8 +230,10 @@ class MessageBag:
         for bag in rows: result=result.merge(bag)
         return result
 
-    def sorted_fields(self):
-        return MessageBag({k:self._messages[k] for k in sorted(self._messages)})
+    def sorted_fields(self,*,reverse=False):
+        if type(reverse) is not bool:
+            raise ValueError("Invalid order")
+        return MessageBag({k:self._messages[k] for k in sorted(self._messages,reverse=reverse)})
 
     def field_prefix_report(self,prefix):
         if not isinstance(prefix,str) or not prefix: raise ValueError("Invalid prefix")
@@ -243,3 +245,41 @@ class MessageBag:
         selected=set(fields)
         if not isinstance(replacement,str) or not replacement: raise ValueError("Invalid replacement")
         return MessageBag({k:[replacement] if k in selected else v for k,v in self._messages.items()})
+
+    def field_missing(self,fields):
+        if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(f,str) for f in fields):
+            raise ValueError("Invalid field selection")
+        return tuple(dict.fromkeys(f for f in fields if not self.has(f)))
+
+    def partition_fields(self,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        yes,no={},{}
+        for field,messages in self._messages.items():
+            result=sync_call(predicate,field,messages)
+            if type(result) is not bool:
+                raise TypeError("Expected boolean predicate")
+            (yes if result else no)[field]=messages
+        return MessageBag(yes),MessageBag(no)
+
+    def replace_many(self,values):
+        if not isinstance(values,Mapping) or len(values)>1000:
+            raise ValueError("Invalid message mapping")
+        replacement=MessageBag(values)
+        return MessageBag({**{k:v for k,v in self._messages.items() if k not in values},**replacement.as_dict()})
+
+    def field_counts(self):
+        return {k:len(v) for k,v in self._messages.items()}
+
+    def group_by_message(self):
+        result={}
+        for field,message in self.flatten():
+            result.setdefault(message,[]).append(field)
+        return {message:tuple(fields) for message,fields in result.items()}
+
+    def require_empty(self):
+        if self.any():
+            from .validation import ValidationError
+            raise ValidationError(self.as_dict())
+        return self

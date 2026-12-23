@@ -124,3 +124,52 @@ def retry_problem_response(problem, seconds):
     if type(seconds) is not int or not 0 <= seconds <= 86400:
         raise ValueError("Invalid Retry-After seconds")
     return bounded_problem_response(problem, headers={"Retry-After": str(seconds), "Cache-Control": "no-store"})
+
+def problem_is_client_error(problem):
+    return 400<=problem.status<500
+
+def problem_is_server_error(problem):
+    return 500<=problem.status<=599
+
+def problem_with_type(problem,type_uri):
+    from dataclasses import replace
+    from urllib.parse import urlsplit
+    if not isinstance(problem,Problem) or not isinstance(type_uri,str) or not type_uri or len(type_uri)>2048 or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in type_uri): raise ValueError('Invalid problem type')
+    parsed=urlsplit(type_uri)
+    if type_uri!='about:blank' and (parsed.scheme not in ('https','http') or not parsed.hostname or parsed.username is not None or parsed.password is not None): raise ValueError('Invalid problem type')
+    return replace(problem,type=type_uri)
+
+def problem_with_title(problem,title):
+    from dataclasses import replace
+    if not isinstance(problem,Problem) or not isinstance(title,str) or not title.strip() or len(title)>1024: raise ValueError('Invalid title')
+    return replace(problem,title=title)
+
+def problem_validation_fields(problem):
+    from collections.abc import Mapping
+    errors=problem.extensions.get('errors',{})
+    if not isinstance(errors,Mapping) or len(errors)>1000 or any(not isinstance(k,str) or not isinstance(v,(tuple,list)) or any(not isinstance(m,str) for m in v) for k,v in errors.items()): raise ValueError('Invalid field errors')
+    return {k:tuple(v) for k,v in errors.items()}
+
+def problem_select_fields(problem,fields):
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(f,str) for f in fields): raise ValueError('Invalid fields')
+    errors=problem_validation_fields(problem)
+    return problem_with_extensions(problem,{'errors':{f:list(errors[f]) for f in fields if f in errors}})
+
+def problem_error_count(problem):
+    return sum(len(v) for v in problem_validation_fields(problem).values())
+
+def problem_localize(problem,translate):
+    from .orm_tools import sync_call
+    if not callable(translate): raise TypeError('Expected translator')
+    result=problem_with_title(problem,sync_call(translate,problem.title))
+    if problem.detail: result=problem_with_detail(result,sync_call(translate,problem.detail))
+    return result
+
+def problem_public_validation(problem,*,allowed_fields):
+    result=problem_public(problem,allowed_extensions=('errors',))
+    return problem_select_fields(result,allowed_fields)
+
+def problem_correlation(problem,request_id):
+    import re
+    if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',request_id): raise ValueError('Invalid request ID')
+    return problem_with_extensions(problem,{'request_id':request_id})

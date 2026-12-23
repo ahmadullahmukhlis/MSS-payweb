@@ -37,3 +37,56 @@ def generate_typescript(app, *, names):
         output.append("  [" + json.dumps(name) + "]: (" + args + "method: " + method_type + default + "): Route => ({ url: " + expr + ", method }),")
     output.extend(["} as const;", ""])
     return "\n".join(output)
+
+def route_parameters(path):
+    if not isinstance(path,str) or not path.startswith('/') or path.startswith('//') or any(ord(c)<33 or ord(c)==127 or c in '? #\\' for c in path):raise ValueError('Invalid route path')
+    params=tuple(re.findall(r'\{([A-Za-z_][A-Za-z0-9_]*)\}',path))
+    rest=re.sub(r'\{[A-Za-z_][A-Za-z0-9_]*\}','',path)
+    if '{' in rest or '}' in rest or len(set(params))!=len(params) or any(p in ('__proto__','constructor','prototype') for p in params):raise ValueError('Invalid parameters')
+    return params
+
+def encode_parameter(value):
+    from urllib.parse import quote
+    import math
+    if type(value) not in (str,int,float) or type(value) is float and not math.isfinite(value):raise ValueError('Invalid parameter')
+    text=str(value)
+    if not text or len(text)>2048 or text in ('.','..') or any(ord(c)<32 or ord(c)==127 or c in '/\\' for c in text):raise ValueError('Invalid parameter')
+    return quote(text,safe='')
+
+def route_manifest(app,*,names):
+    rows=frontend_routes(app,names=names)
+    return {n:{'path':v['path'],'methods':tuple(v['methods']),'parameters':route_parameters(v['path'])} for n,v in rows.items()}
+
+def build_path(path,parameters):
+    names=route_parameters(path)
+    if not isinstance(parameters,dict) or set(parameters)!=set(names):raise ValueError('Expected exact parameters')
+    return re.sub(r'\{([A-Za-z_][A-Za-z0-9_]*)\}',lambda m:encode_parameter(parameters[m[1]]),path)
+
+def build_route(app,name,parameters,*,method=None):
+    row=route_manifest(app,names=[name])[name]
+    methods=row['methods']
+    if method is None and len(methods)==1:method=methods[0]
+    if method not in methods:raise ValueError('Method unavailable')
+    return {'url':build_path(row['path'],parameters),'method':method}
+
+def manifest_digest(app,*,names):
+    import hashlib
+    return hashlib.sha256(json.dumps(route_manifest(app,names=names),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def manifest_by_method(app,method,*,names):
+    if method not in ('GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'):raise ValueError('Invalid method')
+    return {n:v for n,v in route_manifest(app,names=names).items() if method in v['methods']}
+
+def manifest_diff(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict):raise TypeError('Expected manifests')
+    return {'added':tuple(sorted(after.keys()-before.keys())),'removed':tuple(sorted(before.keys()-after.keys())),'changed':tuple(sorted(k for k in before.keys()&after.keys() if before[k]!=after[k]))}
+
+def generate_bounded(app,*,names,maximum=1048576):
+    if type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError('Invalid source budget')
+    source=generate_typescript(app,names=names)
+    if len(source.encode())>maximum:raise ValueError('Source exceeds budget')
+    return source
+
+def generate_digest(app,*,names):
+    import hashlib
+    return hashlib.sha256(generate_bounded(app,names=names).encode()).hexdigest()

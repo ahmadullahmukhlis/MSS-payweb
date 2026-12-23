@@ -25,3 +25,48 @@ class NamedUrls:
         with self._lock:self._cached.cache_clear()
     def stats(self):
         with self._lock:return self._cached.cache_info()
+
+    def route_names(self):
+        with self._lock: return tuple(dict.fromkeys(r.name for r in self.app.routes if getattr(r,"name",None)))
+
+    def has_route(self,name):
+        return name in self.route_names()
+
+    def route_parameters(self,name):
+        with self._lock:
+            matches=[r for r in self.app.routes if getattr(r,"name",None)==name]
+            if len(matches)!=1: raise ValueError("Unknown or ambiguous route")
+            return tuple(getattr(matches[0],"param_convertors",{}))
+
+    def resolve_checked(self,name,params,*,cache=True):
+        if not isinstance(params,dict) or set(params)!=set(self.route_parameters(name)): raise ValueError("Route parameter mismatch")
+        return self.resolve(name,params,cache=cache)
+
+    def resolve_many(self,requests,*,cache=True):
+        if not isinstance(requests,(list,tuple)) or len(requests)>100: raise ValueError("Invalid route batch")
+        return tuple(self.resolve_checked(name,params,cache=cache) for name,params in requests)
+
+    def path_query(self,name,params,query):
+        from urllib.parse import urlencode
+        from .url_components import relative_target
+        if not isinstance(query,dict) or len(query)>100 or any(not isinstance(k,str) or type(v) not in (str,int) for k,v in query.items()): raise ValueError("Invalid query")
+        path=relative_target(self.resolve_checked(name,params)); return path+("?" + urlencode(query) if query else "")
+
+    def path_fragment(self,name,params,fragment):
+        from urllib.parse import quote
+        from .url_components import relative_target
+        if not isinstance(fragment,str) or len(fragment)>1000: raise ValueError("Invalid fragment")
+        return relative_target(self.resolve_checked(name,params))+"#"+quote(fragment,safe="")
+
+    def absolute_path(self,name,params,origin):
+        from .url_components import origin as normalize,relative_target
+        from urllib.parse import urlsplit
+        parsed=urlsplit(origin)
+        if parsed.path not in ("","/") or parsed.query or parsed.fragment: raise ValueError("Expected origin only")
+        return normalize(origin)+relative_target(self.resolve_checked(name,params))
+
+    def warm(self,requests):
+        return self.resolve_many(requests,cache=True)
+
+    def cache_report(self):
+        s=self.stats(); return {"hits":s.hits,"misses":s.misses,"capacity":s.maxsize,"size":s.currsize}

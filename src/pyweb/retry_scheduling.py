@@ -93,3 +93,67 @@ def retry_plan_summary(delays):
     values=tuple(delays)
     total=total_delay(values)
     return {"retries":len(values),"attempts":len(values)+1,"total_delay":total,"maximum_delay":max(values,default=0)}
+
+def quadratic_delay(attempt,base,cap):
+    _validate(attempt,base,cap)
+    return min(cap,base*attempt*attempt)
+
+def geometric_delay(attempt,base,cap,*,factor=2):
+    _validate(attempt,base,cap)
+    if type(factor) not in (int,float) or not math.isfinite(factor) or factor<1: raise ValueError("Invalid factor")
+    if base==0: return 0
+    try: return min(cap,base*factor**(attempt-1))
+    except OverflowError: return cap
+
+def decorrelated_delay(previous,base,cap,rng=None):
+    _validate(1,base,cap); _validate(1,0,previous)
+    return (rng or random).uniform(base,max(base,min(cap,previous*3)))
+
+def capped_schedule(delays,cap):
+    _validate(1,0,cap)
+    result=[]
+    for d in delays:
+        _validate(1,d,d); result.append(min(d,cap))
+    return tuple(result)
+
+def schedule_with_minimum(delays,minimum):
+    _validate(1,0,minimum)
+    result=[]
+    for d in delays:
+        _validate(1,d,d); result.append(max(d,minimum))
+    return tuple(result)
+
+def schedule_scale(delays,factor):
+    _validate(1,0,factor)
+    result=[]
+    for d in delays:
+        _validate(1,d,d); value=d*factor
+        if not math.isfinite(value): raise ValueError("Nonfinite delay")
+        result.append(value)
+    return tuple(result)
+
+def retry_execution_budget(delays,budget,attempt_duration):
+    _validate(1,0,budget); _validate(1,0,attempt_duration)
+    if attempt_duration>budget: return {"attempts":0,"delays":()}
+    remaining=budget-attempt_duration; result=[]
+    for delay in delays:
+        _validate(1,delay,delay)
+        if delay+attempt_duration>remaining: break
+        remaining-=delay+attempt_duration; result.append(delay)
+    return {"attempts":len(result)+1,"delays":tuple(result)}
+
+def retry_after_or_strategy(value,now,strategy,attempt,base,cap):
+    header=bounded_retry_after(value,now,cap)
+    if header is not None: return header
+    result=strategy(attempt,base,cap); _validate(1,result,cap)
+    return result
+
+def retryable_method_status(method,status,*,idempotency_key=False):
+    from .http_methods import is_idempotent
+    if type(idempotency_key) is not bool: raise TypeError("Invalid key policy")
+    return retryable_status(status) and (is_idempotent(method) or idempotency_key)
+
+def retry_budget_report(delays,budget):
+    _validate(1,0,budget)
+    values=tuple(delays); total=total_delay(values); fit=fit_retry_budget(values,budget)
+    return {"accepted":fit,"rejected":values[len(fit):],"remaining":budget-sum(fit),"total":total}

@@ -119,3 +119,43 @@ class ScopePolicy:
 
     def scope_catalog(self):
         return tuple({"scope":s,"default":s in self.defaults} for s in self.allowed_scopes())
+
+    def is_allowed(self,scope):
+        return self.parse([scope])<=self.allowed
+
+    def optional_scopes(self):
+        return tuple(sorted(self.allowed-self.defaults))
+
+    def without_scopes(self,scopes):
+        removed=self.request(scopes)
+        return self.restrict(self.allowed-removed)
+
+    def consent_required_report(self,requested,approved,required):
+        requested=self.request(requested); approved=self.request(approved); required=self.request(required)
+        if not approved<=requested: raise PermissionError('Scope escalation')
+        return {'granted':tuple(sorted(approved)),'missing_required':tuple(sorted(required-approved)),'complete':required<=approved}
+
+    def grant_matrix(self,granted,actions):
+        from collections.abc import Mapping
+        if not isinstance(actions,Mapping) or len(actions)>100 or any(not isinstance(k,str) or not k for k in actions): raise ValueError('Invalid actions')
+        grant=self.request(granted)
+        return {k:self.grant_report(grant,required) for k,required in actions.items()}
+
+    def allowed_actions(self,granted,actions):
+        return tuple(k for k,row in self.grant_matrix(granted,actions).items() if row['permitted'])
+
+    def denied_actions(self,granted,actions):
+        return tuple(k for k,row in self.grant_matrix(granted,actions).items() if not row['permitted'])
+
+    def require_action(self,granted,actions,action):
+        if action not in actions: raise PermissionError('Unknown action')
+        return self.require_scopes(granted,actions[action])
+
+    def minimum_grant(self,actions):
+        from collections.abc import Mapping
+        if not isinstance(actions,Mapping) or len(actions)>100: raise ValueError('Invalid actions')
+        return tuple(sorted(set().union(*(self.request(v) for v in actions.values()))))
+
+    def policy_difference(self,other):
+        if not isinstance(other,ScopePolicy): raise TypeError('Expected policy')
+        return {'added':tuple(sorted(other.allowed-self.allowed)),'removed':tuple(sorted(self.allowed-other.allowed)),'defaults_added':tuple(sorted(other.defaults-self.defaults)),'defaults_removed':tuple(sorted(self.defaults-other.defaults))}

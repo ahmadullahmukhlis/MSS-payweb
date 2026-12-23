@@ -88,3 +88,45 @@ def query_contract_run(expected,callback):
 def query_request_document(row):
     QueryContractTransport([row])
     return {'method':row.method,'path':row.path,'query':[list(v) for v in row.query],'status':row.status}
+
+def query_request_with_status(row,status):
+    QueryContractTransport([row])
+    return query_request(row.method,row.path,row.query,status=status)
+
+def query_request_with_pairs(row,pairs):
+    QueryContractTransport([row])
+    return query_request(row.method,row.path,pairs,status=row.status)
+
+def query_request_add_pairs(row,pairs):
+    if not isinstance(pairs,(list,tuple)): raise ValueError("Invalid pairs")
+    return query_request_with_pairs(row,(*row.query,*pairs))
+
+def query_request_without_keys(row,keys):
+    if not isinstance(keys,(list,tuple)) or any(not isinstance(k,str) for k in keys): raise ValueError("Invalid keys")
+    return query_request_with_pairs(row,[p for p in row.query if p[0] not in keys])
+
+def query_request_from_document(document):
+    if not isinstance(document,dict) or set(document)!={"method","path","query","status"}: raise ValueError("Invalid request document")
+    return query_request(document["method"],document["path"],document["query"],status=document["status"])
+
+def query_contract_documents(transport):
+    query_contract_remaining(transport)
+    return tuple(query_request_document(r) for r in transport.expected)
+
+def query_contract_from_documents(documents):
+    if not isinstance(documents,(tuple,list)) or len(documents)>1000: raise ValueError("Invalid request documents")
+    return QueryContractTransport([query_request_from_document(d) for d in documents],maximum=1000)
+
+def query_contract_assert_next(transport,expected):
+    if query_contract_next(transport)!=expected: raise AssertionError("Next request differs")
+    return expected
+
+def query_contract_pending_documents(transport):
+    query_contract_remaining(transport)
+    return tuple(query_request_document(r) for r in transport.expected[transport.position:])
+
+def query_contract_concat(*contracts):
+    rows=[]
+    for contract in contracts:
+        query_contract_remaining(contract); rows.extend(contract.expected[contract.position:])
+    return QueryContractTransport(rows,maximum=1000)

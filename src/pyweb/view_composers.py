@@ -170,3 +170,56 @@ class ViewComposers:
         if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid view projection')
         data=self.context(name,values)
         return {key:data[key] for key in keys if key in data}
+
+    def context_require(self,name,keys,values=None):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100: raise ValueError("Invalid keys")
+        context=self.context(name,values)
+        if any(k not in context for k in keys): raise KeyError("Required view data missing")
+        return {k:context[k] for k in keys}
+
+    def context_without(self,name,keys,values=None):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100: raise ValueError("Invalid keys")
+        return {k:v for k,v in self.context(name,values).items() if k not in keys}
+
+    def context_schema(self,name,schema,values=None):
+        if not isinstance(schema,Mapping) or len(schema)>100 or any(not isinstance(t,type) for t in schema.values()): raise ValueError("Invalid schema")
+        context=self.context_require(name,list(schema),values)
+        if any(type(context[k]) is not t for k,t in schema.items()): raise TypeError("Invalid view value type")
+        return context
+
+    def render_projected(self,name,keys,values=None):
+        return self.views.render(_view(name),**self.context_require(name,keys,values))
+
+    def render_checked(self,name,schema,values=None):
+        return self.views.render(_view(name),**self.context_schema(name,schema,values))
+
+    def fork(self):
+        with self._lock:
+            clone=ViewComposers(self.views)
+            clone._shared=deepcopy(self._shared)
+            clone._composers={k:list(v) for k,v in self._composers.items()}
+        return clone
+
+    def composer_replace(self,name,callbacks):
+        if name!="*": _view(name)
+        if not isinstance(callbacks,(tuple,list)) or len(callbacks)>100 or any(not callable(v) for v in callbacks): raise ValueError("Invalid callbacks")
+        with self._lock:
+            if callbacks: self._composers[name]=list(callbacks)
+            else: self._composers.pop(name,None)
+        return self
+
+    def composer_remove_many(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100: raise ValueError("Invalid names")
+        checked=tuple(dict.fromkeys(n if n=="*" else _view(n) for n in names))
+        with self._lock: return sum(self.forget_composers(n) for n in checked)
+
+    def shared_compare_exchange(self,key,expected,value):
+        updated=deepcopy(_data({key:value}))
+        with self._lock:
+            if key not in self._shared or type(self._shared[key]) is not type(expected) or self._shared[key]!=expected: return False
+            self._shared.update(updated)
+            return True
+
+    def context_report(self,name,values=None):
+        context=self.context(name,values)
+        return {"view":name,"keys":tuple(context),"composers":self.effective_composer_count(name),"count":len(context)}

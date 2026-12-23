@@ -136,3 +136,45 @@ class PageWindow:
         if len(result) != self.item_count():
             raise ValueError("Item count does not match pagination window")
         return result
+
+    def page_offsets(self):
+        start,stop=self.bounds()
+        return range(start,stop)
+
+    def completion_fraction(self):
+        return self.bounds()[1]/self.total if self.total else 1.0
+
+    def relative_position(self,position):
+        if not self.contains_item(position): raise ValueError("Position outside page")
+        return position-self.bounds()[0]-1
+
+    def absolute_position(self,index):
+        if type(index) is not int or not 0<=index<self.item_count(): raise ValueError("Index outside page")
+        return self.bounds()[0]+index+1
+
+    def pages_between(self,start,end,*,maximum=1000):
+        if any(type(v) is not int for v in (start,end,maximum)) or not 1<=start<=end<=self.pages or not 1<=maximum<=10000 or end-start+1>maximum: raise ValueError("Invalid page interval")
+        return tuple(self.with_page(p) for p in range(start,end+1))
+
+    def item_interval_pages(self,first,last):
+        if type(first) is not int or type(last) is not int or not 1<=first<=last<=self.total: raise ValueError("Invalid item interval")
+        return self.page_for_item(first),self.page_for_item(last)
+
+    def window_overlaps(self,other):
+        if not isinstance(other,PageWindow) or self.total!=other.total: raise ValueError("Incompatible window")
+        a,b=self.bounds();c,d=other.bounds()
+        return max(a,c)<min(b,d)
+
+    def window_intersection(self,other):
+        if not self.window_overlaps(other): return None
+        a,b=self.bounds();c,d=other.bounds()
+        return max(a,c)+1,min(b,d)
+
+    def pages_for_size_options(self,sizes):
+        if not isinstance(sizes,(tuple,list)) or not 1<=len(sizes)<=100 or len(set(sizes))!=len(sizes): raise ValueError("Invalid size options")
+        return {size:self.with_size(size) for size in sizes}
+
+    def slice_items(self,items):
+        from itertools import islice
+        start,stop=self.bounds()
+        return self.validate_items(islice(items,start,stop))

@@ -444,3 +444,76 @@ class Sessions:
 
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
+
+
+    def total_count(self,user_id):
+        self._user_selection([user_id])
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(BrowserSession).where(BrowserSession.user_id==user_id))
+
+    def latest_active_expiry(self,user_id):
+        self._user_selection([user_id])
+        with self.db.transaction() as s:
+            return s.scalar(select(func.max(BrowserSession.expires)).where(BrowserSession.user_id==user_id,BrowserSession.expires>int(time.time())))
+
+    def account_inventory(self,user_ids):
+        from sqlalchemy import case
+        ids=self._user_selection(user_ids)
+        now=int(time.time())
+        with self.db.transaction() as s:
+            rows=s.execute(select(BrowserSession.user_id,func.count(),func.sum(case((BrowserSession.expires>now,1),else_=0))).where(BrowserSession.user_id.in_(ids)).group_by(BrowserSession.user_id)).all()
+        result={uid:{"total":0,"active":0,"expired":0} for uid in ids}
+        for uid,total,active in rows:
+            result[uid]={"total":total,"active":active,"expired":total-active}
+        return result
+
+    def active_user_page(self,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid account page")
+        with self.db.transaction() as s:
+            rows=list(s.scalars(select(BrowserSession.user_id).where(BrowserSession.user_id>after,BrowserSession.expires>int(time.time())).distinct().order_by(BrowserSession.user_id).limit(limit+1)))
+        return {"users":tuple(rows[:limit]),"next_cursor":rows[limit-1] if len(rows)>limit else None}
+
+    def expired_user_page(self,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid account page")
+        with self.db.transaction() as s:
+            rows=list(s.scalars(select(BrowserSession.user_id).where(BrowserSession.user_id>after,BrowserSession.expires<=int(time.time())).distinct().order_by(BrowserSession.user_id).limit(limit+1)))
+        return {"users":tuple(rows[:limit]),"next_cursor":rows[limit-1] if len(rows)>limit else None}
+
+    def expires_within(self,user_id,seconds):
+        self._user_selection([user_id])
+        if type(seconds) is not int or not 1<=seconds<=365*86400:
+            raise ValueError("Invalid expiry window")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires>now,BrowserSession.expires<=now+seconds))
+
+    def revoke_tokens(self,user_id,tokens):
+        self._user_selection([user_id])
+        if not isinstance(tokens,(tuple,list)) or len(tokens)>100 or any(not isinstance(t,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",t) for t in tokens) or len(set(tokens))!=len(tokens):
+            raise ValueError("Invalid token selection")
+        with self.db.transaction() as s:
+            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_([digest(t) for t in tokens]))).rowcount
+
+    def active_token(self,user_id,token):
+        remaining=self.remaining(user_id,token)
+        return remaining is not None and remaining>0
+
+    def prune_user_batch(self,user_id,*,limit=100):
+        self._user_selection([user_id])
+        if type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid prune limit")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            ids=list(s.scalars(select(BrowserSession.digest).where(BrowserSession.user_id==user_id,BrowserSession.expires<=now).order_by(BrowserSession.digest).limit(limit+1)))
+            removed=s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_(ids[:limit]),BrowserSession.expires<=now)).rowcount
+        return {"removed":removed,"more":len(ids)>limit}
+
+    def revoke_expiring(self,user_id,seconds):
+        self._user_selection([user_id])
+        if type(seconds) is not int or not 1<=seconds<=365*86400:
+            raise ValueError("Invalid expiry window")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires>now,BrowserSession.expires<=now+seconds)).rowcount
