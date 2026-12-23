@@ -27,9 +27,8 @@ GENERATORS={
 'factory':('../database/factories','def {name}():\n    return {{}}\n'),
 'seeder':('../database','def {name}(db):\n    pass\n'),
 }
-def generate(kind,name):
-    if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb project')
-    from .cli_generators import identifier, write_plan
+def generator_source_plan(kind,name):
+    from .cli_generators import identifier
     identifier(name)
     if kind=='migration':
         target=Path('database/migrations')/(datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d%H%M%S%f')+'_'+name+'.py')
@@ -41,7 +40,12 @@ def generate(kind,name):
         directory=Path(folder.removeprefix('../')) if folder.startswith('../') else Path('app')/folder
         target=directory/(name+'.py')
         content=template.format(name=name,table=re.sub(r'(?<!^)(?=[A-Z])','_',name).lower()+'s')
-    return write_plan({str(target):content})[0]
+    return {str(target):content}
+
+
+def generate(kind,name):
+    from .cli_generators import write_plan
+    return write_plan(generator_source_plan(kind,name))[0]
 
 def main(argv=None):
     # Delegate this namespace before application discovery or argparse processing.
@@ -113,6 +117,8 @@ def main(argv=None):
         from .cli_generators import configure
         configure(kind,p)
         p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
+        p.add_argument('--dry-run',action='store_true',help='Preview generation without writing files')
+        p.add_argument('--show-source',action='store_true',help='Include generated source in a dry run')
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         p.add_argument('--no-banner',action='store_true',help='Suppress the startup summary')
@@ -334,6 +340,12 @@ def main(argv=None):
         elif cmd=='frontend:list':
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
         elif cmd.startswith('make:'):
+            if args.show_source and not args.dry_run: raise ValueError('--show-source requires --dry-run')
+            if args.dry_run:
+                from .cli_generator_preview import generator_preview, show_generator_preview
+                plan=generator_preview(cmd[5:],args,root=Path.cwd(),show_source=args.show_source)
+                show_generator_preview(plan,as_json=args.json)
+                return 0 if plan['ready'] else 1
             from .cli_generators import generate_advanced
             created=generate_advanced(cmd[5:],args)
             from .cli_generated_output import show_generated
