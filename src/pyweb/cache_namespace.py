@@ -46,3 +46,72 @@ def scoped_key_unique_batch(namespace,entries,*,version=1):
 def scoped_key_partition(keys,partitions):
     if type(partitions) is not int or not 1<=partitions<=4096 or not isinstance(keys,(tuple,list)) or len(keys)>500: raise ValueError('Invalid partition policy')
     return {k:int(scoped_key_digest(k),16)%partitions for k in keys}
+
+
+def scoped_key_candidates(namespace, parts, *, current, previous=()):
+    """Return current key first, followed by explicitly admitted legacy versions."""
+    if not isinstance(previous, (tuple, list)) or len(previous) > 99:
+        raise ValueError("Invalid previous versions")
+    versions = (current, *previous)
+    if len(set(versions)) != len(versions):
+        raise ValueError("Duplicate key versions")
+    return tuple(scoped_key_versions(namespace, parts, versions).values())
+
+
+def scoped_key_version_match(key, namespace, parts, versions):
+    from hmac import compare_digest
+    require_scoped_key(key)
+    return next((version for version, candidate in scoped_key_versions(namespace, parts, versions).items() if compare_digest(key, candidate)), None)
+
+
+def scoped_key_rotation(namespace, entries, *, old_version, new_version):
+    if old_version == new_version:
+        raise ValueError("Rotation requires distinct versions")
+    old_keys = scoped_key_unique_batch(namespace, entries, version=old_version)
+    new_keys = scoped_key_unique_batch(namespace, entries, version=new_version)
+    return dict(zip(old_keys, new_keys, strict=True))
+
+
+def scoped_key_group_by_partition(keys, partitions):
+    mapping = scoped_key_partition(keys, partitions)
+    result = {}
+    for key, partition in mapping.items():
+        result.setdefault(partition, []).append(key)
+    return {partition: tuple(values) for partition, values in result.items()}
+
+
+def scoped_key_partition_counts(keys, partitions):
+    return {partition: len(values) for partition, values in scoped_key_group_by_partition(keys, partitions).items()}
+
+
+def scoped_key_bucket(key, buckets):
+    return scoped_key_partition([key], buckets)[key]
+
+
+def scoped_key_rendezvous(key, nodes):
+    """Select a stable node using rendezvous hashing; ties break by node name."""
+    digest = scoped_key_digest(key)
+    if not isinstance(nodes, (list, tuple)) or not 1 <= len(nodes) <= 500 or any(not isinstance(node, str) or not node or len(node) > 512 for node in nodes) or len(set(nodes)) != len(nodes):
+        raise ValueError("Invalid node inventory")
+    return max(nodes, key=lambda node: (hashlib.sha256(json.dumps([digest, node], separators=(",", ":")).encode()).digest(), node))
+
+
+def scoped_key_route_many(keys, nodes):
+    if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+        raise ValueError("Invalid key inventory")
+    return {key: scoped_key_rendezvous(key, nodes) for key in keys}
+
+
+def scoped_key_route_changes(keys, before, after):
+    old, new = scoped_key_route_many(keys, before), scoped_key_route_many(keys, after)
+    return {key: (old[key], new[key]) for key in old if old[key] != new[key]}
+
+
+def scoped_key_inventory_difference(before, after):
+    if not isinstance(before, (tuple, list)) or not isinstance(after, (tuple, list)) or len(before) > 500 or len(after) > 500:
+        raise ValueError("Invalid key inventory")
+    old = tuple(dict.fromkeys(require_scoped_key(key) for key in before))
+    new = tuple(dict.fromkeys(require_scoped_key(key) for key in after))
+    return {"added": tuple(key for key in new if key not in old),
+            "removed": tuple(key for key in old if key not in new),
+            "unchanged": tuple(key for key in old if key in new)}
