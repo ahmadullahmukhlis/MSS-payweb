@@ -115,7 +115,10 @@ def parse_links(fields, *, max_bytes=16384, max_links=100):
 def relation_target(links, relation):
     if not isinstance(relation, str) or not _REL.fullmatch(relation):
         raise ValueError("Invalid relation")
-    targets = {link.target for link in links if relation.lower() in link.relations}
+    selected = tuple(link for link in links if relation.lower() in link.relations)
+    if any("anchor" in dict(link.parameters) for link in selected):
+        raise ValueError("Unsupported Link context")
+    targets = {link.target for link in selected}
     if len(targets) > 1:
         raise ValueError("Ambiguous Link relation")
     return next(iter(targets), None)
