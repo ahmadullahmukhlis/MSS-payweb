@@ -128,3 +128,73 @@ class Assignments:
     def missing(self,subject,features):
         present=self.get_many(subject,features)
         return tuple(name for name in features if name not in present)
+
+    def set_subjects(self,feature,values):
+        if not isinstance(values,dict) or not 1<=len(values)<=100: raise ValueError("Invalid subject batch")
+        for subject,state in values.items():
+            self.validate(feature,subject)
+            if type(state) is not bool: raise ValueError("Expected boolean")
+        with self.db.transaction() as s:
+            for subject,state in sorted(values.items()): s.merge(FeatureAssignment(feature=feature,subject=subject,enabled=state))
+        return len(values)
+
+    def subject_overrides(self,feature,subjects):
+        if not isinstance(subjects,(tuple,list)) or len(subjects)>100: raise ValueError("Invalid subject selection")
+        self.validate(feature,"validation")
+        for subject in subjects: self.validate(feature,subject)
+        if len(set(subjects))!=len(subjects): raise ValueError("Duplicate subjects")
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(FeatureAssignment.subject,FeatureAssignment.enabled).where(FeatureAssignment.feature==feature,FeatureAssignment.subject.in_(subjects))).all())
+        return {subject:rows[subject] for subject in subjects if subject in rows}
+
+    def remove_subjects(self,feature,subjects):
+        if not isinstance(subjects,(tuple,list)) or len(subjects)>100: raise ValueError("Invalid subject selection")
+        self.validate(feature,"validation")
+        for subject in subjects: self.validate(feature,subject)
+        if len(set(subjects))!=len(subjects): raise ValueError("Duplicate subjects")
+        with self.db.transaction() as s:
+            return s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.subject.in_(subjects))).rowcount
+
+    def subject_states(self,feature,subjects,*,default=False):
+        if type(default) is not bool: raise ValueError("Expected boolean default")
+        rows=self.subject_overrides(feature,subjects)
+        return {s:rows.get(s,default) for s in subjects}
+
+    def missing_subjects(self,feature,subjects):
+        rows=self.subject_overrides(feature,subjects)
+        return tuple(s for s in subjects if s not in rows)
+
+    def feature_summary(self,feature):
+        from sqlalchemy import func
+        self.validate(feature,"validation")
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(FeatureAssignment.enabled,func.count()).where(FeatureAssignment.feature==feature).group_by(FeatureAssignment.enabled)).all())
+        return {"enabled":counts.get(True,0),"disabled":counts.get(False,0),"total":sum(counts.values())}
+
+    def subject_summary(self,subject):
+        from sqlalchemy import func
+        self.validate("validation",subject)
+        with self.db.transaction() as s:
+            counts=dict(s.execute(select(FeatureAssignment.enabled,func.count()).where(FeatureAssignment.subject==subject).group_by(FeatureAssignment.enabled)).all())
+        return {"enabled":counts.get(True,0),"disabled":counts.get(False,0),"total":sum(counts.values())}
+
+    def feature_page(self,feature,*,after=None,limit=100,enabled=None):
+        self.validate(feature,"validation")
+        if type(limit) is not int or not 1<=limit<=100 or enabled is not None and type(enabled) is not bool: raise ValueError("Invalid page")
+        stmt=select(FeatureAssignment.subject,FeatureAssignment.enabled).where(FeatureAssignment.feature==feature)
+        if after is not None:
+            self.validate(feature,after); stmt=stmt.where(FeatureAssignment.subject>after)
+        if enabled is not None: stmt=stmt.where(FeatureAssignment.enabled==enabled)
+        with self.db.transaction() as s: rows=s.execute(stmt.order_by(FeatureAssignment.subject).limit(limit+1)).all()
+        return {"data":[{"subject":k,"enabled":v} for k,v in rows[:limit]],"next_after":rows[limit-1][0] if len(rows)>limit else None}
+
+    def compare_and_remove(self,feature,subject,expected):
+        self.validate(feature,subject)
+        if type(expected) is not bool: raise ValueError("Expected boolean")
+        with self.db.transaction() as s:
+            return s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.subject==subject,FeatureAssignment.enabled==expected)).rowcount==1
+
+    def clear_disabled(self,feature):
+        self.validate(feature,"validation")
+        with self.db.transaction() as s:
+            return s.execute(delete(FeatureAssignment).where(FeatureAssignment.feature==feature,FeatureAssignment.enabled.is_(False))).rowcount
