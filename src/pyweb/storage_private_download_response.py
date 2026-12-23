@@ -76,3 +76,51 @@ def assert_private_download(response):
     if response.headers.get("cache-control")!="private, no-store" or response.headers.get("x-content-type-options")!="nosniff" or not response.headers.get("content-disposition","").startswith("attachment;"):
         raise AssertionError("Private attachment policy failed")
     return response
+
+def private_request_headers(headers):
+    from .http_memory_range_response import response_request_headers
+    return response_request_headers(headers)
+
+def private_request_method(scope):
+    from .http_memory_range_response import response_request_method
+    return response_request_method(scope)
+
+def private_snapshot_tag(raw):
+    from .http_conditional import strong_etag
+    if type(raw) is not bytes:raise TypeError('Expected binary snapshot')
+    return strong_etag(raw)
+
+def private_attachment_response(raw,filename,*,method='GET',headers=None,maximum=1048576):
+    from .http_memory_range_response import bytes_response_private
+    from .storage_content_disposition_safe import content_disposition
+    name=validate_filename(filename)
+    response=bytes_response_private(raw,method=method,headers=headers,maximum=maximum)
+    response.headers['X-Content-Type-Options']='nosniff'
+    if response.status_code in (200,206):response.headers['Content-Disposition']=content_disposition(name)
+    return response
+
+def private_conditional_download(storage,name,*,actor,authorize,filename=None,method='GET',headers=None,max_bytes=1048576):
+    raw=read_private(storage,name,actor=actor,authorize=authorize,max_bytes=max_bytes)
+    return private_attachment_response(raw,download_filename(name,filename),method=method,headers=headers,maximum=max_bytes)
+
+def private_download_scope(storage,name,scope,*,actor,authorize,filename=None,max_bytes=1048576):
+    authorize_download(actor,name,authorize)
+    return private_conditional_download(storage,name,actor=actor,authorize=authorize,filename=filename,method=private_request_method(scope),headers=private_request_headers(scope.get('headers',())),max_bytes=max_bytes)
+
+def private_verified_attachment(storage,name,expected,*,actor,authorize,filename=None,method='GET',headers=None,max_bytes=1048576):
+    from .storage_verified_read_snapshot import authorized_snapshot
+    raw=authorized_snapshot(storage,name,expected,actor=actor,authorize=authorize,max_bytes=max_bytes)
+    return private_attachment_response(raw,download_filename(name,filename),method=method,headers=headers,maximum=max_bytes)
+
+def private_verified_scope(storage,name,expected,scope,*,actor,authorize,filename=None,max_bytes=1048576):
+    authorize_download(actor,name,authorize)
+    return private_verified_attachment(storage,name,expected,actor=actor,authorize=authorize,filename=filename,method=private_request_method(scope),headers=private_request_headers(scope.get('headers',())),max_bytes=max_bytes)
+
+def private_representation_metadata(storage,name,*,actor,authorize,max_bytes=1048576):
+    raw=read_private(storage,name,actor=actor,authorize=authorize,max_bytes=max_bytes)
+    return {'bytes':len(raw),'etag':private_snapshot_tag(raw),'accept_ranges':'bytes'}
+
+def private_attachment_check(response):
+    if response.headers.get('cache-control')!='private, no-store' or response.headers.get('x-content-type-options')!='nosniff' or response.status_code not in (200,206,304,412,416):raise AssertionError('Invalid private response policy')
+    if response.status_code in (200,206) and not response.headers.get('content-disposition','').startswith('attachment;'):raise AssertionError('Attachment required')
+    return response
