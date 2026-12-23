@@ -66,3 +66,67 @@ class OutcomeRecorder:
     def report(self):
         return {**outcome_report(tuple(self.rows)),"dropped":self.dropped}
 
+def observed_callback(name,listener,record,*,clock=monotonic):
+    from .orm_tools import sync_call
+    if not isinstance(name,str) or not name or not all(callable(v) for v in (listener,record,clock)): raise ValueError("Invalid callbacks")
+    def receive(payload):
+        start=clock();outcome="failed"
+        try:
+            result=sync_call(listener,payload);outcome="completed";return result
+        finally:
+            try: sync_call(record,validate_outcome({"event":name,"outcome":outcome,"seconds":max(0,clock()-start)}))
+            except Exception: pass
+    return receive
+
+def observed_async_callback(name,listener,record,*,clock=monotonic):
+    from inspect import isawaitable
+    if not isinstance(name,str) or not name or not all(callable(v) for v in (listener,record,clock)): raise ValueError("Invalid callbacks")
+    async def receive(payload):
+        start=clock();outcome="failed"
+        try:
+            result=listener(payload);result=await result if isawaitable(result) else result
+            outcome="completed";return result
+        finally:
+            try:
+                v=record(validate_outcome({"event":name,"outcome":outcome,"seconds":max(0,clock()-start)}))
+                if isawaitable(v): await v
+            except Exception: pass
+    return receive
+
+def listen_observed_async(events,name,listener,record,**options):
+    receive=observed_async_callback(name,listener,record,**options)
+    events.listen(name,receive)
+    return receive
+
+def outcome_percentile(rows,percentile):
+    import math
+    if type(percentile) not in (int,float) or not 0<percentile<=100: raise ValueError("Invalid percentile")
+    values=sorted(r["seconds"] for r in validate_outcomes(rows))
+    return values[math.ceil(len(values)*percentile/100)-1] if values else None
+
+def outcome_filter(rows,*,event=None,outcome=None):
+    if outcome is not None and outcome not in ("completed","failed"): raise ValueError("Invalid outcome")
+    return tuple(dict(r) for r in validate_outcomes(rows) if (event is None or r["event"]==event) and (outcome is None or r["outcome"]==outcome))
+
+def outcome_failure_rate(rows):
+    return outcome_report(rows)["failure_ratio"]
+
+def outcome_latency_report(rows):
+    rows=validate_outcomes(rows)
+    return {"mean":mean_seconds(rows),"p50":outcome_percentile(rows,50),"p95":outcome_percentile(rows,95),"maximum":max((r["seconds"] for r in rows),default=None)}
+
+def outcome_require_slo(rows,*,max_failure_rate,max_p95,minimum=1):
+    import math
+    if type(minimum) is not int or minimum<1 or type(max_failure_rate) not in (int,float) or not 0<=max_failure_rate<=1 or type(max_p95) not in (int,float) or not math.isfinite(max_p95) or max_p95<0: raise ValueError("Invalid SLO")
+    report=outcome_report(rows);p95=outcome_percentile(rows,95)
+    if report["count"]<minimum or report["failure_ratio"]>max_failure_rate or p95>max_p95: raise ValueError("Listener SLO failed")
+    return {**report,"p95":p95}
+
+def outcome_compare(before,after):
+    a,b=map(outcome_report,(before,after))
+    return {"count_change":b["count"]-a["count"],"failure_change":None if a["failure_ratio"] is None or b["failure_ratio"] is None else b["failure_ratio"]-a["failure_ratio"]}
+
+def outcome_event_latency(rows):
+    groups={}
+    for row in validate_outcomes(rows): groups.setdefault(row["event"],[]).append(row)
+    return {k:outcome_latency_report(v) for k,v in groups.items()}
