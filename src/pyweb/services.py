@@ -805,3 +805,92 @@ class Mailer:
                 smtp.starttls(context=ssl.create_default_context())
             if self.username: smtp.login(self.username,self.password)
             smtp.send_message(message)
+
+    def compose_text(self, sender, to, subject, body):
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = to
+        message["Subject"] = subject
+        message.set_content(body)
+        return message
+
+    def compose_html(self, sender, to, subject, *, text, html):
+        message = self.compose_text(sender, to, subject, text)
+        message.add_alternative(html, subtype="html")
+        return message
+
+    def add_attachment(self, message, data, filename, *, media_type='application/octet-stream'):
+        import re
+        if not isinstance(message, EmailMessage) or not isinstance(data, bytes) or len(data) > 10 * 1024 * 1024 or not isinstance(filename, str) or not 1 <= len(filename) <= 255 or any(c in "/\\\r\n\x00" or ord(c) < 32 or ord(c) == 127 for c in filename):
+            raise ValueError("Invalid attachment")
+        if not isinstance(media_type, str) or not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", media_type):
+            raise ValueError("Invalid attachment media type")
+        if len(list(message.iter_attachments())) >= 20:
+            raise ValueError("Attachment count exceeded")
+        main, sub = media_type.split("/")
+        message.add_attachment(data, maintype=main, subtype=sub, filename=filename)
+        return message
+
+    def with_reply_to(self, message, address):
+        if not isinstance(message, EmailMessage):
+            raise TypeError("Expected email message")
+        if "Reply-To" in message:
+            message.replace_header("Reply-To", address)
+        else:
+            message["Reply-To"] = address
+        return message
+
+    def with_cc(self, message, addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+            raise ValueError("Invalid CC")
+        value = ", ".join(addresses)
+        if "Cc" in message:
+            message.replace_header("Cc", value)
+        else:
+            message["Cc"] = value
+        return message
+
+    def with_bcc(self, message, addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+            raise ValueError("Invalid BCC")
+        value = ", ".join(addresses)
+        if "Bcc" in message:
+            message.replace_header("Bcc", value)
+        else:
+            message["Bcc"] = value
+        return message
+
+    def envelope_recipients(self, message):
+        from email.utils import getaddresses
+        if not isinstance(message, EmailMessage):
+            raise TypeError("Expected email message")
+        rows = [str(value) for field in ("To", "Cc", "Bcc") for value in message.get_all(field, [])]
+        return tuple(dict.fromkeys(address for _, address in getaddresses(rows) if address))
+
+    def serialize_message(self, message, *, maximum_bytes=15 * 1024 * 1024):
+        from copy import deepcopy
+        from email.policy import SMTP
+        if not isinstance(message, EmailMessage) or type(maximum_bytes) is not int or not 1 <= maximum_bytes <= 100 * 1024 * 1024:
+            raise ValueError("Invalid message serialization")
+        copy = deepcopy(message)
+        del copy["Bcc"]
+        raw = copy.as_bytes(policy=SMTP)
+        if len(raw) > maximum_bytes:
+            raise ValueError("Message exceeds byte budget")
+        return raw
+
+    def send_message(self, message, *, maximum_bytes=15 * 1024 * 1024):
+        import ssl
+        self.serialize_message(message, maximum_bytes=maximum_bytes)
+        recipients = self.envelope_recipients(message)
+        if not recipients:
+            raise ValueError("Missing recipients")
+        with smtplib.SMTP(self.host, self.port, timeout=15) as smtp:
+            if self.starttls:
+                smtp.starttls(context=ssl.create_default_context())
+            if self.username:
+                smtp.login(self.username, self.password)
+            return smtp.send_message(message, to_addrs=list(recipients))
+
+    def send_html(self, sender, to, subject, *, text, html):
+        return self.send_message(self.compose_html(sender, to, subject, text=text, html=html))
