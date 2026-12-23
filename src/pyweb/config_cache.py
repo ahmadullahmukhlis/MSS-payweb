@@ -224,3 +224,79 @@ def config_contract_report(config,rules):
 
 def config_checked_load(root,rules,*,cached=True):
     return config_require_contract(Config.load(root,cached=cached),rules)
+
+
+def config_nullable_rule(rule):
+    if not callable(rule):
+        raise TypeError("Expected rule")
+    from .orm_tools import sync_call
+    return lambda value: value is None or sync_call(rule, value) is True
+
+
+def config_all_rules(*rules):
+    if not 1 <= len(rules) <= 32 or any(not callable(rule) for rule in rules):
+        raise ValueError("Invalid rule composition")
+    from .orm_tools import sync_call
+    return lambda value: all(sync_call(rule, value) is True for rule in rules)
+
+
+def config_any_rule(*rules):
+    if not 1 <= len(rules) <= 32 or any(not callable(rule) for rule in rules):
+        raise ValueError("Invalid rule composition")
+    from .orm_tools import sync_call
+    return lambda value: any(sync_call(rule, value) is True for rule in rules)
+
+
+def config_not_rule(rule):
+    if not callable(rule):
+        raise TypeError("Expected rule")
+    from .orm_tools import sync_call
+    return lambda value: sync_call(rule, value) is False
+
+
+def config_text_length_rule(minimum, maximum):
+    if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 1048576:
+        raise ValueError("Invalid text bounds")
+    return lambda value: isinstance(value, str) and minimum <= len(value) <= maximum
+
+
+def config_text_bytes_rule(maximum):
+    if type(maximum) is not int or not 0 <= maximum <= 1048576:
+        raise ValueError("Invalid byte budget")
+    return lambda value: isinstance(value, str) and len(value.encode("utf-8")) <= maximum
+
+
+def config_array_rule(item_rule, *, minimum=0, maximum=1000):
+    if not callable(item_rule) or type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 10000:
+        raise ValueError("Invalid array contract")
+    from .orm_tools import sync_call
+    return lambda value: isinstance(value, list) and minimum <= len(value) <= maximum and all(sync_call(item_rule, item) is True for item in value)
+
+
+def config_object_rule(rules, *, allow_extra=False):
+    if not isinstance(rules, dict) or len(rules) > 500 or any(not isinstance(k, str) or not k or not callable(v) for k, v in rules.items()) or type(allow_extra) is not bool:
+        raise ValueError("Invalid object contract")
+    checked = dict(rules)
+    from .orm_tools import sync_call
+    def validate(value):
+        return isinstance(value, dict) and set(checked) <= set(value) and (allow_extra or set(checked) == set(value)) and all(sync_call(rule, value[key]) is True for key, rule in checked.items())
+    return validate
+
+
+def config_unique_array_rule(*, maximum=1000):
+    if type(maximum) is not int or not 0 <= maximum <= 1000:
+        raise ValueError("Invalid array budget")
+    def validate(value):
+        return isinstance(value, list) and len(value) <= maximum and all(
+            not any(type(item) is type(previous) and item == previous for previous in value[:index])
+            for index, item in enumerate(value))
+    return validate
+
+
+def config_finite_number_rule(minimum, maximum):
+    import math
+    def finite(value):
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    if not finite(minimum) or not finite(maximum) or minimum > maximum:
+        raise ValueError("Invalid number bounds")
+    return lambda value: finite(value) and minimum <= value <= maximum
