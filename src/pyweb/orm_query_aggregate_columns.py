@@ -8,3 +8,56 @@ def aggregate_columns(statement, fields):
             raise ValueError("Invalid aggregate")
         expressions.append(getattr(func,operation)(source.c[field]).label(alias))
     return select(*expressions)
+
+def aggregate_distinct_count(statement,field):
+    source=statement.subquery()
+    if field not in source.c: raise ValueError("Unknown field")
+    return select(func.count(func.distinct(source.c[field])).label("count"))
+
+def aggregate_row_count(statement):
+    return select(func.count().label("count")).select_from(statement.subquery())
+
+def aggregate_grouped(statement,groups,fields):
+    source=statement.subquery()
+    if not isinstance(groups,(list,tuple)) or not 1<=len(groups)<=20 or len(set(groups))!=len(groups) or any(g not in source.c for g in groups) or not isinstance(fields,dict) or not 1<=len(fields)<=50 or set(groups)&fields.keys(): raise ValueError("Invalid group contract")
+    expressions=[]
+    for alias,(field,op) in fields.items():
+        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or op not in ("sum","avg","min","max","count"): raise ValueError("Invalid aggregate")
+        expressions.append(getattr(func,op)(source.c[field]).label(alias))
+    return select(*(source.c[g] for g in groups),*expressions).group_by(*(source.c[g] for g in groups))
+
+def aggregate_grouped_rows(session,statement,groups,fields,*,maximum=1000):
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid row budget")
+    result=session.execute(aggregate_grouped(statement,groups,fields).limit(maximum+1)).mappings()
+    try:
+        rows=result.all()
+        if len(rows)>maximum: raise ValueError("Group budget exceeded")
+        return [dict(r) for r in rows]
+    finally: result.close()
+
+def aggregate_summary(session,statement,fields):
+    return dict(session.execute(aggregate_columns(statement,fields)).mappings().one())
+
+def aggregate_null_counts(statement,fields):
+    source=statement.subquery()
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=50 or len(set(fields))!=len(fields) or any(k not in source.c for k in fields): raise ValueError("Invalid fields")
+    return select(*[(func.count()-func.count(source.c[k])).label(k) for k in fields])
+
+def aggregate_group_counts(statement,fields):
+    source=statement.subquery()
+    if not isinstance(fields,(list,tuple)) or not fields or len(fields)>20 or len(set(fields))!=len(fields) or "count" in fields or any(k not in source.c for k in fields): raise ValueError("Invalid group fields")
+    return select(*(source.c[k] for k in fields),func.count().label("count")).group_by(*(source.c[k] for k in fields))
+
+def aggregate_minmax(statement,field):
+    return aggregate_columns(statement,{"minimum":(field,"min"),"maximum":(field,"max")})
+
+def aggregate_nonnull_fraction(session,statement,field):
+    source=statement.subquery()
+    if field not in source.c: raise ValueError("Unknown field")
+    a,b=session.execute(select(func.count(source.c[field]),func.count()).select_from(source)).one()
+    return a/b if b else None
+
+def aggregate_group_threshold(statement,groups,fields,alias,minimum):
+    grouped=aggregate_grouped(statement,groups,fields).subquery()
+    if alias not in fields: raise ValueError("Unknown aggregate alias")
+    return select(grouped).where(grouped.c[alias]>=minimum)
