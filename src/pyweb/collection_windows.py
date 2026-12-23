@@ -138,3 +138,51 @@ def window_first(items,size,*,stride=1,partial=False):
 
 def window_last(items,size,*,stride=1,partial=False):
     return window_transform(items,size,lambda row:row[-1],stride=stride,partial=partial)
+
+def window_variance(items,size,**options):
+    from statistics import pvariance
+    return window_transform(items,size,pvariance,**options)
+
+def window_stddev(items,size,**options):
+    from statistics import pstdev
+    return window_transform(items,size,pstdev,**options)
+
+def window_difference(items,size,**options):
+    return window_transform(items,size,lambda row:row[-1]-row[0],**options)
+
+def window_product(items,size,**options):
+    from math import prod
+    return window_transform(items,size,prod,**options)
+
+def window_frequencies(items,size,**options):
+    from collections import Counter
+    return window_transform(items,size,lambda row:dict(Counter(row)),**options)
+
+def window_quantile(items,size,q,**options):
+    import math
+    if type(q) not in (int,float) or not math.isfinite(q) or not 0<=q<=1: raise ValueError("Invalid quantile")
+    def calculate(row):
+        values=sorted(row); pos=(len(values)-1)*q; lo=int(pos); hi=math.ceil(pos)
+        return values[lo] if lo==hi else values[lo]+(values[hi]-values[lo])*(pos-lo)
+    return window_transform(items,size,calculate,**options)
+
+def window_weighted_average(items,weights,**options):
+    import math
+    if not isinstance(weights,(list,tuple)) or not 1<=len(weights)<=10000 or any(type(w) not in (int,float) or not math.isfinite(w) or w<0 for w in weights) or not sum(weights): raise ValueError("Invalid weights")
+    weights=tuple(weights)
+    def calculate(row):
+        active=weights[:len(row)]
+        if not sum(active): raise ValueError("Zero window weight")
+        return sum(v*w for v,w in zip(row,active))/sum(active)
+    return window_transform(items,len(weights),calculate,**options)
+
+def window_sorted(items,size,*,reverse=False,**options):
+    if type(reverse) is not bool: raise TypeError("Invalid order")
+    return window_transform(items,size,lambda row:tuple(sorted(row,reverse=reverse)),**options)
+
+def window_monotonic(items,size,*,strict=False,**options):
+    if type(strict) is not bool: raise TypeError("Invalid policy")
+    return window_transform(items,size,lambda row:all(a<b if strict else a<=b for a,b in zip(row,row[1:])),**options)
+
+def window_changes(items,size,**options):
+    return window_transform(items,size,lambda row:sum(a!=b for a,b in zip(row,row[1:])),**options)
