@@ -1,0 +1,113 @@
+"""Transactional extensions using the existing session and CSRF guards."""
+from .session_flash import SessionFlash,FlashEntry
+from .json_serialization import json_equal
+from .orm_tools import sync_call
+from fastapi import HTTPException
+from collections.abc import Mapping
+from dataclasses import dataclass
+import json
+
+@dataclass(frozen=True)
+class FlashChange:
+    name:str
+    expected:object
+    value:object=None
+    remove:bool=False
+
+class TransactionalFlash(SessionFlash):
+    def transition_plan(self,changes):
+        if not isinstance(changes,(list,tuple)) or not 1<=len(changes)<=32 or any(not isinstance(c,FlashChange) or type(c.remove) is not bool for c in changes):
+            raise ValueError("Invalid flash change batch")
+        self._selection([c.name for c in changes])
+        result=[];total=0
+        for c in changes:
+            expected=self._encode_value(c.expected)
+            replacement=None if c.remove else self._encode_value(c.value)
+            total+=len(expected.encode("utf-8"))+(0 if replacement is None else len(replacement.encode("utf-8")))
+            if total>32768:raise ValueError("Flash batch exceeds budget")
+            result.append((c.name,json.loads(expected),replacement))
+        return tuple(result)
+
+    def compare_batch(self,request,changes):
+        plan=self.transition_plan(changes)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            selected=[]
+            for name,expected,replacement in plan:
+                row=s.get(FlashEntry,self._key(sid,name))
+                if row is None or not json_equal(json.loads(row.value),expected):return False
+                selected.append((row,replacement))
+            for row,replacement in selected:
+                if replacement is None:s.delete(row)
+                else:row.value=replacement
+            return True
+
+    def require_batch(self,request,changes):
+        if not self.compare_batch(request,changes):raise HTTPException(409,"Flash state changed",headers={"Cache-Control":"no-store"})
+        return True
+
+    def delete_if_equal(self,request,name,expected):
+        return self.compare_batch(request,[FlashChange(name,expected,remove=True)])
+
+    def replace_if_equal(self,request,expected,replacements):
+        if not isinstance(expected,Mapping) or not isinstance(replacements,Mapping) or expected.keys()!=replacements.keys():raise ValueError("Expected matching flash keys")
+        return self.compare_batch(request,[FlashChange(name,expected[name],value) for name,value in replacements.items()])
+
+    def put_all_if_missing(self,request,values):
+        if not isinstance(values,Mapping):raise ValueError("Expected flash values")
+        names=self._selection(list(values))
+        encoded={name:self._encode_value(values[name]) for name in names}
+        if sum(len(v.encode("utf-8")) for v in encoded.values())>32768:raise ValueError("Flash batch exceeds budget")
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            keys={name:self._key(sid,name) for name in names}
+            if any(s.get(FlashEntry,key) is not None for key in keys.values()):return False
+            s.add_all([FlashEntry(key=keys[name],session_id=sid,value=encoded[name]) for name in names])
+            return True
+
+    def pull_all_present(self,request,names):
+        if request.method!="GET":raise HTTPException(405,"Flash reads require GET")
+        names=self._selection(names)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            rows={name:s.get(FlashEntry,self._key(sid,name)) for name in names}
+            if any(row is None for row in rows.values()):return None
+            result={name:json.loads(row.value) for name,row in rows.items()}
+            if sum(len(row.value.encode("utf-8")) for row in rows.values())>32768:raise ValueError("Flash batch exceeds budget")
+            for row in rows.values():s.delete(row)
+            return result
+
+    def pull_when(self,request,names,condition):
+        if request.method!="GET":raise HTTPException(405,"Flash reads require GET")
+        if not callable(condition):raise TypeError("Expected condition")
+        names=self._selection(names)
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            rows={name:s.get(FlashEntry,self._key(sid,name)) for name in names}
+            if any(row is None for row in rows.values()):return None
+            if sum(len(row.value.encode("utf-8")) for row in rows.values())>32768:raise ValueError("Flash batch exceeds budget")
+            values={name:json.loads(row.value) for name,row in rows.items()}
+            # Callback is trusted application code; it receives a separate snapshot.
+            if sync_call(condition,json.loads(json.dumps(values))) is not True:return None
+            for row in rows.values():s.delete(row)
+            return values
+
+    def rename_if_missing(self,request,source,destination):
+        self._selection([source,destination])
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            a,b=self._key(sid,source),self._key(sid,destination)
+            row=s.get(FlashEntry,a)
+            if row is None or s.get(FlashEntry,b) is not None:return False
+            s.add(FlashEntry(key=b,session_id=sid,value=row.value));s.delete(row)
+            return True
+
+    def copy_if_missing(self,request,source,destination):
+        self._selection([source,destination])
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request,write=True)
+            a,b=self._key(sid,source),self._key(sid,destination)
+            row=s.get(FlashEntry,a)
+            if row is None or s.get(FlashEntry,b) is not None:return False
+            s.add(FlashEntry(key=b,session_id=sid,value=row.value))
+            return True
