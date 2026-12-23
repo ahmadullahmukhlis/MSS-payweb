@@ -55,3 +55,51 @@ def show_drill(source,key_file,workspace,*,as_json=False,stream=None):
         for key,value in result.items():print(key.replace("_"," ").capitalize()+": "+str(value),file=stream)
         print("Application-level recovery testing remains required.",file=stream)
     return 0 if result["passed"] else 1
+
+def validate_drill_report(report):
+    import math
+    required={'backend','bundle_authenticated','restore_integrity_verified','table_count','foreign_key_violations','passed','elapsed_seconds','application_recovery_verified'}
+    if not isinstance(report,dict) or set(report)!=required or report['backend']!='sqlite':raise ValueError('Invalid drill report')
+    if any(type(report[k]) is not bool for k in ('bundle_authenticated','restore_integrity_verified','passed','application_recovery_verified')) or any(type(report[k]) is not int or report[k]<0 for k in ('table_count','foreign_key_violations')):raise ValueError('Invalid drill evidence')
+    t=report['elapsed_seconds']
+    if type(t) not in (int,float) or not math.isfinite(t) or t<0 or report['passed']!=(report['bundle_authenticated'] and report['restore_integrity_verified'] and report['foreign_key_violations']==0):raise ValueError('Invalid drill outcome')
+    return dict(report)
+
+def drill_policy(*,minimum_tables=1,maximum_seconds=300):
+    import math
+    if type(minimum_tables) is not int or minimum_tables<0 or type(maximum_seconds) not in (int,float) or not math.isfinite(maximum_seconds) or maximum_seconds<=0:raise ValueError('Invalid drill policy')
+    return {'minimum_tables':minimum_tables,'maximum_seconds':maximum_seconds}
+
+def drill_failures(report,**options):
+    r=validate_drill_report(report);p=drill_policy(**options)
+    return tuple(k for k,failed in [('integrity',not r['passed']),('tables',r['table_count']<p['minimum_tables']),('duration',r['elapsed_seconds']>p['maximum_seconds'])] if failed)
+
+def drill_gate_report(report,**options):
+    failures=drill_failures(report,**options)
+    return {'passed':not failures,'failures':failures,'application_verified':report['application_recovery_verified']}
+
+def require_drill_gate(report,**options):
+    result=drill_gate_report(report,**options)
+    if not result['passed']:raise RuntimeError('Recovery drill gate failed')
+    return result
+
+def drill_compare(before,after):
+    a,b=map(validate_drill_report,(before,after))
+    return {'table_delta':b['table_count']-a['table_count'],'violation_delta':b['foreign_key_violations']-a['foreign_key_violations'],'duration_delta':b['elapsed_seconds']-a['elapsed_seconds'],'regressed':a['passed'] and not b['passed']}
+
+def drill_report_digest(report):
+    import hashlib
+    return hashlib.sha256(json.dumps(validate_drill_report(report),sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
+def drill_evidence_document(report):
+    return {'report':validate_drill_report(report),'sha256':drill_report_digest(report)}
+
+def verify_drill_evidence(document):
+    import hmac
+    if not isinstance(document,dict) or set(document)!={'report','sha256'} or not isinstance(document['sha256'],str) or not document['sha256'].isascii() or not hmac.compare_digest(document['sha256'],drill_report_digest(document['report'])):raise ValueError('Drill evidence mismatch')
+    return validate_drill_report(document['report'])
+
+def run_gated_drill(source,key_file,workspace,**policy):
+    drill_policy(**policy)
+    result=recovery_drill(source,key_file,workspace)
+    return {'evidence':drill_evidence_document(result),'gate':drill_gate_report(result,**policy)}

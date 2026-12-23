@@ -56,9 +56,69 @@ class RecordingMailer:
         if not any(x.body==expected for x in self.matching(recipient=recipient,subject=subject)):raise AssertionError("Unexpected email body")
 
     def assert_sequence(self,*expected):
-        if tuple((x.recipient,x.subject) for x in self.messages)!=expected:raise AssertionError("Unexpected mail sequence")
+        if len(expected)==1 and not isinstance(expected[0],RecordedMail) and not (isinstance(expected[0],tuple) and len(expected[0])==2 and all(isinstance(v,str) for v in expected[0])):
+            return assert_message_sequence(self,expected[0])
+        if all(isinstance(row,RecordedMail) for row in expected):
+            return assert_message_sequence(self,expected)
+        return assert_recipient_sequence(self,expected)
 
     def drain(self):
         result=tuple(self.messages)
         self.reset()
         return result
+
+def assert_message_sequence(mailer,expected):
+    rows=tuple(islice(expected,mailer.limit+1))
+    if len(rows)>mailer.limit or any(not isinstance(row,RecordedMail) for row in rows): raise ValueError("Invalid message sequence")
+    if mailer.snapshot()!=rows: raise AssertionError("Unexpected mail sequence")
+    return rows
+
+def assert_recipient_sequence(mailer,expected):
+    rows=tuple(islice(expected,mailer.limit+1))
+    if len(rows)>mailer.limit or any(not isinstance(row,(tuple,list)) or len(row)!=2 or any(not isinstance(v,str) for v in row) for row in rows): raise ValueError("Invalid sequence")
+    if tuple((m.recipient,m.subject) for m in mailer.snapshot())!=tuple(map(tuple,rows)): raise AssertionError("Unexpected recipient sequence")
+    return rows
+
+def mail_checkpoint(mailer):
+    return len(mailer.snapshot())
+
+def mail_since(mailer,checkpoint):
+    rows=mailer.snapshot()
+    if type(checkpoint) is not int or not 0<=checkpoint<=len(rows): raise ValueError("Invalid checkpoint")
+    return rows[checkpoint:]
+
+def mail_assert_count_since(mailer,checkpoint,count):
+    if type(count) is not int or count<0: raise ValueError("Invalid count")
+    rows=mail_since(mailer,checkpoint)
+    if len(rows)!=count: raise AssertionError("Unexpected new mail count")
+    return rows
+
+def mail_assert_unique(mailer,*,by=('recipient','subject')):
+    if not isinstance(by,(list,tuple)) or not by or len(set(by))!=len(by) or any(k not in ("sender","recipient","subject","body") for k in by): raise ValueError("Invalid fields")
+    rows=tuple(tuple(getattr(m,k) for k in by) for m in mailer.snapshot())
+    if len(set(rows))!=len(rows): raise AssertionError("Duplicate mail")
+    return True
+
+def mail_assert_body_contains(mailer,recipient,text):
+    if not isinstance(text,str) or not text: raise ValueError("Expected text")
+    rows=tuple(m for m in mailer.matching(recipient=recipient) if text in m.body)
+    if not rows: raise AssertionError("Missing message body text")
+    return rows
+
+def mail_assert_no_body_text(mailer,text):
+    if not isinstance(text,str) or not text: raise ValueError("Expected text")
+    if any(text in m.body for m in mailer.snapshot()): raise AssertionError("Forbidden body text")
+    return True
+
+def mail_recipient_counts(mailer):
+    from collections import Counter
+    return dict(Counter(m.recipient for m in mailer.snapshot()))
+
+def mail_capture_scope(mailer):
+    from contextlib import contextmanager
+    @contextmanager
+    def scope():
+        start=mail_checkpoint(mailer);capture=[]
+        try: yield capture
+        finally: capture.extend(mail_since(mailer,start))
+    return scope()
