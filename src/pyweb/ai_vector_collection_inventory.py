@@ -47,3 +47,49 @@ def require_inventory_limit(counts,maximum):
     if type(maximum) is not int or maximum<0:raise ValueError("Invalid limit")
     if inventory_total(counts)>maximum:raise ValueError("Record capacity exceeded")
     return counts
+
+def collection_scope(names,*,maximum=1000):
+    from itertools import islice
+    if isinstance(names,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid scope')
+    rows=tuple(islice(names,maximum+1))
+    if len(rows)>maximum or any(not isinstance(n,str) or not 1<=len(n)<=120 for n in rows) or len(set(rows))!=len(rows):raise ValueError('Invalid scope')
+    return rows
+
+def authorized_collection_scope(names,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=collection_scope(names)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n) is not True for n in rows):raise PermissionError('Collection inventory denied')
+    return rows
+
+def authorized_collection_inventory(db,names,*,actor,authorize):
+    rows=authorized_collection_scope(names,actor=actor,authorize=authorize)
+    return collection_inventory(db,allowed=rows,limit=1000)
+
+def collection_limits(counts,limits):
+    rows=validate_inventory(counts)
+    if not isinstance(limits,dict) or limits.keys()!=rows.keys() or any(type(v) is not int or v<0 for v in limits.values()):raise ValueError('Invalid collection limits')
+    return dict(limits)
+
+def collection_headroom(counts,limits):
+    caps=collection_limits(counts,limits)
+    return {k:max(0,caps[k]-counts[k]) for k in caps}
+
+def collection_over_capacity(counts,limits):
+    caps=collection_limits(counts,limits)
+    return {k:counts[k]-caps[k] for k in caps if counts[k]>caps[k]}
+
+def collection_require_capacity(counts,limits):
+    if collection_over_capacity(counts,limits):raise ValueError('Collection quota exceeded')
+    return counts
+
+def collection_projected_counts(counts,additions):
+    rows=validate_inventory(counts)
+    if not isinstance(additions,dict) or not additions.keys()<=rows.keys() or any(type(v) is not int or v<0 for v in additions.values()):raise ValueError('Invalid additions')
+    return {k:v+additions.get(k,0) for k,v in rows.items()}
+
+def collection_admit_additions(counts,limits,additions):
+    return collection_require_capacity(collection_projected_counts(counts,additions),limits)
+
+def collection_capacity_report(counts,limits):
+    caps=collection_limits(counts,limits)
+    return {'counts':dict(counts),'limits':caps,'headroom':collection_headroom(counts,caps),'over_capacity':collection_over_capacity(counts,caps),'total':inventory_total(counts)}
