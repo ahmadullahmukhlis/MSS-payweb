@@ -45,3 +45,8 @@ def test_empty_and_text(tmp_path):
         assert list(rows)==[]
     with external_sort(["é","b","a"],chunk_size=1,scratch=tmp_path) as rows:
         assert list(rows)==["a","b","é"]
+
+
+def test_fluent_lazy_collection(tmp_path):
+    with LazyCollection(iter([3,1,2])).external_sort(chunk_size=1,scratch=tmp_path) as rows:
+        assert list(rows)==[1,2,3]

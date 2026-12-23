@@ -1046,3 +1046,8 @@ class LazyCollection:
         """Return a bounded uniform sample without replacement in source order."""
         from .collection_bounded_selection import reservoir_items
         return Collection(reservoir_items(self, count, rng=rng, max_items=max_items))
+
+    def external_sort(self, **options):
+        """Return a context manager yielding a disk-backed sorted iterator."""
+        from .collection_external_sort import external_sort
+        return external_sort(self, **options)
