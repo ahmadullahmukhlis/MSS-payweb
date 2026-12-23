@@ -204,6 +204,51 @@ class RolePolicy:
     def authorize(self,roles,ability):
         if not self.allows(roles,ability):raise PermissionError("Role permission denied")
 
+    def known_roles(self, roles):
+        if not isinstance(roles, (tuple, list)) or len(roles) > 1000 or any(not isinstance(r, str) or not r for r in roles):
+            raise ValueError("Invalid role selection")
+        return tuple(dict.fromkeys(r for r in roles if self.known_role(r)))
+
+    def unknown_roles(self, roles):
+        if not isinstance(roles, (tuple, list)) or len(roles) > 1000 or any(not isinstance(r, str) or not r for r in roles):
+            raise ValueError("Invalid role selection")
+        return tuple(dict.fromkeys(r for r in roles if not self.known_role(r)))
+
+    def require_known_roles(self, roles):
+        if self.unknown_roles(roles):
+            raise PermissionError("Unknown role")
+        return tuple(roles)
+
+    def all_abilities(self):
+        return frozenset(ability for abilities in self.permissions.values() for ability in abilities)
+
+    def common_abilities(self, roles):
+        roles = self.require_known_roles(roles)
+        return frozenset.intersection(*(self.permissions[r] for r in roles)) if roles else frozenset()
+
+    def exclusive_abilities(self, role):
+        if not self.known_role(role):
+            raise KeyError(role)
+        other = frozenset(ability for key, abilities in self.permissions.items() if key != role for ability in abilities)
+        return self.permissions[role] - other
+
+    def ability_sources(self, roles, ability):
+        if not isinstance(ability, str) or not ability:
+            raise ValueError("Invalid ability")
+        return tuple(r for r in self.require_known_roles(roles) if ability in self.permissions[r])
+
+    def with_role(self, role, abilities):
+        return RolePolicy({**self.permissions, role: abilities})
+
+    def without_roles(self, roles):
+        roles = self.require_known_roles(roles)
+        return RolePolicy({r: abilities for r, abilities in self.permissions.items() if r not in roles})
+
+    def compare_role_sets(self, before, after):
+        a, b = self.abilities(self.require_known_roles(before)), self.abilities(self.require_known_roles(after))
+        return {"granted": b-a, "revoked": a-b, "retained": a & b}
+
+
 class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send):
