@@ -1,33 +1,84 @@
+const fieldName=/^[A-Za-z_][A-Za-z0-9_]{0,79}$/;
+const encoder=new TextEncoder();
+
+async function readErrors(response,limit){
+  const type=response.headers.get("Content-Type")?.split(";",1)[0].trim().toLowerCase();
+  if(type!=="application/json" || !response.body) throw Error("Invalid validation response");
+  const declared=response.headers.get("Content-Length");
+  if(declared!==null && (!/^[0-9]{1,20}$/.test(declared)||Number(declared)>limit))
+    throw Error("Validation response too large");
+  const reader=response.body.getReader();
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  let total=0, text="";
+  try{
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      total+=value.byteLength;
+      if(total>limit)throw Error("Validation response too large");
+      text+=decoder.decode(value,{stream:true});
+    }
+    text+=decoder.decode();
+    return JSON.parse(text);
+  }catch(error){
+    await reader.cancel().catch(()=>{});
+    throw error;
+  }finally{
+    reader.releaseLock();
+  }
+}
+
 export class Preview {
-  constructor(path,{headers=()=>({}),request=globalThis.fetch,delay=250}={}) {
+  constructor(path,{headers=()=>({}),request=globalThis.fetch,delay=250,maxResponseBytes=65536,maxErrors=200}={}) {
     if(typeof path!=="string" || !/^\/[A-Za-z0-9/_-]+$/.test(path) || path.startsWith("//")) throw Error("Invalid path");
     if(!Number.isInteger(delay)||delay<0||delay>5000) throw Error("Invalid delay");
-    this.path=path;this.headers=headers;this.request=request;this.delay=delay;this.serial=0;this.controller=null;
+    if(typeof headers!=="function"||typeof request!=="function")throw Error("Invalid callbacks");
+    if(!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw Error("Invalid response budget");
+    if(!Number.isInteger(maxErrors)||maxErrors<1||maxErrors>1000)throw Error("Invalid error budget");
+    this.path=path;this.headers=headers;this.request=request;this.delay=delay;
+    this.maxResponseBytes=maxResponseBytes;this.maxErrors=maxErrors;
+    this.serial=0;this.controller=null;
   }
-  cancel(){this.serial++;this.controller?.abort();}
+  cancel(){this.serial++;this.controller?.abort();this.controller=null;}
   async validate(data,fields){
-    if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length||fields.some(k=>typeof k!=="string"||!/^([A-Za-z_][A-Za-z0-9_]{0,79})$/.test(k)))throw Error("Invalid fields");
-    const body=JSON.stringify(data);
-    if(typeof body!=="string"||new TextEncoder().encode(body).length>32768)throw Error("Invalid data");
+    if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length||fields.some(k=>typeof k!=="string"||!fieldName.test(k)))throw Error("Invalid fields");
+    if(data===null||typeof data!=="object"||Array.isArray(data))throw Error("Invalid data");
+    const selected=[...fields];
+    const body=JSON.stringify(data,(_key,value)=>{
+      if(typeof value==="number"&&!Number.isFinite(value))throw Error("Invalid number");
+      return value;
+    });
+    if(typeof body!=="string"||encoder.encode(body).length>32768)throw Error("Invalid data");
     this.cancel();const serial=this.serial;const controller=new AbortController();this.controller=controller;
-    await new Promise(resolve=>setTimeout(resolve,this.delay));
+    if(this.delay){
+      await new Promise(resolve=>{
+        const finish=()=>{clearTimeout(timer);controller.signal.removeEventListener("abort",finish);resolve();};
+        const timer=setTimeout(finish,this.delay);
+        controller.signal.addEventListener("abort",finish,{once:true});
+      });
+    }
     if(serial!==this.serial)return null;
     try {
-      const res=await this.request(this.path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",signal:controller.signal,
-      headers:{...this.headers(),"Content-Type":"application/json","Accept":"application/json","Precognition":"true","Precognition-Validate-Only":fields.join(",")},body});
+      const headers=new Headers(this.headers());
+      for(const [key,value] of Object.entries({"Content-Type":"application/json","Accept":"application/json","Precognition":"true","Precognition-Validate-Only":selected.join(",")}))headers.set(key,value);
+      const res=await this.request(this.path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",signal:controller.signal,headers,body});
       if(serial!==this.serial)return null;
       if(res.status===204&&res.headers.get("Precognition-Success")==="true")return {errors:{}};
       if(res.status!==422)throw Error("Validation unavailable");
-      const result=await res.json();
+      const result=await readErrors(res,this.maxResponseBytes);
       if(serial!==this.serial)return null;
-      if(!result.errors||typeof result.errors!=="object"||Array.isArray(result.errors))throw Error("Invalid validation response");
+      if(!result||!result.errors||typeof result.errors!=="object"||Array.isArray(result.errors))throw Error("Invalid validation response");
       const errors=Object.create(null);
+      let count=0;
       for(const [key,value] of Object.entries(result.errors)){
-        if(!fields.includes(key)&&!fields.some(f=>key.startsWith(f+".")))continue;
-        if(!Array.isArray(value)||value.some(v=>typeof v!=="string"))throw Error("Invalid errors");
+        if(!selected.includes(key)&&!selected.some(f=>key.startsWith(f+".")))continue;
+        if(key.length>512||!Array.isArray(value)||value.some(v=>typeof v!=="string"||v.length>2048))throw Error("Invalid errors");
+        count+=value.length;
+        if(count>this.maxErrors)throw Error("Too many validation errors");
         errors[key]=value;
       }
       return {errors};
     }catch(error){if(serial!==this.serial||controller.signal.aborted)return null;throw error;}
+    finally{if(this.controller===controller)this.controller=null;}
   }
 }
