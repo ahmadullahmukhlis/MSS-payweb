@@ -123,6 +123,68 @@ class FormRequest:
             return {k:v for k,v in result.items() if k not in keys}
         return selected
 
+
+    def validate_batch(self,rows,*,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(tuple,list)) or len(rows)>maximum:
+            raise ValueError("Invalid validation batch")
+        return tuple(self.validate(row) for row in rows)
+
+    def batch_results(self,rows,*,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(tuple,list)) or len(rows)>maximum:
+            raise ValueError("Invalid validation batch")
+        return tuple(self.validation_result(row) for row in rows)
+
+    def batch_errors(self,rows,*,maximum=100):
+        return {i:r["errors"] for i,r in enumerate(self.batch_results(rows,maximum=maximum)) if not r["valid"]}
+
+    def authorized_batch(self,user,request,rows,*,maximum=100):
+        self.authorize(user,request)
+        return self.validate_batch(rows,maximum=maximum)
+
+    def validate_required(self,data,*keys):
+        if not keys or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys):
+            raise ValueError("Invalid required fields")
+        values=self.validate(data)
+        missing=[k for k in dict.fromkeys(keys) if k not in values]
+        if missing:
+            raise ValidationError({k:["Field is required."] for k in missing})
+        return {k:values[k] for k in keys}
+
+    def validate_transform(self,data,transforms):
+        from .orm_tools import sync_call
+        if not isinstance(transforms,Mapping) or len(transforms)>100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in transforms.items()):
+            raise ValueError("Invalid field transforms")
+        result=self.validate(data)
+        if not set(transforms)<=result.keys():
+            raise KeyError("Unknown validated field")
+        return {k:sync_call(transforms[k],deepcopy(v)) if k in transforms else v for k,v in result.items()}
+
+    def validate_cross(self,data,rules):
+        return form_cross_validate(self,data,rules)
+
+    def authorized_cross(self,user,request,data,rules):
+        self.authorize(user,request)
+        return self.validate_cross(data,rules)
+
+    async def resolve_cross(self,user,request,rules):
+        values=await self.resolve(user,request)
+        errors=await run_in_threadpool(form_cross_errors,values,rules)
+        if errors:
+            raise HTTPException(422,detail={"message":"Validation failed","errors":errors},headers={"Cache-Control":"no-store"})
+        return values
+
+    def dependency_required(self,current_user,*keys):
+        if not keys or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or not callable(current_user):
+            raise ValueError("Invalid required dependency")
+        async def selected(request:Request,user=Depends(current_user)):
+            values=await self.resolve(user,request)
+            missing=[k for k in dict.fromkeys(keys) if k not in values]
+            if missing:
+                raise HTTPException(422,detail={"message":"Validation failed","errors":{k:["Field is required."] for k in missing}},headers={"Cache-Control":"no-store"})
+            return {k:values[k] for k in keys}
+        return selected
+
+
 def form_rule_registry(rules):
     if not isinstance(rules,dict) or not 1<=len(rules)<=100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in rules.items()):raise ValueError("Invalid rule registry")
     return dict(rules)
