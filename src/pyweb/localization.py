@@ -307,6 +307,59 @@ class Translator:
                     "complete":not coverage["missing"] and not mismatches and (not require_no_extra or not coverage["extra"])}
             return result
 
+    def fallback_chain(self, locale=None):
+        language = self._locale(self.fallback if locale is None else locale)
+        return tuple(dict.fromkeys((language, language.split("-")[0], self.fallback)))
+
+    def coverage_ratio(self, locale, *, reference=None):
+        report = self.coverage(locale, reference=reference)
+        return report["translated"] / report["expected"] if report["expected"] else 1.0
+
+    def unchanged_keys(self, locale, *, reference=None):
+        reference = self.fallback if reference is None else reference
+        with self._lock:
+            a, b = self.catalog(reference), self.catalog(locale)
+            return tuple(sorted(k for k in a.keys() & b.keys() if a[k] == b[k]))
+
+    def changed_keys(self, locale, *, reference=None):
+        reference = self.fallback if reference is None else reference
+        with self._lock:
+            a, b = self.catalog(reference), self.catalog(locale)
+            return tuple(sorted(k for k in a.keys() & b.keys() if a[k] != b[k]))
+
+    def empty_keys(self, locale):
+        return tuple(sorted(k for k, v in self.catalog(locale).items() if not v.strip()))
+
+    def union_keys(self, locales):
+        names = self._selected_locales(locales)
+        with self._lock:
+            return tuple(sorted({key for locale in names for key in self.catalog(locale)}))
+
+    def key_locales(self, key, locales):
+        if not isinstance(key, str) or not key:
+            raise ValueError("Invalid translation key")
+        with self._lock:
+            return tuple(name for name in self._selected_locales(locales) if key in self.catalog(name))
+
+    def catalog_digest(self, locale):
+        import hashlib
+        data = json.dumps(dict(self.catalog(locale)), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+    def key_usage_report(self, keys, *, locale=None):
+        keys = self._selected_keys(keys)
+        language = self._locale(self.fallback if locale is None else locale)
+        with self._lock:
+            return {key: {"source": (source := self.source_locale(key, locale=language)), "fallback": source is not None and source != language, "missing": source is None} for key in keys}
+
+    def get_with_parameters(self, entries, *, locale=None):
+        from collections.abc import Mapping
+        if not isinstance(entries, Mapping) or len(entries) > 256 or any(not isinstance(k, str) or not k or not isinstance(v, Mapping) or "locale" in v or "key" in v or any(not isinstance(p, str) for p in v) for k, v in entries.items()):
+            raise ValueError("Invalid translation entries")
+        with self._lock:
+            return {key: self.get(key, locale=locale, **params) for key, params in entries.items()}
+
+
     def choice(self, key, count, *, locale=None, rule=None, **parameters):
         """Resolve flat catalog plural keys using a locale-aware category rule.
 
