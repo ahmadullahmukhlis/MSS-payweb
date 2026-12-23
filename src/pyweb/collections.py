@@ -899,3 +899,119 @@ class LazyCollection:
                 break
             result = sync_call(callback, result, item)
         return result
+
+    def drop_last(self, count=1):
+        """Stream all but the final count items using bounded lookahead."""
+        from collections import deque
+        count = _count(count)
+        def generate():
+            buffer = deque()
+            for item in self:
+                buffer.append(item)
+                if len(buffer) > count:
+                    yield buffer.popleft()
+        return LazyCollection(generate())
+
+    def take_last(self, count):
+        """Keep only the final count items of a finite stream."""
+        from collections import deque
+        count = _count(count)
+        def generate():
+            if count:
+                yield from deque(self, maxlen=count)
+        return LazyCollection(generate())
+
+    def distinct_consecutive(self, key=None):
+        """Collapse adjacent equal keys without retaining all previously seen keys."""
+        select = _selector(key)
+        def generate():
+            first = True
+            previous = None
+            for item in self:
+                marker = select(item)
+                if first or marker != previous:
+                    yield item
+                first, previous = False, marker
+        return LazyCollection(generate())
+
+    def interleave(self, *sources):
+        """Round-robin across sources, removing exhausted iterators."""
+        from collections import deque
+        def generate():
+            active = deque(iter(s) for s in (self, *sources))
+            while active:
+                source = active.popleft()
+                try:
+                    item = next(source)
+                except StopIteration:
+                    continue
+                yield item
+                active.append(source)
+        return LazyCollection(generate())
+
+    def merge_sorted(self, *sources, key=None, descending=False):
+        """Merge already sorted streams with one item of lookahead per input."""
+        from heapq import merge
+        if type(descending) is not bool:
+            raise TypeError("Expected boolean direction")
+        return LazyCollection(merge(self, *sources, key=_selector(key), reverse=descending))
+
+    def repeat_each(self, count):
+        """Repeat each streamed item count times before advancing the source."""
+        from itertools import repeat
+        count = _count(count)
+        return LazyCollection(chain.from_iterable(repeat(item, count) for item in self) if count else ())
+
+    def step_between(self, callback):
+        """Insert a computed value between each adjacent pair of source items."""
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        def generate():
+            iterator = iter(self)
+            try:
+                previous = next(iterator)
+            except StopIteration:
+                return
+            yield previous
+            for item in iterator:
+                yield sync_call(callback, previous, item)
+                yield item
+                previous = item
+        return LazyCollection(generate())
+
+    def batch_exact(self, size):
+        """Yield fixed-size batches; reject a partial trailing batch."""
+        size = _count(size, positive=True)
+        def generate():
+            for batch in self.chunk(size):
+                if len(batch) != size:
+                    raise ValueError("Incomplete final batch")
+                yield batch
+        return LazyCollection(generate())
+
+    def running_extrema(self, key=None):
+        """Yield the lowest and highest original items observed so far."""
+        select = _selector(key)
+        def generate():
+            first = True
+            for item in self:
+                marker = select(item)
+                if first:
+                    low = high = item
+                    lo = hi = marker
+                    first = False
+                else:
+                    if marker < lo:
+                        low, lo = item, marker
+                    if marker > hi:
+                        high, hi = item, marker
+                yield low, high
+        return LazyCollection(generate())
+
+    def consume(self, count=None):
+        """Discard up to count items (or exhaust a finite source) and return consumed count."""
+        if count is not None:
+            count = _count(count)
+        source = self if count is None else islice(self, count)
+        return sum(1 for _ in source)
