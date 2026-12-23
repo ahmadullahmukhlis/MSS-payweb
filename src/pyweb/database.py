@@ -640,3 +640,94 @@ class Database:
 
     def dispose(self):
         self.engine.dispose()
+
+    def scalars(self, statement, parameters=None, *, maximum=1000):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid result budget")
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {}).scalars()
+            try:
+                rows=list(islice(result,maximum+1))
+            finally:
+                result.close()
+            if len(rows)>maximum:
+                raise ValueError("Result budget exceeded")
+            return rows
+
+    def bounded_rows(self, statement, parameters=None, *, maximum=1000):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid result budget")
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {}).mappings()
+            try:
+                rows=[dict(row) for row in islice(result,maximum+1)]
+            finally:
+                result.close()
+            if len(rows)>maximum:
+                raise ValueError("Result budget exceeded")
+            return rows
+
+    def sole_row(self, statement, parameters=None):
+        with self.transaction() as session:
+            return dict(session.execute(statement,parameters or {}).mappings().one())
+
+    def sole_row_or_none(self, statement, parameters=None):
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {}).mappings().one_or_none()
+            return None if result is None else dict(result)
+
+    def has_rows(self, statement, parameters=None):
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {})
+            try:
+                return result.first() is not None
+            finally:
+                result.close()
+
+    def execute_transaction(self, operations):
+        from collections.abc import Mapping
+        if not isinstance(operations,(list,tuple)) or not 1<=len(operations)<=100 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[1],Mapping) for item in operations):
+            raise ValueError("Invalid transaction operations")
+        with self.transaction() as session:
+            return tuple(session.execute(stmt,dict(params)).rowcount for stmt,params in operations)
+
+    def run_sequence(self, callbacks):
+        from .orm_tools import sync_call
+        if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(fn) for fn in callbacks):
+            raise ValueError("Invalid transaction callbacks")
+        with self.transaction() as session:
+            return tuple(sync_call(fn,session) for fn in callbacks)
+
+    def rollback_preview(self, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        with self.Session() as session:
+            transaction=session.begin()
+            try:
+                result=sync_call(callback,session)
+                session.flush()
+                if not transaction.is_active:
+                    raise RuntimeError("Callback must not end the transaction")
+                return result
+            finally:
+                if transaction.is_active:
+                    transaction.rollback()
+
+    def execute_expect(self, statement, parameters=None, *, expected=1):
+        if type(expected) is not int or expected<0:
+            raise ValueError("Invalid expected row count")
+        with self.transaction() as session:
+            count=session.execute(statement,parameters or {}).rowcount
+            if count!=expected:
+                raise ValueError("Unexpected affected row count")
+            return count
+
+    def scalar_map(self, statements):
+        from collections.abc import Mapping
+        if not isinstance(statements,Mapping) or not 1<=len(statements)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,(list,tuple)) or len(v)!=2 or not isinstance(v[1],Mapping) for k,v in statements.items()):
+            raise ValueError("Invalid statement mapping")
+        with self.transaction() as session:
+            return {key:session.execute(stmt,dict(params)).scalar_one() for key,(stmt,params) in statements.items()}
