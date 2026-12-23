@@ -318,6 +318,97 @@ class Leases:
         finally: self.release(key,owner)
 
 
+
+    def owns_many(self,owners):
+        if not isinstance(owners,dict) or len(owners)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()):
+            raise ValueError("Invalid lease identities")
+        from sqlalchemy import or_
+        if not owners:
+            return {}
+        with self.db.transaction() as s:
+            filters=[(Lease.key==k)&(Lease.owner==o) for k,o in owners.items()]
+            found=set(s.scalars(select(Lease.key).where(Lease.expires>int(time.time()),or_(*filters))))
+        return {k:k in found for k in owners}
+
+    def require_owner(self,key,owner):
+        if not self.owns(key,owner):
+            raise PermissionError("Lease ownership lost")
+        return True
+
+    def remaining_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid lease selection")
+        with self.db.transaction() as s:
+            now=int(time.time())
+            rows=dict(s.execute(select(Lease.key,Lease.expires).where(Lease.key.in_(keys))).all())
+        return {k:max(0,rows.get(k,now)-now) for k in keys}
+
+    def free_keys(self,keys):
+        return tuple(k for k,locked in self.locked_many(keys).items() if not locked)
+
+    def held_keys(self,keys):
+        return tuple(k for k,locked in self.locked_many(keys).items() if locked)
+
+    def active_page(self,*,after="",limit=100):
+        if not isinstance(after,str) or len(after)>255 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid lease page")
+        with self.db.transaction() as s:
+            rows=s.execute(select(Lease.key,Lease.expires).where(Lease.key>after,Lease.expires>int(time.time())).order_by(Lease.key).limit(limit+1)).all()
+        return {"items":{k:e for k,e in rows[:limit]},"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
+
+    def holding(self,key,ttl):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            owner=self.acquire(key,ttl)
+            if owner is None:
+                raise RuntimeError("Lease unavailable")
+            try:
+                yield owner
+            finally:
+                self.release(key,owner)
+        return scope()
+
+    def holding_many(self,keys,ttl):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            owners=self.acquire_many(keys,ttl)
+            if owners is None:
+                raise RuntimeError("Lease unavailable")
+            try:
+                yield dict(owners)
+            finally:
+                self.release_many(owners)
+        return scope()
+
+    def run_if_all_acquired(self,keys,ttl,callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        owners=self.acquire_many(keys,ttl)
+        if owners is None:
+            return False,None
+        try:
+            return True,sync_call(callback,dict(owners))
+        finally:
+            self.release_many(owners)
+
+    def renew_all(self,owners,ttl):
+        if not isinstance(owners,dict) or not 1<=len(owners)<=100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()) or type(ttl) is not int or not 1<=ttl<=86400:
+            raise ValueError("Invalid lease renewal")
+        now=int(time.time())
+        try:
+            with self.db.transaction() as s:
+                for key in sorted(owners):
+                    stmt=update(Lease).where(Lease.key==key,Lease.owner==owners[key],Lease.expires>now).values(expires=now+ttl)
+                    if s.execute(stmt).rowcount!=1:
+                        raise _LeaseUnavailable()
+            return True
+        except _LeaseUnavailable:
+            return False
+
+
 class _LeaseUnavailable(Exception):
     pass
 
