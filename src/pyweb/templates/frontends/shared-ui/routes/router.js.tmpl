@@ -1,0 +1,4 @@
+import { uiConfig } from '../mss-config.js';
+export function routeHash(name){if(!Object.hasOwn(uiConfig.routes,name))throw Error('Unknown route');const segment=uiConfig.routes[name];if(typeof segment!=='string'||!/^[-a-zA-Z0-9_/]+$/.test(segment)||segment.startsWith('/'))throw Error('Invalid route segment');return '#/'+segment;}
+export function resolveRoute(hash){return Object.keys(uiConfig.routes).find(name=>routeHash(name)===hash);}
+export function navigate(name,replace=false){const hash=routeHash(name);if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);}

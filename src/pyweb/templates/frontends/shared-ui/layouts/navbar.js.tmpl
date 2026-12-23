@@ -1,0 +1,15 @@
+import { uiConfig } from '../mss-config.js';
+import { el as e, action as btn } from '../core/dom.js';
+export function createNavbar(shell,user,view='dashboard'){
+ const top=e('header');top.className='mss-topbar';const read=key=>{try{return localStorage.getItem(key);}catch{return null;}};const write=(key,val)=>{try{localStorage.setItem(key,val);}catch{}};
+ shell.classList.toggle('mss-collapsed',read('mss-sidebar')==='collapsed');
+ const mobile=()=>matchMedia('(max-width:1024px)').matches;
+ const toggle=btn('☰',()=>{if(mobile()){shell.classList.toggle('mss-drawer-open');}else{shell.classList.toggle('mss-collapsed');write('mss-sidebar',shell.classList.contains('mss-collapsed')?'collapsed':'expanded');}sync();});
+ toggle.setAttribute('aria-label','Toggle navigation');toggle.setAttribute('aria-controls','mss-sidebar');
+ const overlay=btn('',()=>{shell.classList.remove('mss-drawer-open');sync();});overlay.className='mss-drawer-overlay';overlay.setAttribute('aria-label','Close navigation');shell.append(overlay);
+ function sync(){toggle.setAttribute('aria-expanded',String(mobile()?shell.classList.contains('mss-drawer-open'):!shell.classList.contains('mss-collapsed')));overlay.hidden=!shell.classList.contains('mss-drawer-open');}sync();shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&shell.classList.contains('mss-drawer-open')){shell.classList.remove('mss-drawer-open');sync();toggle.focus();}});
+ const crumb=e('nav','Home / '+(view==='components'?'Components':'Dashboard'));crumb.setAttribute('aria-label','Breadcrumb');
+ shell.classList.toggle('mss-dark',read('mss-theme')==='dark');const theme=btn('Switch theme',()=>{const dark=shell.classList.toggle('mss-dark');theme.setAttribute('aria-pressed',String(dark));write('mss-theme',dark?'dark':'light');});theme.setAttribute('aria-pressed',String(shell.classList.contains('mss-dark')));
+ const profile=e('details');profile.className='mss-profile';const summary=e('summary');const avatar=e('span',user.email.slice(0,2).toUpperCase());avatar.className='mss-avatar';summary.append(avatar,e('span','Account'));const content=e('div');content.className='mss-profile-menu';content.append(e('strong',user.email),btn('Security settings',()=>{profile.open=false;shell.querySelector('[data-mss-security]')?.click();}),btn('Sign out',()=>{profile.open=false;shell.querySelector('[data-mss-logout]')?.click();}));profile.append(summary,content);
+ top.append(toggle,crumb,theme);if(uiConfig.multilingual){shell.dir=read('mss-direction')||shell.dir;top.append(btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';write('mss-direction',shell.dir);}));}top.append(profile);return top;
+}

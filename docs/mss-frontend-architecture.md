@@ -1,0 +1,2 @@
+# Modular MSS frontend
+The seven npm starters share public/core, layouts, routes and pages. The entry workspace coordinates state; the controller handles authentication, the HTTP service handles requests, the router handles URL navigation, and page modules create reusable form and table components. Existing mss-ui modules remain available at their public URLs. The shared renderer is not yet seven separate native framework implementations. English remains the default and multilingual is optional. Reference layout access returned 404; exact visual matching is not verified.

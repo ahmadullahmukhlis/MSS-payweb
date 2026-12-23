@@ -1,0 +1,5 @@
+import { uiConfig } from '../mss-config.js';
+import { el as e } from '../core/dom.js';
+export function createFooter(){
+ const footer=e('footer',uiConfig.brand+' · Application workspace');footer.className='mss-footer';return footer;
+}

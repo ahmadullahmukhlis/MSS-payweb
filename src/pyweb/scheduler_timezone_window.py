@@ -59,3 +59,63 @@ class ExecutionWindow:
 
     def with_hours(self,start,end):
         return ExecutionWindow(self.zone.key,start,end,weekdays=self.days)
+
+def wall_candidates(zone,day,clock):
+    from datetime import timezone
+    if not isinstance(zone,ZoneInfo) or not isinstance(clock,time) or clock.tzinfo is not None: raise ValueError('Invalid wall time')
+    wall=datetime.combine(day,clock)
+    values=set()
+    for fold in (0,1):
+        candidate=wall.replace(tzinfo=zone,fold=fold).astimezone(timezone.utc)
+        if candidate.astimezone(zone).replace(tzinfo=None)==wall: values.add(candidate)
+    return tuple(sorted(values))
+
+def resolve_wall(zone,day,clock,*,ambiguous='earliest',nonexistent='skip'):
+    if ambiguous not in ('earliest','latest','raise') or nonexistent not in ('skip','raise'): raise ValueError('Invalid DST policy')
+    values=wall_candidates(zone,day,clock)
+    if not values:
+        if nonexistent=='raise': raise ValueError('Nonexistent wall time')
+        return None
+    if len(values)>1 and ambiguous=='raise': raise ValueError('Ambiguous wall time')
+    return values[-1] if ambiguous=='latest' else values[0]
+
+def window_bounds(window,day,*,ambiguous='earliest',nonexistent='skip'):
+    from datetime import timedelta
+    if day.weekday() not in window.days: return None
+    start=resolve_wall(window.zone,day,window.start,ambiguous=ambiguous,nonexistent=nonexistent)
+    end=resolve_wall(window.zone,day+timedelta(days=int(window.crosses_midnight())),window.end,ambiguous=ambiguous,nonexistent=nonexistent)
+    return (start,end) if start is not None and end is not None and start<end else None
+
+def window_intervals(window,start_day,days,**policy):
+    from datetime import timedelta
+    if type(days) is not int or not 1<=days<=366: raise ValueError('Invalid interval budget')
+    return tuple(v for i in range(days) if (v:=window_bounds(window,start_day+timedelta(days=i),**policy)) is not None)
+
+def window_next_open(window,instant,*,days=14,**policy):
+    local=window.local_instant(instant)
+    return next((a for a,b in window_intervals(window,local.date(),days,**policy) if a>instant),None)
+
+def window_current_interval(window,instant,**policy):
+    from datetime import timedelta
+    local=window.local_instant(instant)
+    return next((v for v in window_intervals(window,local.date()-timedelta(days=1),2,**policy) if v[0]<=instant<v[1]),None)
+
+def window_next_close(window,instant,**policy):
+    v=window_current_interval(window,instant,**policy)
+    return None if v is None else v[1]
+
+def window_duration(window,day,**policy):
+    v=window_bounds(window,day,**policy)
+    return 0 if v is None else (v[1]-v[0]).total_seconds()
+
+def window_remaining(window,instant,**policy):
+    end=window_next_close(window,instant,**policy)
+    return 0 if end is None else (end-instant).total_seconds()
+
+def window_overlap(window,start,end,*,days=366,**policy):
+    from datetime import timedelta
+    local=window.local_instant(start);window.local_instant(end)
+    if end<=start: raise ValueError('Invalid range')
+    span=(window.local_instant(end).date()-local.date()).days+2
+    if span>days: raise ValueError('Range budget exceeded')
+    return tuple((max(a,start),min(b,end)) for a,b in window_intervals(window,local.date()-timedelta(days=1),span,**policy) if max(a,start)<min(b,end))

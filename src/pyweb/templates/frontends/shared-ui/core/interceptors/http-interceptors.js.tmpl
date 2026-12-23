@@ -1,0 +1,3 @@
+export class HttpError extends Error{constructor(status,message){super(message);this.name='HttpError';this.status=status;}}
+export function requestHeaders(body,token){const headers=new Headers({Accept:'application/json'});if(body!==undefined)headers.set('Content-Type','application/json');if(token)headers.set('Authorization','Bearer '+token);return headers;}
+export async function unwrapResponse(response){if(!response.ok){const data=await response.json().catch(()=>null);throw new HttpError(response.status,typeof data?.detail==='string'?data.detail:'Request failed ('+response.status+')');}return response.status===204?undefined:response.json();}
