@@ -48,3 +48,48 @@ class ProjectContext:
     def snapshot(self, app, *, route_names=()):
         return {"packages": self.roster(), "routes": frontend_routes(app, names=route_names),
                 "documentation": self.docs()}
+
+    def package_names(self):
+        return tuple(sorted(set(self.packages)))
+
+    def document_names(self):
+        return tuple(self.docs())
+
+    def document_sizes(self):
+        return {k:len(v.encode('utf-8')) for k,v in self.docs().items()}
+
+    def document_digests(self):
+        import hashlib
+        return {k:hashlib.sha256(v.encode('utf-8')).hexdigest() for k,v in self.docs().items()}
+
+    def require_packages(self):
+        roster=self.roster()
+        if any(v is None for v in roster.values()):raise LookupError('Configured distribution unavailable')
+        return roster
+
+    def select_documents(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>32 or len(set(names))!=len(names) or not set(names)<=set(self.documents):raise ValueError('Document selection outside allowlist')
+        return ProjectContext(self.root,packages=self.packages,documents=names)
+
+    def select_packages(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>64 or len(set(names))!=len(names) or not set(names)<=set(self.packages):raise ValueError('Package selection outside allowlist')
+        return ProjectContext(self.root,packages=names,documents=self.documents)
+
+    def snapshot_bytes(self,app,*,route_names=(),maximum=262144):
+        import json
+        if type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError('Invalid context budget')
+        from itertools import islice
+        names=tuple(islice(route_names,101))
+        if len(names)>100:raise ValueError('Too many routes')
+        rows={'packages':self.roster(),'routes':frontend_routes(app,names=names) if names else {},'documentation':self.docs()}
+        raw=json.dumps(rows,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode('utf-8')
+        if len(raw)>maximum:raise ValueError('Context exceeds budget')
+        return raw
+
+    def snapshot_digest(self,app,**options):
+        import hashlib
+        return hashlib.sha256(self.snapshot_bytes(app,**options)).hexdigest()
+
+    def context_report(self):
+        roster=self.roster();sizes=self.document_sizes()
+        return {'packages':len(roster),'missing_packages':tuple(k for k,v in roster.items() if v is None),'documents':len(sizes),'documentation_bytes':sum(sizes.values())}
