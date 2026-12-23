@@ -130,3 +130,111 @@ class AsyncPipeline:
     def compose(self,other):
         if not isinstance(other,AsyncPipeline): raise TypeError('Expected AsyncPipeline')
         return self.append(*other.steps)
+
+    def validate(self, predicate, *, message="Pipeline validation failed"):
+        if not callable(predicate) or not isinstance(message, str):
+            raise TypeError("Invalid validation contract")
+        async def step(value, proceed):
+            if await _invoke(predicate, value) is not True:
+                raise ValueError(message)
+            return await proceed(value)
+        return self.append(step)
+
+    def stop_if(self, predicate, fallback):
+        if not callable(predicate) or not callable(fallback):
+            raise TypeError("Expected callbacks")
+        async def step(value, proceed):
+            decision = await _invoke(predicate, value)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean")
+            return await _invoke(fallback, value) if decision else await proceed(value)
+        return self.append(step)
+
+    def tap_result(self, callback):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        async def step(value, proceed):
+            result = await proceed(value)
+            await _invoke(callback, result)
+            return result
+        return self.append(step)
+
+    def on_error(self, callback):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        async def step(value, proceed):
+            try:
+                return await proceed(value)
+            except Exception as exc:
+                await _invoke(callback, exc)
+                raise
+        return self.append(step)
+
+    def ensure(self, callback):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        async def step(value, proceed):
+            try:
+                return await proceed(value)
+            finally:
+                await _invoke(callback, value)
+        return self.append(step)
+
+    def branch(self, predicate, yes, no):
+        if not callable(predicate) or not isinstance(yes, AsyncPipeline) or not isinstance(no, AsyncPipeline):
+            raise TypeError("Invalid branch")
+        async def step(value, proceed):
+            decision = await _invoke(predicate, value)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean")
+            return await (yes if decision else no).run(value, proceed)
+        return self.append(step)
+
+    def substitute(self, old, new):
+        if not callable(old) or not callable(new):
+            raise TypeError("Expected middleware")
+        if not any(step is old for step in self.steps):
+            raise LookupError("Middleware not found")
+        return AsyncPipeline(tuple(new if step is old else step for step in self.steps))
+
+    def insert_at(self, index, middleware):
+        if type(index) is not int or not 0 <= index <= len(self.steps):
+            raise ValueError("Invalid middleware position")
+        return AsyncPipeline(self.steps[:index] + (middleware,) + self.steps[index:])
+
+    async def run_concurrent(self, values, destination, *, concurrency=4, maximum=100):
+        """Run bounded jobs concurrently, preserving input order and cancelling siblings on failure."""
+        import asyncio
+        if type(maximum) is not int or not 1 <= maximum <= 1000 or type(concurrency) is not int or not 1 <= concurrency <= 64:
+            raise ValueError("Invalid concurrency budget")
+        if not callable(destination):
+            raise TypeError("Expected destination")
+        items = tuple(islice(values, maximum + 1))
+        if len(items) > maximum:
+            raise ValueError("Pipeline batch exceeds budget")
+        semaphore = asyncio.Semaphore(concurrency)
+        async def invoke(item):
+            async with semaphore:
+                return await self.run(item, destination)
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(invoke(item)) for item in items]
+        return tuple(task.result() for task in tasks)
+
+    async def run_until(self, values, destination, predicate, *, maximum=100):
+        """Process sequentially until the result satisfies a strict boolean predicate."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid batch budget")
+        if not callable(destination) or not callable(predicate):
+            raise TypeError("Expected callbacks")
+        results = []
+        for index, item in enumerate(islice(values, maximum + 1)):
+            if index == maximum:
+                raise ValueError("Pipeline batch exceeds budget")
+            result = await self.run(item, destination)
+            results.append(result)
+            decision = await _invoke(predicate, result)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean")
+            if decision:
+                break
+        return tuple(results)
