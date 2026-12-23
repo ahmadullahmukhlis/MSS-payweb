@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .database import Model,Query
+from .resource_tables import TableContract
 
 def _path(path):
     if not isinstance(path,str) or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",path):
@@ -30,11 +31,13 @@ def register_controller(router,controller,*,path,mode,current_user):
         router.add_api_route(path+suffix,handler,methods=[method],name=path.strip("/").replace("/",".")+"."+action,dependencies=[Depends(authenticated)])
     return router
 
-def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize):
-    """Explicitly authorized CRUD for the generated integer-ID/name model."""
+def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None):
+    """Authorized CRUD with an explicit, configurable table field contract."""
     path=_path(path)
     if not isinstance(model,type) or not issubclass(model,Model) or not all(callable(x) for x in (current_user,scope,authorize)):
         raise TypeError("Model, authentication, row scope and policy required")
+    contract=contract or TableContract()
+    contract.check_model(model,store_schema,update_schema)
     router=APIRouter(prefix=path)
     def permit(user,action,resource=None):
         if user is None:raise HTTPException(401,"Authentication required")
@@ -48,16 +51,16 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         row=scoped(session,user,request).where_key(identity).first()
         if row is None:raise HTTPException(404,"Resource not found")
         return row
-    def view(row):return {"id":row.id,"name":row.name}
+    def view(row):return contract.serialize(row)
     name=path.strip("/").replace("/",".")
     @router.get("",name=name+".index")
     def index(request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"view_any")
-        return {"data":[view(row) for row in scoped(session,user,request).order_by("id").limit(100).get()]}
+        return contract.list(scoped(session,user,request),request.query_params)
     @router.post("",name=name+".store",status_code=201)
     def store(request:Request,payload:store_schema,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"create",payload)
-        row=model.create(session,name=payload.name)
+        row=model.create(session,**contract.values(payload,creating=True))
         find(session,user,request,row.id)
         return view(row)
     @router.get("/{id}",name=name+".show")
@@ -72,7 +75,8 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         if user is None:raise HTTPException(401,"Authentication required")
         row=find(session,user,request,id)
         permit(user,"update",row)
-        row.name=payload.name
+        for field,value in contract.values(payload,creating=False).items():
+            setattr(row,field,value)
         session.flush()
         find(session,user,request,id)
         return view(row)
