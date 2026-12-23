@@ -17,3 +17,49 @@ def query_budget(db,actor,route,authorize,*,threshold=20,minutes=60,now=None):
             RequestEntry.recorded<=stamp,RequestEntry.incomplete.is_(False))).one()
     return {"requests":count,"queries":int(total or 0),"maximum":maximum,"over_budget":int(over or 0),
             "average":round(total/count,2) if count else None}
+
+def validate_route_budgets(budgets,*,limit=100):
+    if type(limit) is not int or not 1<=limit<=500 or not isinstance(budgets,dict) or len(budgets)>limit: raise ValueError('Invalid route selection')
+    if any(not isinstance(r,str) or not 1<=len(r)<=255 or type(t) is not int or not 0<=t<=1000000 for r,t in budgets.items()): raise ValueError('Invalid route budget')
+    return dict(budgets)
+
+def authorize_budget_routes(actor,budgets,authorize):
+    if actor is None or not callable(authorize): raise PermissionError('Route diagnostics denied')
+    values=validate_route_budgets(budgets)
+    if any(authorize(actor,r) is not True for r in values): raise PermissionError('Route diagnostics denied')
+    return values
+
+def query_budget_batch(db,actor,budgets,authorize,*,minutes=60,now=None):
+    values=authorize_budget_routes(actor,budgets,authorize)
+    stamp=int(time.time()) if now is None else now
+    return {r:query_budget(db,actor,r,authorize,threshold=t,minutes=minutes,now=stamp) for r,t in values.items()}
+
+def budget_violation_rate(report):
+    n=report['requests'];over=report['over_budget']
+    if type(n) is not int or type(over) is not int or not 0<=over<=n: raise ValueError('Invalid report')
+    return over/n if n else None
+
+def budget_health(report,*,maximum_rate=.05,minimum_requests=1):
+    if type(maximum_rate) not in (int,float) or not 0<=maximum_rate<=1 or type(minimum_requests) is not int or minimum_requests<1: raise ValueError('Invalid health policy')
+    rate=budget_violation_rate(report)
+    return None if report['requests']<minimum_requests else rate<=maximum_rate
+
+def budget_rank(reports):
+    return tuple(sorted(reports,key=lambda r:(-reports[r]['over_budget'],-reports[r]['queries'],r)))
+
+def budget_totals(reports):
+    rows=tuple(reports.values()); requests=sum(r['requests'] for r in rows); queries=sum(r['queries'] for r in rows); over=sum(r['over_budget'] for r in rows)
+    return {'requests':requests,'queries':queries,'over_budget':over,'average':queries/requests if requests else None,'violation_rate':over/requests if requests else None}
+
+def budget_regression(baseline,current):
+    old=budget_violation_rate(baseline); new=budget_violation_rate(current)
+    return {'rate_delta':None if old is None or new is None else new-old,'average_delta':None if baseline['average'] is None or current['average'] is None else current['average']-baseline['average']}
+
+def budget_require_healthy(reports,**policy):
+    bad=tuple(r for r,v in reports.items() if budget_health(v,**policy) is False)
+    if bad: raise RuntimeError('Query budget violations: '+', '.join(bad))
+    return reports
+
+def query_budget_audit(db,actor,budgets,authorize,*,minutes=60,now=None,maximum_rate=.05,minimum_requests=1):
+    reports=query_budget_batch(db,actor,budgets,authorize,minutes=minutes,now=now)
+    return {'routes':reports,'totals':budget_totals(reports),'rank':budget_rank(reports),'health':{r:budget_health(v,maximum_rate=maximum_rate,minimum_requests=minimum_requests) for r,v in reports.items()}}

@@ -78,3 +78,59 @@ def admin_router(service,current_user):
         if not 1<=identity<2**63:raise HTTPException(422,"Invalid resource identity")
         return service.detail(user,name,identity)
     return router
+
+def authorized_resource(service,user,name,operation='list'):
+    if user is None:raise HTTPException(401,'Authentication required')
+    resource=service.resources.get(name)
+    if resource is None or resource.authorize(user,'list') is not True or resource.authorize(user,operation) is not True:raise HTTPException(404,'Resource unavailable')
+    return resource
+
+def resource_fields(resource,fields=None):
+    if fields is None:return resource.fields
+    if isinstance(fields,str):raise ValueError('Expected fields')
+    fields=tuple(fields)
+    if not fields or len(set(fields))!=len(fields) or not set(fields)<=set(resource.fields):raise ValueError('Invalid projection')
+    return fields
+
+def resource_predicates(resource,user):
+    predicate=resource.scope(user)
+    if predicate is None or type(predicate) is bool:raise HTTPException(403,'Row scope required')
+    return (predicate,resource.model.deleted_at.is_(None)) if hasattr(resource.model,'deleted_at') else (predicate,)
+
+def resource_projection_statement(resource,user,fields=None):
+    fields=resource_fields(resource,fields)
+    return select(resource.pk,*[getattr(resource.model,f) for f in fields]).where(*resource_predicates(resource,user))
+
+def resource_count(service,user,name):
+    from sqlalchemy import func
+    resource=authorized_resource(service,user,name)
+    with service.db.transaction() as s:return s.scalar(select(func.count()).select_from(resource.model).where(*resource_predicates(resource,user)))
+
+def resource_project_page(service,user,name,*,fields=None,after=0,limit=20):
+    resource=authorized_resource(service,user,name);fields=resource_fields(resource,fields)
+    if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid page')
+    stmt=resource_projection_statement(resource,user,fields).where(resource.pk>after).order_by(resource.pk).limit(limit+1)
+    with service.db.transaction() as s:rows=s.execute(stmt).all()
+    return {'data':[{'id':r[0],'fields':dict(zip(fields,r[1:]))} for r in rows[:limit]],'next_after':rows[limit-1][0] if len(rows)>limit else None}
+
+def resource_identity_selection(identities,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=500:raise ValueError('Invalid maximum')
+    rows=tuple(islice(identities,maximum+1))
+    if len(rows)>maximum or any(type(v) is not int or not 1<=v<2**63 for v in rows):raise ValueError('Invalid identities')
+    return tuple(dict.fromkeys(rows))
+
+def resource_project_many(service,user,name,identities,*,fields=None,maximum=100):
+    resource=authorized_resource(service,user,name,'view');fields=resource_fields(resource,fields);ids=resource_identity_selection(identities,maximum=maximum)
+    if not ids:return []
+    with service.db.transaction() as s:rows=s.execute(resource_projection_statement(resource,user,fields).where(resource.pk.in_(ids))).all()
+    by={r[0]:{'id':r[0],'fields':dict(zip(fields,r[1:]))} for r in rows}
+    return [by[i] for i in ids if i in by]
+
+def resource_require_many(service,user,name,identities,*,fields=None,maximum=100):
+    ids=resource_identity_selection(identities,maximum=maximum);rows=resource_project_many(service,user,name,ids,fields=fields,maximum=maximum)
+    if len(ids)!=len(rows):raise HTTPException(404,'Record unavailable')
+    return rows
+
+def resource_inventory_counts(service,user):
+    return [{**row,'count':resource_count(service,user,row['name'])} for row in service.list_resources(user)]
