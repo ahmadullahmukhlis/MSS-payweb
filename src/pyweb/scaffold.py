@@ -30,6 +30,10 @@ def frontend(root, kind, install=False):
     if target.exists():
         raise ValueError('frontend already exists')
     for name, content in template_files('frontends', kind).items():
+        if '__MSS_LOGO_DATA__' in content:
+            import base64
+            logo = Path(__file__).parent / 'templates/livewire_starter/mss-logo.png'
+            content = content.replace('__MSS_LOGO_DATA__', 'data:image/png;base64,' + base64.b64encode(logo.read_bytes()).decode('ascii'))
         write(target, name, content)
     if install:
         print('Installing frontend dependencies with npm...', flush=True)

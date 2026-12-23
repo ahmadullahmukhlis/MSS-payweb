@@ -8,7 +8,7 @@ export class App {
   status = signal('Ready');
   busy = signal(false);
   mode = signal<'login' | 'register'>('login');
-  email = ''; password = ''; private token = '';
+  email = ''; password = ''; filter = ''; showPassword = false; private token = '';
   async check() { try { this.status.set((await api.health()).status); } catch(e) { this.status.set(String(e)); } }
   async submit() {
     this.busy.set(true);
