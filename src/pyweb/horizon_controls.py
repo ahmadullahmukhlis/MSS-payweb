@@ -28,3 +28,95 @@ def controls_router(db,current_user,authorize):
         except PermissionError:raise HTTPException(403,"Worker selection unavailable") from None
         except RuntimeError:raise HTTPException(409,"Worker fleet changed") from None
     return router
+
+class WorkerStateConflict(RuntimeError):
+    """A worker's desired state or liveness changed."""
+
+def worker_selection(identities):
+    if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i) for i in identities) or len(set(identities))!=len(identities):
+        raise ValueError("Invalid worker selection")
+    return tuple(sorted(identities))
+
+def worker_transition_plan(changes):
+    if not isinstance(changes,dict):
+        raise ValueError("Expected worker changes")
+    ids=worker_selection(list(changes))
+    result=[]
+    for identity in ids:
+        values=changes[identity]
+        if not isinstance(values,(list,tuple)) or len(values)!=2 or any(type(v) is not bool for v in values):
+            raise ValueError("Invalid worker transition")
+        result.append((identity,*values))
+    return tuple(result)
+
+def worker_authorized_plan(actor,changes,authorize):
+    from .orm_tools import sync_call
+    rows=worker_transition_plan(changes)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,i,"pause" if target else "resume") is not True for i,expected,target in rows):
+        raise PermissionError("Worker selection unavailable")
+    return rows
+
+def compare_worker_states(db,actor,changes,authorize,*,now=None):
+    rows=worker_authorized_plan(actor,changes,authorize)
+    stamp=int(time.time()) if now is None else now
+    if type(stamp) is not int or not 0<=stamp<2**63:
+        raise ValueError("Invalid time")
+    try:
+        with db.transaction() as s:
+            for identity,expected,target in rows:
+                stmt=update(Worker).where(Worker.id==identity,Worker.state!="stopped",Worker.expires>stamp,Worker.paused.is_(expected)).values(paused=target)
+                if s.execute(stmt).rowcount!=1:
+                    raise WorkerStateConflict("Worker state changed")
+        return True
+    except WorkerStateConflict:
+        return False
+
+def require_worker_states(db,actor,changes,authorize,**options):
+    if not compare_worker_states(db,actor,changes,authorize,**options):
+        raise WorkerStateConflict("Worker state changed")
+    return True
+
+def pause_running_workers(db,actor,identities,authorize,**options):
+    return compare_worker_states(db,actor,{i:(False,True) for i in worker_selection(identities)},authorize,**options)
+
+def resume_paused_workers(db,actor,identities,authorize,**options):
+    return compare_worker_states(db,actor,{i:(True,False) for i in worker_selection(identities)},authorize,**options)
+
+def worker_transition_summary(changes):
+    rows=worker_transition_plan(changes)
+    return {"workers":len(rows),"pause":sum(target and not expected for _,expected,target in rows),"resume":sum(expected and not target for _,expected,target in rows),"unchanged":sum(expected==target for _,expected,target in rows)}
+
+def worker_state_snapshot(db,actor,identities,authorize,*,now=None):
+    from .orm_tools import sync_call
+    ids=worker_selection(identities)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,i,"read") is not True for i in ids):
+        raise PermissionError("Worker selection unavailable")
+    stamp=int(time.time()) if now is None else now
+    if type(stamp) is not int or stamp<0:
+        raise ValueError("Invalid time")
+    with db.transaction() as s:
+        rows=s.execute(select(Worker.id,Worker.paused).where(Worker.id.in_(ids),Worker.state!="stopped",Worker.expires>stamp)).all()
+        values=dict(rows)
+    if set(values)!=set(ids):
+        raise LookupError("Worker selection unavailable")
+    return {i:values[i] for i in ids}
+
+def conditional_worker_router(db,current_user,authorize):
+    if not callable(current_user) or not callable(authorize):
+        raise TypeError("Authentication and policy required")
+    class WorkerChange(BaseModel):
+        model_config=ConfigDict(extra="forbid",strict=True)
+        expected:bool
+        paused:bool
+    router=APIRouter(prefix="/horizon")
+    @router.post("/workers/conditional-state")
+    def change(data:dict[str,WorkerChange],response:Response,user=Depends(current_user)):
+        headers={"Cache-Control":"no-store"}
+        response.headers.update(headers)
+        try:
+            require_worker_states(db,user,{i:(v.expected,v.paused) for i,v in data.items()},authorize)
+        except ValueError: raise HTTPException(422,"Invalid worker selection",headers=headers) from None
+        except PermissionError: raise HTTPException(403,"Worker selection unavailable",headers=headers) from None
+        except WorkerStateConflict: raise HTTPException(409,"Worker fleet changed",headers=headers) from None
+        return {"updated":len(data)}
+    return router
