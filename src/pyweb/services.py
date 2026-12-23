@@ -848,6 +848,92 @@ class RateLimiter:
         if not self.allow(key): return False,None
         return True,sync_call(callback)
 
+
+    def permit_many_keys(self, permits):
+        if not isinstance(permits,dict) or not 1<=len(permits)<=500 or any(not isinstance(k,str) or not k or type(v) is not int or not 1<=v<=10000 for k,v in permits.items()):
+            raise ValueError("Invalid permit mapping")
+        with self.lock:
+            now=time.monotonic()
+            cutoff=now-self.seconds
+            live={k:deque(t for t in q if t>cutoff) for k,q in self.hits.items() if q and q[-1]>cutoff}
+            if len(live.keys() | permits.keys())>self.max_keys or any(len(live.get(k,()))+n>self.limit for k,n in permits.items()):
+                return False
+            for k,n in permits.items():
+                live.setdefault(k,deque()).extend([now]*n)
+            self.hits=live
+            return True
+
+    def allow_all_keys(self, keys):
+        if not isinstance(keys,(tuple,list)) or not keys or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid key selection")
+        return self.permit_many_keys(dict.fromkeys(keys,1))
+
+    def attempt_many_keys(self, permits, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        if not self.permit_many_keys(permits):
+            return False,None
+        return True,sync_call(callback)
+
+    def can_allow(self, key, count=1):
+        if type(count) is not int or not 1<=count<=10000:
+            raise ValueError("Invalid count")
+        return self.remaining(key)>=count
+
+    def saturated_keys(self, *, limit=500):
+        from itertools import islice
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid limit")
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            return tuple(islice((k for k,q in self.hits.items() if sum(t>cutoff for t in q)>=self.limit),limit))
+
+    def attempt_counts(self, keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or len(set(keys))!=len(keys):
+            raise ValueError("Invalid key selection")
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            return {k:sum(t>cutoff for t in self.hits.get(k,())) for k in keys}
+
+    def remaining_capacity(self):
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            active=sum(bool(q) and q[-1]>cutoff for q in self.hits.values())
+            return max(0,self.max_keys-active)
+
+    def next_permit_delay(self, key, count=1):
+        import math
+        if type(count) is not int or not 1<=count<=10000:
+            raise ValueError("Invalid count")
+        if count>self.limit:
+            return None
+        with self.lock:
+            now=time.monotonic()
+            cutoff=now-self.seconds
+            live=[t for t in self.hits.get(key,()) if t>cutoff]
+            excess=len(live)+count-self.limit
+            if excess>0:
+                return max(0,math.ceil(live[excess-1]+self.seconds-now))
+            if not live:
+                active=[q[-1] for q in self.hits.values() if q and q[-1]>cutoff]
+                if len(active)>=self.max_keys:
+                    return max(0,math.ceil(min(active)+self.seconds-now))
+            return 0
+
+    def utilization(self, key):
+        if self.limit<=0:
+            return 1.0
+        return min(1.0,self.attempts(key)/self.limit)
+
+    def capacity_report(self):
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            counts=[sum(t>cutoff for t in q) for q in self.hits.values()]
+            active=sum(c>0 for c in counts)
+            return {"active_keys":active,"available_keys":max(0,self.max_keys-active),"recorded_attempts":sum(counts),"saturated_keys":sum(c>=self.limit for c in counts if c)}
+
+
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
