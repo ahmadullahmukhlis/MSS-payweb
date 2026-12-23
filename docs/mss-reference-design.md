@@ -1,0 +1,3 @@
+# MSS reference design
+Reference: https://github.com/ahmadullahmukhlis/pos-gatway/tree/460e1ae06d5d0a82ec97224ff4abeef16d66ab38/admin-frontend
+Adapted the main shell, white sidebar 216/56px, 48px header, independently scrolling content, mobile drawer at 1024px, centered login card, compact form/filter/table density and #153e75 table headers from the reference source. Generic MSS branding, authentication, and reusable browser components remain. POS business logic and assets are not imported. This is a framework-neutral adaptation, not a literal copy of Angular PrimeNG code; browser visual comparison remains necessary.

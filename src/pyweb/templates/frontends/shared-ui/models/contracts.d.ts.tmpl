@@ -1,0 +1,8 @@
+export interface Account { id: number; email: string }
+export interface Credentials { email: string; password: string; otp?: string; recovery_code?: string }
+export interface AuthSession { token: string; user: Account }
+export interface TableColumn { key: string; label: string; sortable?: boolean; filterable?: boolean }
+export interface PageQuery { page: number; page_size: number; search?: string; sort?: string; direction?: 'asc'|'desc' }
+export interface PageResult<T> { data: T[]; total: number }
+export interface FormOption { label: string; value: string|number }
+export interface FormField { key: string; label: string; type?: string; required?: boolean; disabled?: boolean; options?: FormOption[]; default?: unknown }

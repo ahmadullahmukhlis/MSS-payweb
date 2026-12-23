@@ -87,3 +87,70 @@ def execute_authorized_atomic(session,principal,key,fingerprint,operation,*,acto
 def record_lookup_replay(session,principal,key,fingerprint,*,maximum=1048576):
     row=session.get(IdempotencyRecord,record_identity(principal,key))
     return None if row is None else record_replay(row,fingerprint,maximum=maximum)
+
+def record_batch_inventory(entries,*,maximum=100):
+    from itertools import islice
+    from .http_idempotency_fingerprint import validate_digest
+    if type(maximum) is not int or not 1<=maximum<=500:raise ValueError('Invalid batch budget')
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError('Batch budget exceeded')
+    seen=set()
+    for principal,key,fingerprint in rows:
+        identity=record_identity(principal,key);validate_digest(fingerprint)
+        if identity in seen:raise ValueError('Repeated idempotency identity')
+        seen.add(identity)
+    return rows
+
+def record_inspect(session,principal,key,fingerprint):
+    from .http_idempotency_fingerprint import matches_fingerprint,validate_digest
+    validate_digest(fingerprint);row=session.get(IdempotencyRecord,record_identity(principal,key))
+    if row is None:return 'missing'
+    if not matches_fingerprint(row.fingerprint,fingerprint):return 'conflict'
+    return 'pending' if row.response is None else 'complete'
+
+def record_batch_status(session,entries,*,maximum=100):
+    return {record_identity(p,k):record_inspect(session,p,k,f) for p,k,f in record_batch_inventory(entries,maximum=maximum)}
+
+def record_batch_preflight(session,entries,*,maximum=100):
+    rows=record_batch_inventory(entries,maximum=maximum);states=record_batch_status(session,rows,maximum=maximum)
+    if any(v in ('conflict','pending') for v in states.values()):raise ValueError('Idempotency batch unavailable')
+    return rows
+
+def record_clean_transaction(session):
+    if not session.in_transaction() or not session.is_active or session.new or session.dirty or session.deleted:raise RuntimeError('Active clean transaction required')
+    connection=session.connection()
+    if connection.dialect.name=='sqlite' and not connection.connection.driver_connection.in_transaction:connection.exec_driver_sql('BEGIN')
+    return session
+
+def execute_batch_atomic(session,entries,operation,*,maximum=100,max_response=1048576,max_total=16777216):
+    from .orm_tools import sync_call
+    if not callable(operation) or type(max_total) is not int or not 1<=max_total<=16777216:raise ValueError('Invalid execution policy')
+    record_clean_transaction(session);rows=record_batch_preflight(session,entries,maximum=maximum);results=[];total=0
+    with session.begin_nested():
+        for p,k,f in rows:
+            result,replayed=execute_atomic(session,p,k,f,lambda s:sync_call(operation,s,p,k),maximum=max_response)
+            total+=len(record_encode(result,maximum=max_response).encode())
+            if total>max_total:raise ValueError('Batch response budget exceeded')
+            results.append({'key':k,'principal':p,'result':result,'replayed':replayed})
+    return tuple(results)
+
+def execute_batch_authorized(session,entries,operation,*,actor,authorize,maximum=100,**limits):
+    from .orm_tools import sync_call
+    rows=record_batch_inventory(entries,maximum=maximum)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,p,k) is not True for p,k,f in rows):raise PermissionError('Operation denied')
+    return execute_batch_atomic(session,rows,operation,maximum=maximum,**limits)
+
+def record_batch_replay(session,entries,*,maximum=100,max_response=1048576):
+    rows=record_batch_inventory(entries,maximum=maximum);result=[]
+    for p,k,f in rows:
+        value=record_lookup_replay(session,p,k,f,maximum=max_response)
+        if value is None:raise LookupError('Idempotency record unavailable')
+        result.append(value[0])
+    return tuple(result)
+
+def record_batch_summary(results):
+    return {'total':len(results),'replayed':sum(r['replayed'] for r in results),'executed':sum(not r['replayed'] for r in results)}
+
+def record_batch_require_replayed(results):
+    if any(r['replayed'] is not True for r in results):raise RuntimeError('Not all operations were replayed')
+    return tuple(r['result'] for r in results)

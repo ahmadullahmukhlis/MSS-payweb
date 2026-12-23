@@ -1,0 +1,2 @@
+export const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+export const action=(text,fn)=>{const e=el('button',text);e.type='button';e.onclick=fn;return e;};
