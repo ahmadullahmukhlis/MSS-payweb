@@ -1,0 +1,1 @@
+export function guardRoute(route,{authenticated=false,componentGallery=false}={}){if(!authenticated)return route==='register'?'register':'login';return route==='components'&&componentGallery?'components':'dashboard';}
