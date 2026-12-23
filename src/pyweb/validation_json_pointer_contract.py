@@ -130,3 +130,100 @@ def pointer_authorized_select(data,pointers,*,actor,authorize):
         pointer_checked(p)
         if sync_call(authorize,actor,p) is not True: raise PermissionError("Selection denied")
     return pointer_select(data,pointers)
+
+def pointer_uri_fragment(pointer):
+    from urllib.parse import quote
+    pointer_checked(pointer)
+    return "#"+quote(pointer,safe="/~")
+
+def pointer_from_fragment(fragment):
+    from urllib.parse import unquote
+    if not isinstance(fragment,str) or not fragment.startswith("#") or len(fragment)>16384 or re.search(r"%(?![0-9A-Fa-f]{2})",fragment):
+        raise ValueError("Invalid URI fragment")
+    pointer=unquote(fragment[1:],encoding="utf-8",errors="strict")
+    pointer_checked(pointer)
+    return pointer
+
+def relative_pointer_parse(relative):
+    if not isinstance(relative,str) or len(relative)>4096:
+        raise ValueError("Invalid relative pointer")
+    match=re.fullmatch(r"(0|[1-9][0-9]{0,2})(#|/.*|)",relative,flags=re.DOTALL)
+    if not match:
+        raise ValueError("Invalid relative pointer")
+    up=int(match.group(1));suffix=match.group(2)
+    if suffix!="#":
+        pointer_checked(suffix)
+    return up,suffix
+
+def relative_pointer_absolute(base,relative):
+    tokens=pointer_checked(base)
+    up,suffix=relative_pointer_parse(relative)
+    if up>len(tokens) or suffix=="#":
+        raise ValueError("Not an absolute value pointer")
+    return pointer_build(tokens[:len(tokens)-up])+suffix
+
+def relative_pointer_resolve(data,base,relative):
+    tokens=pointer_checked(base)
+    pointer_resolve(data,base)
+    up,suffix=relative_pointer_parse(relative)
+    if up>len(tokens):
+        raise ValueError("Relative pointer exceeds root")
+    if suffix=="#":
+        location=tokens[:len(tokens)-up]
+        if not location:
+            raise ValueError("Root has no key")
+        parent=pointer_resolve(data,pointer_build(location[:-1]))
+        return _index(location[-1]) if isinstance(parent,list) else location[-1]
+    return pointer_detached(data,relative_pointer_absolute(base,relative))
+
+def pointer_common_ancestor(*pointers):
+    if not pointers or len(pointers)>1000:
+        raise ValueError("Invalid pointer inventory")
+    rows=[pointer_checked(p) for p in pointers]
+    common=[]
+    for values in zip(*rows):
+        if len(set(values))!=1:
+            break
+        common.append(values[0])
+    return pointer_build(common)
+
+def pointer_children(data,pointer=""):
+    value=pointer_resolve(data,pointer)
+    if isinstance(value,dict):
+        if any(not isinstance(k,str) for k in value):
+            raise ValueError("JSON keys must be strings")
+        keys=value.keys()
+    elif isinstance(value,list):
+        keys=map(str,range(len(value)))
+    else:
+        return ()
+    if len(value)>10000:
+        raise ValueError("Child budget exceeded")
+    return tuple(pointer_join(pointer,k) for k in keys)
+
+def pointer_walk(data,pointer="",*,maximum_nodes=1000,maximum_depth=64):
+    if type(maximum_nodes) is not int or not 1<=maximum_nodes<=10000 or type(maximum_depth) is not int or not 0<=maximum_depth<=64:
+        raise ValueError("Invalid traversal budget")
+    pointer_checked(pointer)
+    stack=[(pointer,0)];seen=0
+    while stack:
+        path,depth=stack.pop()
+        seen+=1
+        if seen>maximum_nodes:
+            raise ValueError("Node budget exceeded")
+        yield path
+        children=pointer_children(data,path)
+        if children and depth>=maximum_depth:
+            raise ValueError("Depth budget exceeded")
+        stack.extend((c,depth+1) for c in reversed(children))
+
+def pointer_leaf_inventory(data,pointer="",**limits):
+    return tuple(path for path in pointer_walk(data,pointer,**limits) if not pointer_children(data,path))
+
+def pointer_require_paths(data,pointers):
+    if not isinstance(pointers,(list,tuple)) or not 1<=len(pointers)<=1000:
+        raise ValueError("Invalid required pointers")
+    for pointer in pointers:
+        pointer_checked(pointer)
+        pointer_resolve(data,pointer)
+    return tuple(pointers)
