@@ -11,15 +11,15 @@ class MSSForm extends HTMLElement {
   connectedCallback(){this.render();}
   render(){const form=node('form');form.className='mss-form';const controls=new Map();
     for(const f of this.#schema){if(!f.key||controls.has(f.key))continue;const label=node('label',f.label||f.key);let input;
-      if(f.type==='select'){input=node('select');input.append(new Option('Select…',''));for(const o of f.options||[])input.append(new Option(value(o.label),value(o.value)));}
-      else if(f.type==='textarea')input=node('textarea');else{input=node('input');input.type=['text','email','password','number','date','checkbox','tel','url','time'].includes(f.type)?f.type:'text';}
-      input.name=f.key;input.required=!!f.required;input.disabled=!!f.disabled;
+      if(f.type==='select'||f.type==='multiselect'){input=node('select');if(f.type==='multiselect')input.multiple=true;else input.append(new Option('Select…',''));for(const o of f.options||[])input.append(new Option(value(o.label),value(o.value)));}
+      else if(f.type==='textarea')input=node('textarea');else{input=node('input');input.type=['text','email','password','number','date','checkbox','tel','url','time','file','range','color','datetime-local'].includes(f.type)?f.type:'text';}
+      if(input.type==='file'&&f.accept)input.accept=f.accept;if(input.type==='file'&&f.multiple)input.multiple=true;input.name=f.key;input.required=!!f.required;input.disabled=!!f.disabled;
       for(const k of ['min','max','step','minLength','maxLength','placeholder','autocomplete'])if(f[k]!=null)input[k]=f[k];
-      if(input.type==='checkbox'){input.checked=!!(this.#values[f.key]??f.default);input.defaultChecked=input.checked;}else{input.value=value(this.#values[f.key]??f.default);if(input.tagName==='SELECT'){for(const o of input.options)o.defaultSelected=o.selected;}else input.defaultValue=input.value;}
+      if(input.type==='checkbox'){input.checked=!!(this.#values[f.key]??f.default);input.defaultChecked=input.checked;}else if(input.type==='file'){}else if(input.multiple&&input.tagName==='SELECT'){const values=Array.isArray(this.#values[f.key]??f.default)?(this.#values[f.key]??f.default).map(String):[];for(const o of input.options)o.defaultSelected=o.selected=values.includes(o.value);}else{input.value=value(this.#values[f.key]??f.default);if(input.tagName==='SELECT'){for(const o of input.options)o.defaultSelected=o.selected;}else input.defaultValue=input.value;}
       controls.set(f.key,input);label.append(input);if(f.help)label.append(node('small',f.help));form.append(label);
     }
     const actions=node('div');actions.className='mss-actions';const save=node('button',this.getAttribute('submit-label')||'Save');save.type='submit';actions.append(save,button('Reset',()=>{form.reset();}));form.append(actions);
-    form.addEventListener('submit',e=>{e.preventDefault();if(!form.reportValidity())return;const data=Object.create(null);for(const [k,i] of controls){if(i.disabled)continue;data[k]=i.type==='checkbox'?i.checked:i.type==='number'&&i.value!==''?i.valueAsNumber:i.value;}this.dispatchEvent(new CustomEvent('mss-submit',{detail:data,bubbles:true}));});
+    form.addEventListener('submit',e=>{e.preventDefault();if(!form.reportValidity())return;const data=Object.create(null);for(const [k,i] of controls){if(i.disabled)continue;data[k]=i.type==='file'?Array.from(i.files||[]):i.multiple&&i.tagName==='SELECT'?Array.from(i.selectedOptions,o=>o.value):i.type==='checkbox'?i.checked:i.type==='number'&&i.value!==''?i.valueAsNumber:i.value;}this.dispatchEvent(new CustomEvent('mss-submit',{detail:data,bubbles:true}));});
     this.replaceChildren(form);
   }
 }
