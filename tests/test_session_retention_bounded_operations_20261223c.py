@@ -9,6 +9,8 @@ def db():
     User.__table__.create(db.engine)
     BrowserSession.__table__.create(db.engine)
     with db.transaction() as s:
+        s.add_all([User(id=i,email=f"test{i}@example.test",password_hash="test") for i in (1,2)])
+        s.flush()
         for i,u,t in [(1,1,10),(2,1,30),(3,2,10)]:
             s.add(BrowserSession(digest=str(i)*64,user_id=u,csrf='x'*64,expires=t))
     try:yield db
