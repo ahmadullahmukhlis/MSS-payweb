@@ -323,6 +323,87 @@ class Cache:
             now=time.monotonic()
             return tuple(islice((k for k,(_,expiry) in self._data.items() if now<expiry<=now+seconds),limit))
 
+
+    def put_forever(self, key, value):
+        with self._lock:
+            self._data[key] = (value, float("inf"))
+
+    def persist(self, key):
+        with self._lock:
+            if not self.has(key):
+                return False
+            self._data[key] = (self._data[key][0], float("inf"))
+            return True
+
+    def add_forever(self, key, value):
+        with self._lock:
+            if self.has(key):
+                return False
+            self.put_forever(key, value)
+            return True
+
+    def get_or_fail(self, key):
+        with self._lock:
+            if not self.has(key):
+                raise KeyError(key)
+            return self._data[key][0]
+
+    def swap(self, key, value, *, ttl=60):
+        with self._lock:
+            old = self.get(key)
+            self.put(key, value, ttl)
+            return old
+
+    def transform_existing(self, key, callback):
+        from .orm_tools import sync_call
+        from copy import deepcopy
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        with self._lock:
+            if not self.has(key):
+                raise KeyError(key)
+            value, expires = self._data[key]
+            updated = sync_call(callback, deepcopy(value))
+            self._data[key] = (updated, expires)
+            return updated
+
+    def forget_if(self, key, predicate):
+        from .orm_tools import sync_call
+        from copy import deepcopy
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        with self._lock:
+            if not self.has(key) or sync_call(predicate, deepcopy(self._data[key][0])) is not True:
+                return False
+            self._data.pop(key, None)
+            return True
+
+    def persistent_keys(self, *, limit=500):
+        from itertools import islice
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("Invalid key limit")
+        with self._lock:
+            return tuple(islice((key for key, (_, expiry) in self._data.items() if expiry == float("inf")), limit))
+
+    def put_many_forever(self, values):
+        if not isinstance(values, dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values):
+            raise ValueError("Invalid cache batch")
+        with self._lock:
+            self._data.update({key:(value,float("inf")) for key,value in values.items()})
+        return len(values)
+
+    def remember_forever(self, key, loader):
+        from .orm_tools import sync_call
+        if not callable(loader):
+            raise TypeError("Expected loader")
+        with self._lock:
+            if self.has(key):
+                return self._data[key][0]
+            value = sync_call(loader)
+            self.put_forever(key,value)
+            return value
+
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
