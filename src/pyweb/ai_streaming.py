@@ -46,3 +46,63 @@ class StreamingProvider(OpenAICompatible):
             if response.headers.get("Content-Encoding","identity").lower()!="identity":
                 raise ValueError("Compressed streams are unsupported")
             yield from text_events(response.iter_raw(),max_bytes=max_bytes)
+
+def bounded_text(events,*,maximum=65536):
+    if type(maximum) is not int or not 1<=maximum<=16777216:raise ValueError('Invalid output budget')
+    total=0
+    for value in events:
+        if not isinstance(value,str):raise TypeError('Expected text')
+        total+=len(value.encode('utf-8'))
+        if total>maximum:raise ValueError('Output exceeds budget')
+        yield value
+
+def collect_text(events,*,maximum=65536):
+    return ''.join(bounded_text(events,maximum=maximum))
+
+def collect_stream(chunks,*,max_bytes=1048576,max_line=65536,maximum=65536):
+    return collect_text(text_events(chunks,max_bytes=max_bytes,max_line=max_line),maximum=maximum)
+
+def stream_report(events,*,maximum=65536):
+    count=characters=size=0
+    for text in bounded_text(events,maximum=maximum):
+        count+=1;characters+=len(text);size+=len(text.encode('utf-8'))
+    return {'events':count,'characters':characters,'bytes':size}
+
+def coalesce_text(events,*,minimum=64,maximum=65536):
+    if type(minimum) is not int or not 1<=minimum<=65536:raise ValueError('Invalid chunk size')
+    parts=[];size=0
+    for text in bounded_text(events,maximum=maximum):
+        parts.append(text);size+=len(text.encode('utf-8'))
+        if size>=minimum:yield ''.join(parts);parts=[];size=0
+    if parts:yield ''.join(parts)
+
+def consume_text(events,callback,*,maximum=65536):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError('Expected callback')
+    count=0
+    for text in bounded_text(events,maximum=maximum):sync_call(callback,text);count+=1
+    return count
+
+def stream_to_writer(events,writer,*,maximum=65536):
+    if not callable(getattr(writer,'write',None)):raise TypeError('Expected writer')
+    count=0
+    for text in bounded_text(events,maximum=maximum):
+        if writer.write(text)!=len(text):raise OSError('Incomplete write')
+        count+=len(text)
+    return count
+
+def stream_text_digest(events,*,maximum=65536):
+    import hashlib
+    h=hashlib.sha256()
+    for text in bounded_text(events,maximum=maximum):h.update(text.encode('utf-8'))
+    return h.hexdigest()
+
+def provider_collect(provider,messages,*,maximum=65536,max_bytes=1048576):
+    if not isinstance(provider,StreamingProvider):raise TypeError('Streaming provider required')
+    from contextlib import closing
+    with closing(provider.stream(messages,max_bytes=max_bytes)) as events:return collect_text(events,maximum=maximum)
+
+def provider_consume(provider,messages,callback,*,maximum=65536,max_bytes=1048576):
+    if not isinstance(provider,StreamingProvider):raise TypeError('Streaming provider required')
+    from contextlib import closing
+    with closing(provider.stream(messages,max_bytes=max_bytes)) as events:return consume_text(events,callback,maximum=maximum)
