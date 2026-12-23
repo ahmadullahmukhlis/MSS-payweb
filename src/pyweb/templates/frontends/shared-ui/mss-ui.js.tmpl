@@ -15,7 +15,7 @@ class MSSForm extends HTMLElement {
       else if(f.type==='textarea')input=node('textarea');else{input=node('input');input.type=['text','email','password','number','date','checkbox','tel','url','time'].includes(f.type)?f.type:'text';}
       input.name=f.key;input.required=!!f.required;input.disabled=!!f.disabled;
       for(const k of ['min','max','step','minLength','maxLength','placeholder','autocomplete'])if(f[k]!=null)input[k]=f[k];
-      if(input.type==='checkbox')input.checked=!!this.#values[f.key];else input.value=value(this.#values[f.key]??f.default);
+      if(input.type==='checkbox'){input.checked=!!(this.#values[f.key]??f.default);input.defaultChecked=input.checked;}else{input.value=value(this.#values[f.key]??f.default);if(input.tagName==='SELECT'){for(const o of input.options)o.defaultSelected=o.selected;}else input.defaultValue=input.value;}
       controls.set(f.key,input);label.append(input);if(f.help)label.append(node('small',f.help));form.append(label);
     }
     const actions=node('div');actions.className='mss-actions';const save=node('button',this.getAttribute('submit-label')||'Save');save.type='submit';actions.append(save,button('Reset',()=>{form.reset();}));form.append(actions);
