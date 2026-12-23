@@ -46,3 +46,53 @@ def foreign_key_reverse_inventory(db,tables,*,schema=None):
     for table,rows in foreign_key_batch(db,tables,schema=schema).items():
         for local,target,remote in rows: result.setdefault(target,[]).append((table,local,remote))
     return {k:tuple(sorted(v)) for k,v in result.items()}
+
+def foreign_key_action(value):
+    if value is None:return 'NO ACTION'
+    if not isinstance(value,str) or value.upper() not in ('NO ACTION','RESTRICT','CASCADE','SET NULL','SET DEFAULT'):raise ValueError('Invalid referential action')
+    return value.upper()
+
+def foreign_key_action_inventory(db,table,*,schema=None):
+    inspector=inspect(db.engine)
+    if not inspector.has_table(table,schema=schema):raise ValueError('Unknown table')
+    return tuple({'local':tuple(r['constrained_columns']),'target':r['referred_table'],'remote':tuple(r['referred_columns']),'schema':r.get('referred_schema'),'ondelete':foreign_key_action((r.get('options') or {}).get('ondelete')),'onupdate':foreign_key_action((r.get('options') or {}).get('onupdate'))} for r in inspector.get_foreign_keys(table,schema=schema))
+
+def foreign_key_action_contract(rows):
+    from itertools import islice
+    result={}
+    for row in islice(rows,1001):
+        if not isinstance(row,dict) or set(row)!={'local','target','remote','schema','ondelete','onupdate'} or not isinstance(row['local'],(tuple,list)) or not isinstance(row['remote'],(tuple,list)) or not row['local'] or len(row['local'])!=len(row['remote']) or any(not isinstance(v,str) or not v for v in (*row['local'],*row['remote'],row['target'])) or row['schema'] is not None and not isinstance(row['schema'],str):raise ValueError('Invalid relationship')
+        key=(tuple(row['local']),row['schema'],row['target'],tuple(row['remote']))
+        if key in result or len(result)>=1000:raise ValueError('Invalid relationship inventory')
+        result[key]=(foreign_key_action(row['ondelete']),foreign_key_action(row['onupdate']))
+    return result
+
+def foreign_key_action_diff(before,after):
+    a,b=foreign_key_action_contract(before),foreign_key_action_contract(after)
+    return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':{k:{'before':a[k],'after':b[k]} for k in a.keys()&b.keys() if a[k]!=b[k]}}
+
+def foreign_key_require_actions(db,table,expected,*,schema=None):
+    actual=foreign_key_action_inventory(db,table,schema=schema);diff=foreign_key_action_diff(expected,actual)
+    if any(diff.values()):raise ValueError('Foreign key action contract mismatch')
+    return actual
+
+def foreign_key_cascade_targets(rows):
+    return tuple(sorted({key[2] for key,actions in foreign_key_action_contract(rows).items() if 'CASCADE' in actions}))
+
+def foreign_key_require_no_cascade(rows):
+    if foreign_key_cascade_targets(rows):raise ValueError('Cascade action denied')
+    return rows
+
+def foreign_key_action_batch(db,tables,*,schema=None):
+    if not isinstance(tables,(tuple,list)) or not 1<=len(tables)<=100 or any(not isinstance(t,str) or not t for t in tables) or len(set(tables))!=len(tables):raise ValueError('Invalid tables')
+    return {t:foreign_key_action_inventory(db,t,schema=schema) for t in tables}
+
+def foreign_key_action_batch_diff(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict) or before.keys()!=after.keys():raise ValueError('Table scopes differ')
+    return {t:foreign_key_action_diff(before[t],after[t]) for t in before}
+
+def foreign_key_action_release_gate(db,expected,*,schema=None):
+    if not isinstance(expected,dict):raise ValueError('Expected table contracts')
+    actual=foreign_key_action_batch(db,list(expected),schema=schema);diff=foreign_key_action_batch_diff(expected,actual)
+    if any(any(row.values()) for row in diff.values()):raise ValueError('Referential action drift')
+    return actual
