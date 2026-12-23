@@ -100,3 +100,53 @@ def render_strict(template,values):
 
 def reverse_local_digits(value):
     return str(value).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹","01234567890123456789"))
+
+def catalog_require(catalogs,locale,key,default='en'):
+    entries=fallback_catalog(catalogs,locale,default)
+    if key not in entries: raise KeyError(key)
+    return entries[key]
+
+def catalog_render(catalogs,locale,key,values,default='en'):
+    return render_strict(catalog_require(catalogs,locale,key,default),values)
+
+def catalog_report(catalogs,locale,reference='en'):
+    return {"missing":missing_translation_keys(catalogs,locale,reference),"extra":extra_translation_keys(catalogs,locale,reference),"mismatched":placeholder_mismatches(catalogs,locale,reference),"coverage":translation_coverage(catalogs,locale,reference)}
+
+def catalog_require_complete(catalogs,locale,reference='en'):
+    report=catalog_report(catalogs,locale,reference)
+    if report["missing"] or report["mismatched"]: raise ValueError("Incomplete catalog")
+    return report
+
+def catalog_diff(before,after):
+    if not isinstance(before,Mapping) or not isinstance(after,Mapping): raise TypeError("Expected catalogs")
+    a,b=set(before),set(after)
+    return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b)),"changed":tuple(sorted(k for k in a&b if before[k]!=after[k]))}
+
+def catalog_select(catalog,keys):
+    return {k:catalog[k] for k in dict.fromkeys(keys) if k in catalog}
+
+def catalog_namespace(catalog,prefix):
+    if not isinstance(prefix,str) or not prefix: raise ValueError("Invalid prefix")
+    return {k[len(prefix)+1:]:v for k,v in catalog.items() if k.startswith(prefix+".")}
+
+def catalog_flatten(catalog,*,maximum=10000):
+    if type(maximum) is not int or not 1<=maximum<=100000: raise ValueError("Invalid budget")
+    result={}
+    def visit(node,prefix,depth):
+        if depth>20: raise ValueError("Catalog nesting exceeded")
+        for k,v in node.items():
+            if not isinstance(k,str) or not k or "." in k: raise ValueError("Invalid key")
+            key=prefix+k
+            if isinstance(v,Mapping): visit(v,key+".",depth+1)
+            elif isinstance(v,str):
+                result[key]=v
+                if len(result)>maximum: raise ValueError("Catalog too large")
+            else: raise TypeError("Expected translation string")
+    visit(catalog,"",0)
+    return result
+
+def catalog_empty_keys(catalog):
+    return tuple(sorted(k for k,v in catalog.items() if not isinstance(v,str) or not v.strip()))
+
+def catalog_fill_missing(catalog,reference):
+    return {**reference,**catalog}
