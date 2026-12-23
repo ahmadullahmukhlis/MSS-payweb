@@ -1,0 +1,19 @@
+import './mss-ui.js';
+const e=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+const btn=(text,fn)=>{const n=e('button',text);n.type='button';n.onclick=fn;return n;};
+export function enhanceLayout(shell,brand,panel,user){
+ const top=e('div');top.className='mss-topbar';const toggle=btn('Menu',()=>{const collapsed=shell.classList.toggle('mss-collapsed');toggle.setAttribute('aria-expanded',String(!collapsed));});toggle.setAttribute('aria-expanded','true');
+ const crumb=e('nav','Home / Dashboard');crumb.setAttribute('aria-label','Breadcrumb');
+ const theme=btn('Switch theme',()=>{const dark=shell.classList.toggle('mss-dark');theme.setAttribute('aria-pressed',String(dark));});theme.setAttribute('aria-pressed','false');
+ const direction=btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';});
+ const profile=e('details');profile.className='mss-profile';profile.append(e('summary','Account'),e('p',user.email));
+ top.append(toggle,crumb,theme,direction,profile);panel.prepend(top);
+ const stats=e('div');stats.className='mss-stats';for(const [label,val] of [['Account ID',String(user.id)],['Session','Signed in'],['Workspace','MSS PayWeb']]){const card=e('mss-stat');card.setAttribute('label',label);card.setAttribute('value',val);stats.append(card);}top.after(stats);
+ const footer=e('footer','MSS PayWeb · Application workspace');footer.className='mss-footer';panel.append(footer);
+}
+class Stat extends HTMLElement{connectedCallback(){this.replaceChildren(e('small',this.getAttribute('label')||''),e('strong',this.getAttribute('value')||''));}}
+class Alert extends HTMLElement{connectedCallback(){this.setAttribute('role','status');this.classList.add('mss-alert');}}
+class Skeleton extends HTMLElement{connectedCallback(){this.setAttribute('role','status');this.setAttribute('aria-label','Loading');this.classList.add('mss-skeleton');}}
+class Tabs extends HTMLElement{connectedCallback(){if(this.dataset.ready)return;this.dataset.ready='1';const panels=[...this.children];const bar=e('div');bar.setAttribute('role','tablist');const select=i=>{panels.forEach((p,j)=>{p.hidden=i!==j;p.setAttribute('role','tabpanel');const tab=bar.children[j];tab.setAttribute('aria-selected',String(i===j));tab.tabIndex=i===j?0:-1;});};panels.forEach((p,i)=>{const tab=btn(p.getAttribute('data-label')||'Tab '+(i+1),()=>select(i));tab.setAttribute('role','tab');tab.onkeydown=ev=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(ev.key))return;ev.preventDefault();const next=ev.key==='Home'?0:ev.key==='End'?panels.length-1:(i+(ev.key==='ArrowRight'?1:-1)+panels.length)%panels.length;select(next);bar.children[next].focus();};bar.append(tab);});this.prepend(bar);if(panels.length)select(0);}}
+class Accordion extends HTMLElement{connectedCallback(){if(this.dataset.ready)return;this.dataset.ready='1';const sections=[...this.children];this.replaceChildren();for(const s of sections){const d=e('details');d.append(e('summary',s.getAttribute('data-label')||'Details'),s);this.append(d);}}}
+for(const [tag,cls] of [['mss-stat',Stat],['mss-alert',Alert],['mss-skeleton',Skeleton],['mss-tabs',Tabs],['mss-accordion',Accordion]])if(!customElements.get(tag))customElements.define(tag,cls);
