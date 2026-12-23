@@ -130,3 +130,55 @@ class HealthChecks:
         if type(detailed) is not bool: raise TypeError('Invalid detail policy')
         report=self.run(names);ok=all(row['ok'] for row in report.values() if row['critical'])
         return JSONResponse({'status':'ok' if ok else 'unavailable',**({'checks':report} if detailed else {})},status_code=200 if ok else 503,headers={'Cache-Control':'no-store'})
+
+    def register_optional(self,name,callback):
+        return self.register(name,callback,critical=False)
+
+    def register_specs(self,specs):
+        if not isinstance(specs,dict) or not 1<=len(specs)<=100:
+            raise ValueError("Invalid health specifications")
+        for name,spec in specs.items():
+            _name(name)
+            if not isinstance(spec,(tuple,list)) or len(spec)!=2 or not callable(spec[0]) or iscoroutinefunction(spec[0]) or type(spec[1]) is not bool:
+                raise ValueError("Invalid health specification")
+        with self._lock:
+            if set(specs)&self._checks.keys() or len(self._checks)+len(specs)>100:
+                raise ValueError("Duplicate or excessive checks")
+            self._checks.update({name:tuple(spec) for name,spec in specs.items()})
+        return self
+
+    def missing_names(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100:
+            raise ValueError("Invalid check selection")
+        with self._lock:
+            return tuple(n for n in dict.fromkeys(map(_name,names)) if n not in self._checks)
+
+    def require_names(self,names):
+        if self.missing_names(names):
+            raise LookupError("Missing health checks")
+        return tuple(names)
+
+    def names_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix:
+            raise ValueError("Invalid prefix")
+        return tuple(n for n in self.names() if n.startswith(prefix))
+
+    def ready_for(self,names):
+        if not names:
+            raise ValueError("Empty check selection")
+        return all(row["ok"] for row in self.run(names).values() if row["critical"])
+
+    def all_healthy(self):
+        return all(row["ok"] for row in self.run().values())
+
+    def passing_names(self,names=None):
+        return tuple(n for n,row in self.run(names).items() if row["ok"])
+
+    def critical_failures(self):
+        return tuple(n for n,row in self.run().items() if row["critical"] and not row["ok"])
+
+    def clone(self):
+        result=HealthChecks()
+        with self._lock:
+            result._checks=dict(self._checks)
+        return result
