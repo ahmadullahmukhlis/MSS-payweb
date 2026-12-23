@@ -158,3 +158,51 @@ class RouteGroup:
         relative=name[len(prefix):]
         self.route_name(relative)
         return relative
+
+    def compose(self,other):
+        if not isinstance(other,RouteGroup):
+            raise TypeError("Expected RouteGroup")
+        return self.group(prefix=other.path_prefix,name=other.name_prefix,dependencies=other.dependencies,tags=other.tags)
+
+    def has_all_tags(self,*tags):
+        return all(tag in self.tags for tag in tags)
+
+    def has_all_dependencies(self,*callbacks):
+        return all(self.has_dependency(callback) for callback in callbacks)
+
+    def dependency_callbacks(self):
+        return tuple(dep.dependency for dep in self.dependencies)
+
+    def unique_dependencies(self):
+        result=[]
+        for dep in self.dependencies:
+            if not any(existing.dependency is dep.dependency and existing.use_cache==dep.use_cache and getattr(existing,"scope",None)==getattr(dep,"scope",None) for existing in result):
+                result.append(dep)
+        return replace(self,dependencies=tuple(result))
+
+    def contains_path(self,path):
+        try: self.relative_path(path)
+        except ValueError: return False
+        return True
+
+    def contains_name(self,name):
+        try: self.relative_name(name)
+        except ValueError: return False
+        return True
+
+    def trace(self,router,path,handler,*,name,**options):
+        return self.add(router,["TRACE"],path,handler,name=name,**options)
+
+    def route_catalog(self,router):
+        result=[]
+        for route in router.routes:
+            path=getattr(route,"path",None); name=getattr(route,"name",None)
+            if self.contains_path(path) and self.contains_name(name):
+                result.append({"path":path,"name":name,"methods":tuple(sorted(getattr(route,"methods",None) or ()))})
+        return tuple(result)
+
+    def route_conflicts(self,router):
+        from collections import Counter
+        rows=self.route_catalog(router)
+        counts=Counter((row["path"],method) for row in rows for method in row["methods"])
+        return tuple(sorted(key for key,count in counts.items() if count>1))
