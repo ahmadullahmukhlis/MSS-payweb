@@ -148,6 +148,57 @@ class WorkerRegistry:
             ids=select(Worker.id).where(Worker.state=='stopped',Worker.expires<cutoff).order_by(Worker.id).limit(limit)
             return s.execute(delete(Worker).where(Worker.id.in_(ids),Worker.state=='stopped',Worker.expires<cutoff)).rowcount
 
+    def status_many(self,workers):
+        if not isinstance(workers,(tuple,list)) or len(workers)>100: raise ValueError('Invalid workers')
+        ids=tuple(map(_id,workers))
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate workers')
+        now=int(time.time())
+        with self.db.transaction() as s:
+            rows={r.id:{'id':r.id,'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,'pause_requested':r.paused,'last_seen':r.seen,'started':r.started,'expires':r.expires} for r in s.scalars(select(Worker).where(Worker.id.in_(ids)))}
+        return {k:rows.get(k) for k in ids}
+
+    def missing_workers(self,workers):
+        return tuple(k for k,v in self.status_many(workers).items() if v is None)
+
+    def require_workers(self,workers):
+        rows=self.status_many(workers)
+        if any(v is None for v in rows.values()): raise LookupError('Unknown worker')
+        return rows
+
+    def active_ids(self,*,limit=100):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid limit')
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(Worker.id).where(Worker.state!='stopped',Worker.expires>int(time.time())).order_by(Worker.id).limit(limit)))
+
+    def paused_ids(self,*,limit=100):
+        if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid limit')
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(Worker.id).where(Worker.state!='stopped',Worker.expires>int(time.time()),Worker.paused.is_(True)).order_by(Worker.id).limit(limit)))
+
+    def resume_many(self,workers):
+        return self.pause_many(workers,False)
+
+    def stop_many(self,workers):
+        if not isinstance(workers,(list,tuple)) or not 1<=len(workers)<=100: raise ValueError('Invalid workers')
+        ids=tuple(map(_id,workers))
+        if len(set(ids))!=len(ids): raise ValueError('Duplicate workers')
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return s.execute(update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(state='stopped',seen=now,expires=now)).rowcount
+
+    def heartbeat_age(self,worker):
+        row=self.get(worker)
+        return None if row is None else max(0,int(time.time())-row['last_seen'])
+
+    def expires_in(self,worker):
+        row=self.get(worker)
+        return None if row is None else max(0,row['expires']-int(time.time()))
+
+    def capacity_report(self):
+        report=self.summary()
+        return {**report,'available':report['states']['idle'],'unavailable':report['states']['stale']+report['states']['stopped']}
+
+
 class SupervisedWorker:
     """One worker registration per run; pauses never interrupt a handler."""
     def __init__(self, queue, ttl=30):
