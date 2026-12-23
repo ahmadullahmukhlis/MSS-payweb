@@ -78,3 +78,58 @@ def manifest_json(manifest):
 def artifact_report(root,names,**limits):
     manifest=artifact_manifest(root,names,**limits)
     return {"count":len(manifest),"bytes":manifest_size(manifest),"manifest":manifest}
+
+def validate_manifest(manifest):
+    import re
+    if not isinstance(manifest,dict): raise ValueError("invalid manifest")
+    validate_artifact_names(manifest)
+    for row in manifest.values():
+        if not isinstance(row,dict) or set(row)!={"bytes","sha256"} or type(row["bytes"]) is not int or row["bytes"]<1 or not isinstance(row["sha256"],str) or not re.fullmatch("[a-f0-9]{64}",row["sha256"]): raise ValueError("invalid artifact entry")
+    return manifest
+
+def manifest_digest(manifest):
+    import hashlib
+    return hashlib.sha256(manifest_json(validate_manifest(manifest)).encode()).hexdigest()
+
+def manifest_parse(raw):
+    import json
+    if not isinstance(raw,str) or len(raw.encode())>1048576: raise ValueError("invalid manifest data")
+    def unique(pairs):
+        result=dict(pairs)
+        if len(result)!=len(pairs): raise ValueError("duplicate key")
+        return result
+    return validate_manifest(json.loads(raw,object_pairs_hook=unique))
+
+def manifest_select(manifest,names):
+    validate_manifest(manifest)
+    return {name:dict(manifest[name]) for name in validate_artifact_names(names)}
+
+def manifest_extensions(manifest):
+    validate_manifest(manifest)
+    result={}
+    for name,row in manifest.items():
+        suffix=PurePosixPath(name).suffix.lower()
+        result[suffix]=result.get(suffix,0)+row["bytes"]
+    return result
+
+def manifest_require_budget(manifest,maximum):
+    if type(maximum) is not int or maximum<1: raise ValueError("invalid budget")
+    if manifest_size(validate_manifest(manifest))>maximum: raise ValueError("budget exceeded")
+    return manifest
+
+def manifest_require_names(manifest,names):
+    if set(validate_manifest(manifest))!=set(validate_artifact_names(names)): raise ValueError("artifact inventory mismatch")
+    return manifest
+
+def manifest_verify_digest(manifest,expected):
+    import hmac
+    return hmac.compare_digest(manifest_digest(manifest),expected)
+
+def manifest_read(path,*,maximum=1048576):
+    if type(maximum) is not int or not 1<=maximum<=1048576: raise ValueError("invalid limit")
+    with Path(path).open("rb") as stream: raw=stream.read(maximum+1)
+    if len(raw)>maximum: raise ValueError("manifest too large")
+    return manifest_parse(raw.decode())
+
+def manifest_verify_selected(root,manifest,names,**limits):
+    return require_manifest(root,manifest_select(manifest,names),**limits)
