@@ -162,3 +162,97 @@ def loaded_fields(instance):
 def unloaded_fields(instance):
     state=inspect(instance)
     return tuple(attr.key for attr in state.mapper.column_attrs if attr.key in state.unloaded)
+
+
+def _selected_columns(instance, names):
+    if not isinstance(names, (tuple, list)) or not 1 <= len(names) <= 100 or len(set(names)) != len(names):
+        raise ValueError("Expected unique selected fields")
+    for name in names:
+        column(type(instance), name)
+    return tuple(names)
+
+
+def loaded_snapshot(instance, names):
+    """Copy selected loaded columns without causing lazy database reads."""
+    from copy import deepcopy
+    from sqlalchemy.orm.attributes import NO_VALUE
+    state = inspect(instance)
+    selected = _selected_columns(instance, names)
+    result = {}
+    for name in selected:
+        value = state.attrs[name].loaded_value
+        if value is NO_VALUE:
+            raise ValueError("Selected field is not loaded")
+        result[name] = deepcopy(value)
+    return result
+
+
+def selected_history(instance, names):
+    from copy import deepcopy
+    return {name: deepcopy(field_history(instance, name)) for name in _selected_columns(instance, names)}
+
+
+def loaded_field_changes(instance, names):
+    """Describe changed selected fields without loading expired values."""
+    state = inspect(instance)
+    return tuple(name for name in _selected_columns(instance, names) if state.attrs[name].history.has_changes())
+
+
+def require_loaded_fields(instance, names):
+    state = inspect(instance)
+    if any(name in state.unloaded for name in _selected_columns(instance, names)):
+        raise ValueError("Selected field is not loaded")
+    return instance
+
+
+def refresh_fields(instance, session, names):
+    _active(instance, session)
+    names = _selected_columns(instance, names)
+    session.refresh(instance, attribute_names=list(names))
+    return instance
+
+
+def expire_fields(instance, session, names):
+    _active(instance, session)
+    names = _selected_columns(instance, names)
+    if any(inspect(instance).attrs[name].history.has_changes() for name in names):
+        raise ValueError("Cannot expire unflushed changes")
+    session.expire(instance, list(names))
+    return instance
+
+
+def compare_loaded_snapshot(instance, expected):
+    if not isinstance(expected, dict) or not expected:
+        raise ValueError("Expected selected values")
+    actual = loaded_snapshot(instance, list(expected))
+    return tuple(name for name in expected if type(actual[name]) is not type(expected[name]) or actual[name] != expected[name])
+
+
+def fill_if_unchanged(instance, expected, values, *, allowed):
+    """Apply authorized values only when selected in-memory columns still match."""
+    if compare_loaded_snapshot(instance, expected):
+        return False
+    fill(instance, values, allowed=allowed)
+    return True
+
+
+def persistent_identity_dict(instance):
+    state = inspect(instance)
+    if state.identity is None:
+        raise ValueError("Model does not have a persistent identity")
+    return {state.mapper.get_property_by_column(col).key: value for col, value in zip(state.mapper.primary_key, state.identity, strict=True)}
+
+
+def lifecycle_state(instance):
+    state = inspect(instance)
+    if is_deleted(instance):
+        return "deleted"
+    if state.transient:
+        return "transient"
+    if state.pending:
+        return "pending"
+    if state.persistent:
+        return "persistent"
+    if state.detached:
+        return "detached"
+    raise ValueError("Unknown model lifecycle state")
