@@ -189,3 +189,68 @@ class Macros:
         return {"added": tuple(k for k in after if k not in before),
                 "removed": tuple(k for k in before if k not in after),
                 "changed": tuple(k for k in before if k in after and before[k] is not after[k])}
+
+    def require(self,*names):
+        return self.resolve_many(*names)
+
+    def names_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix: raise ValueError("Invalid prefix")
+        return tuple(n for n in self.names() if n.startswith(prefix))
+
+    def invoke_pipeline(self,names,value):
+        from .orm_tools import sync_call
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100: raise ValueError("Invalid pipeline")
+        callbacks=self.resolve_many(*names)
+        for name in names: value=sync_call(callbacks[name],value)
+        return value
+
+    async def invoke_pipeline_async(self,names,value):
+        from inspect import isawaitable
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100: raise ValueError("Invalid pipeline")
+        callbacks=self.resolve_many(*names)
+        for name in names:
+            value=callbacks[name](value)
+            if isawaitable(value): value=await value
+        return value
+
+    def invoke_many(self,arguments):
+        from .orm_tools import sync_call
+        if not isinstance(arguments,Mapping) or len(arguments)>100: raise ValueError("Invalid invocation mapping")
+        callbacks=self.resolve_many(*arguments)
+        if any(not isinstance(v,(tuple,list)) for v in arguments.values()): raise ValueError("Expected positional arguments")
+        return {n:sync_call(callbacks[n],*args) for n,args in arguments.items()}
+
+    async def invoke_many_async(self,arguments):
+        from inspect import isawaitable
+        if not isinstance(arguments,Mapping) or len(arguments)>100: raise ValueError("Invalid invocation mapping")
+        callbacks=self.resolve_many(*arguments)
+        if any(not isinstance(v,(tuple,list)) for v in arguments.values()): raise ValueError("Expected positional arguments")
+        result={}
+        for n,args in arguments.items():
+            value=callbacks[n](*args)
+            result[n]=await value if isawaitable(value) else value
+        return result
+
+    def alias(self,name,target):
+        with self._lock: self.register(name,self.resolve(target))
+        return self
+
+    def rename_many(self,names):
+        if not isinstance(names,Mapping) or len(names)>100: raise ValueError("Invalid rename mapping")
+        for old,new in names.items(): _name(old); _name(new)
+        with self._lock:
+            if not names.keys()<=self._callbacks.keys(): raise KeyError("Unknown macro")
+            result={names.get(k,k):v for k,v in self._callbacks.items()}
+            if len(result)!=len(self._callbacks): raise ValueError("Duplicate macro")
+            self._callbacks=result
+        return self
+
+    def restore(self,snapshot):
+        if not isinstance(snapshot,Mapping) or any(not callable(v) for v in snapshot.values()): raise ValueError("Invalid snapshot")
+        for name in snapshot: _name(name)
+        with self._lock: self._callbacks=dict(snapshot)
+        return self
+
+    def callable_report(self):
+        from inspect import iscoroutinefunction
+        return {n:{"async":iscoroutinefunction(fn)} for n,fn in self.snapshot().items()}
