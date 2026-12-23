@@ -513,6 +513,102 @@ class Collection:
         return Collection(zip_longest(self, *sources, fillvalue=fillvalue))
 
 
+    def map_into(self, constructor):
+        """Construct an object for each item using a synchronous callable."""
+        from .orm_tools import sync_call
+        if not callable(constructor):
+            raise TypeError("Expected constructor")
+        return Collection(sync_call(constructor, value) for value in self)
+
+    def collapse(self):
+        """Collapse one level of lists, tuples and collections, retaining scalars."""
+        return self.flatten(1)
+
+    def flatten(self, depth=None):
+        """Flatten nested sequence containers without expanding strings or mappings."""
+        if depth is not None:
+            _count(depth)
+        def walk():
+            stack = [(iter(self), depth, None)]
+            active = set()
+            while stack:
+                iterator, remaining, identity = stack[-1]
+                try:
+                    item = next(iterator)
+                except StopIteration:
+                    stack.pop()
+                    if identity is not None:
+                        active.remove(identity)
+                    continue
+                if isinstance(item, (list, tuple, Collection)) and remaining != 0:
+                    if id(item) in active:
+                        raise ValueError("Cyclic collection")
+                    active.add(id(item))
+                    stack.append((iter(item), None if remaining is None else remaining - 1, id(item)))
+                else:
+                    yield item
+        return Collection(walk())
+
+    def ensure(self, *types):
+        """Assert that all items are instances of one of the specified types."""
+        if not types or any(not isinstance(t, type) for t in types):
+            raise TypeError("Expected types")
+        for index, item in enumerate(self):
+            if not isinstance(item, types):
+                raise TypeError(f"Unexpected item type at index {index}")
+        return self
+
+    def count_where(self, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        return sum(bool(sync_call(predicate, value)) for value in self)
+
+    def percentage(self, predicate):
+        """Percentage of items matching the predicate, or None when empty."""
+        count = self.count_where(predicate)
+        return 100 * count / len(self) if self else None
+
+    def random_sample(self, count=1, *, rng=None):
+        """Sample without replacement; inject a seeded Random for tests."""
+        from random import Random, SystemRandom
+        count = _count(count)
+        if count > len(self):
+            raise ValueError("Sample exceeds collection size")
+        if rng is not None and not isinstance(rng, Random):
+            raise TypeError("Expected Random instance")
+        return Collection((rng if rng is not None else SystemRandom()).sample(self._items, count))
+
+    def shuffled(self, *, rng=None):
+        """Return a shuffled copy without mutating the original."""
+        return self.random_sample(len(self), rng=rng)
+
+    def sort_by_many(self, *orders):
+        """Stable lexicographic ordering by (selector, descending) pairs."""
+        if not orders:
+            return self
+        selectors = []
+        for key, descending in orders:
+            if type(descending) is not bool:
+                raise TypeError("Expected boolean sort direction")
+            selectors.append((_selector(key), descending))
+        result = self.all()
+        for select, descending in reversed(selectors):
+            result.sort(key=select, reverse=descending)
+        return Collection(result)
+
+    def last_index_where(self, predicate, default=None):
+        """Find the last matching index, stopping at the first match in reverse."""
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        for index in range(len(self) - 1, -1, -1):
+            if sync_call(predicate, self[index]):
+                return index
+        return default
+
+
+
 def collect(items=()):return Collection(items)
 
 
@@ -803,3 +899,119 @@ class LazyCollection:
                 break
             result = sync_call(callback, result, item)
         return result
+
+    def drop_last(self, count=1):
+        """Stream all but the final count items using bounded lookahead."""
+        from collections import deque
+        count = _count(count)
+        def generate():
+            buffer = deque()
+            for item in self:
+                buffer.append(item)
+                if len(buffer) > count:
+                    yield buffer.popleft()
+        return LazyCollection(generate())
+
+    def take_last(self, count):
+        """Keep only the final count items of a finite stream."""
+        from collections import deque
+        count = _count(count)
+        def generate():
+            if count:
+                yield from deque(self, maxlen=count)
+        return LazyCollection(generate())
+
+    def distinct_consecutive(self, key=None):
+        """Collapse adjacent equal keys without retaining all previously seen keys."""
+        select = _selector(key)
+        def generate():
+            first = True
+            previous = None
+            for item in self:
+                marker = select(item)
+                if first or marker != previous:
+                    yield item
+                first, previous = False, marker
+        return LazyCollection(generate())
+
+    def interleave(self, *sources):
+        """Round-robin across sources, removing exhausted iterators."""
+        from collections import deque
+        def generate():
+            active = deque(iter(s) for s in (self, *sources))
+            while active:
+                source = active.popleft()
+                try:
+                    item = next(source)
+                except StopIteration:
+                    continue
+                yield item
+                active.append(source)
+        return LazyCollection(generate())
+
+    def merge_sorted(self, *sources, key=None, descending=False):
+        """Merge already sorted streams with one item of lookahead per input."""
+        from heapq import merge
+        if type(descending) is not bool:
+            raise TypeError("Expected boolean direction")
+        return LazyCollection(merge(self, *sources, key=_selector(key), reverse=descending))
+
+    def repeat_each(self, count):
+        """Repeat each streamed item count times before advancing the source."""
+        from itertools import repeat
+        count = _count(count)
+        return LazyCollection(chain.from_iterable(repeat(item, count) for item in self) if count else ())
+
+    def step_between(self, callback):
+        """Insert a computed value between each adjacent pair of source items."""
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        def generate():
+            iterator = iter(self)
+            try:
+                previous = next(iterator)
+            except StopIteration:
+                return
+            yield previous
+            for item in iterator:
+                yield sync_call(callback, previous, item)
+                yield item
+                previous = item
+        return LazyCollection(generate())
+
+    def batch_exact(self, size):
+        """Yield fixed-size batches; reject a partial trailing batch."""
+        size = _count(size, positive=True)
+        def generate():
+            for batch in self.chunk(size):
+                if len(batch) != size:
+                    raise ValueError("Incomplete final batch")
+                yield batch
+        return LazyCollection(generate())
+
+    def running_extrema(self, key=None):
+        """Yield the lowest and highest original items observed so far."""
+        select = _selector(key)
+        def generate():
+            first = True
+            for item in self:
+                marker = select(item)
+                if first:
+                    low = high = item
+                    lo = hi = marker
+                    first = False
+                else:
+                    if marker < lo:
+                        low, lo = item, marker
+                    if marker > hi:
+                        high, hi = item, marker
+                yield low, high
+        return LazyCollection(generate())
+
+    def consume(self, count=None):
+        """Discard up to count items (or exhaust a finite source) and return consumed count."""
+        if count is not None:
+            count = _count(count)
+        source = self if count is None else islice(self, count)
+        return sum(1 for _ in source)

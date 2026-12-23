@@ -251,3 +251,50 @@ class Schema:
         if len(b.items)!=1 or not isinstance(b.items[0],sa.Column) or b.items[0].name!=identifier(column) or b.indexes or b.items[0].primary_key or b.items[0].unique or b.items[0].index: raise ValueError('Expected one plain column')
         with self.op.batch_alter_table(b.table) as batch: batch.add_column(b.items[0])
         return True
+
+    def has_view(self, view):
+        return identifier(view) in self.views()
+
+    def missing_columns(self, table, selected):
+        available = set(self.columns(table))
+        return tuple(name for name in names(selected) if name not in available)
+
+    def column_definition(self, table, column):
+        """Return a portable reflected column description."""
+        column = identifier(column)
+        for row in sa.inspect(self.op.get_bind()).get_columns(identifier(table)):
+            if row['name'] == column:
+                return {'name': column, 'type': str(row['type']),
+                        'nullable': bool(row['nullable']), 'default': row.get('default')}
+        raise KeyError(column)
+
+    def unique_indexes(self, table):
+        return tuple(sorted(row['name'] for row in
+                            sa.inspect(self.op.get_bind()).get_indexes(identifier(table))
+                            if row.get('unique') and row.get('name')))
+
+    def nonunique_indexes(self, table):
+        return tuple(sorted(row['name'] for row in
+                            sa.inspect(self.op.get_bind()).get_indexes(identifier(table))
+                            if not row.get('unique') and row.get('name')))
+
+    def check_constraints(self, table):
+        """Reflect named and unnamed check constraints without executing SQL text."""
+        rows = sa.inspect(self.op.get_bind()).get_check_constraints(identifier(table))
+        return tuple({'name': row.get('name'), 'sqltext': row['sqltext']} for row in rows)
+
+    def foreign_key_names(self, table):
+        return tuple(sorted(row['name'] for row in self.foreign_keys(table) if row['name']))
+
+    def has_foreign_key(self, table, name):
+        return identifier(name) in self.foreign_key_names(table)
+
+    def primary_key_name(self, table):
+        return sa.inspect(self.op.get_bind()).get_pk_constraint(identifier(table)).get('name')
+
+    def foreign_key_target(self, table, name):
+        name = identifier(name)
+        for row in self.foreign_keys(table):
+            if row['name'] == name:
+                return row['table'], row['references']
+        raise KeyError(name)

@@ -284,6 +284,86 @@ class Validator:
         except ValidationError as exc:
             raise HTTPException(422, detail={'message': str(exc), 'errors': exc.errors}) from None
 
+    def validate_batch(self, rows, *, maximum=100):
+        from itertools import islice
+        if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
+            raise ValueError("Invalid batch")
+        items = tuple(islice(rows, maximum + 1))
+        if len(items) > maximum:
+            raise ValueError("Batch exceeds limit")
+        return [self.validate(row) for row in items]
+
+    def batch_report(self, rows, *, maximum=100):
+        from itertools import islice
+        if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
+            raise ValueError("Invalid batch")
+        items = tuple(islice(rows, maximum + 1))
+        if len(items) > maximum:
+            raise ValueError("Batch exceeds limit")
+        valid, errors = {}, {}
+        for index, row in enumerate(items):
+            try:
+                valid[index] = self.validate(row)
+            except ValidationError as exc:
+                errors[index] = exc.errors
+        return {"valid": valid, "errors": errors}
+
+    def validate_at(self, payload, key):
+        if not isinstance(payload, Mapping) or not isinstance(key, str):
+            raise ValidationError({"_payload": ["Must be an object."]})
+        if key not in payload:
+            raise ValidationError({key: ["Field is required."]})
+        try:
+            return self.validate(payload[key])
+        except ValidationError as exc:
+            raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
+
+    def validate_with_defaults(self, data, defaults):
+        if not isinstance(data, Mapping) or not isinstance(defaults, Mapping) or any(k not in self.fields for k in defaults):
+            raise ValueError("Invalid validation defaults")
+        return self.validate({**defaults, **data})
+
+    def validate_mapped(self, data, aliases):
+        if not isinstance(data, Mapping) or not isinstance(aliases, Mapping) or any(not isinstance(k, str) or v not in self.fields for k, v in aliases.items()):
+            raise ValueError("Invalid aliases")
+        normalized = {}
+        for key, value in data.items():
+            target = aliases.get(key, key)
+            if target in normalized:
+                raise ValidationError({"_payload": ["Ambiguous field aliases."]})
+            normalized[target] = value
+        return self.validate(normalized)
+
+    def rule_messages(self, field):
+        if field not in self.fields:
+            raise KeyError(field)
+        return tuple(rule.message for rule in self.fields[field][3])
+
+    def required_for(self, data):
+        if not isinstance(data, Mapping):
+            raise TypeError("Expected mapping")
+        return tuple(field for field, (required, _, sometimes, _) in self.fields.items() if not sometimes and (required or any(check(data) for check in self.presence[field][1])))
+
+    def missing_required(self, data):
+        return tuple(field for field in self.required_for(data) if field not in data or _empty(data[field]))
+
+    def validate_union(self, data, *alternatives):
+        if len(alternatives) > 20 or any(not isinstance(v, Validator) for v in alternatives):
+            raise ValueError("Invalid alternative validators")
+        for validator in (self, *alternatives):
+            try:
+                return validator.validate(data)
+            except ValidationError:
+                continue
+        raise ValidationError({"_payload": ["No validation alternative matched."]})
+
+    def validate_then(self, data, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        return sync_call(callback, self.validate(data))
+
+
 def cross_field_rule(fields,check,message):
     if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields) or not callable(check) or not isinstance(message,str) or not 1<=len(message)<=500:raise ValueError("Invalid cross-field rule")
     return {"fields":tuple(fields),"check":check,"message":message}

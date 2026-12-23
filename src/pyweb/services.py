@@ -323,6 +323,87 @@ class Cache:
             now=time.monotonic()
             return tuple(islice((k for k,(_,expiry) in self._data.items() if now<expiry<=now+seconds),limit))
 
+
+    def put_forever(self, key, value):
+        with self._lock:
+            self._data[key] = (value, float("inf"))
+
+    def persist(self, key):
+        with self._lock:
+            if not self.has(key):
+                return False
+            self._data[key] = (self._data[key][0], float("inf"))
+            return True
+
+    def add_forever(self, key, value):
+        with self._lock:
+            if self.has(key):
+                return False
+            self.put_forever(key, value)
+            return True
+
+    def get_or_fail(self, key):
+        with self._lock:
+            if not self.has(key):
+                raise KeyError(key)
+            return self._data[key][0]
+
+    def swap(self, key, value, *, ttl=60):
+        with self._lock:
+            old = self.get(key)
+            self.put(key, value, ttl)
+            return old
+
+    def transform_existing(self, key, callback):
+        from .orm_tools import sync_call
+        from copy import deepcopy
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        with self._lock:
+            if not self.has(key):
+                raise KeyError(key)
+            value, expires = self._data[key]
+            updated = sync_call(callback, deepcopy(value))
+            self._data[key] = (updated, expires)
+            return updated
+
+    def forget_if(self, key, predicate):
+        from .orm_tools import sync_call
+        from copy import deepcopy
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        with self._lock:
+            if not self.has(key) or sync_call(predicate, deepcopy(self._data[key][0])) is not True:
+                return False
+            self._data.pop(key, None)
+            return True
+
+    def persistent_keys(self, *, limit=500):
+        from itertools import islice
+        if type(limit) is not int or not 1 <= limit <= 10000:
+            raise ValueError("Invalid key limit")
+        with self._lock:
+            return tuple(islice((key for key, (_, expiry) in self._data.items() if expiry == float("inf")), limit))
+
+    def put_many_forever(self, values):
+        if not isinstance(values, dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values):
+            raise ValueError("Invalid cache batch")
+        with self._lock:
+            self._data.update({key:(value,float("inf")) for key,value in values.items()})
+        return len(values)
+
+    def remember_forever(self, key, loader):
+        from .orm_tools import sync_call
+        if not callable(loader):
+            raise TypeError("Expected loader")
+        with self._lock:
+            if self.has(key):
+                return self._data[key][0]
+            value = sync_call(loader)
+            self.put_forever(key,value)
+            return value
+
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
@@ -521,6 +602,86 @@ class Events:
             if sync_call(predicate,value) is not True: break
         return results
 
+    def prepend_listener(self, event, listener):
+        self.listen(event, listener)
+        self._listeners[event].insert(0, self._listeners[event].pop())
+        return listener
+
+    def listen_many(self, event, listeners):
+        from inspect import iscoroutinefunction
+        if not isinstance(listeners, (tuple, list)) or not 1 <= len(listeners) <= 100 or any(not callable(fn) or iscoroutinefunction(fn) for fn in listeners):
+            raise ValueError("Invalid listener batch")
+        for listener in listeners:
+            self.listen(event, listener)
+        return len(listeners)
+
+    def subscribe(self, event, listener):
+        from contextlib import contextmanager
+        @contextmanager
+        def registered():
+            def wrapper(payload):
+                from .orm_tools import sync_call
+                return sync_call(listener, payload)
+            if not callable(listener):
+                raise TypeError("Expected listener")
+            self.listen(event, wrapper)
+            try:
+                yield wrapper
+            finally:
+                self.forget(event, wrapper)
+        return registered()
+
+    def dispatch_filtered(self, event, payload=None, *, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        return [sync_call(fn, payload) for fn in self.listeners(event) if sync_call(predicate, fn) is True]
+
+    def dispatch_reduce(self, event, payload, reducer, initial):
+        from .orm_tools import sync_call
+        if not callable(reducer):
+            raise TypeError("Expected reducer")
+        result = initial
+        for listener in self.listeners(event):
+            result = sync_call(reducer, result, sync_call(listener, payload))
+        return result
+
+    def dispatch_until_false(self, event, payload=None):
+        from .orm_tools import sync_call
+        for listener in self.listeners(event):
+            if sync_call(listener, payload) is False:
+                return False
+        return True
+
+    def event_names_under(self, prefix):
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("Invalid event prefix")
+        return tuple(name for name in self.event_names() if name.startswith(prefix))
+
+    def dispatch_required(self, event, payload=None):
+        from .orm_tools import sync_call
+        listeners = self.listeners(event)
+        if not listeners:
+            raise LookupError("No listeners registered")
+        return [sync_call(fn, payload) for fn in listeners]
+
+    def listen_when(self, event, predicate, listener):
+        from .orm_tools import sync_call
+        if not callable(predicate) or not callable(listener):
+            raise TypeError("Expected callbacks")
+        def wrapped(payload):
+            if sync_call(predicate, payload) is True:
+                return sync_call(listener, payload)
+            return None
+        self.listen(event, wrapped)
+        return wrapped
+
+    def forget_listener(self, listener):
+        if not callable(listener):
+            raise TypeError("Expected listener")
+        return sum(self.forget(event, listener) for event in self.event_names())
+
+
 class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback):
@@ -687,6 +848,92 @@ class RateLimiter:
         if not self.allow(key): return False,None
         return True,sync_call(callback)
 
+
+    def permit_many_keys(self, permits):
+        if not isinstance(permits,dict) or not 1<=len(permits)<=500 or any(not isinstance(k,str) or not k or type(v) is not int or not 1<=v<=10000 for k,v in permits.items()):
+            raise ValueError("Invalid permit mapping")
+        with self.lock:
+            now=time.monotonic()
+            cutoff=now-self.seconds
+            live={k:deque(t for t in q if t>cutoff) for k,q in self.hits.items() if q and q[-1]>cutoff}
+            if len(live.keys() | permits.keys())>self.max_keys or any(len(live.get(k,()))+n>self.limit for k,n in permits.items()):
+                return False
+            for k,n in permits.items():
+                live.setdefault(k,deque()).extend([now]*n)
+            self.hits=live
+            return True
+
+    def allow_all_keys(self, keys):
+        if not isinstance(keys,(tuple,list)) or not keys or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid key selection")
+        return self.permit_many_keys(dict.fromkeys(keys,1))
+
+    def attempt_many_keys(self, permits, callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        if not self.permit_many_keys(permits):
+            return False,None
+        return True,sync_call(callback)
+
+    def can_allow(self, key, count=1):
+        if type(count) is not int or not 1<=count<=10000:
+            raise ValueError("Invalid count")
+        return self.remaining(key)>=count
+
+    def saturated_keys(self, *, limit=500):
+        from itertools import islice
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid limit")
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            return tuple(islice((k for k,q in self.hits.items() if sum(t>cutoff for t in q)>=self.limit),limit))
+
+    def attempt_counts(self, keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or len(set(keys))!=len(keys):
+            raise ValueError("Invalid key selection")
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            return {k:sum(t>cutoff for t in self.hits.get(k,())) for k in keys}
+
+    def remaining_capacity(self):
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            active=sum(bool(q) and q[-1]>cutoff for q in self.hits.values())
+            return max(0,self.max_keys-active)
+
+    def next_permit_delay(self, key, count=1):
+        import math
+        if type(count) is not int or not 1<=count<=10000:
+            raise ValueError("Invalid count")
+        if count>self.limit:
+            return None
+        with self.lock:
+            now=time.monotonic()
+            cutoff=now-self.seconds
+            live=[t for t in self.hits.get(key,()) if t>cutoff]
+            excess=len(live)+count-self.limit
+            if excess>0:
+                return max(0,math.ceil(live[excess-1]+self.seconds-now))
+            if not live:
+                active=[q[-1] for q in self.hits.values() if q and q[-1]>cutoff]
+                if len(active)>=self.max_keys:
+                    return max(0,math.ceil(min(active)+self.seconds-now))
+            return 0
+
+    def utilization(self, key):
+        if self.limit<=0:
+            return 1.0
+        return min(1.0,self.attempts(key)/self.limit)
+
+    def capacity_report(self):
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            counts=[sum(t>cutoff for t in q) for q in self.hits.values()]
+            active=sum(c>0 for c in counts)
+            return {"active_keys":active,"available_keys":max(0,self.max_keys-active),"recorded_attempts":sum(counts),"saturated_keys":sum(c>=self.limit for c in counts if c)}
+
+
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
@@ -744,6 +991,76 @@ class Scheduler:
             if job[1] is callback: job[2]=until; count+=1
         return count
 
+    def every_minutes(self, minutes, callback):
+        if type(minutes) not in (int, float):
+            raise ValueError("Invalid minutes")
+        return self.every(minutes * 60, callback)
+
+    def every_hours(self, hours, callback):
+        if type(hours) not in (int, float):
+            raise ValueError("Invalid hours")
+        return self.every(hours * 3600, callback)
+
+    def every_days(self, days, callback):
+        if type(days) not in (int, float):
+            raise ValueError("Invalid days")
+        return self.every(days * 86400, callback)
+
+    def every_if_missing(self, seconds, callback):
+        if self.scheduled(callback):
+            return False
+        self.every(seconds, callback)
+        return True
+
+    def schedule_after(self, seconds, callback, *, now=None):
+        import math
+        now = time.monotonic() if now is None else now
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        self.every(seconds, callback)
+        self.jobs[-1][2] = now + seconds
+        return callback
+
+    def delay_until(self, callback, *, now, seconds):
+        import math
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in (now, seconds)):
+            raise ValueError("Invalid delay")
+        return self.defer(callback, now + seconds)
+
+    def due_callbacks(self, now):
+        import math
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        return tuple(job[1] for job in self.jobs if job[2] <= now)
+
+    def seconds_until_next(self, now):
+        import math
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        due = self.next_due()
+        return None if due is None else max(0, due - now)
+
+    def tick_bounded(self, *, now=None, maximum=100):
+        import math
+        now = time.monotonic() if now is None else now
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0 or type(maximum) is not int or not 1 <= maximum <= 10000:
+            raise ValueError("Invalid execution budget")
+        executed = 0
+        for job in tuple(self.jobs):
+            if executed >= maximum:
+                break
+            if any(current is job for current in self.jobs) and now >= job[2]:
+                job[2] = now + job[0]
+                run_scheduled(self, job[1])
+                executed += 1
+        return executed
+
+    def forget_all(self, callbacks):
+        if not isinstance(callbacks, (tuple, list)) or len(callbacks) > 1000 or any(not callable(fn) for fn in callbacks):
+            raise ValueError("Invalid callback selection")
+        return sum(self.forget(callback) for callback in callbacks)
+
+
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
@@ -794,6 +1111,69 @@ class Views:
     def render_private(self,name,**data):
         return HTMLResponse(self.render_text(name,**data),headers={'Cache-Control':'private, no-store'})
 
+    def render_with_status(self, template, status_code, **data):
+        if type(status_code) is not int or not 200 <= status_code <= 599 or status_code in (204, 205, 304):
+            raise ValueError("Invalid HTML status")
+        return HTMLResponse(self.env.get_template(template).render(**data), status_code=status_code)
+
+    def render_with_headers(self, template, headers, **data):
+        from collections.abc import Mapping
+        if not isinstance(headers, Mapping) or len(headers) > 32:
+            raise ValueError("Invalid headers")
+        import re
+        for key, value in headers.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", key) or key.lower() in ("content-length", "transfer-encoding", "content-type") or not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 or ord(c) > 126 for c in value):
+                raise ValueError("Invalid response header")
+        return HTMLResponse(self.env.get_template(template).render(**data), headers=dict(headers))
+
+    def render_fragment(self, template, block, **data):
+        compiled = self.env.get_template(template)
+        if block not in compiled.blocks:
+            raise KeyError(block)
+        return "".join(compiled.blocks[block](compiled.new_context(data)))
+
+    def template_blocks(self, name):
+        return tuple(sorted(self.env.get_template(name).blocks))
+
+    def template_references(self, name):
+        from jinja2 import meta
+        source, _, _ = self.env.loader.get_source(self.env, name)
+        return tuple(meta.find_referenced_templates(self.env.parse(source)))
+
+    def templates_under(self, prefix):
+        if not isinstance(prefix, str) or not prefix or any(p in ("", ".", "..") for p in prefix.rstrip("/").split("/")) or "\\" in prefix:
+            raise ValueError("Invalid template prefix")
+        return tuple(name for name in self.templates() if name.startswith(prefix.rstrip("/") + "/"))
+
+    def missing_templates(self, names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or any(not isinstance(n, str) for n in names):
+            raise ValueError("Invalid template selection")
+        return tuple(name for name in names if not self.exists(name))
+
+    def clear_template_cache(self):
+        if self.env.cache is None:
+            return 0
+        count = len(self.env.cache)
+        self.env.cache.clear()
+        return count
+
+    def render_chunks(self, template, *, max_bytes=1048576, **data):
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 16777216:
+            raise ValueError("Invalid output budget")
+        total = 0
+        for part in self.env.get_template(template).generate(**data):
+            chunk = part.encode("utf-8")
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("View output exceeds budget")
+            yield chunk
+
+    def template_inventory(self, names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or len(set(names)) != len(names):
+            raise ValueError("Invalid template selection")
+        return {name: {"variables": self.variables(name), "blocks": self.template_blocks(name), "references": self.template_references(name)} for name in names}
+
+
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
     @observed('mail','send')
@@ -805,3 +1185,92 @@ class Mailer:
                 smtp.starttls(context=ssl.create_default_context())
             if self.username: smtp.login(self.username,self.password)
             smtp.send_message(message)
+
+    def compose_text(self, sender, to, subject, body):
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = to
+        message["Subject"] = subject
+        message.set_content(body)
+        return message
+
+    def compose_html(self, sender, to, subject, *, text, html):
+        message = self.compose_text(sender, to, subject, text)
+        message.add_alternative(html, subtype="html")
+        return message
+
+    def add_attachment(self, message, data, filename, *, media_type='application/octet-stream'):
+        import re
+        if not isinstance(message, EmailMessage) or not isinstance(data, bytes) or len(data) > 10 * 1024 * 1024 or not isinstance(filename, str) or not 1 <= len(filename) <= 255 or any(c in "/\\\r\n\x00" or ord(c) < 32 or ord(c) == 127 for c in filename):
+            raise ValueError("Invalid attachment")
+        if not isinstance(media_type, str) or not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", media_type):
+            raise ValueError("Invalid attachment media type")
+        if len(list(message.iter_attachments())) >= 20:
+            raise ValueError("Attachment count exceeded")
+        main, sub = media_type.split("/")
+        message.add_attachment(data, maintype=main, subtype=sub, filename=filename)
+        return message
+
+    def with_reply_to(self, message, address):
+        if not isinstance(message, EmailMessage):
+            raise TypeError("Expected email message")
+        if "Reply-To" in message:
+            message.replace_header("Reply-To", address)
+        else:
+            message["Reply-To"] = address
+        return message
+
+    def with_cc(self, message, addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+            raise ValueError("Invalid CC")
+        value = ", ".join(addresses)
+        if "Cc" in message:
+            message.replace_header("Cc", value)
+        else:
+            message["Cc"] = value
+        return message
+
+    def with_bcc(self, message, addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+            raise ValueError("Invalid BCC")
+        value = ", ".join(addresses)
+        if "Bcc" in message:
+            message.replace_header("Bcc", value)
+        else:
+            message["Bcc"] = value
+        return message
+
+    def envelope_recipients(self, message):
+        from email.utils import getaddresses
+        if not isinstance(message, EmailMessage):
+            raise TypeError("Expected email message")
+        rows = [str(value) for field in ("To", "Cc", "Bcc") for value in message.get_all(field, [])]
+        return tuple(dict.fromkeys(address for _, address in getaddresses(rows) if address))
+
+    def serialize_message(self, message, *, maximum_bytes=15 * 1024 * 1024):
+        from copy import deepcopy
+        from email.policy import SMTP
+        if not isinstance(message, EmailMessage) or type(maximum_bytes) is not int or not 1 <= maximum_bytes <= 100 * 1024 * 1024:
+            raise ValueError("Invalid message serialization")
+        copy = deepcopy(message)
+        del copy["Bcc"]
+        raw = copy.as_bytes(policy=SMTP)
+        if len(raw) > maximum_bytes:
+            raise ValueError("Message exceeds byte budget")
+        return raw
+
+    def send_message(self, message, *, maximum_bytes=15 * 1024 * 1024):
+        import ssl
+        self.serialize_message(message, maximum_bytes=maximum_bytes)
+        recipients = self.envelope_recipients(message)
+        if not recipients:
+            raise ValueError("Missing recipients")
+        with smtplib.SMTP(self.host, self.port, timeout=15) as smtp:
+            if self.starttls:
+                smtp.starttls(context=ssl.create_default_context())
+            if self.username:
+                smtp.login(self.username, self.password)
+            return smtp.send_message(message, to_addrs=list(recipients))
+
+    def send_html(self, sender, to, subject, *, text, html):
+        return self.send_message(self.compose_html(sender, to, subject, text=text, html=html))

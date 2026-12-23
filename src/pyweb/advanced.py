@@ -96,6 +96,82 @@ class Flags:
         if not isinstance(name,str) or not 1<=len(name)<=150 or type(expected) is not bool or type(enabled) is not bool: raise ValueError('Invalid flag transition')
         with self.db.transaction() as s: return s.execute(update(Flag).where(Flag.name==name,Flag.enabled==int(expected)).values(enabled=int(enabled))).rowcount==1
 
+
+    def state(self, name):
+        if not isinstance(name,str) or not 1<=len(name)<=150:
+            raise ValueError("Invalid flag")
+        with self.db.transaction() as s:
+            row=s.get(Flag,name)
+            return None if row is None else bool(row.enabled)
+
+    def defined_snapshot(self, names):
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(n,str) or not 1<=len(n)<=150 for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid selection")
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(Flag.name,Flag.enabled).where(Flag.name.in_(names))).all())
+        return {n:None if n not in rows else bool(rows[n]) for n in names}
+
+    def missing_names(self, names):
+        return tuple(n for n,v in self.defined_snapshot(names).items() if v is None)
+
+    def require_active(self, name):
+        if not self.active(name):
+            raise PermissionError("Feature disabled")
+        return True
+
+    def toggle_existing(self, name):
+        from sqlalchemy import update,case
+        if not isinstance(name,str) or not 1<=len(name)<=150:
+            raise ValueError("Invalid flag")
+        with self.db.transaction() as s:
+            stmt=update(Flag).where(Flag.name==name).values(enabled=case((Flag.enabled==1,0),else_=1)).returning(Flag.enabled)
+            result=s.execute(stmt).scalar_one_or_none()
+            if result is None:
+                raise KeyError(name)
+            return bool(result)
+
+    def set_if_missing(self, name, enabled):
+        from sqlalchemy.exc import IntegrityError
+        if not isinstance(name,str) or not 1<=len(name)<=150 or not name.strip() or type(enabled) is not bool:
+            raise ValueError("Invalid flag")
+        try:
+            with self.db.transaction() as s:
+                s.add(Flag(name=name,enabled=int(enabled)))
+                s.flush()
+            return True
+        except IntegrityError:
+            if self.defined(name):
+                return False
+            raise
+
+    def page_after(self, *, after="", limit=100):
+        if not isinstance(after,str) or len(after)>150 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=s.execute(select(Flag.name,Flag.enabled).where(Flag.name>after).order_by(Flag.name).limit(limit+1)).all()
+        return {"items":{n:bool(v) for n,v in rows[:limit]},"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
+
+    def rollout_bucket(self, name, subject, *, salt=""):
+        import hashlib,json
+        if any(not isinstance(v,str) or len(v)>4096 for v in (name,subject,salt)) or not name or not subject:
+            raise ValueError("Invalid rollout identity")
+        encoded=json.dumps([name,subject,salt],ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        return int.from_bytes(hashlib.sha256(encoded).digest()[:8],"big") % 10000
+
+    def active_for(self, name, subject, *, basis_points=10000, salt=""):
+        if type(basis_points) is not int or not 0<=basis_points<=10000:
+            raise ValueError("Invalid rollout percentage")
+        bucket=self.rollout_bucket(name,subject,salt=salt)
+        return self.active(name) and bucket<basis_points
+
+    def rollout_snapshot(self, names, subject, *, basis_points=10000, salt=""):
+        if type(basis_points) is not int or not 0<=basis_points<=10000:
+            raise ValueError("Invalid rollout percentage")
+        states=self.snapshot(names)
+        buckets={n:self.rollout_bucket(n,subject,salt=salt) for n in states}
+        return {n:enabled and buckets[n]<basis_points for n,enabled in states.items()}
+
+
 class Search:
     """Database substring search with explicit allowlisted fields, not a ranked full-text engine."""
     def __init__(self,model,fields):
@@ -204,6 +280,51 @@ class RolePolicy:
     def authorize(self,roles,ability):
         if not self.allows(roles,ability):raise PermissionError("Role permission denied")
 
+    def known_roles(self, roles):
+        if not isinstance(roles, (tuple, list)) or len(roles) > 1000 or any(not isinstance(r, str) or not r for r in roles):
+            raise ValueError("Invalid role selection")
+        return tuple(dict.fromkeys(r for r in roles if self.known_role(r)))
+
+    def unknown_roles(self, roles):
+        if not isinstance(roles, (tuple, list)) or len(roles) > 1000 or any(not isinstance(r, str) or not r for r in roles):
+            raise ValueError("Invalid role selection")
+        return tuple(dict.fromkeys(r for r in roles if not self.known_role(r)))
+
+    def require_known_roles(self, roles):
+        if self.unknown_roles(roles):
+            raise PermissionError("Unknown role")
+        return tuple(roles)
+
+    def all_abilities(self):
+        return frozenset(ability for abilities in self.permissions.values() for ability in abilities)
+
+    def common_abilities(self, roles):
+        roles = self.require_known_roles(roles)
+        return frozenset.intersection(*(self.permissions[r] for r in roles)) if roles else frozenset()
+
+    def exclusive_abilities(self, role):
+        if not self.known_role(role):
+            raise KeyError(role)
+        other = frozenset(ability for key, abilities in self.permissions.items() if key != role for ability in abilities)
+        return self.permissions[role] - other
+
+    def ability_sources(self, roles, ability):
+        if not isinstance(ability, str) or not ability:
+            raise ValueError("Invalid ability")
+        return tuple(r for r in self.require_known_roles(roles) if ability in self.permissions[r])
+
+    def with_role(self, role, abilities):
+        return RolePolicy({**self.permissions, role: abilities})
+
+    def without_roles(self, roles):
+        roles = self.require_known_roles(roles)
+        return RolePolicy({r: abilities for r, abilities in self.permissions.items() if r not in roles})
+
+    def compare_role_sets(self, before, after):
+        a, b = self.abilities(self.require_known_roles(before)), self.abilities(self.require_known_roles(after))
+        return {"granted": b-a, "revoked": a-b, "retained": a & b}
+
+
 class Notifications:
     def __init__(self): self.channels={}
     def register(self,name,send):
@@ -269,6 +390,91 @@ class Notifications:
     def unregister_many(self,names):
         if not isinstance(names,(tuple,list)) or len(names)>64 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names) or len(set(names))!=len(names): raise ValueError('Invalid channels')
         return tuple(n for n in names if self.unregister(n))
+
+
+    def register_many(self, channels):
+        from collections.abc import Mapping
+        if not isinstance(channels,Mapping) or len(channels)>64 or any(not isinstance(n,str) or not 1<=len(n)<=128 or not n.strip() or any(ord(c)<32 or ord(c)==127 for c in n) or not callable(fn) for n,fn in channels.items()):
+            raise ValueError("Invalid channels")
+        self.channels.update(channels)
+        return len(channels)
+
+    def require_channels(self, names):
+        if not names or self.missing_channels(names) or len(set(names))!=len(names):
+            raise ValueError("Invalid channel selection")
+        return tuple(names)
+
+    def channels_under(self, prefix):
+        if not isinstance(prefix,str) or not prefix:
+            raise ValueError("Invalid prefix")
+        return tuple(n for n in self.available_channels() if n.startswith(prefix))
+
+    def send_settled(self, channels, recipient, message):
+        from .orm_tools import sync_call
+        names=self.require_channels(channels)
+        handlers=tuple((name,self.channels[name]) for name in names)
+        results,errors={},{}
+        for name,handler in handlers:
+            try:
+                results[name]=sync_call(handler,recipient,message)
+            except Exception as exc:
+                errors[name]=exc
+        return {"results":results,"errors":errors}
+
+    def send_first_success(self, channels, recipient, message):
+        from .orm_tools import sync_call
+        handlers=tuple((n,self.channels[n]) for n in self.require_channels(channels))
+        last=None
+        for name,handler in handlers:
+            try:
+                return name,sync_call(handler,recipient,message)
+            except Exception as exc:
+                last=exc
+        raise RuntimeError("All notification channels failed") from last
+
+    def send_filtered(self, channels, recipient, message, *, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        selected=[n for n in self.require_channels(channels) if sync_call(predicate,n,recipient) is True]
+        return self.send(selected,recipient,message) if selected else {}
+
+    def send_per_channel(self, messages, recipient):
+        from collections.abc import Mapping
+        from .orm_tools import sync_call
+        if not isinstance(messages,Mapping):
+            raise TypeError("Expected message mapping")
+        names=self.require_channels(list(messages))
+        handlers=tuple((n,self.channels[n],messages[n]) for n in names)
+        return {n:sync_call(fn,recipient,msg) for n,fn,msg in handlers}
+
+    def send_batch_settled(self, channels, recipients, message):
+        names=self.require_channels(channels)
+        if not isinstance(recipients,(list,tuple)) or not 1<=len(recipients)<=100:
+            raise ValueError("Invalid recipients")
+        return [self.send_settled(list(names),r,message) for r in recipients]
+
+    def temporary_channel(self, name, handler):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            missing=object()
+            previous=self.channels.get(name,missing)
+            self.register(name,handler)
+            try:
+                yield self
+            finally:
+                if previous is missing:
+                    self.channels.pop(name,None)
+                else:
+                    self.channels[name]=previous
+        return scope()
+
+    def clear_channels(self):
+        count=len(self.channels)
+        self.channels.clear()
+        return count
+
 
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
@@ -395,6 +601,69 @@ class Metrics:
             try:
                 response=await call_next(request); status=response.status_code; return response
             finally: self.record(getattr(request.scope.get('route'),'path','<unmatched>'),request.method,status,time.monotonic()-start)
+
+    def request_count(self):
+        return sum(row["count"] for row in self.snapshot())
+
+    def status_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["status"]] += row["count"]
+        return dict(result)
+
+    def method_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["method"]] += row["count"]
+        return dict(result)
+
+    def route_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["route"]] += row["count"]
+        return dict(result)
+
+    def mean_duration(self):
+        from math import fsum
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return fsum(row["duration_seconds"] for row in rows) / count if count else None
+
+    def server_error_rate(self):
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return sum(row["count"] for row in rows if 500 <= row["status"] <= 599) / count if count else None
+
+    def client_error_rate(self):
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return sum(row["count"] for row in rows if 400 <= row["status"] <= 499) / count if count else None
+
+    def route_report(self, route):
+        from math import fsum
+        rows = [row for row in self.snapshot() if row["route"] == route]
+        count = sum(row["count"] for row in rows)
+        return {"count": count, "mean_seconds": fsum(row["duration_seconds"] for row in rows) / count if count else None, "server_errors": sum(row["count"] for row in rows if 500 <= row["status"] <= 599)}
+
+    def top_routes(self, *, limit=10):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid route limit")
+        return tuple(sorted(self.route_counts().items(), key=lambda x: (-x[1], x[0]))[:limit])
+
+    def slo_report(self, *, max_mean_seconds, max_server_error_rate):
+        import math
+        from math import fsum
+        if type(max_mean_seconds) not in (int, float) or not math.isfinite(max_mean_seconds) or max_mean_seconds < 0 or type(max_server_error_rate) not in (int, float) or not 0 <= max_server_error_rate <= 1:
+            raise ValueError("Invalid SLO")
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        mean = fsum(row["duration_seconds"] for row in rows) / count if count else None
+        rate = sum(row["count"] for row in rows if 500 <= row["status"] <= 599) / count if count else None
+        return {"count": count, "mean_seconds": mean, "server_error_rate": rate, "within_budget": None if not count else mean <= max_mean_seconds and rate <= max_server_error_rate}
+
 
 class AsyncEvents:
     def __init__(self): self.listeners={}

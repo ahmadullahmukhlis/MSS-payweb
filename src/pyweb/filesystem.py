@@ -447,3 +447,66 @@ class Storage:
             if count>max_lines: raise ValueError('Line budget exceeded')
             blank+=not bool(line.strip());longest=max(longest,len(line.encode('utf-8')))
         return {'count':count,'blank':blank,'longest_bytes':longest}
+
+    def extension(self, name):
+        return self.path(name).suffix.removeprefix(".").lower()
+
+    def mime_type(self, name):
+        import mimetypes
+        path = self.path(name)
+        if not path.is_file():
+            raise FileNotFoundError(name)
+        return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+    def last_modified(self, name):
+        from datetime import datetime, timezone
+        return datetime.fromtimestamp(self.metadata(name)["modified_at"], tz=timezone.utc)
+
+    def matches_size(self, name, expected):
+        if type(expected) is not int or expected < 0:
+            raise ValueError("Invalid expected size")
+        return self.size(name) == expected
+
+    def starts_with_bytes(self, name, prefix):
+        if not isinstance(prefix, bytes) or len(prefix) > 1048576:
+            raise ValueError("Invalid prefix")
+        return self.read_head(name, len(prefix)) == prefix
+
+    def ends_with_bytes(self, name, suffix):
+        if not isinstance(suffix, bytes) or len(suffix) > 1048576:
+            raise ValueError("Invalid suffix")
+        return self.read_tail(name, len(suffix)) == suffix
+
+    def find_bytes(self, name, needle, *, max_bytes=1048576):
+        if not isinstance(needle, bytes) or not needle:
+            raise ValueError("Invalid search bytes")
+        return self.get_bounded(name, max_bytes=max_bytes).find(needle)
+
+    def copy_slice(self, source, destination, offset, length, *, overwrite=False):
+        data = self.read_range(source, offset, length)
+        return self.put_stream(destination, (data,), max_bytes=length, overwrite=overwrite)
+
+    def concatenate_files(self, names, destination, *, max_bytes, overwrite=False):
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 100 or type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError("Invalid concatenation")
+        paths = [self.path(name) for name in names]
+        target = self.path(destination)
+        if target in paths:
+            raise ValueError("Destination overlaps source")
+        def chunks():
+            for name in names:
+                yield from self.iter_chunks(name)
+        return self.put_stream(destination, chunks(), max_bytes=max_bytes, overwrite=overwrite)
+
+    def file_manifest(self, names, *, maximum_bytes=10485760):
+        if type(maximum_bytes) is not int or maximum_bytes < 0:
+            raise ValueError("Invalid byte budget")
+        paths = self._selected_paths(names)
+        result = {}
+        total = 0
+        for name in names:
+            data = self.get_bounded(name, max_bytes=min(maximum_bytes-total, 2**31-2))
+            total += len(data)
+            import hashlib
+            result[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        return result
