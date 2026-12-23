@@ -34,3 +34,93 @@ def problem_from_status(status):
     try:title=HTTPStatus(status).phrase
     except ValueError:title="Request Failed"
     return Problem(status,title)
+
+
+def problem_with_detail(problem, detail):
+    from dataclasses import replace
+    if not isinstance(problem, Problem) or not isinstance(detail, str):
+        raise TypeError("Expected problem and text")
+    return replace(problem, detail=detail)
+
+
+def problem_with_instance(problem, instance):
+    from dataclasses import replace
+    if not isinstance(problem, Problem) or not isinstance(instance, str) or not instance or any(ord(c) < 32 or ord(c) == 127 for c in instance):
+        raise ValueError("Invalid problem instance")
+    return replace(problem, instance=instance)
+
+
+def problem_with_extensions(problem, extensions):
+    from dataclasses import replace
+    from copy import deepcopy
+    if not isinstance(problem, Problem) or not isinstance(extensions, Mapping):
+        raise TypeError("Expected problem and mapping")
+    if any(not isinstance(key, str) or not key for key in extensions):
+        raise ValueError("Invalid extension keys")
+    return replace(problem, extensions=deepcopy({**problem.extensions, **extensions}))
+
+
+def problem_without_extensions(problem, *keys):
+    from dataclasses import replace
+    from copy import deepcopy
+    if not isinstance(problem, Problem) or any(not isinstance(key, str) for key in keys):
+        raise TypeError("Invalid extension selection")
+    return replace(problem, extensions=deepcopy({key: value for key, value in problem.extensions.items() if key not in keys}))
+
+
+def problem_public(problem, *, allowed_extensions=()):
+    """Suppress details, instance and unapproved extensions for a public response."""
+    from copy import deepcopy
+    if not isinstance(problem, Problem) or not isinstance(allowed_extensions, (tuple, list, set, frozenset)):
+        raise TypeError("Invalid public problem policy")
+    return Problem(problem.status, problem_from_status(problem.status).title,
+                   extensions=deepcopy({k: v for k, v in problem.extensions.items() if k in allowed_extensions}))
+
+
+def problem_from_mapping(value):
+    from copy import deepcopy
+    if not isinstance(value, Mapping) or not {"status", "title"} <= set(value):
+        raise ValueError("Invalid problem document")
+    if any(not isinstance(k, str) or not k for k in value):
+        raise ValueError("Invalid problem field")
+    for key in ("title", "detail", "type", "instance"):
+        if key in value and not isinstance(value[key], str):
+            raise ValueError("Expected text problem field")
+    if not value["title"]:
+        raise ValueError("Missing title")
+    return Problem(value["status"], value["title"], value.get("detail", ""), value.get("type", "about:blank"),
+                   value.get("instance"), deepcopy({k: v for k, v in value.items() if k not in {"status","title","detail","type","instance"}}))
+
+
+def problem_json(problem, *, maximum=65536):
+    import json
+    if not isinstance(problem, Problem):
+        raise TypeError("Expected problem")
+    if type(maximum) is not int or not 1 <= maximum <= 1048576:
+        raise ValueError("Invalid response budget")
+    data = json.dumps(problem.as_dict(), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    if len(data) > maximum:
+        raise ValueError("Problem exceeds response budget")
+    return data
+
+
+def bounded_problem_response(problem, *, maximum=65536, headers=None):
+    from starlette.responses import Response
+    response = Response(problem_json(problem, maximum=maximum), status_code=problem.status,
+                        media_type="application/problem+json", headers=headers)
+    response.headers["content-type"] = "application/problem+json"
+    return response
+
+
+def retryable_problem(problem):
+    if not isinstance(problem, Problem):
+        raise TypeError("Expected problem")
+    return problem.status in (408, 425, 429, 502, 503, 504)
+
+
+def retry_problem_response(problem, seconds):
+    if not retryable_problem(problem):
+        raise ValueError("Problem status is not retryable")
+    if type(seconds) is not int or not 0 <= seconds <= 86400:
+        raise ValueError("Invalid Retry-After seconds")
+    return bounded_problem_response(problem, headers={"Retry-After": str(seconds), "Cache-Control": "no-store"})
