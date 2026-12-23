@@ -270,6 +270,91 @@ class Notifications:
         if not isinstance(names,(tuple,list)) or len(names)>64 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names) or len(set(names))!=len(names): raise ValueError('Invalid channels')
         return tuple(n for n in names if self.unregister(n))
 
+
+    def register_many(self, channels):
+        from collections.abc import Mapping
+        if not isinstance(channels,Mapping) or len(channels)>64 or any(not isinstance(n,str) or not 1<=len(n)<=128 or not n.strip() or any(ord(c)<32 or ord(c)==127 for c in n) or not callable(fn) for n,fn in channels.items()):
+            raise ValueError("Invalid channels")
+        self.channels.update(channels)
+        return len(channels)
+
+    def require_channels(self, names):
+        if not names or self.missing_channels(names) or len(set(names))!=len(names):
+            raise ValueError("Invalid channel selection")
+        return tuple(names)
+
+    def channels_under(self, prefix):
+        if not isinstance(prefix,str) or not prefix:
+            raise ValueError("Invalid prefix")
+        return tuple(n for n in self.available_channels() if n.startswith(prefix))
+
+    def send_settled(self, channels, recipient, message):
+        from .orm_tools import sync_call
+        names=self.require_channels(channels)
+        handlers=tuple((name,self.channels[name]) for name in names)
+        results,errors={},{}
+        for name,handler in handlers:
+            try:
+                results[name]=sync_call(handler,recipient,message)
+            except Exception as exc:
+                errors[name]=exc
+        return {"results":results,"errors":errors}
+
+    def send_first_success(self, channels, recipient, message):
+        from .orm_tools import sync_call
+        handlers=tuple((n,self.channels[n]) for n in self.require_channels(channels))
+        last=None
+        for name,handler in handlers:
+            try:
+                return name,sync_call(handler,recipient,message)
+            except Exception as exc:
+                last=exc
+        raise RuntimeError("All notification channels failed") from last
+
+    def send_filtered(self, channels, recipient, message, *, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        selected=[n for n in self.require_channels(channels) if sync_call(predicate,n,recipient) is True]
+        return self.send(selected,recipient,message) if selected else {}
+
+    def send_per_channel(self, messages, recipient):
+        from collections.abc import Mapping
+        from .orm_tools import sync_call
+        if not isinstance(messages,Mapping):
+            raise TypeError("Expected message mapping")
+        names=self.require_channels(list(messages))
+        handlers=tuple((n,self.channels[n],messages[n]) for n in names)
+        return {n:sync_call(fn,recipient,msg) for n,fn,msg in handlers}
+
+    def send_batch_settled(self, channels, recipients, message):
+        names=self.require_channels(channels)
+        if not isinstance(recipients,(list,tuple)) or not 1<=len(recipients)<=100:
+            raise ValueError("Invalid recipients")
+        return [self.send_settled(list(names),r,message) for r in recipients]
+
+    def temporary_channel(self, name, handler):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            missing=object()
+            previous=self.channels.get(name,missing)
+            self.register(name,handler)
+            try:
+                yield self
+            finally:
+                if previous is missing:
+                    self.channels.pop(name,None)
+                else:
+                    self.channels[name]=previous
+        return scope()
+
+    def clear_channels(self):
+        count=len(self.channels)
+        self.channels.clear()
+        return count
+
+
 class Factory:
     def __init__(self,model,defaults): self.model=model; self.defaults=defaults
     def state(self,values):
