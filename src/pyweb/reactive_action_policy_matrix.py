@@ -20,3 +20,44 @@ class ActionPolicy:
         if not allowed: return False
         try: return bool(allowed.intersection(_roles(self.role_loader(user))))
         except (TypeError,ValueError): return False
+
+def action_policy_pairs(policy):
+    if not isinstance(policy,ActionPolicy):raise TypeError('Expected action policy')
+    return tuple(sorted(policy.permissions))
+
+def action_policy_roles(policy,component,action):
+    action_policy_pairs(policy)
+    return tuple(sorted(policy.permissions.get((component,action),())))
+
+def action_policy_components(policy):
+    return tuple(sorted({component for component,_ in action_policy_pairs(policy)}))
+
+def action_policy_actions(policy,component):
+    return tuple(action for c,action in action_policy_pairs(policy) if c==component)
+
+def action_policy_select(policy,pairs):
+    from itertools import islice
+    available=set(action_policy_pairs(policy));rows=tuple(islice(pairs,1001))
+    if len(rows)>1000 or any(not isinstance(v,tuple) or v not in available for v in rows) or len(set(rows))!=len(rows):raise ValueError('Invalid action selection')
+    return ActionPolicy({k:policy.permissions[k] for k in rows},policy.role_loader)
+
+def action_policy_restrict(policy,roles):
+    allowed=_roles(roles)
+    return ActionPolicy({k:policy.permissions[k]&allowed for k in action_policy_pairs(policy)},policy.role_loader)
+
+def action_policy_intersection(left,right):
+    if not isinstance(left,ActionPolicy) or not isinstance(right,ActionPolicy) or left.role_loader is not right.role_loader:raise ValueError('Incompatible policies')
+    return ActionPolicy({k:left.permissions[k]&right.permissions[k] for k in left.permissions.keys()&right.permissions.keys()},left.role_loader)
+
+def action_policy_decisions(policy,user,pairs):
+    selected=action_policy_select(policy,pairs)
+    return {k:selected(user,*k) for k in selected.permissions}
+
+def action_policy_require_all(policy,user,pairs):
+    decisions=action_policy_decisions(policy,user,pairs)
+    if not decisions or not all(decisions.values()):raise PermissionError('Action denied')
+    return tuple(decisions)
+
+def action_policy_diff(before,after):
+    a,b=set(action_policy_pairs(before)),set(action_policy_pairs(after))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b)),'changed':tuple(sorted(k for k in a&b if before.permissions[k]!=after.permissions[k]))}
