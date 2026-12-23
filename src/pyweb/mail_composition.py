@@ -237,3 +237,15 @@ class Mail:
     def clear_reply_to(self):
         if "Reply-To" in self.message: del self.message["Reply-To"]
         return self
+
+    def embed_images(self, images, *, max_count=20, max_message_bytes=25000000):
+        """Embed CID images in the HTML body, preserving the envelope."""
+        from .mail_inline_images import with_inline_images, inline_inventory
+        before = sum(r["bytes"] for r in inline_inventory(self.message))
+        maximum = self._max_attachment_bytes - self._attachment_bytes + before
+        candidate = with_inline_images(self.message, images, max_count=max_count,
+                                       max_bytes=maximum, max_message_bytes=max_message_bytes)
+        after = sum(r["bytes"] for r in inline_inventory(candidate))
+        self.message = candidate
+        self._attachment_bytes += after - before
+        return self
