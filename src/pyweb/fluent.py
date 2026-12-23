@@ -192,3 +192,62 @@ class Fluent:
         return Fluent({k: v for k, v in self._values.items()
                        if k in other._values and type(v) is type(other._values[k])
                        and v == other._values[k]})
+
+    def with_path(self,path,value):
+        from .support_mapping_path_mutation import path_set
+        return Fluent(path_set(self._values,path,value))
+
+    def without_path(self,path):
+        from .support_mapping_path_mutation import path_remove
+        return Fluent(path_remove(self._values,path))
+
+    def require_path(self,path):
+        from .support_mapping_path_mutation import path_require
+        return deepcopy(path_require(self._values,path))
+
+    def update_path(self,path,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError("Expected callback")
+        return self.with_path(path,sync_call(callback,self.require_path(path)))
+
+    def compare_and_set(self,key,expected,value):
+        if not self.has(key): return None
+        current=self._values[key]
+        return self.with_value(key,value) if type(current) is type(expected) and current==expected else None
+
+    def pop(self,key):
+        return self.require(key),self.without(key)
+
+    def map_entries(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError("Expected callback")
+        result={}
+        for key,value in self.items():
+            entry=sync_call(callback,key,value)
+            if not isinstance(entry,(tuple,list)) or len(entry)!=2:
+                raise ValueError("Expected key and value")
+            name,item=entry
+            if not isinstance(name,str) or not name or name in result:
+                raise ValueError("Invalid mapped key")
+            result[name]=item
+        return Fluent(result)
+
+    def require_types(self,types):
+        if not isinstance(types,Mapping) or any(not isinstance(t,type) for t in types.values()):
+            raise TypeError("Expected type mapping")
+        for key,kind in types.items():
+            if type(self.require(key)) is not kind:
+                raise TypeError("Unexpected field type")
+        return self
+
+    def reject_unknown(self,*allowed):
+        if any(k not in allowed for k in self._values):
+            raise ValueError("Unexpected field")
+        return self
+
+    def map_selected(self,callbacks):
+        from .orm_tools import sync_call
+        if not isinstance(callbacks,Mapping) or any(not callable(fn) for fn in callbacks.values()):
+            raise TypeError("Expected callback mapping")
+        selected=self.require_all(*callbacks)
+        return self.merge({key:sync_call(fn,selected[key]) for key,fn in callbacks.items()})
