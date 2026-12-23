@@ -153,3 +153,45 @@ def preference_patch_changes(previous,current):
 def preference_delivery_matrix(preferences,channels,topic):
     if not isinstance(preferences,dict) or len(preferences)>1000:raise ValueError("Invalid preference inventory")
     return {k:v.delivery_report(channels,topic) for k,v in preferences.items()}
+
+def preference_topic_decisions(preferences,channel,topics):
+    if not isinstance(topics,(list,tuple)) or len(topics)>1000 or any(not isinstance(t,str) or not t for t in topics): raise ValueError('Invalid topics')
+    return {t:preferences.decision(channel,t) for t in topics}
+
+def preference_allowed_topics(preferences,channel,topics):
+    return tuple(k for k,v in preference_topic_decisions(preferences,channel,topics).items() if v['allowed'])
+
+def preference_denied_topics(preferences,channel,topics):
+    return tuple(k for k,v in preference_topic_decisions(preferences,channel,topics).items() if not v['allowed'])
+
+def preference_common_policy(policies):
+    if not isinstance(policies,(list,tuple)) or not 1<=len(policies)<=100 or any(not isinstance(v,NotificationPreferences) for v in policies): raise ValueError('Invalid preferences')
+    result=policies[0]
+    for item in policies[1:]: result=result.restrict(item)
+    return result
+
+def preference_opt_out_all(preferences):
+    return NotificationPreferences([],preferences.muted_topics)
+
+def preference_mute_topics(preferences,topics):
+    if not isinstance(topics,(list,tuple)) or len(topics)>1000: raise ValueError('Invalid topics')
+    return preferences.with_topics(dict.fromkeys(topics,True))
+
+def preference_dispatch_allowed(preferences,channels,topic,send):
+    from .orm_tools import sync_call
+    if not callable(send): raise TypeError('Expected sender')
+    return {c:sync_call(send,c) for c in preferences.allowed_channels(channels,topic)}
+
+def preference_require_topic(preferences,channel,topics):
+    report=preference_topic_decisions(preferences,channel,topics)
+    if not all(v['allowed'] for v in report.values()): raise PermissionError('Topic denied')
+    return tuple(report)
+
+def preference_channel_coverage(preferences,available):
+    if not isinstance(available,(tuple,list)) or len(available)>1000 or any(not isinstance(c,str) or not c for c in available): raise ValueError('Invalid channels')
+    known=set(available)
+    return {'enabled':tuple(sorted(preferences.enabled&known)),'unavailable':tuple(sorted(preferences.enabled-known)),'disabled':tuple(sorted(known-preferences.enabled))}
+
+def preference_dispatch_plan(preferences,topics,channels):
+    if not isinstance(topics,(list,tuple)) or len(topics)>100 or not isinstance(channels,(list,tuple)) or len(channels)>100: raise ValueError('Invalid plan')
+    return tuple((topic,channel) for topic in dict.fromkeys(topics) for channel in preferences.allowed_channels(channels,topic))
