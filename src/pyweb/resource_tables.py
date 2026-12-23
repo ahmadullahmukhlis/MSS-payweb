@@ -26,7 +26,7 @@ class TableContract:
         if not isinstance(self.filters,tuple) or len(self.filters)>64:raise ValueError("Invalid filters")
         keys=set()
         for key,kind in self.filters:
-            if key not in self.fields or key in keys or kind not in {"contains","exact","integer","decimal","boolean","date","uuid"}:raise ValueError("Invalid filter contract")
+            if key not in self.fields or key in keys or kind not in {"contains","exact","integer","decimal","boolean","date","uuid","integer_range","decimal_range","date_range"}:raise ValueError("Invalid filter contract")
             keys.add(key)
     def check_model(self,model,store_schema,update_schema):
         mapper=inspect(model)
@@ -40,7 +40,7 @@ class TableContract:
         for key in self.searchable:
             if mapper.column_attrs[key].columns[0].type.python_type is not str:raise ValueError("Search requires text columns")
         for key,kind in self.filters:
-            expected={"contains":str,"exact":str,"integer":int,"decimal":Decimal,"boolean":bool,"date":date,"uuid":UUID}[kind]
+            expected={"contains":str,"exact":str,"integer":int,"decimal":Decimal,"boolean":bool,"date":date,"uuid":UUID,"integer_range":int,"decimal_range":Decimal,"date_range":date}[kind]
             if mapper.column_attrs[key].columns[0].type.python_type is not expected:raise ValueError("Filter type does not match mapped column")
     def serialize(self,row):
         return {key:getattr(row,key) for key in self.fields}
@@ -67,6 +67,27 @@ class TableContract:
             raw=params.get("filter_"+key)
             if raw is None or raw=="":continue
             if len(raw)>256:invalid("Filter exceeds 256 characters")
+            if kind.endswith("_range"):
+                parts=raw.split("..")
+                if len(parts)!=2 or not any(parts):invalid("Invalid range: "+key)
+                try:
+                    def parse_bound(part):
+                        if not part:return None
+                        if kind=="date_range":return date.fromisoformat(part)
+                        if kind=="integer_range":
+                            value=int(part)
+                            if not -(2**63)<=value<2**63:raise ValueError()
+                            return value
+                        value=Decimal(part)
+                        if not value.is_finite() or abs(value.adjusted())>100:raise ValueError()
+                        return value
+                    lower,upper=map(parse_bound,parts)
+                    if lower is not None and upper is not None and lower>upper:raise ValueError()
+                except (ValueError,InvalidOperation,OverflowError):invalid("Invalid range: "+key)
+                column=getattr(query.model,key)
+                if lower is not None:query=query.filter(column>=lower)
+                if upper is not None:query=query.filter(column<=upper)
+                continue
             if kind=="contains":
                 query=query.where_contains(key,raw,insensitive=True);continue
             try:

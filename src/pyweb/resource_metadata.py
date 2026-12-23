@@ -27,6 +27,9 @@ def resource_metadata(model,contract,store_schema,update_schema):
             if control=="number":item["step"]=1 if kind=="integer" else "any"
             if isinstance(spec.get("enum"),list) and all(isinstance(v,str) for v in spec["enum"]):
                 item["type"]="select";item["options"]=[{"label":v,"value":v} for v in spec["enum"]]
+            if not field.is_required() and field.default_factory is None and isinstance(field.default,(str,int,float,bool)):
+                # Only explicitly writable scalar defaults are eligible for the form.
+                item["default"]=field.default
             result.append(item)
         return result
     return {"version":1,"columns":[{"key":key,"label":key.replace("_"," ").capitalize(),"sortable":key in contract.sortable or key=="id","filterable":key in filter_types,"filterType":filter_types.get(key)} for key in contract.fields],"createSchema":form(store_schema),"updateSchema":form(update_schema),"searchable":bool(contract.searchable)}
