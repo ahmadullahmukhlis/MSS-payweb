@@ -9,6 +9,8 @@ def install_shared_ui(target, kind):
     public.mkdir(exist_ok=True)
     for name, content in files.items():
         (public / name).write_text(content, encoding='utf-8')
+    logo = Path(__file__).parent / 'templates/livewire_starter/mss-logo.png'
+    (public / 'mss-logo.png').write_bytes(logo.read_bytes())
     if kind == 'angular':
         import json
         config = target / 'angular.json'
