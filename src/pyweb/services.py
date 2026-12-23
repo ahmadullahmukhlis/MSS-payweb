@@ -864,6 +864,69 @@ class Views:
     def render_private(self,name,**data):
         return HTMLResponse(self.render_text(name,**data),headers={'Cache-Control':'private, no-store'})
 
+    def render_with_status(self, template, status_code, **data):
+        if type(status_code) is not int or not 200 <= status_code <= 599 or status_code in (204, 205, 304):
+            raise ValueError("Invalid HTML status")
+        return HTMLResponse(self.env.get_template(template).render(**data), status_code=status_code)
+
+    def render_with_headers(self, template, headers, **data):
+        from collections.abc import Mapping
+        if not isinstance(headers, Mapping) or len(headers) > 32:
+            raise ValueError("Invalid headers")
+        import re
+        for key, value in headers.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", key) or key.lower() in ("content-length", "transfer-encoding", "content-type") or not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 or ord(c) > 126 for c in value):
+                raise ValueError("Invalid response header")
+        return HTMLResponse(self.env.get_template(template).render(**data), headers=dict(headers))
+
+    def render_fragment(self, template, block, **data):
+        compiled = self.env.get_template(template)
+        if block not in compiled.blocks:
+            raise KeyError(block)
+        return "".join(compiled.blocks[block](compiled.new_context(data)))
+
+    def template_blocks(self, name):
+        return tuple(sorted(self.env.get_template(name).blocks))
+
+    def template_references(self, name):
+        from jinja2 import meta
+        source, _, _ = self.env.loader.get_source(self.env, name)
+        return tuple(meta.find_referenced_templates(self.env.parse(source)))
+
+    def templates_under(self, prefix):
+        if not isinstance(prefix, str) or not prefix or any(p in ("", ".", "..") for p in prefix.rstrip("/").split("/")) or "\\" in prefix:
+            raise ValueError("Invalid template prefix")
+        return tuple(name for name in self.templates() if name.startswith(prefix.rstrip("/") + "/"))
+
+    def missing_templates(self, names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or any(not isinstance(n, str) for n in names):
+            raise ValueError("Invalid template selection")
+        return tuple(name for name in names if not self.exists(name))
+
+    def clear_template_cache(self):
+        if self.env.cache is None:
+            return 0
+        count = len(self.env.cache)
+        self.env.cache.clear()
+        return count
+
+    def render_chunks(self, template, *, max_bytes=1048576, **data):
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 16777216:
+            raise ValueError("Invalid output budget")
+        total = 0
+        for part in self.env.get_template(template).generate(**data):
+            chunk = part.encode("utf-8")
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("View output exceeds budget")
+            yield chunk
+
+    def template_inventory(self, names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or len(set(names)) != len(names):
+            raise ValueError("Invalid template selection")
+        return {name: {"variables": self.variables(name), "blocks": self.template_blocks(name), "references": self.template_references(name)} for name in names}
+
+
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
     @observed('mail','send')
