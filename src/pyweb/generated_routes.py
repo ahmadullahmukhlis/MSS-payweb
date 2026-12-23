@@ -5,6 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .database import Model,Query
 from .resource_tables import TableContract
+from .resource_metadata import resource_metadata
 
 def _path(path):
     if not isinstance(path,str) or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",path):
@@ -63,6 +64,11 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         row=model.create(session,**contract.values(payload,creating=True))
         find(session,user,request,row.id)
         return view(row)
+    @router.get("/_schema",name=name+".schema")
+    def schema(response:Response,user=Depends(current_user)):
+        permit(user,"view_any")
+        response.headers["Cache-Control"]="no-store"
+        return resource_metadata(model,contract,store_schema,update_schema)
     @router.get("/{id}",name=name+".show")
     def show(id:int,request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         if user is None:raise HTTPException(401,"Authentication required")
