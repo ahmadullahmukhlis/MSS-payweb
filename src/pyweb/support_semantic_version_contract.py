@@ -55,3 +55,69 @@ def version_sort(values):
 
 def version_in_range(value,minimum,maximum):
     return version_compare(value,minimum)>=0 and version_compare(value,maximum)<0
+
+
+def version_without_prerelease(value):
+    core,_,_=version_parse(value)
+    return ".".join(map(str,core))
+
+def version_with_build(value,*identifiers):
+    base=version_without_build(value)
+    result=base+"+"+".".join(identifiers)
+    version_parse(result)
+    return result
+
+def version_with_prerelease(value,*identifiers):
+    base=version_without_prerelease(value)
+    result=base+"-"+".".join(identifiers)
+    version_parse(result)
+    return result
+
+def version_latest(values,*,stable_only=False):
+    from functools import cmp_to_key
+    if type(stable_only) is not bool:
+        raise TypeError("Expected boolean policy")
+    candidates=[v for v in values if (version_stable(v) or not stable_only)]
+    return max(candidates,key=cmp_to_key(version_compare),default=None)
+
+def version_earliest(values,*,stable_only=False):
+    from functools import cmp_to_key
+    if type(stable_only) is not bool:
+        raise TypeError("Expected boolean policy")
+    candidates=[v for v in values if (version_stable(v) or not stable_only)]
+    return min(candidates,key=cmp_to_key(version_compare),default=None)
+
+def version_compatible_caret(value,minimum):
+    major,minor,patch=version_core(minimum)
+    upper=f"{major+1}.0.0" if major else (f"0.{minor+1}.0" if minor else f"0.0.{patch+1}")
+    if version_prerelease(value) and version_core(value)!=version_core(minimum):
+        return False
+    return version_in_range(value,minimum,upper)
+
+def version_compatible_tilde(value,minimum):
+    major,minor,_=version_core(minimum)
+    if version_prerelease(value) and version_core(value)!=version_core(minimum):
+        return False
+    return version_in_range(value,minimum,f"{major}.{minor+1}.0")
+
+def version_change_type(before,after):
+    a,b=version_core(before),version_core(after)
+    if version_compare(before,after)>0:
+        return "downgrade"
+    for index,part in enumerate(("major","minor","patch")):
+        if a[index]!=b[index]:
+            return part
+    return "prerelease" if version_compare(before,after)!=0 else "unchanged"
+
+def version_select_range(values,minimum,maximum,*,stable_only=False):
+    if type(stable_only) is not bool or version_compare(minimum,maximum)>=0:
+        raise ValueError("Invalid range policy")
+    return version_sort(v for v in values if version_in_range(v,minimum,maximum) and (not stable_only or version_stable(v)))
+
+def version_next_prerelease(value,label="rc"):
+    import re
+    if not isinstance(label,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*",label):
+        raise ValueError("Invalid prerelease label")
+    _,pre,_=version_parse(value)
+    number=int(pre[1])+1 if len(pre)==2 and pre[0]==label and pre[1].isdigit() else 1
+    return version_with_prerelease(value,label,str(number))
