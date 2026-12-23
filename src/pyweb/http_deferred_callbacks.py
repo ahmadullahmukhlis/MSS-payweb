@@ -1,0 +1,101 @@
+import asyncio
+import inspect
+import math
+from contextvars import ContextVar
+from threading import RLock
+from dataclasses import dataclass
+
+_current=ContextVar("pyweb_deferred_queue",default=None)
+
+@dataclass(frozen=True)
+class DeferredResult:
+    name:str
+    status:str
+
+def deferred_timeout(seconds):
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid callback timeout")
+    return float(seconds)
+
+class DeferredQueue:
+    """Process-local best-effort callbacks. Use durable jobs for critical work."""
+    def __init__(self,*,maximum=32):
+        if type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid callback budget")
+        self.maximum=maximum
+        self._callbacks={}
+        self._closed=False
+        self._lock=RLock()
+    def add(self,name,callback,*,timeout=10):
+        if not isinstance(name,str) or not name or len(name)>100 or not inspect.iscoroutinefunction(callback):raise ValueError("Expected named async callback")
+        timeout=deferred_timeout(timeout)
+        with self._lock:
+            if self._closed:raise RuntimeError("Deferred queue closed")
+            if name in self._callbacks or len(self._callbacks)>=self.maximum:raise ValueError("Duplicate callback or capacity exceeded")
+            self._callbacks[name]=(callback,timeout)
+        return name
+    def cancel(self,name):
+        with self._lock:
+            if self._closed:raise RuntimeError("Deferred queue closed")
+            return self._callbacks.pop(name,None) is not None
+    def pending(self):
+        with self._lock:return tuple(self._callbacks)
+    def discard(self):
+        with self._lock:
+            self._callbacks.clear()
+            self._closed=True
+    async def run(self):
+        with self._lock:
+            if self._closed:raise RuntimeError("Deferred queue closed")
+            self._closed=True
+            callbacks=tuple(self._callbacks.items())
+            self._callbacks.clear()
+        results=[]
+        for name,(callback,timeout) in callbacks:
+            try:
+                async with asyncio.timeout(timeout):await callback()
+                status="completed"
+            except TimeoutError:status="timeout"
+            except Exception:status="failed"
+            results.append(DeferredResult(name,status))
+        return tuple(results)
+
+def current_deferred():
+    queue=_current.get()
+    if queue is None:raise RuntimeError("No deferred callback scope")
+    return queue
+
+def defer(name,callback,*,timeout=10):
+    return current_deferred().add(name,callback,timeout=timeout)
+
+class DeferredMiddleware:
+    def __init__(self,app,*,maximum=32,observe=None):
+        self.app=app
+        DeferredQueue(maximum=maximum)
+        if observe is not None and not callable(observe):raise TypeError("Invalid observer")
+        self.maximum=maximum
+        self.observe=observe
+    async def __call__(self,scope,receive,send):
+        if scope.get("type")!="http":return await self.app(scope,receive,send)
+        queue=DeferredQueue(maximum=self.maximum)
+        token=_current.set(queue)
+        status=None
+        complete=False
+        async def track(message):
+            nonlocal status,complete
+            await send(message)
+            if message["type"]=="http.response.start":status=message["status"]
+            elif message["type"]=="http.response.body" and not message.get("more_body",False):complete=True
+        try:
+            await self.app(scope,receive,track)
+            if complete and status is not None and 200<=status<400:
+                results=await queue.run()
+                if self.observe is not None:
+                    from .orm_tools import sync_call
+                    sync_call(self.observe,results)
+            else:queue.discard()
+        finally:
+            queue.discard()
+            _current.reset(token)
+
+def install_deferred(app,**options):
+    app.add_middleware(DeferredMiddleware,**options)
+    return app
