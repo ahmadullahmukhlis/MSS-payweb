@@ -153,3 +153,48 @@ def group_bottom(items,key,score,*,limit=10):
 
 def group_filter(items,key,predicate):
     return {k:rows for k,rows in group_by(items,key).items() if predicate(k,tuple(rows))}
+
+def group_variance(items,key,value):
+    from statistics import pvariance
+    return group_transform(items,key,lambda rows:pvariance(map(value,rows)))
+
+def group_stddev(items,key,value):
+    from statistics import pstdev
+    return group_transform(items,key,lambda rows:pstdev(map(value,rows)))
+
+def group_frequencies(items,key,value):
+    return group_transform(items,key,lambda rows:dict(Counter(map(value,rows))))
+
+def group_weighted_mean(items,key,value,weight):
+    def mean(rows):
+        pairs=[(value(r),weight(r)) for r in rows]
+        if any(not isfinite(w) or w<0 for _,w in pairs) or not sum(w for _,w in pairs): raise ValueError("Invalid weights")
+        return sum(v*w for v,w in pairs)/sum(w for _,w in pairs)
+    return group_transform(items,key,mean)
+
+def group_reduce(items,key,combine,initial):
+    from functools import reduce
+    from copy import deepcopy
+    return group_transform(items,key,lambda rows:reduce(combine,rows,deepcopy(initial)))
+
+def group_distinct(items,key,value):
+    return group_transform(items,key,lambda rows:list(dict.fromkeys(map(value,rows))))
+
+def group_partition(items,key,predicate):
+    return group_transform(items,key,lambda rows:partition(rows,predicate))
+
+def group_join(items,key,value,separator=','):
+    if not isinstance(separator,str): raise TypeError("Expected separator")
+    return group_transform(items,key,lambda rows:separator.join(map(value,rows)))
+
+def group_rank(items,key,score,*,descending=True):
+    if type(descending) is not bool: raise TypeError("Invalid ordering")
+    return group_transform(items,key,lambda rows:list(enumerate(sorted(rows,key=score,reverse=descending),1)))
+
+def group_quantile(items,key,value,q):
+    from math import ceil
+    if type(q) not in (int,float) or not isfinite(q) or not 0<=q<=1: raise ValueError("Invalid quantile")
+    def calculate(rows):
+        values=sorted(map(value,rows)); p=(len(values)-1)*q; a,b=int(p),ceil(p)
+        return values[a] if a==b else values[a]+(values[b]-values[a])*(p-a)
+    return group_transform(items,key,calculate)
