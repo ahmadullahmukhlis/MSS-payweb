@@ -451,3 +451,47 @@ class ServiceHttp:
 
     def without_conditionals(self):
         return self.without_headers("If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range")
+
+    def request_checked(self,method,path,**kwargs):
+        response=self.request(method,path,**kwargs)
+        response.raise_for_status()
+        return response
+
+    def post_checked(self,path,**kwargs):
+        return self.request_checked("POST",path,**kwargs)
+
+    def put_checked(self,path,**kwargs):
+        return self.request_checked("PUT",path,**kwargs)
+
+    def patch_checked(self,path,**kwargs):
+        return self.request_checked("PATCH",path,**kwargs)
+
+    def delete_checked(self,path,**kwargs):
+        return self.request_checked("DELETE",path,**kwargs)
+
+    def head_checked(self,path,**kwargs):
+        return self.request_checked("HEAD",path,**kwargs)
+
+    def options_checked(self,path,**kwargs):
+        return self.request_checked("OPTIONS",path,**kwargs)
+
+    def get_object(self,path,*,params=None,max_bytes=1048576):
+        value=self.get_json(path,params=params,max_bytes=max_bytes)
+        if not isinstance(value,dict):
+            raise ValueError("Expected JSON object")
+        return value
+
+    def get_array(self,path,*,params=None,max_bytes=1048576):
+        value=self.get_json(path,params=params,max_bytes=max_bytes)
+        if not isinstance(value,list):
+            raise ValueError("Expected JSON array")
+        return value
+
+    def get_verified(self,path,expected_sha256,*,params=None,max_bytes=1048576):
+        import hashlib,hmac,re
+        if not isinstance(expected_sha256,str) or not re.fullmatch(r"[A-Fa-f0-9]{64}",expected_sha256):
+            raise ValueError("Invalid SHA-256 digest")
+        data=self.get_bytes(path,params=params,max_bytes=max_bytes)
+        if not hmac.compare_digest(hashlib.sha256(data).hexdigest(),expected_sha256.lower()):
+            raise ValueError("Response digest mismatch")
+        return data
