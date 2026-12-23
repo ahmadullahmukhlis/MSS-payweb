@@ -60,3 +60,53 @@ def require_compatible_database(db,**policy):
     if not result["compatible"]:raise RuntimeError("Database version incompatible")
     return result
 
+def parse_version_text(value):
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,9}){0,7}',value):raise ValueError('Invalid version text')
+    return tuple(map(int,value.split('.')))
+
+def normalize_version_info(info):
+    if not isinstance(info,dict) or set(info)!={'dialect','driver','version'} or any(not isinstance(info[k],str) or not info[k] for k in ('dialect','driver')):raise ValueError('Invalid server information')
+    return {**info,'version':None if info['version'] is None else numeric_version(info['version'])}
+
+def version_policy(minimum,*,maximum=None,drivers=None):
+    minimum=numeric_version(minimum)
+    maximum=None if maximum is None else numeric_version(maximum)
+    if maximum is not None and compare_versions(minimum,maximum)>=0:raise ValueError('Invalid range')
+    if drivers is not None and (not isinstance(drivers,(tuple,list)) or not drivers or any(not isinstance(v,str) or not v for v in drivers) or len(set(drivers))!=len(drivers)):raise ValueError('Invalid drivers')
+    return {'minimum':minimum,'maximum':maximum,'drivers':None if drivers is None else tuple(drivers)}
+
+def version_policy_matrix(policies):
+    if not isinstance(policies,dict) or not policies or len(policies)>100 or any(not isinstance(k,str) or not k or not isinstance(v,dict) for k,v in policies.items()):raise ValueError('Invalid matrix')
+    return {k:version_policy(**v) for k,v in policies.items()}
+
+def evaluate_version_policy(info,policies):
+    info=normalize_version_info(info);policies=version_policy_matrix(policies);p=policies.get(info['dialect'])
+    if p is None:return {'compatible':False,'reason':'dialect'}
+    if p['drivers'] is not None and info['driver'] not in p['drivers']:return {'compatible':False,'reason':'driver'}
+    if info['version'] is None:return {'compatible':False,'reason':'unknown-version'}
+    if not version_at_least(info,p['minimum']) or p['maximum'] is not None and not version_below(info,p['maximum']):return {'compatible':False,'reason':'version'}
+    return {'compatible':True,'reason':None}
+
+def require_version_policy(info,policies):
+    result=evaluate_version_policy(info,policies)
+    if not result['compatible']:raise RuntimeError('Database compatibility gate failed: '+result['reason'])
+    return normalize_version_info(info)
+
+def database_policy_report(databases,policies):
+    if not isinstance(databases,dict) or not 1<=len(databases)<=100 or any(not isinstance(k,str) or not k for k in databases):raise ValueError('Invalid database inventory')
+    version_policy_matrix(policies)
+    return {k:evaluate_version_policy(server_version(db),policies) for k,db in databases.items()}
+
+def version_inventory_report(inventory,policies):
+    if not isinstance(inventory,dict) or not 1<=len(inventory)<=100:raise ValueError('Invalid inventory')
+    return {k:evaluate_version_policy(v,policies) for k,v in inventory.items()}
+
+def version_inventory_changes(before,after):
+    a={k:normalize_version_info(v) for k,v in before.items()};b={k:normalize_version_info(v) for k,v in after.items()}
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def require_database_policy_matrix(databases,policies):
+    report=database_policy_report(databases,policies)
+    if any(not v['compatible'] for v in report.values()):raise RuntimeError('Database deployment gate failed')
+    return report
