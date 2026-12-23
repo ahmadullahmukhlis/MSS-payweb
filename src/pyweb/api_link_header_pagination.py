@@ -75,3 +75,42 @@ def pagination_query_service(url,load,count,*,maximum=100):
         total=sync_call(count,session);b=pagination_bounds(page,per_page,total)
         return pagination_response(sync_call(load,session,b["offset"],per_page),url,page,per_page,total)
     return execute
+
+def page_for_offset(offset,per_page,total):
+    if type(offset) is not int or not 0<=offset<total:raise ValueError('Invalid offset')
+    pagination_bounds(1,per_page,total)
+    return offset//per_page+1
+
+def page_range(page,per_page,total):
+    b=pagination_bounds(page,per_page,total);n=pagination_expected_count(page,per_page,total)
+    return (b['offset'],b['offset']+n)
+
+def page_neighbors(page,per_page,total,*,radius=2):
+    b=pagination_bounds(page,per_page,total)
+    if type(radius) is not int or not 0<=radius<=20:raise ValueError('Invalid radius')
+    return tuple(range(max(1,page-radius),min(b['last'],page+radius)+1))
+
+def page_resize(page,per_page,total,new_size):
+    b=pagination_bounds(page,per_page,total);pagination_bounds(1,new_size,total)
+    return min(max(1,(total+new_size-1)//new_size),b['offset']//new_size+1)
+
+def page_is_first(page,per_page,total):
+    pagination_bounds(page,per_page,total)
+    return page==1
+
+def page_is_last(page,per_page,total):
+    return page==pagination_bounds(page,per_page,total)['last']
+
+def page_indexed_data(data,page,per_page,total):
+    doc=pagination_document(data,page,per_page,total);offset=doc['meta']['offset']
+    return [{'position':offset+i,'value':v} for i,v in enumerate(doc['data'],1)]
+
+def page_progress(page,per_page,total):
+    start,end=page_range(page,per_page,total)
+    return 1.0 if not total else end/total
+
+def page_navigation_window(url,page,per_page,total,*,radius=2,**options):
+    return tuple({'page':n,'current':n==page,'url':pagination_page_url(url,n,per_page,**options)} for n in page_neighbors(page,per_page,total,radius=radius))
+
+def page_link_document(data,url,page,per_page,total,**options):
+    return {**pagination_document(data,page,per_page,total),'links':pagination_navigation(url,page,per_page,total,**options)}
