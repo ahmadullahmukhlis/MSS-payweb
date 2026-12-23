@@ -107,3 +107,106 @@ def enum_value(env,key,enum,default=None):
     from enum import Enum
     if not isinstance(enum,type) or not issubclass(enum,Enum):raise TypeError("Expected enum")
     return enum(text_value(env,key,default))
+
+
+def ip_address_value(env, key):
+    from ipaddress import ip_address
+    value = text_value(env, key)
+    if "%" in value:
+        raise ValueError("Scoped addresses are unsupported")
+    return ip_address(value)
+
+
+def uuid_value(env, key, *, version=None):
+    from uuid import UUID
+    value = text_value(env, key)
+    parsed = UUID(value)
+    if str(parsed) != value.lower() or (version is not None and parsed.version != version):
+        raise ValueError("Invalid UUID configuration")
+    return parsed
+
+
+def date_value(env, key):
+    from datetime import date
+    value = text_value(env, key)
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("Expected ISO calendar date")
+    return parsed
+
+
+def instant_value(env, key):
+    from datetime import datetime, timezone
+    value = datetime.fromisoformat(text_value(env, key))
+    if value.utcoffset() is None:
+        raise ValueError("Expected timezone-aware instant")
+    return value.astimezone(timezone.utc)
+
+
+def local_time_value(env, key):
+    from datetime import time
+    value = text_value(env, key)
+    if not re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?", value):
+        raise ValueError("Expected ISO local time")
+    return time.fromisoformat(value)
+
+
+def origin_value(env, key, *, https_only=True):
+    from .url_components import origin
+    if type(https_only) is not bool:
+        raise TypeError("Expected boolean HTTPS policy")
+    value = text_value(env, key)
+    if any(ord(c) <= 32 or ord(c) == 127 or c == chr(92) for c in value):
+        raise ValueError("Invalid origin")
+    parts = urlsplit(value)
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ValueError("Expected origin only")
+    if https_only and parts.scheme != "https":
+        raise ValueError("HTTPS required")
+    return origin(value)
+
+
+def origin_list_value(env, key, *, https_only=True, maximum=100):
+    if type(maximum) is not int or not 1 <= maximum <= 1000:
+        raise ValueError("Invalid origin budget")
+    raw = text_value(env, key)
+    if len(raw) > 65536:
+        raise ValueError("Origin configuration too large")
+    entries = csv_value(env, key)
+    if len(entries) > maximum:
+        raise ValueError("Origin budget exceeded")
+    result = tuple(origin_value({"item": item}, "item", https_only=https_only) for item in entries)
+    if len(set(result)) != len(result):
+        raise ValueError("Duplicate normalized origins")
+    return result
+
+
+def hex_bytes_value(env, key, *, minimum=1, maximum=4096):
+    if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 4096:
+        raise ValueError("Invalid byte bounds")
+    value = text_value(env, key)
+    if not 2 * minimum <= len(value) <= 2 * maximum or len(value) % 2 or not re.fullmatch(r"[0-9A-Fa-f]*", value):
+        raise ValueError("Invalid hexadecimal configuration")
+    return bytes.fromhex(value)
+
+
+def integer_list_value(env, key, *, minimum=None, maximum=None, maximum_items=100):
+    if type(maximum_items) is not int or not 1 <= maximum_items <= 1000:
+        raise ValueError("Invalid list budget")
+    raw = text_value(env, key)
+    if len(raw) > 65536:
+        raise ValueError("List configuration too large")
+    if not raw.strip():
+        return ()
+    values = tuple(part.strip() for part in raw.split(","))
+    if len(values) > maximum_items or any(not re.fullmatch(r"[+-]?[0-9]{1,100}", part) for part in values):
+        raise ValueError("Invalid integer list")
+    return tuple(int_value({"item": part}, "item", minimum=minimum, maximum=maximum) for part in values)
+
+
+def optional_value(env, key, parser, *, default=None):
+    """Treat only an absent variable as optional, not malformed or empty input."""
+    if not callable(parser):
+        raise TypeError("Expected parser")
+    from .orm_tools import sync_call
+    return default if key not in env else sync_call(parser, env, key)
