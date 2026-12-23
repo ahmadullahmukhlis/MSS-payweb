@@ -64,3 +64,94 @@ class NamedActions:
     def with_mandatory_deny(self,action,callback):
         if not self.has_action(action) or not callable(callback): raise ValueError("Invalid deny policy")
         return NamedActions({k:ActionPolicy(p.policies,(*d,callback) if k==action else d,p.mode) for k,(p,d) in self.rules.items()})
+
+
+    async def permits_async(self, action, user, *args, **kwargs):
+        """Evaluate explicit boolean policies without blocking the event loop."""
+        if user is None or not self.has_action(action):
+            return False
+        allow, deny = self.rules[action]
+        for policy in deny:
+            if await _decision(policy, user, *args, **kwargs) is not False:
+                return False
+        for policy in allow.policies:
+            granted = await _decision(policy, user, *args, **kwargs) is True
+            if allow.mode == "all" and not granted:
+                return False
+            if allow.mode == "any" and granted:
+                return True
+        return allow.mode == "all"
+
+    async def require_async(self, action, user, *args, **kwargs):
+        if not await self.permits_async(action, user, *args, **kwargs):
+            raise PermissionError("Action denied")
+        return user
+
+    async def permitted_actions_async(self, user, *args, **kwargs):
+        return tuple(action for action, decision in (await self.decision_report_async(
+            self.actions(), user, *args, **kwargs)).items() if decision)
+
+    async def denied_actions_async(self, user, *args, **kwargs):
+        return tuple(action for action, decision in (await self.decision_report_async(
+            self.actions(), user, *args, **kwargs)).items() if not decision)
+
+    async def require_all_async(self, actions, user, *args, **kwargs):
+        names = _action_names(actions, require_nonempty=True)
+        if any(not self.has_action(action) for action in names):
+            raise PermissionError("Action denied")
+        for action in names:
+            await self.require_async(action, user, *args, **kwargs)
+        return names
+
+    async def require_any_async(self, actions, user, *args, **kwargs):
+        names = _action_names(actions, require_nonempty=True)
+        if any(not self.has_action(action) for action in names):
+            raise PermissionError("Action denied")
+        for action in names:
+            if await self.permits_async(action, user, *args, **kwargs):
+                return action
+        raise PermissionError("Action denied")
+
+    async def decision_report_async(self, actions, user, *args, **kwargs):
+        names = _action_names(actions)
+        return {action: await self.permits_async(action, user, *args, **kwargs)
+                for action in names}
+
+    def guard_async(self, action, handler):
+        if not self.has_action(action) or not callable(handler):
+            raise ValueError("Invalid guard")
+        async def invoke(user, *args, **kwargs):
+            await self.require_async(action, user, *args, **kwargs)
+            return await _decision(handler, user, *args, **kwargs)
+        return invoke
+
+    def dependency_async(self, action, current_user):
+        from fastapi import Depends, HTTPException
+        if not self.has_action(action) or not callable(current_user):
+            raise ValueError("Invalid dependency")
+        async def dependency(user=Depends(current_user)):
+            if not await self.permits_async(action, user):
+                raise HTTPException(403, "Forbidden", headers={"Cache-Control": "no-store"})
+            return user
+        return dependency
+
+
+def _action_names(actions, *, require_nonempty=False):
+    if not isinstance(actions, (list, tuple)) or len(actions) > 100:
+        raise ValueError("Invalid actions")
+    if require_nonempty and not actions:
+        raise ValueError("Invalid actions")
+    if any(not isinstance(a, str) or not 1 <= len(a) <= 100 for a in actions):
+        raise ValueError("Invalid actions")
+    if len(set(actions)) != len(actions):
+        raise ValueError("Duplicate actions")
+    return tuple(actions)
+
+
+async def _decision(callback, *args, **kwargs):
+    from inspect import isawaitable, iscoroutinefunction
+    from starlette.concurrency import run_in_threadpool
+    if iscoroutinefunction(callback):
+        return await callback(*args, **kwargs)
+    result = await run_in_threadpool(callback, *args, **kwargs)
+    return await result if isawaitable(result) else result
