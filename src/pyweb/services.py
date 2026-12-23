@@ -521,6 +521,86 @@ class Events:
             if sync_call(predicate,value) is not True: break
         return results
 
+    def prepend_listener(self, event, listener):
+        self.listen(event, listener)
+        self._listeners[event].insert(0, self._listeners[event].pop())
+        return listener
+
+    def listen_many(self, event, listeners):
+        from inspect import iscoroutinefunction
+        if not isinstance(listeners, (tuple, list)) or not 1 <= len(listeners) <= 100 or any(not callable(fn) or iscoroutinefunction(fn) for fn in listeners):
+            raise ValueError("Invalid listener batch")
+        for listener in listeners:
+            self.listen(event, listener)
+        return len(listeners)
+
+    def subscribe(self, event, listener):
+        from contextlib import contextmanager
+        @contextmanager
+        def registered():
+            def wrapper(payload):
+                from .orm_tools import sync_call
+                return sync_call(listener, payload)
+            if not callable(listener):
+                raise TypeError("Expected listener")
+            self.listen(event, wrapper)
+            try:
+                yield wrapper
+            finally:
+                self.forget(event, wrapper)
+        return registered()
+
+    def dispatch_filtered(self, event, payload=None, *, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        return [sync_call(fn, payload) for fn in self.listeners(event) if sync_call(predicate, fn) is True]
+
+    def dispatch_reduce(self, event, payload, reducer, initial):
+        from .orm_tools import sync_call
+        if not callable(reducer):
+            raise TypeError("Expected reducer")
+        result = initial
+        for listener in self.listeners(event):
+            result = sync_call(reducer, result, sync_call(listener, payload))
+        return result
+
+    def dispatch_until_false(self, event, payload=None):
+        from .orm_tools import sync_call
+        for listener in self.listeners(event):
+            if sync_call(listener, payload) is False:
+                return False
+        return True
+
+    def event_names_under(self, prefix):
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("Invalid event prefix")
+        return tuple(name for name in self.event_names() if name.startswith(prefix))
+
+    def dispatch_required(self, event, payload=None):
+        from .orm_tools import sync_call
+        listeners = self.listeners(event)
+        if not listeners:
+            raise LookupError("No listeners registered")
+        return [sync_call(fn, payload) for fn in listeners]
+
+    def listen_when(self, event, predicate, listener):
+        from .orm_tools import sync_call
+        if not callable(predicate) or not callable(listener):
+            raise TypeError("Expected callbacks")
+        def wrapped(payload):
+            if sync_call(predicate, payload) is True:
+                return sync_call(listener, payload)
+            return None
+        self.listen(event, wrapped)
+        return wrapped
+
+    def forget_listener(self, listener):
+        if not callable(listener):
+            raise TypeError("Expected listener")
+        return sum(self.forget(event, listener) for event in self.event_names())
+
+
 class Gate:
     def __init__(self): self._rules={}
     def define(self,ability,callback):
