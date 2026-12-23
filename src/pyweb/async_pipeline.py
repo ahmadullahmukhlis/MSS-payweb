@@ -287,3 +287,8 @@ class AsyncPipeline:
             async def mapped(item): return await _invoke(callback,await _invoke(destination,item))
             return await self.run(value,mapped)
         return execute
+
+    def stream_scoped(self, values, destination, **options):
+        """Return an async context manager for bounded isolated pipeline jobs."""
+        from .async_pipeline_scoped_stream import scoped_stream
+        return scoped_stream(self, values, destination, **options)

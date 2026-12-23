@@ -68,3 +68,10 @@ def test_timeout_and_input_limit():
                                      maximum=2,concurrency=1) as rows:
                 [r async for r in rows]
     asyncio.run(run())
+
+
+def test_pipeline_integration():
+    async def run():
+        async with AsyncPipeline().stream_scoped([1,2],lambda x:x*2) as rows:
+            assert sorted([r.value async for r in rows])==[2,4]
+    asyncio.run(run())
