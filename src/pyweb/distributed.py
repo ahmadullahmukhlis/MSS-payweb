@@ -449,6 +449,88 @@ class BroadcastBus:
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(cursor) is not int or not 1<=cursor<2**63: raise ValueError('Invalid cursor')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id<=cursor)).rowcount
 
+
+    def publish_channels(self, messages):
+        from collections.abc import Mapping
+        if not isinstance(messages,Mapping) or not 1<=len(messages)<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(x)<32 or ord(x)==127 for x in c) for c in messages):
+            raise ValueError("Invalid channel mapping")
+        encoded={c:json.dumps(v,allow_nan=False,ensure_ascii=False) for c,v in messages.items()}
+        sizes=[len(v.encode("utf-8")) for v in encoded.values()]
+        if max(sizes)>65536 or sum(sizes)>1048576:
+            raise ValueError("Payload budget exceeded")
+        with self.db.transaction() as s:
+            now=int(time.time())
+            return {c:Broadcast.create(s,channel=c,payload=v,created=now).id for c,v in encoded.items()}
+
+    def poll_channels(self,cursors,*,limit=20):
+        from collections.abc import Mapping
+        from sqlalchemy import or_
+        if not isinstance(cursors,Mapping) or not 1<=len(cursors)<=100 or type(limit) is not int or not 1<=limit<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(x)<32 or ord(x)==127 for x in c) or type(i) is not int or not 0<=i<2**63 for c,i in cursors.items()):
+            raise ValueError("Invalid channel cursors")
+        filters=[(Broadcast.channel==c)&(Broadcast.id>i) for c,i in cursors.items()]
+        with self.db.transaction() as s:
+            rows=s.scalars(select(Broadcast).where(or_(*filters)).order_by(Broadcast.id).limit(limit))
+            return [{"id":r.id,"channel":r.channel,"payload":json.loads(r.payload)} for r in rows]
+
+    def poll_channels_page(self,cursors,*,limit=20):
+        if type(limit) is not int or not 1<=limit<=99:
+            raise ValueError("Invalid page limit")
+        rows=self.poll_channels(cursors,limit=limit+1)
+        page=rows[:limit]
+        next_cursors=dict(cursors)
+        for row in page:
+            next_cursors[row["channel"]]=row["id"]
+        return {"data":page,"cursors":next_cursors,"has_more":len(rows)>limit}
+
+    def count_after(self,channel,after=0):
+        from sqlalchemy import func
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(after) is not int or not 0<=after<2**63:
+            raise ValueError("Invalid cursor")
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after))
+
+    def get_message(self,channel,identity):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(identity) is not int or not 1<=identity<2**63:
+            raise ValueError("Invalid message identity")
+        with self.db.transaction() as s:
+            row=s.scalar(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id==identity))
+            return None if row is None else {"id":row.id,"payload":json.loads(row.payload),"created":row.created}
+
+    def delete_message(self,channel,identity):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(identity) is not int or not 1<=identity<2**63:
+            raise ValueError("Invalid message identity")
+        with self.db.transaction() as s:
+            return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id==identity)).rowcount==1
+
+    def latest_cursors(self,channels):
+        from sqlalchemy import func
+        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 for c in channels) or len(set(channels))!=len(channels):
+            raise ValueError("Invalid channels")
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(Broadcast.channel,func.max(Broadcast.id)).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel)).all())
+        return {c:rows.get(c,0) for c in channels}
+
+    def channel_bounds(self,channel):
+        from sqlalchemy import func
+        if not isinstance(channel,str) or not 1<=len(channel)<=160:
+            raise ValueError("Invalid channel")
+        with self.db.transaction() as s:
+            return tuple(s.execute(select(func.min(Broadcast.id),func.max(Broadcast.id)).where(Broadcast.channel==channel)).one())
+
+    def clear_channel(self,channel):
+        if not isinstance(channel,str) or not 1<=len(channel)<=160:
+            raise ValueError("Invalid channel")
+        with self.db.transaction() as s:
+            return s.execute(delete(Broadcast).where(Broadcast.channel==channel)).rowcount
+
+    def delete_cursors(self,cursors):
+        from collections.abc import Mapping
+        if not isinstance(cursors,Mapping) or not 1<=len(cursors)<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or type(i) is not int or not 1<=i<2**63 for c,i in cursors.items()):
+            raise ValueError("Invalid cursors")
+        with self.db.transaction() as s:
+            return {c:s.execute(delete(Broadcast).where(Broadcast.channel==c,Broadcast.id<=i)).rowcount for c,i in cursors.items()}
+
+
 def broadcast_router(bus,current_user,authorize):
     """Authenticated polling API. Explicitly authorize each requested channel."""
     from fastapi import APIRouter,Depends,HTTPException,Query
