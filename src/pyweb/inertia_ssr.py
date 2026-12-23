@@ -93,3 +93,72 @@ def require_render_suite(renderer,pages,**options):
     report=suite_summary(render_suite(renderer,pages,**options))
     if not report["ready"]:raise RuntimeError("SSR release checks failed")
     return report
+
+def ssr_timeout(seconds):
+    from math import isfinite
+    if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=10:raise ValueError('Invalid SSR timeout')
+    return seconds
+
+def ssr_command(renderer):
+    if not isinstance(renderer,NodeRenderer):raise TypeError('NodeRenderer required')
+    return (renderer.node,str(renderer.script))
+
+def ssr_input(page,maximum):
+    validate_limits(maximum,1)
+    raw=json.dumps(page,ensure_ascii=True,allow_nan=False).encode()
+    if len(raw)>maximum:raise ValueError('SSR input too large')
+    return raw
+
+def ssr_decode(data,maximum):
+    validate_limits(1,maximum)
+    if not isinstance(data,bytes) or len(data)>maximum:raise ValueError('SSR output too large')
+    return Markup(data.decode('utf-8',errors='strict'))
+
+def ssr_remaining(deadline):
+    from time import monotonic
+    remaining=deadline-monotonic()
+    if remaining<=0:raise TimeoutError('SSR deadline exceeded')
+    return remaining
+
+def ssr_stop_process(process):
+    import os,signal
+    try:os.killpg(process.pid,signal.SIGKILL)
+    except ProcessLookupError:pass
+    process.wait()
+
+def ssr_read_stdout(process,*,deadline,maximum):
+    import os,selectors
+    validate_limits(1,maximum);output=bytearray()
+    with selectors.DefaultSelector() as sel:
+        sel.register(process.stdout,selectors.EVENT_READ)
+        while True:
+            if not sel.select(ssr_remaining(deadline)):raise TimeoutError('SSR deadline exceeded')
+            chunk=os.read(process.stdout.fileno(),min(65536,maximum-len(output)+1))
+            if not chunk:break
+            output.extend(chunk)
+            if len(output)>maximum:raise ValueError('SSR output too large')
+    return bytes(output)
+
+def render_node_bounded(renderer,page,*,max_input_bytes=1048576,max_output_bytes=1048576,timeout=None):
+    import os,tempfile,time
+    if os.name!='posix':raise NotImplementedError('Bounded subprocess renderer requires POSIX')
+    validate_limits(max_input_bytes,max_output_bytes);command=ssr_command(renderer);data=ssr_input(page,max_input_bytes);seconds=ssr_timeout(renderer.timeout if timeout is None else timeout)
+    with tempfile.TemporaryFile() as source:
+        source.write(data);source.seek(0);deadline=time.monotonic()+seconds
+        with subprocess.Popen(command,stdin=source,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=renderer.script.parent,start_new_session=True) as process:
+            try:
+                raw=ssr_read_stdout(process,deadline=deadline,maximum=max_output_bytes)
+                if process.wait(timeout=ssr_remaining(deadline))!=0:raise RuntimeError('SSR process failed')
+                return ssr_decode(raw,max_output_bytes)
+            except BaseException:
+                ssr_stop_process(process);raise
+
+def bounded_node_renderer(script,*,timeout=3,max_input_bytes=1048576,max_output_bytes=1048576):
+    renderer=NodeRenderer(script,timeout=timeout);validate_limits(max_input_bytes,max_output_bytes)
+    return lambda page:render_node_bounded(renderer,page,max_input_bytes=max_input_bytes,max_output_bytes=max_output_bytes)
+
+def render_with_fallback(renderer,page,fallback,**limits):
+    if not callable(fallback):raise TypeError('Fallback required')
+    encode_page(page,max_bytes=limits.get('max_input_bytes',1048576))
+    try:return {'markup':render_checked(renderer,page,**limits),'fallback':False}
+    except (TimeoutError,subprocess.TimeoutExpired,subprocess.CalledProcessError,RuntimeError,ValueError,OSError):return {'markup':render_checked(fallback,page,**limits),'fallback':True}
