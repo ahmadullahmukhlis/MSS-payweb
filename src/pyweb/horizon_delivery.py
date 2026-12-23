@@ -36,3 +36,51 @@ def publish(queue,job,*,namespace="default",minutes=60,policy=AlertPolicy()):
                 return result
         except IntegrityError:
             if attempt:raise
+
+def alert_namespace(namespace):
+    if not isinstance(namespace,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',namespace):raise ValueError('Invalid alert namespace')
+    return namespace
+
+def alert_code_selection(codes):
+    if not isinstance(codes,(tuple,list)) or not codes or any(c not in CODES for c in codes) or len(set(codes))!=len(codes):raise ValueError('Invalid alert codes')
+    return tuple(codes)
+
+def alert_state_inventory(db,namespace,actor,authorize,*,codes=CODES):
+    namespace=alert_namespace(namespace);codes=alert_code_selection(codes)
+    if actor is None or not callable(authorize) or authorize(actor,namespace) is not True:raise PermissionError('Alert namespace denied')
+    with db.transaction() as s:
+        rows=s.scalars(select(AlertState).where(AlertState.namespace==namespace,AlertState.code.in_(codes))).all()
+        return tuple({'code':r.code,'active':r.active,'observed_at':r.observed_at} for r in sorted(rows,key=lambda v:v.code))
+
+def validate_alert_states(states):
+    if not isinstance(states,(list,tuple)) or len(states)>len(CODES):raise ValueError('Invalid alert states')
+    seen=set()
+    for row in states:
+        if not isinstance(row,dict) or set(row)!={'code','active','observed_at'} or row['code'] not in CODES or row['code'] in seen or type(row['active']) is not bool or type(row['observed_at']) is not int or row['observed_at']<0:raise ValueError('Invalid state')
+        seen.add(row['code'])
+    return tuple(dict(r) for r in states)
+
+def active_alert_codes(states):
+    return tuple(r['code'] for r in validate_alert_states(states) if r['active'])
+
+def alert_state_missing(states,*,codes=CODES):
+    known={r['code'] for r in validate_alert_states(states)}
+    return tuple(c for c in alert_code_selection(codes) if c not in known)
+
+def alert_state_staleness(states,*,now,maximum_age):
+    if any(type(v) is not int or v<0 for v in (now,maximum_age)):raise ValueError('Invalid observation budget')
+    rows=validate_alert_states(states)
+    if any(r['observed_at']>now for r in rows):raise ValueError('Future observation')
+    return tuple(r['code'] for r in rows if now-r['observed_at']>maximum_age)
+
+def alert_state_diff(before,after):
+    a,b=({r['code']:r for r in validate_alert_states(v)} for v in (before,after))
+    return {'activated':tuple(k for k,r in b.items() if r['active'] and not a.get(k,{}).get('active',False)),'resolved':tuple(k for k,r in a.items() if r['active'] and k in b and not b[k]['active']),'missing':tuple(k for k in a if k not in b)}
+
+def alert_state_report(states,*,now,maximum_age,codes=CODES):
+    return {'active':active_alert_codes(states),'missing':alert_state_missing(states,codes=codes),'stale':alert_state_staleness(states,now=now,maximum_age=maximum_age)}
+
+def require_alert_state_ready(states,**options):
+    report=alert_state_report(states,**options)
+    if any(report.values()):raise RuntimeError('Alert state readiness gate failed')
+    return report
