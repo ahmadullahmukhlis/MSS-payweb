@@ -79,3 +79,68 @@ def dispatch_with_reservations(backlogs,reservations,*,limit):
 def dispatch_coverage(backlogs,plan):
     rows=validate_backlogs(backlogs);report=dispatch_report(rows,plan);total=sum(rows.values())
     return report['scheduled']/total if total else None
+
+def dispatch_costs(backlogs,costs):
+    rows=validate_backlogs(backlogs)
+    if not isinstance(costs,Mapping) or costs.keys()!=rows.keys() or any(type(v) is not int or not 1<=v<=100000 for v in costs.values()):raise ValueError('Invalid cost inventory')
+    return dict(costs)
+
+def dispatch_limits(backlogs,limits):
+    rows=validate_backlogs(backlogs)
+    if not isinstance(limits,Mapping) or not limits.keys()<=rows.keys() or any(type(v) is not int or v<0 for v in limits.values()):raise ValueError('Invalid limits')
+    return {k:min(v,limits.get(k,v)) for k,v in rows.items()}
+
+def dispatch_cursor_order(backlogs,after=None):
+    rows=validate_backlogs(backlogs);keys=tuple(rows)
+    if after is None:return keys
+    if after not in rows:raise ValueError('Unknown cursor')
+    i=keys.index(after)+1
+    return keys[i:]+keys[:i]
+
+def cost_dispatch(backlogs,costs,*,budget,limit=1000,after=None,limits=None):
+    rows=validate_backlogs(backlogs);costs=dispatch_costs(rows,costs)
+    if type(budget) is not int or budget<0 or type(limit) is not int or not 0<=limit<=100000:raise ValueError('Invalid dispatch budget')
+    order=dispatch_cursor_order(rows,after);rows=dispatch_limits(rows,limits or {});pending=deque(k for k in order if rows[k]);result=[];spent=0
+    while pending and len(result)<limit:
+        k=pending.popleft()
+        if costs[k]>budget-spent:continue
+        result.append(k);spent+=costs[k];rows[k]-=1
+        if rows[k]:pending.append(k)
+    return {'plan':tuple(result),'spent':spent,'remaining_budget':budget-spent,'cursor':result[-1] if result else after}
+
+def dispatch_plan_cost(plan,costs):
+    counts=dispatch_counts(plan)
+    if not counts.keys()<=costs.keys() or any(type(v) is not int or v<1 for v in costs.values()):raise ValueError('Invalid costs')
+    return sum(n*costs[k] for k,n in counts.items())
+
+def dispatch_require_budget(plan,costs,budget):
+    if type(budget) is not int or budget<0:raise ValueError('Invalid budget')
+    from itertools import islice
+    rows=tuple(islice(plan,100001))
+    if dispatch_plan_cost(rows,costs)>budget:raise ValueError('Dispatch cost exceeds budget')
+    return rows
+
+def dispatch_cost_batches(plan,costs,*,batch_budget,maximum=1000):
+    if type(batch_budget) is not int or batch_budget<1 or type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid batch policy')
+    from itertools import islice
+    rows=tuple(islice(plan,100001));dispatch_plan_cost(rows,costs);batches=[];batch=[];spent=0
+    for k in rows:
+        cost=costs[k]
+        if cost>batch_budget:raise ValueError('Job exceeds batch budget')
+        if batch and (spent+cost>batch_budget or len(batch)>=maximum):batches.append(tuple(batch));batch=[];spent=0
+        batch.append(k);spent+=cost
+    if batch:batches.append(tuple(batch))
+    return tuple(batches)
+
+def cost_dispatch_report(backlogs,costs,**policy):
+    r=cost_dispatch(backlogs,costs,**policy)
+    return {**r,**dispatch_report(backlogs,r['plan'])}
+
+def dispatch_resume(backlogs,costs,previous,*,budget,limit=1000):
+    remaining=remaining_backlogs(backlogs,previous['plan'])
+    return cost_dispatch(remaining,costs,budget=budget,limit=limit,after=previous['cursor'])
+
+def dispatch_affordable_backlogs(backlogs,costs,budget):
+    rows=validate_backlogs(backlogs);costs=dispatch_costs(rows,costs)
+    if type(budget) is not int or budget<0:raise ValueError('Invalid budget')
+    return {k:min(n,budget//costs[k]) for k,n in rows.items()}

@@ -1,0 +1,5 @@
+import { el } from '../../core/dom.js';
+import { translate as t } from '../../mss-locale.js';
+export function createAccountTable(user,report){
+const table=el('mss-table');table.columns=[{key:'id',label:'Account ID'},{key:'email',label:t('email')},{key:'status',label:'Status'}];table.rows=[{id:user.id,email:user.email,status:'Signed in'}];table.addEventListener('mss-export-error',e=>report(e.detail));return table;
+}

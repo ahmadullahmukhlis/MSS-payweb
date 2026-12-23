@@ -1,3 +1,4 @@
+import { uiConfig } from './mss-config.js';
 /* Shared locale preference and translation dictionary. English fallback for untranslated keys. */
 export const messages={
  en:{language:'Language',login:'Welcome back',register:'Create your account',email:'Email address',password:'Password',signIn:'Sign in',signUp:'Create account',create:'Create an account',back:'Back to sign in',dashboard:'Dashboard',logout:'Sign out',forgot:'Forgot password?',health:'Check API connection'},
@@ -5,7 +6,7 @@ export const messages={
  ps:{language:'ژبه',login:'ښه راغلاست',register:'خپل حساب جوړ کړئ',email:'برېښنالیک',password:'پټنوم',signIn:'ننوتل',signUp:'حساب جوړول',create:'نوی حساب جوړ کړئ',back:'بېرته ننوتلو ته',dashboard:'ډشبورډ',logout:'وتل',forgot:'پټنوم مو هېر شوی؟',health:'د API اړیکه وګورئ'},
  ar:{language:'اللغة',login:'مرحبًا بعودتك',register:'أنشئ حسابك',email:'البريد الإلكتروني',password:'كلمة المرور',signIn:'تسجيل الدخول',signUp:'إنشاء حساب',create:'إنشاء حساب جديد',back:'العودة إلى تسجيل الدخول',dashboard:'لوحة التحكم',logout:'تسجيل الخروج',forgot:'نسيت كلمة المرور؟',health:'فحص اتصال API'}
 };
-export function getLocale(){try{const v=localStorage.getItem('mss-locale');return Object.hasOwn(messages,v)?v:'en';}catch{return 'en';}}
-export function saveLocale(v){if(!Object.hasOwn(messages,v))return;try{localStorage.setItem('mss-locale',v);}catch{}}
+export function getLocale(){if(!uiConfig.multilingual)return Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en';try{const v=localStorage.getItem('mss-locale');return Object.hasOwn(messages,v)?v:(Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en');}catch{return 'en';}}
+export function saveLocale(v){if(!uiConfig.multilingual||!Object.hasOwn(messages,v))return;try{localStorage.setItem('mss-locale',v);}catch{}}
 export function translate(key,locale=getLocale()){return messages[locale]?.[key]??messages.en[key]??key;}
 export function localeControl(onChange){const label=document.createElement('label');label.textContent=translate('language');const select=document.createElement('select');for(const [v,n] of [['en','English'],['fa','دری'],['ps','پښتو'],['ar','العربية']])select.append(new Option(n,v));select.value=getLocale();select.onchange=()=>{saveLocale(select.value);onChange(select.value);};label.append(select);return label;}

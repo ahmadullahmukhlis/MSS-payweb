@@ -20,13 +20,13 @@ def db():
 def test_cutoff():
     assert retention_cutoff(1,200000)==1893
 def test_scope():
-    assert len(retention_scope(**SCOPE,workers=[A],outcomes=["done"]))==3
+    assert len(retention_filter_criteria(**SCOPE,workers=[A],outcomes=["done"]))==3
 def test_count(db):
     assert retention_count(db,**SCOPE,workers=[A])==2
 def test_outcomes(db):
     assert retention_outcomes(db,**SCOPE)=={"done":2,"failed":1,"retried":0}
 def test_preview(db):
-    assert retention_preview(db,**SCOPE,limit=1)["more"]
+    assert retention_preview_scoped(db,**SCOPE,limit=1)["more"]
 def test_prune(db):
     assert retention_prune_scoped(db,**SCOPE,workers=[A])=={"removed":2,"more":False}
     assert retention_count(db,**SCOPE)==1

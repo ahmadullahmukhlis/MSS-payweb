@@ -1,0 +1,11 @@
+import { uiConfig } from '../mss-config.js';
+import { el as e, action as btn } from '../core/dom.js';
+export function createNavbar(shell,user,view='dashboard'){
+ const top=e('div');top.className='mss-topbar';const toggle=btn('Menu',()=>{const collapsed=shell.classList.toggle('mss-collapsed');toggle.setAttribute('aria-expanded',String(!collapsed));});toggle.setAttribute('aria-expanded','true');
+ const crumb=e('nav','Home / '+(view==='components'?'Components':'Dashboard'));crumb.setAttribute('aria-label','Breadcrumb');
+ const read=key=>{try{return localStorage.getItem(key);}catch{return null;}};const write=(key,val)=>{try{localStorage.setItem(key,val);}catch{}};shell.classList.toggle('mss-dark',read('mss-theme')==='dark');const theme=btn('Switch theme',()=>{const dark=shell.classList.toggle('mss-dark');theme.setAttribute('aria-pressed',String(dark));write('mss-theme',dark?'dark':'light');});theme.setAttribute('aria-pressed',String(shell.classList.contains('mss-dark')));
+ shell.dir=uiConfig.multilingual?(read('mss-direction')||shell.dir||'ltr'):(shell.dir||'ltr');const direction=btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';write('mss-direction',shell.dir);});
+ const profile=e('details');profile.className='mss-profile';profile.append(e('summary','Account'),e('p',user.email));
+ top.append(toggle,crumb,theme);if(uiConfig.multilingual)top.append(direction);top.append(profile);return top;
+
+}
