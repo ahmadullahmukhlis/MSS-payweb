@@ -53,6 +53,65 @@ class Encryption:
         json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
         return value
 
+
+    def encrypt_many(self, values):
+        if not isinstance(values,(list,tuple)) or len(values)>100 or any(not isinstance(v,bytes) or len(v)>1048576 for v in values):
+            raise ValueError("Invalid encryption batch")
+        return tuple(self.encrypt(v) for v in values)
+
+    def decrypt_many(self, tokens, *, ttl=None):
+        if not isinstance(tokens,(list,tuple)) or len(tokens)>100 or any(not isinstance(t,str) or len(t)>1500000 for t in tokens):
+            raise ValueError("Invalid token batch")
+        return tuple(self.decrypt(t,ttl=ttl) for t in tokens)
+
+    def rotate_many(self, tokens):
+        if not isinstance(tokens,(list,tuple)) or len(tokens)>100 or any(not isinstance(t,str) or len(t)>1500000 for t in tokens):
+            raise ValueError("Invalid token batch")
+        return tuple(self.rotate(t) for t in tokens)
+
+    def validate_many(self, tokens, *, ttl=None):
+        if not isinstance(tokens,(list,tuple)) or len(tokens)>100:
+            raise ValueError("Invalid token batch")
+        return tuple(isinstance(t,str) and len(t)<=1500000 and self.is_valid(t,ttl=ttl) for t in tokens)
+
+    def encrypt_fields(self, values):
+        from collections.abc import Mapping
+        if not isinstance(values,Mapping) or len(values)>100 or any(not isinstance(k,str) or not k or not isinstance(v,bytes) or len(v)>1048576 for k,v in values.items()):
+            raise ValueError("Invalid encrypted field mapping")
+        return dict(zip(values,self.encrypt_many(list(values.values())),strict=True))
+
+    def decrypt_fields(self, tokens, *, ttl=None):
+        from collections.abc import Mapping
+        if not isinstance(tokens,Mapping) or len(tokens)>100 or any(not isinstance(k,str) or not k for k in tokens):
+            raise ValueError("Invalid encrypted field mapping")
+        return dict(zip(tokens,self.decrypt_many(list(tokens.values()),ttl=ttl),strict=True))
+
+    def rotate_fields(self, tokens):
+        from collections.abc import Mapping
+        if not isinstance(tokens,Mapping) or len(tokens)>100 or any(not isinstance(k,str) or not k for k in tokens):
+            raise ValueError("Invalid encrypted field mapping")
+        return dict(zip(tokens,self.rotate_many(list(tokens.values())),strict=True))
+
+    def encrypt_bounded(self, data, *, maximum_bytes=1048576):
+        if type(maximum_bytes) is not int or not 0<=maximum_bytes<=1048576 or not isinstance(data,bytes) or len(data)>maximum_bytes:
+            raise ValueError("Invalid plaintext budget")
+        return self.encrypt(data)
+
+    def decrypt_bounded(self, token, *, maximum_bytes=1048576, ttl=None):
+        if type(maximum_bytes) is not int or not 0<=maximum_bytes<=1048576 or not isinstance(token,str) or len(token)>1500000:
+            raise ValueError("Invalid encrypted data budget")
+        data=self.decrypt(token,ttl=ttl)
+        if len(data)>maximum_bytes:
+            raise ValueError("Plaintext exceeds budget")
+        return data
+
+    def reencrypt_with(self, token, destination, *, ttl=None, maximum_bytes=1048576):
+        """Move data to a different key ring after authenticating the original."""
+        if not isinstance(destination,Encryption):
+            raise TypeError("Expected destination encryption service")
+        return destination.encrypt_bounded(self.decrypt_bounded(token,maximum_bytes=maximum_bytes,ttl=ttl),maximum_bytes=maximum_bytes)
+
+
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 
 class Signer:
