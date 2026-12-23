@@ -39,3 +39,70 @@ def json_pluck_integer(query,name,path):
     return list(query.session.scalars(query._select().with_only_columns(_path(query,name,path).as_integer())))
 def json_sql_null(query,name):
     return query.filter(_attr(query,name).is_(None))
+
+
+def _finite_number(value):
+    import math
+    if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+        raise ValueError("Expected finite number")
+    return value
+
+
+def json_integer_gt(query, name, path, value):
+    if type(value) is not int:
+        raise TypeError("Expected integer")
+    return query.filter(_path(query, name, path).as_integer() > value)
+
+
+def json_integer_lt(query, name, path, value):
+    if type(value) is not int:
+        raise TypeError("Expected integer")
+    return query.filter(_path(query, name, path).as_integer() < value)
+
+
+def json_number_between(query, name, path, lower, upper):
+    lower, upper = _finite_number(lower), _finite_number(upper)
+    if lower > upper:
+        raise ValueError("Invalid bounds")
+    return query.filter(_path(query, name, path).as_float().between(lower, upper))
+
+
+def json_string_starts_with(query, name, path, value):
+    if not isinstance(value, str):
+        raise TypeError("Expected string")
+    return query.filter(_path(query, name, path).as_string().startswith(value, autoescape=True))
+
+
+def json_string_ends_with(query, name, path, value):
+    if not isinstance(value, str):
+        raise TypeError("Expected string")
+    return query.filter(_path(query, name, path).as_string().endswith(value, autoescape=True))
+
+
+def json_string_contains(query, name, path, value):
+    if not isinstance(value, str):
+        raise TypeError("Expected string")
+    return query.filter(_path(query, name, path).as_string().contains(value, autoescape=True))
+
+
+def json_integer_in(query, name, path, values):
+    from itertools import islice
+    items = tuple(islice(values, 1001))
+    if len(items) > 1000 or any(type(value) is not int for value in items):
+        raise ValueError("Invalid integer selection")
+    return query.filter(_path(query, name, path).as_integer().in_(items))
+
+
+def json_order_number(query, name, path, *, descending=False):
+    if type(descending) is not bool:
+        raise TypeError("Expected boolean direction")
+    expression = _path(query, name, path).as_float()
+    return query._new(query.statement.order_by(expression.desc() if descending else expression.asc()))
+
+
+def json_pluck_number(query, name, path):
+    return list(query.session.scalars(query._select().with_only_columns(_path(query, name, path).as_float())))
+
+
+def json_pluck_boolean(query, name, path):
+    return list(query.session.scalars(query._select().with_only_columns(_path(query, name, path).as_boolean())))
