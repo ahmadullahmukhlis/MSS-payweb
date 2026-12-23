@@ -453,6 +453,99 @@ class Queue:
         page = rows[:limit]
         return {"items": page, "next_cursor": page[-1]["id"] if len(rows) > limit else None}
 
+
+    def dispatch_many(self,jobs,*,session=None,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(jobs,(tuple,list)) or not 1<=len(jobs)<=maximum:
+            raise ValueError("Invalid job batch")
+        prepared=[]
+        total=0
+        for item in jobs:
+            if not isinstance(item,(tuple,list)) or len(item)!=3:
+                raise ValueError("Expected name, payload and delay")
+            name,payload,delay=item
+            if not self.registered(name) or type(delay) is not int or not 0<=delay<=365*86400:
+                raise ValueError("Invalid job specification")
+            raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+            size=len(raw.encode("utf-8"))
+            total+=size
+            if size>1048576 or total>16777216:
+                raise ValueError("Job batch exceeds byte budget")
+            prepared.append((name,raw,delay))
+        def insert(s):
+            now=int(time.time())
+            return tuple(Job.create(s,name=name,payload=raw,available=now+delay).id for name,raw,delay in prepared)
+        if session is not None:
+            return insert(session)
+        with self.db.transaction() as s:
+            return insert(s)
+
+    def dispatch_each(self,name,payloads,*,delay=0,session=None,maximum=100):
+        if not isinstance(payloads,(list,tuple)) or type(maximum) is not int or not 1<=maximum<=1000 or not 1<=len(payloads)<=maximum:
+            raise ValueError("Invalid payload batch")
+        return self.dispatch_many([(name,p,delay) for p in payloads],session=session,maximum=maximum)
+
+    def dispatch_many_at(self,jobs,*,session=None,maximum=100):
+        from datetime import datetime
+        import math
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(jobs,(list,tuple)) or not 1<=len(jobs)<=maximum:
+            raise ValueError("Invalid scheduled batch")
+        now=int(time.time())
+        prepared=[]
+        for item in jobs:
+            if not isinstance(item,(tuple,list)) or len(item)!=3:
+                raise ValueError("Invalid scheduled job")
+            name,payload,when=item
+            if not isinstance(when,datetime) or when.utcoffset() is None:
+                raise ValueError("Expected timezone-aware datetime")
+            prepared.append((name,payload,max(0,math.ceil(when.timestamp()-now))))
+        return self.dispatch_many(prepared,session=session,maximum=maximum)
+
+    def registered_job_count(self):
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(Job).where(Job.name.in_(tuple(self.handlers))))
+
+    def state_counts_for(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) or not n or len(n)>200 for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid handler selection")
+        result={n:{} for n in names}
+        with self.db.transaction() as s:
+            for name,state,count in s.execute(select(Job.name,Job.state,func.count()).where(Job.name.in_(names)).group_by(Job.name,Job.state)):
+                result[name][state]=count
+        return result
+
+    def ready_ids(self,*,after=0,limit=100,now=None):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        now=int(time.time()) if now is None else now
+        if type(now) is not int or not 0<=now<2**63:
+            raise ValueError("Invalid clock")
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(Job.id).where(Job.id>after,Job.state=="pending",Job.available<=now,Job.name.in_(tuple(self.handlers))).order_by(Job.id).limit(limit)))
+
+    def delayed_ids(self,*,after=0,limit=100,now=None):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        now=int(time.time()) if now is None else now
+        if type(now) is not int or not 0<=now<2**63:
+            raise ValueError("Invalid clock")
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(Job.id).where(Job.id>after,Job.state=="pending",Job.available>now).order_by(Job.id).limit(limit)))
+
+    def terminal_ids(self,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(Job.id).where(Job.id>after,Job.state.in_(("done","failed","cancelled"))).order_by(Job.id).limit(limit)))
+
+    def missing_job_ids(self,ids):
+        return tuple(i for i,row in self.status_many(ids).items() if row is None)
+
+    def require_job_statuses(self,ids):
+        rows=self.status_many(ids)
+        if any(row is None for row in rows.values()):
+            raise LookupError("Missing jobs")
+        return rows
+
     def once(self):
         from .queue_callbacks import reconcile
         reconcile(self.db)
