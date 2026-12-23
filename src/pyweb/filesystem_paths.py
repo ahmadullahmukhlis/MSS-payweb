@@ -88,3 +88,64 @@ def path_require_files(root,values):
     paths=tuple(resolve_under(root,v) for v in path_inventory(values))
     if len(set(paths))!=len(paths) or any(not p.is_file() for p in paths): raise ValueError("Expected distinct existing files")
     return paths
+
+
+def path_rebase(value,source,target):
+    return join_relative(target,path_relative_to(value,source))
+
+def path_replace_prefix(values,source,target):
+    return path_inventory(path_rebase(v,source,target) if is_descendant(v,source) else v for v in path_inventory(values))
+
+def path_by_directory(values):
+    result={}
+    for value in path_inventory(values):
+        result.setdefault(parent_path(value),[]).append(value)
+    return {k:tuple(v) for k,v in result.items()}
+
+def path_select_extensions(values,extensions):
+    selected=frozenset(extensions)
+    if any(not isinstance(ext,str) or not re.fullmatch(r"\.[A-Za-z0-9]{1,16}",ext) for ext in selected):
+        raise ValueError("Invalid extension selection")
+    return tuple(v for v in path_inventory(values) if has_extension(v,selected))
+
+def path_visible(values):
+    return tuple(v for v in path_inventory(values) if not is_hidden(v))
+
+def path_conflicts(values,*,case_insensitive=False):
+    if type(case_insensitive) is not bool:
+        raise TypeError("Expected boolean policy")
+    from itertools import islice
+    rows=tuple(islice(values,10001))
+    if len(rows)>10000:
+        raise ValueError("Path budget exceeded")
+    seen={}
+    for value in rows:
+        path=normalize_relative(value)
+        key=path.casefold() if case_insensitive else path
+        seen.setdefault(key,[]).append(value)
+    return {k:tuple(v) for k,v in seen.items() if len(v)>1}
+
+def path_file_directory_conflicts(values):
+    paths=path_inventory(values)
+    inventory=set(paths)
+    return tuple((ancestor,path) for path in paths for ancestor in path_ancestors(path) if ancestor in inventory)
+
+def path_move_plan(values,source,target):
+    paths=path_inventory(values)
+    moved={p:path_rebase(p,source,target) for p in paths if is_descendant(p,source)}
+    remaining=tuple(p for p in paths if p not in moved)
+    final=path_inventory((*remaining,*moved.values()))
+    if path_file_directory_conflicts(final):
+        raise ValueError("File-directory collision")
+    return moved
+
+def path_existing_directories(root,values):
+    return tuple(v for v in path_inventory(values) if resolve_under(root,v).is_dir())
+
+def path_destination(root,value,*,overwrite=False):
+    if type(overwrite) is not bool:
+        raise TypeError("Expected boolean overwrite policy")
+    target=resolve_under(root,value)
+    if target.is_dir() or (target.exists() and not overwrite):
+        raise ValueError("Destination occupied")
+    return target
