@@ -50,3 +50,46 @@ def schema_missing_tables(connection,required):
 
 def schema_snapshot(connection):
     return {t:{'columns':schema_columns(connection,t),'primary_key':schema_primary_key(connection,t),'indexes':schema_indexes(connection,t),'foreign_keys':schema_foreign_keys(connection,t)} for t in schema_tables(connection)}
+
+def schema_snapshot_digest(connection):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(schema_snapshot(connection),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def schema_table_changes(before,after):
+    return {"added":tuple(sorted(after.keys()-before.keys())),"removed":tuple(sorted(before.keys()-after.keys())),"changed":tuple(sorted(k for k in before.keys()&after.keys() if before[k]!=after[k]))}
+
+def schema_column_changes(before,after):
+    a={r["name"]:r for r in before};b={r["name"]:r for r in after}
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def schema_index_inventory(connection,table):
+    return tuple({**row,"columns":schema_index_columns(connection,row["name"])} for row in schema_indexes(connection,table))
+
+def schema_require_columns(connection,table,columns):
+    actual={r["name"] for r in schema_columns(connection,table)}
+    if not isinstance(columns,(tuple,list)) or not columns or not set(columns)<=actual: raise ValueError("Required column missing")
+    return tuple(columns)
+
+def schema_require_primary_key(connection,table,columns):
+    if not isinstance(columns,(tuple,list)) or not columns or list(columns)!=schema_primary_key(connection,table): raise ValueError("Primary key mismatch")
+    return tuple(columns)
+
+def schema_require_index(connection,table,columns,*,unique=False):
+    if type(unique) is not bool or not isinstance(columns,(tuple,list)) or not columns: raise ValueError("Invalid index")
+    for row in schema_index_inventory(connection,table):
+        if row["columns"]==list(columns) and not row["partial"] and (not unique or row["unique"]): return row
+    raise ValueError("Required index missing")
+
+def schema_compatibility(before,after):
+    tables=schema_table_changes(before,after)
+    columns={t:schema_column_changes(before[t]["columns"],after[t]["columns"]) for t in before.keys()&after.keys()}
+    keys=tuple(sorted(t for t in columns if before[t]["primary_key"]!=after[t]["primary_key"]))
+    return {"tables":tables,"columns":columns,"primary_key_changes":keys,"compatible":not tables["removed"] and not keys and all(not v["removed"] and not v["changed"] for v in columns.values())}
+
+def schema_require_compatible(before,after):
+    report=schema_compatibility(before,after)
+    if not report["compatible"]: raise ValueError("Schema compatibility failure")
+    return report
+
+def schema_trigger_inventory(connection):
+    return tuple({"name":r[0],"table":r[1]} for r in _rows(connection,"SELECT name,tbl_name FROM sqlite_schema WHERE type='trigger' ORDER BY name"))
