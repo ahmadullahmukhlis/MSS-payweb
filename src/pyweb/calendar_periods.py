@@ -228,3 +228,60 @@ def nth_weekday(year,month,weekday,occurrence):
     first=date(year,month,1)
     number=1+(weekday-first.weekday())%7+7*(occurrence-1)
     return date(year,month,number) if number<=days_in_month(first) else None
+
+def month_bounds(day):
+    _date_only(day)
+    return month_start(day),month_end(day)
+
+def quarter_bounds(day):
+    _date_only(day)
+    return quarter_start(day),quarter_end(day)
+
+def year_bounds(day):
+    _date_only(day)
+    return year_start(day),year_end(day)
+
+def iso_week_key(day):
+    _date_only(day)
+    iso=day.isocalendar()
+    return f"{iso.year:04d}-W{iso.week:02d}"
+
+def month_key(day):
+    _date_only(day)
+    return f"{day.year:04d}-{day.month:02d}"
+
+def quarter_key(day):
+    _date_only(day)
+    return f"{day.year:04d}-Q{(day.month-1)//3+1}"
+
+def date_in_range(day,start,end):
+    for v in (day,start,end): _date_only(v)
+    if start>end: raise ValueError("Invalid date interval")
+    return start<=day<=end
+
+def inclusive_day_count(start,end):
+    _date_only(start); _date_only(end)
+    if start>end: raise ValueError("Invalid date interval")
+    return (end-start).days+1
+
+def subtract_date_interval(start,end,remove_start,remove_end):
+    for v in (start,end,remove_start,remove_end): _date_only(v)
+    if start>end or remove_start>remove_end: raise ValueError("Invalid date interval")
+    if remove_end<start or remove_start>end: return ((start,end),)
+    result=[]
+    if start<remove_start: result.append((start,remove_start-timedelta(days=1)))
+    if remove_end<end: result.append((remove_end+timedelta(days=1),end))
+    return tuple(result)
+
+def merge_date_intervals(intervals):
+    if not isinstance(intervals,(list,tuple)) or len(intervals)>1000: raise ValueError("Invalid intervals")
+    rows=[]
+    for start,end in intervals:
+        _date_only(start); _date_only(end)
+        if start>end: raise ValueError("Invalid date interval")
+        rows.append((start,end))
+    result=[]
+    for start,end in sorted(rows):
+        if result and (start-result[-1][1]).days<=1: result[-1]=(result[-1][0],max(end,result[-1][1]))
+        else: result.append((start,end))
+    return tuple(result)
