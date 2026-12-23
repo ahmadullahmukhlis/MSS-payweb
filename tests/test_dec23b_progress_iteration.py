@@ -10,7 +10,8 @@ def test_progress_report():
     assert progress_report(Progress(4, stream=StringIO()))["remaining"] == 4
 
 def test_progress_advance_to():
-    assert progress_advance_to(Progress(3, stream=StringIO()), 2)["completed"] == 2
+    with Progress(3, stream=StringIO()) as progress:
+        assert progress_advance_to(progress, 2)["completed"] == 2
 
 def test_progress_assert_complete():
     assert progress_assert_complete(Progress(0, stream=StringIO()))["fraction"] == 1.0
