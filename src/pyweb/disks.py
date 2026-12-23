@@ -153,3 +153,64 @@ class Disks:
         with self._lock:
             if self._default in names: raise ValueError('Cannot unregister default disk')
             return sum(self.unregister(n) for n in names)
+
+
+    def replace_factory(self,name,factory):
+        self._validate_name(name)
+        if not callable(factory):
+            raise TypeError("Expected disk factory")
+        with self._lock:
+            if name not in self._factories:
+                raise KeyError(name)
+            self._factories[name]=factory
+            self._instances.pop(name,None)
+        return self
+
+    def alias(self,name,target):
+        self._validate_name(name)
+        self._validate_name(target)
+        with self._lock:
+            if target not in self._factories:
+                raise KeyError(target)
+            factory=self._factories[target]
+            self.register(name,factory)
+        return self
+
+    def resolved_count(self):
+        with self._lock:
+            return len(self._instances)
+
+    def unresolved_count(self):
+        with self._lock:
+            return len(self._factories)-len(self._instances)
+
+    def require_names(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>100 or len(set(names))!=len(names):
+            raise ValueError("Invalid disk selection")
+        with self._lock:
+            missing=self.missing_names(names)
+            if missing:
+                raise KeyError("Unknown disk")
+        return tuple(names)
+
+    def warm(self,names):
+        names=self.require_names(names)
+        return {name:type(disk).__name__ for name,disk in self.disk_many(list(names)).items()}
+
+    def capability_report(self,name,methods):
+        if not isinstance(methods,(list,tuple)) or not 1<=len(methods)<=100 or any(not isinstance(m,str) or not m.isidentifier() or m.startswith("_") for m in methods) or len(set(methods))!=len(methods):
+            raise ValueError("Invalid capabilities")
+        disk=self.disk(name)
+        return {m:callable(getattr(disk,m,None)) for m in methods}
+
+    def supports(self,name,*methods):
+        return all(self.capability_report(name,list(methods)).values())
+
+    def require_default(self):
+        return self.disk(self.default_name())
+
+    def clone(self):
+        with self._lock:
+            result=Disks(default=self._default)
+            result._factories=dict(self._factories)
+        return result
