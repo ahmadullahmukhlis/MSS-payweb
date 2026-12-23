@@ -294,6 +294,81 @@ class RequestInput:
         from .validation import Validator
         return RequestInput(Validator(rules, reject_unknown=True).validate(self.all()))
 
+    def required_array(self, key, *, maximum=1000):
+        """Require an explicitly supplied bounded JSON array."""
+        value = self.required(key)
+        if type(maximum) is not int or not 0 <= maximum <= 1000:
+            raise ValueError("Invalid array budget")
+        if not isinstance(value, list) or len(value) > maximum:
+            raise ValueError("Expected bounded array")
+        return value
+
+    def required_object(self, key):
+        """Require an explicitly supplied object with valid named keys."""
+        value = self.required(key)
+        return RequestInput(value).all()
+
+    def finite_number(self, key):
+        """Accept JSON integers or finite floats without coercion."""
+        value = self.required(key)
+        if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+            raise ValueError("Expected finite JSON number")
+        return value
+
+    def number_array(self, key, *, maximum=1000):
+        values = self.required_array(key, maximum=maximum)
+        if any(type(value) not in (int, float) or
+               (type(value) is float and not math.isfinite(value)) for value in values):
+            raise ValueError("Expected finite JSON numbers")
+        return values
+
+    def uuid_array(self, key, *, maximum=1000):
+        from uuid import UUID
+        values = self.required_array(key, maximum=maximum)
+        if any(not isinstance(value, str) or len(value) != 36 for value in values):
+            raise ValueError("Expected canonical UUID strings")
+        result = [UUID(value) for value in values]
+        if any(str(parsed) != value.lower() for parsed, value in zip(result, values)):
+            raise ValueError("Expected canonical UUID strings")
+        return result
+
+    def nullable_string(self, key):
+        value = self.required(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError("Expected string or null")
+        return value
+
+    @staticmethod
+    def _checked_field_group(keys):
+        if not keys or len(keys) > 1000 or any(not isinstance(key, str) or not key for key in keys):
+            raise ValueError("Invalid field group")
+        return tuple(dict.fromkeys(keys))
+
+    def require_all_or_none(self, *keys):
+        keys = self._checked_field_group(keys)
+        selected = self.only(*keys)
+        if selected and len(selected) != len(keys):
+            raise ValueError("Expected all or none of the fields")
+        return selected
+
+    def at_least_one_of(self, *keys):
+        selected = self.only(*self._checked_field_group(keys))
+        if not selected:
+            raise ValueError("Expected at least one field")
+        return selected
+
+    def forbid_fields(self, *keys):
+        if self.has_any(*self._checked_field_group(keys)):
+            raise ValueError("Prohibited input field")
+        return self
+
+    def nonnegative_integer(self, key):
+        value = self.strict_integer(key)
+        if value < 0:
+            raise ValueError("Expected nonnegative integer")
+        return value
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
