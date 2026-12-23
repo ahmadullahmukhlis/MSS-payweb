@@ -109,3 +109,50 @@ class Clock:
     def snapshot(self,zone=timezone.utc):
         value=self.now(zone)
         return {'iso':value.isoformat(),'timestamp':value.timestamp(),'frozen':self.frozen()}
+
+    def start_of_day(self, zone=timezone.utc):
+        value = self.now(zone)
+        return value.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def start_of_next_day(self, zone=timezone.utc):
+        value = self.start_of_day(zone)
+        return value + timedelta(days=1)
+
+    def start_of_hour(self, zone=timezone.utc):
+        return self.now(zone).replace(minute=0, second=0, microsecond=0)
+
+    def start_of_month(self, zone=timezone.utc):
+        return self.start_of_day(zone).replace(day=1)
+
+    def start_of_next_month(self, zone=timezone.utc):
+        value = self.start_of_month(zone)
+        return value.replace(year=value.year + (value.month == 12), month=value.month % 12 + 1)
+
+    def remaining(self, instant):
+        return max(timedelta(0), _aware(instant) - self.now())
+
+    def elapsed(self, instant):
+        return max(timedelta(0), self.now() - _aware(instant))
+
+    def is_between(self, start, end):
+        start, end = _aware(start), _aware(end)
+        if start >= end:
+            raise ValueError("Invalid time interval")
+        return start <= self.now() < end
+
+    def advance_to(self, instant):
+        if not self.frozen():
+            raise RuntimeError("Freeze the clock before advancing")
+        value = _aware(instant)
+        if value < self.now():
+            raise ValueError("Cannot advance backwards")
+        self.freeze(value)
+        return value
+
+    @contextmanager
+    def at_timestamp(self, seconds):
+        import math
+        if type(seconds) not in (int, float) or not math.isfinite(seconds):
+            raise ValueError("Invalid timestamp")
+        with self.at(datetime.fromtimestamp(seconds, tz=timezone.utc)):
+            yield self
