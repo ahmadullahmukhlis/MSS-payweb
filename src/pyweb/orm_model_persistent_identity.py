@@ -11,3 +11,50 @@ def same_identity(left,right,*,allow_detached=False,same_session=False):
     a,b=inspect(left),inspect(right)
     valid=lambda s:s.persistent or (allow_detached and s.detached)
     return bool(valid(a) and valid(b) and a.identity_key is not None and a.mapper is b.mapper and a.identity_key==b.identity_key and (not same_session or (a.session is not None and a.session is b.session)))
+
+def identity_columns(instance):
+    state=inspect(instance)
+    return tuple(state.mapper.get_property_by_column(c).key for c in state.mapper.primary_key)
+
+def identity_mapping(instance,*,allow_detached=False):
+    return dict(zip(identity_columns(instance),persistent_identity(instance,allow_detached=allow_detached),strict=True))
+
+def identity_model(instance,*,allow_detached=False):
+    persistent_identity(instance,allow_detached=allow_detached)
+    return inspect(instance).mapper.class_
+
+def identity_require_session(instance,session):
+    persistent_identity(instance)
+    if inspect(instance).session is not session: raise ValueError("Session mismatch")
+    return instance
+
+def identity_reload(instance,session,*,allow_detached=False):
+    model=identity_model(instance,allow_detached=allow_detached)
+    state=inspect(instance)
+    if state.session is not None and state.session is not session: raise ValueError("Session mismatch")
+    return session.get(model,persistent_identity(instance,allow_detached=allow_detached),identity_token=state.identity_token)
+
+def identity_inventory(instances,*,allow_detached=False,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid budget")
+    rows=tuple(islice(instances,maximum+1))
+    if len(rows)>maximum: raise ValueError("Identity inventory exceeded")
+    return tuple((identity_model(row,allow_detached=allow_detached),persistent_identity(row,allow_detached=allow_detached),inspect(row).identity_token) for row in rows)
+
+def identity_require_distinct(instances,**options):
+    rows=identity_inventory(instances,**options)
+    if len(set(rows))!=len(rows): raise ValueError("Duplicate identity")
+    return rows
+
+def identity_group_models(instances,**options):
+    result={}
+    for model,key,token in identity_inventory(instances,**options): result.setdefault(model,[]).append((key,token))
+    return {k:tuple(v) for k,v in result.items()}
+
+def identity_matches_mapping(instance,expected,*,allow_detached=False):
+    return isinstance(expected,dict) and identity_mapping(instance,allow_detached=allow_detached)==expected
+
+def identity_session_report(instances,session):
+    rows=tuple(instances)
+    if len(rows)>1000: raise ValueError("Too many instances")
+    return {"count":len(rows),"attached":sum(inspect(v).persistent and inspect(v).session is session for v in rows),"detached":sum(inspect(v).detached for v in rows)}

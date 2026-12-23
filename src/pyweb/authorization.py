@@ -143,3 +143,103 @@ class Authorization:
             if not self.allows_all(user["id"],*required):raise HTTPException(403,"Forbidden")
             return user
         return dependency
+
+
+    def create_roles(self,names):
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100:
+            raise ValueError("Invalid role selection")
+        names=tuple(map(_name,names))
+        if len(set(names))!=len(names):
+            raise ValueError("Duplicate role")
+        with self.db.transaction() as s:
+            s.add_all([Role(name=n) for n in names])
+        return len(names)
+
+    def create_permissions(self,names):
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100:
+            raise ValueError("Invalid permission selection")
+        names=tuple(map(_name,names))
+        if len(set(names))!=len(names):
+            raise ValueError("Duplicate permission")
+        with self.db.transaction() as s:
+            s.add_all([Permission(name=n) for n in names])
+        return len(names)
+
+    def delete_role(self,name):
+        with self.db.transaction() as s:
+            return s.execute(delete(Role).where(Role.name==_name(name))).rowcount==1
+
+    def delete_permission(self,name):
+        with self.db.transaction() as s:
+            return s.execute(delete(Permission).where(Permission.name==_name(name))).rowcount==1
+
+    def sync_roles(self,uid,roles):
+        if type(uid) is not int or not 1<=uid<2**63 or not isinstance(roles,(tuple,list)) or len(roles)>100:
+            raise ValueError("Invalid role selection")
+        selected=tuple(map(_name,roles))
+        if len(set(selected))!=len(selected):
+            raise ValueError("Duplicate role")
+        with self.db.transaction() as s:
+            user=s.scalar(select(User).where(User.id==uid).with_for_update())
+            if user is None or any(s.get(Role,r) is None for r in selected):
+                raise ValueError("Unknown user or role")
+            current=set(s.scalars(select(UserRole.role).where(UserRole.user_id==uid)))
+            added,removed=set(selected)-current,current-set(selected)
+            if removed:
+                s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(removed)))
+            for role in sorted(added):
+                s.add(UserRole(user_id=uid,role=role))
+        return {"added":tuple(sorted(added)),"removed":tuple(sorted(removed))}
+
+    def sync_role_permissions(self,role,permissions):
+        role=_name(role)
+        if not isinstance(permissions,(tuple,list)) or len(permissions)>100:
+            raise ValueError("Invalid permission selection")
+        selected=tuple(map(_name,permissions))
+        if len(set(selected))!=len(selected):
+            raise ValueError("Duplicate permission")
+        with self.db.transaction() as s:
+            row=s.scalar(select(Role).where(Role.name==role).with_for_update())
+            if row is None or any(s.get(Permission,p) is None for p in selected):
+                raise ValueError("Unknown role or permission")
+            current=set(s.scalars(select(RoleGrant.permission).where(RoleGrant.role==role)))
+            added,removed=set(selected)-current,current-set(selected)
+            if removed:
+                s.execute(delete(RoleGrant).where(RoleGrant.role==role,RoleGrant.permission.in_(removed)))
+            for permission in sorted(added):
+                s.add(RoleGrant(role=role,permission=permission))
+        return {"added":tuple(sorted(added)),"removed":tuple(sorted(removed))}
+
+    def permission_sources(self,uid,permission):
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(UserRole.role).join(RoleGrant,RoleGrant.role==UserRole.role).where(UserRole.user_id==uid,RoleGrant.permission==_name(permission)).order_by(UserRole.role)))
+
+    def permission_user_ids(self,permission,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            stmt=select(UserRole.user_id).join(RoleGrant,RoleGrant.role==UserRole.role).where(RoleGrant.permission==_name(permission),UserRole.user_id>after).distinct().order_by(UserRole.user_id).limit(limit)
+            return tuple(s.scalars(stmt))
+
+    def decisions(self,uid,permissions):
+        if type(uid) is not int or not 1<=uid<2**63 or not isinstance(permissions,(list,tuple)) or len(permissions)>100:
+            raise ValueError("Invalid permission selection")
+        selected=tuple(map(_name,permissions))
+        if len(set(selected))!=len(selected):
+            raise ValueError("Duplicate permission")
+        current=set(self.permissions(uid))
+        return {p:p in current for p in selected}
+
+    def user_access_report(self,uid):
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise ValueError("Invalid user identity")
+        with self.db.transaction() as s:
+            rows=s.execute(select(UserRole.role,RoleGrant.permission).outerjoin(RoleGrant,RoleGrant.role==UserRole.role).where(UserRole.user_id==uid).order_by(UserRole.role,RoleGrant.permission)).all()
+        roles=tuple(dict.fromkeys(role for role,_ in rows))
+        permissions={}
+        for role,p in rows:
+            if p is not None:
+                permissions.setdefault(p,[]).append(role)
+        return {"roles":roles,"permissions":{p:tuple(v) for p,v in sorted(permissions.items())}}

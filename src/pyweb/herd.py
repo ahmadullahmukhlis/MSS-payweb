@@ -47,3 +47,42 @@ class Workspaces:
     def run(self,name,*,runner=subprocess.run):
         p=self.projects[name]
         return runner(self.command(name),cwd=p.root,shell=False,check=False).returncode
+
+    def names(self):
+        return tuple(self.projects)
+
+    def get(self,name):
+        return self.projects[name]
+
+    def by_port(self,port):
+        if type(port) is not int or not 1024<=port<=65535:raise ValueError('Invalid port')
+        return next((p for p in self.projects.values() if p.port==port),None)
+
+    def with_project(self,project):
+        return Workspaces([*self.projects.values(),project])
+
+    def without_project(self,name):
+        if name not in self.projects:raise KeyError(name)
+        return Workspaces(p for k,p in self.projects.items() if k!=name)
+
+    def with_port(self,name,port):
+        from dataclasses import replace
+        if name not in self.projects:raise KeyError(name)
+        return Workspaces(replace(p,port=port) if k==name else p for k,p in self.projects.items())
+
+    def available_port(self,start=8000,*,end=9000):
+        if type(start) is not int or type(end) is not int or not 1024<=start<=end<=65535:raise ValueError('Invalid port interval')
+        used={p.port for p in self.projects.values()}
+        return next((port for port in range(start,end+1) if port not in used),None)
+
+    def inventory(self):
+        return tuple({'name':p.name,'root':str(p.root),'port':p.port} for p in self.projects.values())
+
+    def commands(self,names):
+        if not isinstance(names,(list,tuple)) or not names or len(names)>100 or len(set(names))!=len(names):raise ValueError('Invalid workspace selection')
+        return {name:self.command(name) for name in names}
+
+    def with_name(self,name,new_name):
+        from dataclasses import replace
+        if name not in self.projects:raise KeyError(name)
+        return Workspaces(replace(p,name=new_name) if k==name else p for k,p in self.projects.items())

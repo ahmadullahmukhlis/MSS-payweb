@@ -69,3 +69,64 @@ class NamedRateLimits:
             limiter, identity = self._get(name)
             policies.append((limiter, identity, name))
         return multi_limit_dependency(policies)
+
+
+    def count(self):
+        return len(self._policies)
+
+    def require_names(self,names):
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid policy selection")
+        for name in names:
+            self._get(name)
+        return tuple(names)
+
+    def register_many(self,policies):
+        if not isinstance(policies,dict) or not 1<=len(policies)<=256 or len(self._policies)+len(policies)>256:
+            raise ValueError("Invalid policy batch")
+        for name,spec in policies.items():
+            validate_namespace(name)
+            if name in self._policies or not isinstance(spec,(tuple,list)) or len(spec)!=2 or not callable(getattr(spec[0],"allow",None)) or not callable(spec[1]):
+                raise ValueError("Invalid policy")
+        self._policies.update({n:tuple(spec) for n,spec in policies.items()})
+        return self
+
+    def replace(self,name,limiter,identity):
+        self._get(name)
+        if not callable(getattr(limiter,"allow",None)) or not callable(identity):
+            raise TypeError("Invalid policy")
+        self._policies[name]=(limiter,identity)
+        return self
+
+    def forget_many(self,names):
+        names=self.require_names(names)
+        return tuple(n for n in names if self.forget(n))
+
+    def clear(self):
+        count=len(self._policies)
+        self._policies.clear()
+        return count
+
+    def missing(self,names):
+        if not isinstance(names,(tuple,list)) or len(names)>256:
+            raise ValueError("Invalid policy selection")
+        for name in names:
+            validate_namespace(name)
+        return tuple(dict.fromkeys(n for n in names if not self.has(n)))
+
+    def keys_for(self,names,identity):
+        return {n:self.key(n,identity) for n in self.require_names(names)}
+
+    def decisions(self,identities):
+        """Consume permits sequentially; decisions are not atomic."""
+        if not isinstance(identities,dict):
+            raise ValueError("Invalid identities")
+        names=self.require_names(list(identities))
+        for name in names:
+            self.key(name,identities[name])
+        return {n:self.decision(n,identities[n]) for n in names}
+
+    def clone(self):
+        result=NamedRateLimits()
+        result._policies=dict(self._policies)
+        return result

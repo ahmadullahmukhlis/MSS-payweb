@@ -374,7 +374,6 @@ def main(argv=None):
             result=history(args.directory,limit=args.limit) if cmd=='db:backup-history' else health(args.directory,args.history_dir,max_age_hours=args.max_age_hours)
             return show_report(result,as_json=args.json)
         elif cmd=='db:backup-native-recovery-test':
-            import os
             from .config import Settings
             from sqlalchemy.engine import make_url
             from .cli_native_recovery import show_native_drill
@@ -484,7 +483,8 @@ def main(argv=None):
             import uvicorn
             process=None
             if getattr(args,'with_frontend',False):
-                if not Path('frontend/node_modules').exists(): raise ValueError('Run npm install in frontend first')
+                if not Path('frontend/package.json').is_file(): raise ValueError('No npm frontend found. Run pyweb frontend angular (or next or nuxt) first.')
+                if not Path('frontend/node_modules').is_dir(): raise ValueError('Frontend dependencies missing. Run: cd frontend && npm install --progress && cd ..; then retry pyweb dev --with-frontend')
                 from .cli_server_display import server_url
                 env={**os.environ,'PYWEB_API_URL':server_url(args.host,args.port)}
                 process=subprocess.Popen(['npm','run','dev'],cwd='frontend',env=env,start_new_session=True)

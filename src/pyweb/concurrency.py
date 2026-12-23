@@ -136,3 +136,77 @@ class Concurrency:
         flags=await Concurrency.map_async(values,predicate,workers=workers,timeout=timeout)
         if any(type(v) is not bool for v in flags): raise TypeError('Expected boolean predicate')
         return ([v for v,flag in zip(values,flags) if flag],[v for v,flag in zip(values,flags) if not flag])
+
+    @staticmethod
+    def map_named(items,callback,*,workers=4):
+        if not isinstance(items,Mapping) or not callable(callback):
+            raise TypeError("Expected mapping and callback")
+        return Concurrency.run({key:lambda k=key,v=value:callback(k,v) for key,value in items.items()},workers=workers)
+
+    @staticmethod
+    async def map_named_async(items,callback,*,workers=4,timeout=None):
+        if not isinstance(items,Mapping) or not callable(callback):
+            raise TypeError("Expected mapping and callback")
+        return await Concurrency.run_async({key:lambda k=key,v=value:callback(k,v) for key,value in items.items()},workers=workers,timeout=timeout)
+
+    @staticmethod
+    def map_settled(items,callback,*,workers=4):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128 or not callable(callback):
+            raise ValueError("Invalid batch")
+        report=Concurrency.settle({str(i):lambda v=v:callback(v) for i,v in enumerate(values)},workers=workers)
+        return tuple({"index":i,"value":report["results"][str(i)]} if str(i) in report["results"]
+                     else {"index":i,"error":report["errors"][str(i)]} for i in range(len(values)))
+
+    @staticmethod
+    async def map_settled_async(items,callback,*,workers=4,timeout=None):
+        from itertools import islice
+        values=list(islice(items,129))
+        if len(values)>128 or not callable(callback):
+            raise ValueError("Invalid batch")
+        report=await Concurrency.settle_async({str(i):lambda v=v:callback(v) for i,v in enumerate(values)},workers=workers,timeout=timeout)
+        return tuple({"index":i,"value":report["results"][str(i)]} if str(i) in report["results"]
+                     else {"index":i,"error":report["errors"][str(i)]} for i in range(len(values)))
+
+    @staticmethod
+    def map_reduce(items,mapper,reducer,initial,*,workers=4):
+        if not callable(reducer):
+            raise TypeError("Expected reducer")
+        result=initial
+        for value in Concurrency.map(items,mapper,workers=workers):
+            result=reducer(result,value)
+        return result
+
+    @staticmethod
+    async def map_reduce_async(items,mapper,reducer,initial,*,workers=4,timeout=None):
+        if not callable(reducer):
+            raise TypeError("Expected reducer")
+        result=initial
+        for value in await Concurrency.map_async(items,mapper,workers=workers,timeout=timeout):
+            result=await reducer(result,value)
+        return result
+
+    @staticmethod
+    def zip_map(left,right,callback,*,workers=4):
+        from itertools import islice
+        a,b=list(islice(left,129)),list(islice(right,129))
+        if len(a)!=len(b) or len(a)>128 or not callable(callback):
+            raise ValueError("Invalid aligned batch")
+        return Concurrency.map(zip(a,b),lambda pair:callback(*pair),workers=workers)
+
+    @staticmethod
+    async def zip_map_async(left,right,callback,*,workers=4,timeout=None):
+        from itertools import islice
+        a,b=list(islice(left,129)),list(islice(right,129))
+        if len(a)!=len(b) or len(a)>128 or not callable(callback):
+            raise ValueError("Invalid aligned batch")
+        return await Concurrency.map_async(zip(a,b),lambda pair:callback(*pair),workers=workers,timeout=timeout)
+
+    @staticmethod
+    async def all_async(tasks,*,workers=4,timeout=None):
+        return all(value is True for value in (await Concurrency.run_async(tasks,workers=workers,timeout=timeout)).values())
+
+    @staticmethod
+    async def any_async(tasks,*,workers=4,timeout=None):
+        return any(value is True for value in (await Concurrency.run_async(tasks,workers=workers,timeout=timeout)).values())

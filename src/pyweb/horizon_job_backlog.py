@@ -35,3 +35,49 @@ def backlog_summary(queue,actor,names,authorize,*,now=None,min_due_age=0):
     delayed=[r["name"] for r in rows if r["oldest_due_seconds"] is not None and r["oldest_due_seconds"]>=min_due_age]
     return {"jobs":rows,"totals":{k:sum(r[k] for r in rows) for k in ("pending","waiting","running","failed","due")},
             "oldest_due_seconds":max(ages,default=None),"delayed_handlers":delayed}
+
+def validate_backlog_rows(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>100:raise ValueError('Invalid backlog rows')
+    names=set()
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get('name'),str) or not row['name'] or row['name'] in names or any(type(row.get(k)) is not int or row[k]<0 for k in ('pending','waiting','running','failed','due')):raise ValueError('Invalid backlog row')
+        age=row.get('oldest_due_seconds')
+        if row['due']>row['pending'] or (row['due']==0)!=(age is None) or age is not None and (type(age) is not int or age<0):raise ValueError('Invalid due work')
+        names.add(row['name'])
+    return tuple(dict(row) for row in rows)
+
+def backlog_delayed(rows,*,minimum_age=60):
+    if type(minimum_age) is not int or minimum_age<0:raise ValueError('Invalid age')
+    return tuple(r['name'] for r in validate_backlog_rows(rows) if r['oldest_due_seconds'] is not None and r['oldest_due_seconds']>=minimum_age)
+
+def backlog_due_order(rows):
+    return tuple(sorted((r for r in validate_backlog_rows(rows) if r['due']),key=lambda r:(-r['oldest_due_seconds'],-r['due'],r['name'])))
+
+def backlog_state_totals(rows):
+    rows=validate_backlog_rows(rows)
+    return {k:sum(r[k] for r in rows) for k in ('pending','waiting','running','failed','due')}
+
+def backlog_due_ratio(rows):
+    totals=backlog_state_totals(rows)
+    return totals['due']/totals['pending'] if totals['pending'] else 0.0
+
+def backlog_limits(rows,*,max_due,max_age,max_failed):
+    if any(type(v) is not int or v<0 for v in (max_due,max_age,max_failed)):raise ValueError('Invalid limits')
+    return {r['name']:tuple(key for key,failed in [('due',r['due']>max_due),('age',r['oldest_due_seconds'] is not None and r['oldest_due_seconds']>max_age),('failed',r['failed']>max_failed)] if failed) for r in validate_backlog_rows(rows)}
+
+def backlog_require_limits(rows,**limits):
+    report=backlog_limits(rows,**limits)
+    if any(report.values()):raise RuntimeError('Backlog service-level gate failed')
+    return report
+
+def backlog_delta(before,after):
+    a={r['name']:r for r in validate_backlog_rows(before)};b={r['name']:r for r in validate_backlog_rows(after)}
+    if a.keys()!=b.keys():raise ValueError('Handler inventory changed')
+    return {name:{k:b[name][k]-a[name][k] for k in ('pending','waiting','running','failed','due')} for name in a}
+
+def backlog_top_failed(rows,*,limit=10):
+    if type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid limit')
+    return tuple(sorted((r for r in validate_backlog_rows(rows) if r['failed']),key=lambda r:(-r['failed'],r['name']))[:limit])
+
+def inspect_backlog_limits(queue,actor,names,authorize,*,now=None,**limits):
+    return backlog_limits(job_backlog(queue,actor,names,authorize,now=now),**limits)

@@ -18,4 +18,10 @@ def test_fluent_batch():
     with pytest.raises(ValueError):
         f.rename_many({"a":"b"})
     with pytest.raises(ValueError):
-        f.compare_and_set("a",True,9)
+        f.compare_and_set("a",True,9,strict=True)
+
+
+def test_compare_and_set_compatibility():
+    f=Fluent({"a":1})
+    assert f.compare_and_set("a",True,9) is None
+    assert f.compare_and_set("missing",1,9) is None

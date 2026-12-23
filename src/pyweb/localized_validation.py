@@ -52,3 +52,53 @@ def validate(data: Mapping, schema: Mapping, messages: Mapping | None = None):
             if not rule.check(data.get(field)):
                 errors.setdefault(field, []).append(messages.get(rule.name, rule.name))
     return errors
+
+
+def nonblank():
+    return Rule("nonblank", lambda v: isinstance(v,str) and bool(v.strip()))
+
+def finite_number():
+    import math
+    return Rule("finite_number",lambda v: type(v) is int or (type(v) is float and math.isfinite(v)))
+
+def list_value():
+    return Rule("list",lambda v:isinstance(v,list))
+
+def object_value():
+    return Rule("object",lambda v:isinstance(v,Mapping))
+
+def length_between(low,high):
+    if type(low) is not int or type(high) is not int or not 0<=low<=high:
+        raise ValueError("Invalid length bounds")
+    return Rule("length_between",lambda v:isinstance(v,str) and low<=len(v)<=high)
+
+def integer_between(low,high):
+    if type(low) is not int or type(high) is not int or low>high:
+        raise ValueError("Invalid integer bounds")
+    return Rule("integer_between",lambda v:type(v) is int and low<=v<=high)
+
+def uuid_string():
+    from uuid import UUID
+    def check(value):
+        if not isinstance(value,str):
+            return False
+        try:
+            return str(UUID(value))==value.lower()
+        except ValueError:
+            return False
+    return Rule("uuid",check)
+
+def email_address():
+    # Deliberately conservative ASCII mailbox syntax; no DNS lookup.
+    regex=re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+    return Rule("email",lambda v:isinstance(v,str) and len(v)<=254 and len(v.split("@")[0])<=64 and regex.fullmatch(v) is not None)
+
+def all_of(*rules):
+    if not rules or any(not isinstance(rule,Rule) for rule in rules):
+        raise ValueError("Expected validation rules")
+    return Rule("all_of",lambda v:all(rule.check(v) for rule in rules))
+
+def any_of(*rules):
+    if not rules or any(not isinstance(rule,Rule) for rule in rules):
+        raise ValueError("Expected validation rules")
+    return Rule("any_of",lambda v:any(rule.check(v) for rule in rules))

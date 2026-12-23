@@ -73,3 +73,76 @@ def policy_guard(policy,handler):
         policy_require(policy,user,*args,**kwargs)
         return sync_call(handler,user,*args,**kwargs)
     return invoke
+
+def policy_exactly_one(*policies):
+    from .orm_tools import sync_call
+    if not 1<=len(policies)<=32 or any(not callable(p) for p in policies): raise ValueError("Invalid policies")
+    def check(user,*args,**kwargs):
+        if user is None: return False
+        decisions=[sync_call(p,user,*args,**kwargs) for p in policies]
+        return all(type(v) is bool for v in decisions) and sum(decisions)==1
+    return check
+
+def policy_threshold(required,*policies):
+    from .orm_tools import sync_call
+    if type(required) is not int or not 1<=required<=len(policies)<=32 or any(not callable(p) for p in policies): raise ValueError("Invalid policy threshold")
+    def check(user,*args,**kwargs):
+        if user is None: return False
+        decisions=[sync_call(p,user,*args,**kwargs) for p in policies]
+        return all(type(v) is bool for v in decisions) and sum(decisions)>=required
+    return check
+
+def policy_deny_overrides(allow,deny):
+    from .orm_tools import sync_call
+    if not callable(allow) or not isinstance(deny,(tuple,list)) or len(deny)>32 or any(not callable(p) for p in deny): raise ValueError("Invalid policies")
+    deny=tuple(deny)
+    def check(user,*args,**kwargs):
+        return user is not None and all(sync_call(p,user,*args,**kwargs) is False for p in deny) and sync_call(allow,user,*args,**kwargs) is True
+    return check
+
+def policy_resource_type(kind,policy):
+    from .orm_tools import sync_call
+    if not isinstance(kind,type) or not callable(policy): raise TypeError("Invalid policy")
+    return lambda user,resource,*args,**kwargs: user is not None and isinstance(resource,kind) and sync_call(policy,user,resource,*args,**kwargs) is True
+
+def policy_membership(resolve,allowed):
+    from .orm_tools import sync_call
+    if not callable(resolve) or not isinstance(allowed,(list,tuple)) or not 1<=len(allowed)<=100: raise ValueError("Invalid membership")
+    allowed=tuple(allowed)
+    def check(user,*args,**kwargs):
+        if user is None: return False
+        actual=sync_call(resolve,user)
+        return any(type(actual) is type(v) and actual==v for v in allowed)
+    return check
+
+async def policy_async_decision(policy,user,*args,**kwargs):
+    from inspect import isawaitable
+    if not callable(policy): raise TypeError("Expected policy")
+    if user is None: return False
+    value=policy(user,*args,**kwargs)
+    return (await value if isawaitable(value) else value) is True
+
+async def policy_async_all(policies,user,*args,**kwargs):
+    if not isinstance(policies,(list,tuple)) or not 1<=len(policies)<=32 or any(not callable(p) for p in policies): raise ValueError("Invalid policies")
+    for policy in policies:
+        if not await policy_async_decision(policy,user,*args,**kwargs): return False
+    return True
+
+async def policy_async_any(policies,user,*args,**kwargs):
+    if not isinstance(policies,(list,tuple)) or not 1<=len(policies)<=32 or any(not callable(p) for p in policies): raise ValueError("Invalid policies")
+    for policy in policies:
+        if await policy_async_decision(policy,user,*args,**kwargs): return True
+    return False
+
+async def policy_async_require(policy,user,*args,**kwargs):
+    if not await policy_async_decision(policy,user,*args,**kwargs): raise PermissionError("Not authorized")
+    return user
+
+def policy_async_guard(policy,handler):
+    from inspect import isawaitable
+    if not callable(policy) or not callable(handler): raise TypeError("Expected callbacks")
+    async def invoke(user,*args,**kwargs):
+        await policy_async_require(policy,user,*args,**kwargs)
+        value=handler(user,*args,**kwargs)
+        return await value if isawaitable(value) else value
+    return invoke

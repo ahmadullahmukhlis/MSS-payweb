@@ -68,3 +68,58 @@ class FakeProvider:
 
     def assert_no_calls(self):
         if self.completion_calls or self.embedding_calls: raise AssertionError('Unexpected provider calls')
+
+    def queue_completions(self,results):
+        if not isinstance(results,(list,tuple)) or len(self._completions)+len(results)>1000 or any(not isinstance(r,(str,Exception)) for r in results):
+            raise ValueError("Invalid completion batch")
+        self._completions.extend(results)
+        return self
+
+    def queue_embeddings(self,results):
+        if not isinstance(results,(list,tuple)) or len(self._embeddings)+len(results)>1000:
+            raise ValueError("Invalid embedding batch")
+        pending=FakeProvider()
+        for result in results:
+            pending.queue_embedding(result)
+        self._embeddings.extend(pending._embeddings)
+        return self
+
+    def assert_completion_roles(self,index,roles):
+        if type(index) is not int or not 0<=index<len(self.completion_calls):
+            raise AssertionError("Completion call not recorded")
+        if tuple(m["role"] for m in self.completion_calls[index])!=tuple(roles):
+            raise AssertionError("Unexpected conversation roles")
+
+    def assert_completion_contains(self,index,text,*,role=None):
+        if type(index) is not int or not 0<=index<len(self.completion_calls):
+            raise AssertionError("Completion call not recorded")
+        if not isinstance(text,str) or not text:
+            raise ValueError("Invalid text")
+        if not any((role is None or m.get("role")==role) and isinstance(m.get("content"),str) and text in m["content"] for m in self.completion_calls[index]):
+            raise AssertionError("Expected text missing")
+
+    def assert_embedding_sequence(self,expected):
+        if self.embedding_calls!=list(expected):
+            raise AssertionError("Unexpected embedding sequence")
+
+    def assert_completion_sequence(self,expected):
+        if self.completion_calls!=list(expected):
+            raise AssertionError("Unexpected completion sequence")
+
+    def last_completion(self):
+        return deepcopy(self.completion_calls[-1]) if self.completion_calls else None
+
+    def last_embedding(self):
+        return self.embedding_calls[-1] if self.embedding_calls else None
+
+    def discard_pending(self):
+        result={"completions":len(self._completions),"embeddings":len(self._embeddings)}
+        self._completions.clear()
+        self._embeddings.clear()
+        return result
+
+    def assert_pending(self,*,completions,embeddings):
+        if any(type(n) is not int or n<0 for n in (completions,embeddings)):
+            raise ValueError("Invalid pending count")
+        if (self.pending_completions(),self.pending_embeddings())!=(completions,embeddings):
+            raise AssertionError("Unexpected pending script")

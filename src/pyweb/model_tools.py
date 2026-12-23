@@ -157,3 +157,50 @@ def fill_changed(model,values):
 def require_fillable_fields(model,values):
     if unfillable_fields(model,values) or missing_fillable_fields(model,values): raise ValueError('Invalid complete assignment')
     return cast_fields(model,values)
+
+def fillable_column_metadata(model):
+    cls=model if isinstance(model,type) else type(model)
+    return {k:{'nullable':inspect(cls).column_attrs[k].columns[0].nullable,'cast':k in getattr(cls,'__casts__',{})} for k in fillable_fields(model)}
+
+def fillable_required(model):
+    return tuple(k for k,v in fillable_column_metadata(model).items() if not v['nullable'])
+
+def fillable_null_fields(model):
+    return tuple(k for k,v in fillable_snapshot(model).items() if v is None)
+
+def fillable_select_casts(model,keys):
+    cls=model if isinstance(model,type) else type(model)
+    if not isinstance(keys,(list,tuple)) or any(not is_fillable(model,k) for k in keys): raise ValueError('Unfillable attribute')
+    casts=getattr(cls,'__casts__',{})
+    return {k:casts[k] for k in keys if k in casts}
+
+def fillable_validate_required(model,values):
+    converted=cast_fields(model,values)
+    if any(k not in converted or converted[k] is None for k in fillable_required(model)): raise ValueError('Required fields missing')
+    return converted
+
+def fillable_compare(model,expected):
+    converted=cast_fields(model,expected)
+    return all(type(getattr(model,k)) is type(v) and getattr(model,k)==v for k,v in converted.items())
+
+def fill_compare_and_set(model,expected,values):
+    converted=cast_fields(model,values)
+    if not fillable_compare(model,expected): return False
+    for key,value in converted.items(): setattr(model,key,value)
+    return True
+
+def fill_transform(model,transforms):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if not isinstance(transforms,Mapping) or unfillable_fields(model,transforms) or any(not callable(fn) for fn in transforms.values()): raise ValueError('Invalid transformations')
+    return fill_checked(model,{k:sync_call(fn,deepcopy(getattr(model,k))) for k,fn in transforms.items()})
+
+def fill_with_defaults(model,values,defaults):
+    prepared=cast_fields(model,{**defaults,**values})
+    for k,v in prepared.items(): setattr(model,k,v)
+    return model
+
+def fillable_assignment_report(model,values):
+    from copy import deepcopy
+    patch=assignment_diff(model,values)
+    return {'changed':tuple(patch),'changes':deepcopy(patch),'unchanged':tuple(k for k in values if k not in patch)}

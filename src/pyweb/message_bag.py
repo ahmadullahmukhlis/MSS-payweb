@@ -198,3 +198,88 @@ class MessageBag:
         if not isinstance(error, ValidationError):
             raise TypeError("Expected ValidationError")
         return cls(error.errors)
+
+    def last(self,field=None,default=None):
+        messages=self.all() if field is None else self.get(field)
+        return messages[-1] if messages else default
+
+    def last_messages(self):
+        return {k:v[-1] for k,v in self._messages.items()}
+
+    def counts(self):
+        return {k:len(v) for k,v in self._messages.items()}
+
+    def has_message(self,field,message):
+        return message in self.get(field)
+
+    def replace_field(self,field,messages):
+        values=self.as_dict()
+        values[field]=messages
+        return MessageBag(values)
+
+    def remove_message(self,field,message):
+        return MessageBag({k:[m for m in v if k!=field or m!=message] for k,v in self._messages.items()})
+
+    def merge_many(self,bags,*,maximum=100):
+        from itertools import islice
+        if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid bag budget")
+        rows=tuple(islice(bags,maximum+1))
+        if len(rows)>maximum or any(not isinstance(b,MessageBag) for b in rows):
+            raise ValueError("Invalid bag selection")
+        result=self
+        for bag in rows: result=result.merge(bag)
+        return result
+
+    def sorted_fields(self,*,reverse=False):
+        if type(reverse) is not bool:
+            raise ValueError("Invalid order")
+        return MessageBag({k:self._messages[k] for k in sorted(self._messages,reverse=reverse)})
+
+    def field_prefix_report(self,prefix):
+        if not isinstance(prefix,str) or not prefix: raise ValueError("Invalid prefix")
+        keys=tuple(k for k in self.keys() if k==prefix or k.startswith(prefix+"."))
+        selected=self.only(*keys)
+        return {"fields":keys,"count":selected.count(),"messages":selected.as_dict()}
+
+    def redacted(self,fields,*,replacement="Invalid value."):
+        selected=set(fields)
+        if not isinstance(replacement,str) or not replacement: raise ValueError("Invalid replacement")
+        return MessageBag({k:[replacement] if k in selected else v for k,v in self._messages.items()})
+
+    def field_missing(self,fields):
+        if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(f,str) for f in fields):
+            raise ValueError("Invalid field selection")
+        return tuple(dict.fromkeys(f for f in fields if not self.has(f)))
+
+    def partition_fields(self,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        yes,no={},{}
+        for field,messages in self._messages.items():
+            result=sync_call(predicate,field,messages)
+            if type(result) is not bool:
+                raise TypeError("Expected boolean predicate")
+            (yes if result else no)[field]=messages
+        return MessageBag(yes),MessageBag(no)
+
+    def replace_many(self,values):
+        if not isinstance(values,Mapping) or len(values)>1000:
+            raise ValueError("Invalid message mapping")
+        replacement=MessageBag(values)
+        return MessageBag({**{k:v for k,v in self._messages.items() if k not in values},**replacement.as_dict()})
+
+    def field_counts(self):
+        return {k:len(v) for k,v in self._messages.items()}
+
+    def group_by_message(self):
+        result={}
+        for field,message in self.flatten():
+            result.setdefault(message,[]).append(field)
+        return {message:tuple(fields) for message,fields in result.items()}
+
+    def require_empty(self):
+        if self.any():
+            from .validation import ValidationError
+            raise ValidationError(self.as_dict())
+        return self

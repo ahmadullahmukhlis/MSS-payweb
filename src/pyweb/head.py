@@ -153,3 +153,69 @@ class Head:
             encoded = encoded.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
             tags.append('<script type="application/ld+json">' + encoded + '</script>')
         return Markup("\n".join(tags))
+
+
+    def clone(self):
+        from copy import deepcopy
+        result=deepcopy(self)
+        result.render()
+        return result
+
+    def with_robots(self,*directives):
+        allowed={"index","noindex","follow","nofollow","noarchive","nosnippet","noimageindex"}
+        if not directives or any(d not in allowed for d in directives) or len(set(directives))!=len(directives) or {"index","noindex"}<=set(directives) or {"follow","nofollow"}<=set(directives):
+            raise ValueError("Invalid robots policy")
+        self.robots=", ".join(directives)
+        return self
+
+    def without_canonical(self):
+        self.canonical=None
+        return self
+
+    def without_open_graph(self,*keys):
+        for key in keys:
+            self.open_graph.pop(key,None)
+        return self
+
+    def without_twitter(self,*keys):
+        for key in keys:
+            self.twitter.pop(key,None)
+        return self
+
+    def without_alternates(self,*languages):
+        for language in languages:
+            self.alternate.pop(language,None)
+        return self
+
+    def with_open_graph_many(self,values):
+        if not isinstance(values,dict) or len(values)>64:
+            raise ValueError("Invalid metadata mapping")
+        candidate=self.clone()
+        for key,value in values.items():
+            candidate.with_open_graph(key,value)
+        candidate.render()
+        self.open_graph=candidate.open_graph
+        return self
+
+    def with_alternates(self,values):
+        if not isinstance(values,dict) or len(values)>100:
+            raise ValueError("Invalid alternate mapping")
+        candidate=self.clone()
+        for language,url in values.items():
+            candidate.with_alternate(language,url)
+        candidate.render()
+        self.alternate=candidate.alternate
+        return self
+
+    def clear_resource_hints(self):
+        self.preload=[]
+        self.preconnect=[]
+        return self
+
+    def render_bounded(self,*,maximum_bytes=262144):
+        if type(maximum_bytes) is not int or not 1<=maximum_bytes<=1048576:
+            raise ValueError("Invalid metadata budget")
+        rendered=self.render()
+        if len(rendered.encode("utf-8"))>maximum_bytes:
+            raise ValueError("Document metadata exceeds budget")
+        return rendered

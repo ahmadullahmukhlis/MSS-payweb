@@ -70,3 +70,66 @@ def checksum_release_report(root,**options):
 def checksum_require_release(root,expected,**options):
     rows=checksum_verify(root,expected,**options)
     return checksum_require_kinds(rows)
+
+def checksum_manifest_select(manifest, names):
+    validate_checksum_manifest(manifest)
+    return {name: manifest[name] for name in names}
+
+def checksum_manifest_merge(*manifests):
+    result = {}
+    for manifest in manifests:
+        validate_checksum_manifest(manifest)
+        for name, digest in manifest.items():
+            if name in result and result[name] != digest:
+                raise ValueError("conflicting checksum")
+            result[name] = digest
+    return result
+
+def checksum_manifest_names(manifest):
+    validate_checksum_manifest(manifest)
+    return tuple(sorted(manifest))
+
+def checksum_manifest_require_names(manifest, names):
+    if set(checksum_manifest_names(manifest)) != set(names):
+        raise ValueError("unexpected distribution inventory")
+    return manifest
+
+def checksum_manifest_verify_digest(manifest, expected):
+    import hmac
+    return hmac.compare_digest(checksum_manifest_digest(manifest), expected)
+
+def checksum_manifest_count(manifest):
+    return len(checksum_manifest_names(manifest))
+
+def checksum_manifest_read(path, *, maximum=1048576):
+    from pathlib import Path
+    if type(maximum) is not int or maximum < 1:
+        raise ValueError("invalid read limit")
+    with Path(path).open("rb") as stream:
+        data = stream.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError("manifest too large")
+    return checksum_manifest_parse(data.decode("utf-8"))
+
+def checksum_manifest_write(path, manifest):
+    import os
+    import tempfile
+    from pathlib import Path
+    validate_checksum_manifest(manifest)
+    path = Path(path)
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(checksum_manifest_document(manifest))
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return path
+
+def checksum_manifest_roundtrip(manifest):
+    validate_checksum_manifest(manifest)
+    return checksum_manifest_parse(checksum_manifest_document(manifest))
+
+def checksum_manifest_verify_file(path, expected):
+    return checksum_manifest_verify_digest(checksum_manifest_read(path), expected)

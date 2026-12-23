@@ -114,3 +114,47 @@ class NotificationCatalog:
         report=self.audit_locale(locale)
         if report['missing'] or any(v['missing'] or v['extra'] for v in report['variables'].values()): raise ValueError('Incomplete locale catalog')
         return report
+
+    def count(self):
+        return len(self.templates)
+
+    def select_names(self,names):
+        if not isinstance(names,(tuple,list)) or any(not _label(n) for n in names): raise ValueError("Invalid names")
+        if not set(names)<=set(self.template_names()): raise KeyError("Unknown template")
+        return NotificationCatalog({k:v for k,v in self.templates.items() if k[0] in names},fallback=self.fallback)
+
+    def select_locales(self,locales):
+        if not isinstance(locales,(list,tuple)) or any(not _label(l) for l in locales): raise ValueError("Invalid locales")
+        return NotificationCatalog({k:v for k,v in self.templates.items() if k[1] in locales},fallback=self.fallback)
+
+    def exact_source(self,name,locale):
+        if not self.has_template(name,locale): raise KeyError(name)
+        return self.templates[(name,locale)]
+
+    def syntax_errors(self):
+        from jinja2 import TemplateSyntaxError
+        errors={}
+        for key,source in self.templates.items():
+            try: self.env.parse(source)
+            except TemplateSyntaxError as exc: errors[key]=exc.lineno
+        return errors
+
+    def source_manifest(self):
+        import hashlib
+        return {k:hashlib.sha256(v.encode("utf-8")).hexdigest() for k,v in sorted(self.templates.items())}
+
+    def manifest_diff(self,other):
+        if not isinstance(other,NotificationCatalog): raise TypeError("Expected catalog")
+        a,b=self.source_manifest(),other.source_manifest()
+        return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+    def fallback_missing(self):
+        return self.missing_templates(self.fallback)
+
+    def require_valid_sources(self):
+        if self.syntax_errors() or self.fallback_missing(): raise ValueError("Invalid template release")
+        return self
+
+    def render_context_projection(self,name,locale,context):
+        if not isinstance(context,Mapping): raise ValueError("Expected context")
+        return {key:context[key] for key in self.required_variables(name,locale) if key in context}

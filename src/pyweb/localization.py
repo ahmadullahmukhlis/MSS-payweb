@@ -473,6 +473,49 @@ class LocaleContext:
     def present_many(self,keys,*,fallback=True):
         return self.translator.present_many(keys,locale=self.current(),fallback=fallback)
 
+
+    def using_default(self):
+        return self.using(self.default)
+
+    def run_in(self,locale,callback,*args,**kwargs):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        with self.using(locale):
+            return sync_call(callback,*args,**kwargs)
+
+    async def run_async_in(self,locale,callback,*args,**kwargs):
+        from inspect import iscoroutinefunction
+        if not iscoroutinefunction(callback):
+            raise TypeError("Expected async callback")
+        with self.using(locale):
+            return await callback(*args,**kwargs)
+
+    def is_current(self,locale):
+        return self.current()==self.translator._locale(locale)
+
+    def is_default(self):
+        return self.current()==self.default
+
+    def fork(self,*,default=None):
+        return LocaleContext(self.translator,default=self.current() if default is None else default)
+
+    def raw_catalog(self):
+        return self.translator.catalog(self.current())
+
+    def has_current_catalog(self):
+        return self.translator.has_locale(self.current())
+
+    def require_keys(self,keys,*,fallback=True):
+        missing=self.missing_many(keys,fallback=fallback)
+        if missing:
+            raise LookupError("Missing translation keys")
+        return self
+
+    def render_entries(self,entries):
+        return self.translator.get_with_parameters(entries,locale=self.current())
+
+
 def locale_release_contract(locales,reference,*,allow_extra=False):
     if not isinstance(locales,(tuple,list)) or not 1<=len(locales)<=64 or type(allow_extra) is not bool:raise ValueError("Invalid locale contract")
     names=tuple(Translator._locale(v) for v in locales)

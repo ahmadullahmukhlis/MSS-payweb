@@ -103,3 +103,69 @@ def record_changes(before, after, fields):
             result[key] = {"before_present": left, "after_present": right,
                            "before": before.get(key), "after": after.get(key)}
     return result
+
+def record_type_report(record,schema):
+    if not isinstance(record,Mapping) or not isinstance(schema,Mapping) or any(not isinstance(t,type) for t in schema.values()): raise TypeError("Invalid schema")
+    keys=_field_names(schema)
+    return {"missing":tuple(k for k in keys if k not in record),"invalid":tuple(k for k in keys if k in record and type(record[k]) is not schema[k])}
+
+def record_require_types(record,schema):
+    if any(record_type_report(record,schema).values()): raise ValueError("Record type mismatch")
+    return project_detached(record,schema)
+
+def record_transform(record,transforms):
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if not isinstance(transforms,Mapping) or any(not callable(v) for v in transforms.values()): raise TypeError("Invalid transforms")
+    result=deepcopy(dict(record)); keys=_field_names(transforms)
+    for k in keys: result[k]=sync_call(transforms[k],result[k])
+    return result
+
+def record_authorized(record,fields,*,actor,authorize):
+    from .orm_tools import sync_call
+    keys=_field_names(fields)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in keys): raise PermissionError("Field denied")
+    return project_detached(record,keys)
+
+def record_partition_fields(record,fields):
+    keys=_field_names(fields)
+    return {"selected":project_detached(record,keys,strict=False),"remaining":exclude_record(record,keys)}
+
+def record_merge_disjoint(left,right):
+    from copy import deepcopy
+    if not isinstance(left,Mapping) or not isinstance(right,Mapping) or left.keys()&right.keys(): raise ValueError("Record field collision")
+    return deepcopy({**left,**right})
+
+def record_require_constant(record,expected):
+    if not isinstance(expected,Mapping) or any(k not in record or type(record[k]) is not type(v) or record[k]!=v for k,v in expected.items()): raise ValueError("Record constant mismatch")
+    return project_detached(record,record)
+
+def record_group_by(records,field,*,maximum=1000):
+    from itertools import islice
+    from copy import deepcopy
+    if type(maximum) is not int or not 1<=maximum<=100000: raise ValueError("Invalid budget")
+    result={}
+    for i,row in enumerate(islice(records,maximum+1)):
+        if i==maximum: raise ValueError("Record budget exceeded")
+        result.setdefault(row[field],[]).append(deepcopy(dict(row)))
+    return result
+
+def record_unique_index(records,fields,*,maximum=1000):
+    from itertools import islice
+    from copy import deepcopy
+    keys=_field_names(fields)
+    if not keys or type(maximum) is not int or not 1<=maximum<=100000: raise ValueError("Invalid index policy")
+    result={}
+    for i,row in enumerate(islice(records,maximum+1)):
+        if i==maximum: raise ValueError("Record budget exceeded")
+        key=tuple(row[k] for k in keys)
+        if key in result: raise ValueError("Duplicate identity")
+        result[key]=deepcopy(dict(row))
+    return result
+
+def record_validate_batch(records,schema,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 0<=maximum<=100000: raise ValueError("Invalid budget")
+    rows=tuple(islice(records,maximum+1))
+    if len(rows)>maximum: raise ValueError("Record budget exceeded")
+    return tuple(record_require_types(row,schema) for row in rows)

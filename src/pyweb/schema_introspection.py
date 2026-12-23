@@ -77,3 +77,41 @@ def defaulted_columns(bind,name,schema=None):
 
 def column_type(bind,name,column,schema=None):
     return str(column_details(bind,name,column,schema)['type'])
+
+def table_column_contract(bind,name,schema=None):
+    return {c["name"]:{"type":str(c["type"]),"nullable":c["nullable"],"default":c.get("default")} for c in columns(bind,name,schema)}
+
+def schema_column_contracts(bind,schema=None):
+    return {name:table_column_contract(bind,name,schema) for name in table_names(bind,schema)}
+
+def column_contract_diff(before,after):
+    a,b=set(before),set(after)
+    return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b)),"changed":tuple(sorted(k for k in a&b if before[k]!=after[k]))}
+
+def schema_contract_diff(before,after):
+    result=column_contract_diff(before,after)
+    return {**result,"tables":{k:column_contract_diff(before[k],after[k]) for k in result["changed"]}}
+
+def schema_missing_tables(bind,expected,schema=None):
+    actual=set(table_names(bind,schema))
+    return tuple(k for k in dict.fromkeys(expected) if k not in actual)
+
+def schema_require_tables(bind,expected,schema=None):
+    missing=schema_missing_tables(bind,expected,schema)
+    if missing: raise ValueError("Missing tables: "+", ".join(missing))
+    return True
+
+def schema_dependency_map(bind,schema=None):
+    return {name:referenced_tables(bind,name,schema) for name in table_names(bind,schema)}
+
+def schema_unindexed_foreign_keys(bind,name,schema=None):
+    groups=[tuple(primary_key(bind,name,schema))]+list(unique_column_groups(bind,name,schema))+[tuple(i.get("column_names",())) for i in indexes(bind,name,schema)]
+    return tuple(tuple(k["constrained_columns"]) for k in foreign_keys(bind,name,schema) if not any(g[:len(k["constrained_columns"])]==tuple(k["constrained_columns"]) for g in groups))
+
+def schema_require_columns(bind,name,expected,schema=None):
+    missing=missing_columns(bind,name,expected,schema)
+    if missing: raise ValueError("Missing columns: "+", ".join(missing))
+    return True
+
+def schema_table_statistics(bind,schema=None):
+    return {name:{"columns":column_count(bind,name,schema),"indexes":len(indexes(bind,name,schema)),"foreign_keys":len(foreign_keys(bind,name,schema))} for name in table_names(bind,schema)}

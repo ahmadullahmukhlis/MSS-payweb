@@ -214,6 +214,84 @@ class DatabaseCache:
     def prune(self):
         with self.db.transaction() as s: return s.execute(delete(CacheEntry).where(CacheEntry.expires<=int(time.time()))).rowcount
 
+
+    def put_many(self,values,ttl=60):
+        if not isinstance(values,dict) or len(values)>500 or type(ttl) is not int or not 1<=ttl<=31536000:
+            raise ValueError("Invalid cache batch")
+        keys=self._selection(list(values))
+        expires=int(time.time())+ttl
+        prepared={keys[k]:json.dumps(v,allow_nan=False) for k,v in values.items()}
+        with self.db.transaction() as s:
+            for key,value in sorted(prepared.items()):
+                s.merge(CacheEntry(key=key,value=value,expires=expires))
+        return len(prepared)
+
+    def get_or_fail(self,key):
+        marker=object()
+        value=self.get(key,marker)
+        if value is marker:
+            raise KeyError(key)
+        return value
+
+    def pull_many(self,keys,default=None):
+        qualified=self._selection(keys)
+        with self.db.transaction() as s:
+            rows=dict(s.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time())).returning(CacheEntry.key,CacheEntry.value)).all())
+        return {k:json.loads(rows[full]) if full in rows else default for k,full in qualified.items()}
+
+    def replace_many(self,values):
+        if not isinstance(values,dict) or len(values)>500:
+            raise ValueError("Invalid cache batch")
+        keys=self._selection(list(values))
+        encoded={k:json.dumps(v,allow_nan=False) for k,v in values.items()}
+        now=int(time.time())
+        with self.db.transaction() as s:
+            return {k:s.execute(update(CacheEntry).where(CacheEntry.key==keys[k],CacheEntry.expires>now).values(value=encoded[k])).rowcount==1 for k in sorted(keys)}
+
+    def compare_and_swap(self,key,expected,value):
+        qualified=self._key(key)
+        old=json.dumps(expected,allow_nan=False)
+        new=json.dumps(value,allow_nan=False)
+        with self.db.transaction() as s:
+            return s.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time())).values(value=new)).rowcount==1
+
+    def compare_and_delete(self,key,expected):
+        qualified=self._key(key)
+        old=json.dumps(expected,allow_nan=False)
+        with self.db.transaction() as s:
+            return s.execute(delete(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time()))).rowcount==1
+
+    def compare_and_swap_many(self,changes):
+        if not isinstance(changes,dict) or len(changes)>500 or any(not isinstance(p,(list,tuple)) or len(p)!=2 for p in changes.values()):
+            raise ValueError("Invalid cache changes")
+        keys=self._selection(list(changes))
+        encoded={k:tuple(json.dumps(v,allow_nan=False) for v in p) for k,p in changes.items()}
+        now=int(time.time())
+        try:
+            with self.db.transaction() as s:
+                for key in sorted(keys):
+                    old,new=encoded[key]
+                    if s.execute(update(CacheEntry).where(CacheEntry.key==keys[key],CacheEntry.value==old,CacheEntry.expires>now).values(value=new)).rowcount!=1:
+                        raise _LeaseUnavailable()
+            return True
+        except _LeaseUnavailable:
+            return False
+
+    def namespace_view(self,namespace):
+        return DatabaseCache(self.db,namespace)
+
+    def expiration_snapshot(self,keys):
+        qualified=self._selection(keys)
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(CacheEntry.key,CacheEntry.expires).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time()))).all())
+        return {k:rows.get(full) for k,full in qualified.items()}
+
+    def clear_prefix(self,prefix):
+        full=self._key(prefix)
+        with self.db.transaction() as s:
+            return s.execute(delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(full))==full)).rowcount
+
+
 class Leases:
     def __init__(self, db): self.db=db
     def acquire(self,key,ttl):

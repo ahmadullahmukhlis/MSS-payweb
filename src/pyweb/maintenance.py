@@ -101,6 +101,52 @@ class Maintenance:
         state=self.status()
         return {'available':not state['active'],'retry_after':state.get('retry_after')}
 
+    def marker_exists(self):
+        return self.path.is_file()
+
+    def status_code(self):
+        return 503 if self.is_down() else 200
+
+    def available_at(self,when):
+        return not self.status_at(when)['active']
+
+    def readiness_check(self):
+        return self.is_up()
+
+    def health_response(self,*,method='GET'):
+        state=self.status()
+        headers={'Cache-Control':'no-store'}
+        if state['active']: headers['Retry-After']=str(state['retry_after'])
+        code=503 if state['active'] else 200
+        return Response(status_code=code,headers=headers) if method.upper()=='HEAD' else JSONResponse({'ready':not state['active']},status_code=code,headers=headers)
+
+    def require_down(self):
+        if self.is_up(): raise RuntimeError('Maintenance required')
+        return self
+
+    def retry_deadline(self,*,now=None):
+        from datetime import datetime,timezone,timedelta
+        now=datetime.now(timezone.utc) if now is None else now
+        state=self.status_at(now)
+        return now.astimezone(timezone.utc)+timedelta(seconds=state['retry_after']) if state['active'] else None
+
+    def run_if_available(self,callback,*args,**kwargs):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        self.require_up()
+        return sync_call(callback,*args,**kwargs)
+
+    def run_if_down(self,callback,*args,**kwargs):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError('Expected callback')
+        self.require_down()
+        return sync_call(callback,*args,**kwargs)
+
+    def status_report(self,*,now=None):
+        state=self.status(now=now)
+        return {'available':not state['active'],'marker_exists':self.marker_exists(),'http_status':503 if state['active'] else 200,'retry_after':state.get('retry_after')}
+
+
 class MaintenanceMiddleware:
     def __init__(self,app,maintenance):
         self.app=app;self.maintenance=maintenance

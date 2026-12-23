@@ -75,3 +75,58 @@ def local_day_seconds(day,zone):
     a,b=local_day_bounds(day,zone)
     return int((b-a).total_seconds())
 
+def local_interval(start,end,zone,**policy):
+    if not isinstance(start,datetime) or not isinstance(end,datetime) or start.tzinfo is not None or end.tzinfo is not None or start>=end: raise ValueError("Invalid local interval")
+    a,b=(localize_with_policy(v,zone,**policy) for v in (start,end))
+    if a>=b: raise ValueError("Invalid resolved interval")
+    return a,b
+
+def local_interval_seconds(start,end,zone,**policy):
+    a,b=local_interval(start,end,zone,**policy)
+    return (b-a).total_seconds()
+
+def local_daily_schedule(start,clock,zone,count,**policy):
+    from datetime import date,time,timedelta
+    if type(start) is not date or not isinstance(clock,time) or clock.tzinfo is not None or type(count) is not int or not 0<=count<=1000: raise ValueError("Invalid daily schedule")
+    return tuple(localize_with_policy(datetime.combine(start+timedelta(days=i),clock),zone,**policy) for i in range(count))
+
+def local_weekly_schedule(start,clock,zone,weekdays,*,days=30,**policy):
+    from datetime import date,time,timedelta
+    if type(start) is not date or not isinstance(clock,time) or clock.tzinfo is not None or not isinstance(weekdays,(list,tuple)) or not weekdays or any(type(d) is not int or not 0<=d<=6 for d in weekdays) or type(days) is not int or not 0<=days<=3660: raise ValueError("Invalid weekly schedule")
+    return tuple(localize_with_policy(datetime.combine(d,clock),zone,**policy) for i in range(days) for d in [start+timedelta(days=i)] if d.weekday() in weekdays)
+
+def local_monthly_schedule(start,clock,zone,count,*,clamp=True,**policy):
+    from datetime import date,time
+    from .calendar_month_boundaries import month_days
+    if type(start) is not date or not isinstance(clock,time) or clock.tzinfo is not None or type(count) is not int or not 0<=count<=1200 or type(clamp) is not bool: raise ValueError("Invalid monthly schedule")
+    result=[]
+    for i in range(count):
+        y,m=divmod(start.year*12+start.month-1+i,12); first=date(y,m+1,1); last=month_days(first)
+        if start.day>last and not clamp: continue
+        result.append(localize_with_policy(datetime.combine(first.replace(day=min(start.day,last)),clock),zone,**policy))
+    return tuple(result)
+
+def local_schedule_next(instants,after):
+    if not isinstance(after,datetime) or after.utcoffset() is None: raise ValueError("Aware instant required")
+    values=tuple(instants)
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in values): raise ValueError("Aware schedule required")
+    return min((v for v in values if v>after),default=None)
+
+def local_schedule_between(instants,start,end):
+    if not all(isinstance(v,datetime) and v.utcoffset() is not None for v in (start,end)) or start>=end: raise ValueError("Invalid interval")
+    rows=tuple(instants)
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in rows): raise ValueError("Aware schedule required")
+    return tuple(v for v in rows if start<=v<end)
+
+def local_offset_seconds(instant,zone):
+    if not isinstance(instant,datetime) or instant.utcoffset() is None: raise ValueError("Aware instant required")
+    return int(instant.astimezone(ZoneInfo(zone)).utcoffset().total_seconds())
+
+def local_schedule_transitions(instants,zone):
+    rows=tuple(instants); offsets=[local_offset_seconds(v,zone) for v in rows]
+    return tuple({"instant":rows[i],"before":offsets[i-1],"after":offsets[i]} for i in range(1,len(rows)) if offsets[i]!=offsets[i-1])
+
+def local_schedule_utc_dates(instants):
+    rows=tuple(instants)
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in rows): raise ValueError("Aware schedule required")
+    return tuple(v.astimezone(timezone.utc).date() for v in rows)

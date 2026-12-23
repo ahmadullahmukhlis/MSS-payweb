@@ -17,3 +17,48 @@ def sessions(base_url,*,engine="chromium",users=2,headless=True,timeout_ms=10000
             context.set_default_timeout(timeout_ms)
             result.append(Browser(context.new_page(),base))
         yield tuple(result)
+
+def browser_engines(engines):
+    if not isinstance(engines,(list,tuple)) or not 1<=len(engines)<=3 or len(set(engines))!=len(engines) or any(e not in ('chromium','firefox','webkit') for e in engines):raise ValueError('Invalid browser matrix')
+    return tuple(engines)
+
+def scenario_names(scenarios):
+    if not isinstance(scenarios,dict) or not 1<=len(scenarios)<=100 or any(not isinstance(k,str) or not k or not callable(v) for k,v in scenarios.items()):raise ValueError('Invalid scenario registry')
+    return tuple(scenarios)
+
+def run_scenario(browser,scenario):
+    from .orm_tools import sync_call
+    if not callable(scenario):raise TypeError('Expected scenario')
+    return sync_call(scenario,browser)
+
+def run_scenarios(browser,scenarios):
+    return {name:run_scenario(browser,scenarios[name]) for name in scenario_names(scenarios)}
+
+def run_user_scenarios(browsers,scenario):
+    if not isinstance(browsers,(list,tuple)) or not 1<=len(browsers)<=8:raise ValueError('Invalid users')
+    return tuple(run_scenario(b,scenario) for b in browsers)
+
+def matrix_plan(engines,scenarios):
+    return tuple((engine,name) for engine in browser_engines(engines) for name in scenario_names(scenarios))
+
+def run_matrix(base_url,engines,scenarios,*,headless=True,timeout_ms=10000):
+    plan=matrix_plan(engines,scenarios)
+    results={}
+    for engine,name in plan:
+        with sessions(base_url,engine=engine,users=1,headless=headless,timeout_ms=timeout_ms) as browsers:
+            results[(engine,name)]=run_scenario(browsers[0],scenarios[name])
+    return results
+
+def matrix_summary(results):
+    if not isinstance(results,dict):raise TypeError('Expected results')
+    return {'total':len(results),'passed':sum(v is True for v in results.values()),'failed':sum(v is not True for v in results.values())}
+
+def matrix_require_pass(results):
+    summary=matrix_summary(results)
+    if not summary['total'] or summary['failed']:raise AssertionError('Browser matrix did not pass')
+    return summary
+
+def matrix_select(results,engine):
+    if not isinstance(results,dict):raise TypeError('Expected results')
+    browser_engines([engine])
+    return {name:value for (browser,name),value in results.items() if browser==engine}
