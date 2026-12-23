@@ -381,6 +381,78 @@ class Queue:
         if type(condition) is not bool: raise TypeError('Expected boolean condition')
         return self.dispatch(name,payload,delay,session=session) if condition else None
 
+
+    def handler_count(self):
+        return len(self.handlers)
+
+    def handlers_under(self, prefix):
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("Invalid handler prefix")
+        return tuple(name for name in self.handlers if name.startswith(prefix))
+
+    def require_handlers(self, names):
+        missing = self.missing_handlers(names)
+        if missing:
+            raise LookupError("Missing queue handlers: " + ", ".join(missing))
+        return self
+
+    def terminal_count(self):
+        stmt = select(func.count()).select_from(Job).where(Job.state.in_(("done", "failed", "cancelled")))
+        with self.db.transaction() as session:
+            return session.scalar(stmt)
+
+    def nonterminal_count(self):
+        stmt = select(func.count()).select_from(Job).where(Job.state.in_(("pending", "waiting", "running")))
+        with self.db.transaction() as session:
+            return session.scalar(stmt)
+
+    def ready_handlers(self, *, now=None):
+        now = int(time.time()) if now is None else now
+        if type(now) is not int or not 0 <= now < 2**63:
+            raise ValueError("Invalid clock")
+        stmt = select(Job.name).where(Job.state == "pending", Job.available <= now, Job.name.in_(tuple(self.handlers))).distinct().order_by(Job.name)
+        with self.db.transaction() as session:
+            return tuple(session.scalars(stmt))
+
+    def oldest_pending_available(self, *, registered_only=True):
+        if type(registered_only) is not bool:
+            raise ValueError("Invalid handler policy")
+        stmt = select(func.min(Job.available)).where(Job.state == "pending")
+        if registered_only:
+            stmt = stmt.where(Job.name.in_(tuple(self.handlers)))
+        with self.db.transaction() as session:
+            return session.scalar(stmt)
+
+    def pending_age(self, *, now=None, registered_only=True):
+        now = int(time.time()) if now is None else now
+        if type(now) is not int or not 0 <= now < 2**63:
+            raise ValueError("Invalid clock")
+        available = self.oldest_pending_available(registered_only=registered_only)
+        return None if available is None else max(0, now - available)
+
+    def attempt_range(self, *, state=None):
+        if state is not None and state not in ("pending", "waiting", "running", "done", "failed", "cancelled"):
+            raise ValueError("Invalid job state")
+        stmt = select(func.min(Job.attempts), func.max(Job.attempts))
+        if state is not None:
+            stmt = stmt.where(Job.state == state)
+        with self.db.transaction() as session:
+            return tuple(session.execute(stmt).one())
+
+    def status_page_before(self, *, before, limit=100, state=None):
+        if type(before) is not int or not 1 <= before < 2**63 or type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("Invalid reverse page")
+        if state is not None and state not in ("pending", "waiting", "running", "done", "failed", "cancelled"):
+            raise ValueError("Invalid job state")
+        fields = (Job.id, Job.name, Job.state, Job.attempts, Job.available, Job.group_id, Job.chain_step)
+        stmt = select(*fields).where(Job.id < before).order_by(Job.id.desc()).limit(limit + 1)
+        if state is not None:
+            stmt = stmt.where(Job.state == state)
+        with self.db.transaction() as session:
+            rows = [dict(row) for row in session.execute(stmt).mappings()]
+        page = rows[:limit]
+        return {"items": page, "next_cursor": page[-1]["id"] if len(rows) > limit else None}
+
     def once(self):
         from .queue_callbacks import reconcile
         reconcile(self.db)
