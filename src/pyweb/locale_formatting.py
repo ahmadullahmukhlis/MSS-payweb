@@ -100,3 +100,41 @@ def render_strict(template,values):
 
 def reverse_local_digits(value):
     return str(value).translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹","01234567890123456789"))
+
+def locale_language(locale):
+    return normalized_locale(locale).split('-')[0]
+
+def locale_is_supported(locale,supported):
+    key=normalized_locale(locale)
+    return key in {normalized_locale(v) for v in supported}
+
+def catalog_source_locale(catalogs,locale,key,default='en'):
+    rows=normalized_catalogs(catalogs)
+    return next((name for name in locale_chain(normalized_locale(locale),normalized_locale(default)) if key in rows.get(name,{})),None)
+
+def catalog_required_lookup(catalogs,locale,key,default='en'):
+    source=catalog_source_locale(catalogs,locale,key,default)
+    if source is None: raise KeyError(key)
+    return normalized_catalogs(catalogs)[source][key]
+
+def catalog_translate_many(catalogs,locale,keys,default='en'):
+    if not isinstance(keys,(list,tuple)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid keys')
+    rows=fallback_catalog(catalogs,locale,default)
+    return {k:rows.get(k,k) for k in keys}
+
+def catalog_render_many(catalogs,locale,entries,default='en'):
+    if not isinstance(entries,Mapping) or len(entries)>1000 or any(not isinstance(k,str) or not isinstance(v,Mapping) for k,v in entries.items()): raise ValueError('Invalid entries')
+    return {k:render_strict(catalog_required_lookup(catalogs,locale,k,default),v) for k,v in entries.items()}
+
+def format_local_decimal(value,places=2,*,system='latn',separator='.',group=','):
+    return local_digits(format_decimal(value,places,separator=separator,group=group),system)
+
+def format_local_calendar(day,*,system='latn',order='ymd',separator='-'):
+    return local_digits(format_calendar(day,order,separator),system)
+
+def format_local_clock(value,*,system='latn',twelve_hour=False):
+    return local_digits(format_clock(value,twelve_hour),system)
+
+def locale_catalog_summary(catalogs,reference='en'):
+    rows=normalized_catalogs(catalogs)
+    return {locale:{'present':translation_coverage(rows,locale,reference)[0],'missing':missing_translation_keys(rows,locale,reference),'extra':extra_translation_keys(rows,locale,reference),'placeholder_mismatches':placeholder_mismatches(rows,locale,reference)} for locale in rows}
