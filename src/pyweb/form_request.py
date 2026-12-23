@@ -295,3 +295,67 @@ def form_operation_require(contracts,operations):
     rows=form_operation_registry(contracts)
     if not isinstance(operations,(tuple,list)) or not set(operations)<=rows.keys():raise ValueError("Missing operation")
     return {k:rows[k] for k in operations}
+
+
+def form_different_fields(left,right,message="Fields must differ."):
+    if not all(isinstance(v,str) and v for v in (left,right,message)): raise ValueError("Invalid field rule")
+    return lambda data: None if left in data and right in data and data[left]!=data[right] else message
+
+def form_at_least_one(fields,message="At least one field is required."):
+    keys=_form_field_selection(fields)
+    return lambda data: None if any(k in data and data[k] is not None for k in keys) else message
+
+def form_exactly_one(fields,message="Exactly one field is required."):
+    keys=_form_field_selection(fields)
+    return lambda data: None if sum(k in data and data[k] is not None for k in keys)==1 else message
+
+def form_all_or_none(fields,message="Fields must be supplied together."):
+    keys=_form_field_selection(fields)
+    return lambda data: None if sum(k in data and data[k] is not None for k in keys) in (0,len(keys)) else message
+
+def form_forbidden_when(field,predicate,message="Field is forbidden."):
+    from .orm_tools import sync_call
+    if not isinstance(field,str) or not field or not callable(predicate): raise ValueError("Invalid rule")
+    def check(data):
+        active=sync_call(predicate,deepcopy(data))
+        if type(active) is not bool: raise TypeError("Expected boolean")
+        return message if active and field in data else None
+    return check
+
+def form_distinct_fields(fields,message="Values must be distinct."):
+    keys=_form_field_selection(fields)
+    def check(data):
+        values=[data[k] for k in keys if k in data]
+        return message if any(v in values[:i] for i,v in enumerate(values)) else None
+    return check
+
+def form_integer_total(fields,total,message="Invalid total."):
+    keys=_form_field_selection(fields)
+    if type(total) is not int: raise TypeError("Expected integer total")
+    def check(data):
+        values=[data.get(k) for k in keys]
+        return None if all(type(v) is int for v in values) and sum(values)==total else message
+    return check
+
+def form_allowed_pair(left,right,pairs,message="Invalid field combination."):
+    if not all(isinstance(k,str) and k for k in (left,right)) or not isinstance(pairs,(list,tuple)) or not 1<=len(pairs)<=1000 or any(not isinstance(p,(list,tuple)) or len(p)!=2 for p in pairs): raise ValueError("Invalid pair policy")
+    values=deepcopy([tuple(p) for p in pairs])
+    return lambda data: None if left in data and right in data and (data[left],data[right]) in values else message
+
+def form_requires_fields(field,required,message="Dependent fields are required."):
+    keys=_form_field_selection(required)
+    if not isinstance(field,str) or not field: raise ValueError("Invalid field")
+    return lambda data: message if field in data and data[field] is not None and any(k not in data or data[k] is None for k in keys) else None
+
+def form_strict_order(fields,message="Fields must be strictly ordered."):
+    keys=_form_field_selection(fields)
+    def check(data):
+        try:
+            values=[data[k] for k in keys]
+            return None if all(a<b for a,b in zip(values,values[1:])) else message
+        except (KeyError,TypeError): return message
+    return check
+
+def _form_field_selection(fields):
+    if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields): raise ValueError("Invalid field selection")
+    return tuple(fields)
