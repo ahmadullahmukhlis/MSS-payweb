@@ -40,3 +40,8 @@ def test_same_origin_selection():
     for target in ("https://other.test/a", "//other.test/a"):
         with pytest.raises(PermissionError):
             same_origin_target(base, parse_links([f'<{target}>; rel=next']), "next")
+
+
+def test_reject_alternate_link_context():
+    with pytest.raises(ValueError, match="Link context"):
+        relation_target(parse_links(['</a>; rel=next; anchor="/other"']), "next")
