@@ -384,6 +384,18 @@ class ServiceHttp:
     def patch_json(self,path,value,**kwargs):
         return self.accept_json().patch(path,json=value,**kwargs)
 
+    def post_multipart(self, path, parts, **kwargs):
+        from .http_client_multipart import send_multipart
+        return send_multipart(self, "POST", path, parts, **kwargs)
+
+    def put_multipart(self, path, parts, **kwargs):
+        from .http_client_multipart import send_multipart
+        return send_multipart(self, "PUT", path, parts, **kwargs)
+
+    def patch_multipart(self, path, parts, **kwargs):
+        from .http_client_multipart import send_multipart
+        return send_multipart(self, "PATCH", path, parts, **kwargs)
+
     def post_form(self,path,value,**kwargs):
         return self.as_form().post(path,data=value,**kwargs)
 
