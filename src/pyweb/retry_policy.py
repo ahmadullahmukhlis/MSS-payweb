@@ -100,3 +100,39 @@ class RetryPolicy:
             raise ValueError("Invalid timing")
         delay = self.delay_after_attempt(attempt)
         return delay is not None and now + delay <= deadline
+
+    def minimum_delay(self):
+        return min(self.schedule(),default=0)
+
+    def maximum_delay(self):
+        return max(self.schedule(),default=0)
+
+    def mean_delay(self):
+        return self.total_delay()/max(1,self.attempts-1)
+
+    def budget_report(self,seconds,*,per_attempt=0):
+        count=self.attempts_fitting(seconds,per_attempt)
+        return {'attempts':count,'complete':count==self.attempts,'required':self.execution_budget(per_attempt)}
+
+    def remaining_schedule(self,attempt):
+        self.elapsed_before(attempt)
+        return self.schedule()[attempt-1:]
+
+    def delay_range(self,failure):
+        return (0,self.delay(failure))
+
+    def attempt_at_offset(self,seconds):
+        count=self.attempts_within(seconds)
+        return count
+
+    def deadline_schedule(self,start,deadline):
+        if type(deadline) not in (int,float) or not math.isfinite(deadline):raise ValueError('Invalid deadline')
+        return tuple(v for v in self.retry_timeline(start) if v<=deadline)
+
+    def with_execution_limit(self,budget,per_attempt):
+        count=self.attempts_fitting(budget,per_attempt)
+        if count==0:raise ValueError('No attempt fits')
+        return self.with_attempts(count)
+
+    def as_dict(self):
+        return {'attempts':self.attempts,'initial':self.initial,'maximum':self.maximum,'schedule':self.schedule()}
