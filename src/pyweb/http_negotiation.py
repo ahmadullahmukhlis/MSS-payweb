@@ -101,3 +101,54 @@ def negotiate_variant(headers,variants):
         score=media_quality(headers.get('accept'),v['media'])*language_quality(headers.get('accept-language'),v['language'])*encoding_quality(headers.get('accept-encoding'),v['encoding'])
         if score>0: scores.append((score,-i,v))
     return dict(max(scores)[2]) if scores else None
+
+
+def bounded_preferences(header,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid preference budget")
+    if header is None: return ()
+    if not isinstance(header,str) or len(header)>8192 or header.count(",")+1>maximum:
+        raise ValueError("Invalid preference header")
+    return tuple(parse_preferences(header))
+
+def rejected_media(header,available):
+    return tuple(v for v,q in media_report(header,available).items() if q==0)
+
+def rejected_languages(header,available):
+    return tuple(v for v,q in language_report(header,available).items() if q==0)
+
+def rejected_encodings(header,available):
+    return tuple(v for v,q in encoding_report(header,available).items() if q==0)
+
+def variant_quality(headers,variant):
+    if not isinstance(headers,dict) or not isinstance(variant,dict) or set(variant)!={"media","language","encoding"}:
+        raise ValueError("Invalid variant")
+    for key in ("accept","accept-language","accept-encoding"):
+        bounded_preferences(headers.get(key))
+    if any(not isinstance(v,str) or not v or len(v)>256 for v in variant.values()):
+        raise ValueError("Invalid variant field")
+    return media_quality(headers.get("accept"),variant["media"])*language_quality(headers.get("accept-language"),variant["language"])*encoding_quality(headers.get("accept-encoding"),variant["encoding"])
+
+def rank_variants(headers,variants):
+    if not isinstance(variants,(list,tuple)) or not 1<=len(variants)<=100: raise ValueError("Invalid variant inventory")
+    scored=[(variant_quality(headers,v),i,dict(v)) for i,v in enumerate(variants)]
+    return tuple(v for score,_,v in sorted(scored,key=lambda row:(-row[0],row[1])) if score>0)
+
+def variant_report(headers,variants):
+    if not isinstance(variants,(list,tuple)) or not 1<=len(variants)<=100: raise ValueError("Invalid variant inventory")
+    return tuple({"variant":dict(v),"quality":variant_quality(headers,v)} for v in variants)
+
+def require_variant(headers,variants):
+    return _require(rank_variants(headers,variants))
+
+def variant_vary(variants):
+    if not isinstance(variants,(list,tuple)) or not 1<=len(variants)<=100: raise ValueError("Invalid variant inventory")
+    for v in variants: variant_quality({},v)
+    fields=(("media","Accept"),("language","Accept-Language"),("encoding","Accept-Encoding"))
+    return tuple(header for field,header in fields if len({v[field].lower() for v in variants})>1)
+
+def negotiate_weighted_variant(headers,variants,weights):
+    if not isinstance(variants,(list,tuple)) or not 1<=len(variants)<=100 or not isinstance(weights,(list,tuple)) or len(variants)!=len(weights) or any(type(w) is not int or not 1<=w<=1000 for w in weights):
+        raise ValueError("Invalid variant weights")
+    scored=[(variant_quality(headers,v)*w,i,v) for i,(v,w) in enumerate(zip(variants,weights,strict=True))]
+    selected=max(scored,key=lambda row:(row[0],-row[1]))
+    return dict(selected[2]) if selected[0]>0 else None
