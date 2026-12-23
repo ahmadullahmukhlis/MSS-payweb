@@ -85,3 +85,54 @@ class Accounts:
         step=self.matching_step(self.encryption.decrypt(row.mfa_secret).decode(),code)
         if step is None: return False
         return s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.last_step<step).values(last_step=step)).rowcount==1
+
+    def account_status(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
+        with self.db.transaction() as s:
+            row=s.get(AccountState,user_id)
+            return {'verified':bool(row and row.verified),'mfa_enabled':bool(row and row.mfa_secret)}
+
+    def email_verified(self,user_id):
+        return self.account_status(user_id)['verified']
+
+    def mfa_enabled(self,user_id):
+        return self.account_status(user_id)['mfa_enabled']
+
+    def action_counts(self,user_id):
+        from sqlalchemy import select,func
+        if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(AccountAction.purpose,func.count()).where(AccountAction.user_id==user_id,AccountAction.expires>int(time.time())).group_by(AccountAction.purpose)).all())
+        return {p:rows.get(p,0) for p in ('verify-email','reset-password','mfa-enroll')}
+
+    def action_pending(self,user_id,purpose):
+        if purpose not in ('verify-email','reset-password','mfa-enroll'): raise ValueError('Invalid action')
+        return self.action_counts(user_id)[purpose]>0
+
+    def revoke_actions(self,user_id,purpose=None):
+        if type(user_id) is not int or not 1<=user_id<2**63 or purpose is not None and purpose not in ('verify-email','reset-password','mfa-enroll'): raise ValueError('Invalid action selection')
+        stmt=delete(AccountAction).where(AccountAction.user_id==user_id)
+        if purpose is not None: stmt=stmt.where(AccountAction.purpose==purpose)
+        with self.db.transaction() as s: return s.execute(stmt).rowcount
+
+    def action_expirations(self,user_id,purpose,*,limit=100):
+        from sqlalchemy import select
+        if type(user_id) is not int or not 1<=user_id<2**63 or purpose not in ('verify-email','reset-password','mfa-enroll') or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid action selection')
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(AccountAction.expires).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.expires>int(time.time())).order_by(AccountAction.expires).limit(limit)))
+
+    def prune_expired_actions(self,*,limit=500):
+        from sqlalchemy import select
+        if type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid limit')
+        now=int(time.time())
+        with self.db.transaction() as s:
+            ids=select(AccountAction.digest).where(AccountAction.expires<=now).order_by(AccountAction.digest).limit(limit)
+            return s.execute(delete(AccountAction).where(AccountAction.digest.in_(ids),AccountAction.expires<=now)).rowcount
+
+    def prune_account_actions(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
+        with self.db.transaction() as s:
+            return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.expires<=int(time.time()))).rowcount
+
+    def account_security_report(self,user_id):
+        return {**self.account_status(user_id),'pending_actions':self.action_counts(user_id)}
