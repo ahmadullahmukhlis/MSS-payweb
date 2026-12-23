@@ -51,3 +51,53 @@ def matrix_summary(matrix):
             counts=totals.setdefault(name,{"enabled":0,"disabled":0})
             counts["enabled" if enabled else "disabled"]+=1
     return totals
+
+def matrix_boolean_values(matrix):
+    matrix_summary(matrix)
+    return {s:{n:v["enabled"] if isinstance(v,dict) else v for n,v in values.items()} for s,values in matrix.items()}
+
+def matrix_enabled_subjects(matrix,name):
+    rows=matrix_boolean_values(matrix)
+    if name not in next(iter(rows.values())): raise KeyError(name)
+    return tuple(s for s,v in rows.items() if v[name])
+
+def matrix_disabled_subjects(matrix,name):
+    rows=matrix_boolean_values(matrix)
+    if name not in next(iter(rows.values())): raise KeyError(name)
+    return tuple(s for s,v in rows.items() if not v[name])
+
+def matrix_subject_features(matrix,subject):
+    return tuple(n for n,v in matrix_boolean_values(matrix)[subject].items() if v)
+
+def matrix_feature_ratios(matrix):
+    return {k:v["enabled"]/(v["enabled"]+v["disabled"]) for k,v in matrix_summary(matrix).items()}
+
+def matrix_select(matrix,subjects,names):
+    rows=matrix_boolean_values(matrix)
+    if not isinstance(subjects,(list,tuple)) or not isinstance(names,(list,tuple)) or not subjects or not names or len(set(subjects))!=len(subjects) or len(set(names))!=len(names) or not set(subjects)<=rows.keys() or not set(names)<=next(iter(rows.values())).keys(): raise ValueError("Invalid matrix selection")
+    return {s:{n:rows[s][n] for n in names} for s in subjects}
+
+def matrix_changes(before,after):
+    a,b=map(matrix_boolean_values,(before,after))
+    if a.keys()!=b.keys() or any(a[s].keys()!=b[s].keys() for s in a): raise ValueError("Matrix scopes differ")
+    return tuple((s,n,a[s][n],b[s][n]) for s in a for n in a[s] if a[s][n]!=b[s][n])
+
+def matrix_require_enabled(matrix,subject,names):
+    rows=matrix_select(matrix,[subject],names)[subject]
+    if not all(rows.values()): raise PermissionError("Required feature disabled")
+    return tuple(rows)
+
+def matrix_reason_counts(matrix):
+    from collections import Counter
+    matrix_summary(matrix); result={}
+    for row in matrix.values():
+        for name,value in row.items():
+            if not isinstance(value,dict) or value.get("reason") not in ("ineligible","assignment","rollout"): raise ValueError("Missing reason")
+            result.setdefault(name,Counter())[value["reason"]]+=1
+    return {k:dict(v) for k,v in result.items()}
+
+def matrix_release_gate(matrix,minimum_ratios):
+    ratios=matrix_feature_ratios(matrix)
+    if not isinstance(minimum_ratios,dict) or not minimum_ratios.keys()<=ratios.keys() or any(type(v) not in (int,float) or not 0<=v<=1 for v in minimum_ratios.values()): raise ValueError("Invalid gate")
+    failed=tuple(k for k,v in minimum_ratios.items() if ratios[k]<v)
+    return {"ready":not failed,"failed":failed,"ratios":ratios}
