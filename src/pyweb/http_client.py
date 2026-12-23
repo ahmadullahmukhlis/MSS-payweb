@@ -411,3 +411,43 @@ class ServiceHttp:
         responses=self.get_many(paths,maximum=maximum)
         for response in responses: response.raise_for_status()
         return responses
+
+    def accept_pdf(self):
+        return self.accept("application/pdf")
+
+    def accept_binary(self):
+        return self.accept("application/octet-stream")
+
+    def accept_event_stream(self):
+        return self.accept("text/event-stream")
+
+    def as_xml(self):
+        return self.as_content_type("application/xml")
+
+    def as_ndjson(self):
+        return self.as_content_type("application/x-ndjson")
+
+    def with_accept_encoding(self, *encodings):
+        import re
+        if not encodings or len(encodings) > 20 or any(not isinstance(x, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}|\\*", x) for x in encodings):
+            raise ValueError("Invalid content codings")
+        return self.with_headers({"Accept-Encoding": ", ".join(encodings)})
+
+    def with_prefer_wait(self, seconds):
+        if type(seconds) is not int or not 0 <= seconds <= 120:
+            raise ValueError("Invalid wait preference")
+        return self.with_headers({"Prefer": f"wait={seconds}"})
+
+    def with_content_digest(self, data):
+        import base64
+        import hashlib
+        if not isinstance(data, bytes):
+            raise TypeError("Expected bytes")
+        digest = base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+        return self.with_headers({"Content-Digest": f"sha-256=:{digest}:"})
+
+    def with_no_transform(self):
+        return self.with_headers({"Cache-Control": "no-transform"})
+
+    def without_conditionals(self):
+        return self.without_headers("If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range")
