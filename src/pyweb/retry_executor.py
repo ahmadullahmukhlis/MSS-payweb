@@ -95,3 +95,70 @@ class Retrier:
     async def run_or_async(self,callback,default,*,sleep=asyncio.sleep):
         try: return await self.run_async(callback,sleep=sleep)
         except (RetryExhausted,*self.exceptions): return default
+
+    def without_notifications(self):
+        return replace(self,on_retry=None)
+
+    def without_result_retry(self):
+        return replace(self,result_predicate=None)
+
+    def with_delay_budget(self,seconds):
+        return replace(self,policy=self.policy.limited(seconds))
+
+    def with_execution_budget(self,seconds,per_attempt):
+        attempts=self.policy.attempts_fitting(seconds,per_attempt)
+        if attempts<1:
+            raise ValueError("Budget cannot fit an attempt")
+        return self.with_attempts(attempts)
+
+    def run_call(self,callback,*args,sleep=time.sleep,**kwargs):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        return self.run(lambda attempt:callback(*args,**kwargs),sleep=sleep)
+
+    async def run_call_async(self,callback,*args,sleep=asyncio.sleep,**kwargs):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        return await self.run_async(lambda attempt:callback(*args,**kwargs),sleep=sleep)
+
+    def run_outcome(self,callback,*,sleep=time.sleep):
+        attempts=0
+        def counted(attempt):
+            nonlocal attempts
+            attempts=attempt
+            return _sync(callback,attempt)
+        try:
+            value=self.run(counted,sleep=sleep)
+            return {"ok":True,"attempts":attempts,"value":value,"error":None}
+        except (RetryExhausted,*self.exceptions) as exc:
+            return {"ok":False,"attempts":attempts,"value":None,"error":exc}
+
+    async def run_outcome_async(self,callback,*,sleep=asyncio.sleep):
+        attempts=0
+        async def counted(attempt):
+            nonlocal attempts
+            attempts=attempt
+            return await _async(callback,attempt)
+        try:
+            value=await self.run_async(counted,sleep=sleep)
+            return {"ok":True,"attempts":attempts,"value":value,"error":None}
+        except (RetryExhausted,*self.exceptions) as exc:
+            return {"ok":False,"attempts":attempts,"value":None,"error":exc}
+
+    def wrap(self,callback,*,sleep=time.sleep):
+        from functools import wraps
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        @wraps(callback)
+        def wrapped(*args,**kwargs):
+            return self.run_call(callback,*args,sleep=sleep,**kwargs)
+        return wrapped
+
+    def wrap_async(self,callback,*,sleep=asyncio.sleep):
+        from functools import wraps
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        @wraps(callback)
+        async def wrapped(*args,**kwargs):
+            return await self.run_call_async(callback,*args,sleep=sleep,**kwargs)
+        return wrapped
