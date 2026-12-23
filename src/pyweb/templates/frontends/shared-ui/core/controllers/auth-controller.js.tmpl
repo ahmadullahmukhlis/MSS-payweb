@@ -1,0 +1,3 @@
+import { request } from '../services/http.js';
+export async function authenticate(mode,credentials){if(!['login','register'].includes(mode))throw Error('Invalid authentication mode');const payload=Object.fromEntries(Object.entries(credentials).filter(([k,v])=>!['otp','recovery_code'].includes(k)||v));const result=await request('/auth/'+mode,payload);return {token:result.access_token,user:await request('/auth/me',undefined,result.access_token)};}
+export function signOut(token){return request('/auth/logout',{},token);}

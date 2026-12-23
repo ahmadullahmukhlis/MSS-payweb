@@ -8,7 +8,9 @@ def install_shared_ui(target, kind):
     public = target / 'public'
     public.mkdir(exist_ok=True)
     for name, content in files.items():
-        (public / name).write_text(content, encoding='utf-8')
+        destination = public / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(content, encoding='utf-8')
     logo = Path(__file__).parent / 'templates/livewire_starter/mss-logo.png'
     (public / 'mss-logo.png').write_bytes(logo.read_bytes())
     if kind == 'angular':
