@@ -18,3 +18,49 @@ def explain_feature(features,actor,name,subject,principal,authorize):
             return {"feature":name,"active":row.enabled,"reason":"override"}
     return {"feature":name,"active":features.rollout.bucket(name,subject)<definition.basis_points,
             "reason":"rollout"}
+
+def validate_feature_explanations(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>100:raise ValueError('Invalid explanation inventory')
+    result={}
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={'feature','active','reason'} or not isinstance(row['feature'],str) or not row['feature'] or row['feature'] in result or type(row['active']) is not bool or row['reason'] not in ('ineligible','override','rollout') or row['reason']=='ineligible' and row['active']:raise ValueError('Invalid explanation')
+        result[row['feature']]=dict(row)
+    return result
+
+def explanation_reason_counts(rows):
+    from collections import Counter
+    return dict(Counter(v['reason'] for v in validate_feature_explanations(rows).values()))
+
+def explanation_active(rows):
+    return tuple(k for k,v in validate_feature_explanations(rows).items() if v['active'])
+
+def explanation_overridden(rows):
+    return tuple(k for k,v in validate_feature_explanations(rows).items() if v['reason']=='override')
+
+def explanation_changes(before,after):
+    a,b=validate_feature_explanations(before),validate_feature_explanations(after)
+    if a.keys()!=b.keys():raise ValueError('Feature inventory mismatch')
+    return {k:{'before':a[k],'after':b[k]} for k in a if a[k]!=b[k]}
+
+def require_explanation_states(rows,expected):
+    actual=validate_feature_explanations(rows)
+    if not isinstance(expected,dict) or any(type(v) is not bool or k not in actual for k,v in expected.items()):raise ValueError('Invalid expected states')
+    if any(actual[k]['active'] is not v for k,v in expected.items()):raise RuntimeError('Feature decision mismatch')
+    return actual
+
+def explain_feature_batch(features,actor,names,subject,principal,authorize):
+    if not isinstance(features,Features) or not callable(authorize):raise TypeError('Feature catalog and policy required')
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or any(not isinstance(n,str) or n not in features.definitions for n in names) or len(set(names))!=len(names):raise ValueError('Invalid feature selection')
+    for name in names:Assignments.validate(name,subject)
+    if actor is None or any(authorize(actor,n,subject) is not True for n in names):raise PermissionError('Feature explanation denied')
+    return tuple(explain_feature(features,actor,n,subject,principal,authorize) for n in names)
+
+def explanation_report(rows):
+    actual=validate_feature_explanations(rows)
+    return {'count':len(actual),'active':explanation_active(rows),'overridden':explanation_overridden(rows),'reasons':explanation_reason_counts(rows)}
+
+def inspect_feature_decisions(features,actor,names,subject,principal,authorize):
+    return explanation_report(explain_feature_batch(features,actor,names,subject,principal,authorize))
+
+def explanation_flag_snapshot(rows):
+    return {k:v['active'] for k,v in validate_feature_explanations(rows).items()}
