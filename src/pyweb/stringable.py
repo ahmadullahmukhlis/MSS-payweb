@@ -139,3 +139,33 @@ class Stringable:
 
     def headline(self):
         return Stringable(Str.headline(self.value))
+
+    def pad_left(self, width, fill=' '):
+        return Stringable(Str.pad_left(self.value, width, fill))
+
+    def pad_right(self, width, fill=' '):
+        return Stringable(Str.pad_right(self.value, width, fill))
+
+    def pad_both(self, width, fill=' '):
+        return Stringable(Str.pad_both(self.value, width, fill))
+
+    def repeat(self, count, *, maximum=1_000_000):
+        return Stringable(Str.repeat(self.value, count, maximum=maximum))
+
+    def chop_start(self, prefix):
+        return Stringable(Str.chop_start(self.value, prefix))
+
+    def chop_end(self, suffix):
+        return Stringable(Str.chop_end(self.value, suffix))
+
+    def substr(self, offset, length=None):
+        return Stringable(Str.substr(self.value, offset, length))
+
+    def reverse(self):
+        return Stringable(Str.reverse(self.value))
+
+    def swap(self, replacements):
+        return Stringable(Str.swap(self.value, replacements))
+
+    def is_blank(self):
+        return Str.is_blank(self.value)
