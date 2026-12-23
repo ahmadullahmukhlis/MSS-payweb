@@ -71,3 +71,45 @@ def mapped_ipv4(address):
     if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped is not None:
         return str(a.ipv4_mapped)
     return str(a) if isinstance(a, ipaddress.IPv4Address) else None
+
+def address_integer(value):
+    return int(parse_address(value))
+
+def integer_address(value,version):
+    if type(value) is not int or type(version) is not int or version not in (4,6) or not 0<=value<2**(32 if version==4 else 128): raise ValueError('Invalid address integer')
+    return str((ipaddress.IPv4Address if version==4 else ipaddress.IPv6Address)(value))
+
+def network_mask(network):
+    return str(parse_network(network).netmask)
+
+def network_hostmask(network):
+    return str(parse_network(network).hostmask)
+
+def network_supernet(network,prefix):
+    n=parse_network(network)
+    if type(prefix) is not int or not 0<=prefix<=n.prefixlen: raise ValueError('Invalid prefix')
+    return str(n.supernet(new_prefix=prefix))
+
+def matching_networks(value,networks):
+    from itertools import islice
+    a=parse_address(value); rows=tuple(islice(networks,1001))
+    if len(rows)>1000: raise ValueError('Network budget exceeded')
+    return tuple(str(n) for n in map(parse_network,rows) if a in n)
+
+def longest_prefix_match(value,networks):
+    matches=matching_networks(value,networks)
+    return max(matches,key=prefix_length,default=None)
+
+def network_intersection(left,right):
+    a,b=parse_network(left),parse_network(right)
+    if a.version!=b.version or not a.overlaps(b): return None
+    return str(a if a.prefixlen>=b.prefixlen else b)
+
+def network_host_count(network):
+    n=parse_network(network)
+    if n.prefixlen>=n.max_prefixlen-1: return n.num_addresses
+    return n.num_addresses-(2 if n.version==4 else 1)
+
+def address_policy_report(value):
+    a=parse_address(value)
+    return {'version':a.version,'loopback':a.is_loopback,'link_local':a.is_link_local,'multicast':a.is_multicast,'unspecified':a.is_unspecified,'global':a.is_global}
