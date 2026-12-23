@@ -513,6 +513,102 @@ class Collection:
         return Collection(zip_longest(self, *sources, fillvalue=fillvalue))
 
 
+    def map_into(self, constructor):
+        """Construct an object for each item using a synchronous callable."""
+        from .orm_tools import sync_call
+        if not callable(constructor):
+            raise TypeError("Expected constructor")
+        return Collection(sync_call(constructor, value) for value in self)
+
+    def collapse(self):
+        """Collapse one level of lists, tuples and collections, retaining scalars."""
+        return self.flatten(1)
+
+    def flatten(self, depth=None):
+        """Flatten nested sequence containers without expanding strings or mappings."""
+        if depth is not None:
+            _count(depth)
+        def walk():
+            stack = [(iter(self), depth, None)]
+            active = set()
+            while stack:
+                iterator, remaining, identity = stack[-1]
+                try:
+                    item = next(iterator)
+                except StopIteration:
+                    stack.pop()
+                    if identity is not None:
+                        active.remove(identity)
+                    continue
+                if isinstance(item, (list, tuple, Collection)) and remaining != 0:
+                    if id(item) in active:
+                        raise ValueError("Cyclic collection")
+                    active.add(id(item))
+                    stack.append((iter(item), None if remaining is None else remaining - 1, id(item)))
+                else:
+                    yield item
+        return Collection(walk())
+
+    def ensure(self, *types):
+        """Assert that all items are instances of one of the specified types."""
+        if not types or any(not isinstance(t, type) for t in types):
+            raise TypeError("Expected types")
+        for index, item in enumerate(self):
+            if not isinstance(item, types):
+                raise TypeError(f"Unexpected item type at index {index}")
+        return self
+
+    def count_where(self, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        return sum(bool(sync_call(predicate, value)) for value in self)
+
+    def percentage(self, predicate):
+        """Percentage of items matching the predicate, or None when empty."""
+        count = self.count_where(predicate)
+        return 100 * count / len(self) if self else None
+
+    def random_sample(self, count=1, *, rng=None):
+        """Sample without replacement; inject a seeded Random for tests."""
+        from random import Random, SystemRandom
+        count = _count(count)
+        if count > len(self):
+            raise ValueError("Sample exceeds collection size")
+        if rng is not None and not isinstance(rng, Random):
+            raise TypeError("Expected Random instance")
+        return Collection((rng if rng is not None else SystemRandom()).sample(self._items, count))
+
+    def shuffled(self, *, rng=None):
+        """Return a shuffled copy without mutating the original."""
+        return self.random_sample(len(self), rng=rng)
+
+    def sort_by_many(self, *orders):
+        """Stable lexicographic ordering by (selector, descending) pairs."""
+        if not orders:
+            return self
+        selectors = []
+        for key, descending in orders:
+            if type(descending) is not bool:
+                raise TypeError("Expected boolean sort direction")
+            selectors.append((_selector(key), descending))
+        result = self.all()
+        for select, descending in reversed(selectors):
+            result.sort(key=select, reverse=descending)
+        return Collection(result)
+
+    def last_index_where(self, predicate, default=None):
+        """Find the last matching index, stopping at the first match in reverse."""
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        for index in range(len(self) - 1, -1, -1):
+            if sync_call(predicate, self[index]):
+                return index
+        return default
+
+
+
 def collect(items=()):return Collection(items)
 
 
