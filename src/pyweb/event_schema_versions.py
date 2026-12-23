@@ -68,6 +68,59 @@ class EventSchemaVersions:
         self._steps.update(zip(keys,transforms))
 
 
+    def count(self):
+        return len(self._steps)
+
+    def transform_for(self,name,source):
+        return self._steps[(name,source)]
+
+    def replace(self,name,source,transform):
+        if not callable(transform): raise TypeError('Expected transform')
+        if (name,source) not in self._steps: raise KeyError((name,source))
+        self._steps[(name,source)]=transform
+
+    def register_many(self,entries):
+        from itertools import islice
+        rows=tuple(islice(entries,1001))
+        if len(rows)>1000: raise ValueError('Too many migrations')
+        staged=EventSchemaVersions(); staged._steps=dict(self._steps)
+        for name,source,transform in rows: staged.register(name,source,transform)
+        self._steps=staged._steps
+        return len(rows)
+
+    def select(self,names):
+        if not isinstance(names,(tuple,list)) or any(not isinstance(n,str) for n in names): raise ValueError('Invalid events')
+        if not set(names)<=set(self.events()): raise KeyError('Unknown event')
+        result=EventSchemaVersions(); result._steps={k:f for k,f in self._steps.items() if k[0] in names}
+        return result
+
+    def versions(self,name):
+        return tuple(sorted({n for source in self.sources(name) for n in (source,source+1)}))
+
+    def gaps(self,name,*,maximum=1000):
+        sources=self.sources(name)
+        if not sources: return ()
+        if type(maximum) is not int or not 1<=maximum<=1000 or sources[-1]-sources[0]+1>maximum: raise ValueError('Invalid version budget')
+        return self.missing_steps(name,sources[0],sources[-1]+1)
+
+    def upgrade_trace(self,name,payload,source,target):
+        if not isinstance(payload,Mapping) or not self.can_upgrade(name,source,target): raise ValueError('Invalid upgrade')
+        result=deepcopy(dict(payload)); trace=[{'version':source,'payload':deepcopy(result)}]
+        for version in range(source,target):
+            result=self.upgrade(name,result,version,version+1)
+            trace.append({'version':version+1,'payload':deepcopy(result)})
+        return tuple(trace)
+
+    def require_contiguous(self,name):
+        if self.gaps(name): raise ValueError('Migration gaps')
+        return self
+
+    def unregister_many(self,keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>1000: raise ValueError('Invalid selection')
+        if any(not isinstance(k,(tuple,list)) or len(k)!=2 or not isinstance(k[0],str) or type(k[1]) is not int or k[1]<1 for k in keys): raise ValueError('Invalid migration key')
+        return sum(self.unregister(*k) for k in keys)
+
+
 def event_version_plan(registry,name,source,target):
     missing=registry.missing_steps(name,source,target)
     return {'source':source,'target':target,'steps':tuple(range(source,target)),'missing':missing,'ready':not missing}
