@@ -188,3 +188,53 @@ class Str:
         if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte limit')
         if encoding!='utf-8': raise ValueError('Only UTF-8 supported')
         return value.encode(encoding)[:maximum].decode(encoding,'ignore')
+
+    @staticmethod
+    def is_blank(value):
+        return not value or value.isspace()
+
+    @staticmethod
+    def strip_prefix(value, prefix):
+        return value.removeprefix(prefix)
+
+    @staticmethod
+    def strip_suffix(value, suffix):
+        return value.removesuffix(suffix)
+
+    @staticmethod
+    def between_last(value, start, end):
+        if not start or not end:
+            return ""
+        head, found, _ = value.rpartition(end)
+        return head.rpartition(start)[2] if found and start in head else ""
+
+    @staticmethod
+    def split_lines(value, *, keepends=False):
+        if type(keepends) is not bool:
+            raise TypeError("Expected boolean")
+        return tuple(value.splitlines(keepends))
+
+    @staticmethod
+    def common_prefix(*values):
+        from os.path import commonprefix
+        if any(not isinstance(v, str) for v in values):
+            raise TypeError("Expected strings")
+        return commonprefix(values) if values else ""
+
+    @staticmethod
+    def common_suffix(*values):
+        return Str.common_prefix(*(v[::-1] for v in values))[::-1]
+
+    @staticmethod
+    def pad_both(value, width, fill=' '):
+        if type(width) is not int or not 0 <= width <= 100000 or not isinstance(fill, str) or len(fill) != 1:
+            raise ValueError("Invalid padding")
+        return value.center(width, fill)
+
+    @staticmethod
+    def casefold_equals(left, right):
+        return unicodedata.normalize("NFC", left.casefold()) == unicodedata.normalize("NFC", right.casefold())
+
+    @staticmethod
+    def strip_diacritics(value):
+        return unicodedata.normalize("NFC", "".join(c for c in unicodedata.normalize("NFD", value) if unicodedata.category(c) != "Mn"))
