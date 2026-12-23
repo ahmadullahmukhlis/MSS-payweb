@@ -221,3 +221,76 @@ class OptionalValue:
         if len(present) > 1:
             raise ValueError("Multiple present values")
         return cls(present[0]) if present else cls()
+
+    async def map_async(self,callback):
+        from inspect import isawaitable
+        if not callable(callback): raise TypeError("Expected callback")
+        if self.empty(): return self
+        result=callback(self.value)
+        return OptionalValue(await result if isawaitable(result) else result)
+
+    async def flat_map_async(self,callback):
+        result=await self.map_async(callback)
+        if self.empty(): return self
+        if not isinstance(result.value,OptionalValue):
+            raise TypeError("Expected OptionalValue")
+        return result.value
+
+    async def filter_async(self,predicate):
+        if not callable(predicate): raise TypeError("Expected predicate")
+        if self.empty(): return self
+        decision=(await self.map_async(predicate)).value
+        if type(decision) is not bool: raise TypeError("Expected boolean predicate")
+        return self if decision else OptionalValue()
+
+    async def or_compute_async(self,callback):
+        from inspect import isawaitable
+        if not callable(callback): raise TypeError("Expected callback")
+        if self.present(): return self
+        result=callback()
+        return OptionalValue(await result if isawaitable(result) else result)
+
+    def contains(self,value):
+        return self.present() and type(self.value) is type(value) and self.value==value
+
+    def require_type(self,kind):
+        if not isinstance(kind,type): raise TypeError("Expected type")
+        result=self.require()
+        if type(result) is not kind: raise TypeError("Unexpected optional value type")
+        return result
+
+    def recover_empty(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError("Expected callback")
+        if self.present(): return self
+        result=sync_call(callback)
+        if not isinstance(result,OptionalValue): raise TypeError("Expected OptionalValue")
+        return result
+
+    @classmethod
+    def from_predicate(cls,value,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate): raise TypeError("Expected predicate")
+        result=sync_call(predicate,value)
+        if type(result) is not bool: raise TypeError("Expected boolean predicate")
+        return cls(value) if result else cls()
+
+    @classmethod
+    def zip_many(cls,values,callback):
+        from .orm_tools import sync_call
+        if not callable(callback): raise TypeError("Expected callback")
+        return cls.sequence(values).map(lambda selected:sync_call(callback,*selected))
+
+    @classmethod
+    async def traverse_async(cls,values,callback):
+        from inspect import isawaitable
+        if not isinstance(values,(list,tuple)) or len(values)>1000 or not callable(callback):
+            raise ValueError("Invalid traversal")
+        result=[]
+        for value in values:
+            item=callback(value)
+            item=await item if isawaitable(item) else item
+            if not isinstance(item,cls): raise TypeError("Expected OptionalValue")
+            if item.empty(): return cls()
+            result.append(item.value)
+        return cls(tuple(result))

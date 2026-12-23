@@ -136,3 +136,50 @@ def require_command_release(previous,current):
     report=command_release_compatibility(previous,current)
     if not report["compatible"]:raise ValueError("Command removed")
     return report
+
+def command_namespace_tree(rows):
+    result={}
+    for row in command_inventory(rows):
+        node=result
+        for part in row["name"].split(":"): node=node.setdefault(part,{})
+        node["__command__"]=row
+    return result
+
+def command_exact_or_suggest(rows,name):
+    items=command_inventory(rows)
+    for row in items:
+        if row["name"]==name: return {"match":row,"suggestions":()}
+    return {"match":None,"suggestions":tuple(suggestions(name,[r["name"] for r in items]))}
+
+def command_descriptions_missing(rows):
+    return tuple(r["name"] for r in command_inventory(rows) if not r["description"].strip())
+
+def command_require_descriptions(rows):
+    items=command_inventory(rows)
+    if command_descriptions_missing(items): raise ValueError("Command description missing")
+    return items
+
+def command_catalog_merge(*catalogs):
+    return command_inventory(row for rows in catalogs for row in command_inventory(rows))
+
+def command_catalog_select(rows,names):
+    items={r["name"]:r for r in command_inventory(rows)}
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or len(set(names))!=len(names) or not set(names)<=items.keys(): raise ValueError("Invalid command selection")
+    return tuple(items[n] for n in names)
+
+def command_catalog_exclude(rows,names):
+    excluded=set(names)
+    return tuple(r for r in command_inventory(rows) if r["name"] not in excluded)
+
+def command_namespace_report(rows,namespace):
+    items=require_command_namespace(rows,namespace)
+    return {"namespace":namespace,"count":len(items),"commands":tuple(r["name"] for r in items)}
+
+def command_description_changes(previous,current):
+    a={r["name"]:r["description"] for r in command_inventory(previous)}; b={r["name"]:r["description"] for r in command_inventory(current)}
+    return {k:{"before":a[k],"after":b[k]} for k in sorted(a.keys()&b.keys()) if a[k]!=b[k]}
+
+def command_release_requirements(rows,*,required=(),namespaces=()):
+    items=command_inventory(rows); names={r["name"] for r in items}; groups=set(command_namespaces(items))
+    missing=tuple(k for k in dict.fromkeys(required) if k not in names); missing_groups=tuple(k for k in dict.fromkeys(namespaces) if k not in groups)
+    return {"ready":not missing and not missing_groups,"missing_commands":missing,"missing_namespaces":missing_groups}

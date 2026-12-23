@@ -31,3 +31,57 @@ def collect(prompts,questions,*,confirm_label="Apply these settings?"):
         if q.validate(value) is not True:raise ValueError("Form validation failed")
         answers[q.name]=value
     return answers if prompts.confirm(confirm_label,default=False) else None
+
+def validate_questions(questions):
+    from itertools import islice
+    rows=tuple(islice(questions,51))
+    if not 1<=len(rows)<=50 or any(not isinstance(q,Question) for q in rows) or len({q.name for q in rows})!=len(rows):raise ValueError('Invalid form')
+    return rows
+
+def question_names(questions):
+    return tuple(q.name for q in validate_questions(questions))
+
+def question_catalog(questions):
+    return {q.name:{'label':q.label,'kind':q.kind,'options':dict(q.options)} for q in validate_questions(questions)}
+
+def select_questions(questions,names):
+    rows=validate_questions(questions)
+    if not isinstance(names,(list,tuple)) or not names or len(set(names))!=len(names) or not set(names)<={q.name for q in rows}:raise ValueError('Invalid question selection')
+    return tuple(q for q in rows if q.name in names)
+
+def merge_questions(*forms):
+    return validate_questions(q for form in forms for q in validate_questions(form))
+
+def answer_type_valid(question,value):
+    if question.kind=='text':return isinstance(value,str)
+    if question.kind=='confirm':return type(value) is bool
+    if question.kind=='select':return isinstance(value,str) and value in question.options
+    return isinstance(value,(list,tuple)) and all(isinstance(v,str) and v in question.options for v in value) and len(set(value))==len(value)
+
+def validate_answers(questions,answers):
+    from .orm_tools import sync_call
+    rows=validate_questions(questions)
+    if not isinstance(answers,dict) or set(answers)-{q.name for q in rows}:raise ValueError('Unknown answer')
+    result={}
+    for q in rows:
+        if sync_call(q.when,MappingProxyType(dict(result))) is not True:
+            if q.name in answers:raise ValueError('Unexpected inactive answer')
+            continue
+        if q.name not in answers:raise ValueError('Missing answer')
+        value=answers[q.name]
+        if not answer_type_valid(q,value) or sync_call(q.validate,value) is not True:raise ValueError('Invalid answer')
+        result[q.name]=value
+    return result
+
+def answer_document(questions,answers):
+    from copy import deepcopy
+    return deepcopy(validate_answers(questions,answers))
+
+def answer_diff(questions,before,after):
+    a,b=answer_document(questions,before),answer_document(questions,after)
+    return {k:{'before':a.get(k),'after':b.get(k)} for k in dict.fromkeys((*a,*b)) if k not in a or k not in b or a[k]!=b[k]}
+
+def collect_validated(prompts,questions,*,confirm_label='Apply these settings?'):
+    rows=validate_questions(questions)
+    answers=collect(prompts,rows,confirm_label=confirm_label)
+    return None if answers is None else validate_answers(rows,answers)

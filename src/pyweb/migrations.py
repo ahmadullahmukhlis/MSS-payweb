@@ -194,3 +194,54 @@ class Migrator:
         return {"ready": not (snapshot["missing"] or invalid),
                 "missing": snapshot["missing"], "invalid": tuple(invalid),
                 "digests": digests, "pending": snapshot["pending"]}
+
+
+    def release_manifest(self,*,maximum_files=1000,maximum=1048576):
+        return self.migration_source_inventory(maximum_files=maximum_files,maximum=maximum)
+
+    def validate_manifest(self,manifest):
+        import re
+        from collections.abc import Mapping
+        if not isinstance(manifest,Mapping) or len(manifest)>10000 or any(not isinstance(name,str) or not (name[0:1].isdigit() and name.endswith(".py") and len(name)<=255 and "/" not in name and chr(92) not in name and all(ord(c)>=32 and ord(c)!=127 for c in name)) or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest) for name,digest in manifest.items()):
+            raise ValueError("Invalid migration manifest")
+        return dict(sorted(manifest.items()))
+
+    def manifest_digest(self,manifest):
+        import hashlib,json
+        normalized=self.validate_manifest(manifest)
+        return hashlib.sha256(json.dumps(normalized,sort_keys=True,separators=(",",":")).encode("utf-8")).hexdigest()
+
+    def manifest_diff(self,expected,actual):
+        expected,actual=self.validate_manifest(expected),self.validate_manifest(actual)
+        return {"added":tuple(sorted(actual.keys()-expected.keys())),"removed":tuple(sorted(expected.keys()-actual.keys())),"changed":tuple(sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k]))}
+
+    def verify_manifest(self,expected,*,maximum_files=1000,maximum=1048576):
+        actual=self.release_manifest(maximum_files=maximum_files,maximum=maximum)
+        diff=self.manifest_diff(expected,actual)
+        return {"valid":not any(diff.values()),**diff}
+
+    def require_manifest(self,expected,**options):
+        report=self.verify_manifest(expected,**options)
+        if not report["valid"]:
+            raise ValueError("Migration source drift detected")
+        return report
+
+    def applied_source_drift(self,expected,*,maximum_files=1000,maximum=1048576):
+        report=self.verify_manifest(expected,maximum_files=maximum_files,maximum=maximum)
+        applied=set(self.ledger_snapshot()["applied"])
+        return tuple(sorted(applied.intersection(report["removed"]+report["changed"]+report["added"])))
+
+    def pending_manifest(self,*,maximum_files=1000,maximum=1048576):
+        pending=set(self.ledger_snapshot()["pending"])
+        return {k:v for k,v in self.release_manifest(maximum_files=maximum_files,maximum=maximum).items() if k in pending}
+
+    def manifest_release_report(self,expected,*,maximum_files=1000,maximum=1048576):
+        preflight=self.migration_preflight(maximum_files=maximum_files,maximum=maximum)
+        changes=self.manifest_diff(expected,preflight["digests"])
+        return {"ready":preflight["ready"] and not any(changes.values()),"changes":changes,"invalid":preflight["invalid"],"missing":preflight["missing"],"pending":preflight["pending"]}
+
+    def require_release(self,expected,**options):
+        report=self.manifest_release_report(expected,**options)
+        if not report["ready"]:
+            raise ValueError("Migration release is not ready")
+        return report

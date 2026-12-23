@@ -68,6 +68,41 @@ class PageHead:
     def render_bytes(self):
         return str(self.render()).encode('utf-8')
 
+    def preload_count(self):
+        return len(set(self.module_preloads))
+
+    def has_preload(self,path):
+        return local_url(path) in self.module_preloads
+
+    def remove_preloads(self,*paths):
+        checked=tuple(local_url(p) for p in paths)
+        return self.with_preloads(p for p in self.module_preloads if p not in checked)
+
+    def select_preloads(self,paths):
+        if not isinstance(paths,(tuple,list)) or len(paths)>32:raise ValueError('Invalid selection')
+        return self.with_preloads(p for p in self.module_preloads if p in paths)
+
+    def without_title(self):
+        return self.with_title('')
+
+    def without_description(self):
+        return self.with_description('')
+
+    def render_size(self):
+        return len(self.render_bytes())
+
+    def require_budget(self,maximum):
+        if type(maximum) is not int or not 1<=maximum<=1048576 or self.render_size()>maximum:raise ValueError('Head exceeds budget')
+        return self
+
+    def digest(self):
+        import hashlib
+        return hashlib.sha256(self.render_bytes()).hexdigest()
+
+    def difference(self,other):
+        if not isinstance(other,PageHead):raise TypeError('Expected PageHead')
+        return {'title_changed':self.title!=other.title,'description_changed':self.description!=other.description,'preloads_added':tuple(p for p in other.module_preloads if p not in self.module_preloads),'preloads_removed':tuple(p for p in self.module_preloads if p not in other.module_preloads)}
+
 class HeadInertia(Inertia):
     def __init__(self,*args,head,**kwargs):
         super().__init__(*args,**kwargs)

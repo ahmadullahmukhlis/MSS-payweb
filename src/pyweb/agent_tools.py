@@ -133,6 +133,54 @@ class Agent:
         return {"steps":self.max_steps,"tool_calls":self.max_tool_calls,"context_bytes":self.max_context_bytes,
                 "tool_bytes":self.max_tool_bytes,"answer_bytes":self.max_answer_bytes}
 
+
+
+    def require_tools(self,names):
+        if not isinstance(names,(list,tuple)) or len(names)>32 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid tool selection")
+        if any(not self.has_tool(n) for n in names):
+            raise LookupError("Unknown tool")
+        return tuple(names)
+
+    def legacy_tool_names(self):
+        return tuple(n for n,t in self.tools.items() if not isinstance(t,AgentTool))
+
+    def selected_schemas(self,names):
+        names=self.require_tools(names)
+        schemas=self.tool_schemas()
+        return {n:schemas[n] for n in names}
+
+    def schema_sizes(self):
+        return {n:_size(_json(schema)) for n,schema in self.tool_schemas().items()}
+
+    def restricted(self,names,*,max_steps=None,max_tool_calls=None,max_context_bytes=None,max_tool_bytes=None,max_answer_bytes=None):
+        names=self.require_tools(names)
+        current=self.budgets()
+        overrides={"steps":max_steps,"tool_calls":max_tool_calls,"context_bytes":max_context_bytes,"tool_bytes":max_tool_bytes,"answer_bytes":max_answer_bytes}
+        for key,value in overrides.items():
+            if value is not None and (type(value) is not int or not 0<=value<=current[key]):
+                raise ValueError("Restricted budget cannot expand")
+        chosen={k:current[k] if v is None else v for k,v in overrides.items()}
+        chosen["tool_calls"]=min(chosen["steps"],chosen["tool_calls"])
+        return Agent(self.provider,{n:self.tools[n] for n in names},max_steps=chosen["steps"],max_tool_calls=chosen["tool_calls"],max_context_bytes=chosen["context_bytes"],max_tool_bytes=chosen["tool_bytes"],max_answer_bytes=chosen["answer_bytes"],require_typed=not self.legacy_tool_names())
+
+    def without_tools(self,names):
+        excluded=set(self.require_tools(names))
+        return self.restricted([n for n in self.tools if n not in excluded])
+
+    def typed_only(self):
+        return self.restricted(list(self.typed_tool_names()))
+
+    def no_tools(self):
+        return self.restricted([],max_tool_calls=0)
+
+    def run_selected(self,question,names,*,context=None):
+        return self.restricted(names).run(question,context=context)
+
+    def capability_report(self):
+        sizes=self.schema_sizes()
+        return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}
+
     def run(self,question,*,context=None):
         if not isinstance(question,str) or not question.strip() or _size(question)>min(8000,self.max_context_bytes//2):
             raise ValueError('Invalid agent question')

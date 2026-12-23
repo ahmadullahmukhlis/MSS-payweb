@@ -60,3 +60,49 @@ class AdmissionQueue:
 
     def with_payload_budget(self,maximum):
         return AdmissionQueue(self.queue,self.authorize,max_payload_bytes=maximum,max_delay=self.max_delay,authorize_snapshot=self.authorize_snapshot)
+
+    def with_delay_budget(self,maximum):
+        return AdmissionQueue(self.queue,self.authorize,max_payload_bytes=self.max_payload_bytes,max_delay=maximum,authorize_snapshot=self.authorize_snapshot)
+
+    def with_authorizer(self,authorize):
+        return AdmissionQueue(self.queue,authorize,max_payload_bytes=self.max_payload_bytes,max_delay=self.max_delay,authorize_snapshot=self.authorize_snapshot)
+
+    def restrict_names(self,names):
+        if not isinstance(names,(list,tuple)) or not names or len(names)>100: raise ValueError("Invalid names")
+        allowed=frozenset(self.validate_request(n)[0] for n in names)
+        return self.with_authorizer(lambda actor,name,payload:name in allowed and self.authorize(actor,name,payload) is True)
+
+    def require_snapshot(self):
+        return AdmissionQueue(self.queue,self.authorize,max_payload_bytes=self.max_payload_bytes,max_delay=self.max_delay,authorize_snapshot=True)
+
+    def with_payload_validator(self,validator):
+        from .orm_tools import sync_call
+        if not callable(validator): raise TypeError("Expected validator")
+        return self.require_snapshot().with_authorizer(lambda actor,name,payload: self.authorize(actor,name,payload) is True and sync_call(validator,name,json.loads(json.dumps(payload,allow_nan=False))) is True)
+
+    def prepare_bounded_batch(self,actor,jobs,*,maximum_bytes):
+        if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216: raise ValueError("Invalid aggregate budget")
+        rows=self.prepare_batch(actor,jobs)
+        if sum(self.payload_size(row["payload"]) for row in rows)>maximum_bytes: raise ValueError("Batch exceeds payload budget")
+        return rows
+
+    def dispatch_bounded_batch(self,actor,jobs,*,maximum_bytes,session=None):
+        rows=self.prepare_bounded_batch(actor,jobs,maximum_bytes=maximum_bytes)
+        return tuple(self.queue.dispatch(row["name"],row["payload"],delay=row["delay"],session=session) for row in rows)
+
+    def dispatch_atomic_batch(self,actor,jobs,*,session):
+        from .database_transactions import require_transaction
+        rows=self.prepare_batch(actor,jobs)
+        require_transaction(session)
+        with session.begin_nested():
+            return tuple(self.queue.dispatch(row["name"],row["payload"],delay=row["delay"],session=session) for row in rows)
+
+    def prepare_named_payloads(self,actor,name,payloads,*,delay=0):
+        from itertools import islice
+        rows=tuple(islice(payloads,101))
+        if not 1<=len(rows)<=100: raise ValueError("Invalid payload batch")
+        return self.prepare_batch(actor,[{"name":name,"payload":v,"delay":delay} for v in rows])
+
+    def dispatch_named_payloads(self,actor,name,payloads,*,delay=0,session=None):
+        rows=self.prepare_named_payloads(actor,name,payloads,delay=delay)
+        return tuple(self.queue.dispatch(row["name"],row["payload"],delay=row["delay"],session=session) for row in rows)

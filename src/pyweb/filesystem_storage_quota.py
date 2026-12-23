@@ -377,3 +377,79 @@ class TimedQuotaReservations(QuotaReservations):
         with self._guard:
             self.prune_expired()
             return super().resize(limit)
+
+    def reserve_timed_batch(self,sizes,*,ttl=60):
+        rows=quota_batch_sizes(sizes)
+        if not rows:raise ValueError('Empty batch')
+        with self._guard:
+            self.prune_expired()
+            if sum(rows)>self.remaining():raise ValueError('Quota exceeded')
+            tokens=[]
+            try:
+                for size in rows:tokens.append(self.reserve(size,ttl=ttl))
+            except BaseException:
+                self.cancel_batch(tokens);raise
+            return tuple(tokens)
+
+    def renew_batch(self,tokens,ttl):
+        from math import isfinite
+        if type(ttl) not in (int,float) or not isfinite(ttl) or not 0<ttl<=86400:raise ValueError('Invalid TTL')
+        if not isinstance(tokens,(tuple,list)) or not 1<=len(tokens)<=100 or len(set(tokens))!=len(tokens):raise ValueError('Invalid selection')
+        with self._guard:
+            self.prune_expired()
+            if any(t not in self._deadlines for t in tokens):raise KeyError('Expired or unknown lease')
+            deadline=self._clock()+ttl
+            self._deadlines.update(dict.fromkeys(tokens,deadline))
+            return deadline
+
+    def active_tokens(self):
+        with self._guard:
+            self.prune_expired()
+            return tuple(self._deadlines)
+
+    def lease_details(self,token):
+        with self._guard:
+            self.prune_expired()
+            return {'size':self._reservations[token],'deadline':self._deadlines[token],'remaining':max(0,self._deadlines[token]-self._clock())}
+
+    def expiring_tokens(self,within):
+        from math import isfinite
+        if type(within) not in (int,float) or not isfinite(within) or within<0:raise ValueError('Invalid interval')
+        with self._guard:
+            self.prune_expired()
+            cutoff=self._clock()+within
+            return tuple(k for k,v in self._deadlines.items() if v<=cutoff)
+
+    def cancel_expiring(self,within):
+        with self._guard:
+            keys=self.expiring_tokens(within)
+            self.cancel_batch(keys)
+            return keys
+
+    def lease_scope(self,size,*,ttl=60):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            token=self.reserve(size,ttl=ttl)
+            try:yield token
+            finally:self.cancel(token)
+        return scope()
+
+    def timed_batch_scope(self,sizes,*,ttl=60):
+        from contextlib import contextmanager
+        @contextmanager
+        def scope():
+            tokens=self.reserve_timed_batch(sizes,ttl=ttl)
+            try:yield tokens
+            finally:self.cancel_batch(tokens)
+        return scope()
+
+    def write_timed(self,size,writer,*,ttl=60):
+        from .orm_tools import sync_call
+        with self.lease_scope(size,ttl=ttl) as token:
+            return self.commit(token,sync_call(writer,size))
+
+    def lease_status(self):
+        with self._guard:
+            self.prune_expired()
+            return {**self.report(),'next_expiry':self.next_expiry(),'active_leases':len(self._deadlines)}

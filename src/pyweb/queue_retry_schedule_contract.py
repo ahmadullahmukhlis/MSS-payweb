@@ -58,3 +58,52 @@ def retry_exponential(count,initial,factor=2,cap=3600):
     for _ in range(count):
         values.append(current); current=min(cap,current*factor)
     return RetrySchedule(tuple(values))
+
+def retry_validate_budget(schedule,*,maximum=10000):
+    if not isinstance(schedule,RetrySchedule) or type(maximum) is not int or not 0<=maximum<=10000 or len(schedule.delays)>maximum: raise ValueError("Invalid retry budget")
+    return schedule
+
+def retry_limit_wait(schedule,seconds):
+    if type(seconds) not in (int,float) or not isfinite(seconds) or seconds<0: raise ValueError("Invalid wait")
+    values=[];total=0
+    for d in retry_validate_budget(schedule).delays:
+        if total+d>seconds: break
+        values.append(d);total+=d
+    return RetrySchedule(tuple(values))
+
+def retry_deadline_schedule(schedule,now,deadline):
+    if any(type(v) not in (int,float) or not isfinite(v) for v in (now,deadline)) or deadline<now: raise ValueError("Invalid deadline")
+    return retry_limit_wait(schedule,deadline-now)
+
+def retry_timestamps(schedule,start):
+    if type(start) not in (int,float) or not isfinite(start): raise ValueError("Invalid start")
+    from itertools import accumulate
+    rows=tuple(start+v for v in accumulate(retry_validate_budget(schedule).delays))
+    if any(not isfinite(v) for v in rows): raise ValueError("Timestamp overflow")
+    return rows
+
+def retry_slice(schedule,*,start_attempt=1,maximum=10000):
+    index=_attempt(start_attempt)-1
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError("Invalid limit")
+    return RetrySchedule(retry_validate_budget(schedule).delays[index:index+maximum])
+
+def retry_cap(schedule,maximum_delay):
+    if type(maximum_delay) not in (int,float) or not isfinite(maximum_delay) or maximum_delay<0: raise ValueError("Invalid maximum")
+    return RetrySchedule(tuple(min(v,maximum_delay) for v in retry_validate_budget(schedule).delays))
+
+def retry_linear(count,initial,step,*,cap=3600):
+    if type(count) is not int or not 0<=count<=10000 or any(type(v) not in (int,float) or not isfinite(v) or v<0 for v in (initial,step,cap)): raise ValueError("Invalid schedule")
+    return RetrySchedule(tuple(min(cap,initial+i*step) for i in range(count)))
+
+def retry_deterministic_jitter(schedule,key,*,fraction=.25):
+    import hashlib
+    if not isinstance(key,str) or not 1<=len(key)<=200 or type(fraction) not in (int,float) or not 0<=fraction<=1: raise ValueError("Invalid jitter")
+    return RetrySchedule(tuple(d*(1-fraction+fraction*int.from_bytes(hashlib.sha256(f"{key}:{i}".encode()).digest()[:8],"big")/2**64) for i,d in enumerate(retry_validate_budget(schedule).delays)))
+
+def retry_schedule_report(schedule,*,start=0):
+    stamps=retry_timestamps(schedule,start)
+    return {"attempts":retry_max_attempts(schedule),"total_delay":retry_wait_total(schedule),"next":stamps[0] if stamps else None,"last":stamps[-1] if stamps else None}
+
+def retry_require_deadline(schedule,now,deadline):
+    if retry_deadline_schedule(schedule,now,deadline)!=schedule: raise ValueError("Schedule exceeds deadline")
+    return retry_timestamps(schedule,now)

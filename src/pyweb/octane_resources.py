@@ -30,3 +30,44 @@ class ResourceMiddleware:
                 # Context copies retain the same closed marker; never permit detached
                 # tasks to reuse resources after the request scope ends.
                 resources.closed=True;_current.reset(token)
+
+def current_resources():
+    s=_current.get()
+    if s is None or s.closed:raise RuntimeError('No active resource scope')
+    return s
+
+def resource_names():
+    return tuple(current_resources()._values)
+
+def has_resource(name):
+    return name in current_resources()._values
+
+def resource_many(names):
+    if not isinstance(names,(list,tuple)) or len(names)>32 or len(set(names))!=len(names):raise ValueError('Invalid resource selection')
+    s=current_resources()
+    return {name:s.get(name) for name in names}
+
+def resource_or(name,default=None):
+    s=current_resources()
+    return s.get(name) if name in s._values else default
+
+def resource_count():
+    return len(resource_names())
+
+def resource_scope_active():
+    s=_current.get()
+    return s is not None and not s.closed
+
+def resource_dependency(name):
+    if not isinstance(name,str) or not name:raise ValueError('Invalid resource name')
+    def dependency():return resource(name)
+    return dependency
+
+def resource_typed(name,kind):
+    if not isinstance(kind,type):raise TypeError('Expected resource type')
+    value=resource(name)
+    if not isinstance(value,kind):raise TypeError('Unexpected resource type')
+    return value
+
+def resource_require(names):
+    return MappingProxyType(resource_many(names))

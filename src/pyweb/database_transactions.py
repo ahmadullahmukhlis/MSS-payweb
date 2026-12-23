@@ -161,3 +161,74 @@ def run_transaction_steps(db,callbacks,*,maximum=100):
         raise ValueError("Invalid transaction steps")
     with db.transaction() as session:
         return tuple(sync_call(step,session) for step in steps)
+
+def execute_column(session,statement,key,*,maximum=1000,parameters=None):
+    rows=execute_maximum_rows(session,statement,maximum=maximum,parameters=parameters)
+    return [r[key] for r in rows]
+
+def execute_maximum_rows(session,statement,*,maximum=1000,parameters=None):
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError("Invalid row budget")
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        rows=result.fetchmany(maximum+1)
+        if len(rows)>maximum: raise ValueError("Row budget exceeded")
+        return [dict(row) for row in rows]
+    finally: result.close()
+
+def execute_pairs(session,statement,key,value,*,maximum=1000,parameters=None):
+    rows=execute_keyed_rows(session,statement,key,maximum=maximum,parameters=parameters)
+    return {k:r[value] for k,r in rows.items()}
+
+def execute_grouped_rows(session,statement,key,*,maximum=1000,parameters=None):
+    rows=execute_maximum_rows(session,statement,maximum=maximum,parameters=parameters)
+    result={}
+    for row in rows: result.setdefault(row[key],[]).append(row)
+    return result
+
+def execute_required_columns(session,statement,columns,*,maximum=1000,parameters=None):
+    if not isinstance(columns,(tuple,list)) or not columns or any(not isinstance(k,str) or not k for k in columns) or len(set(columns))!=len(columns): raise ValueError("Invalid projection")
+    if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError("Invalid row budget")
+    result=session.execute(statement,parameters or {}).mappings()
+    try:
+        if not set(columns)<=set(result.keys()): raise ValueError("Required columns missing")
+        rows=result.fetchmany(maximum+1)
+        if len(rows)>maximum: raise ValueError("Row budget exceeded")
+        return [{k:r[k] for k in columns} for r in rows]
+    finally: result.close()
+
+def execute_scalar_default(session,statement,default,parameters=None):
+    result=session.execute(statement,parameters or {})
+    try:
+        row=result.one_or_none()
+        return default if row is None else row[0]
+    finally: result.close()
+
+def execute_nonempty_rows(session,statement,*,maximum=1000,parameters=None):
+    rows=execute_maximum_rows(session,statement,maximum=maximum,parameters=parameters)
+    if not rows: raise LookupError("Expected rows")
+    return rows
+
+def execute_row_report(session,statement,*,maximum=1000,parameters=None):
+    rows=execute_maximum_rows(session,statement,maximum=maximum,parameters=parameters)
+    return {"count":len(rows),"empty":not rows,"rows":rows}
+
+def execute_all_exist(session,statements,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid budget")
+    rows=tuple(islice(statements,maximum+1))
+    if len(rows)>maximum: raise ValueError("Statement budget exceeded")
+    for statement,parameters in rows:
+        result=session.execute(statement,parameters or {})
+        try:
+            if result.first() is None: return False
+        finally: result.close()
+    return True
+
+def execute_savepoint_steps(session,callbacks,*,maximum=100):
+    from itertools import islice
+    from .orm_tools import sync_call
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid step budget")
+    steps=tuple(islice(callbacks,maximum+1))
+    if len(steps)>maximum or any(not callable(s) for s in steps): raise ValueError("Invalid steps")
+    require_transaction(session)
+    with session.begin_nested(): return tuple(sync_call(step,session) for step in steps)

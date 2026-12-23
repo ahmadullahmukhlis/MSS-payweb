@@ -146,3 +146,55 @@ class TestResponse:
         if type(length) is not int or length<0: raise ValueError('Invalid body length')
         if len(self.response.content)!=length: raise AssertionError('Unexpected body length')
         return self
+
+    def assert_json_type(self,path,kind):
+        if not isinstance(kind,type): raise TypeError("Expected type")
+        if type(pointer_get(self._json(),path)) is not kind: raise AssertionError("Unexpected JSON type")
+        return self
+
+    def assert_json_subset(self,expected,path=""):
+        if not isinstance(expected,dict): raise TypeError("Expected object")
+        actual=pointer_get(self._json(),path)
+        if not isinstance(actual,dict) or any(k not in actual or not json_equal(actual[k],v) for k,v in expected.items()):
+            raise AssertionError("JSON subset differs")
+        return self
+
+    def assert_json_null(self,path):
+        return self.assert_json_path(path,None)
+
+    def assert_json_nonnull(self,path):
+        if pointer_get(self._json(),path) is None: raise AssertionError("Unexpected null value")
+        return self
+
+    def assert_json_items(self,path,expected):
+        if not isinstance(expected,(tuple,list)): raise TypeError("Expected array")
+        actual=pointer_get(self._json(),path)
+        if not isinstance(actual,list) or not json_equal(actual,list(expected)): raise AssertionError("Unexpected JSON array")
+        return self
+
+    def assert_header_once(self,name):
+        if len(self.response.headers.get_list(name))!=1: raise AssertionError("Expected one header")
+        return self
+
+    def assert_cache_directive(self,name,value=True):
+        from .http_cache_policy import parse_directives
+        header=self.response.headers.get("cache-control")
+        if header is None or parse_directives(header).get(name.lower())!=value: raise AssertionError("Cache directive differs")
+        return self
+
+    def assert_vary(self,*names):
+        actual={v.strip().lower() for v in self.response.headers.get("vary","").split(",") if v.strip()}
+        if not {v.lower() for v in names}<=actual: raise AssertionError("Missing Vary fields")
+        return self
+
+    def assert_bytes(self,expected):
+        if not isinstance(expected,bytes): raise TypeError("Expected bytes")
+        if self.response.content!=expected: raise AssertionError("Unexpected response bytes")
+        return self
+
+    def assert_problem(self,status,*,title=None):
+        self.assert_status(status).assert_content_type("application/problem+json")
+        value=self._json()
+        if not isinstance(value,dict) or type(value.get("status")) is not int or value["status"]!=status or not isinstance(value.get("title"),str) or (title is not None and value["title"]!=title):
+            raise AssertionError("Unexpected problem document")
+        return self

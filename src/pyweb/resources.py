@@ -217,3 +217,93 @@ class Resource:
     @classmethod
     def resource_field_exists(cls,value,field):
         return isinstance(field,str) and field in cls.item(value)
+
+
+    @classmethod
+    def require_fields(cls, value, fields):
+        row = cls.item(value)
+        fields = tuple(fields)
+        if len(set(fields)) != len(fields) or any(k not in row for k in fields):
+            raise ValueError("Missing or duplicate public field")
+        return {k: row[k] for k in fields}
+
+    @classmethod
+    def authorized_item(cls, value, authorize):
+        from .orm_tools import sync_call
+        row = cls.item(value)
+        if not callable(authorize):
+            raise TypeError("Expected authorizer")
+        return {k:v for k,v in row.items() if sync_call(authorize,k,v) is True}
+
+    @classmethod
+    def authorized_collection(cls, values, authorize, *, limit=1000):
+        from .orm_tools import sync_call
+        if not callable(authorize):
+            raise TypeError("Expected authorizer")
+        return {"data":[r for r in cls.bounded_collection(values,limit=limit)["data"] if sync_call(authorize,dict(r)) is True]}
+
+    @classmethod
+    def collection_slice(cls, values, start, stop, *, limit=1000):
+        if type(start) is not int or type(stop) is not int or not 0 <= start <= stop:
+            raise ValueError("Invalid slice")
+        return {"data":cls.bounded_collection(values,limit=limit)["data"][start:stop]}
+
+    @classmethod
+    def unique_collection(cls, values, field, *, limit=1000):
+        rows=cls.bounded_collection(values,limit=limit)["data"]
+        seen=set()
+        for row in rows:
+            key=row[field]
+            if type(key) not in (str,int) or key in seen:
+                raise ValueError("Invalid or duplicate identity")
+            seen.add(key)
+        return {"data":rows}
+
+    @classmethod
+    def partition_collection(cls, values, predicate, *, limit=1000):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        yes,no=[],[]
+        for row in cls.bounded_collection(values,limit=limit)["data"]:
+            result=sync_call(predicate,dict(row))
+            if type(result) is not bool:
+                raise TypeError("Expected boolean predicate")
+            (yes if result else no).append(row)
+        return {"accepted":yes,"rejected":no}
+
+    @classmethod
+    def strict_page(cls, result):
+        payload=cls.from_page(result)
+        meta=payload["meta"]
+        expected=min(meta["per_page"],max(0,meta["total"]-(meta["page"]-1)*meta["per_page"]))
+        if len(payload["data"])!=expected:
+            raise ValueError("Incomplete page")
+        return payload
+
+    @classmethod
+    def bounded_ndjson(cls, values, *, limit=1000, maximum_bytes=1048576):
+        from .json_serialization import dumps
+        if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216:
+            raise ValueError("Invalid byte budget")
+        total=0
+        for row in cls.bounded_collection(values,limit=limit)["data"]:
+            raw=(dumps(row)+"\n").encode("utf-8")
+            total+=len(raw)
+            if total>maximum_bytes:
+                raise ValueError("NDJSON exceeds byte budget")
+            yield raw
+
+    @classmethod
+    def collection_summary(cls, values, field, *, limit=1000):
+        rows=cls.bounded_collection(values,limit=limit)["data"]
+        from collections import Counter
+        counts=Counter(row[field] for row in rows)
+        return {"count":len(rows),"distinct":len(counts),"frequencies":dict(counts)}
+
+    @classmethod
+    def index_selection(cls, values, indices, *, limit=1000):
+        rows=cls.bounded_collection(values,limit=limit)["data"]
+        if not isinstance(indices,(list,tuple)) or len(indices)>limit or any(type(i) is not int or not 0<=i<len(rows) for i in indices):
+            raise ValueError("Invalid resource indices")
+        return {"data":[rows[i] for i in indices]}

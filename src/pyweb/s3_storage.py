@@ -413,3 +413,77 @@ class S3Storage:
 
     def same_content(self,left,right):
         return self.size(left)==self.size(right) and self.checksum(left)==self.checksum(right)
+
+    def etag(self,name):
+        return self.metadata(name)["etag"]
+
+    def matches_size(self,name,expected):
+        if type(expected) is not int or expected<0:
+            raise ValueError("Invalid expected size")
+        return self.size(name)==expected
+
+    def matches_content_type(self,name,expected):
+        if not isinstance(expected,str) or not expected:
+            raise ValueError("Invalid media type")
+        return self.content_type(name)==expected
+
+    def list_bounded(self,directory=None,*,maximum=1000,max_pages=100,recursive=True):
+        if type(maximum) is not int or not 1<=maximum<=10000 or type(max_pages) is not int or not 1<=max_pages<=100 or type(recursive) is not bool:
+            raise ValueError("Invalid listing budget")
+        files=[]
+        seen=set()
+        cursor=None
+        for _ in range(max_pages):
+            page=self.list_page(directory,limit=min(1000,maximum-len(files)+1),cursor=cursor,recursive=recursive)
+            files.extend(page["files"])
+            if len(files)>maximum:
+                raise ValueError("Object listing exceeds budget")
+            cursor=page["next_cursor"]
+            if cursor is None:
+                return tuple(files)
+            if cursor in seen:
+                raise ValueError("Repeated S3 cursor")
+            seen.add(cursor)
+        raise ValueError("S3 page budget exceeded")
+
+    def directory_size(self,directory,*,maximum=1000,max_pages=100):
+        return sum(self.size(n) for n in self.list_bounded(directory,maximum=maximum,max_pages=max_pages))
+
+    def object_manifest(self,names):
+        return {n:{k:v for k,v in self.metadata(n).items() if k in ("size","content_type","etag")} for n in self._selected_names(names)}
+
+    def open_if_match(self,name,etag):
+        if not isinstance(etag,str) or not 1<=len(etag)<=256 or any(ord(c)<32 or ord(c)>126 for c in etag) or etag=="*":
+            raise ValueError("Invalid ETag")
+        return self.client.get_object(Bucket=self.bucket,Key=self.key(name),IfMatch=etag)["Body"]
+
+    def get_if_match(self,name,etag,*,max_bytes=1048576):
+        if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:
+            raise ValueError("Invalid byte budget")
+        body=self.open_if_match(name,etag)
+        try:
+            chunks=[]
+            total=0
+            while True:
+                chunk=body.read(min(65536,max_bytes-total+1))
+                if not chunk:
+                    return b"".join(chunks)
+                total+=len(chunk)
+                if total>max_bytes:
+                    raise ValueError("Object exceeds byte budget")
+                chunks.append(chunk)
+        finally:
+            body.close()
+
+    def copy_if_match(self,source,destination,etag):
+        if not isinstance(etag,str) or not 1<=len(etag)<=256 or any(ord(c)<32 or ord(c)>126 for c in etag) or etag=="*":
+            raise ValueError("Invalid ETag")
+        src,dst=self.key(source),self.key(destination)
+        if src==dst:
+            raise ValueError("Source equals destination")
+        return self.client.copy_object(Bucket=self.bucket,Key=dst,CopySource={"Bucket":self.bucket,"Key":src},CopySourceIfMatch=etag)
+
+    def temporary_head_url(self,name,*,expires=300):
+        if type(expires) is not int or not 1<=expires<=3600:
+            raise ValueError("Invalid expiry")
+        return self.client.generate_presigned_url("head_object",Params={"Bucket":self.bucket,"Key":self.key(name)},ExpiresIn=expires,HttpMethod="HEAD")

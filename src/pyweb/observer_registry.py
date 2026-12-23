@@ -126,3 +126,52 @@ class ObserverRegistry:
             yield self
         finally:
             self.remove_many(*reversed(added))
+
+    def require_names(self,*names):
+        with self._lock:
+            if self.missing(*names): raise LookupError("Unknown observer")
+            return tuple(dict.fromkeys(names))
+
+    def models(self):
+        with self._lock: return tuple(dict.fromkeys(m for m,_,_ in self._entries.values()))
+
+    def model_counts(self):
+        with self._lock: return {m:len(self.names_for(m)) for m in self.models()}
+
+    def phase_catalog(self):
+        with self._lock: return {p:self.names_for_phase(p) for p in _PHASES}
+
+    def model_catalog(self,model):
+        with self._lock:
+            return {n:{"callbacks":self.phases_for(n)} for n in self.names_for(model)}
+
+    def has_model(self,model):
+        return bool(self.names_for(model))
+
+    def remove_for_phase(self,phase,*,model=None):
+        with self._lock: return self.remove_many(*self.names_for_phase(phase,model=model))
+
+    def register_many(self,entries):
+        from itertools import islice
+        items=tuple(islice(entries,101))
+        if len(items)>100: raise ValueError("Too many observers")
+        added=[]
+        with self._lock:
+            try:
+                for name,model,observer in items:
+                    self.register(name,model,observer); added.append(name)
+            except Exception:
+                self.remove_many(*reversed(added)); raise
+        return self
+
+    def rename(self,old,new):
+        old,new=_name(old),_name(new)
+        with self._lock:
+            if old not in self._entries: raise KeyError(old)
+            if old!=new and new in self._entries: raise ValueError("Duplicate observer")
+            self._entries={new if n==old else n:v for n,v in self._entries.items()}
+        return self
+
+    def names_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix: raise ValueError("Invalid prefix")
+        return tuple(n for n in self.names() if n.startswith(prefix))

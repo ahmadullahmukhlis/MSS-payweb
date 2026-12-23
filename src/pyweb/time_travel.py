@@ -156,3 +156,43 @@ class Clock:
             raise ValueError("Invalid timestamp")
         with self.at(datetime.fromtimestamp(seconds, tz=timezone.utc)):
             yield self
+
+    def start_of_week(self,zone=timezone.utc,*,first_weekday=0):
+        if type(first_weekday) is not int or not 0<=first_weekday<=6:raise ValueError('Invalid weekday')
+        value=self.start_of_day(zone)
+        return value-timedelta(days=(value.weekday()-first_weekday)%7)
+
+    def start_of_next_week(self,zone=timezone.utc,*,first_weekday=0):
+        return self.start_of_week(zone,first_weekday=first_weekday)+timedelta(days=7)
+
+    def start_of_year(self,zone=timezone.utc):
+        return self.start_of_day(zone).replace(month=1,day=1)
+
+    def start_of_next_year(self,zone=timezone.utc):
+        value=self.start_of_year(zone)
+        return value.replace(year=value.year+1)
+
+    def start_of_quarter(self,zone=timezone.utc):
+        value=self.start_of_month(zone)
+        return value.replace(month=((value.month-1)//3)*3+1)
+
+    def start_of_next_quarter(self,zone=timezone.utc):
+        value=self.start_of_quarter(zone)
+        return value.replace(year=value.year+(value.month==10),month=(value.month+2)%12+1)
+
+    def start_of_minute(self,zone=timezone.utc):
+        return self.now(zone).replace(second=0,microsecond=0)
+
+    def start_of_next_hour(self,zone=timezone.utc):
+        value=self.start_of_hour(zone)
+        return (value.astimezone(timezone.utc)+timedelta(hours=1)).astimezone(value.tzinfo)
+
+    def at_midnight(self,day,zone=timezone.utc):
+        from datetime import date,time
+        if type(day) is not date:raise ValueError('Expected date')
+        if isinstance(zone,str):zone=ZoneInfo(zone)
+        if not isinstance(zone,tzinfo):raise TypeError('Expected timezone')
+        return self.at(datetime.combine(day,time.min,tzinfo=zone))
+
+    def advance_to_deadline(self,delta):
+        return self.advance_to(self.deadline(delta))

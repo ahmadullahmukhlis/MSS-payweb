@@ -106,3 +106,42 @@ def json_pluck_number(query, name, path):
 
 def json_pluck_boolean(query, name, path):
     return list(query.session.scalars(query._select().with_only_columns(_path(query, name, path).as_boolean())))
+
+def json_integer_gte(query,name,path,value):
+    if type(value) is not int:raise TypeError('Expected integer')
+    return query.filter(_path(query,name,path).as_integer()>=value)
+
+def json_integer_lte(query,name,path,value):
+    if type(value) is not int:raise TypeError('Expected integer')
+    return query.filter(_path(query,name,path).as_integer()<=value)
+
+def json_number_gt(query,name,path,value):
+    return query.filter(_path(query,name,path).as_float()>_finite_number(value))
+
+def json_number_lt(query,name,path,value):
+    return query.filter(_path(query,name,path).as_float()<_finite_number(value))
+
+def json_string_not_equal(query,name,path,value):
+    if not isinstance(value,str):raise TypeError('Expected string')
+    return query.filter(_path(query,name,path).as_string()!=value)
+
+def json_integer_not_in(query,name,path,values):
+    from itertools import islice
+    items=tuple(islice(values,1001))
+    if len(items)>1000 or any(type(v) is not int for v in items):raise ValueError('Invalid integer selection')
+    return query.filter(_path(query,name,path).as_integer().not_in(items))
+
+def json_boolean_not_equal(query,name,path,value):
+    if type(value) is not bool:raise TypeError('Expected boolean')
+    return query.filter(_path(query,name,path).as_boolean()!=value)
+
+def json_string_null(query,name,path):
+    return query.filter(_path(query,name,path).as_string().is_(None))
+
+def json_string_not_null(query,name,path):
+    return query.filter(_path(query,name,path).as_string().is_not(None))
+
+def json_typed_expression(query,name,path,kind):
+    expression=_path(query,name,path)
+    if kind not in ('string','integer','boolean','number'):raise ValueError('Invalid JSON scalar type')
+    return getattr(expression,{'string':'as_string','integer':'as_integer','boolean':'as_boolean','number':'as_float'}[kind])()

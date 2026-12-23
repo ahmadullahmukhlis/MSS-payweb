@@ -56,3 +56,48 @@ def show_checksum(path,*,expected=None,as_json=False,stream=None):
         print("SHA-256: "+digest,file=stream)
         if matches is not None:print("Checksum matches" if matches else "Checksum mismatch",file=stream)
     return int(matches is False)
+
+def backup_inventory_summary(directory):
+    rows=inventory(directory)
+    return {"count":len(rows),"bytes":sum(r["Bytes"] for r in rows),"nonprivate":tuple(r["File"] for r in rows if not r["Owner only"])}
+
+def backup_inventory_by_suffix(directory):
+    from collections import Counter
+    return dict(Counter(Path(r["File"]).suffix.lower() for r in inventory(directory)))
+
+def backup_latest(directory,*,count=1):
+    if type(count) is not int or not 1<=count<=1000: raise ValueError("Invalid count")
+    return tuple(sorted(inventory(directory),key=lambda r:(r["Modified UTC"],r["File"]),reverse=True)[:count])
+
+def backup_retention_plan(directory,*,keep=3,older_than=30,now=None):
+    if type(keep) is not int or not 1<=keep<=1000: raise ValueError("Invalid retention count")
+    protected={r["File"] for r in backup_latest(directory,count=keep)}
+    return tuple(r for r in inventory(directory,older_than=older_than,now=now) if r["File"] not in protected)
+
+def backup_retention_report(directory,**policy):
+    rows=backup_retention_plan(directory,**policy)
+    return {"files":tuple(r["File"] for r in rows),"bytes":sum(r["Bytes"] for r in rows),"deleted":0}
+
+def backup_require_private(directory):
+    report=backup_inventory_summary(directory)
+    if report["nonprivate"]: raise ValueError("Backup permissions too broad")
+    return report
+
+def backup_checksum_manifest(directory,*,maximum=100):
+    if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid limit")
+    rows=inventory(directory)
+    if len(rows)>maximum: raise ValueError("Backup inventory exceeds limit")
+    return {r["File"]:checksum(Path(directory)/r["File"]) for r in rows}
+
+def backup_verify_manifest(directory,manifest,**policy):
+    if not isinstance(manifest,dict) or any(not isinstance(v,str) or not re.fullmatch(r"[a-f0-9]{64}",v) for v in manifest.values()): raise ValueError("Invalid manifest")
+    actual=backup_checksum_manifest(directory,**policy)
+    return actual.keys()==manifest.keys() and all(hmac.compare_digest(v,manifest[k]) for k,v in actual.items())
+
+def backup_require_manifest(directory,manifest,**policy):
+    if not backup_verify_manifest(directory,manifest,**policy): raise ValueError("Backup checksum mismatch")
+    return True
+
+def backup_inventory_diff(before,after):
+    a={r["File"]:r for r in before};b={r["File"]:r for r in after}
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}

@@ -133,3 +133,74 @@ def database_readiness_inventory(engines,*,maximum_ms=None):
     from collections.abc import Mapping
     if not isinstance(engines,Mapping) or not 1<=len(engines)<=100 or any(not isinstance(k,str) or not k for k in engines): raise ValueError("Invalid database inventory")
     return {name:{"ready":connection_ready(engine,maximum_ms=maximum_ms),**database_identity(engine)} for name,engine in engines.items()}
+
+
+def probe_samples(engine,*,count=3):
+    if type(count) is not int or not 1<=count<=20:
+        raise ValueError("Invalid probe count")
+    return tuple(safe_probe(engine) for _ in range(count))
+
+def probe_summary(samples):
+    import math
+    from statistics import median
+    if not isinstance(samples,(list,tuple)) or not 1<=len(samples)<=20:
+        raise ValueError("Invalid samples")
+    values=[]
+    for row in samples:
+        if not isinstance(row,dict) or type(row.get("ok")) is not bool:
+            raise ValueError("Invalid probe sample")
+        if row["ok"]:
+            value=row.get("elapsed_ms")
+            if type(value) not in (float,int) or not math.isfinite(value) or value<0:
+                raise ValueError("Invalid probe duration")
+            values.append(value)
+    return {"count":len(samples),"successful":len(values),"failed":len(samples)-len(values),"median_ms":median(values) if values else None,"maximum_ms":max(values) if values else None}
+
+def sampled_readiness(engine,*,count=3,minimum_successes=None,maximum_ms=None):
+    import math
+    if type(count) is not int or not 1<=count<=20:
+        raise ValueError("Invalid probe count")
+    minimum=count if minimum_successes is None else minimum_successes
+    if type(minimum) is not int or not 1<=minimum<=count or maximum_ms is not None and (type(maximum_ms) not in (float,int) or not math.isfinite(maximum_ms) or maximum_ms<0):
+        raise ValueError("Invalid readiness policy")
+    report=probe_summary(probe_samples(engine,count=count))
+    return {**report,"ready":report["successful"]>=minimum and (maximum_ms is None or report["maximum_ms"]<=maximum_ms)}
+
+def require_database_ready(engine,*,required_tables=(),required_features=(),schema=None):
+    report=readiness_report(engine,required_tables=required_tables,required_features=required_features,schema=schema)
+    if not report["ready"]:
+        raise RuntimeError("Database readiness requirements failed")
+    return report
+
+def pool_headroom(engine):
+    snapshot=pool_snapshot(engine)
+    size,checkedout=snapshot.get("size"),snapshot.get("checkedout")
+    return max(0,size-checkedout) if type(size) is int and type(checkedout) is int else None
+
+def schema_ready_for(engine,required,*,schema=None):
+    return database_schema_report(engine,required,schema=schema)["ready"]
+
+def require_schema(engine,required,*,schema=None):
+    report=database_schema_report(engine,required,schema=schema)
+    if not report["ready"]:
+        raise RuntimeError("Database schema requirements failed")
+    return report
+
+def session_pending_types(session):
+    from collections import Counter
+    return {name:dict(Counter(type(row).__name__ for row in rows)) for name,rows in (("new",session.new),("dirty",session.dirty),("deleted",session.deleted))}
+
+def readiness_checks(engine,*,required_tables=(),required_features=(),maximum_ms=None,schema=None):
+    from .health_registry import HealthChecks
+    names,features=tuple(required_tables),tuple(required_features)
+    checks=HealthChecks()
+    checks.register("database_connection",lambda:connection_ready(engine,maximum_ms=maximum_ms))
+    checks.register("database_tables",lambda:required_tables_ready(engine,names,schema))
+    checks.register("database_features",lambda:supports_features(engine,*features))
+    return checks
+
+def require_readiness_inventory(engines,*,maximum_ms=None):
+    report=database_readiness_inventory(engines,maximum_ms=maximum_ms)
+    if not all(row["ready"] for row in report.values()):
+        raise RuntimeError("Database inventory not ready")
+    return report

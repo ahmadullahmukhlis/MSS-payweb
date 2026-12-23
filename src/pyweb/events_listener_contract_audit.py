@@ -47,3 +47,39 @@ class EventContracts:
         if not isinstance(callbacks,dict) or len(callbacks)>100 or any(name not in self.required or identity not in self.required[name] or not callable(cb) or self.is_registered(name,identity) for identity,cb in callbacks.items()):raise ValueError("Invalid listener batch")
         for identity,cb in callbacks.items():self.listen(name,identity,cb)
         return len(callbacks)
+
+    def required_pairs(self):
+        return tuple((n,i) for n in self.event_names() for i in self.required_for(n))
+
+    def registered_pairs(self):
+        return tuple(sorted(self.registered))
+
+    def ready_events(self):
+        return tuple(n for n in self.event_names() if self.event_ready(n))
+
+    def pending_events(self):
+        return tuple(n for n in self.event_names() if not self.event_ready(n))
+
+    def listener_callback(self,name,identity):
+        return self.registered[(name,identity)]
+
+    def listener_coverage(self,name):
+        return {"required":len(self.required_for(name)),"registered":len(self.registered_for(name)),"missing":len(self.missing_for(name))}
+
+    def require_events(self,names):
+        names=tuple(names)
+        for name in names: self.require_event(name)
+        return names
+
+    def contract_changes(self,other):
+        if not isinstance(other,EventContracts): raise TypeError("Expected contracts")
+        a,b=set(self.required_pairs()),set(other.required_pairs())
+        return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
+
+    def listen_contracts(self,callbacks):
+        if not isinstance(callbacks,dict) or len(callbacks)>100 or any(not isinstance(k,tuple) or len(k)!=2 or k[0] not in self.required or k[1] not in self.required[k[0]] or k in self.registered or not callable(v) for k,v in callbacks.items()): raise ValueError("Invalid callback inventory")
+        for (name,identity),cb in callbacks.items(): self.listen(name,identity,cb)
+        return len(callbacks)
+
+    def deployment_report(self):
+        return {"ready":not self.missing(),"pending_events":self.pending_events(),"coverage":self.coverage(),"events":self.report()}

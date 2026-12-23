@@ -80,3 +80,53 @@ def vary_cache_key(value, headers):
 def vary_matches(value, stored_headers, request_headers):
     a = vary_cache_key(value, stored_headers)
     return a is not None and a == vary_cache_key(value, request_headers)
+
+def vary_require(value,required):
+    missing=vary_missing(value,required)
+    if missing: raise ValueError('Missing Vary fields')
+    return value
+
+def vary_canonical(value):
+    return ', '.join(sorted(vary_fields(value)))
+
+def vary_count(value):
+    return len(vary_fields(value))
+
+def vary_difference(left,right):
+    a,b=set(vary_fields(left)),set(vary_fields(right))
+    return {'added':tuple(sorted(b-a)),'removed':tuple(sorted(a-b))}
+
+def vary_cacheable(value):
+    return not vary_is_wildcard(value)
+
+def vary_key_digest(value,headers):
+    import hashlib,json
+    key=vary_cache_key(value,headers)
+    return None if key is None else hashlib.sha256(json.dumps(key,separators=(',',':'),ensure_ascii=True).encode()).hexdigest()
+
+def vary_match_report(value,stored,request):
+    a=vary_cache_key(value,stored); b=vary_cache_key(value,request)
+    if a is None: return {'cacheable':False,'match':False,'changed':()}
+    a,b=dict(a),dict(b)
+    changed=tuple(k for k in a if a[k]!=b[k])
+    return {'cacheable':True,'match':not changed,'changed':changed}
+
+def vary_select_variant(value,variants,request):
+    if not isinstance(variants,(list,tuple)) or len(variants)>1000: raise ValueError('Invalid variant inventory')
+    key=vary_cache_key(value,request)
+    if key is None: return None
+    matches=[index for index,headers in enumerate(variants) if vary_cache_key(value,headers)==key]
+    if len(matches)>1: raise ValueError('Ambiguous cached variant')
+    return matches[0] if matches else None
+
+def vary_merge_many(values):
+    from itertools import islice
+    rows=tuple(islice(values,101))
+    if len(rows)>100: raise ValueError('Vary inventory too large')
+    result=''
+    for value in rows: result=vary_union(result,value)
+    return result
+
+def vary_require_cacheable(value):
+    if not vary_cacheable(value): raise ValueError('Wildcard Vary is not cacheable')
+    return vary_canonical(value)
