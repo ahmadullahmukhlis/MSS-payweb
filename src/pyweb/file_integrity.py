@@ -208,3 +208,64 @@ def digest_ranges(path,ranges,*,maximum=1000,algorithm="sha256"):
     if len(selected)>maximum:
         raise ValueError("Too many ranges")
     return tuple(digest_range(path,offset,length,algorithm=algorithm) for offset,length in selected)
+
+def validate_relative_manifest(manifest):
+    import re
+    from .filesystem_paths import path_inventory
+    if not isinstance(manifest,dict) or len(manifest)>1000: raise ValueError('Invalid manifest')
+    if tuple(manifest)!=path_inventory(manifest): raise ValueError('Noncanonical path')
+    for row in manifest.values():
+        if not isinstance(row,dict) or set(row)!={'size','sha256'} or type(row['size']) is not int or row['size']<0 or not isinstance(row['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',row['sha256']): raise ValueError('Invalid manifest entry')
+    return {k:dict(v) for k,v in manifest.items()}
+
+def relative_manifest_size(manifest):
+    return sum(row['size'] for row in validate_relative_manifest(manifest).values())
+
+def manifest_select(manifest,names):
+    rows=validate_relative_manifest(manifest)
+    from .filesystem_paths import path_inventory
+    return {name:rows[name] for name in path_inventory(names)}
+
+def manifest_require_budget(manifest,maximum):
+    if type(maximum) is not int or maximum<0 or relative_manifest_size(manifest)>maximum: raise ValueError('Manifest exceeds budget')
+    return validate_relative_manifest(manifest)
+
+def manifest_merge(*manifests):
+    result={}
+    for manifest in manifests:
+        rows=validate_relative_manifest(manifest)
+        if any(k in result and result[k]!=v for k,v in rows.items()): raise ValueError('Conflicting manifest entry')
+        result.update(rows)
+    return validate_relative_manifest(result)
+
+def manifest_verify_digest(manifest,expected):
+    return _matches(manifest_digest(validate_relative_manifest(manifest)),expected)
+
+def require_relative_manifest(root,manifest,*,maximum_bytes=10485760):
+    rows=manifest_require_budget(manifest,maximum_bytes)
+    if not verify_relative_manifest(root,rows,maximum_bytes=maximum_bytes): raise ValueError('Manifest verification failed')
+    return rows
+
+def manifest_changed_files(root,manifest,*,maximum_bytes=10485760):
+    from .filesystem_paths import resolve_under
+    rows=manifest_require_budget(manifest,maximum_bytes); remaining=maximum_bytes; changed=[]
+    for path,entry in rows.items():
+        try:
+            digest,size=digest_file_limited(resolve_under(root,path),remaining)
+            remaining-=size
+            if size!=entry['size'] or not _matches(digest,entry['sha256']): changed.append(path)
+        except (OSError,ValueError): changed.append(path)
+    return tuple(changed)
+
+def verify_ranges(path,ranges,expected,*,algorithm='sha256'):
+    if not isinstance(expected,(list,tuple)) or len(expected)>1000: raise ValueError('Invalid digest list')
+    actual=digest_ranges(path,ranges,algorithm=algorithm)
+    return len(actual)==len(expected) and all(_matches(a,b) for a,b in zip(actual,expected))
+
+def read_manifest_file(root,manifest,name,*,maximum=1048576):
+    from .filesystem_paths import resolve_under
+    entry=validate_relative_manifest(manifest)[name]
+    if type(maximum) is not int or maximum<0 or entry['size']>maximum: raise ValueError('File exceeds budget')
+    data=read_verified(resolve_under(root,name),entry['sha256'],maximum=maximum)
+    if len(data)!=entry['size']: raise ValueError('File size mismatch')
+    return data
