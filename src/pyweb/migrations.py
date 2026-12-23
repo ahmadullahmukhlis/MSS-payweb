@@ -245,3 +245,8 @@ class Migrator:
         if not report["ready"]:
             raise ValueError("Migration release is not ready")
         return report
+
+    def preview_sql(self, names, **options):
+        """Render SQL for explicit trusted migration files without a connection."""
+        from .migration_sql_preview import preview_sql
+        return preview_sql(self, names, **options)
