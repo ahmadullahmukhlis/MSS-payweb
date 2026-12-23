@@ -112,3 +112,77 @@ def read_exact_range(stream,span,maximum=1048576):
 def download_headers(size,filename,span=None,*,inline=False):
     headers=full_headers(size) if span is None else range_headers(validate_span(span,size),size)
     return {**headers,"Content-Disposition":disposition(filename,inline)}
+
+
+def _checked_span(span):
+    if not isinstance(span,ByteRange) or type(span.start) is not int or type(span.end) is not int or not 0<=span.start<=span.end:
+        raise ValueError("Invalid byte span")
+    return span
+
+def range_adjacent(left,right):
+    _checked_span(left);_checked_span(right)
+    return left.end+1==right.start or right.end+1==left.start
+
+def range_merge(left,right):
+    _checked_span(left);_checked_span(right)
+    if not range_adjacent(left,right) and range_intersection(left,right) is None:
+        raise ValueError("Disjoint ranges")
+    return ByteRange(min(left.start,right.start),max(left.end,right.end))
+
+def normalize_ranges(spans,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000:
+        raise ValueError("Invalid range budget")
+    selected=tuple(islice(spans,maximum+1))
+    if len(selected)>maximum:
+        raise ValueError("Too many ranges")
+    result=[]
+    for span in sorted(map(_checked_span,selected),key=lambda x:(x.start,x.end)):
+        if result and (range_intersection(result[-1],span) or range_adjacent(result[-1],span)):
+            result[-1]=range_merge(result[-1],span)
+        else:
+            result.append(span)
+    return tuple(result)
+
+def missing_ranges(spans,size,*,maximum=100):
+    if type(size) is not int or size<0:
+        raise ValueError("Invalid size")
+    result=[];offset=0
+    for span in normalize_ranges(spans,maximum=maximum):
+        validate_span(span,size)
+        if span.start>offset:
+            result.append(ByteRange(offset,span.start-1))
+        offset=span.end+1
+    if offset<size: result.append(ByteRange(offset,size-1))
+    return tuple(result)
+
+def range_coverage(spans,size,*,maximum=100):
+    missing=missing_ranges(spans,size,maximum=maximum)
+    return size-sum(span.length for span in missing)
+
+def range_complete(spans,size,*,maximum=100):
+    return not missing_ranges(spans,size,maximum=maximum)
+
+def range_for_offset(size,offset,maximum):
+    if type(size) is not int or type(offset) is not int or type(maximum) is not int or not 0<=offset<=size or maximum<1:
+        raise ValueError("Invalid range plan")
+    return ByteRange(offset,min(size-1,offset+maximum-1)) if offset<size else None
+
+def range_transfer_plan(size,chunk_size,*,maximum=1000):
+    if type(size) is not int or size<0 or type(chunk_size) is not int or chunk_size<1 or type(maximum) is not int or not 1<=maximum<=10000 or (size+chunk_size-1)//chunk_size>maximum:
+        raise ValueError("Invalid transfer plan")
+    return tuple(ByteRange(start,min(start+chunk_size-1,size-1)) for start in range(0,size,chunk_size))
+
+def validate_range_response(header,expected,size,body_length):
+    span,total=parse_content_range(header)
+    if type(body_length) is not int or body_length!=span.length or span!=validate_span(expected,size) or total!=size:
+        raise ValueError("Partial response does not match request")
+    return span
+
+def range_resume_plan(spans,size,chunk_size,*,maximum=1000):
+    if type(chunk_size) is not int or chunk_size<1 or type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid resume plan")
+    missing=missing_ranges(spans,size,maximum=min(maximum,1000))
+    if sum((s.length+chunk_size-1)//chunk_size for s in missing)>maximum:
+        raise ValueError("Too many planned ranges")
+    return tuple(ByteRange(start,min(s.end,start+chunk_size-1)) for s in missing for start in range(s.start,s.end+1,chunk_size))
