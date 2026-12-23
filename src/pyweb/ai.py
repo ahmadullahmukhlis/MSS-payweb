@@ -102,6 +102,96 @@ class VectorIndex:
                     yield {'id':key,'text':text,'score':score}
         return heapq.nlargest(limit,candidates(),key=lambda x:x['score'])
 
+
+    def local_record(self,key):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not 1<=len(key)<=180:
+            raise ValueError("Invalid record key")
+        row=self.items.get(key)
+        return None if row is None else {"id":key,"vector":list(row[0]),"text":row[1]}
+
+    def local_records(self,keys):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        return {k:self.local_record(k) for k in keys}
+
+    def local_keys(self,*,limit=500):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        from itertools import islice
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid key budget")
+        return tuple(islice(self.items,limit))
+
+    def local_remove_many(self,keys):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        return sum(self.items.pop(k,None) is not None for k in keys)
+
+    def local_replace_text(self,key,text):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not key or not isinstance(text,str) or len(text)>100000:
+            raise ValueError("Invalid record")
+        if key not in self.items:
+            return False
+        self.items[key]=(self.items[key][0],text)
+        return True
+
+    def local_replace_vector(self,key,vector):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        normalized=self.normalize(vector)
+        if not isinstance(key,str) or not key:
+            raise ValueError("Invalid key")
+        if key not in self.items:
+            return False
+        self.items[key]=(normalized,self.items[key][1])
+        return True
+
+    def cosine_similarity(self,left,right):
+        a,b=self.normalize(left),self.normalize(right)
+        return max(-1.0,min(1.0,math.fsum(x*y for x,y in zip(a,b))))
+
+    def local_search_selected(self,vector,keys,*,limit=5,min_score=None):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if type(limit) is not int or not 1<=limit<=100 or min_score is not None and (type(min_score) not in (int,float) or not -1<=min_score<=1):
+            raise ValueError("Invalid search options")
+        selected=self.local_records(keys)
+        normalized=self.normalize(vector)
+        hits=[]
+        for key,row in selected.items():
+            if row is not None:
+                score=max(-1.0,min(1.0,math.fsum(a*b for a,b in zip(normalized,row["vector"]))))
+                if min_score is None or score>=min_score:
+                    hits.append({"id":key,"text":row["text"],"score":score})
+        return sorted(hits,key=lambda h:(-h["score"],h["id"]))[:limit]
+
+    def local_search_record(self,key,*,limit=5,min_score=None):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if type(limit) is not int or not 1<=limit<=9999:
+            raise ValueError("Invalid limit")
+        row=self.local_record(key)
+        if row is None:
+            raise KeyError(key)
+        return [hit for hit in self.search(row["vector"],limit+1,min_score=min_score) if hit["id"]!=key][:limit]
+
+    def local_clone(self):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        from copy import deepcopy
+        index=VectorIndex(self.dimensions)
+        index.items=deepcopy(self.items)
+        return index
+
+
 class RAG:
     def __init__(self,provider,index): self.provider=provider; self.index=index
     def add(self,key,text): self.index.put(key,self.provider.embed(text),text)
