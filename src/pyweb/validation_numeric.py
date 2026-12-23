@@ -115,3 +115,65 @@ def bounded_exact_number(value,*,maximum_digits=1000,maximum_exponent=1000):
     d=number(value)
     if len(d.as_tuple().digits)>maximum_digits or abs(d.as_tuple().exponent)>maximum_exponent: raise ValueError('Numeric budget exceeded')
     return d
+
+
+def decimal_digit_count(value):
+    return len(bounded_exact_number(value).as_tuple().digits)
+
+def whole_digit_count(value):
+    d=bounded_exact_number(value)
+    return max(1,d.adjusted()+1) if d else 1
+
+def integer_multiple_between(value,step,lower,upper):
+    return integral(value) and in_interval(value,lower,upper) and multiple_of(value,step)
+
+def decimal_grid_contains(value,origin,step,lower,upper):
+    from fractions import Fraction
+    x,o,s,a,b=map(bounded_exact_number,(value,origin,step,lower,upper))
+    if s<=0 or a>b: raise ValueError("Invalid numeric grid")
+    return a<=x<=b and ((Fraction(x)-Fraction(o))/Fraction(s)).denominator==1
+
+def ratio_between(numerator,denominator,lower,upper):
+    from fractions import Fraction
+    n,d,a,b=map(bounded_exact_number,(numerator,denominator,lower,upper))
+    if not d or a>b: raise ValueError("Invalid ratio interval")
+    return Fraction(a)<=Fraction(n)/Fraction(d)<=Fraction(b)
+
+def exact_sum_between(values,lower,upper,*,maximum=1000):
+    from itertools import islice
+    from fractions import Fraction
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid item budget")
+    items=tuple(islice(values,maximum+1))
+    if len(items)>maximum: raise ValueError("Numeric budget exceeded")
+    a,b=map(bounded_exact_number,(lower,upper))
+    if a>b: raise ValueError("Invalid interval")
+    total=sum((Fraction(bounded_exact_number(v)) for v in items),Fraction(0))
+    return Fraction(a)<=total<=Fraction(b)
+
+def exact_difference_between(left,right,lower,upper):
+    from fractions import Fraction
+    a,b,l,h=map(bounded_exact_number,(left,right,lower,upper))
+    if l>h: raise ValueError("Invalid interval")
+    return Fraction(l)<=Fraction(a)-Fraction(b)<=Fraction(h)
+
+def exact_product_between(left,right,lower,upper):
+    from fractions import Fraction
+    a,b,l,h=map(bounded_exact_number,(left,right,lower,upper))
+    if l>h: raise ValueError("Invalid interval")
+    return Fraction(l)<=Fraction(a)*Fraction(b)<=Fraction(h)
+
+def relative_error_within(value,reference,tolerance):
+    from fractions import Fraction
+    x,r,t=map(Fraction,map(bounded_exact_number,(value,reference,tolerance)))
+    if t<0 or not r: raise ValueError("Invalid relative error reference")
+    return abs(x-r)<=abs(r)*t
+
+def monotonic_numbers(values,*,strict=False,descending=False,maximum=1000):
+    from itertools import islice,pairwise
+    if type(strict) is not bool or type(descending) is not bool or type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid monotonic policy")
+    rows=tuple(islice(values,maximum+1))
+    if len(rows)>maximum: raise ValueError("Numeric budget exceeded")
+    numbers=tuple(map(bounded_exact_number,rows))
+    if descending: return all(a>b if strict else a>=b for a,b in pairwise(numbers))
+    return all(a<b if strict else a<=b for a,b in pairwise(numbers))
