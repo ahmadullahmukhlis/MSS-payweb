@@ -368,6 +368,81 @@ class Factory:
 
 
 
+
+    def raw_indexed(self, count, callback):
+        from collections.abc import Mapping
+        from .orm_tools import sync_call
+        if type(count) is not int or not 1<=count<=500 or not callable(callback):
+            raise ValueError("Invalid indexed factory")
+        result=[]
+        for index in range(count):
+            state=sync_call(callback,index)
+            if not isinstance(state,Mapping) or any(not isinstance(k,str) for k in state):
+                raise ValueError("Invalid indexed state")
+            result.append(self.raw(**state))
+        return result
+
+    def make_indexed(self, count, callback):
+        return [self.model(**row) for row in self.raw_indexed(count,callback)]
+
+    def create_indexed(self, session, count, callback):
+        objects=self.make_indexed(count,callback)
+        session.add_all(objects)
+        session.flush()
+        return objects
+
+    def require_fields(self, *fields):
+        if not fields or any(not isinstance(k,str) or not k for k in fields):
+            raise ValueError("Invalid required fields")
+        def validate(row):
+            if not set(fields)<=row.keys():
+                raise ValueError("Missing required factory fields")
+            return row
+        return self.transform(validate)
+
+    def validate_with(self, validator):
+        from .validation import Validator
+        if not isinstance(validator,Validator):
+            raise TypeError("Expected Validator")
+        return self.transform(validator.validate)
+
+    def map_field(self, field, callback):
+        from .orm_tools import sync_call
+        if not isinstance(field,str) or not field or not callable(callback):
+            raise ValueError("Invalid field mapping")
+        def transform(row):
+            if field not in row:
+                raise KeyError(field)
+            return {**row,field:sync_call(callback,row[field])}
+        return self.transform(transform)
+
+    def rename_field(self, source, destination):
+        if not isinstance(source,str) or not source or not isinstance(destination,str) or not destination or source==destination:
+            raise ValueError("Invalid field rename")
+        def transform(row):
+            if source not in row or destination in row:
+                raise ValueError("Invalid factory field rename")
+            return {destination if k==source else k:v for k,v in row.items()}
+        return self.transform(transform)
+
+    def raw_repeating(self, count, states):
+        if type(count) is not int or not 1<=count<=500 or not isinstance(states,(list,tuple)) or not 1<=len(states)<=500:
+            raise ValueError("Invalid repeated sequence")
+        return self.raw_sequence([states[i%len(states)] for i in range(count)])
+
+    def make_for_each(self, values, callback):
+        from .orm_tools import sync_call
+        if not isinstance(values,(list,tuple)) or not 1<=len(values)<=500 or not callable(callback):
+            raise ValueError("Invalid fixture source")
+        return self.make_indexed(len(values),lambda i:sync_call(callback,values[i]))
+
+    def create_for_each(self, session, values, callback):
+        objects=self.make_for_each(values,callback)
+        session.add_all(objects)
+        session.flush()
+        return objects
+
+
 class Metrics:
     """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
     def __init__(self,max_routes=1000): self.values={}; self.max_routes=max_routes; self.lock=threading.Lock()
