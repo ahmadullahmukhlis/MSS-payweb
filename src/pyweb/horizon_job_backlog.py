@@ -35,3 +35,52 @@ def backlog_summary(queue,actor,names,authorize,*,now=None,min_due_age=0):
     delayed=[r["name"] for r in rows if r["oldest_due_seconds"] is not None and r["oldest_due_seconds"]>=min_due_age]
     return {"jobs":rows,"totals":{k:sum(r[k] for r in rows) for k in ("pending","waiting","running","failed","due")},
             "oldest_due_seconds":max(ages,default=None),"delayed_handlers":delayed}
+
+def backlog_validate(rows):
+    if not isinstance(rows,(list,tuple)) or len(rows)>100: raise ValueError("Invalid backlog")
+    names=set();result=[]
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"name","pending","waiting","running","failed","due","oldest_due_seconds"} or not isinstance(row["name"],str) or not row["name"] or row["name"] in names or any(type(row[k]) is not int or row[k]<0 for k in ("pending","waiting","running","failed","due")) or row["due"]>row["pending"]: raise ValueError("Invalid backlog row")
+        age=row["oldest_due_seconds"]
+        if (age is None)!=(row["due"]==0) or age is not None and (type(age) is not int or age<0): raise ValueError("Invalid age")
+        names.add(row["name"]);result.append(dict(row))
+    return tuple(result)
+
+def backlog_totals(rows):
+    rows=backlog_validate(rows)
+    return {k:sum(r[k] for r in rows) for k in ("pending","waiting","running","failed","due")}
+
+def backlog_due_ratio(rows):
+    total=backlog_totals(rows)
+    return total["due"]/total["pending"] if total["pending"] else None
+
+def backlog_oldest(rows):
+    return max((r["oldest_due_seconds"] for r in backlog_validate(rows) if r["oldest_due_seconds"] is not None),default=None)
+
+def backlog_overdue_handlers(rows,*,minimum_age):
+    if type(minimum_age) is not int or minimum_age<0: raise ValueError("Invalid age")
+    return tuple(r["name"] for r in backlog_validate(rows) if r["oldest_due_seconds"] is not None and r["oldest_due_seconds"]>=minimum_age)
+
+def backlog_capacity(rows,capacities):
+    rows=backlog_validate(rows)
+    if not isinstance(capacities,dict) or capacities.keys()!={r["name"] for r in rows} or any(type(v) is not int or v<0 for v in capacities.values()): raise ValueError("Invalid capacities")
+    return {r["name"]:{"due":r["due"],"capacity":capacities[r["name"]],"excess":max(0,r["due"]-capacities[r["name"]])} for r in rows}
+
+def backlog_changes(before,after):
+    a,b=({r["name"]:r for r in backlog_validate(rows)} for rows in (before,after))
+    if a.keys()!=b.keys(): raise ValueError("Scope mismatch")
+    return {n:{k:b[n][k]-a[n][k] for k in ("pending","waiting","running","failed","due")} for n in a}
+
+def backlog_rank(rows,*,field='due'):
+    if field not in ("pending","waiting","running","failed","due"): raise ValueError("Invalid ranking field")
+    return tuple(r["name"] for r in sorted(backlog_validate(rows),key=lambda r:(-r[field],r["name"])))
+
+def backlog_readiness(rows,*,max_due,max_failed,max_age):
+    if any(type(v) is not int or v<0 for v in (max_due,max_failed,max_age)): raise ValueError("Invalid limits")
+    rows=backlog_validate(rows);total=backlog_totals(rows);age=backlog_oldest(rows)
+    return {"ready":total["due"]<=max_due and total["failed"]<=max_failed and (age is None or age<=max_age),"totals":total,"oldest":age}
+
+def require_backlog_ready(rows,**limits):
+    report=backlog_readiness(rows,**limits)
+    if not report["ready"]: raise RuntimeError("Queue backlog exceeds policy")
+    return report
