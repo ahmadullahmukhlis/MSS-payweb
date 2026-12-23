@@ -29,11 +29,11 @@ def main(root,kit):
             page.get_by_role('button',name='Create an account').click()
             page.get_by_label('Email address',exact=True).fill('browser@example.org');page.get_by_label('Password',exact=True).fill('browser-test-password-123')
             page.get_by_role('button',name='Create account',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for();page.get_by_text('Signed in as browser@example.org').wait_for()
-            page.get_by_role('button',name='Open dynamic form').click();expect(page.get_by_role('dialog')).to_be_visible();page.get_by_role('button',name='Close',exact=True).click();page.get_by_role('button',name='Sign out',exact=True).click();expect(page.locator('.mss-status')).to_have_text('Signed out')
+            expect(page.locator('mss-table')).to_be_visible();expect(page.locator('mss-workspace select').filter(has=page.locator('option[value="fa"]'))).to_have_count(0);page.get_by_role('button',name='Sign out',exact=True).click();expect(page.locator('.mss-status')).to_have_text('Signed out')
             # The kit may retain registration mode following logout.
             switch=page.get_by_role('button',name='Back to sign in')
             if switch.is_visible():switch.click()
-            page.get_by_label('Email').fill('browser@example.org');page.get_by_label('Password').fill('browser-test-password-123')
+            page.get_by_label('Email address',exact=True).fill('browser@example.org');page.get_by_label('Password',exact=True).fill('browser-test-password-123')
             page.get_by_role('button',name='Sign in',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for()
             page.get_by_role('button',name='Sign out',exact=True).click();expect(page.locator('.mss-status')).to_have_text('Signed out');browser.close()
         print('PASS:',kit,'health, registration, dashboard, logout, login')
