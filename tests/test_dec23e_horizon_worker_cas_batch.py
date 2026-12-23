@@ -9,7 +9,8 @@ def allow(*args): return True
 
 @pytest.fixture
 def db():
-    engine=create_engine("sqlite://")
+    from sqlalchemy.pool import StaticPool
+    engine=create_engine("sqlite://",poolclass=StaticPool,connect_args={"check_same_thread":False})
     Worker.__table__.create(engine)
     class DB:
         @contextmanager
