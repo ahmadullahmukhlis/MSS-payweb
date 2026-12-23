@@ -120,3 +120,77 @@ class Migrator:
     def upgrade(self,steps=None):return self._apply(False,steps)
     def rollback_steps(self,steps=1):return self._apply(True,steps)
     def rollback(self):return bool(self.rollback_steps())
+
+    def ledger_snapshot(self):
+        """Read file and ledger inventory under a single migration lock."""
+        with self.locked() as connection:
+            self.table.create(connection, checkfirst=True)
+            files = tuple(path.name for path in self.files())
+            applied = tuple(connection.scalars(select(self.table.c.name).order_by(self.table.c.name)))
+            if self.db.engine.dialect.name != 'sqlite':
+                connection.commit()
+        known, done = set(files), set(applied)
+        return {"files": files, "applied": applied,
+                "pending": tuple(name for name in files if name not in done),
+                "missing": tuple(name for name in applied if name not in known)}
+
+    def migration_exists(self, name):
+        return any(path.name == name for path in self.files())
+
+    def migration_path(self, name):
+        """Resolve an inventoried migration, rejecting paths outside the root."""
+        for path in self.files():
+            if path.name == name and path.resolve().is_relative_to(self.root.resolve()):
+                return path
+        raise KeyError("Unknown migration")
+
+    def migration_source(self, name, *, maximum=1048576):
+        if type(maximum) is not int or not 1 <= maximum <= 10485760:
+            raise ValueError("Invalid source budget")
+        with self.migration_path(name).open("rb") as source:
+            data = source.read(maximum + 1)
+        if len(data) > maximum:
+            raise ValueError("Migration source budget exceeded")
+        return data
+
+    def migration_digest(self, name, *, maximum=1048576):
+        import hashlib
+        return hashlib.sha256(self.migration_source(name, maximum=maximum)).hexdigest()
+
+    def migration_syntax_valid(self, name, *, maximum=1048576):
+        try:
+            compile(self.migration_source(name, maximum=maximum), name, "exec")
+        except SyntaxError:
+            return False
+        return True
+
+    def migration_entrypoints(self, name, *, maximum=1048576):
+        """Inspect top-level synchronous declarations without importing a migration."""
+        import ast
+        module = ast.parse(self.migration_source(name, maximum=maximum), filename=name)
+        return tuple(node.name for node in module.body
+                     if isinstance(node, ast.FunctionDef) and node.name in ("upgrade", "downgrade"))
+
+    def migration_source_inventory(self, *, maximum_files=1000, maximum=1048576):
+        if type(maximum_files) is not int or not 1 <= maximum_files <= 10000:
+            raise ValueError("Invalid file budget")
+        files = self.files()
+        if len(files) > maximum_files:
+            raise ValueError("Migration inventory budget exceeded")
+        return {path.name: self.migration_digest(path.name, maximum=maximum) for path in files}
+
+    def ledger_consistent(self):
+        snapshot = self.ledger_snapshot()
+        return not snapshot["missing"]
+
+    def migration_preflight(self, *, maximum_files=1000, maximum=1048576):
+        snapshot = self.ledger_snapshot()
+        digests = self.migration_source_inventory(maximum_files=maximum_files, maximum=maximum)
+        invalid = []
+        for name in digests:
+            if (not self.migration_syntax_valid(name, maximum=maximum) or
+                sorted(self.migration_entrypoints(name, maximum=maximum)) != ["downgrade", "upgrade"]):
+                invalid.append(name)
+        return {"ready": not (snapshot["missing"] or invalid),
+                "missing": snapshot["missing"], "invalid": tuple(invalid),
+                "digests": digests, "pending": snapshot["pending"]}
