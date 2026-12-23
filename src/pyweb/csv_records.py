@@ -149,3 +149,98 @@ def reorder_columns(records, columns):
 
 def csv_byte_size(records, header, *, delimiter=","):
     return len(write_records(records, header, delimiter=delimiter).encode("utf-8"))
+
+
+def iter_csv_rows(stream, *, delimiter=",", maximum_rows=100000):
+    """Yield CSV records without loading the entire stream."""
+    if type(maximum_rows) is not int or not 0 <= maximum_rows <= 1000000:
+        raise ValueError("Invalid row budget")
+    for index, row in enumerate(csv.reader(stream, delimiter=delimiter, strict=True)):
+        if index >= maximum_rows:
+            raise ValueError("CSV row budget exceeded")
+        yield row
+
+
+def iter_csv_records(stream, *, delimiter=",", maximum_records=100000):
+    if type(maximum_records) is not int or not 0 <= maximum_records < 1000000:
+        raise ValueError("Invalid record budget")
+    rows = iter_csv_rows(stream, delimiter=delimiter, maximum_rows=maximum_records + 1)
+    first = next(rows, None)
+    if first is None:
+        return
+    header = validate_header(first)
+    for row in rows:
+        if len(row) != len(header):
+            raise ValueError("CSV record width mismatch")
+        yield dict(zip(header, row, strict=True))
+
+
+def csv_record_batches(stream, size, *, delimiter=",", maximum_records=100000):
+    from .batch_chunks import chunks
+    return chunks(iter_csv_records(stream, delimiter=delimiter, maximum_records=maximum_records), size)
+
+
+def csv_write_stream(stream, records, header, *, delimiter=",", maximum_records=100000):
+    if type(maximum_records) is not int or not 0 <= maximum_records <= 1000000:
+        raise ValueError("Invalid record budget")
+    header = validate_header(header)
+    writer = csv.writer(stream, delimiter=delimiter, lineterminator="\r\n")
+    writer.writerow(header)
+    count = 0
+    for row in records:
+        if count >= maximum_records:
+            raise ValueError("CSV record budget exceeded")
+        writer.writerow([row[key] for key in header])
+        count += 1
+    return count
+
+
+def csv_safe_write_stream(stream, records, header, *, delimiter=",", maximum_records=100000):
+    header = validate_header(header)
+    safe_header = validate_header(spreadsheet_safe(key) for key in header)
+    rows = ({safe: spreadsheet_safe(row[key]) for key, safe in zip(header, safe_header)} for row in records)
+    return csv_write_stream(stream, rows, safe_header, delimiter=delimiter, maximum_records=maximum_records)
+
+
+def csv_stream_count(stream, *, delimiter=",", maximum_records=100000):
+    return sum(1 for _ in iter_csv_records(stream, delimiter=delimiter, maximum_records=maximum_records))
+
+
+def csv_stream_header(stream, *, delimiter=","):
+    first = next(csv.reader(stream, delimiter=delimiter, strict=True), None)
+    if first is None:
+        raise ValueError("Missing CSV header")
+    return validate_header(first)
+
+
+def csv_stream_project(source, target, columns, *, delimiter=",", maximum_records=100000):
+    columns = validate_header(columns)
+    return csv_write_stream(target, iter_csv_records(source, delimiter=delimiter, maximum_records=maximum_records), columns, delimiter=delimiter, maximum_records=maximum_records)
+
+
+def csv_stream_validate(stream, predicate, *, delimiter=",", maximum_records=100000):
+    if not callable(predicate):
+        raise TypeError("Expected predicate")
+    from .orm_tools import sync_call
+    rejected = []
+    for index, row in enumerate(iter_csv_records(stream, delimiter=delimiter, maximum_records=maximum_records), 1):
+        result = sync_call(predicate, row)
+        if type(result) is not bool:
+            raise TypeError("Expected boolean validation result")
+        if not result:
+            rejected.append(index)
+    return tuple(rejected)
+
+
+def csv_stream_filter(source, target, header, predicate, *, delimiter=",", maximum_records=100000):
+    if not callable(predicate):
+        raise TypeError("Expected predicate")
+    from .orm_tools import sync_call
+    def accepted():
+        for row in iter_csv_records(source, delimiter=delimiter, maximum_records=maximum_records):
+            decision = sync_call(predicate, row)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean predicate")
+            if decision:
+                yield row
+    return csv_write_stream(target, accepted(), header, delimiter=delimiter, maximum_records=maximum_records)
