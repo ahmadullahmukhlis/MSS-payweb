@@ -45,3 +45,37 @@ class Query:
         return result[0] if result else None
     def exists(self):
         return self.first() is not None
+
+    def where_equal(self,field,value):
+        return self.where(field,'eq',value)
+
+    def where_not_equal(self,field,value):
+        return self.where(field,'ne',value)
+
+    def where_in(self,field,values):
+        return self.where(field,'in',values)
+
+    def where_between(self,field,lower,upper):
+        if type(lower) is not type(upper) or lower>upper:raise ValueError('Invalid range')
+        return self.where(field,'gte',lower).where(field,'lte',upper)
+
+    def where_all(self,clauses):
+        if not isinstance(clauses,(tuple,list)) or len(clauses)>16:raise ValueError('Invalid clauses')
+        return Query(self.store,(*self.filters,*tuple(clauses)))
+
+    def without_field(self,field):
+        if field not in self.store.fields:raise ValueError('Unknown field')
+        return Query(self.store,tuple(c for c in self.filters if c[0]!=field))
+
+    def clear_filters(self):
+        return Query(self.store)
+
+    def filter_fields(self):
+        return tuple(dict.fromkeys(c[0] for c in self.filters))
+
+    def count_matches(self):
+        return self.store.collection.count_documents(self.predicate())
+
+    def combine(self,other):
+        if not isinstance(other,Query) or other.store is not self.store:raise ValueError('Queries must share the same repository')
+        return Query(self.store,(*self.filters,*other.filters))
