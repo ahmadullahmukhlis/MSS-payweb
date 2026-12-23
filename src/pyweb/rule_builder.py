@@ -82,3 +82,65 @@ class Rules:
         rule=_rule(rule)
         if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid object budget')
         return Rule(lambda v,d:isinstance(v,Mapping) and len(v)<=maximum and all(_check(rule,item,d) for item in v.values()),'Invalid object value.')
+
+    @staticmethod
+    def negate(rule):
+        rule = _rule(rule)
+        return Rule(lambda v, d: not _check(rule, v, d), "Condition must not pass.")
+
+    @staticmethod
+    def exactly_one(*rules):
+        selected = _rules(rules)
+        return Rule(lambda v, d: sum(_check(r, v, d) for r in selected) == 1, "Exactly one condition must pass.")
+
+    @staticmethod
+    def nullable(rule):
+        rule = _rule(rule)
+        return Rule(lambda v, d: v is None or _check(rule, v, d), "Invalid non-null value.")
+
+    @staticmethod
+    def same_as(field):
+        if not isinstance(field, str) or not field:
+            raise ValueError("Expected field name")
+        return Rule(lambda v, d: field in d and _equal(v, d[field]), "Values must match.")
+
+    @staticmethod
+    def different_from(field):
+        if not isinstance(field, str) or not field:
+            raise ValueError("Expected field name")
+        return Rule(lambda v, d: field in d and not _equal(v, d[field]), "Values must differ.")
+
+    @staticmethod
+    def text_length(minimum, maximum):
+        if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 65536:
+            raise ValueError("Invalid text bounds")
+        return Rule(lambda v, d: isinstance(v, str) and minimum <= len(v) <= maximum, "Invalid text length.")
+
+    @staticmethod
+    def array_length(minimum, maximum):
+        if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 10000:
+            raise ValueError("Invalid array bounds")
+        return Rule(lambda v, d: isinstance(v, list) and minimum <= len(v) <= maximum, "Invalid array length.")
+
+    @staticmethod
+    def object_shape(fields, *, allow_extra=False):
+        if not isinstance(fields, Mapping) or len(fields) > 100 or any(not isinstance(k, str) or not k for k in fields) or type(allow_extra) is not bool:
+            raise ValueError("Invalid object shape")
+        selected = {k: _rule(r) for k, r in fields.items()}
+        return Rule(lambda v, d: isinstance(v, Mapping) and set(selected) <= set(v) and (allow_extra or set(v) == set(selected)) and all(_check(r, v[k], d) for k, r in selected.items()), "Invalid object shape.")
+
+    @staticmethod
+    def finite_between(minimum, maximum):
+        import math
+        def finite(x):
+            return type(x) is int or (type(x) is float and math.isfinite(x))
+        if not finite(minimum) or not finite(maximum) or minimum > maximum:
+            raise ValueError("Invalid numeric bounds")
+        return Rule(lambda v, d: finite(v) and minimum <= v <= maximum, "Number outside bounds.")
+
+    @staticmethod
+    def each_key(rule, *, maximum=100):
+        rule = _rule(rule)
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid object budget")
+        return Rule(lambda v, d: isinstance(v, Mapping) and len(v) <= maximum and all(_check(rule, k, d) for k in v), "Invalid object key.")
