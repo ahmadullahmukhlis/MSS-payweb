@@ -510,3 +510,8 @@ class Storage:
             import hashlib
             result[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         return result
+
+    def changes(self, **options):
+        """Create an independent bounded local disk change observer."""
+        from .storage_polling_changes import StorageChanges
+        return StorageChanges(self, **options)

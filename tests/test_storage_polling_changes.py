@@ -54,3 +54,11 @@ def test_async_watch(tmp_path):
         await stream.aclose()
         assert watcher.poll()==()
     asyncio.run(run())
+
+
+def test_disk_integration(tmp_path):
+    disk=Storage(tmp_path)
+    observer=disk.changes(max_entries=10)
+    assert observer.poll()==()
+    disk.put("new",b"x")
+    assert observer.poll()[0].name=="new"
