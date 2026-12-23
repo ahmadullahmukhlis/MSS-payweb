@@ -57,3 +57,52 @@ def require_target(quote,minimum):
 def quote_difference(quote,actual_minor):
     if type(actual_minor) is not int or not verify_quote(quote):raise ValueError("Invalid reconciliation")
     return actual_minor-quote["target_minor"]
+
+def quote_with_expiry(quote,issued_at,expires_at):
+    if not verify_quote(quote) or type(issued_at) is not int or type(expires_at) is not int or not 0<=issued_at<expires_at<=2**63-1: raise ValueError("Invalid quote lifetime")
+    return {"quote":dict(quote),"issued_at":issued_at,"expires_at":expires_at}
+
+def quote_is_valid_at(document,now):
+    if not isinstance(document,dict) or set(document)!={"quote","issued_at","expires_at"} or type(now) is not int or now<0: raise ValueError("Invalid quote document")
+    row=quote_with_expiry(**document)
+    return row["issued_at"]<=now<row["expires_at"]
+
+def quote_require_valid_at(document,now):
+    if not quote_is_valid_at(document,now): raise ValueError("Quote not valid at requested time")
+    return dict(document["quote"])
+
+def quote_fee_target(quote,fee_minor):
+    if not verify_quote(quote) or type(fee_minor) is not int or not 0<=fee_minor<=quote["target_minor"]: raise ValueError("Invalid fee")
+    return {"gross":quote["target_minor"],"fee":fee_minor,"net":quote["target_minor"]-fee_minor}
+
+def quote_fee_basis_points(quote,basis_points):
+    if not verify_quote(quote) or type(basis_points) is not int or not 0<=basis_points<=10000 or quote["target_minor"]<0: raise ValueError("Invalid fee basis points")
+    with localcontext() as ctx:
+        ctx.prec=100; fee=int((Decimal(quote["target_minor"])*basis_points/10000).quantize(Decimal(1),rounding=ROUND_HALF_EVEN))
+    return quote_fee_target(quote,fee)
+
+def quote_reconcile(quote,actual_minor,*,tolerance=0):
+    if type(tolerance) is not int or tolerance<0: raise ValueError("Invalid tolerance")
+    difference=quote_difference(quote,actual_minor)
+    return {"expected":quote["target_minor"],"actual":actual_minor,"difference":difference,"matched":abs(difference)<=tolerance}
+
+def quote_require_reconciled(quote,actual_minor,**policy):
+    report=quote_reconcile(quote,actual_minor,**policy)
+    if not report["matched"]: raise ValueError("Conversion reconciliation mismatch")
+    return report
+
+def quote_digest(quote):
+    import json,hashlib
+    if not verify_quote(quote): raise ValueError("Invalid quote")
+    return hashlib.sha256(json.dumps(quote,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def quote_verify_digest(quote,digest):
+    import hmac
+    if not isinstance(digest,str) or not hmac.compare_digest(quote_digest(quote),digest): raise ValueError("Quote digest mismatch")
+    return dict(quote)
+
+def quote_best_target(quotes):
+    if not isinstance(quotes,(list,tuple)) or not 1<=len(quotes)<=100 or any(not verify_quote(q) for q in quotes): raise ValueError("Invalid quotes")
+    first=quotes[0]
+    if any(any(q[k]!=first[k] for k in ("source_minor","source_digits","target_digits")) for q in quotes): raise ValueError("Incompatible quotes")
+    return dict(max(quotes,key=lambda q:q["target_minor"]))
