@@ -188,3 +188,87 @@ class Str:
         if type(maximum) is not int or maximum<0: raise ValueError('Invalid byte limit')
         if encoding!='utf-8': raise ValueError('Only UTF-8 supported')
         return value.encode(encoding)[:maximum].decode(encoding,'ignore')
+
+    @staticmethod
+    def pad_left(value, width, fill=' '):
+        """Pad to a code-point width without truncating."""
+        Str._check_padding(width, fill)
+        return value.rjust(width, fill)
+
+    @staticmethod
+    def pad_right(value, width, fill=' '):
+        Str._check_padding(width, fill)
+        return value.ljust(width, fill)
+
+    @staticmethod
+    def pad_both(value, width, fill=' '):
+        Str._check_padding(width, fill)
+        missing = max(0, width - len(value))
+        return fill * (missing // 2) + value + fill * (missing - missing // 2)
+
+    @staticmethod
+    def _check_padding(width, fill):
+        if type(width) is not int or not 0 <= width <= 1_000_000:
+            raise ValueError("Invalid padding width")
+        if not isinstance(fill, str) or len(fill) != 1:
+            raise ValueError("Expected one padding character")
+
+    @staticmethod
+    def repeat(value, count, *, maximum=1_000_000):
+        """Repeat text subject to an explicit output allocation budget."""
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid repeat count")
+        if type(maximum) is not int or not 0 <= maximum <= 1_000_000:
+            raise ValueError("Invalid output budget")
+        if not value or not count:
+            return ''
+        if count > maximum // len(value):
+            raise ValueError("Repeat output budget exceeded")
+        return value * count
+
+    @staticmethod
+    def chop_start(value, prefix):
+        """Remove exactly one matching prefix."""
+        return value.removeprefix(prefix)
+
+    @staticmethod
+    def chop_end(value, suffix):
+        """Remove exactly one matching suffix."""
+        return value.removesuffix(suffix)
+
+    @staticmethod
+    def substr(value, offset, length=None):
+        """Slice code points; negative offsets count from the end."""
+        if type(offset) is not int or (length is not None and
+                (type(length) is not int or length < 0)):
+            raise ValueError("Invalid substring range")
+        start = max(0, len(value) + offset) if offset < 0 else offset
+        return value[start:] if length is None else value[start:start + length]
+
+    @staticmethod
+    def reverse(value):
+        """Reverse Unicode code points (not grapheme clusters)."""
+        return value[::-1]
+
+    @staticmethod
+    def swap(value, replacements):
+        """Replace literal keys simultaneously, preferring the longest match."""
+        from collections.abc import Mapping
+        if not isinstance(replacements, Mapping):
+            raise TypeError("Expected a replacement mapping")
+        if len(replacements) > 1000:
+            raise ValueError("Too many replacements")
+        if any(not isinstance(k, str) or not k or not isinstance(v, str)
+               for k, v in replacements.items()):
+            raise ValueError("Expected nonempty string keys and string values")
+        if not replacements:
+            return value
+        pattern = '|'.join(re.escape(k) for k in sorted(replacements, key=len, reverse=True))
+        return re.sub(pattern, lambda match: replacements[match.group(0)], value)
+
+    @staticmethod
+    def is_blank(value):
+        """Identify empty or Unicode whitespace-only text."""
+        if not isinstance(value, str):
+            raise TypeError("Expected string")
+        return not value or value.isspace()
