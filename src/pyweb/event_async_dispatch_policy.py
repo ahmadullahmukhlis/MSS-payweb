@@ -101,3 +101,65 @@ def async_named_require_ratio(results,minimum):
 
 async def async_named_dispatch_report(listeners,payload,**options):
     return async_named_outcome_report(await async_dispatch_isolated_named(listeners,payload,**options))
+
+def listener_dependencies(listeners,dependencies):
+    rows=async_named_listener_inventory(listeners)
+    if not isinstance(dependencies,dict) or not dependencies.keys()<=rows.keys():raise ValueError('Invalid dependency map')
+    result={}
+    for name in rows:
+        deps=dependencies.get(name,())
+        if not isinstance(deps,(list,tuple)) or len(set(deps))!=len(deps) or name in deps or not set(deps)<=rows.keys():raise ValueError('Invalid dependencies')
+        result[name]=tuple(deps)
+    return result
+
+def listener_layers(listeners,dependencies):
+    graph=listener_dependencies(listeners,dependencies);remaining=set(graph);done=set();layers=[]
+    while remaining:
+        ready=tuple(n for n in graph if n in remaining and set(graph[n])<=done)
+        if not ready:raise ValueError('Cyclic listener dependency')
+        layers.append(ready);done.update(ready);remaining.difference_update(ready)
+    return tuple(layers)
+
+def listener_timeout_policy(seconds):
+    from math import isfinite
+    if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=3600:raise ValueError('Invalid timeout')
+    return seconds
+
+async def invoke_timed_listener(listener,payload,seconds):
+    from copy import deepcopy
+    listener_timeout_policy(seconds)
+    if not inspect.iscoroutinefunction(listener):raise TypeError('Timed listener must be async')
+    return await asyncio.wait_for(listener(deepcopy(payload)),seconds)
+
+async def dispatch_dependency_graph(listeners,payload,dependencies,*,concurrency=4,seconds=30):
+    rows=async_named_listener_inventory(listeners);graph=listener_dependencies(rows,dependencies);layers=listener_layers(rows,graph);listener_timeout_policy(seconds)
+    if type(concurrency) is not int or not 1<=concurrency<=100 or any(not inspect.iscoroutinefunction(fn) for fn in rows.values()):raise ValueError('Invalid async dispatch policy')
+    results={};sem=asyncio.Semaphore(concurrency)
+    async def run(name):
+        async with sem:
+            try:return {'status':'ok','value':await invoke_timed_listener(rows[name],payload,seconds)}
+            except Exception as error:return {'status':'failed','error_type':type(error).__name__}
+    for layer in layers:
+        ready=[]
+        for n in layer:
+            if any(results[d]['status']!='ok' for d in graph[n]):results[n]={'status':'skipped'}
+            else:ready.append(n)
+        outcomes=await asyncio.gather(*(run(n) for n in ready));results.update(zip(ready,outcomes))
+    return {n:results[n] for n in rows}
+
+def dependency_dispatch_summary(results):
+    from collections import Counter
+    return dict(Counter(r['status'] for r in results.values()))
+
+def dependency_dispatch_errors(results):
+    return {k:r['error_type'] for k,r in results.items() if r['status']=='failed'}
+
+def dependency_dispatch_values(results):
+    return {k:r['value'] for k,r in results.items() if r['status']=='ok'}
+
+def dependency_dispatch_require(results):
+    if any(r['status']!='ok' for r in results.values()):raise RuntimeError('Dependency dispatch incomplete')
+    return dependency_dispatch_values(results)
+
+async def dispatch_graph_required(listeners,payload,dependencies,**options):
+    return dependency_dispatch_require(await dispatch_dependency_graph(listeners,payload,dependencies,**options))
