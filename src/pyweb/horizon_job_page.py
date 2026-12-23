@@ -21,3 +21,64 @@ def job_page(queue,actor,names,authorize,*,state="failed",after=0,limit=50,avail
     with queue.db.transaction() as s:rows=s.execute(stmt).all()
     return {"jobs":[dict(zip(("id","name","state","attempts","available","group_id"),row)) for row in rows[:limit]],
             "next_after":rows[limit-1][0] if len(rows)>limit else None}
+
+def validate_job_page(page):
+    if not isinstance(page,dict) or set(page)!={"jobs","next_after"} or not isinstance(page["jobs"],list) or len(page["jobs"])>100: raise ValueError("Invalid page")
+    last=0;result=[]
+    for row in page["jobs"]:
+        if not isinstance(row,dict) or set(row)!={"id","name","state","attempts","available","group_id"} or type(row["id"]) is not int or row["id"]<=last or not isinstance(row["name"],str) or not row["name"] or row["state"] not in ("pending","waiting","running","failed","done","cancelled") or type(row["attempts"]) is not int or row["attempts"]<0 or type(row["available"]) is not int or row["available"]<0 or row["group_id"] is not None and (not isinstance(row["group_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",row["group_id"])): raise ValueError("Invalid job metadata")
+        last=row["id"];result.append(dict(row))
+    cursor=page["next_after"]
+    if cursor is not None and (not result or type(cursor) is not int or cursor!=last): raise ValueError("Invalid cursor")
+    return {"jobs":result,"next_after":cursor}
+
+def job_page_ids(page):
+    return tuple(r["id"] for r in validate_job_page(page)["jobs"])
+
+def job_page_attempts(page):
+    rows=validate_job_page(page)["jobs"]
+    return {"count":len(rows),"total":sum(r["attempts"] for r in rows),"maximum":max((r["attempts"] for r in rows),default=0)}
+
+def job_page_by_name(page):
+    from collections import Counter
+    return dict(Counter(r["name"] for r in validate_job_page(page)["jobs"]))
+
+def job_page_group_inventory(page):
+    from collections import Counter
+    return dict(Counter(r["group_id"] for r in validate_job_page(page)["jobs"] if r["group_id"] is not None))
+
+def job_page_json(page):
+    import json
+    return json.dumps(validate_job_page(page),ensure_ascii=False,allow_nan=False,separators=(",",":"))
+
+def job_page_csv(page):
+    import csv,io
+    rows=validate_job_page(page)["jobs"];stream=io.StringIO(newline="")
+    writer=csv.writer(stream);keys=("id","name","state","attempts","available","group_id");writer.writerow(keys)
+    for r in rows:
+        values=[r[k] for k in keys]
+        values=["'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v for v in values]
+        writer.writerow(values)
+    return stream.getvalue()
+
+def iter_job_pages(queue,actor,names,authorize,*,maximum_pages=10,**options):
+    if type(maximum_pages) is not int or not 1<=maximum_pages<=100: raise ValueError("Invalid page budget")
+    after=options.pop("after",0)
+    for _ in range(maximum_pages):
+        page=validate_job_page(job_page(queue,actor,names,authorize,after=after,**options))
+        if any(row["id"]<=after for row in page["jobs"]): raise RuntimeError("Nonadvancing job page")
+        yield page
+        after=page["next_after"]
+        if after is None: return
+
+def collect_job_inventory(queue,actor,names,authorize,*,maximum_pages=10,**options):
+    rows=[];cursor=None
+    for page in iter_job_pages(queue,actor,names,authorize,maximum_pages=maximum_pages,**options):
+        rows.extend(page["jobs"]);cursor=page["next_after"]
+    return {"jobs":rows,"next_after":cursor,"complete":cursor is None}
+
+def job_inventory_summary(inventory):
+    from collections import Counter
+    if not isinstance(inventory,dict) or set(inventory)!={"jobs","next_after","complete"} or not isinstance(inventory["jobs"],list) or len(inventory["jobs"])>10000 or type(inventory["complete"]) is not bool: raise ValueError("Invalid inventory")
+    rows=inventory["jobs"]
+    return {"count":len(rows),"states":dict(Counter(r["state"] for r in rows)),"complete":inventory["complete"]}
