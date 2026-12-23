@@ -70,3 +70,59 @@ class ObserverRegistry:
         self.register(name,model,observer)
         try: yield self
         finally: self.remove(name)
+
+    def phases_for(self, name):
+        with self._lock:
+            return self._entries[_name(name)][1]
+
+    def model_for(self, name):
+        with self._lock:
+            return self._entries[_name(name)][0]
+
+    def names_for_phase(self, phase, *, model=None):
+        if phase not in _PHASES:
+            raise ValueError("Unknown observer phase")
+        with self._lock:
+            return tuple(name for name, (m, phases, _) in self._entries.items()
+                         if phase in phases and (model is None or m is model))
+
+    def count_for(self, model):
+        return len(self.names_for(model))
+
+    def has_phase(self, name, phase):
+        if phase not in _PHASES:
+            raise ValueError("Unknown observer phase")
+        return phase in self.phases_for(name)
+
+    def missing(self, *names):
+        checked = tuple(dict.fromkeys(map(_name, names)))
+        with self._lock:
+            return tuple(name for name in checked if name not in self._entries)
+
+    def remove_many(self, *names):
+        checked = tuple(dict.fromkeys(map(_name, names)))
+        with self._lock:
+            return sum(self.remove(name) for name in checked)
+
+    def remove_for(self, model):
+        with self._lock:
+            return self.remove_many(*self.names_for(model))
+
+    def phase_counts(self, *, model=None):
+        with self._lock:
+            return {phase: len(self.names_for_phase(phase, model=model)) for phase in _PHASES}
+
+    @contextmanager
+    def using_many(self, entries):
+        from itertools import islice
+        items = tuple(islice(entries, 101))
+        if len(items) > 100:
+            raise ValueError("Too many observers")
+        added = []
+        try:
+            for name, model, observer in items:
+                self.register(name, model, observer)
+                added.append(name)
+            yield self
+        finally:
+            self.remove_many(*reversed(added))
