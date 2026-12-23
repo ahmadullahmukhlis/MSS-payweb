@@ -369,6 +369,54 @@ class RequestInput:
         return value
 
 
+    def currency_code(self,key):
+        from .attribute_casts import currency_code
+        return currency_code(self.required(key))
+
+    def country_code(self,key):
+        from .attribute_casts import country_code
+        return country_code(self.required(key))
+
+    def http_status(self,key):
+        from .attribute_casts import http_status
+        return http_status(self.required(key))
+
+    def port(self,key):
+        from .attribute_casts import port_number
+        return port_number(self.required(key))
+
+    def slug(self,key):
+        import re
+        value=self.strict_string(key)
+        if len(value)>255 or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",value): raise ValueError("Invalid slug")
+        return value
+
+    def sha256_digest(self,key):
+        import re
+        value=self.strict_string(key)
+        if not re.fullmatch(r"[0-9a-fA-F]{64}",value): raise ValueError("Invalid digest")
+        return value.lower()
+
+    def timezone(self,key):
+        from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
+        value=self.strict_string(key)
+        if not 1<=len(value)<=128: raise ValueError("Invalid timezone")
+        try: return ZoneInfo(value)
+        except (ZoneInfoNotFoundError,ValueError): raise ValueError("Unknown timezone") from None
+
+    def basis_points(self,key):
+        value=self.strict_integer(key)
+        if not 0<=value<=10000: raise ValueError("Invalid basis points")
+        return value
+
+    def non_null_fields(self,*keys):
+        keys=self._checked_field_group(keys)
+        return {k:self.non_null(k) for k in keys}
+
+    def without_nulls(self):
+        return RequestInput({k:v for k,v in self._values.items() if v is not None})
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
