@@ -1,14 +1,16 @@
 import { Component, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DataTable, type GridColumn } from './data-table';
 import { api, type User } from './api';
 
-@Component({ selector: 'app-root', standalone: true, imports: [FormsModule], templateUrl: './app.html' })
+@Component({ selector: 'app-root', standalone: true, imports: [FormsModule, DataTable], templateUrl: './app.html' })
 export class App {
+  columns: GridColumn[] = [{key:'email',label:'Email address'},{key:'status',label:'Status'}];
   user = signal<User | null>(null);
   status = signal('Ready');
   busy = signal(false);
   mode = signal<'login' | 'register'>('login');
-  email = ''; password = ''; private token = '';
+  email = ''; password = ''; filter = ''; showPassword = false; private token = '';
   async check() { try { this.status.set((await api.health()).status); } catch(e) { this.status.set(String(e)); } }
   async submit() {
     this.busy.set(true);

@@ -374,7 +374,6 @@ def main(argv=None):
             result=history(args.directory,limit=args.limit) if cmd=='db:backup-history' else health(args.directory,args.history_dir,max_age_hours=args.max_age_hours)
             return show_report(result,as_json=args.json)
         elif cmd=='db:backup-native-recovery-test':
-            import os
             from .config import Settings
             from sqlalchemy.engine import make_url
             from .cli_native_recovery import show_native_drill

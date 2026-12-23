@@ -210,10 +210,15 @@ class Fluent:
         if not callable(callback): raise TypeError("Expected callback")
         return self.with_path(path,sync_call(callback,self.require_path(path)))
 
-    def compare_and_set(self,key,expected,value):
-        if not self.has(key): return None
+    def compare_and_set(self,key,expected,value,*,strict=False):
+        if type(strict) is not bool: raise TypeError('Expected boolean')
+        if not self.has(key):
+            if strict: raise KeyError(key)
+            return None
         current=self._values[key]
-        return self.with_value(key,value) if type(current) is type(expected) and current==expected else None
+        if type(current) is type(expected) and current==expected: return self.with_value(key,value)
+        if strict: raise ValueError('Unexpected current value')
+        return None
 
     def pop(self,key):
         return self.require(key),self.without(key)
@@ -251,3 +256,71 @@ class Fluent:
             raise TypeError("Expected callback mapping")
         selected=self.require_all(*callbacks)
         return self.merge({key:sync_call(fn,selected[key]) for key,fn in callbacks.items()})
+
+    def with_values(self,values):
+        if not isinstance(values,Mapping) or len(values)>1000:
+            raise ValueError("Invalid value mapping")
+        return self.merge(values)
+
+    def require_type(self,key,expected):
+        if expected not in (str,int,float,bool,list,dict,tuple,type(None)):
+            raise ValueError("Unsupported value type")
+        value=self.require(key)
+        if type(value) is not expected:
+            raise TypeError("Unexpected value type")
+        return value
+
+    def update_many(self,callbacks):
+        from .orm_tools import sync_call
+        if not isinstance(callbacks,Mapping) or len(callbacks)>1000 or any(k not in self._values or not callable(fn) for k,fn in callbacks.items()):
+            raise ValueError("Invalid update mapping")
+        return self.merge({k:sync_call(fn,self.get(k)) for k,fn in callbacks.items()})
+
+    def map_items(self,callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        result={}
+        for key,value in self.items():
+            pair=sync_call(callback,key,value)
+            if not isinstance(pair,(tuple,list)) or len(pair)!=2 or not isinstance(pair[0],str) or not pair[0] or pair[0] in result:
+                raise ValueError("Invalid mapped item")
+            result[pair[0]]=pair[1]
+        return Fluent(result)
+
+    def rename_many(self,names):
+        if not isinstance(names,Mapping) or len(names)>1000 or any(k not in self._values or not isinstance(v,str) or not v for k,v in names.items()):
+            raise ValueError("Invalid rename mapping")
+        return self.map_items(lambda k,v:(names.get(k,k),v))
+
+    def group_by(self,selector):
+        from .orm_tools import sync_call
+        if not callable(selector):
+            raise TypeError("Expected selector")
+        result={}
+        for k,v in self.items():
+            group=sync_call(selector,k,v)
+            if not isinstance(group,str) or not group:
+                raise ValueError("Invalid group")
+            result.setdefault(group,{})[k]=v
+        return {k:Fluent(v) for k,v in result.items()}
+
+    def reject(self,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        def keep(k,v):
+            result=sync_call(predicate,k,v)
+            if type(result) is not bool:
+                raise TypeError("Expected boolean predicate")
+            return not result
+        return self.filter(keep)
+
+    def reduce(self,callback,initial):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected reducer")
+        result=initial
+        for k,v in self.items():
+            result=sync_call(callback,result,k,v)
+        return result

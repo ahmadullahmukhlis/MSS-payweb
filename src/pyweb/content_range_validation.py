@@ -139,3 +139,45 @@ def range_resume_plan(ranges,*,chunk_size):
     gaps=range_gaps(ranges)
     if sum((r.length+chunk_size-1)//chunk_size for r in gaps)>10000: raise ValueError("Too many chunks")
     return tuple(ByteContentRange(i,min(i+chunk_size-1,r.last),r.total) for r in gaps for i in range(r.first,r.last+1,chunk_size))
+
+def merge_ranges(ranges):
+    rows=range_inventory(ranges);result=[]
+    for row in rows:
+        if result and row.first<=result[-1].last+1:result[-1]=result[-1].union(row)
+        else:result.append(row)
+    return tuple(result)
+
+def range_report(ranges):
+    rows=range_inventory(ranges);covered=range_covered_bytes(rows);total=rows[0].total
+    return {'total':total,'covered':covered,'missing':total-covered,'complete':covered==total}
+
+def require_disjoint(ranges):
+    rows=range_inventory(ranges)
+    if any(left.last>=right.first for left,right in zip(rows,rows[1:])):raise ValueError('Overlapping ranges')
+    return rows
+
+def require_complete_ranges(ranges):
+    rows=require_disjoint(ranges)
+    if range_gaps(rows):raise ValueError('Incomplete representation')
+    return rows
+
+def plan_ranges(total,chunk_size,*,maximum=1000):
+    if any(type(v) is not int for v in (total,chunk_size,maximum)) or not 1<=total<2**63 or chunk_size<1 or not 1<=maximum<=10000:raise ValueError('Invalid range plan')
+    if (total+chunk_size-1)//chunk_size>maximum:raise ValueError('Range count exceeds budget')
+    return tuple(ByteContentRange(i,min(total-1,i+chunk_size-1),total) for i in range(0,total,chunk_size))
+
+def assemble_ranges(parts,*,maximum=16777216):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=67108864:raise ValueError('Invalid output budget')
+    rows=tuple(islice(parts,1001))
+    if not 1<=len(rows)<=1000 or any(not isinstance(p,(list,tuple)) or len(p)!=2 or not isinstance(p[0],ByteContentRange) or not isinstance(p[1],bytes) or len(p[1])!=p[0].length for p in rows):raise ValueError('Invalid parts')
+    ordered=require_complete_ranges(p[0] for p in rows)
+    if ordered[0].total>maximum:raise ValueError('Output exceeds budget')
+    return b''.join(data for _,data in sorted(rows,key=lambda p:p[0].first))
+
+def verified_assembly(parts,expected,*,maximum=16777216):
+    import hashlib,hmac
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected):raise ValueError('Invalid digest')
+    body=assemble_ranges(parts,maximum=maximum)
+    if not hmac.compare_digest(hashlib.sha256(body).hexdigest(),expected):raise ValueError('Representation digest mismatch')
+    return body
