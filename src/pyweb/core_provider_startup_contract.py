@@ -49,3 +49,56 @@ class ServiceContract(ServiceProvider):
         if not isinstance(other,ServiceContract): raise TypeError("Expected contract")
         a,b=self.requirements,other.requirements
         return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k] is not b[k])}
+
+    def contract_types(self):
+        return dict(self.requirements)
+
+    def contract_require_keys(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(set(keys))!=len(keys) or not set(keys)<=self.requirements.keys():raise ValueError('Unknown contract keys')
+        return self.select(keys)
+
+    def contract_with(self,key,kind):
+        if not isinstance(kind,type):raise TypeError('Expected service type')
+        return self.merge(ServiceContract({key:kind}))
+
+    def contract_missing_values(self,values):
+        if not isinstance(values,dict):raise TypeError('Expected service mapping')
+        return tuple(k for k in self.requirements if k not in values)
+
+    def contract_invalid_values(self,values):
+        if not isinstance(values,dict):raise TypeError('Expected service mapping')
+        return tuple(k for k,t in self.requirements.items() if k in values and not isinstance(values[k],t))
+
+    def contract_require_values(self,values):
+        if self.contract_missing_values(values) or self.contract_invalid_values(values):raise TypeError('Service contract mismatch')
+        return {k:values[k] for k in self.requirements}
+
+    def contract_readiness(self,app):
+        rows={}
+        for k,t in self.requirements.items():
+            if not app.container.bound(k):rows[k]='missing';continue
+            try:value=app.container.resolve(k)
+            except Exception:rows[k]='resolution-failed';continue
+            rows[k]='ready' if isinstance(value,t) else 'type-mismatch'
+        return rows
+
+    def contract_require_ready(self,app):
+        report=self.contract_readiness(app)
+        if any(v!='ready' for v in report.values()):raise RuntimeError('Service contract is not ready')
+        return report
+
+    def contract_execute(self,app,callback):
+        from .orm_tools import sync_call
+        if not callable(callback):raise TypeError('Callback required')
+        return sync_call(callback,self.resolve_services(app))
+
+    def contract_dependency(self,key,resolve_app):
+        from fastapi import Depends,HTTPException
+        if key not in self.requirements or not callable(resolve_app):raise ValueError('Invalid dependency')
+        kind=self.requirements[key]
+        def dependency(app=Depends(resolve_app)):
+            try:value=app.container.resolve(key)
+            except Exception:raise HTTPException(503,'Service unavailable') from None
+            if not isinstance(value,kind):raise HTTPException(503,'Service unavailable')
+            return value
+        return dependency
