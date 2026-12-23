@@ -116,3 +116,95 @@ def atomic_write_verified(path, data, expected, *, algorithm="sha256"):
     if not isinstance(data, bytes) or not verify_bytes(data, expected, algorithm):
         raise ValueError("Integrity check failed")
     atomic_write(path, data)
+
+
+def digest_file_multiple(path,algorithms=("sha256","sha512"),*,maximum=10485760):
+    if not isinstance(algorithms,(list,tuple)) or not 1<=len(algorithms)<=3 or len(set(algorithms))!=len(algorithms) or any(a not in ("sha256","sha384","sha512") for a in algorithms):
+        raise ValueError("Invalid algorithms")
+    if type(maximum) is not int or maximum<0:
+        raise ValueError("Invalid byte budget")
+    digests={name:hashlib.new(name) for name in algorithms}
+    size=0
+    with open(path,"rb") as stream:
+        while block:=stream.read(min(65536,maximum-size+1)):
+            size+=len(block)
+            if size>maximum:
+                raise ValueError("File exceeds budget")
+            for digest in digests.values(): digest.update(block)
+    return {name:h.hexdigest() for name,h in digests.items()}
+
+def verify_file_multiple(path,expected,*,maximum=10485760):
+    if not isinstance(expected,dict):
+        raise ValueError("Expected digest mapping")
+    actual=digest_file_multiple(path,tuple(expected),maximum=maximum)
+    return all(_matches(actual[k],v) for k,v in expected.items())
+
+def relative_manifest(root,paths,*,maximum_files=1000,maximum_bytes=10485760):
+    from .filesystem_paths import path_inventory,resolve_under
+    if type(maximum_bytes) is not int or maximum_bytes<0:
+        raise ValueError("Invalid manifest budget")
+    result={};remaining=maximum_bytes
+    for name in path_inventory(paths,maximum=maximum_files):
+        digest,size=digest_file_limited(resolve_under(root,name),remaining)
+        result[name]={"size":size,"sha256":digest}
+        remaining-=size
+    return result
+
+def verify_relative_manifest(root,manifest,*,maximum_bytes=10485760):
+    if not isinstance(manifest,dict):
+        raise TypeError("Expected manifest")
+    try:
+        return relative_manifest(root,manifest,maximum_bytes=maximum_bytes)==manifest
+    except (OSError,ValueError,TypeError):
+        return False
+
+def manifest_difference(before,after):
+    if not isinstance(before,dict) or not isinstance(after,dict):
+        raise TypeError("Expected manifests")
+    return {"added":tuple(sorted(after.keys()-before.keys())),"removed":tuple(sorted(before.keys()-after.keys())),"changed":tuple(sorted(k for k in before.keys()&after.keys() if before[k]!=after[k]))}
+
+def manifest_digest(manifest):
+    import json
+    if not isinstance(manifest,dict):
+        raise TypeError("Expected manifest")
+    return digest_bytes(json.dumps(manifest,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8"))
+
+def file_matches_entry(path,entry,*,maximum=10485760):
+    actual,size=digest_file_limited(path,maximum)
+    return type(entry.get("size")) is int and entry["size"]==size and _matches(actual,entry.get("sha256"))
+
+def atomic_stream_verified(path,stream,expected,*,maximum=10485760,algorithm="sha256"):
+    if type(maximum) is not int or maximum<0 or algorithm not in ("sha256","sha384","sha512"):
+        raise ValueError("Invalid stream policy")
+    path=Path(path);fd,name=tempfile.mkstemp(dir=path.parent)
+    digest=hashlib.new(algorithm);total=0
+    try:
+        with os.fdopen(fd,"wb") as target:
+            while True:
+                data=stream.read(min(65536,maximum-total+1))
+                if not isinstance(data,bytes):
+                    raise TypeError("Expected binary stream")
+                if not data: break
+                total+=len(data)
+                if total>maximum: raise ValueError("Stream exceeds budget")
+                digest.update(data);target.write(data)
+            if not _matches(digest.hexdigest(),expected):
+                raise ValueError("Integrity check failed")
+            target.flush();os.fsync(target.fileno())
+        os.replace(name,path)
+        return total
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+def atomic_copy_verified(source,target,expected,*,maximum=10485760,algorithm="sha256"):
+    with open(source,"rb") as stream:
+        return atomic_stream_verified(target,stream,expected,maximum=maximum,algorithm=algorithm)
+
+def digest_ranges(path,ranges,*,maximum=1000,algorithm="sha256"):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid range budget")
+    selected=tuple(islice(ranges,maximum+1))
+    if len(selected)>maximum:
+        raise ValueError("Too many ranges")
+    return tuple(digest_range(path,offset,length,algorithm=algorithm) for offset,length in selected)
