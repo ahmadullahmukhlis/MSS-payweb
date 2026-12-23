@@ -29,3 +29,48 @@ WantedBy=multi-user.target
     result={f"{site.name}-worker-{n}.service":unit(f"worker {n}","queue:work") for n in range(1,workers+1)}
     if scheduler:result[f"{site.name}-scheduler.service"]=unit("scheduler","schedule:work")
     return result
+
+def worker_service_policy(*,workers=1,scheduler=False):
+    if type(workers) is not int or not 1<=workers<=16 or type(scheduler) is not bool:raise ValueError('Invalid worker policy')
+    return {'workers':workers,'scheduler':scheduler}
+
+def worker_unit_names(site,**options):
+    return tuple(services(site,**worker_service_policy(**options)))
+
+def worker_unit_inventory(site,**options):
+    import hashlib
+    return {k:{'bytes':len(v.encode()),'sha256':hashlib.sha256(v.encode()).hexdigest()} for k,v in services(site,**worker_service_policy(**options)).items()}
+
+def worker_unit_plan_digest(site,**options):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(worker_unit_inventory(site,**options),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def worker_unit_plan_diff(site,before,after):
+    a,b=(worker_unit_inventory(site,**v) for v in (before,after))
+    return {'added':tuple(sorted(b.keys()-a.keys())),'removed':tuple(sorted(a.keys()-b.keys())),'changed':tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+def worker_unit_select(site,names,**options):
+    rows=services(site,**worker_service_policy(**options))
+    if not isinstance(names,(tuple,list)) or not names or len(set(names))!=len(names) or not set(names)<=rows.keys():raise ValueError('Invalid service selection')
+    return {k:rows[k] for k in names}
+
+def worker_unit_require_digest(site,expected,**options):
+    import hmac
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(worker_unit_plan_digest(site,**options),expected):raise ValueError('Service plan changed')
+    return services(site,**worker_service_policy(**options))
+
+def worker_unit_report(site,**options):
+    rows=worker_unit_inventory(site,**options)
+    return {'units':tuple(rows),'bytes':sum(r['bytes'] for r in rows.values()),'digest':worker_unit_plan_digest(site,**options)}
+
+def worker_unit_require_budget(site,maximum,**options):
+    if type(maximum) is not int or not 1<=maximum<=17:raise ValueError('Invalid service budget')
+    rows=worker_unit_names(site,**options)
+    if len(rows)>maximum:raise ValueError('Service budget exceeded')
+    return rows
+
+def worker_unit_compare_installed(site,installed,**options):
+    import hashlib
+    rows=worker_unit_inventory(site,**options)
+    if not isinstance(installed,dict) or len(installed)>100 or any(not isinstance(k,str) or not isinstance(v,str) for k,v in installed.items()):raise ValueError('Invalid installed unit inventory')
+    return {'missing':tuple(k for k in rows if k not in installed),'changed':tuple(k for k in rows if k in installed and hashlib.sha256(installed[k].encode()).hexdigest()!=rows[k]['sha256']),'matching':tuple(k for k in rows if k in installed and hashlib.sha256(installed[k].encode()).hexdigest()==rows[k]['sha256'])}
