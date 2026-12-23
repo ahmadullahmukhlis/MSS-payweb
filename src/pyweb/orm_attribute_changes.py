@@ -77,3 +77,58 @@ def attribute_tracker_for_model(model,fields):
     mapper=inspect(type(model))
     if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or not set(fields)<=set(mapper.column_attrs.keys()): raise ValueError('Invalid fields')
     return AttributeChanges({k:getattr(model,k) for k in fields})
+
+def attribute_patch(changes,current):
+    original=original_attributes(changes)
+    if not isinstance(current,Mapping):raise TypeError('Expected mapping')
+    rows={}
+    for key in dict.fromkeys((*original,*current)):
+        if key not in original or key not in current or type(original[key]) is not type(current[key]) or original[key]!=current[key]:rows[key]={'before_present':key in original,'after_present':key in current,'before':deepcopy(original.get(key)),'after':deepcopy(current.get(key))}
+    return rows
+
+def validate_attribute_patch(patch):
+    if not isinstance(patch,Mapping) or len(patch)>1000:raise ValueError('Invalid patch')
+    for key,row in patch.items():
+        if not isinstance(key,str) or not key or not isinstance(row,dict) or set(row)!={'before_present','after_present','before','after'} or any(type(row[k]) is not bool for k in ('before_present','after_present')) or not row['before_present'] and row['before'] is not None or not row['after_present'] and row['after'] is not None or not row['before_present'] and not row['after_present']:raise ValueError('Invalid patch entry')
+    return deepcopy(dict(patch))
+
+def attribute_patch_conflicts(current,patch):
+    if not isinstance(current,Mapping):raise TypeError('Expected mapping')
+    rows=validate_attribute_patch(patch)
+    return tuple(k for k,v in rows.items() if (k in current)!=v['before_present'] or k in current and (type(current[k]) is not type(v['before']) or current[k]!=v['before']))
+
+def apply_attribute_patch(current,patch):
+    rows=validate_attribute_patch(patch)
+    if attribute_patch_conflicts(current,rows):raise ValueError('Attribute state changed')
+    result=deepcopy(dict(current))
+    for key,row in rows.items():
+        if row['after_present']:result[key]=deepcopy(row['after'])
+        else:result.pop(key,None)
+    return result
+
+def reverse_attribute_patch(patch):
+    return {k:{'before_present':v['after_present'],'after_present':v['before_present'],'before':v['after'],'after':v['before']} for k,v in validate_attribute_patch(patch).items()}
+
+def select_attribute_patch(patch,keys):
+    rows=validate_attribute_patch(patch)
+    if not isinstance(keys,(tuple,list)) or len(set(keys))!=len(keys) or not set(keys)<=rows.keys():raise ValueError('Invalid patch selection')
+    return {k:rows[k] for k in keys}
+
+def authorize_attribute_patch(patch,*,actor,authorize):
+    from .orm_tools import sync_call
+    rows=validate_attribute_patch(patch)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,key,deepcopy(row)) is not True for key,row in rows.items()):raise PermissionError('Attribute change denied')
+    return rows
+
+def apply_authorized_patch(current,patch,*,actor,authorize):
+    return apply_attribute_patch(current,authorize_attribute_patch(patch,actor=actor,authorize=authorize))
+
+def attribute_patch_summary(patch):
+    rows=validate_attribute_patch(patch)
+    return {'added':tuple(k for k,v in rows.items() if not v['before_present']),'removed':tuple(k for k,v in rows.items() if not v['after_present']),'updated':tuple(k for k,v in rows.items() if v['before_present'] and v['after_present'])}
+
+def attribute_commit_patch(changes,current,patch):
+    expected=apply_attribute_patch(original_attributes(changes),patch)
+    if attribute_patch(AttributeChanges(expected),current):raise ValueError('Current state does not match patch')
+    changes.sync(expected)
+    return changes
