@@ -57,3 +57,45 @@ class TableQuery:
     def count(self):
         rows=self.statement.order_by(None).subquery()
         return self.session.scalar(select(func.count()).select_from(rows))
+
+    def where_not(self, name, value):
+        return self._new(self.statement.where(self._column(name) != value))
+
+    def where_not_in(self, name, values):
+        if not isinstance(values, (tuple, list)) or len(values) > 1000:
+            raise ValueError("Invalid NOT IN values")
+        return self._new(self.statement.where(self._column(name).not_in(values)))
+
+    def where_between(self, name, lower, upper):
+        return self._new(self.statement.where(self._column(name).between(lower, upper)))
+
+    def where_compare(self, name, operator, value):
+        column = self._column(name)
+        operations = {"lt": column.__lt__, "le": column.__le__, "gt": column.__gt__, "ge": column.__ge__}
+        if operator not in operations:
+            raise ValueError("Invalid comparison")
+        return self._new(self.statement.where(operations[operator](value)))
+
+    def where_contains(self, name, value):
+        if not isinstance(value, str):
+            raise TypeError("Expected string")
+        return self._new(self.statement.where(self._column(name).contains(value, autoescape=True)))
+
+    def where_any_equal(self, values):
+        from sqlalchemy import or_
+        if not isinstance(values, dict) or not 1 <= len(values) <= 100:
+            raise ValueError("Invalid predicate selection")
+        return self._new(self.statement.where(or_(*(self._column(k) == v for k, v in values.items()))))
+
+    def distinct(self):
+        return self._new(self.statement.distinct())
+
+    def reorder(self, name, *, descending=False):
+        return self._new(self.statement.order_by(None)).order_by(name, descending=descending)
+
+    def pluck(self, name):
+        statement = self.statement.with_only_columns(self._column(name), maintain_column_froms=True)
+        return list(self.session.scalars(statement))
+
+    def exists(self):
+        return bool(self.session.scalar(select(self.statement.order_by(None).exists())))
