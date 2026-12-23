@@ -88,3 +88,43 @@ def route_allow_header(methods,*,implicit_head=True,include_options=False):
     if include_options and "OPTIONS" not in fields:
         fields=(*fields,"OPTIONS")
     return allow_header(fields)
+
+def parse_allow_header(value):
+    if not isinstance(value,str) or len(value)>4096: raise ValueError("Invalid Allow header")
+    return method_inventory([m.strip() for m in value.split(",")]) if value.strip() else ()
+
+def method_union(*inventories):
+    return method_inventory(m for inventory in inventories for m in method_inventory(inventory))
+
+def unsafe_methods(methods):
+    return tuple(m for m in method_inventory(methods) if not is_safe(m))
+
+def non_idempotent_methods(methods):
+    return tuple(m for m in method_inventory(methods) if not is_idempotent(m))
+
+def method_override(original,override,*,allowed=('PUT','PATCH','DELETE')):
+    original=normalize_method(original); override=normalize_method(override)
+    if original!="POST" or override not in method_inventory(allowed): raise ValueError("Forbidden method override")
+    return override
+
+def method_policy_matrix(methods):
+    return {m:{"safe":is_safe(m),"idempotent":is_idempotent(m),"allows_body":allows_body(m)} for m in method_inventory(methods)}
+
+def method_redirect_chain(method,statuses):
+    method=normalize_method(method)
+    for status in statuses: method=redirect_method(method,status)
+    return method
+
+def method_missing(required,available):
+    return method_difference(required,available)
+
+def method_require_inventory(required,available):
+    missing=method_missing(required,available)
+    if missing: raise ValueError("Missing methods: "+", ".join(missing))
+    return method_inventory(available)
+
+def response_body_policy(method,status,content_length=None):
+    allowed=response_allows_body(method,status)
+    if content_length is not None and (type(content_length) is not int or content_length<0): raise ValueError("Invalid length")
+    if not allowed and content_length and normalize_method(method)!="HEAD" and status!=304: raise ValueError("Unexpected content length")
+    return {"body_allowed":allowed,"content_length":content_length}
