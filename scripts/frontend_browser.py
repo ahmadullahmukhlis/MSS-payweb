@@ -25,17 +25,17 @@ def main(root,kit):
         url=f'http://127.0.0.1:{port}';wait(url,120)
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True);page=browser.new_page();page.goto(url,wait_until='domcontentloaded')
-            page.get_by_role('button',name='Check API').click();expect(page.get_by_role('status')).to_have_text('ok')
-            page.get_by_role('button',name='Switch to registration').click()
-            page.get_by_label('Email').fill('browser@example.org');page.get_by_label('Password').fill('browser-test-password-123')
-            page.get_by_role('button',name='Register',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for();page.get_by_text('Signed in as browser@example.org').wait_for()
-            page.get_by_role('button',name='Sign out',exact=True).click();expect(page.get_by_role('status')).to_have_text('Signed out')
+            page.get_by_role('button',name='Check API connection').click();expect(page.locator('.mss-status')).to_have_text('API: ok')
+            page.get_by_role('button',name='Create an account').click()
+            page.get_by_label('Email address',exact=True).fill('browser@example.org');page.get_by_label('Password',exact=True).fill('browser-test-password-123')
+            page.get_by_role('button',name='Create account',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for();page.get_by_text('Signed in as browser@example.org').wait_for()
+            page.get_by_role('button',name='Open dynamic form').click();expect(page.get_by_role('dialog')).to_be_visible();page.get_by_role('button',name='Close',exact=True).click();page.get_by_role('button',name='Sign out',exact=True).click();expect(page.locator('.mss-status')).to_have_text('Signed out')
             # The kit may retain registration mode following logout.
-            switch=page.get_by_role('button',name='Switch to sign in')
+            switch=page.get_by_role('button',name='Back to sign in')
             if switch.is_visible():switch.click()
             page.get_by_label('Email').fill('browser@example.org');page.get_by_label('Password').fill('browser-test-password-123')
             page.get_by_role('button',name='Sign in',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for()
-            page.get_by_role('button',name='Sign out',exact=True).click();expect(page.get_by_role('status')).to_have_text('Signed out');browser.close()
+            page.get_by_role('button',name='Sign out',exact=True).click();expect(page.locator('.mss-status')).to_have_text('Signed out');browser.close()
         print('PASS:',kit,'health, registration, dashboard, logout, login')
     finally:
         for process in reversed(processes):
