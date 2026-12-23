@@ -744,6 +744,76 @@ class Scheduler:
             if job[1] is callback: job[2]=until; count+=1
         return count
 
+    def every_minutes(self, minutes, callback):
+        if type(minutes) not in (int, float):
+            raise ValueError("Invalid minutes")
+        return self.every(minutes * 60, callback)
+
+    def every_hours(self, hours, callback):
+        if type(hours) not in (int, float):
+            raise ValueError("Invalid hours")
+        return self.every(hours * 3600, callback)
+
+    def every_days(self, days, callback):
+        if type(days) not in (int, float):
+            raise ValueError("Invalid days")
+        return self.every(days * 86400, callback)
+
+    def every_if_missing(self, seconds, callback):
+        if self.scheduled(callback):
+            return False
+        self.every(seconds, callback)
+        return True
+
+    def schedule_after(self, seconds, callback, *, now=None):
+        import math
+        now = time.monotonic() if now is None else now
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        self.every(seconds, callback)
+        self.jobs[-1][2] = now + seconds
+        return callback
+
+    def delay_until(self, callback, *, now, seconds):
+        import math
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in (now, seconds)):
+            raise ValueError("Invalid delay")
+        return self.defer(callback, now + seconds)
+
+    def due_callbacks(self, now):
+        import math
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        return tuple(job[1] for job in self.jobs if job[2] <= now)
+
+    def seconds_until_next(self, now):
+        import math
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError("Invalid clock")
+        due = self.next_due()
+        return None if due is None else max(0, due - now)
+
+    def tick_bounded(self, *, now=None, maximum=100):
+        import math
+        now = time.monotonic() if now is None else now
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0 or type(maximum) is not int or not 1 <= maximum <= 10000:
+            raise ValueError("Invalid execution budget")
+        executed = 0
+        for job in tuple(self.jobs):
+            if executed >= maximum:
+                break
+            if any(current is job for current in self.jobs) and now >= job[2]:
+                job[2] = now + job[0]
+                run_scheduled(self, job[1])
+                executed += 1
+        return executed
+
+    def forget_all(self, callbacks):
+        if not isinstance(callbacks, (tuple, list)) or len(callbacks) > 1000 or any(not callable(fn) for fn in callbacks):
+            raise ValueError("Invalid callback selection")
+        return sum(self.forget(callback) for callback in callbacks)
+
+
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
