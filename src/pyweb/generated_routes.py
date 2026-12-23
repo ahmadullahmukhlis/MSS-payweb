@@ -53,7 +53,39 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
     @router.get("",name=name+".index")
     def index(request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"view_any")
-        return {"data":[view(row) for row in scoped(session,user,request).order_by("id").limit(100).get()]}
+        params=request.query_params
+        allowed={"page","page_size","search","sort","direction","filter_name","filter_id"}
+        if any(key not in allowed or len(params.getlist(key))!=1 for key in params):
+            raise HTTPException(422,"Invalid table query parameters")
+        try:
+            page=int(params.get("page","1"))
+            size=int(params.get("page_size","100"))
+            if not 1<=page<=1000000 or not 1<=size<=100:raise ValueError()
+        except ValueError:
+            raise HTTPException(422,"Invalid pagination")
+        sort=params.get("sort") or "id"
+        direction=params.get("direction","asc")
+        if sort not in {"id","name"} or direction not in {"asc","desc"}:
+            raise HTTPException(422,"Invalid sort")
+        search=params.get("search","")
+        name_filter=params.get("filter_name","")
+        if len(search)>256 or len(name_filter)>256:
+            raise HTTPException(422,"Filter exceeds 256 characters")
+        query=scoped(session,user,request)
+        if search:query=query.where_contains("name",search,insensitive=True)
+        if name_filter:query=query.where_contains("name",name_filter,insensitive=True)
+        if "filter_id" in params:
+            try:
+                identity=int(params["filter_id"])
+                if not 1<=identity<2**63:raise ValueError()
+            except ValueError:
+                raise HTTPException(422,"Invalid ID filter")
+            query=query.where("id",identity)
+        query=query.reorder(sort,descending=direction=="desc")
+        if sort!="id":query=query.order_by("id")
+        result=query.page(page,size)
+        return {"data":[view(row) for row in result["data"]],"total":result["total"],
+                "page":page,"page_size":size,"last_page":result["last_page"]}
     @router.post("",name=name+".store",status_code=201)
     def store(request:Request,payload:store_schema,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"create",payload)

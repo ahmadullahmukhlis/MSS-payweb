@@ -8,6 +8,8 @@ const value=v=>String(v??'');
 const lower=v=>value(v).toLowerCase();
 class MSSForm extends HTMLElement {
   #schema=[]; #values={};
+  clearErrors(){for(const error of this.querySelectorAll('.mss-field-error'))error.remove();for(const input of this.querySelectorAll('[aria-invalid=true]')){input.removeAttribute('aria-invalid');input.removeAttribute('aria-errormessage');}}
+  showErrors(fields={}){this.clearErrors();for(const input of this.querySelectorAll('input[name],select[name],textarea[name]')){const messages=fields[input.name];if(!Array.isArray(messages)||!messages.length)continue;const error=node('small',messages.join(' '));error.className='mss-field-error';error.id='mss-error-'+crypto.randomUUID();error.setAttribute('role','alert');input.setAttribute('aria-invalid','true');input.setAttribute('aria-errormessage',error.id);input.closest('label')?.append(error);}}
   set schema(v){this.#schema=Array.isArray(v)?v:[];if(this.isConnected)this.render();}
   get schema(){return this.#schema;}
   set values(v){this.#values={...v};if(this.isConnected)this.render();}
@@ -19,10 +21,10 @@ class MSSForm extends HTMLElement {
       if(input.type==='file'&&f.accept)input.accept=f.accept;if(input.type==='file'&&f.multiple)input.multiple=true;input.name=f.key;input.required=!!f.required;input.disabled=!!f.disabled;
       for(const k of ['min','max','step','minLength','maxLength','placeholder','autocomplete'])if(f[k]!=null)input[k]=f[k];
       if(input.type==='checkbox'){input.checked=!!(this.#values[f.key]??f.default);input.defaultChecked=input.checked;}else if(input.type==='file'){}else if(input.multiple&&input.tagName==='SELECT'){const values=Array.isArray(this.#values[f.key]??f.default)?(this.#values[f.key]??f.default).map(String):[];for(const o of input.options)o.defaultSelected=o.selected=values.includes(o.value);}else{input.value=value(this.#values[f.key]??f.default);if(input.tagName==='SELECT'){for(const o of input.options)o.defaultSelected=o.selected;}else input.defaultValue=input.value;}
-      controls.set(f.key,input);label.append(input);if(f.help)label.append(node('small',f.help));form.append(label);
+      controls.set(f.key,input);input.addEventListener('input',()=>{input.removeAttribute('aria-invalid');input.removeAttribute('aria-errormessage');label.querySelector('.mss-field-error')?.remove();});label.append(input);if(f.help)label.append(node('small',f.help));form.append(label);
     }
-    const actions=node('div');actions.className='mss-actions';const save=node('button',this.getAttribute('submit-label')||'Save');save.type='submit';actions.append(save,button('Reset',()=>{form.reset();}));form.append(actions);
-    form.addEventListener('submit',e=>{e.preventDefault();if(!form.reportValidity())return;const data=Object.create(null);for(const [k,i] of controls){if(i.disabled)continue;data[k]=i.type==='file'?Array.from(i.files||[]):i.multiple&&i.tagName==='SELECT'?Array.from(i.selectedOptions,o=>o.value):i.type==='checkbox'?i.checked:i.type==='number'&&i.value!==''?i.valueAsNumber:i.value;}this.dispatchEvent(new CustomEvent('mss-submit',{detail:data,bubbles:true}));});
+    const actions=node('div');actions.className='mss-actions';const save=node('button',this.getAttribute('submit-label')||'Save');save.type='submit';actions.append(save,button('Reset',()=>{form.reset();this.clearErrors();}));form.append(actions);
+    form.addEventListener('submit',e=>{e.preventDefault();if(!form.reportValidity())return;this.clearErrors();const data=Object.create(null);for(const [k,i] of controls){if(i.disabled)continue;data[k]=i.type==='file'?Array.from(i.files||[]):i.multiple&&i.tagName==='SELECT'?Array.from(i.selectedOptions,o=>o.value):i.type==='checkbox'?i.checked:i.type==='number'&&i.value!==''?i.valueAsNumber:i.value;}this.dispatchEvent(new CustomEvent('mss-submit',{detail:data,bubbles:true}));});
     this.replaceChildren(form);
   }
 }
