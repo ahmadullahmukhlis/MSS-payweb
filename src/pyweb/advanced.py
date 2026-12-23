@@ -96,6 +96,82 @@ class Flags:
         if not isinstance(name,str) or not 1<=len(name)<=150 or type(expected) is not bool or type(enabled) is not bool: raise ValueError('Invalid flag transition')
         with self.db.transaction() as s: return s.execute(update(Flag).where(Flag.name==name,Flag.enabled==int(expected)).values(enabled=int(enabled))).rowcount==1
 
+
+    def state(self, name):
+        if not isinstance(name,str) or not 1<=len(name)<=150:
+            raise ValueError("Invalid flag")
+        with self.db.transaction() as s:
+            row=s.get(Flag,name)
+            return None if row is None else bool(row.enabled)
+
+    def defined_snapshot(self, names):
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(n,str) or not 1<=len(n)<=150 for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid selection")
+        with self.db.transaction() as s:
+            rows=dict(s.execute(select(Flag.name,Flag.enabled).where(Flag.name.in_(names))).all())
+        return {n:None if n not in rows else bool(rows[n]) for n in names}
+
+    def missing_names(self, names):
+        return tuple(n for n,v in self.defined_snapshot(names).items() if v is None)
+
+    def require_active(self, name):
+        if not self.active(name):
+            raise PermissionError("Feature disabled")
+        return True
+
+    def toggle_existing(self, name):
+        from sqlalchemy import update,case
+        if not isinstance(name,str) or not 1<=len(name)<=150:
+            raise ValueError("Invalid flag")
+        with self.db.transaction() as s:
+            stmt=update(Flag).where(Flag.name==name).values(enabled=case((Flag.enabled==1,0),else_=1)).returning(Flag.enabled)
+            result=s.execute(stmt).scalar_one_or_none()
+            if result is None:
+                raise KeyError(name)
+            return bool(result)
+
+    def set_if_missing(self, name, enabled):
+        from sqlalchemy.exc import IntegrityError
+        if not isinstance(name,str) or not 1<=len(name)<=150 or not name.strip() or type(enabled) is not bool:
+            raise ValueError("Invalid flag")
+        try:
+            with self.db.transaction() as s:
+                s.add(Flag(name=name,enabled=int(enabled)))
+                s.flush()
+            return True
+        except IntegrityError:
+            if self.defined(name):
+                return False
+            raise
+
+    def page_after(self, *, after="", limit=100):
+        if not isinstance(after,str) or len(after)>150 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=s.execute(select(Flag.name,Flag.enabled).where(Flag.name>after).order_by(Flag.name).limit(limit+1)).all()
+        return {"items":{n:bool(v) for n,v in rows[:limit]},"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
+
+    def rollout_bucket(self, name, subject, *, salt=""):
+        import hashlib,json
+        if any(not isinstance(v,str) or len(v)>4096 for v in (name,subject,salt)) or not name or not subject:
+            raise ValueError("Invalid rollout identity")
+        encoded=json.dumps([name,subject,salt],ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        return int.from_bytes(hashlib.sha256(encoded).digest()[:8],"big") % 10000
+
+    def active_for(self, name, subject, *, basis_points=10000, salt=""):
+        if type(basis_points) is not int or not 0<=basis_points<=10000:
+            raise ValueError("Invalid rollout percentage")
+        bucket=self.rollout_bucket(name,subject,salt=salt)
+        return self.active(name) and bucket<basis_points
+
+    def rollout_snapshot(self, names, subject, *, basis_points=10000, salt=""):
+        if type(basis_points) is not int or not 0<=basis_points<=10000:
+            raise ValueError("Invalid rollout percentage")
+        states=self.snapshot(names)
+        buckets={n:self.rollout_bucket(n,subject,salt=salt) for n in states}
+        return {n:enabled and buckets[n]<basis_points for n,enabled in states.items()}
+
+
 class Search:
     """Database substring search with explicit allowlisted fields, not a ranked full-text engine."""
     def __init__(self,model,fields):
