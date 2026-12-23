@@ -24,3 +24,43 @@ class NamedActions:
         if not self.permits(action,user,*args,**kwargs):
             raise PermissionError("Action denied")
         return user
+
+    def actions(self):
+        return tuple(self.rules)
+
+    def has_action(self,action):
+        return isinstance(action,str) and action in self.rules
+
+    def permitted_actions(self,user,*args,**kwargs):
+        return tuple(k for k in self.rules if self.permits(k,user,*args,**kwargs))
+
+    def denied_actions(self,user,*args,**kwargs):
+        return tuple(k for k in self.rules if not self.permits(k,user,*args,**kwargs))
+
+    def require_all(self,actions,user,*args,**kwargs):
+        if not isinstance(actions,(tuple,list)) or not 1<=len(actions)<=100 or len(set(actions))!=len(actions): raise ValueError("Invalid actions")
+        for action in actions: self.require(action,user,*args,**kwargs)
+        return tuple(actions)
+
+    def decision_report(self,actions,user,*args,**kwargs):
+        if not isinstance(actions,(tuple,list)) or len(actions)>100 or any(not isinstance(a,str) for a in actions): raise ValueError("Invalid actions")
+        return {a:self.permits(a,user,*args,**kwargs) for a in actions}
+
+    def guard(self,action,handler):
+        from .orm_tools import sync_call
+        if not self.has_action(action) or not callable(handler): raise ValueError("Invalid guard")
+        def invoke(user,*args,**kwargs):
+            self.require(action,user,*args,**kwargs)
+            return sync_call(handler,user,*args,**kwargs)
+        return invoke
+
+    def catalog(self):
+        return {k:{"allow":len(p.policies),"deny":len(d),"mode":p.mode} for k,(p,d) in self.rules.items()}
+
+    def select_actions(self,actions):
+        if not isinstance(actions,(tuple,list)) or not 1<=len(actions)<=100 or len(set(actions))!=len(actions) or not set(actions)<=self.rules.keys(): raise ValueError("Invalid actions")
+        return NamedActions({a:ActionPolicy(self.rules[a][0].policies,self.rules[a][1],self.rules[a][0].mode) for a in actions})
+
+    def with_mandatory_deny(self,action,callback):
+        if not self.has_action(action) or not callable(callback): raise ValueError("Invalid deny policy")
+        return NamedActions({k:ActionPolicy(p.policies,(*d,callback) if k==action else d,p.mode) for k,(p,d) in self.rules.items()})
