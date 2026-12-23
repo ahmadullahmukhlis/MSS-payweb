@@ -80,9 +80,16 @@ def parse_host_authority(value):
 
 def host_authority_header(headers):
     values=[]
-    for key,value in islice(headers,101):
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    for row in rows:
+        if not isinstance(row,(tuple,list)) or len(row)!=2:
+            raise ValueError("Invalid header")
+        key,value=row
         if not isinstance(key,bytes) or not isinstance(value,bytes):raise ValueError("Invalid header")
-        if key.lower()==b"host":values.append(value.decode("ascii"))
+        if key.lower()==b"host":
+            try:values.append(value.decode("ascii"))
+            except UnicodeError:raise ValueError("Invalid host authority") from None
     if len(values)!=1:raise ValueError("Expected one Host header")
     return parse_host_authority(values[0])
 
@@ -144,3 +151,86 @@ def host_authority_guard(app,hosts,ports):
             return await PlainTextResponse("Invalid host",status_code=400)(scope,receive,send)
         return await app(scope,receive,send)
     return guarded
+
+
+class StrictAuthorityGuard:
+    """ASGI host and port admission, optionally including literal IP addresses."""
+    def __init__(self, app, *, hosts, ports, ip_addresses=()):
+        from ipaddress import ip_address
+        if not callable(app):
+            raise TypeError("Expected application")
+        self.app=app
+        rows=tuple(islice(hosts,101)) if not isinstance(hosts,(str,bytes)) else ()
+        if len(rows)>100:
+            raise ValueError("Invalid hosts")
+        self.hosts=normalize_hosts(rows) if rows else ()
+        if isinstance(ip_addresses,(str,bytes)):
+            raise ValueError("Invalid IP inventory")
+        addresses=tuple(islice(ip_addresses,101))
+        if len(addresses)>100 or any(not isinstance(v,str) or "%" in v for v in addresses):
+            raise ValueError("Invalid IP inventory")
+        self.addresses=frozenset(ip_address(v) for v in addresses)
+        if not self.hosts and not self.addresses:
+            raise ValueError("Expected allowed authorities")
+        self.ports=host_port_inventory(ports)
+
+    @staticmethod
+    def authority(value):
+        from ipaddress import IPv6Address
+        if not isinstance(value,str) or not value.isascii() or len(value)>260:
+            raise ValueError("Invalid authority")
+        if not value.startswith("["):
+            return parse_host_authority(value)
+        address,separator,tail=value[1:].partition("]")
+        if not separator or "%" in address:
+            raise ValueError("Invalid IPv6 authority")
+        host=str(IPv6Address(address))
+        if not tail:
+            return host,None
+        if not tail.startswith(":"):
+            raise ValueError("Invalid IPv6 authority")
+        _,port=parse_host_authority("host"+tail)
+        return host,port
+
+    def admits(self, scope):
+        from ipaddress import ip_address
+        rows=tuple(islice(scope.get("headers",()),1001))
+        if len(rows)>1000:
+            raise ValueError("Header budget exceeded")
+        values=[]
+        for row in rows:
+            if not isinstance(row,(list,tuple)) or len(row)!=2:
+                raise ValueError("Invalid header")
+            key,value=row
+            if not isinstance(key,bytes) or not isinstance(value,bytes):
+                raise ValueError("Invalid header")
+            if key.lower()==b"host":
+                values.append(value.decode("ascii"))
+        if len(values)!=1:
+            raise ValueError("Expected one Host header")
+        host,port=self.authority(values[0])
+        scheme={"ws":"http","wss":"https"}.get(scope.get("scheme"),scope.get("scheme"))
+        if host_effective_port(port,scheme) not in self.ports:
+            return False
+        try: address=ip_address(host)
+        except ValueError:
+            return any(host_matches(host,pattern) for pattern in self.hosts)
+        return address in self.addresses
+
+    async def __call__(self,scope,receive,send):
+        from starlette.responses import PlainTextResponse
+        if scope.get("type") not in ("http","websocket"):
+            return await self.app(scope,receive,send)
+        try: allowed=self.admits(scope)
+        except (ValueError,TypeError): allowed=False
+        if not allowed:
+            if scope["type"]=="websocket":
+                return await send({"type":"websocket.close","code":1008})
+            return await PlainTextResponse("Invalid host",status_code=400,
+                headers={"Cache-Control":"no-store"})(scope,receive,send)
+        return await self.app(scope,receive,send)
+
+
+def install_authority_guard(app, **options):
+    app.add_middleware(StrictAuthorityGuard, **options)
+    return app
