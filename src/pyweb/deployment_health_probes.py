@@ -86,3 +86,53 @@ def failed_checks(body):
 def health_regression(previous,current):
     a,b=map(lambda r:validate_health_body(r,detailed=True),(previous,current))
     return {"new_failures":tuple(sorted(set(failed_checks(b))-set(failed_checks(a)))),"recovered":tuple(sorted(set(failed_checks(a))-set(failed_checks(b)))),"changed_inventory":tuple(sorted(a["checks"].keys()^b["checks"].keys()))}
+
+def health_check_names(body):
+    return tuple(sorted(validate_health_body(body,detailed=True)["checks"]))
+
+def health_check_state(body,name):
+    return validate_health_body(body,detailed=True)["checks"][name]
+
+def health_require_checks(body,names):
+    checks=validate_health_body(body,detailed=True)["checks"]
+    if any(checks.get(name)!="ok" for name in names): raise RuntimeError("dependency unavailable")
+    return True
+
+def health_select_checks(body,names):
+    checks=validate_health_body(body,detailed=True)["checks"]
+    selected={name:checks[name] for name in names}
+    if not selected: raise ValueError("empty selection")
+    return {"status":"ok" if all(v=="ok" for v in selected.values()) else "unavailable","checks":selected}
+
+def health_sample_summary(samples,*,maximum=100):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("invalid limit")
+    rows=list(islice(samples,maximum+1))
+    if len(rows)>maximum: raise ValueError("sample budget exceeded")
+    ready=sum(validate_health_body(row,detailed=True)["status"]=="ok" for row in rows)
+    return {"count":len(rows),"ready":ready,"unavailable":len(rows)-ready}
+
+def health_sample_ratio(samples):
+    report=health_sample_summary(samples)
+    return report["ready"]/report["count"] if report["count"] else None
+
+def health_sample_require(samples,*,minimum=1,target=1.0):
+    if type(minimum) is not int or minimum<1 or type(target) not in (float,int) or not 0<=target<=1: raise ValueError("invalid policy")
+    report=health_sample_summary(samples)
+    if report["count"]<minimum or report["ready"]/report["count"]<target: raise RuntimeError("readiness objective not met")
+    return report
+
+def health_collect(client,*,count=3):
+    if type(count) is not int or not 1<=count<=100: raise ValueError("invalid count")
+    return tuple(check_endpoint(client,"/health/ready",detailed=True) for _ in range(count))
+
+def health_dependency_failures(samples):
+    from collections import Counter
+    from itertools import islice
+    rows=list(islice(samples,101))
+    if len(rows)>100: raise ValueError("sample budget exceeded")
+    return dict(Counter(name for row in rows for name in failed_checks(row)))
+
+def health_probe_report(client,*,count=3):
+    samples=health_collect(client,count=count)
+    return {**health_sample_summary(samples),"failures":health_dependency_failures(samples)}

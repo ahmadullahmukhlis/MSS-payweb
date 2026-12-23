@@ -51,3 +51,59 @@ def digest_stream_matches(chunks,header):
 
 def digest_response_headers(body):
     return {'Content-Digest':digest_header(body),'Content-Length':str(len(body))}
+
+def digest_bounded_stream(chunks,*,maximum=10485760):
+    if type(maximum) is not int or not 0<=maximum<=1073741824: raise ValueError("Invalid byte budget")
+    h=hashlib.sha256();count=0
+    for index,chunk in enumerate(chunks):
+        if index>=1000000 or not isinstance(chunk,bytes): raise ValueError("Invalid chunks")
+        count+=len(chunk)
+        if count>maximum: raise ValueError("Byte budget exceeded")
+        h.update(chunk)
+    return count,h.digest()
+
+def digest_bounded_header(chunks,**options):
+    count,raw=digest_bounded_stream(chunks,**options)
+    return {"Content-Length":str(count),"Content-Digest":"sha-256=:"+base64.b64encode(raw).decode("ascii")+":"}
+
+def digest_require_stream(chunks,header,*,maximum=10485760,expected_length=None):
+    expected=digest_parse(header)
+    count,raw=digest_bounded_stream(chunks,maximum=maximum)
+    if not hmac.compare_digest(raw,expected) or expected_length is not None and (type(expected_length) is not int or count!=expected_length): raise ValueError("Content verification failed")
+    return count
+
+def digest_file_chunks(stream,*,size=65536):
+    if type(size) is not int or not 1<=size<=1048576: raise ValueError("Invalid chunk size")
+    while True:
+        chunk=stream.read(size)
+        if not isinstance(chunk,bytes): raise TypeError("Expected binary stream")
+        if not chunk: return
+        yield chunk
+
+def digest_file_header(stream,*,maximum=10485760,size=65536):
+    return digest_bounded_header(digest_file_chunks(stream,size=size),maximum=maximum)
+
+def digest_require_file(stream,header,*,maximum=10485760,size=65536,expected_length=None):
+    return digest_require_stream(digest_file_chunks(stream,size=size),header,maximum=maximum,expected_length=expected_length)
+
+def digest_json_header(value,*,maximum=1048576):
+    import json
+    body=json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
+    return digest_bounded_header([body],maximum=maximum)
+
+def digest_hex_to_header(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[a-fA-F0-9]{64}",value): raise ValueError("Invalid digest")
+    return "sha-256=:"+base64.b64encode(bytes.fromhex(value)).decode("ascii")+":"
+
+def digest_header_hex(header):
+    return digest_parse(header).hex()
+
+def digest_verified_body(chunks,header,*,maximum=1048576):
+    if type(maximum) is not int or not 0<=maximum<=10485760: raise ValueError("Invalid body budget")
+    parts=[]
+    def collect():
+        for chunk in chunks:
+            yield chunk
+            parts.append(chunk)
+    digest_require_stream(collect(),header,maximum=maximum)
+    return b"".join(parts)

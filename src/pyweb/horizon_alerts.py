@@ -33,3 +33,52 @@ def evaluate(report, policy=AlertPolicy()):
 
 def inspect_queue(db, *, minutes=60, policy=AlertPolicy()):
     return evaluate(history(db,minutes=minutes),policy)
+
+def validate_alert_report(report,*,maximum=1440):
+    import math
+    if not isinstance(report,dict) or type(maximum) is not int or not 1<=maximum<=10000 or not isinstance(report.get('points'),(list,tuple)) or len(report['points'])>maximum:raise ValueError('Invalid alert report')
+    for point in report['points']:
+        if not isinstance(point,dict) or any(type(point.get(k)) is not int or not 0<=point[k]<2**63 for k in ('done','failed','retried')):raise ValueError('Invalid attempt counts')
+    value=report.get('average_runtime_ms')
+    if value is not None and (type(value) not in (int,float) or not math.isfinite(value) or value<0):raise ValueError('Invalid runtime')
+    return report
+
+def alert_rates(report):
+    row=evaluate(validate_alert_report(report));n=row['attempts']
+    return {'failure':row['totals']['failed']/n if n else 0.0,'retry':row['totals']['retried']/n if n else 0.0}
+
+def checked_alerts(report,policy=AlertPolicy()):
+    if not isinstance(policy,AlertPolicy):raise TypeError('Expected policy')
+    return evaluate(validate_alert_report(report),policy)
+
+def alert_thresholds(policy=AlertPolicy()):
+    if not isinstance(policy,AlertPolicy):raise TypeError('Expected policy')
+    return {'failure-rate':policy.failure_percent,'retry-rate':policy.retry_percent,'average-runtime':policy.max_average_runtime_ms}
+
+def alert_margins(report,policy=AlertPolicy()):
+    row=checked_alerts(report,policy);rates=alert_rates(report);average=report.get('average_runtime_ms')
+    return {'failure-rate':rates['failure']*100-policy.failure_percent,'retry-rate':rates['retry']*100-policy.retry_percent,'average-runtime':None if average is None else average-policy.max_average_runtime_ms,'sufficient_samples':row['sufficient_samples']}
+
+def alert_windows(reports,policy=AlertPolicy()):
+    from collections.abc import Mapping
+    if not isinstance(reports,Mapping) or not 1<=len(reports)<=100 or any(not isinstance(k,str) or not k for k in reports):raise ValueError('Invalid alert windows')
+    return {k:checked_alerts(v,policy) for k,v in reports.items()}
+
+def persistent_alerts(reports,*,minimum_windows=2,policy=AlertPolicy()):
+    rows=alert_windows(reports,policy)
+    if type(minimum_windows) is not int or not 1<=minimum_windows<=len(rows):raise ValueError('Invalid window threshold')
+    return tuple(k for k in alert_thresholds(policy) if sum(k in v['alerts'] for v in rows.values())>=minimum_windows)
+
+def alert_transitions(previous,current,policy=AlertPolicy()):
+    a=set(checked_alerts(previous,policy)['alerts']);b=set(checked_alerts(current,policy)['alerts'])
+    return {'new':tuple(sorted(b-a)),'resolved':tuple(sorted(a-b)),'continuing':tuple(sorted(a&b))}
+
+def require_queue_healthy(report,policy=AlertPolicy(),*,require_samples=True):
+    if type(require_samples) is not bool:raise ValueError('Invalid sample policy')
+    row=checked_alerts(report,policy)
+    if row['alerts'] or require_samples and not row['sufficient_samples']:raise RuntimeError('Queue health gate failed')
+    return row
+
+def inspect_queue_windows(db,windows,*,policy=AlertPolicy()):
+    if not isinstance(windows,(tuple,list)) or not 1<=len(windows)<=20 or len(set(windows))!=len(windows) or any(type(v) is not int or not 1<=v<=1440 for v in windows):raise ValueError('Invalid history windows')
+    return {str(minutes):checked_alerts(history(db,minutes=minutes),policy) for minutes in windows}

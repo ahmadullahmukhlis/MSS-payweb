@@ -74,3 +74,51 @@ def completion_validate_script(shell,parsers,script):
     if shell not in completion_shells() or not isinstance(script,str):raise ValueError("Invalid completion script")
     if script!=shell_completion(shell,parsers):raise ValueError("Completion script differs from generated inventory")
     return True
+
+def completion_namespaces(parsers):
+    return tuple(sorted({name.split(":")[0] for name in completion_command_names(parsers)}))
+
+def completion_namespace_commands(parsers,namespace):
+    if not isinstance(namespace,str) or not re.fullmatch(r"[a-z][a-z0-9-]*",namespace): raise ValueError("invalid namespace")
+    return tuple(n for n in completion_command_names(parsers) if n==namespace or n.startswith(namespace+":"))
+
+def completion_option_commands(parsers,option):
+    if not isinstance(option,str) or not re.fullmatch(r"--[A-Za-z0-9][A-Za-z0-9-]*",option): raise ValueError("invalid option")
+    return tuple(name for name,options in option_inventory(parsers).items() if option in options)
+
+def completion_shared_options(parsers,commands):
+    names=tuple(commands)
+    if not names: raise ValueError("empty selection")
+    sets=[set(completion_options(parsers,name)) for name in names]
+    return tuple(sorted(set.intersection(*sets)))
+
+def completion_unique_options(parsers,command):
+    target=set(completion_options(parsers,command))
+    others={v for name,options in option_inventory(parsers).items() if name!=command for v in options}
+    return tuple(sorted(target-others))
+
+def completion_stats(parsers):
+    rows=option_inventory(parsers)
+    return {"commands":len(rows),"options":len({v for opts in rows.values() for v in opts}),"namespaces":len(completion_namespaces(parsers))}
+
+def completion_script_digest(shell,parsers):
+    import hashlib
+    return hashlib.sha256(shell_completion(shell,parsers).encode()).hexdigest()
+
+def completion_script_verify(shell,parsers,digest):
+    import hmac
+    return hmac.compare_digest(completion_script_digest(shell,parsers),digest)
+
+def completion_write_script(shell,parsers,path,*,overwrite=False):
+    from pathlib import Path
+    if type(overwrite) is not bool: raise ValueError("invalid overwrite policy")
+    script=shell_completion(shell,parsers)
+    path=Path(path)
+    with path.open("w" if overwrite else "x",encoding="utf-8") as stream: stream.write(script)
+    return path
+
+def completion_verify_file(shell,parsers,path):
+    from pathlib import Path
+    with Path(path).open("rb") as stream: data=stream.read(1048577)
+    if len(data)>1048576: raise ValueError("script too large")
+    return completion_validate_script(shell,parsers,data.decode())

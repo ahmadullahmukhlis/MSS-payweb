@@ -14,7 +14,8 @@ def test_range_gaps(a):
     assert m.range_gaps(a)==(R(4,4,6),)
 
 def test_range_coverage(a):
-    assert m.range_coverage(a)==5
+    assert m.range_covered_bytes(a)==5
+    assert m.range_coverage(a)==5/6
 
 def test_range_report(a):
     assert m.range_report(a)['missing']==1

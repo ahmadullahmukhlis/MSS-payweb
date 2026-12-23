@@ -134,7 +134,7 @@ class ProfessionalParser(argparse.ArgumentParser):
         if self.command_table is not None:
             # argparse reports an invalid subcommand as "argument command: invalid choice".
             import re
-            match=re.match(r"argument command: invalid choice: (.+?) \\(choose from ",str(message))
+            match=re.match(r"argument command: invalid choice: (.+?) \(choose from ",str(message))
             if match:
                 from .cli_command_search import unknown_command
                 import ast

@@ -33,3 +33,81 @@ class LocalStorage(Storage):
         if not callable(getattr(target,'put_stream',None)):raise TypeError('Streaming disk required')
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
         return target.put_stream(destination,self.chunks(name),max_bytes=max_bytes,overwrite=overwrite)
+
+def storage_digest_record(disk,name,*,maximum=10485760):
+    if type(maximum) is not int or not 1<=maximum<=1073741824: raise ValueError("Invalid byte budget")
+    h=hashlib.sha256();total=0
+    for chunk in disk.chunks(name):
+        total+=len(chunk)
+        if total>maximum: raise ValueError("Storage byte budget exceeded")
+        h.update(chunk)
+    return {"size":total,"sha256":h.hexdigest()}
+
+def storage_require_digest(disk,name,expected,**options):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-fA-F0-9]{64}",expected): raise ValueError("Invalid digest")
+    row=storage_digest_record(disk,name,**options)
+    if not hmac.compare_digest(row["sha256"],expected.lower()): raise ValueError("Digest mismatch")
+    return row
+
+def storage_put_verified(disk,name,chunks,*,expected,maximum=10485760,overwrite=False):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-fA-F0-9]{64}",expected) or type(maximum) is not int or not 1<=maximum<=1073741824: raise ValueError("Invalid publication policy")
+    def verified():
+        digest=hashlib.sha256();total=0
+        for chunk in chunks:
+            if not isinstance(chunk,(bytes,bytearray,memoryview)): raise TypeError("Expected bytes")
+            chunk=bytes(chunk);total+=len(chunk)
+            if total>maximum: raise ValueError("Byte budget exceeded")
+            digest.update(chunk);yield chunk
+        if not hmac.compare_digest(digest.hexdigest(),expected.lower()): raise ValueError("Digest mismatch")
+    return disk.put_stream(name,verified(),max_bytes=maximum,overwrite=overwrite)
+
+def storage_copy_verified(source,name,target,destination,*,maximum=10485760,overwrite=False):
+    row=storage_digest_record(source,name,maximum=maximum)
+    return storage_put_verified(target,destination,source.chunks(name),expected=row["sha256"],maximum=maximum,overwrite=overwrite)
+
+def storage_json_strict(disk,name,*,maximum=1048576):
+    def pairs(rows):
+        result=dict(rows)
+        if len(result)!=len(rows): raise ValueError("Duplicate JSON key")
+        return result
+    def invalid(value): raise ValueError("Invalid JSON constant")
+    return json.loads(disk.get_bounded(name,max_bytes=maximum).decode("utf-8"),object_pairs_hook=pairs,parse_constant=invalid)
+
+def storage_json_canonical(disk,name,value,*,maximum=1048576,overwrite=False):
+    data=json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False,allow_nan=False).encode("utf-8")
+    return disk.put_stream(name,[data],max_bytes=maximum,overwrite=overwrite)
+
+def storage_line_iter(disk,name,*,max_line_bytes=65536,max_lines=10000):
+    if type(max_line_bytes) is not int or not 1<=max_line_bytes<=1048576 or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError("Invalid line limits")
+    with disk.open_read(name) as stream:
+        for index in range(max_lines+1):
+            line=stream.readline(max_line_bytes+1)
+            if not line: return
+            if index==max_lines or len(line)>max_line_bytes: raise ValueError("Line budget exceeded")
+            yield line.decode("utf-8")
+
+def storage_jsonl_iter(disk,name,**limits):
+    for line in storage_line_iter(disk,name,**limits):
+        if line.strip():
+            def invalid(value): raise ValueError("Invalid JSON constant")
+            yield json.loads(line,parse_constant=invalid)
+
+def storage_put_jsonl(disk,name,rows,*,maximum=1048576,max_rows=10000,overwrite=False):
+    if type(max_rows) is not int or not 1<=max_rows<=100000: raise ValueError("Invalid row budget")
+    def chunks():
+        for i,row in enumerate(rows):
+            if i>=max_rows: raise ValueError("Row limit exceeded")
+            yield (json.dumps(row,ensure_ascii=False,allow_nan=False,separators=(",",":"))+"\n").encode("utf-8")
+    return disk.put_stream(name,chunks(),max_bytes=maximum,overwrite=overwrite)
+
+def storage_verify_manifest(disk,manifest,*,maximum=10485760):
+    if not isinstance(manifest,dict) or not 1<=len(manifest)<=1000 or type(maximum) is not int or not 1<=maximum<=1073741824: raise ValueError("Invalid manifest")
+    total=0;result={}
+    for name,digest in manifest.items():
+        row=storage_require_digest(disk,name,digest,maximum=max(1,maximum-total))
+        total+=row["size"]
+        if total>maximum: raise ValueError("Manifest exceeds byte budget")
+        result[name]=row
+    return result

@@ -84,3 +84,51 @@ class RecordingQueue:
     def since(self,index):
         if type(index) is not int or not 0<=index<=len(self.records): raise ValueError('Invalid checkpoint')
         return tuple(deepcopy(self.records[index:]))
+
+    def dispatch_batch(self,jobs):
+        from itertools import islice
+        rows=tuple(islice(jobs,self.limit+1))
+        if len(rows)>self.remaining_capacity():raise RuntimeError('Recording limit exceeded')
+        prepared=[]
+        for row in rows:
+            if not isinstance(row,(list,tuple)) or len(row)!=3 or row[0] not in self.handlers or type(row[2]) is not int or row[2]<0:raise ValueError('Invalid job')
+            prepared.append((row[0],deepcopy(row[1]),row[2]))
+        start=len(self.records);self.records.extend(prepared)
+        return tuple(range(start+1,len(self.records)+1))
+
+    def record_at(self,identity):
+        if type(identity) is not int or not 1<=identity<=len(self.records):raise LookupError('Unknown recording')
+        return deepcopy(self.records[identity-1])
+
+    def dispatch_counts(self):
+        from collections import Counter
+        return dict(Counter(r[0] for r in self.records))
+
+    def assert_counts(self,expected):
+        if not isinstance(expected,dict) or any(type(n) is not int or n<0 for n in expected.values()):raise ValueError('Invalid counts')
+        if self.dispatch_counts()!={k:v for k,v in expected.items() if v}:raise AssertionError('Unexpected dispatch counts')
+
+    def assert_since_sequence(self,checkpoint,*names):
+        if tuple(r[0] for r in self.since(checkpoint))!=names:raise AssertionError('Unexpected dispatch sequence')
+
+    def assert_before(self,first,second):
+        a=[i for i,r in enumerate(self.records) if r[0]==first];b=[i for i,r in enumerate(self.records) if r[0]==second]
+        if not a or not b or max(a)>=min(b):raise AssertionError('Unexpected dispatch order')
+
+    def assert_matching(self,name,predicate,*,count=1):
+        from .orm_tools import sync_call
+        if not callable(predicate) or type(count) is not int or count<0:raise ValueError('Invalid assertion')
+        rows=[r for r in self.matching(name) if sync_call(predicate,r[1]) is True]
+        if len(rows)!=count:raise AssertionError('Unexpected matching jobs')
+        return tuple(rows)
+
+    def delayed_records(self,*,minimum=1):
+        if type(minimum) is not int or minimum<1:raise ValueError('Invalid delay')
+        return tuple(r for r in self.snapshot() if r[2]>=minimum)
+
+    def assert_delay_budget(self,maximum):
+        if type(maximum) is not int or maximum<0:raise ValueError('Invalid delay budget')
+        if any(r[2]>maximum for r in self.records):raise AssertionError('Unexpected delay')
+
+    def recording_report(self):
+        return {'total':len(self.records),'counts':self.dispatch_counts(),'delayed':len(self.delayed_records()),'remaining':self.remaining_capacity()}
