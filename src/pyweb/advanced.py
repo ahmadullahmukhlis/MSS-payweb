@@ -897,6 +897,102 @@ class AsyncEvents:
             except Exception as exc: errors[index]=exc
         return {'results':results,'errors':errors}
 
+
+    def listen_many(self,event,callbacks):
+        if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(fn) for fn in callbacks):
+            raise ValueError("Invalid callback selection")
+        for fn in callbacks:
+            self.listen(event,fn)
+        return len(callbacks)
+
+    def prepend_listener(self,event,callback):
+        self.listen(event,callback)
+        self.listeners[event].insert(0,self.listeners[event].pop())
+        return callback
+
+    def event_names_under(self,prefix):
+        if not isinstance(prefix,str) or not prefix:
+            raise ValueError("Invalid prefix")
+        return tuple(name for name in self.event_names() if name.startswith(prefix))
+
+    def forget_listener(self,callback):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        return sum(self.forget(event,callback) for event in self.event_names())
+
+    def subscribe(self,event,callback):
+        from contextlib import asynccontextmanager
+        @asynccontextmanager
+        async def scope():
+            if not callable(callback):
+                raise TypeError("Expected callback")
+            async def wrapped(payload):
+                if inspect.iscoroutinefunction(callback):
+                    return await callback(payload)
+                result=await asyncio.to_thread(callback,payload)
+                return await result if inspect.isawaitable(result) else result
+            self.listen(event,wrapped)
+            try:
+                yield wrapped
+            finally:
+                self.forget(event,wrapped)
+        return scope()
+
+    async def dispatch_required(self,event,payload=None):
+        if not self.has_listeners(event):
+            raise LookupError("No listeners registered")
+        return await self.dispatch(event,payload)
+
+    async def dispatch_timeout(self,event,payload=None,*,seconds):
+        import math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+            raise ValueError("Invalid timeout")
+        return await asyncio.wait_for(self.dispatch(event,payload),timeout=seconds)
+
+    async def dispatch_parallel(self,event,payload=None,*,concurrency=4):
+        if type(concurrency) is not int or not 1<=concurrency<=32:
+            raise ValueError("Invalid concurrency")
+        callbacks=self.listeners_for(event)
+        if len(callbacks)>1000:
+            raise ValueError("Listener budget exceeded")
+        semaphore=asyncio.Semaphore(concurrency)
+        async def invoke(fn):
+            async with semaphore:
+                if inspect.iscoroutinefunction(fn):
+                    return await fn(payload)
+                result=await asyncio.to_thread(fn,payload)
+                return await result if inspect.isawaitable(result) else result
+        tasks=[asyncio.create_task(invoke(fn)) for fn in callbacks]
+        try:
+            return await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def dispatch_filtered(self,event,payload=None,*,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        result=[]
+        for fn in self.listeners_for(event):
+            if sync_call(predicate,fn) is not True:
+                continue
+            value=await fn(payload) if inspect.iscoroutinefunction(fn) else await asyncio.to_thread(fn,payload)
+            result.append(await value if inspect.isawaitable(value) else value)
+        return result
+
+    async def dispatch_until_false(self,event,payload=None):
+        for fn in self.listeners_for(event):
+            value=await fn(payload) if inspect.iscoroutinefunction(fn) else await asyncio.to_thread(fn,payload)
+            if inspect.isawaitable(value):
+                value=await value
+            if value is False:
+                return False
+        return True
+
+
 def discover_providers(*,allowlist):
     """Explicit opt-in only: importing a package executes trusted installed code."""
     providers=[]
