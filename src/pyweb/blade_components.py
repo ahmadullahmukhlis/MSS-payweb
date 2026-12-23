@@ -125,3 +125,51 @@ class AttributeBag:
 
     def render(self):
         return attributes(self._values)
+
+def class_tokens(value):
+    if not isinstance(value,str) or len(value)>2048:raise ValueError('Invalid class value')
+    return tuple(dict.fromkeys(value.split()))
+
+def conditional_classes(values):
+    if not isinstance(values,Mapping) or len(values)>100 or any(type(v) is not bool for v in values.values()):raise ValueError('Invalid class conditions')
+    return ' '.join(dict.fromkeys(token for key,enabled in values.items() if enabled for token in class_tokens(key)))
+
+def bag_classes(bag,conditions):
+    return bag.add_class(conditional_classes(conditions))
+
+def bag_remove_classes(bag,*names):
+    remove={v for name in names for v in class_tokens(name)}
+    return bag.with_value('class',' '.join(v for v in class_tokens(bag.get('class','')) if v not in remove))
+
+def bag_data(bag,values):
+    import json
+    if not isinstance(values,Mapping) or len(values)>32:raise ValueError('Invalid data attributes')
+    return AttributeBag({**bag.all(),**{'data-'+k:json.dumps(v,allow_nan=False,separators=(',',':')) if not isinstance(v,str) else v for k,v in values.items()}})
+
+def bag_aria(bag,values):
+    if not isinstance(values,Mapping) or len(values)>32:raise ValueError('Invalid aria attributes')
+    if any(type(v) not in (str,bool,int) for v in values.values()):raise ValueError('Invalid aria value')
+    return AttributeBag({**bag.all(),**{'aria-'+k:str(v).lower() if type(v) is bool else str(v) for k,v in values.items()}})
+
+def bag_without_empty(bag):
+    return AttributeBag({k:v for k,v in bag.all().items() if v!=''})
+
+def bag_merge_many(*bags):
+    if len(bags)>32 or any(not isinstance(b,AttributeBag) for b in bags):raise ValueError('Invalid bags')
+    result=AttributeBag()
+    for bag in bags:result=bag.merge(result.all())
+    return result
+
+def render_fragment(components,items,*,maximum=1048576):
+    if not isinstance(items,(tuple,list)) or len(items)>100 or type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError('Invalid fragment budget')
+    parts=[];size=0
+    for name,options in items:
+        rendered=components.render(name,**options);size+=len(rendered.encode())
+        if size>maximum:raise ValueError('Fragment output exceeds budget')
+        parts.append(rendered)
+    return Markup('').join(parts)
+
+def render_component_slot(components,parent,slot,child,*,parent_props=None,child_options=None):
+    if slot not in components.interface(parent)['slots']:raise ValueError('Unknown slot')
+    content=components.render(child,**(child_options or {}))
+    return components.render(parent,props=parent_props,slots={slot:content})
