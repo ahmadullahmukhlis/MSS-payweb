@@ -57,3 +57,55 @@ class Spinner:
         except (OSError,ValueError):
             if kind is None:raise
         return False
+
+def spinner_label(value):
+    label=clean_cell(value)
+    if not label.strip() or len(label)>256:raise ValueError('Invalid task label')
+    return label
+
+def spinner_tasks(tasks):
+    from collections.abc import Mapping
+    if not isinstance(tasks,Mapping) or not 1<=len(tasks)<=100 or any(not isinstance(k,str) or not callable(v) for k,v in tasks.items()):raise ValueError('Invalid task registry')
+    labels=[spinner_label(k) for k in tasks]
+    if len(set(labels))!=len(labels):raise ValueError('Duplicate task label')
+    return tuple(zip(labels,tasks.values()))
+
+def run_spinner(label,callback,*,stream=None,interval=.12,color_mode=None):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError('Expected callback')
+    with Spinner(spinner_label(label),stream=stream,interval=interval,color_mode=color_mode):return sync_call(callback)
+
+async def run_spinner_async(label,callback,*,stream=None,interval=.12,color_mode=None):
+    from inspect import isawaitable
+    if not callable(callback):raise TypeError('Expected callback')
+    with Spinner(spinner_label(label),stream=stream,interval=interval,color_mode=color_mode):
+        value=callback()
+        return await value if isawaitable(value) else value
+
+def spinner_sequence(tasks,**options):
+    return {label:run_spinner(label,callback,**options) for label,callback in spinner_tasks(tasks)}
+
+def spinner_settled(tasks,**options):
+    results={};errors={}
+    for label,callback in spinner_tasks(tasks):
+        try:results[label]=run_spinner(label,callback,**options)
+        except Exception as exc:errors[label]=type(exc).__name__
+    return {'results':results,'errors':errors}
+
+def spinner_report(report):
+    if not isinstance(report,dict) or set(report)!={'results','errors'} or any(not isinstance(v,dict) for v in report.values()) or report['results'].keys()&report['errors'].keys():raise ValueError('Invalid report')
+    return {'passed':len(report['results']),'failed':len(report['errors']),'success':not report['errors']}
+
+def spinner_require_success(report):
+    if not spinner_report(report)['success']:raise RuntimeError('Console tasks failed')
+    return dict(report['results'])
+
+def spinner_selected(tasks,names,**options):
+    rows=dict(spinner_tasks(tasks))
+    if not isinstance(names,(tuple,list)) or not names or len(set(names))!=len(names) or not set(names)<=rows.keys():raise ValueError('Invalid selection')
+    return spinner_sequence({name:rows[name] for name in names},**options)
+
+def spinner_timed(label,callback,**options):
+    from time import monotonic
+    start=monotonic();result=run_spinner(label,callback,**options)
+    return {'result':result,'seconds':max(0,monotonic()-start)}
