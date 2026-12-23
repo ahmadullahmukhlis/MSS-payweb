@@ -156,6 +156,68 @@ class Search:
     def exists(self,session,text):
         return self.query(session,text).exists()
 
+
+    def exact_all(self,session,text):
+        from sqlalchemy import and_,func
+        if not isinstance(text,str) or not text.strip() or len(text)>4096:
+            raise ValueError("Invalid search term")
+        return self.model.query(session).filter(and_(*(func.lower(a)==text.lower() for a in self._columns)))
+
+    def prefix_all(self,session,text):
+        from sqlalchemy import and_
+        if not isinstance(text,str) or not text.strip() or len(text)>4096:
+            raise ValueError("Invalid search term")
+        return self.model.query(session).filter(and_(*(a.istartswith(text,autoescape=True) for a in self._columns)))
+
+    def suffix_all(self,session,text):
+        from sqlalchemy import and_
+        if not isinstance(text,str) or not text.strip() or len(text)>4096:
+            raise ValueError("Invalid search term")
+        return self.model.query(session).filter(and_(*(a.iendswith(text,autoescape=True) for a in self._columns)))
+
+    def exclude_fields(self,*fields):
+        if not fields or any(not isinstance(f,str) or f not in self.fields for f in fields):
+            raise ValueError("Unknown search field")
+        remaining=tuple(f for f in self.fields if f not in fields)
+        if not remaining:
+            raise ValueError("At least one field required")
+        return Search(self.model,remaining)
+
+    def query_tokens(self,session,text,*,require_all=True):
+        if not isinstance(text,str) or len(text)>4096 or type(require_all) is not bool:
+            raise ValueError("Invalid token search")
+        terms=list(dict.fromkeys(text.split()))
+        return self.query_all(session,terms) if require_all else self.query_any(session,terms)
+
+    def query_within(self,query,text):
+        from .database import Query
+        if not isinstance(query,Query) or query.model is not self.model or not isinstance(text,str) or not 1<=len(text)<=4096 or not text.strip():
+            raise ValueError("Invalid search query")
+        return query.filter(or_(*(attr.icontains(text,autoescape=True) for attr in self._columns)))
+
+    def first_match(self,session,text,*,order_by,descending=False):
+        if type(descending) is not bool:
+            raise ValueError("Invalid ordering")
+        from .orm_tools import column
+        column(self.model,order_by)
+        return self.query(session,text).order_by(order_by,descending=descending).first()
+
+    def match_values(self,session,text,field,*,limit=100):
+        if type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError("Invalid projection budget")
+        from .orm_tools import column
+        column(self.model,field)
+        return self.query(session,text).limit(limit).pluck(field)
+
+    def count_fields(self,session,text):
+        if not isinstance(text,str) or not text.strip() or len(text)>4096:
+            raise ValueError("Invalid search term")
+        return {name:self.in_fields(name).count(session,text) for name in self.fields}
+
+    def matching_fields(self,session,text):
+        return tuple(name for name,count in self.count_fields(session,text).items() if count)
+
+
 class RolePolicy:
     def __init__(self,permissions):
         from collections.abc import Mapping
