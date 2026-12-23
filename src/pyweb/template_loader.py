@@ -85,3 +85,65 @@ def require_template_files(group,paths,kind=None,**limits):
     rows=checked_templates(group,kind,**limits)
     if not isinstance(paths,(tuple,list)) or not paths or any(p not in rows for p in paths):raise ValueError("Required packaged template missing")
     return rows
+
+
+def template_groups():
+    return tuple(group for group in ("application","frontends") if (_ROOT/group).is_dir())
+
+def template_kinds(group):
+    base=template_base(group)
+    result=[]
+    for path in sorted(base.iterdir()):
+        if path.is_dir() and not path.is_symlink():
+            try: validate_selection(group,path.name)
+            except ValueError: continue
+            if any(path.rglob("*.tmpl")): result.append(path.name)
+    return tuple(result)
+
+def template_exists(group,kind=None):
+    try: template_base(group,kind)
+    except (ValueError,OSError): return False
+    return True
+
+def template_paths(group,kind=None,**limits):
+    return tuple(checked_templates(group,kind,**limits))
+
+def template_by_extension(group,kind=None,**limits):
+    result={}
+    for name in template_paths(group,kind,**limits):
+        result.setdefault(Path(name).suffix.lower(),[]).append(name)
+    return {key:tuple(values) for key,values in result.items()}
+
+def template_select_prefix(group,prefix,kind=None,**limits):
+    from .filesystem_paths import normalize_relative
+    prefix=normalize_relative(prefix)
+    return {k:v for k,v in checked_templates(group,kind,**limits).items() if k.startswith(prefix+"/")}
+
+def template_destination_plan(group,root,kind=None,**limits):
+    from .filesystem_paths import resolve_under
+    templates=checked_templates(group,kind,**limits)
+    root=Path(root).resolve()
+    result={}
+    for name,value in templates.items():
+        target=resolve_under(root,name)
+        raw=value.encode("utf-8")
+        result[name]={"path":target,"bytes":len(raw),"exists":target.exists(),"directory":target.is_dir()}
+    return result
+
+def template_destination_conflicts(group,root,kind=None,**limits):
+    plan=template_destination_plan(group,root,kind,**limits)
+    result=[]
+    base=Path(root).resolve()
+    for name,row in plan.items():
+        target=row["path"]
+        if row["exists"] or any(p.exists() and not p.is_dir() for p in target.parents if p!=base and p.is_relative_to(base)):
+            result.append(name)
+    return tuple(result)
+
+def template_require_empty_destinations(group,root,kind=None,**limits):
+    if template_destination_conflicts(group,root,kind,**limits):
+        raise ValueError("Template destination collision")
+    return template_destination_plan(group,root,kind,**limits)
+
+def template_manifest_subset(group,paths,kind=None,**limits):
+    return template_manifest(select_templates(group,paths,kind,**limits))
