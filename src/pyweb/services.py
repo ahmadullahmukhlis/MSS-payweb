@@ -582,6 +582,69 @@ class Gate:
     def authorize_any(self,abilities,user,*args):
         if not self.allows_any(abilities,user,*args): raise HTTPException(403,'Forbidden')
 
+
+    def define_many(self,rules):
+        from collections.abc import Mapping
+        if not isinstance(rules,Mapping) or len(rules)>100 or any(not isinstance(n,str) or not 1<=len(n)<=150 or not n.strip() or any(ord(c)<32 or ord(c)==127 for c in n) or not callable(fn) for n,fn in rules.items()):
+            raise ValueError("Invalid gate registration")
+        self._rules.update(rules)
+        return self
+
+    def require_defined(self,abilities):
+        if not isinstance(abilities,(list,tuple)) or not 1<=len(abilities)<=100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities):
+            raise ValueError("Invalid ability selection")
+        if any(not self.defined(a) for a in abilities):
+            raise LookupError("Undefined ability")
+        return tuple(abilities)
+
+    def define_all_of(self,ability,abilities):
+        names=self.require_defined(abilities)
+        if ability in names or self.defined(ability):
+            raise ValueError("Composite ability must be new")
+        self.define(ability,lambda user,*args:self.allows_all(names,user,*args))
+        return self
+
+    def define_any_of(self,ability,abilities):
+        names=self.require_defined(abilities)
+        if ability in names or self.defined(ability):
+            raise ValueError("Composite ability must be new")
+        self.define(ability,lambda user,*args:self.allows_any(names,user,*args))
+        return self
+
+    def define_alias(self,ability,target):
+        self.require_defined([target])
+        if ability==target or self.defined(ability):
+            raise ValueError("Alias must be new")
+        self.define(ability,lambda user,*args:self.allows(target,user,*args))
+        return self
+
+    def authorize_all(self,abilities,user,*args):
+        if not self.allows_all(abilities,user,*args):
+            raise HTTPException(403,"Forbidden")
+        return True
+
+    def execute_authorized(self,ability,user,callback,*args):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        self.authorize(ability,user,*args)
+        return sync_call(callback)
+
+    def decisions_for_resources(self,ability,user,resources):
+        if not isinstance(resources,(tuple,list)) or len(resources)>100:
+            raise ValueError("Invalid resources")
+        return tuple(self.allows(ability,user,resource) for resource in resources)
+
+    def filter_authorized(self,ability,user,resources):
+        decisions=self.decisions_for_resources(ability,user,resources)
+        return tuple(resource for resource,allowed in zip(resources,decisions) if allowed)
+
+    def forget_many(self,abilities):
+        if not isinstance(abilities,(tuple,list)) or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities):
+            raise ValueError("Invalid ability selection")
+        return tuple(a for a in abilities if self.forget(a))
+
+
 class RateLimiter:
     def __init__(self,limit,seconds,max_keys=10000): self.limit=limit; self.seconds=seconds; self.max_keys=max_keys; self.hits={}; self.lock=threading.Lock()
     def clear(self,key):
