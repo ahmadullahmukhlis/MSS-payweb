@@ -107,11 +107,43 @@ def network_coverage(networks):
     return sum(parse_network(n).num_addresses for n in collapse_networks(networks))
 
 def longest_prefix_match(value,networks):
-    a=parse_address(value)
-    matches=[n for n in map(parse_network,networks) if a in n]
-    return str(max(matches,key=lambda n:n.prefixlen)) if matches else None
+    matches=matching_networks(value,networks)
+    return max(matches,key=prefix_length,default=None)
 
 def address_policy(value,allowed,denied=()):
     a=parse_address(value)
     allow=tuple(map(parse_network,allowed)); deny=tuple(map(parse_network,denied))
     return any(a in n for n in allow) and not any(a in n for n in deny)
+
+def address_integer(value):
+    return int(parse_address(value))
+
+def integer_address(value,version):
+    if type(value) is not int or type(version) is not int or version not in (4,6) or not 0<=value<2**(32 if version==4 else 128): raise ValueError('Invalid address integer')
+    return str((ipaddress.IPv4Address if version==4 else ipaddress.IPv6Address)(value))
+
+def network_mask(network):
+    return str(parse_network(network).netmask)
+
+def network_hostmask(network):
+    return str(parse_network(network).hostmask)
+
+def network_supernet(network,prefix):
+    n=parse_network(network)
+    if type(prefix) is not int or not 0<=prefix<=n.prefixlen: raise ValueError('Invalid prefix')
+    return str(n.supernet(new_prefix=prefix))
+
+def matching_networks(value,networks):
+    from itertools import islice
+    a=parse_address(value); rows=tuple(islice(networks,1001))
+    if len(rows)>1000: raise ValueError('Network budget exceeded')
+    return tuple(str(n) for n in map(parse_network,rows) if a in n)
+
+def network_host_count(network):
+    n=parse_network(network)
+    if n.prefixlen>=n.max_prefixlen-1: return n.num_addresses
+    return n.num_addresses-(2 if n.version==4 else 1)
+
+def address_policy_report(value):
+    a=parse_address(value)
+    return {'version':a.version,'loopback':a.is_loopback,'link_local':a.is_link_local,'multicast':a.is_multicast,'unspecified':a.is_unspecified,'global':a.is_global}
