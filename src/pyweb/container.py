@@ -351,6 +351,80 @@ class Container:
         with self._lock: return {k:{'bound':self.bound(k),'lifetime':self.lifetime(k) if self.bound(k) else None,'resolved':self.resolved(k)} for k in checked}
 
 
+    def instance_many(self, values):
+        from collections.abc import Mapping
+        if not isinstance(values, Mapping) or len(values) > 100:
+            raise ValueError("Invalid instance batch")
+        with self._lock:
+            stack = {key for key, _ in self._resolving.get()}
+            if stack.intersection(values):
+                raise RuntimeError("Cannot replace actively resolving dependencies")
+            for key, value in values.items():
+                self.instance(key, value)
+        return self
+
+    def bind_many(self, factories, *, singleton=False, scoped=False):
+        from collections.abc import Mapping
+        if type(singleton) is not bool or type(scoped) is not bool or (singleton and scoped) or not isinstance(factories, Mapping) or len(factories) > 100 or any(not callable(fn) for fn in factories.values()):
+            raise ValueError("Invalid factory batch")
+        with self._lock:
+            stack = {key for key, _ in self._resolving.get()}
+            if stack.intersection(factories):
+                raise RuntimeError("Cannot replace actively resolving dependencies")
+            for key, factory in factories.items():
+                self.bind(key, factory, singleton=singleton, scoped=scoped)
+        return self
+
+    def unbind_many(self, keys):
+        keys = self._selected_keys(keys)
+        with self._lock:
+            if set(keys).intersection(k for k, _ in self._resolving.get()):
+                raise RuntimeError("Cannot remove actively resolving dependencies")
+            return tuple(key for key in keys if self.unbind(key))
+
+    def resolve_optional_many(self, keys, *, default=None):
+        keys = self._selected_keys(keys)
+        with self._lock:
+            return {key: self.resolve(key) if self.bound(key) else default for key in keys}
+
+    def resolve_first_bound(self, keys):
+        keys = self._selected_keys(keys)
+        with self._lock:
+            for key in keys:
+                if self.bound(key):
+                    return self.resolve(key)
+        raise LookupError("No matching dependency")
+
+    def resolve_in_scope(self, key):
+        with self.scope():
+            return self.resolve(key)
+
+    def call_in_scope(self, callback, *, arguments=None):
+        with self.scope():
+            return self.call(callback, arguments=arguments)
+
+    def warm_singletons(self, keys):
+        keys = self._selected_keys(keys)
+        with self._lock:
+            if any(self.lifetime(key) != "singleton" for key in keys):
+                raise ValueError("Expected singleton bindings")
+            return self.resolve_many(keys)
+
+    def evict_singletons(self, keys):
+        keys = self._selected_keys(keys)
+        with self._lock:
+            if any(self.lifetime(key) != "singleton" for key in keys):
+                raise ValueError("Expected singleton bindings")
+            return tuple(key for key in keys if self.forget_instance(key))
+
+    def require_lifetime(self, key, lifetime):
+        if lifetime not in ("singleton", "scoped", "transient", "instance"):
+            raise ValueError("Invalid lifetime")
+        if self.lifetime(key) != lifetime:
+            raise ValueError("Unexpected dependency lifetime")
+        return self
+
+
 class ScopeMiddleware:
     def __init__(self, app, *, container):
         self.app = app
