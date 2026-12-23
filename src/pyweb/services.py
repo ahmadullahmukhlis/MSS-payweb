@@ -501,6 +501,91 @@ class RedisCache:
 
     @observed('cache','forget',also_redis=True)
     def forget(self,key): self.client.delete(self.prefix+key)
+
+    def add_forever(self,key,value):
+        self._selection([key])
+        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),nx=True))
+
+    def get_or_fail(self,key):
+        self._selection([key])
+        raw=self.client.get(self.prefix+key)
+        if raw is None:
+            raise KeyError(key)
+        return json.loads(raw)
+
+    def put_many_forever(self,values):
+        if not isinstance(values,dict):
+            raise ValueError("Invalid batch")
+        keys=self._selection(list(values))
+        if not keys:
+            return 0
+        encoded={self.prefix+k:json.dumps(values[k],allow_nan=False) for k in keys}
+        self.client.mset(encoded)
+        return len(keys)
+
+    def ttl_many(self,keys):
+        keys=self._selection(keys)
+        if not keys:
+            return {}
+        with self.client.pipeline(transaction=True) as pipe:
+            for k in keys:
+                pipe.pttl(self.prefix+k)
+            return {k:None if v==-2 else float("inf") if v==-1 else v/1000 for k,v in zip(keys,pipe.execute(),strict=True)}
+
+    def persist_many(self,keys):
+        keys=self._selection(keys)
+        if not keys:
+            return 0
+        with self.client.pipeline(transaction=True) as pipe:
+            for k in keys:
+                pipe.persist(self.prefix+k)
+            return sum(bool(v) for v in pipe.execute())
+
+    def present_keys(self,keys):
+        return tuple(k for k,v in self.has_many(keys).items() if v)
+
+    def missing_keys(self,keys):
+        return tuple(k for k,v in self.has_many(keys).items() if not v)
+
+    def pull_many(self,keys,default=None):
+        keys=self._selection(keys)
+        if not keys:
+            return {}
+        with self.client.pipeline(transaction=True) as pipe:
+            for k in keys:
+                pipe.getdel(self.prefix+k)
+            return {k:default if v is None else json.loads(v) for k,v in zip(keys,pipe.execute(),strict=True)}
+
+    def swap(self,key,value,*,ttl=60):
+        self._selection([key])
+        if type(ttl) is not int or not 1<=ttl<=31536000:
+            raise ValueError("Invalid TTL")
+        raw=self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),ex=ttl,get=True)
+        return None if raw is None else json.loads(raw)
+
+    def compare_and_swap(self,key,expected,value):
+        from redis.exceptions import WatchError
+        self._selection([key])
+        target=self.prefix+key
+        encoded=json.dumps(value,allow_nan=False)
+        for _ in range(5):
+            with self.client.pipeline() as pipe:
+                try:
+                    pipe.watch(target)
+                    raw=pipe.get(target)
+                    if raw is None:
+                        return False
+                    current=json.loads(raw)
+                    if type(current) is not type(expected) or current!=expected:
+                        return False
+                    pipe.multi()
+                    pipe.set(target,encoded,xx=True,keepttl=True)
+                    return bool(pipe.execute()[0])
+                except WatchError:
+                    continue
+        raise RuntimeError("Redis compare-and-swap contention")
+
+
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
     def listen(self,event,listener):
