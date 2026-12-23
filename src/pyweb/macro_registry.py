@@ -127,3 +127,65 @@ class Macros:
                 raise ValueError("Duplicate macro")
             self._callbacks.update(incoming)
         return self
+
+    def has_all(self, *names):
+        selected = tuple(map(_name, names))
+        with self._lock:
+            return all(name in self._callbacks for name in selected)
+
+    def has_any(self, *names):
+        selected = tuple(map(_name, names))
+        with self._lock:
+            return any(name in self._callbacks for name in selected)
+
+    def resolve_many(self, *names):
+        selected = tuple(dict.fromkeys(map(_name, names)))
+        with self._lock:
+            return {name: self._callbacks[name] for name in selected}
+
+    def replace_many(self, callbacks):
+        if not isinstance(callbacks, Mapping) or len(callbacks) > 100 or any(not callable(fn) for fn in callbacks.values()):
+            raise ValueError("Invalid macro mapping")
+        selected = tuple(map(_name, callbacks))
+        with self._lock:
+            if any(name not in self._callbacks for name in selected):
+                raise KeyError("Unknown macro")
+            self._callbacks.update(callbacks)
+        return self
+
+    def compare_and_forget(self, name, expected):
+        name = _name(name)
+        if not callable(expected):
+            raise TypeError("Expected callback")
+        with self._lock:
+            if self._callbacks.get(name) is not expected:
+                return False
+            del self._callbacks[name]
+            return True
+
+    def excluding(self, *names):
+        excluded = set(map(_name, names))
+        result = Macros()
+        result._callbacks.update({k: v for k, v in self.snapshot().items() if k not in excluded})
+        return result
+
+    def signature(self, name):
+        from inspect import signature
+        return signature(self.resolve(name))
+
+    def bind_arguments(self, name, *args, **kwargs):
+        return self.signature(name).bind(*args, **kwargs)
+
+    def call_if_registered(self, name, *args, default=None, **kwargs):
+        from .orm_tools import sync_call
+        with self._lock:
+            callback = self._callbacks.get(_name(name))
+        return default if callback is None else sync_call(callback, *args, **kwargs)
+
+    def difference(self, other):
+        if not isinstance(other, Macros):
+            raise TypeError("Expected macro registry")
+        before, after = self.snapshot(), other.snapshot()
+        return {"added": tuple(k for k in after if k not in before),
+                "removed": tuple(k for k in before if k not in after),
+                "changed": tuple(k for k in before if k in after and before[k] is not after[k])}
