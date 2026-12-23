@@ -26,3 +26,63 @@ def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset
     with db.transaction() as s:
         rows={getattr(r,pk.key):r for r in s.scalars(stmt)}
         return [project(rows[i]) for i in ids if i in rows]
+
+def hydration_page_policy(limit,offset):
+    if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:raise ValueError('Invalid search page')
+    return {'limit':limit,'offset':offset}
+
+def hydration_hit_identities(hits,*,limit=100):
+    if type(limit) is not int or not 1<=limit<=100 or not isinstance(hits,list) or len(hits)>limit:raise ValueError('Invalid hit inventory')
+    ids=[]
+    for hit in hits:
+        raw=hit.get('id') if isinstance(hit,dict) else None
+        if not isinstance(raw,str) or not raw.isascii() or not raw.isdecimal() or len(raw)>19 or not 1<=int(raw)<2**63 or str(int(raw))!=raw or int(raw) in ids:raise ValueError('Invalid hit identity')
+        ids.append(int(raw))
+    return tuple(ids)
+
+def hydration_projection_order(identities,rows,project):
+    if not callable(project) or not isinstance(rows,dict):raise TypeError('Projection and row mapping required')
+    if not isinstance(identities,(tuple,list)) or len(identities)>100 or len(set(identities))!=len(identities) or any(type(i) is not int or i<=0 for i in identities):raise ValueError('Invalid identities')
+    return [project(rows[i]) for i in identities if i in rows]
+
+def hydration_search_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+    options=hydration_page_policy(limit,offset)
+    rows=search_models(db,engine,model,principal,term,scope=scope,project=project,**options)
+    return {'data':rows,'offset':offset,'limit':limit,'returned':len(rows),'next_offset':offset+limit if offset+limit<=10000 else None}
+
+def hydration_search_pages(db,engine,model,principal,term,*,scope,project,limit=20,offset=0,max_pages=5):
+    if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError('Invalid page budget')
+    for _ in range(max_pages):
+        page=hydration_search_page(db,engine,model,principal,term,scope=scope,project=project,limit=limit,offset=offset)
+        yield page
+        if page['next_offset'] is None:return
+        offset=page['next_offset']
+
+def hydration_collect(pages,*,maximum=1000):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError('Invalid row budget')
+    result=[];last=None;count=0
+    for page in islice(pages,101):
+        if count>=100 or not isinstance(page,dict) or not isinstance(page.get('data'),list):raise ValueError('Invalid pages')
+        hydration_page_policy(page['limit'],page['offset'])
+        if len(page['data'])>page['limit'] or last is not None and page['offset']!=last:raise ValueError('Invalid page sequence')
+        if count and last is None:raise ValueError('Page follows terminal offset')
+        result.extend(page['data']);last=page['next_offset'];count+=1
+        if len(result)>maximum:raise ValueError('Row budget exceeded')
+    return {'data':result,'pages':count,'next_offset':last}
+
+def hydration_search_collect(db,engine,model,principal,term,*,maximum=1000,**options):
+    return hydration_collect(hydration_search_pages(db,engine,model,principal,term,**options),maximum=maximum)
+
+def hydration_page_report(page):
+    hydration_collect([page])
+    return {'offset':page['offset'],'returned':len(page['data']),'limit':page['limit'],'next_offset':page['next_offset']}
+
+def hydration_first(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+    page=hydration_search_page(db,engine,model,principal,term,scope=scope,project=project,limit=limit,offset=offset)
+    return next(iter(page['data']),None)
+
+def hydration_require_results(result,minimum=1):
+    if type(minimum) is not int or minimum<0 or not isinstance(result,dict) or not isinstance(result.get('data'),list):raise ValueError('Invalid result contract')
+    if len(result['data'])<minimum:raise LookupError('Insufficient authorized search results')
+    return result
