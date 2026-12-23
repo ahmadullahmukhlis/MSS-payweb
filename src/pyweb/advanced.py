@@ -396,6 +396,69 @@ class Metrics:
                 response=await call_next(request); status=response.status_code; return response
             finally: self.record(getattr(request.scope.get('route'),'path','<unmatched>'),request.method,status,time.monotonic()-start)
 
+    def request_count(self):
+        return sum(row["count"] for row in self.snapshot())
+
+    def status_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["status"]] += row["count"]
+        return dict(result)
+
+    def method_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["method"]] += row["count"]
+        return dict(result)
+
+    def route_counts(self):
+        from collections import Counter
+        result = Counter()
+        for row in self.snapshot():
+            result[row["route"]] += row["count"]
+        return dict(result)
+
+    def mean_duration(self):
+        from math import fsum
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return fsum(row["duration_seconds"] for row in rows) / count if count else None
+
+    def server_error_rate(self):
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return sum(row["count"] for row in rows if 500 <= row["status"] <= 599) / count if count else None
+
+    def client_error_rate(self):
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        return sum(row["count"] for row in rows if 400 <= row["status"] <= 499) / count if count else None
+
+    def route_report(self, route):
+        from math import fsum
+        rows = [row for row in self.snapshot() if row["route"] == route]
+        count = sum(row["count"] for row in rows)
+        return {"count": count, "mean_seconds": fsum(row["duration_seconds"] for row in rows) / count if count else None, "server_errors": sum(row["count"] for row in rows if 500 <= row["status"] <= 599)}
+
+    def top_routes(self, *, limit=10):
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid route limit")
+        return tuple(sorted(self.route_counts().items(), key=lambda x: (-x[1], x[0]))[:limit])
+
+    def slo_report(self, *, max_mean_seconds, max_server_error_rate):
+        import math
+        from math import fsum
+        if type(max_mean_seconds) not in (int, float) or not math.isfinite(max_mean_seconds) or max_mean_seconds < 0 or type(max_server_error_rate) not in (int, float) or not 0 <= max_server_error_rate <= 1:
+            raise ValueError("Invalid SLO")
+        rows = self.snapshot()
+        count = sum(row["count"] for row in rows)
+        mean = fsum(row["duration_seconds"] for row in rows) / count if count else None
+        rate = sum(row["count"] for row in rows if 500 <= row["status"] <= 599) / count if count else None
+        return {"count": count, "mean_seconds": mean, "server_error_rate": rate, "within_budget": None if not count else mean <= max_mean_seconds and rate <= max_server_error_rate}
+
+
 class AsyncEvents:
     def __init__(self): self.listeners={}
     def listen(self,event,callback):
