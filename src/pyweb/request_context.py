@@ -133,3 +133,107 @@ def require_all(*names):
 
 def is_empty():
     return not snapshot()
+
+
+@contextmanager
+def bind_mapping(values):
+    """Temporarily overlay a validated mapping, restoring the prior scope."""
+    from collections.abc import Mapping
+    if not isinstance(values, Mapping) or len(values) > 100:
+        raise ValueError("Invalid context mapping")
+    checked = {_key(key): value for key, value in values.items()}
+    with bind(**checked):
+        yield snapshot()
+
+
+@contextmanager
+def without_keys(*names):
+    """Temporarily hide selected context values."""
+    checked = tuple(map(_key, names))
+    state = without(*checked)
+    token = _context.set(MappingProxyType(state))
+    try:
+        yield snapshot()
+    finally:
+        _context.reset(token)
+
+
+def capture_selected(*names):
+    """Capture explicitly selected context for deferred propagation."""
+    from copy import deepcopy
+    if len(names) > 100:
+        raise ValueError("Invalid context selection")
+    checked = tuple(map(_key, names))
+    return deepcopy(only(*checked))
+
+
+def run_with_context(values, callback, *args, **kwargs):
+    from .orm_tools import sync_call
+    from collections.abc import Mapping
+    if not callable(callback) or not isinstance(values, Mapping) or len(values) > 100:
+        raise ValueError("Invalid context callback")
+    with isolated(**{_key(key): value for key, value in values.items()}):
+        return sync_call(callback, *args, **kwargs)
+
+
+async def run_with_context_async(values, callback, *args, **kwargs):
+    from inspect import isawaitable
+    from collections.abc import Mapping
+    if not callable(callback) or not isinstance(values, Mapping) or len(values) > 100:
+        raise ValueError("Invalid context callback")
+    with isolated(**{_key(key): value for key, value in values.items()}):
+        result = callback(*args, **kwargs)
+        return await result if isawaitable(result) else result
+
+
+def require_type(key, kind):
+    if not isinstance(kind, type):
+        raise TypeError("Expected type")
+    value = require(key)
+    if type(value) is not kind:
+        raise TypeError("Unexpected context value type")
+    return value
+
+
+def rename_key(old, new):
+    old, new = _key(old), _key(new)
+    state = snapshot()
+    if old not in state:
+        raise KeyError(old)
+    if new != old and new in state:
+        raise ValueError("Context key collision")
+    state[new] = state.pop(old)
+    _context.set(MappingProxyType(state))
+
+
+def context_update(key, callback):
+    """Replace a context value only after a synchronous callback succeeds."""
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    key = _key(key)
+    if not callable(callback):
+        raise TypeError("Expected callback")
+    result = sync_call(callback, deepcopy(require(key)))
+    set_value(key, result)
+    return result
+
+
+def redacted_logging_fields(names, *, redact=(), replacement="[REDACTED]"):
+    if not isinstance(names, (tuple, list)) or not isinstance(redact, (tuple, list)) or len(names) > 100 or len(redact) > 100:
+        raise ValueError("Invalid logging field selection")
+    selected = tuple(map(_key, names))
+    hidden = set(map(_key, redact))
+    state = snapshot()
+    return {key: replacement if key in hidden else state[key] for key in selected if key in state}
+
+
+def context_diff(before, after):
+    """Report key-level changes without copying arbitrary context values to logs."""
+    from collections.abc import Mapping
+    if not isinstance(before, Mapping) or not isinstance(after, Mapping) or len(before) > 100 or len(after) > 100:
+        raise ValueError("Invalid context inventory")
+    for key in (*before, *after):
+        _key(key)
+    return {"added": tuple(key for key in after if key not in before),
+            "removed": tuple(key for key in before if key not in after),
+            "changed": tuple(key for key in before if key in after and (type(before[key]) is not type(after[key]) or before[key] != after[key]))}
