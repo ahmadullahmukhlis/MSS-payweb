@@ -212,3 +212,71 @@ def middleware_order_diff(registry,before,after):
 
 def middleware_order_gate(registry,policies):
     return lambda:all(v["ready"] for v in middleware_order_group_report(registry,policies).values())
+
+
+def middleware_clone(registry):
+    if not isinstance(registry,MiddlewareRegistry): raise TypeError("Expected registry")
+    clone=MiddlewareRegistry()
+    clone._factories=dict(registry._factories)
+    clone._groups=dict(registry._groups)
+    for name in clone.groups(): clone.expand([name])
+    return clone
+
+def middleware_duplicate_report(registry,names):
+    from collections import Counter
+    return {k:v for k,v in Counter(registry.expand(names)).items() if v>1}
+
+def middleware_require_unique(registry,names):
+    rows=registry.expand(names)
+    if len(set(rows))!=len(rows): raise ValueError("Duplicate middleware")
+    return rows
+
+def middleware_unused(registry,roots):
+    used=set(registry.expand(roots))
+    return tuple(k for k in registry.names() if k not in used)
+
+def middleware_group_depth(registry,name):
+    registry.expand([name])
+    def depth(key):
+        return 0 if registry.is_middleware(key) else 1+max(map(depth,registry.members(key)))
+    return depth(name)
+
+def middleware_transitive_groups(registry,name):
+    registry.expand([name])
+    result=[]
+    def visit(key):
+        if registry.is_group(key) and key not in result:
+            result.append(key)
+            for member in registry.members(key): visit(member)
+    visit(name)
+    return tuple(result)
+
+def middleware_registry_compare(before,after):
+    a,b=set(before.names()),set(after.names())
+    ag,bg=before.groups(),after.groups()
+    return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b)),"changed_factories":tuple(sorted(k for k in a&b if before.factory(k) is not after.factory(k))),"changed_groups":tuple(sorted(k for k in set(ag)|set(bg) if ag.get(k)!=bg.get(k)))}
+
+def middleware_registry_merge(left,right):
+    clone=middleware_clone(left)
+    if set(clone.names()+tuple(clone.groups())) & set(right.names()+tuple(right.groups())): raise ValueError("Registry names overlap")
+    clone._factories.update(right._factories)
+    clone._groups.update(right._groups)
+    for name in clone.groups(): clone.expand([name])
+    return clone
+
+def middleware_without_unused(registry,roots):
+    rows=registry.expand(roots)
+    result=MiddlewareRegistry()
+    result._factories={k:registry.factory(k) for k in dict.fromkeys(rows)}
+    needed=set()
+    for root in roots: needed.update(middleware_transitive_groups(registry,root))
+    result._groups={k:v for k,v in registry.groups().items() if k in needed}
+    return result
+
+def middleware_group_plan(registry,updates,policies=None):
+    if not isinstance(updates,dict) or len(updates)>64: raise ValueError("Invalid updates")
+    clone=middleware_clone(registry)
+    for name,members in updates.items():
+        clone.replace_group(name,members)
+    if policies is not None: middleware_order_group_require(clone,policies)
+    return clone
