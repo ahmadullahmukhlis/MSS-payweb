@@ -95,3 +95,119 @@ def apply_filter_predicates(records,filters,predicates,*,maximum=10000):
         else:
             result.append(row)
     return result
+
+
+def integer_filter(*, minimum=-(2**63), maximum=2**63-1):
+    import re
+    if type(minimum) is not int or type(maximum) is not int or minimum > maximum:
+        raise ValueError("Invalid integer bounds")
+    def parse(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[+-]?[0-9]{1,19}", value):
+            raise ValueError("Expected integer")
+        number = int(value)
+        if not minimum <= number <= maximum:
+            raise ValueError("Integer outside bounds")
+        return number
+    return parse
+
+
+def boolean_filter():
+    def parse(value):
+        if value not in ("true", "false", "1", "0"):
+            raise ValueError("Expected boolean")
+        return value in ("true", "1")
+    return parse
+
+
+def choice_filter(choices):
+    if not isinstance(choices, (tuple, list)) or not 1 <= len(choices) <= 100 or any(not isinstance(c, str) for c in choices):
+        raise ValueError("Invalid choices")
+    accepted = frozenset(choices)
+    def parse(value):
+        if value not in accepted:
+            raise ValueError("Invalid choice")
+        return value
+    return parse
+
+
+def text_filter(*, minimum=1, maximum=2048, strip=True):
+    if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum <= 2048 or type(strip) is not bool:
+        raise ValueError("Invalid text bounds")
+    def parse(value):
+        if not isinstance(value, str):
+            raise ValueError("Expected text")
+        value = value.strip() if strip else value
+        if not minimum <= len(value) <= maximum:
+            raise ValueError("Invalid text length")
+        return value
+    return parse
+
+
+def date_filter():
+    from datetime import date
+    def parse(value):
+        result = date.fromisoformat(value)
+        if result.isoformat() != value:
+            raise ValueError("Expected ISO date")
+        return result
+    return parse
+
+
+def uuid_filter():
+    from uuid import UUID
+    def parse(value):
+        result = UUID(value)
+        if str(result) != value.lower():
+            raise ValueError("Expected canonical UUID")
+        return result
+    return parse
+
+
+def decimal_filter(*, minimum=None, maximum=None):
+    from decimal import Decimal
+    import re
+    if any(v is not None and (not isinstance(v, Decimal) or not v.is_finite()) for v in (minimum, maximum)) or (minimum is not None and maximum is not None and minimum > maximum):
+        raise ValueError("Invalid decimal bounds")
+    def parse(value):
+        if not isinstance(value, str) or not re.fullmatch(r"[+-]?[0-9]{1,30}(?:\.[0-9]{1,18})?", value):
+            raise ValueError("Expected decimal")
+        result = Decimal(value)
+        if (minimum is not None and result < minimum) or (maximum is not None and result > maximum):
+            raise ValueError("Decimal outside bounds")
+        return result
+    return parse
+
+
+def csv_filter(parser, *, maximum=100):
+    from .orm_tools import sync_call
+    if not callable(parser) or type(maximum) is not int or not 1 <= maximum <= 1000:
+        raise ValueError("Invalid list policy")
+    def parse(value):
+        if not isinstance(value, str) or len(value) > 2048:
+            raise ValueError("Invalid list filter")
+        parts = value.split(",", maximum)
+        if len(parts) > maximum or any(not p.strip() for p in parts):
+            raise ValueError("Invalid list filter")
+        return tuple(sync_call(parser, p.strip()) for p in parts)
+    return parse
+
+
+def range_filter(parser):
+    from .orm_tools import sync_call
+    if not callable(parser):
+        raise TypeError("Expected parser")
+    def parse(value):
+        if not isinstance(value, str) or len(value) > 2048 or value.count("..") != 1:
+            raise ValueError("Expected lower..upper")
+        left, right = (sync_call(parser, p) for p in value.split(".."))
+        if left > right:
+            raise ValueError("Invalid range")
+        return left, right
+    return parse
+
+
+def nullable_filter(parser, *, marker="null"):
+    from .orm_tools import sync_call
+    if not callable(parser) or not isinstance(marker, str) or not marker:
+        raise ValueError("Invalid nullable policy")
+    return lambda value: None if value == marker else sync_call(parser, value)
