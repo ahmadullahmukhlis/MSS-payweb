@@ -124,3 +124,58 @@ def query_defaults(url, **defaults):
             if not isinstance(value,str): raise TypeError('Expected query string')
             pairs.append((key,value))
     return urlunsplit(urlsplit(url)._replace(query=urlencode(pairs)))
+
+def query_integer(url,key,*,minimum=None,maximum=None):
+    import re
+    v=require_query(url,key)
+    if not re.fullmatch(r"-?[0-9]{1,18}",v): raise ValueError("Invalid integer")
+    n=int(v)
+    if minimum is not None and n<minimum or maximum is not None and n>maximum: raise ValueError("Integer outside bounds")
+    return n
+
+def query_boolean(url,key):
+    v=require_query(url,key).lower()
+    if v not in ("true","false","1","0"): raise ValueError("Invalid boolean")
+    return v in ("true","1")
+
+def query_choice(url,key,choices):
+    v=require_query(url,key)
+    if v not in choices: raise ValueError("Invalid choice")
+    return v
+
+def query_required_keys(url,keys):
+    values=unique_query(url)
+    keys=tuple(keys)
+    if any(k not in values or not values[k] for k in keys): raise ValueError("Missing query field")
+    return {k:values[k] for k in keys}
+
+def query_allow_only(url,keys):
+    pairs=strict_query_pairs(url)
+    allowed=set(keys)
+    if any(k not in allowed for k,v in pairs): raise ValueError("Unexpected query field")
+    return pairs
+
+def query_without_duplicates(url):
+    return urlunsplit(urlsplit(url)._replace(query=urlencode(query_unique_pairs(url))))
+
+def query_mask(url,keys,*,replacement='[redacted]'):
+    selected=set(keys)
+    return urlunsplit(urlsplit(url)._replace(query=urlencode([(k,replacement if k in selected else v) for k,v in strict_query_pairs(url)])))
+
+def query_compare(left,right):
+    from collections import Counter
+    a,b=Counter(strict_query_pairs(left)),Counter(strict_query_pairs(right))
+    return {"added":tuple((b-a).elements()),"removed":tuple((a-b).elements())}
+
+def query_set_pairs(url,pairs):
+    from itertools import islice
+    rows=list(islice(pairs,1001))
+    if len(rows)>1000 or any(not isinstance(p,(tuple,list)) or len(p)!=2 or any(not isinstance(x,str) for x in p) for p in rows): raise ValueError("Invalid pairs")
+    return urlunsplit(urlsplit(url)._replace(query=urlencode(rows)))
+
+def query_decimal(url,key):
+    from decimal import Decimal
+    import re
+    v=require_query(url,key)
+    if not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,12})?",v): raise ValueError("Invalid decimal")
+    return Decimal(v)
