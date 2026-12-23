@@ -82,3 +82,43 @@ class TimeWindow:
         from datetime import timedelta
         intersection = self.intersection(other)
         return intersection.duration() if intersection else timedelta(0)
+
+    def midpoint(self):
+        return self.start+self.duration()/2
+
+    def before(self,instant):
+        if instant.utcoffset() is None:raise ValueError('Timezone required')
+        return self.end<=instant
+
+    def after(self,instant):
+        if instant.utcoffset() is None:raise ValueError('Timezone required')
+        return self.start>instant
+
+    def elapsed_at(self,instant):
+        if instant.utcoffset() is None:raise ValueError('Timezone required')
+        from datetime import timedelta
+        return max(timedelta(0),min(self.duration(),instant-self.start))
+
+    def remaining_at(self,instant):
+        return self.duration()-self.elapsed_at(instant)
+
+    def progress_at(self,instant):
+        return self.elapsed_at(instant)/self.duration()
+
+    def expand(self,before,after):
+        from datetime import timedelta
+        if any(not isinstance(v,timedelta) or v<timedelta(0) for v in (before,after)):raise ValueError('Invalid expansion')
+        return TimeWindow(self.start-before,self.end+after)
+
+    def shrink(self,before,after):
+        from datetime import timedelta
+        if any(not isinstance(v,timedelta) or v<timedelta(0) for v in (before,after)):raise ValueError('Invalid shrink')
+        return TimeWindow(self.start+before,self.end-after)
+
+    def split_equal(self,parts):
+        if type(parts) is not int or not 1<=parts<=1000:raise ValueError('Invalid part count')
+        points=[self.start+self.duration()*i/parts for i in range(parts)]+[self.end]
+        return tuple(TimeWindow(a,b) for a,b in zip(points,points[1:]))
+
+    def as_dict(self):
+        return {'start':self.start.isoformat(),'end':self.end.isoformat(),'seconds':self.seconds}
