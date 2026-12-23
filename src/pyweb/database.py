@@ -514,6 +514,69 @@ class Query:
         from .query_selection import simple_page
         return simple_page(self,page,per_page)
 
+    def where_greater_than(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model, name) > value)
+
+    def where_greater_or_equal(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model, name) >= value)
+
+    def where_less_than(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model, name) < value)
+
+    def where_less_or_equal(self, name, value):
+        from .orm_tools import column
+        return self.filter(column(self.model, name) <= value)
+
+    def where_half_open(self, name, lower, upper):
+        from .orm_tools import column
+        if lower > upper:
+            raise ValueError("Reversed bounds")
+        attr = column(self.model, name)
+        return self.filter(attr >= lower, attr < upper)
+
+    def where_trimmed_equal(self, name, value):
+        from .orm_tools import column
+        if not isinstance(value, str):
+            raise TypeError("Expected string")
+        return self.filter(func.trim(column(self.model, name)) == value)
+
+    def where_length_equal(self, name, length):
+        from .orm_tools import column
+        if type(length) is not int or length < 0:
+            raise ValueError("Invalid length")
+        return self.filter(func.length(column(self.model, name)) == length)
+
+    def bounded_get(self, maximum):
+        if type(maximum) is not int or not 1 <= maximum <= 10000:
+            raise ValueError("Invalid row budget")
+        from itertools import islice
+        rows = self.session.scalars(self._select()).unique()
+        try:
+            result = list(islice(rows, maximum + 1))
+        finally:
+            rows.close()
+        if len(result) > maximum:
+            raise ValueError("Row budget exceeded")
+        return result
+
+    def first_n(self, count):
+        if type(count) is not int or not 0 <= count <= 10000:
+            raise ValueError("Invalid row count")
+        from itertools import islice
+        rows = self.session.scalars(self._select()).unique()
+        try:
+            return list(islice(rows, count))
+        finally:
+            rows.close()
+
+    def column_span(self, name):
+        result = self.aggregate_many({"minimum": (name, "min"), "maximum": (name, "max")})
+        return result["minimum"], result["maximum"]
+
+
 class Database:
     def __init__(self,url):
         options={'connect_args':{'check_same_thread':False}} if url.startswith('sqlite') else {}
