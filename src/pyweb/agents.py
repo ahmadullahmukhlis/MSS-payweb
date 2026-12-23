@@ -65,4 +65,76 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s: return bool(s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key)).rowcount)
 
 
+
+    def record(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=180:
+            raise ValueError("Invalid record key")
+        with self.db.transaction() as s:
+            row=s.get(VectorRecord,(self.collection,key))
+            if row is None:
+                return None
+            return {"id":row.key,"vector":self.normalize(json.loads(row.vector)),"text":row.text}
+
+    def records(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        with self.db.transaction() as s:
+            rows=s.scalars(select(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys)))
+            found={row.key:{"id":row.key,"vector":self.normalize(json.loads(row.vector)),"text":row.text} for row in rows}
+        return {key:found.get(key) for key in keys}
+
+    def missing_records(self,keys):
+        return tuple(k for k,v in self.records(keys).items() if v is None)
+
+    def keys_page(self,*,after="",limit=100):
+        if not isinstance(after,str) or len(after)>180 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid record page")
+        with self.db.transaction() as s:
+            rows=list(s.scalars(select(VectorRecord.key).where(VectorRecord.collection==self.collection,VectorRecord.key>after).order_by(VectorRecord.key).limit(limit+1)))
+        return {"keys":tuple(rows[:limit]),"next_cursor":rows[limit-1] if len(rows)>limit else None}
+
+    def remove_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        with self.db.transaction() as s:
+            return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
+
+    def replace_text(self,key,text):
+        from sqlalchemy import update
+        if not isinstance(key,str) or not 1<=len(key)<=180 or not isinstance(text,str) or len(text)>100000:
+            raise ValueError("Invalid record")
+        with self.db.transaction() as s:
+            return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(text=text)).rowcount==1
+
+    def replace_vector(self,key,vector):
+        from sqlalchemy import update
+        if not isinstance(key,str) or not 1<=len(key)<=180:
+            raise ValueError("Invalid record key")
+        value=json.dumps(self.normalize(vector))
+        with self.db.transaction() as s:
+            return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(vector=value)).rowcount==1
+
+    def score_record(self,key,vector):
+        v=self.normalize(vector)
+        row=self.record(key)
+        if row is None:
+            raise KeyError(key)
+        return max(-1.0,min(1.0,math.fsum(a*b for a,b in zip(v,row["vector"]))))
+
+    def remaining_search_capacity(self):
+        return max(0,self.max_records-self.count())
+
+    def copy_record_to(self,key,destination,*,new_key=None):
+        if not isinstance(destination,PersistentVectorIndex) or destination.dimensions!=self.dimensions:
+            raise ValueError("Incompatible destination index")
+        row=self.record(key)
+        if row is None:
+            raise KeyError(key)
+        target=key if new_key is None else new_key
+        if not isinstance(target,str) or not 1<=len(target)<=180:
+            raise ValueError("Invalid destination key")
+        destination.put(target,row["vector"],row["text"])
+        return target
+
+
 from .agent_tools import Agent, AgentTool
