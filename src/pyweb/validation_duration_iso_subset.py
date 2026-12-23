@@ -48,3 +48,61 @@ def duration_subtract(a,b):
 
 def duration_within(value,minimum,maximum):
     return duration_parse(minimum)<=duration_parse(value)<=duration_parse(maximum)
+
+def duration_exact(value,*,maximum_seconds=3155760000):
+    from decimal import localcontext
+    if type(maximum_seconds) is not int or not 0<=maximum_seconds<=3155760000 or not isinstance(value,str) or len(value)>128:raise ValueError('Invalid duration budget')
+    with localcontext() as ctx:
+        ctx.prec=160;result=duration_parse(value)
+    if result>maximum_seconds:raise ValueError('Duration exceeds budget')
+    return result
+
+def duration_microseconds(value):
+    from fractions import Fraction
+    micros=Fraction(duration_exact(value))*1000000
+    if micros.denominator!=1:raise ValueError('Sub-microsecond precision')
+    return micros.numerator
+
+def duration_timedelta(value):
+    from datetime import timedelta
+    return timedelta(microseconds=duration_microseconds(value))
+
+def duration_from_timedelta(value):
+    from datetime import timedelta
+    if not isinstance(value,timedelta) or value<timedelta(0):raise ValueError('Nonnegative timedelta required')
+    micros=value//timedelta(microseconds=1)
+    return duration_from_microseconds(micros)
+
+def duration_from_microseconds(value):
+    if type(value) is not int or not 0<=value<=3155760000000000:raise ValueError('Invalid microseconds')
+    whole,frac=divmod(value,1000000)
+    return 'PT'+str(whole)+('.'+str(frac).zfill(6).rstrip('0') if frac else '')+'S'
+
+def duration_canonical_components(value):
+    micros=duration_microseconds(value);seconds,fraction=divmod(micros,1000000);days,seconds=divmod(seconds,86400);hours,seconds=divmod(seconds,3600);minutes,seconds=divmod(seconds,60)
+    return {'days':days,'hours':hours,'minutes':minutes,'seconds':seconds,'microseconds':fraction}
+
+def duration_canonical(value):
+    row=duration_canonical_components(value);d,h,m,s,f=(row[k] for k in ('days','hours','minutes','seconds','microseconds'));date=str(d)+'D' if d else '';clock=(str(h)+'H' if h else '')+(str(m)+'M' if m else '')+((str(s)+('.'+str(f).zfill(6).rstrip('0') if f else '')+'S') if s or f else '')
+    return 'P'+date+('T'+clock if clock else '') if date or clock else 'PT0S'
+
+def duration_scale(value,factor):
+    from fractions import Fraction
+    if type(factor) not in (int,str,Decimal) or len(str(factor))>64:raise ValueError('Exact factor required')
+    d=Decimal(str(factor))
+    if not d.is_finite() or d<0 or abs(d.as_tuple().exponent)>64:raise ValueError('Invalid factor')
+    micros=Fraction(duration_microseconds(value))*Fraction(d)
+    if micros.denominator!=1:raise ValueError('Sub-microsecond precision')
+    return duration_from_microseconds(micros.numerator)
+
+def duration_divmod(value,step):
+    a,b=duration_microseconds(value),duration_microseconds(step)
+    if not b:raise ValueError('Positive divisor required')
+    q,r=divmod(a,b)
+    return q,duration_from_microseconds(r)
+
+def duration_deadline(start,value):
+    from datetime import datetime
+    if not isinstance(start,datetime) or start.utcoffset() is None:raise ValueError('Timezone-aware start required')
+    from datetime import timezone
+    return start.astimezone(timezone.utc)+duration_timedelta(value)
