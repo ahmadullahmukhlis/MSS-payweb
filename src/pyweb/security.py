@@ -159,6 +159,87 @@ class Signer:
         if not value.keys()<=set(fields): raise ValueError('Unexpected signed fields')
         return value
 
+
+    def sign_claims(self, purpose, claims, *, audience, ttl=300):
+        from collections.abc import Mapping
+        if not isinstance(audience,str) or not 1<=len(audience)<=256 or not isinstance(claims,Mapping) or len(claims)>100 or any(not isinstance(k,str) or not k for k in claims):
+            raise ValueError("Invalid claims")
+        return self.sign_for(purpose,{"audience":audience,"claims":dict(claims)},ttl=ttl)
+
+    def verify_claims(self, purpose, token, *, audience):
+        if not isinstance(audience,str) or not 1<=len(audience)<=256:
+            raise ValueError("Invalid audience")
+        value=self.verify_object(purpose,token)
+        if set(value)!={"audience","claims"} or value["audience"]!=audience or not isinstance(value["claims"],dict) or len(value["claims"])>100:
+            raise ValueError("Invalid signed claims")
+        return value["claims"]
+
+    def verify_required_fields(self, purpose, token, fields):
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid required fields")
+        value=self.verify_object(purpose,token)
+        if not set(fields)<=value.keys():
+            raise ValueError("Missing signed fields")
+        return value
+
+    def verify_exact_fields(self, purpose, token, fields):
+        value=self.verify_required_fields(purpose,token,fields)
+        if set(value)!=set(fields):
+            raise ValueError("Unexpected signed fields")
+        return value
+
+    def verify_typed(self, purpose, token, expected_type):
+        if expected_type not in (str,int,float,bool,list,dict,type(None)):
+            raise ValueError("Unsupported JSON type")
+        value=self.verify_for(purpose,token)
+        if type(value) is not expected_type:
+            raise ValueError("Unexpected signed type")
+        return value
+
+    def verify_typed_fields(self, purpose, token, types, *, exact=False):
+        from collections.abc import Mapping
+        if type(exact) is not bool or not isinstance(types,Mapping) or not 1<=len(types)<=100 or any(t not in (str,int,float,bool,list,dict,type(None)) for t in types.values()):
+            raise ValueError("Invalid field type contract")
+        value=self.verify_required_fields(purpose,token,list(types))
+        if exact and set(value)!=set(types):
+            raise ValueError("Unexpected signed fields")
+        if any(type(value[k]) is not t for k,t in types.items()):
+            raise ValueError("Unexpected signed field type")
+        return value
+
+    def verify_fields_equal(self, purpose, token, expected):
+        from collections.abc import Mapping
+        from .json_serialization import json_equal
+        if not isinstance(expected,Mapping) or not 1<=len(expected)<=100:
+            raise ValueError("Invalid expected fields")
+        value=self.verify_required_fields(purpose,token,list(expected))
+        if any(not json_equal(value[k],v) for k,v in expected.items()):
+            raise ValueError("Unexpected signed value")
+        return value
+
+    def sign_subject(self, purpose, subject, *, ttl=300):
+        if not isinstance(subject,str) or not 1<=len(subject)<=256:
+            raise ValueError("Invalid subject")
+        return self.sign_for(purpose,{"subject":subject},ttl=ttl)
+
+    def verify_subject(self, purpose, token, subject):
+        if not isinstance(subject,str) or not 1<=len(subject)<=256:
+            raise ValueError("Invalid subject")
+        value=self.verify_exact_fields(purpose,token,["subject"])
+        if value["subject"]!=subject:
+            raise ValueError("Unexpected signed subject")
+        return subject
+
+    def verify_with(self, purpose, token, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        value=self.verify_for(purpose,token)
+        if sync_call(predicate,value) is not True:
+            raise ValueError("Signed value rejected")
+        return value
+
+
 class BrowserSession(Model):
     __tablename__='browser_sessions'
     digest:Mapped[str]=mapped_column(String(64),primary_key=True)
