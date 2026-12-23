@@ -1,0 +1,23 @@
+/* Compact, direct PDF export for Latin text using the standard PDF Helvetica font.
+ * Unicode/RTL records should use the browser print export instead. */
+const ascii=v=>String(v??'').replace(/[\r\n\t]/g,' ');
+const literal=v=>ascii(v).replace(/([\\()])/g,'\\$1');
+export function recordsPdf(columns,rows){
+ if(!columns.length||columns.length>12||rows.length>10000)throw Error('PDF supports 1–12 columns and up to 10,000 records. Use print for larger tables.');
+ const matrix=[columns.map(c=>ascii(c.label)),...rows.map(r=>columns.map(c=>ascii(r[c.key])))];
+ if(matrix.some(r=>r.some(v=>/[^\x20-\x7e]/.test(v))))throw Error('Use Print / Save PDF for Unicode and RTL records.');
+ const width=842,height=595,margin=32,colWidth=(width-2*margin)/columns.length;
+ const chars=Math.max(3,Math.floor((colWidth-8)/6)),perPage=28;
+ const objects=['','<< /Type /Catalog /Pages 2 0 R >>','','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+ const pages=[];
+ for(let start=0;start<Math.max(1,rows.length);start+=perPage){
+  const pageId=objects.length,streamId=pageId+1;pages.push(pageId+' 0 R');
+  const lines=['BT /F1 14 Tf 32 561 Td (MSS PayWeb - Records) Tj ET','BT /F1 9 Tf 32 543 Td (Page '+pages.length+') Tj ET'];
+  const display=[matrix[0],...matrix.slice(start+1,start+1+perPage)];
+  display.forEach((row,i)=>{const y=520-i*17;if(i===0)lines.push('0.9 g 32 '+(y-4)+' '+(width-64)+' 16 re f 0 g');row.forEach((text,j)=>{const trimmed=text.length>chars?text.slice(0,chars-3)+'...':text;lines.push('BT /F1 9 Tf '+(margin+4+j*colWidth).toFixed(2)+' '+y+' Td ('+literal(trimmed)+') Tj ET');});});
+  const stream=lines.join('\n');objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << /Font << /F1 3 0 R >> >> /Contents '+streamId+' 0 R >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream');
+ }
+ objects[2]='<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.join(' ')+'] >>';
+ let out='%PDF-1.4\n',offsets=[0];for(let i=1;i<objects.length;i++){offsets.push(out.length);out+=i+' 0 obj\n'+objects[i]+'\nendobj\n';}const xref=out.length;out+='xref\n0 '+objects.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+objects.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';return new Blob([out],{type:'application/pdf'});
+}
+export function downloadPdf(columns,rows){const url=URL.createObjectURL(recordsPdf(columns,rows)),a=document.createElement('a');a.href=url;a.download='records.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
