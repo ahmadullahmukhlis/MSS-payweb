@@ -108,3 +108,70 @@ def key_coverage(value,*,required=(),optional=()):
     r,o=key_schema(required,optional)
     errors=key_errors(value,required=r,optional=o)
     return {'required_present':tuple(sorted(r & value.keys())),'optional_present':tuple(sorted(o & value.keys())),**errors}
+
+def alias_schema(fields,aliases):
+    r,_=key_schema(fields)
+    if not isinstance(aliases,Mapping) or len(aliases)>1000 or any(not isinstance(k,str) or not k or k in r or not isinstance(v,str) or v not in r for k,v in aliases.items()):raise ValueError('Invalid field aliases')
+    return dict(aliases)
+
+def normalize_aliases(value,fields,aliases):
+    r,_=key_schema(fields);aliases=alias_schema(r,aliases)
+    if not isinstance(value,Mapping) or len(value)>1000:raise ValueError('Invalid mapping')
+    result={}
+    for key,val in value.items():
+        if not isinstance(key,str):raise ValueError('Invalid field')
+        target=aliases.get(key,key)
+        if target not in r or target in result:raise ValueError('Unknown or ambiguous field')
+        result[target]=val
+    return result
+
+def typed_field_schema(rules):
+    if not isinstance(rules,Mapping) or len(rules)>1000 or any(not isinstance(k,str) or not k or t not in (str,int,float,bool,list,dict,type(None)) for k,t in rules.items()):raise ValueError('Invalid typed schema')
+    return dict(rules)
+
+def typed_field_errors(value,rules):
+    rules=typed_field_schema(rules)
+    if not isinstance(value,Mapping):raise ValueError('Invalid document')
+    return {k:'invalid-type' for k,t in rules.items() if k in value and type(value[k]) is not t}
+
+def normalize_typed_document(value,*,required,optional=(),aliases=None,types=None,defaults=None):
+    r,o=key_schema(required,optional);fields=r|o;aliases={} if aliases is None else aliases;types={} if types is None else typed_field_schema(types);defaults={} if defaults is None else defaults
+    if not types.keys()<=fields or not isinstance(defaults,Mapping) or not defaults.keys()<=o:raise ValueError('Invalid typed schema')
+    row=normalize_aliases(value,fields,aliases);row=require_keys({**defaults,**row},required=r,optional=o)
+    if typed_field_errors(row,types):raise ValueError('Invalid field type')
+    from copy import deepcopy
+    return deepcopy(row)
+
+def normalize_typed_batch(documents,*,maximum=100,**schema):
+    if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(documents,(tuple,list)) or len(documents)>maximum:raise ValueError('Invalid document batch')
+    return tuple(normalize_typed_document(v,**schema) for v in documents)
+
+def rename_document_fields(value,renames):
+    if not isinstance(value,Mapping) or not isinstance(renames,Mapping) or not renames.keys()<=value.keys() or any(not isinstance(k,str) or not isinstance(v,str) or not v for k,v in renames.items()):raise ValueError('Invalid rename')
+    result={}
+    for k,v in value.items():
+        target=renames.get(k,k)
+        if target in result:raise ValueError('Rename collision')
+        result[target]=v
+    return result
+
+def require_field_values(value,choices):
+    if not isinstance(value,Mapping) or not isinstance(choices,Mapping) or len(choices)>1000:raise ValueError('Invalid choices')
+    for k,allowed in choices.items():
+        if not isinstance(allowed,(list,tuple)) or not 1<=len(allowed)<=1000:raise ValueError('Invalid choice inventory')
+        if k not in value or not any(type(value[k]) is type(v) and value[k]==v for v in allowed):raise ValueError('Field choice denied')
+    return dict(value)
+
+def normalize_authorized_document(value,*,actor,authorize,**schema):
+    from .orm_tools import sync_call
+    row=normalize_typed_document(value,**schema)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in row):raise PermissionError('Field denied')
+    return row
+
+def normalize_patch_document(value,*,fields,aliases=None,types=None):
+    fields,_=key_schema(fields);types={} if types is None else typed_field_schema(types)
+    if not types.keys()<=fields:raise ValueError('Invalid patch schema')
+    row=normalize_aliases(value,fields,{} if aliases is None else aliases)
+    if not row or typed_field_errors(row,types):raise ValueError('Invalid patch')
+    from copy import deepcopy
+    return deepcopy(row)
