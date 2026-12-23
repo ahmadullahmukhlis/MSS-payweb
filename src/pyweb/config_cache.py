@@ -172,6 +172,68 @@ class Config:
         if not isinstance(values,dict): raise TypeError('Expected mapping')
         return Config(values).overlay(self.all())
 
+
+    def require_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not k or any(not p for p in k.split(".")) for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid key selection")
+        return {k:self.require(k) for k in keys}
+
+    def present(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys):
+            raise ValueError("Invalid key selection")
+        return tuple(dict.fromkeys(k for k in keys if self.has(k)))
+
+    def namespace(self,name):
+        return Config(self.mapping(name))
+
+    def with_values(self,values):
+        if not isinstance(values,dict) or len(values)>500:
+            raise ValueError("Invalid configuration changes")
+        result=self
+        for k,v in values.items():
+            result=result.with_value(k,v)
+        return result
+
+    def without_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500:
+            raise ValueError("Invalid key selection")
+        result=self
+        for key in keys:
+            result=result.without(key)
+        return result
+
+    def with_default(self,key,value):
+        return self if self.has(key) else self.with_value(key,value)
+
+    def nonblank_string(self,key):
+        value=self.string(key)
+        if not value.strip():
+            raise ValueError("Expected nonblank configuration")
+        return value
+
+    def bounded_integer(self,key,minimum,maximum):
+        if type(minimum) is not int or type(maximum) is not int or minimum>maximum:
+            raise ValueError("Invalid bounds")
+        value=self.integer(key)
+        if not minimum<=value<=maximum:
+            raise ValueError("Configuration outside bounds")
+        return value
+
+    def string_array(self,key,*,maximum=1000):
+        if type(maximum) is not int or not 0<=maximum<=10000:
+            raise ValueError("Invalid array budget")
+        value=self.array(key)
+        if len(value)>maximum or any(not isinstance(v,str) for v in value):
+            raise ValueError("Expected bounded string array")
+        return tuple(value)
+
+    def map_value(self,key,callback):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        return self.with_value(key,sync_call(callback,self.require(key)))
+
+
 def config_contract(rules):
     if not isinstance(rules,dict) or not 1<=len(rules)<=500:
         raise ValueError("Invalid configuration contract")
