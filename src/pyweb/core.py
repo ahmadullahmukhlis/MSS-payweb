@@ -178,6 +178,54 @@ class Router(APIRouter):
             self.add_api_route(path + suffix, handler, methods=[method], name=f'{name}.{action}')
         return self
 
+    def schema_routes(self):
+        return tuple(r for r in self.routes if getattr(r, "include_in_schema", False) and getattr(r, "methods", None))
+
+    def hidden_routes(self):
+        return tuple(r for r in self.routes if hasattr(r, "include_in_schema") and not r.include_in_schema and getattr(r, "methods", None))
+
+    def deprecated_routes(self):
+        return tuple(r for r in self.routes if getattr(r, "deprecated", False))
+
+    def routes_with_tag(self, tag):
+        if not isinstance(tag, str) or not tag:
+            raise ValueError("Expected tag")
+        return tuple(r for r in self.routes if tag in (getattr(r, "tags", None) or ()))
+
+    def route_parameter_names(self, name):
+        routes = [r for r in self.routes if getattr(r, "name", None) == name]
+        if len(routes) != 1:
+            raise LookupError("Expected exactly one named route")
+        return tuple(routes[0].param_convertors)
+
+    def require_unique_routes(self):
+        if self.duplicate_route_names() or self.duplicate_route_endpoints():
+            raise ValueError("Duplicate route registration")
+        return self
+
+    def route_path_matches(self, path, method='GET'):
+        from starlette.routing import Match
+        if not isinstance(path, str) or not path.startswith("/") or not isinstance(method, str):
+            raise ValueError("Invalid route lookup")
+        scope = {"type": "http", "path": path, "root_path": "", "method": method.upper()}
+        return tuple(r.name for r in self.routes if r.matches(scope)[0] is Match.FULL)
+
+    def html_response(self, path, html, *, name=None):
+        from starlette.responses import HTMLResponse
+        if not isinstance(html, str) or len(html.encode("utf-8")) > 1048576:
+            raise ValueError("Invalid static HTML")
+        def endpoint():
+            return HTMLResponse(html)
+        self.get(path, endpoint, name=name, response_class=HTMLResponse)
+        return self
+
+    def permanent_redirect(self, path, destination, *, name=None):
+        return self.redirect(path, destination, status_code=308, name=name)
+
+    def head_no_content(self, path, *, name=None):
+        return self.no_content(path, name=name, method="HEAD")
+
+
 
 class ServiceProvider:
     def register(self,container): pass
