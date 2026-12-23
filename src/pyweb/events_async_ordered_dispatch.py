@@ -61,3 +61,68 @@ class AsyncEventBus:
         start=time.monotonic();results=await self.dispatch(name,payload)
         return {"event":name,"completed":len(results),"results":results,"seconds":time.monotonic()-start}
 
+    async def dispatch_isolated(self,name,payload=None):
+        from copy import deepcopy
+        results=[]
+        for callback in self.listeners(name):
+            v=callback(deepcopy(payload)); results.append(await v if inspect.isawaitable(v) else v)
+        return results
+
+    async def dispatch_until(self,name,payload,predicate):
+        if not callable(predicate): raise TypeError("Expected predicate")
+        for callback in self.listeners(name):
+            v=callback(payload); v=await v if inspect.isawaitable(v) else v
+            decision=predicate(v); decision=await decision if inspect.isawaitable(decision) else decision
+            if type(decision) is not bool: raise TypeError("Expected boolean")
+            if decision: return v
+        return None
+
+    async def dispatch_timeout(self,name,payload=None,*,seconds=5):
+        import asyncio,math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600: raise ValueError("Invalid timeout")
+        async with asyncio.timeout(seconds): return await self.dispatch(name,payload)
+
+    async def dispatch_settled(self,name,payload=None):
+        results=[]
+        for callback in self.listeners(name):
+            try:
+                v=callback(payload); v=await v if inspect.isawaitable(v) else v
+            except Exception as exc: results.append({"ok":False,"error":exc})
+            else: results.append({"ok":True,"value":v})
+        return results
+
+    async def dispatch_concurrent(self,name,payload=None,*,maximum=10):
+        import asyncio
+        if type(maximum) is not int or not 1<=maximum<=100: raise ValueError("Invalid concurrency")
+        callbacks=self.listeners(name); sem=asyncio.Semaphore(maximum)
+        async def invoke(callback):
+            async with sem:
+                v=callback(payload); return await v if inspect.isawaitable(v) else v
+        async with asyncio.TaskGroup() as group: tasks=[group.create_task(invoke(c)) for c in callbacks]
+        return [t.result() for t in tasks]
+
+    def listen_unique(self,name,callback):
+        if any(c is callback for c in self.listeners(name)): return False
+        self.listen(name,callback); return True
+
+    def replace_listeners(self,name,callbacks):
+        if not isinstance(name,str) or not name or not isinstance(callbacks,(list,tuple)) or len(callbacks)>100 or any(not callable(c) for c in callbacks): raise ValueError("Invalid listeners")
+        if callbacks: self._listeners[name]=list(callbacks)
+        else: self.clear_listeners(name)
+        return self
+
+    def listener_inventory(self):
+        return {n:self.listener_count(n) for n in self.event_names()}
+
+    async def dispatch_selected(self,name,payload,indices):
+        callbacks=self.listeners(name)
+        if not isinstance(indices,(list,tuple)) or len(set(indices))!=len(indices) or any(type(i) is not int or not 0<=i<len(callbacks) for i in indices): raise ValueError("Invalid listener indices")
+        result=[]
+        for i in indices:
+            v=callbacks[i](payload); result.append(await v if inspect.isawaitable(v) else v)
+        return result
+
+    async def dispatch_transform(self,name,payload):
+        for callback in self.listeners(name):
+            v=callback(payload); payload=await v if inspect.isawaitable(v) else v
+        return payload
