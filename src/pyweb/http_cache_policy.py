@@ -78,3 +78,61 @@ def vary_merge(value,*names):
 
 def cache_report(header,age,*,shared=False):
     return {'storable':cache_is_storable(header,shared=shared),'remaining':cache_remaining(header,age,shared=shared),'fresh':cache_is_fresh(header,age,shared=shared),'revalidate':cache_requires_revalidation(header,shared=shared)}
+
+
+def cache_delta(header,name):
+    if not isinstance(name,str) or not name:
+        raise ValueError("Invalid cache directive")
+    fields=parse_directives(header)
+    return age_seconds(fields[name]) if name in fields else None
+
+def cache_stale_age(header,age,*,shared=False):
+    _seconds(age)
+    maximum=cache_max_age(header,shared=shared)
+    return None if maximum is None else max(0,age-maximum)
+
+def cache_can_serve_stale_on_error(header,age,*,shared=False):
+    stale=cache_stale_age(header,age,shared=shared)
+    allowance=cache_delta(header,"stale-if-error")
+    return bool(cache_is_storable(header,shared=shared) and not cache_requires_revalidation(header,shared=shared) and stale is not None and allowance is not None and stale<=allowance)
+
+def cache_can_revalidate_in_background(header,age,*,shared=False):
+    stale=cache_stale_age(header,age,shared=shared)
+    allowance=cache_delta(header,"stale-while-revalidate")
+    return bool(cache_is_storable(header,shared=shared) and not cache_requires_revalidation(header,shared=shared) and not cache_is_fresh(header,age,shared=shared) and stale is not None and allowance is not None and stale<=allowance)
+
+def cache_request_no_store(header):
+    return "no-store" in parse_directives(header) if header else False
+
+def cache_request_only_cached(header):
+    return "only-if-cached" in parse_directives(header) if header else False
+
+def cache_request_requires_origin(header):
+    if not header: return False
+    return "no-cache" in parse_directives(header)
+
+def cache_request_accepts_fresh(request_header,response_header,age,*,shared=False):
+    if not cache_is_fresh(response_header,age,shared=shared):
+        return False
+    fields=parse_directives(request_header) if request_header else {}
+    if "no-cache" in fields: return False
+    if "max-age" in fields and age>age_seconds(fields["max-age"]): return False
+    if "min-fresh" in fields and cache_remaining(response_header,age,shared=shared)<age_seconds(fields["min-fresh"]): return False
+    return True
+
+def cache_response_policy(response_header,age,*,request_header=None,shared=False,origin_error=False):
+    if type(origin_error) is not bool: raise TypeError("Expected boolean origin status")
+    if cache_request_accepts_fresh(request_header,response_header,age,shared=shared):
+        return "fresh"
+    if not cache_request_requires_origin(request_header) and origin_error and cache_can_serve_stale_on_error(response_header,age,shared=shared):
+        return "stale-if-error"
+    if not cache_request_requires_origin(request_header) and cache_can_revalidate_in_background(response_header,age,shared=shared):
+        return "stale-while-revalidate"
+    return "gateway-timeout" if cache_request_only_cached(request_header) else "origin"
+
+def cache_vary_names(value):
+    if not isinstance(value,str) or len(value)>8192:
+        raise ValueError("Invalid Vary")
+    if not value.strip(): return ()
+    result=vary_header(*(v.strip() for v in value.split(",")))
+    return tuple(v.strip() for v in result.split(","))
