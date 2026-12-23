@@ -141,3 +141,56 @@ class EventRecorder:
 
     def assert_no_names_since(self,checkpoint,*names):
         if set(self.names_since(checkpoint)) & set(names): raise AssertionError('Unexpected event after checkpoint')
+
+    def assert_before(self,first,last):
+        a,b=self.first_named(first),self.last_named(last)
+        if a is None or b is None or self.names().index(first)>=len(self.events)-1-self.names()[::-1].index(last):
+            raise AssertionError("Expected event before another")
+
+    def assert_adjacent(self,first,last):
+        from itertools import pairwise
+        if not any(a==first and b==last for a,b in pairwise(self.names())):
+            raise AssertionError("Expected adjacent events")
+
+    def assert_counts(self,expected):
+        if not isinstance(expected,dict) or any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in expected.items()):
+            raise ValueError("Invalid expected counts")
+        if self.counts()!= {k:v for k,v in expected.items() if v}:
+            raise AssertionError("Unexpected event counts")
+
+    def assert_payload_at(self,name,index,expected):
+        values=self.payloads(name)
+        if type(index) is not int or not 0<=index<len(values) or values[index]!=expected:
+            raise AssertionError("Unexpected indexed payload")
+
+    def matching(self,name,predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        return tuple(e for e in self.named(name) if sync_call(predicate,deepcopy(e.payload)) is True)
+
+    def assert_matching_count(self,name,predicate,count):
+        if type(count) is not int or count<0:
+            raise ValueError("Invalid count")
+        if len(self.matching(name,predicate))!=count:
+            raise AssertionError("Unexpected matching count")
+
+    def duration(self,name):
+        events=self.named(name)
+        if not events:
+            return None
+        return events[-1].timestamp-events[0].timestamp
+
+    def assert_duration_at_most(self,name,seconds):
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0:
+            raise ValueError("Invalid duration")
+        value=self.duration(name)
+        if value is None or not 0<=value<=seconds:
+            raise AssertionError("Unexpected event duration")
+
+    def last_since(self,checkpoint,name):
+        return next((e for e in reversed(self.since(checkpoint)) if e.name==name),None)
+
+    def assert_prefix_since(self,checkpoint,*names):
+        if self.names_since(checkpoint)[:len(names)]!=names:
+            raise AssertionError("Unexpected event prefix")
