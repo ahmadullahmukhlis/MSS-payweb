@@ -87,7 +87,8 @@ def context_checked(values,schema,validators):
     from .orm_tools import sync_call
     rows=context_apply_schema(values,schema)
     if not isinstance(validators,Mapping) or not set(validators)<=set((*schema['required'],*schema['optional'])) or any(not callable(v) for v in validators.values()): raise ValueError('Invalid validators')
-    if any(k in validators and sync_call(validators[k],v) is not True for k,v in rows.items()): raise ValueError('Invalid template value')
+    validators=dict(validators)
+    if any(k in validators and sync_call(validators[k],deepcopy(v)) is not True for k,v in rows.items()): raise ValueError('Invalid template value')
     return rows
 
 
@@ -207,22 +208,29 @@ def template_digest(templates,name):
 def template_required_fields(templates,name):
     return template_registry_fields(templates)[name]
 
-def template_render_manifest(templates,name,values):
+def _render_manifest(row):
     import hashlib,json
-    row=template_render_named(templates,name,values);raw=json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    raw=json.dumps(row,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
     return {'subject_bytes':len(row['subject'].encode()),'body_bytes':len(row['body'].encode()),'sha256':hashlib.sha256(raw).hexdigest()}
+
+def template_render_manifest(templates,name,values):
+    return _render_manifest(template_render_named(templates,name,values))
 
 def template_render_checked(templates,name,values,*,expected_sha256):
     import hmac,re
     if not isinstance(expected_sha256,str) or not re.fullmatch(r'[a-f0-9]{64}',expected_sha256): raise ValueError('Invalid digest')
     row=template_render_named(templates,name,values)
-    if not hmac.compare_digest(template_render_manifest(templates,name,values)['sha256'],expected_sha256): raise ValueError('Render mismatch')
+    if not hmac.compare_digest(_render_manifest(row)['sha256'],expected_sha256): raise ValueError('Render mismatch')
     return row
 
 def template_render_authorized(templates,name,values,*,actor,authorize):
     from .orm_tools import sync_call
-    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True: raise PermissionError('Rendering denied')
-    return template_render_named(templates,name,values)
+    if actor is None or not callable(authorize): raise PermissionError('Rendering denied')
+    registry=template_registry(templates)
+    snapshot=template_context(values)
+    if name not in registry:raise ValueError('Unknown template')
+    if sync_call(authorize,actor,name) is not True:raise PermissionError('Rendering denied')
+    return template_render_named(registry,name,snapshot)
 
 def template_batch_preflight(templates,entries,*,maximum=100,max_total=1048576):
     from itertools import islice
@@ -238,8 +246,13 @@ def template_batch_authorized(templates,entries,*,actor,authorize,maximum=100,ma
     if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
     rows=tuple(islice(entries,maximum+1))
     if len(rows)>maximum or any(not isinstance(v,(list,tuple)) or len(v)!=2 for v in rows): raise ValueError('Invalid batch')
-    if any(sync_call(authorize,actor,name) is not True for name,_ in rows): raise PermissionError('Rendering denied')
-    return template_batch_preflight(templates,rows,maximum=maximum,max_total=max_total)
+    registry=template_registry(templates)
+    prepared=[]
+    for name,values in rows:
+        if not isinstance(name,str) or name not in registry:raise ValueError('Unknown template')
+        prepared.append((name,template_context(values)))
+    if any(sync_call(authorize,actor,name) is not True for name,_ in prepared):raise PermissionError('Rendering denied')
+    return template_batch_preflight(registry,prepared,maximum=maximum,max_total=max_total)
 
 def template_batch_report(templates,entries,**limits):
     rows=template_batch_preflight(templates,entries,**limits)
