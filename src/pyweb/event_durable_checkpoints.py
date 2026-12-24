@@ -141,5 +141,5 @@ class TransactionalCheckpoints:
         with self.engine.connect() as connection:
             with connection.execute(select(self.table.c.consumer,self.table.c.offset)
                     .where(self.table.c.consumer.in_(names))) as result:
-                rows=dict(result.tuples())
+                rows={name:offset for name,offset in result}
         return {name:ConsumerCheckpoint(name,rows.get(name,0)) for name in names}
