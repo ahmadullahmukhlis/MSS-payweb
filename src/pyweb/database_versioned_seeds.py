@@ -1,0 +1,99 @@
+"""Versioned seed execution with a migration-owned completion ledger.
+
+The application must install SeedCompletion, use a stable release version,
+and ensure callbacks only make transactional writes on the provided session.
+SQLite and PostgreSQL are supported. External side effects are not protected.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+from random import Random
+from sqlalchemy import String,BigInteger,select,update
+from sqlalchemy.orm import Mapped,mapped_column
+from .database import Database,Model
+from .database_seed_plan import SeedPlan
+from .orm_tools import sync_call
+import re
+
+
+class SeedCompletion(Model):
+    __tablename__="pyweb_seed_completions"
+    namespace:Mapped[str]=mapped_column(String(80),primary_key=True)
+    release:Mapped[str]=mapped_column(String(80),primary_key=True)
+    name:Mapped[str]=mapped_column(String(80),primary_key=True)
+    seed:Mapped[int]=mapped_column(BigInteger,nullable=False)
+    records:Mapped[int]=mapped_column(BigInteger,nullable=False)
+
+
+def _label(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}",value):
+        raise ValueError("Invalid seed ledger identity")
+    return value
+
+
+@dataclass(frozen=True)
+class SeedReceipt:
+    name:str
+    executed:bool
+    records:int
+
+
+class VersionedSeeds:
+    def __init__(self,db,plan,*,namespace,release):
+        if not isinstance(db,Database) or not isinstance(plan,SeedPlan):
+            raise TypeError("Expected database and seed plan")
+        if db.engine.dialect.name not in ("sqlite","postgresql"):
+            raise ValueError("Unsupported seed ledger database")
+        self.db,self.plan=db,plan
+        self.namespace,self.release=_label(namespace),_label(release)
+
+    def _admit(self,names,actor,authorize):
+        order=self.plan.order(names)
+        if actor is None or not callable(authorize):
+            raise PermissionError("Seed policy required")
+        callbacks=tuple((name,self.plan.seeders[name].run) for name in order)
+        for name,_ in callbacks:
+            if sync_call(authorize,actor,self.namespace,self.release,name) is not True:
+                raise PermissionError("Seed operation denied")
+        return callbacks
+
+    def inventory(self,*,actor,authorize,names=None):
+        callbacks=self._admit(names,actor,authorize)
+        keys=tuple(name for name,_ in callbacks)
+        with self.db.transaction() as s:
+            rows=s.execute(select(SeedCompletion.name,SeedCompletion.seed,SeedCompletion.records).where(
+                SeedCompletion.namespace==self.namespace,SeedCompletion.release==self.release,
+                SeedCompletion.name.in_(keys)))
+            found={n:{"seed":seed,"records":count} for n,seed,count in rows}
+        return {name:found.get(name) for name in keys}
+
+    def run(self,*,actor,authorize,names=None,seed=0,max_records=100000):
+        if type(seed) is not int or not 0<=seed<2**63 or type(max_records) is not int or not 1<=max_records<=1000000:
+            raise ValueError("Invalid seed execution budget")
+        callbacks=self._admit(names,actor,authorize)
+        if self.db.engine.dialect.name=="sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+        else:
+            from sqlalchemy.dialects.postgresql import insert
+        table=SeedCompletion.__table__
+        receipts=[];total=0
+        with self.db.transaction() as s:
+            for name,callback in callbacks:
+                key={"namespace":self.namespace,"release":self.release,"name":name}
+                criteria=tuple(table.c[k]==v for k,v in key.items())
+                claim=s.execute(insert(table).values(**key,seed=seed,records=0)
+                    .on_conflict_do_nothing(index_elements=[table.c.namespace,table.c.release,table.c.name]))
+                if claim.rowcount==0:
+                    prior=s.execute(select(table.c.seed,table.c.records).where(*criteria)).one()
+                    if prior.seed!=seed:raise ValueError("Seed release already used with another seed")
+                    receipts.append(SeedReceipt(name,False,prior.records))
+                    continue
+                rng=Random(int.from_bytes(sha256(f"{seed}:{name}".encode()).digest(),"big"))
+                count=sync_call(callback,s,rng)
+                if type(count) is not int or not 0<=count<=max_records-total:
+                    raise ValueError("Invalid or excessive reported seed count")
+                s.flush()
+                s.execute(update(table).where(*criteria).values(records=count))
+                total+=count
+                receipts.append(SeedReceipt(name,True,count))
+        return {"receipts":tuple(receipts),"executed":sum(r.executed for r in receipts),
+                "skipped":sum(not r.executed for r in receipts),"total":total}
