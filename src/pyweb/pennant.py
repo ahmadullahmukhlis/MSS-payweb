@@ -60,6 +60,58 @@ class Features:
             else:result[name]={"enabled":self.rollout.bucket(name,subject)<feature.basis_points,"reason":"rollout"}
         return result
 
+    def subject_decisions(self,subjects,*,names=None):
+        """Resolve a bounded feature/subject matrix using a single assignment query.
+
+        Eligibility is still evaluated for each principal, exactly as decisions().
+        The returned mapping is a point-in-time assignment read, not a permission cache.
+        """
+        from itertools import islice
+        from .orm_tools import sync_call
+        if isinstance(subjects,(str,bytes)):
+            raise ValueError("Invalid subject selection")
+        rows=tuple(islice(subjects,501))
+        if len(rows)>500:
+            raise ValueError("Subject budget exceeded")
+        if names is None:
+            names=tuple(self.definitions)
+        elif isinstance(names,(str,bytes)):
+            raise ValueError("Invalid feature selection")
+        else:
+            names=tuple(islice(names,101))
+        if (len(names)>100 or any(not isinstance(n,str) or n not in self.definitions for n in names)
+                or len(set(names))!=len(names) or len(rows)*len(names)>5000):
+            raise ValueError("Invalid feature matrix")
+        principals={}
+        for row in rows:
+            if not isinstance(row,(list,tuple)) or len(row)!=2:
+                raise ValueError("Expected subject and principal")
+            subject,principal=row
+            Assignments.validate("validation",subject)
+            if subject in principals:
+                raise ValueError("Duplicate subject")
+            principals[subject]=principal
+        if not principals or not names:
+            return {subject:{} for subject in principals}
+        with self.db.transaction() as s:
+            stored={(feature,subject):enabled for feature,subject,enabled in s.execute(
+                select(FeatureAssignment.feature,FeatureAssignment.subject,FeatureAssignment.enabled)
+                .where(FeatureAssignment.subject.in_(list(principals)),
+                       FeatureAssignment.feature.in_(names))).all()}
+        result={}
+        for subject,principal in principals.items():
+            decisions={}
+            for name in names:
+                feature=self.definitions[name]
+                if sync_call(feature.eligible,principal) is not True:
+                    decisions[name]={"enabled":False,"reason":"ineligible"}
+                elif (name,subject) in stored:
+                    decisions[name]={"enabled":stored[name,subject],"reason":"assignment"}
+                else:
+                    decisions[name]={"enabled":self.rollout.bucket(name,subject)<feature.basis_points,"reason":"rollout"}
+            result[subject]=decisions
+        return result
+
     def partition(self,subject,principal,*,names=None):
         """Group feature names by decision without repeating eligibility checks."""
         snapshot=self.snapshot(subject,principal,names=names)
