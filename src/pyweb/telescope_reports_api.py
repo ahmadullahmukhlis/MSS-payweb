@@ -1,8 +1,17 @@
 """Opt-in diagnostic report endpoints using exact resource authorization."""
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
-from .telescope_query_budget import query_budget
+from .telescope_query_budget import query_budget,query_budget_audit
 from .telescope_slo import request_slo
-from .telescope_trace_summary import trace_summary
+from .telescope_trace_summary import trace_summary,trace_summaries
+from pydantic import BaseModel,ConfigDict,Field
+from .orm_tools import sync_call
+
+class BudgetAuditInput(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    budgets:dict[str,int]=Field(min_length=1,max_length=100)
+    minutes:int=Field(default=60,ge=1,le=1440)
+    maximum_rate:float=Field(default=.05,ge=0,le=1)
+    minimum_requests:int=Field(default=1,ge=1,le=1000000)
 from .telescope_request_detail import request_detail
 
 def reports_router(db,current_user,authorize):
@@ -10,12 +19,26 @@ def reports_router(db,current_user,authorize):
     router=APIRouter(prefix="/telescope/reports")
     headers={"Cache-Control":"private, no-store"}
     def permit(u,a,k):
-        return u is not None and authorize(u,a,k) is True
+        return u is not None and sync_call(authorize,u,a,k) is True
     def run(response,fn):
         response.headers.update(headers)
         try:return fn()
         except PermissionError:raise HTTPException(403,"Report denied",headers=headers) from None
         except ValueError:raise HTTPException(422,"Invalid report",headers=headers) from None
+    @router.post("/query-budget/audit")
+    def audit(data:BudgetAuditInput,response:Response,user=Depends(current_user)):
+        return run(response,lambda:query_budget_audit(db,user,data.budgets,
+            lambda u,r:permit(u,"query_budget",r),minutes=data.minutes,
+            maximum_rate=data.maximum_rate,minimum_requests=data.minimum_requests))
+
+    @router.get("/traces/summary")
+    def summaries(response:Response,correlations:list[str]=Query(min_length=1,max_length=100),
+                  start:int|None=Query(None,ge=0,lt=2**63),
+                  end:int|None=Query(None,ge=0,lt=2**63),
+                  kinds:list[str]|None=Query(None,max_length=100),user=Depends(current_user)):
+        return run(response,lambda:trace_summaries(db,user,correlations,
+            lambda u,c:permit(u,"trace_summary",c),start=start,end=end,kinds=kinds))
+
     @router.get("/query-budget")
     def queries(response:Response,route:str=Query(min_length=1,max_length=255),threshold:int=Query(20,ge=0,le=1000000),minutes:int=Query(60,ge=1,le=1440),user=Depends(current_user)):
         return run(response,lambda:query_budget(db,user,route,lambda u,r:permit(u,"query_budget",r),threshold=threshold,minutes=minutes))
