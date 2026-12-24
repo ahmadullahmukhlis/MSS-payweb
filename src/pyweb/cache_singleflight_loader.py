@@ -31,9 +31,14 @@ class SingleFlight:
 
 class AsyncSingleFlight:
     """Coalesce in-flight async loads on a single event loop."""
-    def __init__(self,maximum=100):
+    def __init__(self,maximum=100,*,max_waiters=1000):
         if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid capacity")
         self._maximum=maximum;self._tasks={};self._loop=None;self._closed=False
+        if type(max_waiters) is not int or not 1<=max_waiters<=100000:
+            raise ValueError("Invalid waiter capacity")
+        self._max_waiters=max_waiters
+        self._waiters={}
+        self._waiting={}
         self._started=self._joined=self._failed=0
 
     def _bind(self):
@@ -49,7 +54,15 @@ class AsyncSingleFlight:
         if self._closed: raise RuntimeError("Loader closed")
         if not callable(loader): raise TypeError("Expected loader")
         task=self._tasks.get(key)
-        if task is asyncio.current_task(): raise RuntimeError("Recursive load")
+        owner=asyncio.current_task()
+        if task is owner: raise RuntimeError("Recursive load")
+        if task is not None and self._waiters.get(task,0)>=self._max_waiters:
+            raise OverflowError("Flight waiter capacity exceeded")
+        # Follow direct load-to-load dependencies before joining a flight.
+        target=task
+        while target is not None:
+            if target is owner:raise RuntimeError("Cyclic single-flight dependency")
+            target=self._waiting.get(target)
         if task is None:
             if len(self._tasks)>=self._maximum: raise OverflowError("Flight capacity exceeded")
             async def execute():
@@ -66,7 +79,14 @@ class AsyncSingleFlight:
                 if not done.cancelled(): done.exception()
             task.add_done_callback(cleanup)
         else: self._joined+=1
-        return await asyncio.shield(task)
+        self._waiters[task]=self._waiters.get(task,0)+1
+        self._waiting[owner]=task
+        try:return await asyncio.shield(task)
+        finally:
+            self._waiting.pop(owner,None)
+            count=self._waiters[task]-1
+            if count:self._waiters[task]=count
+            else:self._waiters.pop(task,None)
 
     async def load_with_timeout(self,key,loader,seconds):
         import asyncio,math
