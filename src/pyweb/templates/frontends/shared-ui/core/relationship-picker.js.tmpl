@@ -1,0 +1,16 @@
+// Searchable select enhancement; the original select remains the submitted control.
+export function enhanceRelationship(select,lookup,label,initial=''){
+ const root=document.createElement('div');root.className='mss-relationship-picker';
+ const search=document.createElement('input');search.type='search';search.maxLength=256;search.placeholder='Search '+label;search.setAttribute('aria-label','Search '+label);
+ const more=document.createElement('button');more.type='button';more.textContent='More';more.disabled=true;
+ const status=document.createElement('small');status.setAttribute('role','status');
+ root.append(search,more,status);let page=1,controller,epoch=0,timer,selected=String(initial||select.value||'');
+ const append=o=>{if(o&&!Array.from(select.options).some(x=>x.value===String(o.value)))select.append(new Option(String(o.label),String(o.value)));};
+ const load=async(reset)=>{controller?.abort();controller=new AbortController();const seq=++epoch;more.disabled=true;status.textContent='Loading…';const next=reset?1:page+1;
+ try{const result=await lookup({search:search.value,page:next,page_size:25,selected:selected||undefined},controller.signal);if(seq!==epoch||!root.isConnected)return;if(reset){select.replaceChildren(new Option('Select…',''));append(result.selected);}for(const option of result.data)append(option);select.value=selected;if(selected&&!select.value){selected='';select.dispatchEvent(new Event('change',{bubbles:true}));}page=next;more.disabled=page*25>=result.total;status.textContent=result.total+' results';}
+ catch(error){if(seq===epoch&&error.name!=='AbortError'&&root.isConnected){status.textContent=error.message;more.disabled=false;}}};
+ select.addEventListener('change',()=>{selected=select.value;});
+ select.form?.addEventListener('reset',()=>{queueMicrotask(()=>{selected=select.value;load(true);});});
+ search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>load(true),250);});more.onclick=()=>load(false);
+ queueMicrotask(()=>{if(root.isConnected)load(true);});return root;
+}

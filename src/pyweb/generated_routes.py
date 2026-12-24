@@ -86,10 +86,17 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         for key,relation in relationships.items():
             options=relation.options(session,user,request)
             for column in metadata['columns']:
-                if column['key']==key:column.update(filterType='relationship',options=options)
+                if column['key']==key:column.update(filterType='relationship',options=options,lookup=key)
             for field in metadata['createSchema']+metadata['updateSchema']:
-                if field['key']==key:field.update(type='select',options=options)
+                if field['key']==key:field.update(type='select',options=options,lookup=key)
         return metadata
+    @router.get("/_options/{field}",name=name+".options")
+    def options(field:str,request:Request,response:Response,search:str="",page:int=1,page_size:int=25,selected:int|None=None,user=Depends(current_user),session=Depends(db.dependency)):
+        permit(user,"view_any")
+        relation=relationships.get(field)
+        if relation is None:raise HTTPException(404,"Relationship not found")
+        response.headers["Cache-Control"]="no-store"
+        return relation.lookup(session,user,request,search=search,page=page,size=page_size,selected=selected)
     @router.get("/{id}",name=name+".show")
     def show(id:int,request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         if user is None:raise HTTPException(401,"Authentication required")
