@@ -2,21 +2,72 @@ import {createResource} from '../mss-api.js';
 import {remoteSource} from '../core/remote-query.js';
 import {el,action} from '../core/dom.js';
 import '../mss-ui.js';
-class ResourcePage extends HTMLElement{
- #config;#busy=false;#generation=0;
+
+class ResourcePage extends HTMLElement {
+ #config; #generation=0;
  configure(config){this.#config=config;if(this.isConnected)this.render();}
- connectedCallback(){this.render();}disconnectedCallback(){this.#generation++;}
- async render(){const generation=++this.#generation;if(!this.#config){this.replaceChildren(el('p','Configure a resource endpoint'));return;}
- const {path,getToken}=this.#config,api=createResource(path,{getToken});let {schema,columns,updateSchema}=this.#config;
- if(!schema||!columns){this.replaceChildren(el('p','Loading resource configuration…'));try{const meta=await api.schema();if(generation!==this.#generation)return;if(meta?.version!==1||!Array.isArray(meta.columns)||!Array.isArray(meta.createSchema)||!Array.isArray(meta.updateSchema))throw Error('Unsupported resource schema');columns??=meta.columns;schema??=meta.createSchema;updateSchema??=meta.updateSchema;}catch(e){if(generation===this.#generation)this.replaceChildren(el('p',e.message),action('Retry',()=>this.render()));return;}}
- const enrich=items=>items?.map(item=>item.lookup?{...item,lookupSource:(query,signal)=>api.lookup(item.lookup,query,signal)}:item);
- schema=enrich(schema);updateSchema=enrich(updateSchema);columns=enrich(columns);
- const status=el('p'),dialog=el('mss-dialog'),form=el('mss-form'),confirm=el('mss-confirm'),table=el('mss-remote-table'),formStatus=el('p');
- status.setAttribute('role','status');formStatus.setAttribute('role','alert');dialog.setAttribute('title','Record');form.schema=schema;dialog.append(formStatus,form);let editId=null;
- const open=row=>{if(this.#busy)return;editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();};
- table.columns=columns;table.source=remoteSource(path,{getToken,sortKeys:columns.filter(c=>c.sortable!==false).map(c=>c.key),filterKeys:columns.filter(c=>c.filterable===true).map(c=>c.key)});
- table.rowActions=row=>{const box=el('div');box.append(action('Edit',()=>open(row)),action('Delete',async()=>{if(this.#busy)return;this.#busy=true;try{if(await confirm.ask({title:'Delete record',message:'Permanently remove this record?',action:'Delete',danger:true})){await api.remove(row.id);table.refresh();status.textContent='Record deleted';}}catch(e){status.textContent=e.message;}finally{this.#busy=false;}}));return box;};
- form.addEventListener('mss-submit',async e=>{if(this.#busy)return;this.#busy=true;formStatus.textContent='Saving…';try{if(editId==null)await api.create(e.detail);else await api.update(editId,e.detail);dialog.close();table.refresh();status.textContent='Record saved';}catch(err){formStatus.textContent=err.message;form.showErrors(err.fields||{});}finally{this.#busy=false;}});
- this.replaceChildren(action('Add record',()=>open(null)),status,table,dialog,confirm);
- }}
+ connectedCallback(){this.render();}
+ disconnectedCallback(){this.#generation++;}
+ async render(){
+  const generation=++this.#generation;
+  const active=()=>this.isConnected&&generation===this.#generation;
+  if(!this.#config){this.replaceChildren(el('p','Configure a resource endpoint'));return;}
+  const {path,getToken}=this.#config;
+  let api,source,{schema,columns,updateSchema}=this.#config;
+  try{
+   api=createResource(path,{getToken});
+   if(!schema||!columns){
+    this.replaceChildren(el('p','Loading resource configuration…'));
+    const meta=await api.schema();
+    if(!active())return;
+    if(meta?.version!==1||!Array.isArray(meta.columns)||!Array.isArray(meta.createSchema)||!Array.isArray(meta.updateSchema))throw Error('Unsupported resource schema');
+    columns??=meta.columns;schema??=meta.createSchema;updateSchema??=meta.updateSchema;
+   }
+   if(!Array.isArray(schema)||!Array.isArray(columns)||(updateSchema!=null&&!Array.isArray(updateSchema)))throw Error('Invalid resource configuration');
+   const enrich=items=>items?.map(item=>item.lookup?{...item,lookupSource:(query,signal)=>api.lookup(item.lookup,query,signal)}:item);
+   schema=enrich(schema);updateSchema=enrich(updateSchema);columns=enrich(columns);
+   source=remoteSource(path,{getToken,sortKeys:columns.filter(c=>c.sortable!==false).map(c=>c.key),filterKeys:columns.filter(c=>c.filterable===true).map(c=>c.key)});
+  }catch(error){
+   if(active()){const message=el('p',error.message);message.setAttribute('role','alert');this.replaceChildren(message,action('Retry',()=>{if(active())this.render();}));}
+   return;
+  }
+  if(!active())return;
+  const status=el('p'),dialog=el('mss-dialog'),form=el('mss-form'),confirm=el('mss-confirm'),table=el('mss-remote-table'),formStatus=el('p');
+  status.setAttribute('role','status');formStatus.setAttribute('role','alert');dialog.setAttribute('title','Record');
+  form.schema=schema;dialog.append(formStatus,form);
+  let editId=null,busy=false;
+  const open=row=>{
+   if(!active()||busy)return;
+   editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();
+  };
+  const add=action('Add record',()=>open(null));
+  const setBusy=value=>{busy=value;if(active()){add.disabled=value;form.setAttribute('aria-busy',String(value));}};
+  table.columns=columns;table.source=source;
+  table.rowActions=row=>{
+   const box=el('div');
+   box.append(action('Edit',()=>open(row)),action('Delete',async()=>{
+    if(!active()||busy)return;
+    setBusy(true);
+    try{
+     const accepted=await confirm.ask({title:'Delete record',message:'Permanently remove this record?',action:'Delete',danger:true});
+     if(!active()||!accepted)return;
+     await api.remove(row.id);
+     if(active()){table.refresh();status.textContent='Record deleted';}
+    }catch(error){if(active())status.textContent=error.message;}
+    finally{setBusy(false);}
+   }));
+   return box;
+  };
+  form.addEventListener('mss-submit',async event=>{
+   if(!active()||busy)return;
+   const id=editId;setBusy(true);formStatus.textContent='Saving…';
+   try{
+    if(id==null)await api.create(event.detail);else await api.update(id,event.detail);
+    if(active()){dialog.close();table.refresh();status.textContent='Record saved';}
+   }catch(error){if(active()){formStatus.textContent=error.message;form.showErrors(error.fields||{});}}
+   finally{setBusy(false);}
+  });
+  this.replaceChildren(add,status,table,dialog,confirm);
+ }
+}
 if(!customElements.get('mss-resource-page'))customElements.define('mss-resource-page',ResourcePage);
