@@ -175,6 +175,7 @@ def auth_cookie_registry_matches(values,expected):
 
 
 def auth_cookie_rotation_policy(name,previous_names,*,samesite='lax'):
+    samesite=cookie_samesite(samesite)
     auth_cookie_attributes(name,samesite=samesite)
     if not isinstance(previous_names,(list,tuple)) or len(previous_names)>32 or name in previous_names or len(set(previous_names))!=len(previous_names):raise ValueError('Invalid prior names')
     for old in previous_names:auth_cookie_attributes(old,samesite=samesite)
@@ -184,17 +185,19 @@ def _auth_cookie_rotate_policy(response,value,policy,*,max_age=None):
     p=auth_cookie_rotation_policy(**policy);cookie_value(value);cookie_max_age(max_age)
     auth_cookie_set(response,p['name'],value,max_age=max_age,samesite=p['samesite'])
     for name in p['previous_names']:auth_cookie_delete(response,name,samesite=p['samesite'])
+    response.headers['Cache-Control']='no-store'
     return response
 
 def auth_cookie_clear_all(response,policy):
     p=auth_cookie_rotation_policy(**policy)
     for name in (p['name'],*p['previous_names']):auth_cookie_delete(response,name,samesite=p['samesite'])
+    response.headers['Cache-Control']='no-store'
     return response
 
 def auth_cookie_read_rotation(values,policy):
     p=auth_cookie_rotation_policy(**policy);rows=cookie_header_inventory(values)
-    present=[k for k in (p['name'],*p['previous_names']) if rows.get(k)]
-    if len(present)!=1:raise PermissionError('Missing or ambiguous authentication cookie')
+    present=[k for k in (p['name'],*p['previous_names']) if k in rows]
+    if len(present)!=1 or not rows[present[0]]:raise PermissionError('Missing or ambiguous authentication cookie')
     return {'name':present[0],'value':rows[present[0]],'rotation_required':present[0]!=p['name']}
 
 def _auth_cookie_rotation_policy_report(values,policy):
@@ -246,3 +249,27 @@ def auth_cookie_rotation_report(previous=None,current=None,*,values=None,policy=
     if isinstance(current,dict):
         return _auth_cookie_rotation_policy_report(previous,current)
     return _auth_cookie_rotation_registry_report(previous,current)
+
+
+def auth_cookie_migrate(response,values,policy,*,actor,authorize,reissue,max_age=None):
+    """Authorize and reissue a single credential before changing response headers.
+
+    The reissuer must validate and rotate the underlying server credential.
+    No cookie is changed if authorization or validation fails.
+    """
+    from .orm_tools import sync_call
+    p=auth_cookie_rotation_policy(**policy)
+    cookie_max_age(max_age)
+    if actor is None or not callable(authorize) or not callable(reissue):
+        raise PermissionError("Cookie migration denied")
+    row=auth_cookie_read_rotation(values,p)
+    if sync_call(authorize,actor,row["name"],row["rotation_required"]) is not True:
+        raise PermissionError("Cookie migration denied")
+    if row["rotation_required"]:
+        replacement=sync_call(reissue,actor,row["value"])
+        cookie_value(replacement)
+        if not replacement:raise ValueError("Empty replacement credential")
+        _auth_cookie_rotate_policy(response,replacement,p,max_age=max_age)
+    else:
+        response.headers["Cache-Control"]="no-store"
+    return {"name":p["name"],"rotated":row["rotation_required"]}
