@@ -1,5 +1,6 @@
 """Install one dependency-free UI library into every generated npm starter."""
 from pathlib import Path
+import base64
 from .template_loader import template_files
 
 def install_shared_ui(target, kind):
@@ -7,12 +8,12 @@ def install_shared_ui(target, kind):
     files = template_files('frontends', 'shared-ui')
     public = target / 'public'
     public.mkdir(exist_ok=True)
+    logo_data = files.pop('mss-reference-logo.b64')
     for name, content in files.items():
         destination = public / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(content, encoding='utf-8')
-    logo = Path(__file__).parent / 'templates/livewire_starter/mss-logo.png'
-    (public / 'mss-logo.png').write_bytes(logo.read_bytes())
+    (public / 'mss-logo.png').write_bytes(base64.b64decode(logo_data))
     if kind == 'angular':
         import json
         config = target / 'angular.json'
