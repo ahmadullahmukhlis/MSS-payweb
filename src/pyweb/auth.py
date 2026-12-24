@@ -59,7 +59,9 @@ class Auth:
             user=User.query(session).where('email',data.email.casefold()).first()
             try: valid=self.hasher.verify(user.password_hash if user else self.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
-            if not user or not valid or not self.accounts.check_mfa(session,user.id,data.otp,data.recovery_code): raise HTTPException(401,'Invalid credentials or verification code')
+            if not user or not valid: raise HTTPException(401,'Invalid credentials or verification code')
+            if not self.accounts.check_mfa(session,user.id,data.otp,data.recovery_code):
+                raise HTTPException(401,{'code':'mfa_required','message':'Verification required or invalid verification code'})
             if self.hasher.check_needs_rehash(user.password_hash): user.password_hash=self.hasher.hash(data.password)
             return user
         @self.router.post('/login',dependencies=[Depends(limited)])
