@@ -7,7 +7,7 @@ def prune_attempts(db,*,days=30,limit=1000,now=None):
     if type(days) is not int or not 1<=days<=365 or type(limit) is not int or not 1<=limit<=10000:
         raise ValueError("Invalid retention options")
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     cutoff=stamp//60-days*1440
     with db.transaction() as s:
         ids=list(s.scalars(select(QueueAttempt.id).where(QueueAttempt.minute<cutoff).order_by(QueueAttempt.id).limit(limit+1)))
@@ -16,7 +16,7 @@ def prune_attempts(db,*,days=30,limit=1000,now=None):
         return {"removed":removed,"more":len(ids)>limit}
 
 def retention_cutoff(days,now):
-    if type(days) is not int or not 1<=days<=365 or type(now) is not int or now<0:raise ValueError('Invalid retention cutoff')
+    if type(days) is not int or not 1<=days<=365 or type(now) is not int or not 0<=now<2**63:raise ValueError('Invalid retention cutoff')
     return now//60-days*1440
 
 def retention_scope(workers,outcomes):
@@ -39,7 +39,7 @@ def validate_retention_plan(plan):
     if not isinstance(plan,dict) or set(plan)!={'cutoff','items','more'} or type(plan['cutoff']) is not int or type(plan['more']) is not bool or not isinstance(plan['items'],(list,tuple)) or len(plan['items'])>10000:raise ValueError('Invalid retention plan')
     seen=set()
     for r in plan['items']:
-        if not isinstance(r,dict) or set(r)!={'id','minute','worker','outcome'} or type(r['id']) is not int or r['id']<1 or r['id'] in seen or type(r['minute']) is not int or not 0<=r['minute']<plan['cutoff']:raise ValueError('Invalid attempt')
+        if not isinstance(r,dict) or set(r)!={'id','minute','worker','outcome'} or type(r['id']) is not int or not 1<=r['id']<2**63 or r['id'] in seen or type(r['minute']) is not int or not 0<=r['minute']<plan['cutoff']:raise ValueError('Invalid attempt')
         retention_scope([r['worker']],[r['outcome']]);seen.add(r['id'])
     return {'cutoff':plan['cutoff'],'items':tuple(sorted((dict(r) for r in plan['items']),key=lambda r:r['id'])),'more':plan['more']}
 
@@ -65,9 +65,16 @@ def retention_apply(db,actor,authorize,plan,*,expected):
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,w) is not True for w in {r['worker'] for r in p['items']}):raise PermissionError('Retention denied')
     if p['cutoff']>int(time.time())//60-1440:raise ValueError('Retention cutoff too recent')
     with db.transaction() as s:
-        for r in p['items']:
-            changed=s.execute(delete(QueueAttempt).where(QueueAttempt.id==r['id'],QueueAttempt.minute==r['minute'],QueueAttempt.worker==r['worker'],QueueAttempt.outcome==r['outcome'])).rowcount
-            if changed!=1:raise RuntimeError('Retention selection changed')
+        from sqlalchemy import tuple_
+        items=p['items']
+        # Four bind parameters per candidate; remain below common SQLite
+        # parameter ceilings even when the confirmation contains 10,000 rows.
+        for offset in range(0,len(items),200):
+            keys=[(r['id'],r['minute'],r['worker'],r['outcome']) for r in items[offset:offset+200]]
+            changed=s.execute(delete(QueueAttempt).where(
+                tuple_(QueueAttempt.id,QueueAttempt.minute,QueueAttempt.worker,QueueAttempt.outcome).in_(keys)
+            ).execution_options(synchronize_session=False)).rowcount
+            if changed!=len(keys):raise RuntimeError('Retention selection changed')
     return {'removed':len(p['items']),'more':p['more']}
 
 def prune_authorized_attempts(db,actor,authorize,**options):
