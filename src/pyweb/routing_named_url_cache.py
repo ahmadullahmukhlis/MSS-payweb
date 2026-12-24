@@ -70,3 +70,96 @@ class NamedUrls:
 
     def cache_report(self):
         s=self.stats(); return {"hits":s.hits,"misses":s.misses,"capacity":s.maxsize,"size":s.currsize}
+
+
+    def local_path(self,name,params,*,cache=True):
+        """Resolve a path without allowing parameters to introduce URL delimiters."""
+        from urllib.parse import unquote
+        from .url_components import relative_target
+        import re
+        path=relative_target(self.resolve_checked(name,params,cache=cache))
+        if "?" in path or "#" in path or re.search(r"%(?![0-9a-fA-F]{2})",path):
+            raise ValueError("Expected path only")
+        decoded=unquote(path,errors="strict")
+        if (decoded.startswith("//") or any(c in decoded for c in ("\\","?","#"))
+                or any(ord(c)<32 or ord(c)==127 for c in decoded)
+                or any(v in (".","..") for v in decoded.split("/"))):
+            raise ValueError("Invalid route path")
+        return path
+
+    def query_pairs_path(self,name,params,pairs,*,cache=True,max_chars=8192):
+        """Preserve repeated query keys, blank values and caller-defined ordering."""
+        from urllib.parse import urlencode
+        if type(max_chars) is not int or not 1<=max_chars<=32768:
+            raise ValueError("Invalid URL budget")
+        if not isinstance(pairs,(tuple,list)) or len(pairs)>100:
+            raise ValueError("Invalid query selection")
+        rows=[]
+        for pair in pairs:
+            if not isinstance(pair,(tuple,list)) or len(pair)!=2:raise ValueError("Invalid query pair")
+            key,value=pair
+            if (not isinstance(key,str) or not 1<=len(key)<=200
+                    or type(value) not in (str,int)
+                    or isinstance(value,str) and len(value)>4096
+                    or type(value) is int and not -(2**63)<=value<2**63):
+                raise ValueError("Invalid query pair")
+            if any(ord(c)<32 or ord(c)==127 for c in key+str(value)):
+                raise ValueError("Invalid query text")
+            rows.append((key,value))
+        query=urlencode(rows)
+        if len(query)>max_chars:raise ValueError("URL budget exceeded")
+        result=self.local_path(name,params,cache=cache)+("?" + query if query else "")
+        if len(result)>max_chars:raise ValueError("URL budget exceeded")
+        return result
+
+    def local_link(self,name,params,*,query=(),fragment=None,max_chars=8192,cache=True):
+        from urllib.parse import quote
+        if fragment is not None and (not isinstance(fragment,str) or len(fragment)>1000
+                or any(ord(c)<32 or ord(c)==127 for c in fragment)):
+            raise ValueError("Invalid fragment")
+        result=self.query_pairs_path(name,params,query,cache=cache,max_chars=max_chars)
+        if fragment is not None:result+="#"+quote(fragment,safe="")
+        if len(result)>max_chars:raise ValueError("URL budget exceeded")
+        return result
+
+    def authorized_links(self,requests,*,actor,authorize,max_total_chars=65536):
+        """Preauthorize all routes against an immutable input snapshot.
+
+        The callback receives only the route name and its immutable parameters.
+        Query and fragment data are validated independently. No cache entries
+        are warmed until every link has been admitted and resolved.
+        """
+        from types import MappingProxyType
+        from .orm_tools import sync_call
+        if type(max_total_chars) is not int or not 1<=max_total_chars<=1048576:
+            raise ValueError("Invalid link budget")
+        if not isinstance(requests,(list,tuple)) or not 1<=len(requests)<=100:
+            raise ValueError("Invalid link selection")
+        if actor is None or not callable(authorize):raise PermissionError("Link denied")
+        rows=[]
+        for row in requests:
+            if not isinstance(row,dict) or not {"name","params"}<=row.keys() or not row.keys()<={"name","params","query","fragment"}:
+                raise ValueError("Invalid link")
+            name=row["name"]
+            if not isinstance(name,str) or not isinstance(row["params"],dict):
+                raise ValueError("Invalid link")
+            params=dict(row["params"])
+            if any(not isinstance(k,str) or type(v) not in (str,int) for k,v in params.items()):
+                raise ValueError("Invalid parameters")
+            query=row.get("query",())
+            if not isinstance(query,(list,tuple)) or len(query)>100:raise ValueError("Invalid query selection")
+            if any(not isinstance(pair,(list,tuple)) or len(pair)!=2 or not isinstance(pair[0],str)
+                   or type(pair[1]) not in (str,int) for pair in query):
+                raise ValueError("Invalid query pair")
+            rows.append((name,params,tuple(tuple(pair) for pair in query),row.get("fragment")))
+        for name,params,_,_ in rows:
+            if sync_call(authorize,actor,name,MappingProxyType(params)) is not True:
+                raise PermissionError("Link denied")
+        result=[]
+        total=0
+        for name,params,query,fragment in rows:
+            link=self.local_link(name,params,query=query,fragment=fragment,cache=False)
+            total+=len(link)
+            if total>max_total_chars:raise ValueError("Link budget exceeded")
+            result.append(link)
+        return tuple(result)
