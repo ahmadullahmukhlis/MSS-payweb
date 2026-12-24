@@ -10,6 +10,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 from .queue import Queue
 from .scheduler_run_key import scheduled_run_key
+from .cache_json_codec import canonical_cache_bytes
+from .orm_tools import sync_call
+from itertools import islice
 
 
 class ScheduledDispatch(Model):
@@ -53,45 +56,81 @@ class DurableScheduleQueue:
             raise ValueError("Invalid schedule occurrence")
         return scheduled_run_key(name, instant, namespace=self.namespace)
 
-    def dispatch(self, name, instant, handler, payload=None):
-        key = self._key(name, instant)
+    def _prepare(self,name,instant,handler,payload):
+        key=self._key(name,instant)
         if not isinstance(handler,str) or handler not in self.queue.handlers:
             raise ValueError("Unknown scheduled job")
         try:
-            raw = json.dumps([handler,payload], ensure_ascii=False, allow_nan=False,
-                             sort_keys=True, separators=(",",":")).encode("utf-8")
-        except (TypeError, ValueError, RecursionError):
+            raw=canonical_cache_bytes([handler,payload],maximum=self.max_payload_bytes)
+        except (TypeError,ValueError,RecursionError,UnicodeError):
             raise ValueError("Invalid scheduled payload") from None
-        if len(raw) > self.max_payload_bytes:
-            raise ValueError("Scheduled payload exceeds budget")
-        fingerprint = sha256(raw).hexdigest()
-        _, snapshot = json.loads(raw)
+        return (key,name,instant.astimezone(timezone.utc),handler,raw)
+
+    def _dispatch(self,session,namespace,plan):
+        key,name,instant,handler,raw=plan
+        fingerprint=sha256(raw).hexdigest()
+        _,snapshot=json.loads(raw)
+        table=ScheduledDispatch.__table__
+        dialect=session.get_bind(mapper=ScheduledDispatch).dialect.name
+        if dialect=="sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+        elif dialect=="postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            raise ValueError("Unsupported schedule dispatch dialect")
+        statement=insert(table).values(run_key=key,name=name,namespace=namespace,
+            instant=instant.isoformat(),fingerprint=fingerprint).on_conflict_do_nothing(
+                index_elements=[table.c.run_key]).returning(table.c.run_key)
+        inserted=session.execute(statement).scalar_one_or_none()
+        if inserted is None:
+            row=session.execute(select(table.c.job_id,table.c.fingerprint)
+                                .where(table.c.run_key==key)).one()
+            if not compare_digest(row.fingerprint,fingerprint):
+                raise ScheduleConflict("Scheduled occurrence has different job data")
+            if row.job_id is None:raise RuntimeError("Incomplete scheduled receipt")
+            return DispatchReceipt(key,row.job_id,False)
+        job_id=self.queue.dispatch_at(handler,instant,snapshot,session=session)
+        session.execute(update(table).where(table.c.run_key==key).values(job_id=job_id))
+        return DispatchReceipt(key,job_id,True)
+
+    def dispatch(self,name,instant,handler,payload=None):
+        plan=self._prepare(name,instant,handler,payload)
         with self.queue.db.transaction() as session:
-            table = ScheduledDispatch.__table__
-            dialect = session.get_bind(mapper=ScheduledDispatch).dialect.name
-            if dialect == "sqlite":
-                from sqlalchemy.dialects.sqlite import insert
-            elif dialect == "postgresql":
-                from sqlalchemy.dialects.postgresql import insert
-            else:
-                raise ValueError("Unsupported schedule dispatch dialect")
-            statement = insert(table).values(
-                run_key=key, name=name, namespace=self.namespace,
-                instant=instant.astimezone(timezone.utc).isoformat(), fingerprint=fingerprint,
-            ).on_conflict_do_nothing(index_elements=[table.c.run_key]).returning(table.c.run_key)
-            with session.execute(statement) as result:
-                inserted = result.scalar_one_or_none()
-            if inserted is None:
-                row = session.execute(select(table.c.job_id,table.c.fingerprint)
-                                      .where(table.c.run_key==key)).one()
-                if not compare_digest(row.fingerprint,fingerprint):
-                    raise ScheduleConflict("Scheduled occurrence has different job data")
-                if row.job_id is None:
-                    raise RuntimeError("Incomplete scheduled receipt")
-                return DispatchReceipt(key,row.job_id,False)
-            job_id = self.queue.dispatch_at(handler,instant,snapshot,session=session)
-            session.execute(update(table).where(table.c.run_key==key).values(job_id=job_id))
-            return DispatchReceipt(key,job_id,True)
+            return self._dispatch(session,self.namespace,plan)
+
+    def dispatch_many(self,entries,*,actor,authorize,maximum=100,max_total_bytes=1048576):
+        """Atomically admit and enqueue distinct occurrences, or roll back all.
+
+        Deduplication covers the queue write only. Retain receipts for the replay
+        horizon and use idempotent job handlers for execution retries.
+        """
+        if type(maximum) is not int or not 1<=maximum<=100:
+            raise ValueError("Invalid schedule batch count")
+        if type(max_total_bytes) is not int or not 1<=max_total_bytes<=16777216:
+            raise ValueError("Invalid schedule batch byte budget")
+        if actor is None or not callable(authorize):
+            raise PermissionError("Schedule policy required")
+        namespace=self.namespace
+        queue=self.queue
+        plans=[];keys=set();total=0
+        for entry in islice(entries,maximum+1):
+            if len(plans)==maximum or not isinstance(entry,(tuple,list)) or len(entry)!=4:
+                raise ValueError("Invalid schedule batch")
+            plan=self._prepare(*entry)
+            if plan[0] in keys:raise ValueError("Duplicate scheduled occurrence")
+            keys.add(plan[0]);total+=len(plan[-1])
+            if total>max_total_bytes:raise ValueError("Schedule batch exceeds byte budget")
+            plans.append(plan)
+        for key,name,instant,handler,raw in plans:
+            if sync_call(authorize,actor,namespace,name,instant,handler,json.loads(raw)[1]) is not True:
+                raise PermissionError("Schedule occurrence denied")
+        if self.queue is not queue or self.namespace!=namespace:
+            raise RuntimeError("Schedule configuration changed")
+        if not plans:return ()
+        # Stable lock acquisition order for overlapping batches.
+        with queue.db.transaction() as session:
+            results={plan[0]:self._dispatch(session,namespace,plan) for plan in sorted(plans,key=lambda row:row[0])}
+        return tuple(results[plan[0]] for plan in plans)
 
     def receipt(self, name, instant):
         key = self._key(name,instant)
