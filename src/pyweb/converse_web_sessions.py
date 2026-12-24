@@ -7,7 +7,7 @@ idempotent: queue retries can run it more than once. History is private data.
 import secrets
 import re
 from dataclasses import dataclass
-from sqlalchemy import String,Text,Integer,select,update
+from sqlalchemy import String,Text,Integer,select,update,delete
 from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import APIRouter,Depends,HTTPException,Response,Request
 from pydantic import BaseModel,ConfigDict,Field
@@ -98,6 +98,38 @@ class WebConversations:
         with self.queue.db.transaction() as session:
             row=self._load(session,owner,identity)
             return Conversation(row.id,row.revision,row.pending is not None,tuple(self._decode(row.history)))
+
+    def list(self,owner,*,limit=20,after=None):
+        """Return owner-scoped metadata in identity order, never history or tokens."""
+        owner=_owner(owner)
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid conversation page size")
+        stmt=select(WebConversation.id,WebConversation.revision,
+                    WebConversation.pending.is_not(None).label("pending")).where(WebConversation.owner==owner)
+        if after is not None:stmt=stmt.where(WebConversation.id>_identity(after))
+        with self.queue.db.transaction() as session:
+            rows=session.execute(stmt.order_by(WebConversation.id).limit(limit+1)).all()
+        more=len(rows)>limit
+        rows=rows[:limit]
+        return {"data":[{"id":row.id,"revision":row.revision,"pending":bool(row.pending)} for row in rows],
+                "next_cursor":rows[-1].id if more else None}
+
+    def delete(self,owner,identity,*,revision):
+        """Delete a matching revision, including pending sessions.
+
+        Running generators may finish; their conditional update cannot recreate
+        the removed row. Queue metadata retains its normal retention policy.
+        """
+        owner,identity=_owner(owner),_identity(identity)
+        if type(revision) is not int or not 0<=revision<2**31:
+            raise ValueError("Invalid revision")
+        with self.queue.db.transaction() as session:
+            result=session.execute(delete(WebConversation).where(
+                WebConversation.owner==owner,WebConversation.id==identity,
+                WebConversation.revision==revision))
+            if result.rowcount==1:return True
+            self._load(session,owner,identity)
+            raise ConversationConflict("Conversation changed")
 
     def submit(self,owner,identity,text,*,revision):
         text=_message(text)
@@ -203,6 +235,16 @@ def web_chat_router(service,current_user,owner_for,admit,authorize_mutation):
     def create(request:Request,response:Response,user=Depends(current_user)):
         response.headers.update(private)
         return {"id":service.create(allow(request,user)),"revision":0}
+
+    @router.get("/sessions")
+    def list_sessions(response:Response,limit:int=20,after:str|None=None,user=Depends(current_user)):
+        response.headers.update(private)
+        return operation(lambda:service.list(owner(user),limit=limit,after=after))
+
+    @router.delete("/sessions/{identity}",status_code=204)
+    def delete_session(identity:str,revision:int,request:Request,user=Depends(current_user)):
+        operation(lambda:service.delete(allow(request,user),identity,revision=revision))
+        return Response(status_code=204,headers=private)
 
     @router.get("/sessions/{identity}")
     def get(identity:str,response:Response,user=Depends(current_user)):
