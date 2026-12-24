@@ -70,6 +70,9 @@ class VersionedSeeds:
         if type(seed) is not int or not 0<=seed<2**63 or type(max_records) is not int or not 1<=max_records<=1000000:
             raise ValueError("Invalid seed execution budget")
         callbacks=self._admit(names,actor,authorize)
+        return self._execute(callbacks,seed,max_records)
+
+    def _execute(self,callbacks,seed,max_records,expected=None):
         if self.db.engine.dialect.name=="sqlite":
             from sqlalchemy.dialects.sqlite import insert
         else:
@@ -84,9 +87,13 @@ class VersionedSeeds:
                     .on_conflict_do_nothing(index_elements=[table.c.namespace,table.c.release,table.c.name]))
                 if claim.rowcount==0:
                     prior=s.execute(select(table.c.seed,table.c.records).where(*criteria)).one()
+                    if expected is not None and expected[name]!={"seed":prior.seed,"records":prior.records}:
+                        raise RuntimeError("Seed review changed")
                     if prior.seed!=seed:raise ValueError("Seed release already used with another seed")
                     receipts.append(SeedReceipt(name,False,prior.records))
                     continue
+                if expected is not None and expected[name] is not None:
+                    raise RuntimeError("Seed review changed")
                 rng=Random(int.from_bytes(sha256(f"{seed}:{name}".encode()).digest(),"big"))
                 count=sync_call(callback,s,rng)
                 if type(count) is not int or not 0<=count<=max_records-total:
@@ -97,3 +104,53 @@ class VersionedSeeds:
                 receipts.append(SeedReceipt(name,True,count))
         return {"receipts":tuple(receipts),"executed":sum(r.executed for r in receipts),
                 "skipped":sum(not r.executed for r in receipts),"total":total}
+
+
+    @staticmethod
+    def _review_digest(document):
+        import json
+        return sha256(json.dumps(document,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+    def review(self,*,actor,authorize,names=None,seed=0,max_records=100000):
+        if type(seed) is not int or not 0<=seed<2**63 or type(max_records) is not int or not 1<=max_records<=1000000:
+            raise ValueError("Invalid seed execution budget")
+        inventory=self.inventory(actor=actor,authorize=authorize,names=names)
+        if any(v is not None and v["seed"]!=seed for v in inventory.values()):
+            raise ValueError("Seed release already used with another seed")
+        document={"namespace":self.namespace,"release":self.release,"names":list(inventory),
+                  "seed":seed,"max_records":max_records,"expected":inventory}
+        return {**document,"digest":self._review_digest(document)}
+
+    def apply_review(self,review,*,actor,authorize,confirmed=False):
+        """Bind reviewed ledger state and budget to a single execution transaction.
+
+        The caller must keep seeder implementations stable within a release.
+        A digest is an integrity comparison, not an authorization credential.
+        """
+        from hmac import compare_digest
+        if confirmed is not True:raise PermissionError("Seed confirmation required")
+        if not isinstance(review,dict) or set(review)!={"namespace","release","names","seed","max_records","expected","digest"}:
+            raise ValueError("Invalid seed review")
+        names=review["names"];seed=review["seed"];maximum=review["max_records"];expected=review["expected"]
+        if (review["namespace"]!=self.namespace or review["release"]!=self.release
+                or type(seed) is not int or not 0<=seed<2**63
+                or type(maximum) is not int or not 1<=maximum<=1000000):
+            raise ValueError("Invalid seed review")
+        callbacks=self._admit(names,actor,authorize)
+        order=[name for name,_ in callbacks]
+        if names!=order or not isinstance(expected,dict) or set(expected)!=set(order):
+            raise ValueError("Invalid seed review inventory")
+        normalized={}
+        for name in order:
+            row=expected[name]
+            if row is None:normalized[name]=None;continue
+            if (not isinstance(row,dict) or set(row)!={"seed","records"} or type(row["seed"]) is not int
+                    or row["seed"]!=seed or type(row["records"]) is not int or not 0<=row["records"]<2**63):
+                raise ValueError("Invalid seed completion state")
+            normalized[name]=dict(row)
+        document={"namespace":self.namespace,"release":self.release,"names":order,
+                  "seed":seed,"max_records":maximum,"expected":normalized}
+        digest=review["digest"]
+        if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest) or not compare_digest(digest,self._review_digest(document)):
+            raise ValueError("Seed review mismatch")
+        return self._execute(callbacks,seed,maximum,expected=normalized)
