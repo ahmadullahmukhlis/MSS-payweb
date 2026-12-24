@@ -1,3 +1,5 @@
+from contextlib import closing, aclosing
+
 def _budget(max_bytes,max_chunks):
     if type(max_bytes) is not int or max_bytes<0 or (max_chunks is not None and (type(max_chunks) is not int or max_chunks<1)):raise ValueError("Invalid stream budget")
 
@@ -56,14 +58,16 @@ def stream_manifest(chunks,*,max_bytes):
 def require_length(chunks,*,expected,max_bytes):
     if type(expected) is not int or not 0<=expected<=validate_budget(max_bytes):raise ValueError("Invalid expected length")
     size=0
-    for chunk in bounded_chunks(chunks,max_bytes=expected,max_chunks=1000000):
-        size+=len(chunk);yield chunk
+    with closing(bounded_chunks(chunks,max_bytes=expected,max_chunks=1000000)) as source:
+        for chunk in source:
+            size+=len(chunk);yield chunk
     if size!=expected:raise ValueError("Stream length mismatch")
 
 def split_chunks(chunks,*,chunk_size,max_bytes):
     if type(chunk_size) is not int or chunk_size<1:raise ValueError("Invalid chunk size")
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        for start in range(0,len(chunk),chunk_size):yield chunk[start:start+chunk_size]
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            for start in range(0,len(chunk),chunk_size):yield chunk[start:start+chunk_size]
 
 def bounded_chunk_count(chunks,*,max_bytes,max_chunks):
     if type(max_chunks) is not int or max_chunks<1:raise ValueError("Invalid chunk budget")
@@ -74,8 +78,10 @@ def bounded_chunk_count(chunks,*,max_bytes,max_chunks):
 def observed_chunks(chunks,record,*,max_bytes):
     if not callable(record):raise TypeError("Observer required")
     total=0
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        total+=len(chunk);record(total);yield chunk
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            from .orm_tools import sync_call
+            total+=len(chunk);sync_call(record,total);yield chunk
 
 async def async_stream_manifest(chunks,*,max_bytes):
     import hashlib
@@ -87,10 +93,11 @@ async def async_stream_manifest(chunks,*,max_bytes):
 def coalesce_chunks(chunks,*,chunk_size,max_bytes):
     if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
     buffer=bytearray()
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        for start in range(0,len(chunk),chunk_size):
-            buffer.extend(chunk[start:start+chunk_size])
-            if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            for start in range(0,len(chunk),chunk_size):
+                buffer.extend(chunk[start:start+chunk_size])
+                if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
     if buffer: yield bytes(buffer)
 
 def nonempty_chunks(chunks,*,max_bytes):
@@ -100,8 +107,9 @@ def require_digest(chunks,expected,*,max_bytes):
     import hashlib,hmac,re
     if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid SHA256')
     digest=hashlib.sha256()
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        digest.update(chunk);yield chunk
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            digest.update(chunk);yield chunk
     if not hmac.compare_digest(digest.hexdigest(),expected): raise ValueError('Digest mismatch')
 
 def collect_verified(chunks,expected,*,max_bytes):
@@ -109,9 +117,10 @@ def collect_verified(chunks,expected,*,max_bytes):
 
 def write_chunks(stream,chunks,*,max_bytes):
     total=0
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        if stream.write(chunk)!=len(chunk): raise OSError('Incomplete stream write')
-        total+=len(chunk)
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            if stream.write(chunk)!=len(chunk): raise OSError('Incomplete stream write')
+            total+=len(chunk)
     return total
 
 def read_chunks(stream,*,chunk_size=65536,max_bytes):
@@ -138,9 +147,10 @@ def ndjson_chunks(values,*,max_bytes):
 def slice_chunks(chunks,start,end,*,max_bytes):
     if type(start) is not int or type(end) is not int or not 0<=start<=end: raise ValueError('Invalid byte slice')
     pos=0
-    for chunk in bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
-        pos+=len(chunk)
+    with closing(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        for chunk in source:
+            if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
+            pos+=len(chunk)
 
 def stream_response(chunks,*,max_bytes,media_type='application/octet-stream'):
     from starlette.responses import StreamingResponse
@@ -150,16 +160,18 @@ def stream_response(chunks,*,max_bytes,media_type='application/octet-stream'):
 async def async_require_length(chunks,*,expected,max_bytes):
     if type(expected) is not int or not 0<=expected<=validate_budget(max_bytes): raise ValueError('Invalid expected length')
     size=0
-    async for chunk in bounded_async_chunks(chunks,max_bytes=expected,max_chunks=1000000):
-        size+=len(chunk);yield chunk
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=expected,max_chunks=1000000)) as source:
+        async for chunk in source:
+            size+=len(chunk);yield chunk
     if size!=expected: raise ValueError('Stream length mismatch')
 
 async def async_require_digest(chunks,expected,*,max_bytes):
     import hashlib,hmac,re
     if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected): raise ValueError('Invalid SHA256')
     h=hashlib.sha256()
-    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        h.update(chunk);yield chunk
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        async for chunk in source:
+            h.update(chunk);yield chunk
     if not hmac.compare_digest(h.hexdigest(),expected): raise ValueError('Digest mismatch')
 
 async def async_collect_verified(chunks,expected,*,max_bytes):
@@ -168,33 +180,37 @@ async def async_collect_verified(chunks,expected,*,max_bytes):
     return bytes(body)
 
 async def async_nonempty_chunks(chunks,*,max_bytes):
-    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        if chunk: yield chunk
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        async for chunk in source:
+            if chunk: yield chunk
 
 async def async_coalesce_chunks(chunks,*,chunk_size,max_bytes):
     if type(chunk_size) is not int or not 1<=chunk_size<=1048576: raise ValueError('Invalid chunk size')
     buffer=bytearray()
-    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        for offset in range(0,len(chunk),chunk_size):
-            buffer.extend(chunk[offset:offset+chunk_size])
-            if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        async for chunk in source:
+            for offset in range(0,len(chunk),chunk_size):
+                buffer.extend(chunk[offset:offset+chunk_size])
+                if len(buffer)>=chunk_size: yield bytes(buffer[:chunk_size]);del buffer[:chunk_size]
     if buffer: yield bytes(buffer)
 
 async def async_slice_chunks(chunks,start,end,*,max_bytes):
     if type(start) is not int or type(end) is not int or not 0<=start<=end: raise ValueError('Invalid slice')
     pos=0
-    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
-        pos+=len(chunk)
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        async for chunk in source:
+            if pos<end and pos+len(chunk)>start: yield chunk[max(0,start-pos):end-pos]
+            pos+=len(chunk)
 
 async def async_observed_chunks(chunks,record,*,max_bytes):
     import inspect
     if not callable(record): raise TypeError('Expected observer')
     total=0
-    async for chunk in bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000):
-        total+=len(chunk);result=record(total)
-        if inspect.isawaitable(result): await result
-        yield chunk
+    async with aclosing(bounded_async_chunks(chunks,max_bytes=max_bytes,max_chunks=1000000)) as source:
+        async for chunk in source:
+            total+=len(chunk);result=record(total)
+            if inspect.isawaitable(result): await result
+            yield chunk
 
 async def async_write_verified(stream,chunks,expected,*,max_bytes):
     import inspect
