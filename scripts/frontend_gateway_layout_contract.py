@@ -15,12 +15,12 @@ def main(url):
             workspace = page.locator("mss-workspace")
             expect(workspace.get_by_role("heading", name="Sign in to your account")).to_be_visible()
             panel = workspace.locator(".mss-auth .mss-panel")
-            assert abs(panel.bounding_box()["width"] - 384) <= 1
+            assert abs(panel.bounding_box()["width"] - 440) <= 1
             email = workspace.get_by_label("Email address", exact=True)
-            assert abs(email.bounding_box()["height"] - 36) <= 1
+            assert abs(email.bounding_box()["height"] - 44) <= 1
             workspace.get_by_role("button", name="Create an account").click()
             expect(workspace.get_by_role("heading", name="Create your account")).to_be_visible()
-            assert abs(panel.bounding_box()["width"] - 384) <= 1
+            assert abs(panel.bounding_box()["width"] - 440) <= 1
             workspace.get_by_role("button", name="Back to sign in").click()
             email.fill("layout@example.test")
             workspace.get_by_label("Password", exact=True).fill("example-password")
@@ -37,9 +37,17 @@ def main(url):
             assert boxes[0]["x"] < boxes[1]["x"] < boxes[2]["x"]
             centers = [box["y"] + box["height"] / 2 for box in boxes]
             assert max(centers) - min(centers) <= 2
-            workspace.get_by_role("button", name="Toggle sidebar").click()
+            nav = workspace.get_by_role("navigation", name="Main navigation")
+            item = nav.get_by_role("button", name="Dashboard")
+            assert item.bounding_box()["y"] - sidebar.bounding_box()["y"] < 90
+            edge = workspace.get_by_role("button", name="Toggle sidebar", exact=True)
+            assert abs(edge.bounding_box()["y"] + edge.bounding_box()["height"]/2 - 450) <= 2
+            expect(workspace.get_by_role("button", name="Toggle sidebar from navbar")).to_be_visible()
+            edge.click()
             expect(workspace.locator(".mss-dashboard")).to_have_class(__import__("re").compile("mss-collapsed"))
             page.wait_for_function("Math.abs(document.querySelector('.mss-brand').getBoundingClientRect().width-56)<1")
+            workspace.get_by_role("button", name="Toggle sidebar from navbar").click()
+            page.wait_for_function("Math.abs(document.querySelector('.mss-brand').getBoundingClientRect().width-216)<1")
             page.set_viewport_size({"width": 390, "height": 844})
             toggle = workspace.get_by_role("button", name="Open navigation")
             expect(toggle).to_be_visible()
