@@ -230,3 +230,57 @@ def corrected_age_summary(entries,now):
     from collections import Counter
     rows=corrected_age_inventory(entries,now)
     return {'count':len(rows),'states':dict(Counter(v['state'] for v in rows.values()))}
+
+
+def transport_request_decision(response,metadata,now,*,method="GET",request_control=None,
+                               shared=False,authenticated=False,origin_error=False):
+    """Conservative request-aware reuse of an already selected cache variant.
+
+    The caller must match the URI and Vary keys and isolate private entries
+    by principal. This function does not store responses or validate credentials.
+    """
+    from .http_cache_policy import parse_directives,age_seconds
+    if any(type(v) is not bool for v in (shared,authenticated,origin_error)):
+        raise ValueError("Invalid cache mode")
+    if not isinstance(method,str) or not method or len(method)>32:
+        raise ValueError("Invalid request method")
+    if request_control is not None and (not isinstance(request_control,str) or len(request_control)>8192):
+        raise ValueError("Invalid request cache directives")
+    request=parse_directives(request_control) if request_control else {}
+    fallback="gateway-timeout" if "only-if-cached" in request else "origin"
+    directives=transport_cache_directives(response)
+    report=transport_cache_decision(response,metadata,now,shared=shared)
+    age,lifetime=report["age"],report["lifetime"]
+    def decision(state):
+        return {**report,"state":state,"serve":state in (
+            "fresh","max-stale","stale-if-error","stale-while-revalidate")}
+    if (method not in ("GET","HEAD") or response.status_code!=200
+            or report["state"]=="forbidden" or "no-store" in request
+            or "no-cache" in request or "no-cache" in directives
+            or shared and authenticated and "public" not in directives):
+        return decision(fallback)
+    if "max-age" in request and age>age_seconds(request["max-age"]):
+        return decision(fallback)
+    if "min-fresh" in request and lifetime-age<age_seconds(request["min-fresh"]):
+        return decision(fallback)
+    if age<lifetime:return decision("fresh")
+    if ("must-revalidate" in directives or shared and
+            any(k in directives for k in ("s-maxage","proxy-revalidate"))):
+        return decision(fallback)
+    stale=age-lifetime
+    if "max-stale" in request:
+        allowed=request["max-stale"]
+        return decision("max-stale" if allowed is True or stale<=age_seconds(allowed) else fallback)
+    if origin_error and transport_cache_stale_if_error(response,metadata,now,shared=shared):
+        return decision("stale-if-error")
+    if report["state"]=="stale" and "only-if-cached" not in request:
+        return decision("stale-while-revalidate")
+    return decision(fallback)
+
+
+def transport_request_apply(response,metadata,now,**options):
+    """Set Age only when the request's cache reuse policy permits serving."""
+    report=transport_request_decision(response,metadata,now,**options)
+    if not report["serve"]:raise ValueError("Cached response not reusable for request")
+    response.headers["Age"]=transport_age_header(metadata,now)
+    return response
