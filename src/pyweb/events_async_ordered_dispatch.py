@@ -80,7 +80,10 @@ class AsyncEventBus:
     async def dispatch_timeout(self,name,payload=None,*,seconds=5):
         import asyncio,math
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600: raise ValueError("Invalid timeout")
-        async with asyncio.timeout(seconds): return await self.dispatch(name,payload)
+        timer=asyncio.timeout(seconds)
+        async with timer:result=await self.dispatch(name,payload)
+        if timer.expired():raise TimeoutError('Dispatch deadline exceeded')
+        return result
 
     async def dispatch_settled(self,name,payload=None):
         results=[]
@@ -159,12 +162,50 @@ class AsyncEventBus:
                 else:
                     results[index]={"ok":True,"value":value}
 
-        async with asyncio.timeout(timeout):
+        timer=asyncio.timeout(timeout)
+        async with timer:
             async with asyncio.TaskGroup() as group:
                 for _ in range(min(maximum,len(callbacks))):
                     group.create_task(worker())
+        if timer.expired():raise TimeoutError('Dispatch deadline exceeded')
         # TaskGroup treats a child CancelledError as cancellation rather than
         # a failure. Do not silently report incomplete dispatch as successful.
         if any(row is None for row in results):
             raise asyncio.CancelledError("Listener cancelled")
         return results
+
+
+    async def dispatch_authorized_batch(self,entries,*,actor,authorize,isolate=True):
+        """Pin listeners and payloads before policy evaluation.
+
+        This controls admission; listener side effects are not transactional.
+        """
+        from copy import deepcopy
+        if (not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=100
+                or type(isolate) is not bool):
+            raise ValueError("Invalid event batch")
+        if actor is None or not callable(authorize):raise PermissionError("Event denied")
+        plans=[]
+        count=0
+        for row in entries:
+            if not isinstance(row,(tuple,list)) or len(row)!=2:
+                raise ValueError("Invalid event entry")
+            name,payload=row
+            if not isinstance(name,str) or not 1<=len(name)<=200:
+                raise ValueError("Invalid event name")
+            callbacks=self.listeners(name)
+            count+=len(callbacks)
+            if count>1000:raise ValueError("Listener budget exceeded")
+            plans.append((name,deepcopy(payload),callbacks))
+        for name,payload,_ in plans:
+            decision=authorize(actor,name,deepcopy(payload))
+            if inspect.isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Event denied")
+        results=[]
+        for name,payload,callbacks in plans:
+            values=[]
+            for callback in callbacks:
+                value=callback(deepcopy(payload) if isolate else payload)
+                values.append(await value if inspect.isawaitable(value) else value)
+            results.append({"event":name,"results":values})
+        return tuple(results)
