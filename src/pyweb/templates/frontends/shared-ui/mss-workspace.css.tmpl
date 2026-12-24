@@ -159,3 +159,39 @@ mss-workspace .mss-password-control{position:relative;display:block;width:100%}
 mss-workspace .mss-auth .mss-password-control input{padding-inline-end:60px!important}
 mss-workspace .mss-auth .mss-password-control button{position:absolute;inset-inline-end:5px;top:50%;transform:translateY(-50%);background:transparent;color:#245b92;border:0;font-size:11px!important;min-height:24px!important;padding:2px 6px!important}
 mss-workspace .mss-auth-help{flex-wrap:wrap;justify-content:space-between}
+
+/* Final shell isolation: prevent legacy starter grid/aside rules from leaking. */
+mss-workspace .mss-shell.mss-dashboard{--mss-shell-bg:#f1f5f9;--mss-shell-border:#dce4ee;--mss-sidebar-width:var(--sidebar-expanded);background:var(--mss-shell-bg)}
+mss-workspace .mss-shell.mss-dashboard.mss-collapsed{--mss-sidebar-width:var(--sidebar-collapsed)}
+mss-workspace .mss-dashboard aside.mss-brand{display:flex!important;flex-direction:column!important;justify-content:flex-start!important;align-items:stretch!important;min-height:0!important;background:#fff;border-inline-end:1px solid var(--mss-shell-border);padding:0!important}
+mss-workspace .mss-dashboard .mss-brand nav.mss-sidebar-nav{display:flex!important;flex-direction:column!important;justify-content:flex-start!important;align-items:stretch!important;align-content:start!important;flex:1 1 auto;min-height:0;gap:4px;padding:12px 8px;margin:0;overflow-y:auto}
+mss-workspace .mss-dashboard .mss-sidebar-header{height:48px;min-height:48px;padding:0 12px;background:#153e75;flex:0 0 48px}
+mss-workspace .mss-dashboard .mss-sidebar-header img{width:32px;height:32px;padding:0;background:transparent}
+mss-workspace .mss-dashboard .mss-nav-item{flex:0 0 auto;min-height:36px!important;border-radius:6px!important;border-inline-start:3px solid transparent!important;color:#475569;background:transparent}
+mss-workspace .mss-dashboard .mss-nav-item:hover{background:#f1f5f9;color:#153e75}
+mss-workspace .mss-dashboard .mss-nav-item[aria-current=page]{background:#e8f0fc!important;border-inline-start-color:#2563eb!important;color:#153e75;font-weight:600}
+mss-workspace .mss-dashboard .mss-nav-icon{border:0!important;background:transparent;border-radius:5px}
+mss-workspace .mss-dashboard .mss-sidebar-toggle{position:fixed;inset-inline-start:calc(var(--mss-sidebar-width) - 12px);top:50%;transform:translateY(-50%);z-index:55;width:24px!important;height:32px!important;min-height:32px!important;background:#fff;color:#153e75;border:1px solid #cbd5e1;border-radius:7px!important;box-shadow:0 2px 8px #172b421a;transition:inset-inline-start 220ms ease}
+mss-workspace .mss-topbar .mss-desktop-toggle{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px!important;min-height:30px!important;font-size:17px!important;color:#153e75;background:#f1f5f9;border:1px solid #dce4ee}
+mss-workspace .mss-shell .mss-main{padding:14px 16px;background:var(--mss-shell-bg)}
+mss-workspace .mss-main .mss-stats{gap:12px;margin-bottom:16px}
+mss-workspace .mss-main mss-stat{padding:12px 16px!important;min-height:78px;border:1px solid #dce4ee;box-shadow:0 2px 4px #0f172a05}
+mss-workspace .mss-main .mss-footer{color:#64748b;border-color:#dce4ee}
+mss-workspace .mss-shell.mss-auth{background:radial-gradient(ellipse at 15% 10%,#dbeafe 0,transparent 48%),radial-gradient(ellipse at 90% 90%,#e2e8f0 0,transparent 45%),#f8fafc}
+mss-workspace .mss-shell.mss-auth .mss-panel{max-width:440px;padding:32px;border-radius:16px;box-shadow:0 20px 60px #153e7514,0 2px 8px #153e750a}
+mss-workspace .mss-auth .mss-auth-header img{width:52px;height:52px}
+mss-workspace .mss-auth .mss-brand-copy strong{font-size:16px;color:#153e75}
+mss-workspace .mss-shell.mss-auth .mss-panel h1{font-size:24px;line-height:1.3}
+mss-workspace .mss-shell.mss-auth mss-form[appearance=comfortable] .mss-form{--mss-control-height:44px;--mss-control-font:14px;--mss-label-font:13px;gap:18px!important}
+mss-workspace .mss-shell.mss-auth mss-form[appearance=comfortable] .mss-form input:not([type=checkbox]){height:44px!important;min-height:44px!important;font-size:14px!important;border-radius:8px!important;padding:10px 12px!important}
+mss-workspace .mss-shell.mss-auth mss-form[appearance=comfortable] .mss-password-control input{padding-inline-end:65px!important}
+mss-workspace .mss-shell.mss-auth mss-form[appearance=comfortable] .mss-form button[type=submit]{height:44px!important;min-height:44px!important;font-size:14px!important;border-radius:8px!important}
+mss-workspace .mss-shell.mss-auth mss-form[appearance=comfortable] .dfb-label{font-size:13px!important}
+mss-workspace .mss-auth-heading p{font-size:13px;color:#64748b}
+mss-workspace .mss-auth-help .mss-auth-switch{font-size:13px!important}
+mss-workspace .mss-dashboard.mss-dark{--mss-shell-bg:#101c2e;--mss-shell-border:#34465d}
+mss-workspace .mss-dashboard.mss-dark aside.mss-brand,mss-workspace .mss-dashboard.mss-dark mss-stat{background:#1b293c;border-color:#34465d}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-item{color:#cbd5e1}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-item[aria-current=page]{background:#263f60!important;color:#dbeafe}
+@media(max-width:1024px){mss-workspace .mss-dashboard .mss-sidebar-toggle,mss-workspace .mss-topbar .mss-desktop-toggle{display:none!important}mss-workspace .mss-shell .mss-main{padding:10px}}
+@media(max-width:480px){mss-workspace .mss-shell.mss-auth .mss-panel{padding:24px}mss-workspace .mss-shell.mss-auth{padding:20px}}
