@@ -1,17 +1,23 @@
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-def retry_after(value, now=None, maximum=86400):
-    if type(maximum) is not int or maximum<0: raise ValueError("Invalid maximum")
+def _retry_after_uncapped(value, now=None):
     if not isinstance(value,str) or len(value)>128: raise ValueError("Invalid header")
-    value=value.strip()
-    if value.isascii() and value.isdecimal(): return min(int(value),maximum)
+    if any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value): raise ValueError("Invalid header")
+    value=value.strip(" \t")
+    if value.isascii() and value.isdecimal(): return int(value)
     try: target=parsedate_to_datetime(value)
     except (ValueError,TypeError,OverflowError) as e: raise ValueError("Invalid date") from e
     now=now if now is not None else datetime.now(timezone.utc)
-    if target.tzinfo is None or now.utcoffset() is None: raise ValueError("Timezone required")
+    if target is None or target.utcoffset() is None or not isinstance(now,datetime) or now.utcoffset() is None: raise ValueError("Timezone required")
     import math
-    return min(maximum,max(0,math.ceil((target.astimezone(timezone.utc)-now.astimezone(timezone.utc)).total_seconds())))
+    return max(0,math.ceil((target.astimezone(timezone.utc)-now.astimezone(timezone.utc)).total_seconds()))
+
+
+def retry_after(value, now=None, maximum=86400):
+    if type(maximum) is not int or maximum<0:
+        raise ValueError("Invalid maximum")
+    return min(_retry_after_uncapped(value,now),maximum)
 
 
 def retry_after_header(value):
@@ -47,7 +53,8 @@ def retry_after_with_backoff(value,attempt,*,initial=1,maximum=60,now=None):
 
 def retry_fits_budget(value,budget,*,now=None,maximum=86400):
     if type(budget) is not int or budget<0: raise ValueError('Invalid budget')
-    return retry_after(value,now=now,maximum=maximum)<=budget
+    if type(maximum) is not int or maximum<0:raise ValueError("Invalid maximum")
+    return _retry_after_uncapped(value,now)<=min(budget,maximum)
 
 def retry_after_response(response,value):
     response.headers['Retry-After']=retry_after_header(value)
@@ -88,8 +95,15 @@ def retry_after_select(values,*,now=None,maximum=86400):
 
 def retry_after_plan(value,*,now,deadline,maximum=86400):
     if not isinstance(deadline,datetime) or deadline.utcoffset() is None: raise ValueError("Aware deadline required")
-    candidate=retry_deadline(value,now=now,maximum=maximum)
-    return {"retry_at":candidate,"admitted":candidate<=deadline.astimezone(timezone.utc)}
+    if not isinstance(now,datetime) or now.utcoffset() is None or type(maximum) is not int or maximum<0:
+        raise ValueError("Invalid retry policy")
+    from datetime import timedelta
+    delay=_retry_after_uncapped(value,now)
+    try:
+        candidate=now.astimezone(timezone.utc)+timedelta(seconds=delay)
+    except OverflowError:
+        return {"retry_at":None,"admitted":False}
+    return {"retry_at":candidate,"admitted":delay<=maximum and candidate<=deadline.astimezone(timezone.utc)}
 
 def retry_after_headers(value):
     return {"Retry-After":retry_after_header(value)}
@@ -101,8 +115,9 @@ def retry_after_unavailable(value,*,status=503):
 
 def retry_after_remaining_budget(value,budget,*,now=None,maximum=86400):
     if type(budget) is not int or budget<0: raise ValueError("Invalid budget")
-    delay=retry_after(value,now=now,maximum=maximum)
-    return None if delay>budget else budget-delay
+    if type(maximum) is not int or maximum<0:raise ValueError("Invalid maximum")
+    delay=_retry_after_uncapped(value,now)
+    return None if delay>min(budget,maximum) else budget-delay
 
 def retry_after_schedule(values,*,now,maximum=86400):
     from datetime import timedelta
@@ -132,8 +147,13 @@ def retry_budget_remaining(delays,policy):
 def retry_budget_admit(value,delays,policy,*,now,fallback=1):
     p=retry_budget_policy(**policy);remaining=retry_budget_remaining(delays,p)
     if not remaining['attempts']:return None
-    delay=retry_delay(value,fallback=min(fallback,p['maximum_delay']),now=now,maximum=p['maximum_delay'])
-    return delay if delay<=remaining['seconds'] else None
+    if type(fallback) is not int or fallback<0:
+        raise ValueError("Invalid fallback")
+    try:
+        delay=_retry_after_uncapped(value,now)
+    except (ValueError,TypeError,OverflowError):
+        delay=min(fallback,p["maximum_delay"])
+    return delay if delay<=min(remaining["seconds"],p["maximum_delay"]) else None
 
 def retry_budget_append(value,delays,policy,*,now,fallback=1):
     rows=retry_budget_history(delays,policy);delay=retry_budget_admit(value,rows,policy,now=now,fallback=fallback)
@@ -149,8 +169,14 @@ def retry_budget_deadline(value,delays,policy,*,now,deadline):
 def retry_budget_response(response,method,delays,policy,*,now):
     from .http_status_classification import status_retry_method
     if not status_retry_method(response.status_code,method):return None
-    p=retry_budget_policy(**policy);delay=retry_after_from_response(response,now=now,maximum=p['maximum_delay'])
-    return retry_budget_admit(str(delay) if delay is not None else None,delays,p,now=now)
+    p=retry_budget_policy(**policy)
+    headers=response.headers
+    rows=headers.get_list("Retry-After") if hasattr(headers,"get_list") else headers.getlist("Retry-After")
+    if len(rows)>1:
+        raise ValueError("Ambiguous Retry-After")
+    if rows:
+        _retry_after_uncapped(rows[0],now)
+    return retry_budget_admit(rows[0] if rows else None,delays,p,now=now)
 
 def retry_budget_report(delays,policy):
     rows=retry_budget_history(delays,policy);remaining=retry_budget_remaining(rows,policy)
