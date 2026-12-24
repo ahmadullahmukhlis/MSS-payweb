@@ -287,12 +287,18 @@ class Resource:
 
     @classmethod
     def bounded_ndjson(cls, values, *, limit=1000, maximum_bytes=1048576):
+        """Yield independently validated rows; later failures may truncate a stream."""
         from .json_serialization import dumps
+        from itertools import islice
         if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216:
             raise ValueError("Invalid byte budget")
+        if type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError("Invalid collection limit")
         total=0
-        for row in cls.bounded_collection(values,limit=limit)["data"]:
-            raw=(dumps(row)+"\n").encode("utf-8")
+        for index,value in enumerate(islice(values,limit+1)):
+            if index==limit:
+                raise ValueError("Resource collection exceeds limit")
+            raw=(dumps(cls.item(value))+"\n").encode("utf-8")
             total+=len(raw)
             if total>maximum_bytes:
                 raise ValueError("NDJSON exceeds byte budget")
