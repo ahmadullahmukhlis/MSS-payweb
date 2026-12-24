@@ -4,6 +4,8 @@ Factories must not recursively access this registry. Close and shutdown require
 the caller to drain in-flight requests first. Borrowed clients retain ownership.
 """
 import asyncio
+import math
+from contextlib import asynccontextmanager
 from inspect import isawaitable
 from .http_client_registry import _name
 from .http_client_async import AsyncServiceHttp
@@ -16,6 +18,10 @@ class AsyncHttpClients:
         self._lock=asyncio.Lock()
         self._loop=None
         self._closed=False
+        self._borrowed={}
+        self._draining=set()
+        self._idle=asyncio.Event()
+        self._idle.set()
 
     def _check(self):
         loop=asyncio.get_running_loop()
@@ -63,6 +69,7 @@ class AsyncHttpClients:
             return {name:{"resolved":name in self._clients} for name in self._factories}
 
     async def _resolve(self,name):
+        if name in self._draining:raise RuntimeError("Service draining")
         if name not in self._clients:
             value=self._factories[name]()
             if isawaitable(value):value=await value
@@ -92,6 +99,8 @@ class AsyncHttpClients:
         self._check();name=_name(name)
         async with self._lock:
             self._check()
+            if name in self._draining or self._borrowed.get(name,0):
+                raise RuntimeError("Service in use or draining")
             value=self._clients.get(name)
             if value is None:return False
             await value.close()
@@ -103,6 +112,8 @@ class AsyncHttpClients:
         if self._loop is None:self._loop=loop
         if self._loop is not loop:raise RuntimeError("Registry belongs to another event loop")
         async with self._lock:
+            if self._borrowed or self._draining:
+                raise RuntimeError("Services in use or draining")
             self._closed=True
             errors=[]
             for name,value in tuple(self._clients.items()):
@@ -118,3 +129,74 @@ class AsyncHttpClients:
 
     async def __aexit__(self,*exc):
         await self.shutdown()
+
+
+    @asynccontextmanager
+    async def borrow(self,name):
+        """Track managed use until the context exits, including cancellation.
+
+        A returned client must not escape this context. Legacy client() and
+        warm() are untracked, and their callers still own request draining.
+        """
+        self._check();name=_name(name)
+        async with self._lock:
+            self._check()
+            value=await self._resolve(name)
+            self._borrowed[name]=self._borrowed.get(name,0)+1
+        try:
+            yield value
+        finally:
+            # All updates are on the registry loop, without a suspension
+            # point. Even repeated cancellation cannot skip release.
+            remaining=self._borrowed[name]-1
+            if remaining:self._borrowed[name]=remaining
+            else:del self._borrowed[name]
+            self._idle.set()
+
+    async def request(self,name,method,path,**options):
+        async with self.borrow(name) as service:
+            return await service.request(method,path,**options)
+
+    @asynccontextmanager
+    async def stream(self,name,path,**options):
+        async with self.borrow(name) as service:
+            async with service.stream(path,**options) as response:
+                yield response
+
+    async def usage(self):
+        self._check()
+        async with self._lock:
+            self._check()
+            return {name:{"active":self._borrowed.get(name,0),
+                          "draining":name in self._draining,
+                          "resolved":name in self._clients}
+                    for name in self._factories}
+
+    async def close_when_idle(self,name,*,timeout=30):
+        """Stop new acquisitions, wait for tracked uses, then close.
+
+        Timeout applies to drain and close, not to legacy untracked users.
+        On timeout or cancellation the draining flag is released.
+        """
+        self._check();name=_name(name)
+        if type(timeout) not in (float,int) or not math.isfinite(timeout) or not 0<timeout<=3600:
+            raise ValueError("Invalid drain timeout")
+        marked=False
+        try:
+            async with asyncio.timeout(timeout):
+                async with self._lock:
+                    self._check()
+                    if name in self._draining:raise RuntimeError("Service draining")
+                    if name not in self._clients:return False
+                    self._draining.add(name)
+                    marked=True
+                while self._borrowed.get(name,0):
+                    self._idle.clear()
+                    await self._idle.wait()
+                async with self._lock:
+                    self._check()
+                    await self._clients[name].close()
+                    del self._clients[name]
+                    return True
+        finally:
+            if marked:self._draining.discard(name)
