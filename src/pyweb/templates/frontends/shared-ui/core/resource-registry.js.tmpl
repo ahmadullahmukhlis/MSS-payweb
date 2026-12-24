@@ -4,7 +4,7 @@ export function resourceEntries(config=uiConfig.resources??[]){
  if(!Array.isArray(config)||config.length>1000)throw Error('Invalid resource registry');
  const seen=new Set();
  return config.map(item=>{if(!item||!slugPattern.test(item.slug)||seen.has(item.slug)||typeof item.label!=='string'||!item.label.trim()||item.label.length>120)throw Error('Invalid resource entry');
- seen.add(item.slug);return Object.freeze({slug:item.slug,label:item.label,key:'resource-'+item.slug});});
+ seen.add(item.slug);return Object.freeze({slug:item.slug,label:item.label,group:typeof item.group==='string'?item.group.trim().slice(0,120):'',key:'resource-'+item.slug});});
 }
 export function findResource(key){return resourceEntries().find(item=>item.key===key);}
 export async function mountRegisteredResource(host,item,getToken){
