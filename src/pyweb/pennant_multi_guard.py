@@ -36,6 +36,18 @@ def feature_expression(expression,catalog,*,max_nodes=100):
         if not isinstance(node,dict) or len(node)!=1: raise ValueError("Invalid expression")
         op,children=next(iter(node.items()))
         if op=="not": return {"not":visit(children,depth+1)}
+        if op=="at_least":
+            if not isinstance(children,dict) or set(children)!={"count","of"}:
+                raise ValueError("Invalid threshold expression")
+            minimum,items=children["count"],children["of"]
+            if (not isinstance(items,(tuple,list)) or not 1<=len(items)<=100
+                    or type(minimum) is not int or not 1<=minimum<=len(items)):
+                raise ValueError("Invalid threshold count")
+            branches=tuple(visit(child,depth+1) for child in items)
+            # Repeated identical branches must not inflate a quorum.
+            if len({repr(branch) for branch in branches})!=len(branches):
+                raise ValueError("Duplicate threshold branch")
+            return {"at_least":{"count":minimum,"of":branches}}
         if op not in ("all","any") or not isinstance(children,(tuple,list)) or not 1<=len(children)<=100: raise ValueError("Invalid expression")
         return {op:tuple(visit(child,depth+1) for child in children)}
     return visit(expression)
@@ -46,6 +58,8 @@ def expression_names(expression,catalog):
         if isinstance(v,str): result.append(v);return
         op,children=next(iter(v.items()))
         if op=="not": walk(children)
+        elif op=="at_least":
+            for child in children["of"]:walk(child)
         else:
             for child in children: walk(child)
     walk(node)
@@ -58,6 +72,12 @@ def evaluate_expression(expression,snapshot):
         if isinstance(v,str): return snapshot[v]
         op,children=next(iter(v.items()))
         if op=="not": return not visit(children)
+        if op=="at_least":
+            remaining=children["count"]
+            for child in children["of"]:
+                if visit(child):remaining-=1
+                if remaining==0:return True
+            return False
         return (all if op=="all" else any)(visit(child) for child in children)
     return visit(node)
 
@@ -96,3 +116,9 @@ def expression_decision_report(expression,snapshot):
 def expression_regression(expression,before,after):
     a,b=map(lambda v:evaluate_expression(expression,v),(before,after))
     return {"before":a,"after":b,"regression":a and not b}
+
+
+def feature_threshold_expression(minimum,*names):
+    if any(not isinstance(name,str) or not name for name in names):
+        raise ValueError("Invalid names")
+    return feature_expression({"at_least":{"count":minimum,"of":names}},names)
