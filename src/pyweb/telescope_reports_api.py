@@ -1,7 +1,8 @@
 """Opt-in diagnostic report endpoints using exact resource authorization."""
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from .telescope_query_budget import query_budget,query_budget_audit
-from .telescope_slo import request_slo
+from .telescope_slo import request_slo,slo_route_batch,slo_route_summary
+from .telescope_trace import TraceReader,trace_query_page
 from .telescope_trace_summary import trace_summary,trace_summaries
 from pydantic import BaseModel,ConfigDict,Field
 from .orm_tools import sync_call
@@ -46,6 +47,29 @@ def reports_router(db,current_user,authorize):
     def slo(response:Response,route:str=Query(min_length=1,max_length=255),minutes:int=Query(60,ge=1,le=1440),latency_ms:int=Query(500,ge=1,le=3600000),target_basis_points:int=Query(9900,ge=1,le=10000),user=Depends(current_user)):
         if not permit(user,"slo",route):raise HTTPException(403,"Report denied",headers=headers)
         return run(response,lambda:request_slo(db,route=route,minutes=minutes,latency_ms=latency_ms,target_basis_points=target_basis_points))
+    @router.get("/slo/fleet")
+    def fleet_slo(response:Response,routes:list[str]=Query(min_length=1,max_length=100),
+                  minutes:int=Query(60,ge=1,le=1440),latency_ms:int=Query(500,ge=1,le=3600000),
+                  target_basis_points:int=Query(9900,ge=1,le=10000),
+                  minimum_samples:int=Query(1,ge=1,le=1000000),
+                  method:str|None=Query(None),user=Depends(current_user)):
+        def report():
+            rows=slo_route_batch(db,routes,actor=user,authorize=lambda u,r:permit(u,"slo",r),
+                                 minutes=minutes,latency_ms=latency_ms,target_basis_points=target_basis_points,
+                                 minimum_samples=minimum_samples,method=method)
+            return {"routes":rows,"summary":slo_route_summary(rows)}
+        return run(response,report)
+
+    @router.get("/traces/{correlation}/events")
+    def events(correlation:str,response:Response,after:int=Query(0,ge=0,lt=2**63),
+               limit:int=Query(100,ge=1,le=500),kinds:list[str]|None=Query(None,max_length=100),
+               outcome:str|None=Query(None),minimum_ms:int=Query(0,ge=0,le=3600000),
+               start:int|None=Query(None,ge=0,lt=2**63),end:int|None=Query(None,ge=0,lt=2**63),
+               user=Depends(current_user)):
+        reader=TraceReader(db,lambda u,c:permit(u,"request_detail",c))
+        return run(response,lambda:trace_query_page(reader,user,correlation,after=after,limit=limit,
+                    kinds=kinds,outcome=outcome,minimum_ms=minimum_ms,start=start,end=end))
+
     @router.get("/traces/{correlation}/summary")
     def summary(correlation:str,response:Response,user=Depends(current_user)):
         return run(response,lambda:trace_summary(db,user,correlation,lambda u,c:permit(u,"trace_summary",c)))
