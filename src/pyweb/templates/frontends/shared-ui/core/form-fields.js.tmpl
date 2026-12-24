@@ -1,0 +1,74 @@
+import '../mss-rich.js';
+const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
+const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
+const notify=input=>input.dispatchEvent(new Event('change',{bubbles:true}));
+export function fileField(input,field){
+ const root=el('div');root.className='dfb-file-drop';const profile=field.type==='profile-image';
+ const hint=el('span',profile?'Choose or drop an image':'Choose or drop files');const list=el('div');list.className='dfb-file-list';const status=el('small');status.setAttribute('role','status');
+ if(profile){input.accept='image/png,image/jpeg,image/webp';input.multiple=false;}
+ const clear=button('Remove files',()=>{input.value='';draw();notify(input);});
+ const limit=Number(field.maxBytes)||10*1024*1024;
+ const allowed=file=>!input.accept||input.accept.split(',').some(raw=>{const rule=raw.trim().toLowerCase();return rule.startsWith('.')?file.name.toLowerCase().endsWith(rule):rule.endsWith('/*')?file.type.startsWith(rule.slice(0,-1)):file.type===rule;});
+ let error='';
+ function draw(){
+  list.replaceChildren();const files=Array.from(input.files||[]);
+  const invalid=files.find(f=>f.size>limit||!allowed(f));input.setCustomValidity(error||(invalid?'File type or size is not permitted.':''));
+  status.textContent=input.validationMessage&&input.validity.customError?input.validationMessage:files.length+' file(s) selected';
+  clear.hidden=!files.length;
+  for(const file of files){const row=el('div');row.className='dfb-file-item';row.append(el('span',file.name+' · '+Math.ceil(file.size/1024)+' KB'));
+   if(profile&&!invalid){const image=el('img');image.alt='Selected profile image';image.className='dfb-profile-preview';const reader=new FileReader();reader.onload=()=>{if(image.isConnected)image.src=String(reader.result);};reader.readAsDataURL(file);row.prepend(image);}list.append(row);}
+ }
+ root.append(hint,input,list,clear,status);
+ input.addEventListener('change',()=>{error='';draw();});
+ root.addEventListener('dragover',e=>{e.preventDefault();if(!input.disabled)root.classList.add('dfb-drag-over');});
+ root.addEventListener('dragleave',()=>root.classList.remove('dfb-drag-over'));
+ root.addEventListener('drop',e=>{e.preventDefault();root.classList.remove('dfb-drag-over');if(input.disabled)return;
+  const files=Array.from(e.dataTransfer?.files||[]);if(!files.length)return;
+  if((!input.multiple&&files.length>1)||files.some(f=>!allowed(f)||f.size>limit)){error='File type, size or count is not permitted.';draw();return;}
+  const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);input.files=transfer.files;notify(input);
+ });
+ queueMicrotask(()=>input.form?.addEventListener('reset',()=>queueMicrotask(()=>{error='';draw();})));
+ draw();return {root,sync:disabled=>{clear.disabled=disabled;}};
+}
+export function richField(input,field,initial){
+ const root=el('div');root.className='dfb-rich-field';const editor=el('mss-rich-editor');editor.value=initial??'';input.classList.add('dfb-proxy');input.tabIndex=-1;input.value=editor.value;input.defaultValue=input.value;
+ editor.addEventListener('mss-rich-change',()=>{input.value=editor.value;notify(input);});
+ root.append(input,editor);
+ queueMicrotask(()=>input.form?.addEventListener('reset',()=>queueMicrotask(()=>{editor.value=input.defaultValue;input.value=editor.value;})));
+ return {root,sync:disabled=>{const box=editor.querySelector('[contenteditable]');if(box)box.contentEditable=String(!disabled);editor.querySelectorAll('button').forEach(b=>b.disabled=disabled);}};
+}
+export function repeaterField(input,field,initial){
+ const root=el('div');root.className='dfb-repeater';input.classList.add('dfb-proxy');input.tabIndex=-1;
+ const schema=Array.isArray(field.fields)?field.fields:[];const min=Math.max(0,Math.min(100,Number(field.minRows)||0));const max=Math.max(min,Math.min(100,Number(field.maxRows)||20));
+ const defaults=()=>Object.fromEntries(schema.map(f=>[f.key??f.name,f.defaultValue??f.default??(f.type==='checkbox'?false:'')]));
+ const seed=()=>Array.isArray(initial)?initial.slice(0,max).map(v=>({...defaults(),...v})):Array.from({length:min},defaults);
+ let rows=seed(),disabled=false;const body=el('div');const add=button(field.addLabel||'Add row',()=>{if(rows.length<max){rows.push(defaults());draw();emit();}});
+ function emit(){input.value=JSON.stringify(rows);const bad=rows.length<min||rows.some(r=>schema.some(f=>f.required&&(r[f.key??f.name]===''||r[f.key??f.name]==null)));input.setCustomValidity(bad?'Complete all required row fields.':'');notify(input);}
+ function draw(){body.replaceChildren();rows.forEach((row,index)=>{const card=el('div');card.className='dfb-repeater-row';const title=el('div');title.className='dfb-repeater-heading';const remove=button('Remove row',()=>{rows.splice(index,1);draw();emit();});remove.disabled=disabled||rows.length<=min;title.append(el('strong','Record '+(index+1)),remove);card.append(title);const grid=el('div');grid.className='dfb-repeater-grid';
+  for(const f of schema){const key=f.key??f.name;if(!key)continue;const label=el('label',f.label||key);let control;
+   if(f.type==='select'){control=el('select');control.append(new Option('Select…',''));for(const o of f.options||[])control.append(new Option(String(o.label),String(o.value)));}else{control=el('input');control.type=['text','number','date','email','checkbox'].includes(f.type)?f.type:'text';}
+   if(control.type==='checkbox')control.checked=!!row[key];else control.value=row[key]??'';control.disabled=disabled||!!f.disabled;control.required=!!f.required;control.oninput=()=>{row[key]=control.type==='checkbox'?control.checked:control.type==='number'&&control.value!==''?control.valueAsNumber:control.value;emit();};label.append(control);grid.append(label);}
+  card.append(grid);body.append(card);});add.disabled=disabled||rows.length>=max;}
+ root.append(input,body,add);draw();input.value=JSON.stringify(rows);input.defaultValue=input.value;queueMicrotask(()=>{emit();input.form?.addEventListener('reset',()=>queueMicrotask(()=>{rows=seed();draw();emit();}));});
+ return {root,read:()=>rows.map(r=>({...r})),sync:value=>{if(disabled!==value){disabled=value;draw();}}};
+}
+export function multiSelectField(select,field,initial){
+ const root=el('div');root.className='dfb-multi-select';const search=el('input');search.type='search';search.placeholder='Search '+(field.label||'options');search.setAttribute('aria-label',search.placeholder);const status=el('small');status.setAttribute('role','status');const more=button('More',()=>load(false));let controller,epoch=0,page=0,timer,disabled=false;
+ const remote=typeof field.lookupSource==='function';more.hidden=!remote;root.append(search,select,more,status);
+ const ids=Array.isArray(initial)?initial.map(String):[];for(const id of ids)if(!Array.from(select.options).some(o=>o.value===id)){const o=new Option('Selected record ('+id+')',id,true,true);select.append(o);}let selected=new Set(ids);
+ async function load(reset){
+  if(disabled||!root.isConnected)return;
+  if(!remote){const query=search.value.toLowerCase();for(const o of select.options)o.hidden=!o.selected&&!o.text.toLowerCase().includes(query);return;}
+  controller?.abort();controller=new AbortController();const seq=++epoch;more.disabled=true;status.textContent='Loading…';const next=reset?1:page+1;
+  try{const result=await field.lookupSource({search:search.value,page:next,page_size:25},controller.signal);if(seq!==epoch||!root.isConnected)return;
+   if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Invalid options response');
+   if(reset)for(const option of Array.from(select.options))if(!selected.has(option.value))option.remove();
+   for(const item of result.data){const id=String(item.value);let option=Array.from(select.options).find(o=>o.value===id);if(!option){option=new Option(String(item.label),id);select.append(option);}option.text=String(item.label);option.selected=selected.has(id);}
+   page=next;status.textContent=result.total+' results';more.disabled=page*25>=result.total;
+  }catch(e){if(seq===epoch&&root.isConnected&&e.name!=='AbortError'){status.textContent=e.message;more.disabled=false;}}
+ }
+ select.addEventListener('change',()=>{selected=new Set(Array.from(select.selectedOptions,o=>o.value));});
+ search.oninput=()=>{clearTimeout(timer);controller?.abort();epoch++;timer=setTimeout(()=>load(true),250);};
+ queueMicrotask(()=>{if(root.isConnected){load(true);select.form?.addEventListener('reset',()=>queueMicrotask(()=>{selected=new Set(ids);search.value='';for(const o of select.options)o.selected=selected.has(o.value);load(true);}));}});
+ return {root,sync:value=>{const was=disabled;disabled=value;search.disabled=value;if(value){controller?.abort();epoch++;more.disabled=true;}else if(was)load(true);}};
+}
