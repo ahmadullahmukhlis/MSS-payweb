@@ -3,6 +3,13 @@ from fastapi import APIRouter,Depends,HTTPException,Response,Query
 from .passport_machine_admin import MachineClientAdmin,machine_expiry_report
 from .passport_scope_inventory import scope_inventory_batch_report
 from .oauth import SAFE
+from .passport_machine_retention import expired_grant_selection
+from pydantic import BaseModel,ConfigDict,Field
+
+class RetentionInput(BaseModel):
+    model_config=ConfigDict(extra='forbid',strict=True)
+    clients:list[str]=Field(min_length=1,max_length=100)
+    limit:int=Field(default=250,ge=1,le=500)
 
 def admin_router(service,current_user):
     if not isinstance(service,MachineClientAdmin) or not callable(current_user):
@@ -24,6 +31,23 @@ def admin_router(service,current_user):
             service._permit(actor,client,"inventory")
             return True
         return run(response,lambda:scope_inventory_batch_report(service.credentials,user,clients,permit,limit=limit))
+
+    @router.get("/retention/expired")
+    def retention_preview(response:Response,clients:list[str]=Query(min_length=1,max_length=100),
+                          limit:int=Query(250,ge=1,le=500),user=Depends(current_user)):
+        def permit(actor,client,action):
+            service._permit(actor,client,"inventory")
+            return True
+        return run(response,lambda:expired_grant_selection(service.credentials,clients,actor=user,
+            authorize=permit,limit=limit,dry_run=True))
+
+    @router.post("/retention/expired")
+    def retention_prune(data:RetentionInput,response:Response,user=Depends(current_user)):
+        def permit(actor,client,action):
+            service._permit(actor,client,"revoke")
+            return True
+        return run(response,lambda:expired_grant_selection(service.credentials,data.clients,actor=user,
+            authorize=permit,limit=data.limit))
 
     @router.get("/{client_id}")
     def inventory(client_id:str,response:Response,user=Depends(current_user)):
