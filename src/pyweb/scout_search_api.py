@@ -3,10 +3,11 @@ from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from .scout_hydration import search_models
 from .scout_search_errors import search_result
 from .scout import MeiliEngine
+from .scout_collection_engine import CollectionEngine
 from .database import Model
 
 def search_router(db,engine,model,current_user,*,scope,project,authorize):
-    if not isinstance(engine,MeiliEngine) or not isinstance(model,type) or not issubclass(model,Model):
+    if not isinstance(engine,(MeiliEngine,CollectionEngine)) or not isinstance(model,type) or not issubclass(model,Model):
         raise TypeError("Search engine and model required")
     if not all(callable(x) for x in (current_user,scope,project,authorize)):
         raise TypeError("Explicit search policies required")

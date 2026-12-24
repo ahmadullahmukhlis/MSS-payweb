@@ -2,11 +2,12 @@
 from sqlalchemy import inspect,select
 from .database import Model
 from .scout import MeiliEngine
+from .scout_collection_engine import CollectionEngine
 from .scout_import import wait_task
 
 class SearchSync:
     def __init__(self,queue,engine,model,*,job,scope,project,lock,wait=wait_task):
-        if not isinstance(engine,MeiliEngine) or not isinstance(model,type) or not issubclass(model,Model) or not all(callable(v) for v in (scope,project,lock,wait)):
+        if not isinstance(engine,(MeiliEngine,CollectionEngine)) or not isinstance(model,type) or not issubclass(model,Model) or not all(callable(v) for v in (scope,project,lock,wait)):
             raise TypeError("Explicit index scope, projection and lock required")
         mapper=inspect(model)
         if len(mapper.primary_key)!=1 or mapper.primary_key[0].type.python_type is not int:raise ValueError("Integer primary key required")
