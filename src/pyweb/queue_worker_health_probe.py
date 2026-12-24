@@ -206,3 +206,40 @@ def lease_queue_require_budgets(results,limits):
 def lease_quorum_probe(queues,policy,*,clock=time.time):
     p=lease_quorum_policy(**policy)
     return lease_quorum_report(probe_queues(queues,maximum=0,clock=clock),p)
+
+
+def probe_queue_fleet(queues,*,limits,actor,authorize,clock=time.time):
+    """Use one clock snapshot for all queue probes and preflight authorization.
+
+    Each database is queried independently; this is not a distributed
+    transactional snapshot.
+    """
+    from .orm_tools import sync_call
+    if (not isinstance(queues,dict) or not 1<=len(queues)<=100
+            or any(not isinstance(k,str) or not 1<=len(k)<=200 for k in queues)
+            or not isinstance(limits,dict) or limits.keys()!=queues.keys()
+            or any(type(v) is not int or v<0 for v in limits.values())
+            or not callable(clock)):
+        raise ValueError("Invalid fleet policy")
+    registry=dict(queues)
+    limits=dict(limits)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Fleet probe denied")
+    for name in registry:
+        if sync_call(authorize,actor,name) is not True:
+            raise PermissionError("Fleet probe denied")
+    stamp=clock()
+    if type(stamp) not in (int,float) or not isfinite(stamp) or not 0<=stamp<2**31:
+        raise ValueError("Invalid health clock")
+    results={}
+    errors={}
+    for name,queue in registry.items():
+        try:
+            results[name]=lease_report(queue,maximum=limits[name],clock=lambda:stamp)
+        except Exception as exc:
+            errors[name]=type(exc).__name__
+    unhealthy=tuple(name for name in registry if name in errors or not results[name]["healthy"])
+    return {"stamp":int(stamp),"healthy":not unhealthy,"queues":results,
+            "errors":errors,"unhealthy_queues":unhealthy,
+            "expired":sum(row["expired"] for row in results.values()),
+            "missing":sum(row["missing"] for row in results.values())}
