@@ -213,7 +213,9 @@ def controller_routes_plan(name,mode,model):
     return {f"routes/generated/{name}.py":source}
 
 def model_routes_plan(name,args):
-    path="/"+table_name(name).replace("_","-")
+    # Frontend resources use the same /api namespace as the shared browser client.
+    prefix="/api" if getattr(args,"frontend",False) else ""
+    path=prefix+"/"+table_name(name).replace("_","-")
     source=f"from app.models.{name} import {name}\nfrom app.requests.Store{name}Request import Store{name}Request\nfrom app.requests.Update{name}Request import Update{name}Request\nfrom pyweb.generated_routes import crud_router\n\ndef register(router, *, db, current_user, scope, authorize):\n    router.include_router(crud_router(db, {name}, Store{name}Request, Update{name}Request, path={path!r}, current_user=current_user, scope=scope, authorize=authorize))\n    return router\n"
     return {f"routes/generated/{name}.py":source}
 
