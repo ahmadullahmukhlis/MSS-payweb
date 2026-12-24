@@ -5,6 +5,9 @@ from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 from .billing_advanced import identifier
 from .persistent_webhook_inbox import consume
+from .orm_tools import sync_call
+from .http_request_size_limit import read_checked_body
+import asyncio
 
 def _pairs(pairs):
     result={}
@@ -24,12 +27,13 @@ def verify(body,signature,secret,*,now=None):
     hashes=[value for key,sep,value in pairs if sep and key=="v1"]
     if len(stamps)!=1 or not re.fullmatch(r"[0-9]{1,12}",stamps[0]) or not 1<=len(hashes)<=8:
         raise ValueError("Invalid signature")
-    current=time.time() if now is None else now
+    current=validate_verification_clock(time.time() if now is None else now)
     if abs(current-int(stamps[0]))>300:raise ValueError("Expired signature")
     digest=hmac.new(secret,stamps[0].encode()+b"."+body,hashlib.sha256).hexdigest()
     if not any(re.fullmatch(r"[a-f0-9]{64}",value) and hmac.compare_digest(digest,value) for value in hashes):
         raise ValueError("Invalid signature")
-    event=json.loads(body,object_pairs_hook=_pairs,parse_constant=_invalid)
+    from .storage_atomic_json_document import document_decode
+    event=document_decode(body,maximum=1048576)
     if not isinstance(event,dict):raise ValueError("Invalid event")
     identifier(event.get("id"),"evt")
     if not isinstance(event.get("type"),str):raise ValueError("Invalid event type")
@@ -70,7 +74,7 @@ def notification_handler(billing,resolve_principal,notify):
         customer=identifier(payload["customer"],"cus")
         invoice=identifier(payload["invoice"],"in")
         payment=identifier(payload["payment"],"pi")
-        principal=resolve_principal(customer)
+        principal=sync_call(resolve_principal,customer)
         if principal is None:return
         billing._permit(principal,customer,"intent:notify")
         row=billing._owned("/invoices",invoice,"in",customer)
@@ -78,22 +82,33 @@ def notification_handler(billing,resolve_principal,notify):
         intent=billing._owned("/payment_intents",payment,"pi",customer)
         if intent.get("status")!="requires_action":return
         # Trusted delivery callback must deduplicate on event_id and use its own approved URL.
-        notify(principal,{"event_id":payload["event_id"],"invoice":invoice,"payment":payment})
+        sync_call(notify,principal,{"event_id":payload["event_id"],"invoice":invoice,"payment":payment})
     return handle
 
-def payment_notification_router(service):
+def payment_notification_router(service,*,timeout=10,max_messages=4096):
+    from .http_request_size_limit import validate_intake_timeout,validate_message_budget
+    validate_intake_timeout(timeout);validate_message_budget(max_messages)
     router=APIRouter(prefix="/billing/stripe")
     @router.post("/payment-action-webhook")
     async def receive(request:Request):
         headers=request.headers.getlist("Stripe-Signature")
         if len(headers)!=1:raise HTTPException(400,"Invalid signature")
-        body=bytearray()
-        async for chunk in request.stream():
-            if len(body)+len(chunk)>1048576:raise HTTPException(413,"Event too large")
-            body.extend(chunk)
-        try:processed=await run_in_threadpool(service.handle,bytes(body),headers[0])
-        except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(400,"Invalid event") from None
-        return {"received":True,"processed":processed}
+        safe={"Cache-Control":"no-store"}
+        timer=asyncio.timeout(timeout)
+        try:
+            async with timer:
+                body=await read_checked_body(request.scope,request.receive,max_bytes=1048576,max_messages=max_messages)
+            if timer.expired():raise HTTPException(408,"Event intake timed out",headers=safe)
+            if body is None:raise HTTPException(400,"Incomplete event",headers=safe)
+        except TimeoutError as exc:
+            if timer.expired():raise HTTPException(408,"Event intake timed out",headers=safe) from None
+            raise
+        except OverflowError:raise HTTPException(413,"Event too large",headers=safe) from None
+        except ValueError:raise HTTPException(400,"Invalid event",headers=safe) from None
+        try:processed=await run_in_threadpool(service.handle,body,headers[0])
+        except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(400,"Invalid event",headers=safe) from None
+        from starlette.responses import JSONResponse
+        return JSONResponse({"received":True,"processed":processed},headers=safe)
     return router
 
 def validate_verification_clock(now):
@@ -134,13 +149,13 @@ def delivery_eligible(payload,invoice,intent):
 def checked_notification_handler(billing,resolve_principal,notify):
     if not callable(resolve_principal) or not callable(notify):raise TypeError("Callbacks required")
     def handle(payload):
-        row=validate_notification_payload(payload);principal=resolve_principal(row["customer"])
+        row=validate_notification_payload(payload);principal=sync_call(resolve_principal,row["customer"])
         if principal is None:return False
         billing._permit(principal,row["customer"],"intent:notify")
         invoice=billing._owned("/invoices",row["invoice"],"in",row["customer"])
         intent=billing._owned("/payment_intents",row["payment"],"pi",row["customer"])
         if not delivery_eligible(row,invoice,intent):return False
-        notify(principal,notification_metadata(row))
+        sync_call(notify,principal,notification_metadata(row))
         return True
     return handle
 
