@@ -1,11 +1,49 @@
 from fastapi import Request,HTTPException
 
+from inspect import isawaitable,iscoroutinefunction
+from starlette.concurrency import run_in_threadpool
+
+_PRIVATE={"Cache-Control":"no-store"}
+
+async def _invoke(fn,*args):
+    result=await fn(*args) if iscoroutinefunction(fn) else await run_in_threadpool(fn,*args)
+    return await result if isawaitable(result) else result
+
+def _configuration(limiter,identity,namespace):
+    validate_namespace(namespace)
+    if not callable(identity) or not callable(getattr(limiter,"allow",None)):
+        raise TypeError("Invalid limiter configuration")
+
+async def _resolve(identity,request):
+    try:
+        value=await _invoke(identity,request)
+        validate_identity(value)
+        value.encode("utf-8")
+        return value
+    except (ValueError,UnicodeError):
+        raise HTTPException(400,"Invalid rate limit identity",headers=_PRIVATE) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503,"Rate limiter unavailable",headers=_PRIVATE) from None
+
+async def _admit(limiter,key):
+    try:
+        allowed=await _invoke(limiter.allow,key)
+    except Exception:
+        raise HTTPException(503,"Rate limiter unavailable",headers=_PRIVATE) from None
+    if type(allowed) is not bool:
+        raise HTTPException(503,"Rate limiter unavailable",headers=_PRIVATE)
+    if not allowed:
+        raise HTTPException(429,"Rate limit exceeded",headers=_PRIVATE)
+    return True
+
 def limit_dependency(limiter,identity,*,namespace):
-    if not isinstance(namespace,str) or not namespace or not callable(identity):raise ValueError("Invalid limiter configuration")
+    # Preserve the legacy raw backend key format for existing deployments.
+    _configuration(limiter,identity,namespace)
     async def check(request:Request):
-        key=identity(request)
-        if not isinstance(key,str) or not key or len(key)>256:raise HTTPException(400,"Invalid rate limit identity")
-        if not limiter.allow(namespace+":"+key):raise HTTPException(429,"Rate limit exceeded")
+        value=await _resolve(identity,request)
+        await _admit(limiter,namespace+":"+value)
     return check
 
 def validate_namespace(namespace):
@@ -23,7 +61,8 @@ def scoped_key(namespace,identity):
 
 def rate_decision(limiter,namespace,identity):
     key=scoped_key(namespace,identity)
-    return {"allowed":limiter.allow(key) is True,"namespace":namespace}
+    from .orm_tools import sync_call
+    return {"allowed":sync_call(limiter.allow,key) is True,"namespace":namespace}
 
 def require_allowed(limiter,namespace,identity):
     try:decision=rate_decision(limiter,namespace,identity)
@@ -32,24 +71,16 @@ def require_allowed(limiter,namespace,identity):
     return True
 
 def strict_limit_dependency(limiter,identity,*,namespace):
-    import inspect,asyncio
-    validate_namespace(namespace)
-    if not callable(identity):raise TypeError("Identity resolver required")
+    _configuration(limiter,identity,namespace)
     async def check(request:Request):
-        value=identity(request)
-        if inspect.isawaitable(value):value=await value
-        return await asyncio.to_thread(require_allowed,limiter,namespace,value)
+        return await _admit(limiter,scoped_key(namespace,await _resolve(identity,request)))
     return check
 
 def compose_identities(*identities):
-    import json,hashlib,inspect
+    import json,hashlib
     if not 1<=len(identities)<=8 or any(not callable(fn) for fn in identities):raise ValueError("Invalid identity resolvers")
     async def resolve(request):
-        values=[]
-        for fn in identities:
-            v=fn(request)
-            if inspect.isawaitable(v):v=await v
-            values.append(validate_identity(v))
+        values=[await _resolve(fn,request) for fn in identities]
         return hashlib.sha256(json.dumps(values,separators=(",",":")).encode()).hexdigest()
     return resolve
 
@@ -63,9 +94,13 @@ def validate_policies(policies):
     return tuple(rows)
 
 def multi_limit_dependency(policies):
-    checks=tuple(strict_limit_dependency(limiter,identity,namespace=namespace) for limiter,identity,namespace in validate_policies(policies))
+    rows=validate_policies(policies)
     async def check(request:Request):
-        for dependency in checks:await dependency(request)
+        # Validate every identity before consuming any rate-limit permit.
+        keys=[scoped_key(namespace,await _resolve(identity,request))
+              for limiter,identity,namespace in rows]
+        for (limiter,_,_),key in zip(rows,keys):
+            await _admit(limiter,key)
         return True
     return check
 
