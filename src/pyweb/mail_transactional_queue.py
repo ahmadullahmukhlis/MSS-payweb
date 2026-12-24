@@ -56,7 +56,8 @@ class QueuedMail:
     def send_batch(self,entries,*,session,max_bytes=1048576):
         if not session.in_transaction():raise RuntimeError("Transaction required")
         rows=self.prepare_batch(entries,max_bytes=max_bytes)
-        return tuple(self.queue.dispatch(self.name,row,session=session) for row in rows)
+        with session.begin_nested():
+            return tuple(self.queue.dispatch(self.name,row,session=session) for row in rows)
 
     def batch_summary(self,entries,*,max_bytes=1048576):
         rows=self.prepare_batch(entries,max_bytes=max_bytes)
@@ -67,9 +68,12 @@ class QueuedMail:
         return self.deliver(self.prepare(**payload))
 
     def send_batch_report(self,entries,*,session,max_bytes=1048576):
-        summary=self.batch_summary(entries,max_bytes=max_bytes)
-        results=self.send_batch(entries,session=session,max_bytes=max_bytes)
-        return {**summary,"results":results}
+        if not session.in_transaction():
+            raise RuntimeError("Transaction required")
+        rows=self.prepare_batch(entries,max_bytes=max_bytes)
+        with session.begin_nested():
+            results=tuple(self.queue.dispatch(self.name,row,session=session) for row in rows)
+        return {"count":len(rows),"bytes":sum(self.payload_size(row) for row in rows),"results":results}
 
 def validate_header(value):
     if not isinstance(value,str) or not 1<=len(value)<=512 or any(ord(c)<32 or ord(c)==127 for c in value):raise ValueError("Invalid mail header")
@@ -106,15 +110,18 @@ def send_checked(mail,message,*,session=None):
     return mail.send(**prepare_message(**message),session=session)
 
 def send_authorized(mail,message,*,actor,authorize,session=None):
+    from .orm_tools import sync_call
     row=prepare_message(**message)
-    if actor is None or not callable(authorize) or authorize(actor,row["sender"],row["recipient"]) is not True:raise PermissionError("Mail denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,row["sender"],row["recipient"]) is not True:raise PermissionError("Mail denied")
     return send_checked(mail,row,session=session)
 
 def send_batch(mail,messages,*,session,actor,authorize,**limits):
+    from .orm_tools import sync_call
     if not session.in_transaction():raise RuntimeError("Transaction required")
     rows=prepare_batch(messages,**limits)
-    if actor is None or not callable(authorize) or any(authorize(actor,row["sender"],row["recipient"]) is not True for row in rows):raise PermissionError("Mail denied")
-    return tuple(send_checked(mail,row,session=session) for row in rows)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,row["sender"],row["recipient"]) is not True for row in rows):raise PermissionError("Mail denied")
+    with session.begin_nested():
+        return tuple(send_checked(mail,row,session=session) for row in rows)
 
 def deliver_checked(mail,payload):
     return mail.deliver(prepare_message(**payload))
