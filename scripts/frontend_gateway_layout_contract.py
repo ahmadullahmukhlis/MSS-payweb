@@ -42,15 +42,21 @@ def main(url):
             assert item.bounding_box()["y"] - sidebar.bounding_box()["y"] < 90
             edge = workspace.get_by_role("button", name="Toggle sidebar", exact=True)
             assert abs(edge.bounding_box()["y"] + edge.bounding_box()["height"]/2 - 450) <= 2
-            expect(workspace.get_by_role("button", name="Toggle sidebar from navbar")).to_be_visible()
+            expect(workspace.locator(".mss-desktop-toggle")).to_have_count(0)
+            expect(workspace.locator(".mss-mobile-toggle")).not_to_be_visible()
+            theme.click()
+            expect(workspace.locator(".mss-dashboard")).to_have_class(__import__("re").compile("mss-dark"))
+            assert edge.evaluate("(e)=>getComputedStyle(e).backgroundColor") == "rgb(34, 46, 64)"
+            theme.click()
             edge.click()
             expect(workspace.locator(".mss-dashboard")).to_have_class(__import__("re").compile("mss-collapsed"))
             page.wait_for_function("Math.abs(document.querySelector('.mss-brand').getBoundingClientRect().width-56)<1")
-            workspace.get_by_role("button", name="Toggle sidebar from navbar").click()
+            edge.click()
             page.wait_for_function("Math.abs(document.querySelector('.mss-brand').getBoundingClientRect().width-216)<1")
             page.set_viewport_size({"width": 390, "height": 844})
             toggle = workspace.get_by_role("button", name="Open navigation")
             expect(toggle).to_be_visible()
+            expect(edge).not_to_be_visible()
             toggle.click()
             expect(workspace.locator(".mss-dashboard")).to_have_class(__import__("re").compile("mss-drawer-open"))
             page.keyboard.press("Escape")
