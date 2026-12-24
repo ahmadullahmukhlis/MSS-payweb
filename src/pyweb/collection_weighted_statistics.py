@@ -26,14 +26,7 @@ def weighted_stddev(v,w):
 
 
 def weighted_quantile(v,w,q):
-    if not 0<=q<=1: raise ValueError('Invalid quantile')
-    p=sorted((x,y) for x,y in _pairs(v,w) if y>0)
-    target=q*fsum(y for x,y in p)
-    acc=0
-    for x,y in p:
-        acc+=y
-        if acc>=target: return x
-    return p[-1][0]
+    return weighted_quantiles(v,w,[q])[0]
 
 
 def weighted_median(v,w):
@@ -94,10 +87,70 @@ def weighted_trimmed_mean(values,weights,proportion):
         active=max(0,min(pos+w,high)-max(pos,low)); terms.append((v,active)); pos+=w
     return fsum(v*w for v,w in terms)/fsum(w for v,w in terms)
 
-def weighted_quantiles(values,weights,quantiles):
-    v,w=map(tuple,(values,weights))
-    if not isinstance(quantiles,(list,tuple)) or len(quantiles)>1000: raise ValueError("Invalid quantile budget")
-    return tuple(weighted_quantile(v,w,q) for q in quantiles)
+def _weighted_distribution(values,weights,maximum):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=1000000:
+        raise ValueError("Invalid sample budget")
+    rows=list(islice(zip(values,weights,strict=True),maximum+1))
+    if len(rows)>maximum:raise ValueError("Weighted sample budget exceeded")
+    if not rows or any(type(v) not in (int,float) or type(w) not in (int,float)
+                       or not isfinite(v) or not isfinite(w) or w<0 for v,w in rows):
+        raise ValueError("Invalid weighted sample")
+    rows=sorted((v,w) for v,w in rows if w>0)
+    if not rows:raise ValueError("Expected positive weight")
+    try:total=fsum(w for _,w in rows)
+    except OverflowError:raise ValueError("Weight exceeds numeric range") from None
+    if not isfinite(total):raise ValueError("Weight exceeds numeric range")
+    # Compensated positive sum preserves small weights between large weights.
+    cumulative=[]
+    running=correction=0.0
+    for _,weight in rows:
+        next_sum=running+weight
+        if abs(running)>=abs(weight):correction+=(running-next_sum)+weight
+        else:correction+=(weight-next_sum)+running
+        running=next_sum
+        cumulative.append(min(total,running+correction))
+    cumulative[-1]=total
+    return rows,cumulative,total
+
+
+def weighted_quantiles(values,weights,quantiles,*,maximum=100000):
+    """Inverse empirical CDF, one sort, original requested quantile order."""
+    from bisect import bisect_left
+    if not isinstance(quantiles,(list,tuple)) or len(quantiles)>1000:
+        raise ValueError("Invalid quantile budget")
+    if any(type(q) not in (int,float) or not isfinite(q) or not 0<=q<=1 for q in quantiles):
+        raise ValueError("Invalid quantile")
+    rows,cumulative,total=_weighted_distribution(values,weights,maximum)
+    return tuple(rows[-1][0] if q==1 else rows[bisect_left(cumulative,q*total)][0] for q in quantiles)
+
+
+def weighted_cdf_many(values,weights,thresholds,*,maximum=100000):
+    """Evaluate the empirical CDF at multiple thresholds after one sort."""
+    from bisect import bisect_right
+    if not isinstance(thresholds,(list,tuple)) or len(thresholds)>1000 or any(
+        type(v) not in (int,float) or not isfinite(v) for v in thresholds):
+        raise ValueError("Invalid thresholds")
+    rows,cumulative,total=_weighted_distribution(values,weights,maximum)
+    support=[v for v,_ in rows]
+    result=[]
+    for threshold in thresholds:
+        index=bisect_right(support,threshold)
+        result.append(cumulative[index-1]/total if index else 0.0)
+    return tuple(result)
+
+
+def weighted_interval_mass(values,weights,lower,upper,*,maximum=100000):
+    """Probability mass of the closed interval [lower, upper]."""
+    from bisect import bisect_left,bisect_right
+    if any(type(v) not in (int,float) or not isfinite(v) for v in (lower,upper)) or lower>upper:
+        raise ValueError("Invalid interval")
+    rows,cumulative,total=_weighted_distribution(values,weights,maximum)
+    support=[v for v,_ in rows]
+    left,right=bisect_left(support,lower),bisect_right(support,upper)
+    # Sum the selected weights directly to avoid subtractive cancellation.
+    return fsum(w for _,w in rows[left:right])/total
+
 
 def weighted_range(values,weights):
     v,w=map(tuple,(values,weights))
