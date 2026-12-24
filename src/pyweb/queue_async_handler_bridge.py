@@ -13,10 +13,14 @@ def heartbeat_interval(seconds,lease_seconds):
 
 async def invoke_async(handler,*args,timeout=30):
     timeout=handler_timeout(timeout)
-    async with asyncio.timeout(timeout):
+    if not callable(handler):raise TypeError('Expected handler')
+    timer=asyncio.timeout(timeout)
+    async with timer:
         result=handler(*args)
         if not inspect.isawaitable(result):raise TypeError("Expected async handler")
-        return await result
+        value=await result
+    if timer.expired():raise TimeoutError('Handler deadline exceeded')
+    return value
 
 def run_async_handler(handler,*args,timeout=30):
     try:asyncio.get_running_loop()
@@ -31,6 +35,10 @@ async def renew_until_done(context,interval,stop):
             if await asyncio.to_thread(context.heartbeat) is not True:raise RuntimeError("Job lease lost")
 
 async def invoke_with_lease(handler,payload,context,*,timeout,interval):
+    handler_timeout(timeout)
+    if type(interval) not in (int,float) or not math.isfinite(interval) or not 0<interval<=86400:
+        raise ValueError('Invalid heartbeat interval')
+    if not callable(getattr(context,'heartbeat',None)):raise TypeError('Heartbeat required')
     stop=asyncio.Event()
     async def work():
         try:return await invoke_async(handler,payload,context,timeout=timeout)
@@ -48,7 +56,8 @@ def async_handler(handler,*,timeout=30):
     return wrapped
 
 def leased_async_handler(handler,*,timeout,interval,lease_seconds):
-    handler_timeout(timeout);heartbeat_interval(interval,lease_seconds)
+    timeout=handler_timeout(timeout);interval=heartbeat_interval(interval,lease_seconds)
+    handler_timeout(timeout+interval)
     if not inspect.iscoroutinefunction(handler):raise TypeError("Async function required")
     async def work(payload,context):
         return await invoke_with_lease(handler,payload,context,timeout=timeout,interval=interval)
