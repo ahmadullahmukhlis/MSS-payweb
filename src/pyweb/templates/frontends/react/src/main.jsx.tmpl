@@ -1,1 +1,8 @@
-import React from 'react';import {createRoot} from 'react-dom/client';import {MssWorkspace} from './mss-components';import './style.css';createRoot(document.getElementById('app')).render(<MssWorkspace/>);
+import React,{useEffect,useRef} from 'react';
+import {createRoot} from 'react-dom/client';
+import {BrowserRouter,useLocation,useNavigate} from 'react-router-dom';
+import './style.css';
+function Workspace(){const host=useRef(null),current=useRef(null),sync=useRef(null);const location=useLocation(),navigate=useNavigate();current.current={location,navigate};
+ useEffect(()=>{let alive=true,dispose;const url='/routes/mount-native.js';import(/* @vite-ignore */ url).then(({mountRoutedWorkspace,routeName,routePath})=>{if(!alive)return;dispose=mountRoutedWorkspace(host.current,{read:()=>routeName(current.current.location.pathname),write:(name,replace)=>current.current.navigate(routePath(name),{replace}),subscribe:fn=>{sync.current=fn;return()=>{sync.current=null;}}});}).catch(console.error);return()=>{alive=false;dispose?.();};},[]);
+ useEffect(()=>{sync.current?.();},[location.pathname]);return <div ref={host}/>;}
+createRoot(document.getElementById('app')).render(<BrowserRouter><Workspace/></BrowserRouter>);

@@ -1,0 +1,6 @@
+'use client';
+import {useEffect,useRef} from 'react';
+import {usePathname,useRouter} from 'next/navigation';
+export default function RoutedWorkspace(){const host=useRef<HTMLDivElement>(null),sync=useRef<(()=>void)|undefined>(undefined),router=useRouter(),pathname=usePathname();const current=useRef({router,pathname});current.current={router,pathname};
+ useEffect(()=>{let active=true,dispose:(()=>void)|undefined;const url='/routes/mount-native.js';import(/* webpackIgnore: true */ url).then(({mountRoutedWorkspace,routeName,routePath})=>{if(!active||!host.current)return;dispose=mountRoutedWorkspace(host.current,{read:()=>routeName(current.current.pathname),write:(name:string,replace:boolean)=>current.current.router[replace?'replace':'push'](routePath(name)),subscribe:(fn:()=>void)=>{sync.current=fn;return()=>{sync.current=undefined;};}});}).catch(console.error);return()=>{active=false;dispose?.();};},[]);
+ useEffect(()=>{sync.current?.();},[pathname]);return <div ref={host}/>;}
