@@ -48,3 +48,33 @@ def test_preflight_denial_and_changed_confirmation():
     with pytest.raises(ValueError):
         delete_confirmed_progress(e,1,ids,lambda *a:True,expected="0"*64)
     assert e.calls==[]
+
+
+def test_policy_mutation_cannot_change_snapshot():
+    e=Engine();ids=["a","b","c"]
+    def permit(*args):
+        ids.clear()
+        return True
+    result=delete_confirmed_progress(e,1,ids,permit,expected=deletion_digest(e,ids),
+        size=2,wait=lambda *a:"failed")
+    assert result["pending"]==("a","b","c")
+    assert e.calls==[["a","b"]]
+
+def test_revocation_after_first_task_preserves_progress():
+    e=Engine();ids=["a","b","c"]
+    result=delete_confirmed_progress(e,1,ids,lambda u,i,k:len(e.calls)==0,
+        expected=deletion_digest(e,ids),size=2,wait=lambda *a:"succeeded")
+    assert result["completed"]==("a","b")
+    assert result["pending"]==("c",)
+    assert result["error_type"]=="PermissionError"
+    assert e.calls==[["a","b"]]
+
+def test_observer_failure_keeps_acknowledged_progress():
+    def observer(report):
+        raise OSError("disk failure")
+    e=Engine()
+    result=run(e,wait=lambda *a:"succeeded",on_progress=observer)
+    assert result["completed"]==("a","b")
+    assert result["pending"]==("c",)
+    assert result["error_type"]=="OSError"
+    assert result["uncertain_task"] is None

@@ -70,6 +70,7 @@ def delete_confirmed_progress(engine,principal,identities,authorize,*,expected,s
     Only positively acknowledged task batches are counted as completed.
     """
     import hmac
+    identities=deletion_keys(identities)
     if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(
         expected,deletion_digest(engine,identities)):
         raise ValueError("Deletion plan changed")
@@ -82,7 +83,12 @@ def delete_confirmed_progress(engine,principal,identities,authorize,*,expected,s
     tasks=[]
     for batch in batches:
         # Recheck the current policy before each provider mutation.
-        authorize_deletion(engine,principal,batch,authorize)
+        try:
+            authorize_deletion(engine,principal,batch,authorize)
+        except PermissionError as exc:
+            return {"completed":tuple(completed),"tasks":tuple(tasks),
+                    "pending":tuple(k for k in identities if k not in completed),
+                    "uncertain_task":None,"error_type":type(exc).__name__}
         task=None
         try:
             task=engine.delete_documents(list(batch))
@@ -98,7 +104,12 @@ def delete_confirmed_progress(engine,principal,identities,authorize,*,expected,s
             break
         completed.extend(batch)
         if on_progress is not None:
-            sync_call(on_progress,{"completed":tuple(completed),"task":task})
+            try:
+                sync_call(on_progress,{"completed":tuple(completed),"task":task})
+            except Exception as exc:
+                return {"completed":tuple(completed),"tasks":tuple(tasks),
+                        "pending":tuple(k for k in identities if k not in completed),
+                        "uncertain_task":None,"error_type":type(exc).__name__}
     return {"completed":tuple(completed),"tasks":tuple(tasks),
             "pending":tuple(k for k in identities if k not in completed),
             "uncertain_task":None,"error_type":None}
