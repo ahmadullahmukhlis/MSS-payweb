@@ -1,41 +1,18 @@
 from starlette.responses import JSONResponse
 
 class RequestSizeLimit:
-    def __init__(self,app,*,max_bytes=1048576,max_chunks=4096):
-        if not callable(app) or type(max_bytes) is not int or not 1<=max_bytes<=67108864 or type(max_chunks) is not int or not 1<=max_chunks<=65536:
+    def __init__(self,app,*,max_bytes=1048576,max_chunks=4096,timeout=30):
+        if not callable(app) or type(max_chunks) is not int or not 1<=max_chunks<=65536:
             raise ValueError("Invalid request size policy")
-        self.app,self.max_bytes,self.max_chunks=app,max_bytes,max_chunks
+        self.app,self.max_bytes,self.max_chunks=app,validate_body_budget(max_bytes),max_chunks
+        self.timeout=validate_intake_timeout(timeout)
+
     async def __call__(self,scope,receive,send):
         if scope["type"]!="http":
             return await self.app(scope,receive,send)
-        async def reject(status,detail):
-            await JSONResponse({"detail":detail},status_code=status)(scope,receive,send)
-        lengths=[v for k,v in scope.get("headers",[]) if k.lower()==b"content-length"]
-        if len(lengths)>1 or (lengths and (not lengths[0].isdigit() or len(lengths[0])>20)):
-            return await reject(400,"Invalid Content-Length")
-        declared=int(lengths[0]) if lengths else None
-        if declared is not None and declared>self.max_bytes:
-            return await reject(413,"Request body too large")
-        parts=[];total=count=0
-        while True:
-            message=await receive()
-            if message["type"]=="http.disconnect":return
-            if message["type"]!="http.request":return await reject(400,"Invalid request event")
-            body=message.get("body",b"")
-            if not isinstance(body,bytes):return await reject(400,"Invalid request body")
-            count+=1;total+=len(body)
-            if total>self.max_bytes or count>self.max_chunks:return await reject(413,"Request body too large")
-            parts.append(body)
-            if not message.get("more_body",False):break
-        if declared is not None and total!=declared:return await reject(400,"Content-Length mismatch")
-        consumed=False
-        async def replay():
-            nonlocal consumed
-            if not consumed:
-                consumed=True
-                return {"type":"http.request","body":b"".join(parts),"more_body":False}
-            return await receive()
-        await self.app(scope,replay,send)
+        await admit_body(self.app,scope,receive,send,max_bytes=self.max_bytes,
+                         max_messages=self.max_chunks,timeout=self.timeout)
+
 
 def validate_body_budget(max_bytes):
     if type(max_bytes) is not int or not 1<=max_bytes<=67108864:raise ValueError("Invalid request size")
@@ -127,19 +104,39 @@ async def read_checked_body(scope,receive,*,max_bytes,max_messages=10000):
         raise ValueError("Content-Length mismatch")
     return body
 
+def validate_intake_timeout(timeout):
+    import math
+    if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300:
+        raise ValueError("Invalid request intake timeout")
+    return timeout
+
+
+async def admit_body(app,scope,receive,send,*,max_bytes,max_messages,timeout):
+    import asyncio
+    private={"Cache-Control":"no-store"}
+    try:
+        async with asyncio.timeout(timeout):
+            body=await read_checked_body(scope,receive,max_bytes=max_bytes,max_messages=max_messages)
+    except TimeoutError:
+        return await JSONResponse({"detail":"Request body intake timed out"},status_code=408,headers=private)(scope,receive,send)
+    except OverflowError:
+        return await JSONResponse({"detail":"Request body too large"},status_code=413,headers=private)(scope,receive,send)
+    except ValueError:
+        return await JSONResponse({"detail":"Invalid request body"},status_code=400,headers=private)(scope,receive,send)
+    if body is not None:
+        return await app(scope,replay_body(body,receive),send)
+
+
 class StrictRequestSizeLimit(RequestSizeLimit):
-    def __init__(self,app,*,max_bytes=1048576,max_messages=10000):
-        super().__init__(app,max_bytes=max_bytes)
-        if type(max_messages) is not int or not 1<=max_messages<=100000:raise ValueError("Invalid message budget")
-        self.max_messages=max_messages
+    def __init__(self,app,*,max_bytes=1048576,max_messages=10000,timeout=30):
+        super().__init__(app,max_bytes=max_bytes,timeout=timeout)
+        self.max_messages=validate_message_budget(max_messages)
+
     async def __call__(self,scope,receive,send):
         if scope["type"]!="http":return await self.app(scope,receive,send)
-        try:body=await read_checked_body(scope,receive,max_bytes=self.max_bytes,max_messages=self.max_messages)
-        except OverflowError:
-            return await JSONResponse({"detail":"Request body too large"},status_code=413,headers={"Cache-Control":"no-store"})(scope,receive,send)
-        except ValueError:
-            return await JSONResponse({"detail":"Invalid request body"},status_code=400,headers={"Cache-Control":"no-store"})(scope,receive,send)
-        if body is not None:return await self.app(scope,replay_body(body,receive),send)
+        return await admit_body(self.app,scope,receive,send,max_bytes=self.max_bytes,
+                                max_messages=self.max_messages,timeout=self.timeout)
+
 
 def validate_message_budget(value):
     if type(value) is not int or not 1<=value<=100000:raise ValueError("Invalid message budget")
@@ -186,8 +183,9 @@ def request_policy_overrides(routes,*,ceiling):
     return {key:request_policy_restrict(policy,ceiling) for key,policy in request_policy_table(routes).items()}
 
 
-def request_policy_middleware(app,routes,*,default,ceiling=None):
+def request_policy_middleware(app,routes,*,default,ceiling=None,timeout=30):
     if not callable(app):raise TypeError("Expected application")
+    timeout=validate_intake_timeout(timeout)
     default=request_body_policy(**default)
     table=request_policy_table(routes)
     if ceiling is not None:
@@ -195,13 +193,13 @@ def request_policy_middleware(app,routes,*,default,ceiling=None):
     async def middleware(scope,receive,send):
         if scope.get("type")!="http":return await app(scope,receive,send)
         policy=table.get((scope.get("method"),scope.get("path")),default)
-        return await StrictRequestSizeLimit(app,**policy)(scope,receive,send)
+        return await StrictRequestSizeLimit(app,timeout=timeout,**policy)(scope,receive,send)
     return middleware
 
 
-def request_policy_install(app,routes,*,default,ceiling=None):
+def request_policy_install(app,routes,*,default,ceiling=None,timeout=30):
     table=request_policy_table(routes);default=request_body_policy(**default)
     if ceiling is not None:
         default=request_policy_restrict(default,ceiling);table=request_policy_overrides(table,ceiling=ceiling)
-    app.add_middleware(request_policy_middleware,routes=table,default=default)
+    app.add_middleware(request_policy_middleware,routes=table,default=default,timeout=validate_intake_timeout(timeout))
     return table
