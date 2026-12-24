@@ -1,15 +1,38 @@
 import { uiConfig } from '../mss-config.js';
 import { el as e, action as btn } from '../core/dom.js';
-export function createNavbar(shell,user,view='dashboard'){
- const top=e('header');top.className='mss-topbar';const read=key=>{try{return localStorage.getItem(key);}catch{return null;}};const write=(key,val)=>{try{localStorage.setItem(key,val);}catch{}};
+export function createNavbar(shell,user,view='dashboard',brand,refresh){
+ const top=e('header');top.className='mss-topbar';
+ const left=e('div');left.className='mss-topbar-left';
+ const right=e('div');right.className='mss-topbar-right';
+ const read=key=>{try{return localStorage.getItem(key);}catch{return null;}};
+ const write=(key,val)=>{try{localStorage.setItem(key,val);}catch{}};
  shell.classList.toggle('mss-collapsed',read('mss-sidebar')==='collapsed');
  const mobile=()=>matchMedia('(max-width:1024px)').matches;
- const toggle=btn('☰',()=>{if(mobile()){shell.classList.toggle('mss-drawer-open');}else{shell.classList.toggle('mss-collapsed');write('mss-sidebar',shell.classList.contains('mss-collapsed')?'collapsed':'expanded');}sync();});
- toggle.setAttribute('aria-label','Toggle navigation');toggle.setAttribute('aria-controls','mss-sidebar');
- const overlay=btn('',()=>{shell.classList.remove('mss-drawer-open');sync();});overlay.className='mss-drawer-overlay';overlay.setAttribute('aria-label','Close navigation');shell.append(overlay);
- function sync(){toggle.setAttribute('aria-expanded',String(mobile()?shell.classList.contains('mss-drawer-open'):!shell.classList.contains('mss-collapsed')));overlay.hidden=!shell.classList.contains('mss-drawer-open');}sync();shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&shell.classList.contains('mss-drawer-open')){shell.classList.remove('mss-drawer-open');sync();toggle.focus();}});
- const crumb=e('nav','Home / '+(view==='components'?'Components':'Dashboard'));crumb.setAttribute('aria-label','Breadcrumb');
- shell.classList.toggle('mss-dark',read('mss-theme')==='dark');const theme=btn('Switch theme',()=>{const dark=shell.classList.toggle('mss-dark');theme.setAttribute('aria-pressed',String(dark));write('mss-theme',dark?'dark':'light');});theme.setAttribute('aria-pressed',String(shell.classList.contains('mss-dark')));
- const profile=e('details');profile.className='mss-profile';const summary=e('summary');const avatar=e('span',user.email.slice(0,2).toUpperCase());avatar.className='mss-avatar';summary.append(avatar,e('span','Account'));const content=e('div');content.className='mss-profile-menu';content.append(e('strong',user.email),btn('Security settings',()=>{profile.open=false;shell.querySelector('[data-mss-security]')?.click();}),btn('Sign out',()=>{profile.open=false;shell.querySelector('[data-mss-logout]')?.click();}));profile.append(summary,content);
- top.append(toggle,crumb,theme);if(uiConfig.multilingual){shell.dir=read('mss-direction')||shell.dir;top.append(btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';write('mss-direction',shell.dir);}));}top.append(profile);return top;
+ const overlay=btn('',()=>{shell.classList.remove('mss-drawer-open');sync();});
+ overlay.className='mss-drawer-overlay';overlay.setAttribute('aria-label','Close navigation');shell.append(overlay);
+ const toggle=btn('☰',()=>{shell.classList.toggle('mss-drawer-open');sync();});
+ toggle.className='mss-mobile-toggle';toggle.setAttribute('aria-label','Open navigation');toggle.setAttribute('aria-controls','mss-sidebar');
+ const collapse=btn('‹',()=>{shell.classList.toggle('mss-collapsed');write('mss-sidebar',shell.classList.contains('mss-collapsed')?'collapsed':'expanded');sync();});
+ collapse.className='mss-sidebar-toggle';collapse.setAttribute('aria-label','Toggle sidebar');collapse.setAttribute('aria-controls','mss-sidebar');brand.querySelector('.mss-sidebar-header').append(collapse);
+ function sync(){toggle.setAttribute('aria-expanded',String(shell.classList.contains('mss-drawer-open')));collapse.setAttribute('aria-expanded',String(!shell.classList.contains('mss-collapsed')));collapse.textContent=shell.classList.contains('mss-collapsed')?'›':'‹';overlay.hidden=!shell.classList.contains('mss-drawer-open');}
+ sync();
+ shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&shell.classList.contains('mss-drawer-open')){shell.classList.remove('mss-drawer-open');sync();toggle.focus();}});
+ const crumb=e('nav');crumb.setAttribute('aria-label','Breadcrumb');
+ crumb.append(e('span','Home'),e('span',' / '),e('strong',view==='components'?'Components':view.startsWith('resource-')?(brand.querySelector('[aria-current=page]')?.getAttribute('aria-label')||'Resource'):'Dashboard'));
+ left.append(toggle,crumb);
+ const health=e('span','API not checked');health.className='mss-connection-status';health.setAttribute('role','status');
+ const reload=btn('↻',async()=>{reload.disabled=true;health.textContent='Checking…';try{await refresh();health.textContent='API connected';health.dataset.connected='true';}catch{health.textContent='API unavailable';health.dataset.connected='false';}finally{reload.disabled=false;}});
+ reload.className='mss-header-icon';reload.setAttribute('aria-label','Refresh API connection');reload.title='Refresh API connection';
+ shell.classList.toggle('mss-dark',read('mss-theme')==='dark');
+ const theme=btn('◐',()=>{const dark=shell.classList.toggle('mss-dark');theme.setAttribute('aria-pressed',String(dark));write('mss-theme',dark?'dark':'light');});theme.className='mss-header-icon';theme.title='Switch theme';theme.setAttribute('aria-label','Switch theme');theme.setAttribute('aria-pressed',String(shell.classList.contains('mss-dark')));
+ right.append(health,reload,theme);
+ if(uiConfig.multilingual){shell.dir=read('mss-direction')||shell.dir;right.append(btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';write('mss-direction',shell.dir);}));}
+ const separator=e('span');separator.className='mss-header-divider';right.append(separator);
+ const profile=e('details');profile.className='mss-profile';const summary=e('summary');summary.setAttribute('aria-label','Account menu');
+ const email=String(user.email||'Account');const avatar=e('span',email.slice(0,2).toUpperCase());avatar.className='mss-avatar';
+ const copy=e('span');copy.className='mss-profile-copy';copy.append(e('strong',email.split('@')[0]),e('small','Account'));
+ const arrow=e('span','⌄');arrow.setAttribute('aria-hidden','true');summary.append(avatar,copy,arrow);
+ const content=e('div');content.className='mss-profile-menu';content.append(e('strong',email),btn('Security settings',()=>{profile.open=false;shell.querySelector('[data-mss-security]')?.click();}),btn('Sign out',()=>{profile.open=false;shell.querySelector('[data-mss-logout]')?.click();}));profile.append(summary,content);
+ shell.addEventListener('click',ev=>{if(!profile.contains(ev.target))profile.open=false;});shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&profile.open){profile.open=false;summary.focus();}});
+ right.append(profile);top.append(left,right);return top;
 }
