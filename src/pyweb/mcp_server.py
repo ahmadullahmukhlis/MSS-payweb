@@ -2,6 +2,8 @@
 import re
 from dataclasses import dataclass
 from collections.abc import Callable
+from itertools import islice
+from types import MappingProxyType
 
 @dataclass(frozen=True)
 class Tool:
@@ -24,11 +26,18 @@ def _name(value):
         raise ValueError("Invalid MCP name")
     return value
 
-def create_server(name, *, tools=(), resources=(), prompts=()):
+def registration_plan(name, *, tools=(), resources=(), prompts=()):
+    """Validate a bounded registry before loading the optional SDK."""
     _name(name)
-    tools, resources, prompts = tuple(tools), tuple(resources), tuple(prompts)
-    if sum(map(len, (tools, resources, prompts))) > 100:
-        raise ValueError("MCP registration limit exceeded")
+    remaining=100
+    rows=[]
+    for collection in (tools,resources,prompts):
+        if isinstance(collection,(str,bytes)):raise ValueError("Invalid registration inventory")
+        entries=tuple(islice(collection,remaining+1))
+        if len(entries)>remaining:raise ValueError("MCP registration limit exceeded")
+        rows.append(entries)
+        remaining-=len(entries)
+    tools,resources,prompts=rows
     for entries, cls, key in [(tools, Tool, "name"), (resources, Resource, "uri"), (prompts, Prompt, "name")]:
         seen = set()
         for entry in entries:
@@ -42,6 +51,22 @@ def create_server(name, *, tools=(), resources=(), prompts=()):
             if value in seen:
                 raise ValueError("Duplicate MCP registration")
             seen.add(value)
+            if isinstance(entry,Tool) and (not isinstance(entry.description,str)
+                    or len(entry.description)>4096 or any(ord(c)<32 and c not in "\n\t" for c in entry.description)):
+                raise ValueError("Invalid tool description")
+    return MappingProxyType({"name":name,"tools":tools,"resources":resources,"prompts":prompts})
+
+
+def registration_inventory(plan):
+    """Describe registered capabilities without exposing callable references."""
+    return {"name":plan["name"],"tools":tuple({"name":t.name,"description":t.description}
+            for t in plan["tools"]),"resources":tuple(r.uri for r in plan["resources"]),
+            "prompts":tuple(p.name for p in plan["prompts"])}
+
+
+def create_server(name, *, tools=(), resources=(), prompts=()):
+    plan=registration_plan(name,tools=tools,resources=resources,prompts=prompts)
+    tools,resources,prompts=(plan[k] for k in ("tools","resources","prompts"))
     try:
         from mcp.server.fastmcp import FastMCP
     except ImportError as exc:
