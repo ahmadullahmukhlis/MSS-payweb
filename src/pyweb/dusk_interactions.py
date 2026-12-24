@@ -16,7 +16,41 @@ class InteractiveBrowser(Browser):
         self.page.locator(selector).wait_for(state=state,timeout=timeout);return self
     def within(self,selector,callback):
         if not callable(callback):raise TypeError("Callback required")
-        callback(Scope(self.page.locator(selector),self.expect));return self
+        from .orm_tools import sync_call
+        sync_call(callback,Scope(self.page.locator(selector),self.expect));return self
+
+    def double_click(self,selector):
+        self.page.locator(selector).dblclick();return self
+
+    def focus(self,selector):
+        self.page.locator(selector).focus();return self
+
+    def blur(self,selector):
+        self.page.locator(selector).blur();return self
+
+    def scroll_into_view(self,selector):
+        self.page.locator(selector).scroll_into_view_if_needed();return self
+
+    def assert_enabled(self,selector):
+        self.expect(self.page.locator(selector)).to_be_enabled();return self
+
+    def assert_disabled(self,selector):
+        self.expect(self.page.locator(selector)).to_be_disabled();return self
+
+    def assert_focused(self,selector):
+        self.expect(self.page.locator(selector)).to_be_focused();return self
+
+    def assert_editable(self,selector):
+        self.expect(self.page.locator(selector)).to_be_editable();return self
+
+    def assert_accessible_name(self,selector,name):
+        if not isinstance(name,str):raise TypeError("Expected accessible name")
+        self.expect(self.page.locator(selector)).to_have_accessible_name(name);return self
+
+    def assert_accessible_description(self,selector,description):
+        if not isinstance(description,str):raise TypeError("Expected accessible description")
+        self.expect(self.page.locator(selector)).to_have_accessible_description(description);return self
+
 class Scope:
     def __init__(self,root,expect):self.root,self.expect=root,expect
     def click(self,selector):self.root.locator(selector).click();return self
