@@ -7,7 +7,7 @@ def presence_count(service,user,channel,subject):
     if not isinstance(service,Presence) or not isinstance(channel,str) or not NAME.fullmatch(channel):
         raise ValueError("Invalid channel")
     if not isinstance(subject,str) or not 1<=len(subject)<=160:raise ValueError("Invalid subject")
-    if user is None or service.authorize(user,channel,subject) is not True:
+    if user is None or sync_call(service.authorize,user,channel,subject) is not True:
         raise PermissionError("Presence denied")
     with service.db.transaction() as s:
         members,connections=s.execute(select(func.count(func.distinct(PresenceMember.subject)),func.count())
@@ -68,3 +68,16 @@ def presence_rank_channels(service,user,channels,subject):
 def presence_capacity_gate(service,user,channels,subject,**limits):
     rows=presence_capacity_report(service,user,channels,subject,**limits)
     return {"ready":not any(v["full"] for v in rows.values()),"channels":rows}
+
+
+def presence_fleet_report(service,user,channels,subject,*,member_limit,connection_limit):
+    """Report per-channel capacity from a single grouped count snapshot.
+
+    Counts are advisory; this report does not reserve a connection slot.
+    """
+    rows=presence_capacity_report(service,user,channels,subject,
+                                  member_limit=member_limit,connection_limit=connection_limit)
+    return {"channels":rows,"ready":not any(row["full"] for row in rows.values()),
+            "full_channels":tuple(c for c,row in rows.items() if row["full"]),
+            "connections":sum(row["connections"] for row in rows.values()),
+            "member_channel_pairs":sum(row["members"] for row in rows.values())}
