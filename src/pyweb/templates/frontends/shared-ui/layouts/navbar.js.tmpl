@@ -13,7 +13,7 @@ export function createNavbar(shell,user,view='dashboard',brand,refresh){
  const toggle=btn('☰',()=>{shell.classList.toggle('mss-drawer-open');sync();});
  toggle.className='mss-mobile-toggle';toggle.setAttribute('aria-label','Open navigation');toggle.setAttribute('aria-controls','mss-sidebar');
  const collapse=btn('‹',()=>{shell.classList.toggle('mss-collapsed');write('mss-sidebar',shell.classList.contains('mss-collapsed')?'collapsed':'expanded');sync();});
- collapse.className='mss-sidebar-toggle';collapse.setAttribute('aria-label','Toggle sidebar');collapse.setAttribute('aria-controls','mss-sidebar');brand.querySelector('.mss-sidebar-header').append(collapse);
+ collapse.className='mss-sidebar-toggle';collapse.setAttribute('aria-label','Toggle sidebar');collapse.setAttribute('aria-controls','mss-sidebar');shell.append(collapse);
  function sync(){toggle.setAttribute('aria-expanded',String(shell.classList.contains('mss-drawer-open')));collapse.setAttribute('aria-expanded',String(!shell.classList.contains('mss-collapsed')));collapse.textContent=shell.classList.contains('mss-collapsed')?'›':'‹';overlay.hidden=!shell.classList.contains('mss-drawer-open');}
  sync();
  shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&shell.classList.contains('mss-drawer-open')){shell.classList.remove('mss-drawer-open');sync();toggle.focus();}});
