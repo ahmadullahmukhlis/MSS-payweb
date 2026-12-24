@@ -3,13 +3,13 @@ from itertools import islice
 import json
 from .validation_json_pointer_contract import pointer_checked,pointer_add,pointer_remove,pointer_replace,pointer_detached,pointer_is_ancestor
 from .orm_tools import sync_call
+from .storage_atomic_json_document import document_bytes,document_decode
+from .validation_json_pointer_contract import pointer_parent,pointer_resolve
 
 
 def patch_budget(value,maximum):
     if type(maximum) is not int or not 1<=maximum<=16777216:raise ValueError('Invalid document budget')
-    raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
-    if len(raw)>maximum:raise ValueError('Document exceeds budget')
-    return json.loads(raw)
+    return document_decode(document_bytes(value,maximum=maximum),maximum=maximum)
 
 def patch_operation(row):
     if not isinstance(row,dict) or row.get('op') not in ('add','remove','replace','move','copy','test'):raise ValueError('Invalid patch operation')
@@ -61,19 +61,56 @@ def patch_apply_one(data,row):
         data=pointer_remove(data,source)
     return pointer_add(data,path,value)
 
-def apply_json_patch(data,operations,*,readable,writable,maximum=100,max_bytes=1048576):
-    rows=patch_document(operations,maximum=maximum,max_bytes=max_bytes);patch_require_access(rows,readable=readable,writable=writable);result=patch_budget(data,max_bytes)
-    for row in rows:result=patch_budget(patch_apply_one(result,row),max_bytes)
+def _structural_paths(data,row):
+    """Array insertion/removal shifts sibling positions, so require parent write."""
+    action=row['op']
+    paths=[]
+    if action=='move' and row['from']==row['path']:return ()
+    if action=='move':
+        paths.append(row['from'])
+        # Destination is interpreted after the source is removed.
+        source_parent=pointer_parent(row['from'])
+        required=[]
+        if source_parent is not None and isinstance(pointer_resolve(data,source_parent),list):
+            required.append(source_parent)
+        data=pointer_remove(data,row['from'])
+        paths=[row['path']]
+    else:
+        required=[]
+        if action in ('add','remove','copy'):paths.append(row['path'])
+    for path in paths:
+        parent=pointer_parent(path)
+        if parent is not None and isinstance(pointer_resolve(data,parent),list):
+            required.append(parent)
+    return tuple(dict.fromkeys(required))
+
+def _apply_rows(data,rows,*,writable,max_bytes,structural_arrays,authorize_parent=None):
+    if type(structural_arrays) is not bool:raise ValueError('Invalid array policy')
+    result=patch_budget(data,max_bytes)
+    for row in rows:
+        if structural_arrays:
+            for parent in _structural_paths(result,row):
+                if parent not in writable or (authorize_parent is not None and not authorize_parent(parent)):
+                    raise PermissionError('Structural array write denied')
+        result=patch_budget(patch_apply_one(result,row),max_bytes)
     return result
 
-def authorized_json_patch(data,operations,*,actor,authorize,readable,writable,**limits):
-    rows=patch_document(operations,maximum=limits.get('maximum',100),max_bytes=limits.get('max_bytes',1048576));patch_require_access(rows,readable=readable,writable=writable)
+def apply_json_patch(data,operations,*,readable,writable,maximum=100,max_bytes=1048576,structural_arrays=False):
+    rows=patch_document(operations,maximum=maximum,max_bytes=max_bytes)
+    patch_require_access(rows,readable=readable,writable=writable)
+    return _apply_rows(data,rows,writable=frozenset(writable),max_bytes=max_bytes,structural_arrays=structural_arrays)
+
+def authorized_json_patch(data,operations,*,actor,authorize,readable,writable,maximum=100,max_bytes=1048576,structural_arrays=False):
+    rows=patch_document(operations,maximum=maximum,max_bytes=max_bytes)
+    patch_require_access(rows,readable=readable,writable=writable)
+    writable=frozenset(writable)
+    result=patch_budget(data,max_bytes)
     if actor is None or not callable(authorize):raise PermissionError('Patch denied')
     for row in rows:
-        access=patch_accesses(row)
-        for mode,paths in access.items():
+        for mode,paths in patch_accesses(row).items():
             if any(sync_call(authorize,actor,mode,path) is not True for path in paths):raise PermissionError('Patch denied')
-    return apply_json_patch(data,rows,readable=readable,writable=writable,**limits)
+    return _apply_rows(result,rows,writable=writable,max_bytes=max_bytes,structural_arrays=structural_arrays,
+        authorize_parent=lambda path:sync_call(authorize,actor,'writes',path) is True)
 
 def patch_response(data,operations,**options):
     from starlette.responses import JSONResponse
