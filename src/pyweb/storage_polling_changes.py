@@ -9,6 +9,8 @@ import os
 import stat
 from dataclasses import dataclass
 from types import MappingProxyType
+from threading import Lock
+from contextlib import contextmanager
 from .filesystem import Storage
 
 
@@ -39,6 +41,8 @@ class StorageChanges:
         self.storage,self.directory=storage,directory
         self.max_entries,self.max_depth=max_entries,max_depth
         self._previous=None
+        self._owner=Lock()
+        self._revision=0
 
     def snapshot(self):
         root=self.storage.root if self.directory is None else self.storage.path(self.directory)
@@ -71,40 +75,70 @@ class StorageChanges:
                                              info.st_dev,info.st_ino)
         return MappingProxyType(dict(sorted(result.items())))
 
+    @contextmanager
+    def _ownership(self):
+        if not self._owner.acquire(blocking=False):
+            raise RuntimeError("Storage observer already active")
+        try:
+            yield
+        finally:
+            self._owner.release()
+
+    @staticmethod
+    def _diff(previous,current):
+        if previous is None:
+            return ()
+        return tuple(FileChange(name,
+            "created" if name not in previous else "removed" if name not in current else "modified",
+            previous.get(name),current.get(name))
+            for name in sorted(previous.keys()|current.keys())
+            if previous.get(name)!=current.get(name))
+
+    def _accept(self,current):
+        changes=self._diff(self._previous,current)
+        self._previous=current
+        self._revision+=1
+        return changes
+
+    def baseline(self):
+        """Return a read-only accepted snapshot, or None before priming."""
+        with self._ownership():
+            return self._previous
+
+    def reset(self):
+        """Forget the accepted snapshot without reading storage."""
+        with self._ownership():
+            self._previous=None
+            self._revision+=1
+
+    def status(self):
+        with self._ownership():
+            return {"primed":self._previous is not None,
+                    "entries":len(self._previous) if self._previous is not None else 0,
+                    "revision":self._revision}
+
+    def preview(self):
+        """Inspect changes without advancing the accepted baseline."""
+        with self._ownership():
+            return self._diff(self._previous,self.snapshot())
+
     def poll(self):
         """Prime silently on first scan; failed scans retain the last baseline."""
-        current=self.snapshot()
-        previous=self._previous
-        if previous is None:
-            self._previous=current
-            return ()
-        changes=[]
-        for name in sorted(previous.keys()|current.keys()):
-            before,after=previous.get(name),current.get(name)
-            if before!=after:
-                kind="created" if before is None else "removed" if after is None else "modified"
-                changes.append(FileChange(name,kind,before,after))
-        self._previous=current
-        return tuple(changes)
+        with self._ownership():
+            return self._accept(self.snapshot())
 
     async def watch(self,*,interval=1,max_polls=1000):
         if (type(interval) not in (int,float) or not math.isfinite(interval)
                 or not .01<=interval<=3600 or type(max_polls) is not int
                 or not 1<=max_polls<=100000):
             raise ValueError("Invalid polling policy")
-        # Do not mutate the baseline in a background thread after cancellation.
-        for index in range(max_polls):
-            if index:
-                await asyncio.sleep(interval)
-            current=await asyncio.to_thread(self.snapshot)
-            previous=self._previous
-            changes=()
-            if previous is not None:
-                changes=tuple(FileChange(name,
-                    "created" if name not in previous else "removed" if name not in current else "modified",
-                    previous.get(name),current.get(name))
-                    for name in sorted(previous.keys()|current.keys())
-                    if previous.get(name)!=current.get(name))
-            self._previous=current
-            if changes:
-                yield changes
+        # One consumer owns baseline mutations until its iterator closes.
+        # The worker only reads; cancellation cannot commit a late snapshot.
+        with self._ownership():
+            for index in range(max_polls):
+                if index:
+                    await asyncio.sleep(interval)
+                current=await asyncio.to_thread(self.snapshot)
+                changes=self._accept(current)
+                if changes:
+                    yield changes
