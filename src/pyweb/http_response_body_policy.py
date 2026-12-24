@@ -21,11 +21,21 @@ def body_validate(method,status,body):
 
 
 def body_header_inventory(headers):
+    import re
+    from collections.abc import Mapping
+    if not isinstance(headers, Mapping) or len(headers)>128:
+        raise ValueError("Invalid header inventory")
     result={}
+    total=0
     for key,value in headers.items():
         if not isinstance(key,str) or not isinstance(value,str):raise TypeError("Invalid header")
         name=key.lower()
-        if name in result or any(c in value for c in "\r\n"):raise ValueError("Invalid header")
+        if (name in result or not re.fullmatch(r"[!#$%&'*+.^_\x60|~0-9A-Za-z-]+",key)
+                or any(ord(c)<32 and c!="\t" or ord(c)==127 or ord(c)>255 for c in value)):
+            raise ValueError("Invalid header")
+        total+=len(name)+len(value)
+        if total>65536:
+            raise ValueError("Header budget exceeded")
         result[name]=value
     return result
 
@@ -58,20 +68,31 @@ def body_strip_headers(headers,*names):
 def body_normalized_headers(method,status,body,headers):
     body_validate(method,status,body)
     body_header_inventory(headers)
-    if method=="HEAD" or status==304:
-        result=body_strip_headers(headers,"transfer-encoding")
-        body_validate_framing(method,status,body,result)
-        return result
-    result=body_strip_headers(headers,"content-length","transfer-encoding")
-    if allows_response_body(method,status) or status==205:result["Content-Length"]=str(len(body))
+    result=body_strip_headers(headers,"transfer-encoding")
+    if 100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300:
+        result=body_strip_headers(result,"content-length")
+    elif status==205:
+        result=body_strip_headers(result,"content-length")
+        result["Content-Length"]="0"
+    elif method=="HEAD" or status==304:
+        body_content_length(result)
+    else:
+        result=body_strip_headers(result,"content-length")
+        result["Content-Length"]=str(len(body))
+    body_validate_framing(method,status,body,result)
     return result
 
 
 def body_sanitize(method,status,body,headers):
-    if not isinstance(body,bytes):raise TypeError("Expected bytes")
+    if not isinstance(body,bytes):
+        raise TypeError("Expected bytes")
+    inventory=body_header_inventory(headers)
     payload=body if allows_response_body(method,status) else b""
-    return payload,body_normalized_headers(method,status,payload,headers)
-
+    normalized=body_normalized_headers(method,status,payload,headers)
+    if (method=="HEAD" and status>=200 and status not in (204,205,304)
+            and "content-length" not in inventory):
+        normalized["Content-Length"]=str(len(body))
+    return payload,normalized
 
 def body_contract_report(method,status,body,headers):
     body_validate_framing(method,status,body,headers)
@@ -83,6 +104,7 @@ def body_checked_response(method,status,body,headers=None):
     headers=headers or {}
     body_validate(method,status,body)
     response=Response(body,status_code=status,headers=body_normalized_headers(method,status,body,headers))
-    if 100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300:
+    if (100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300
+            or method=="HEAD" and status!=205 and body_content_length(headers) is None):
         if "content-length" in response.headers:del response.headers["content-length"]
     return response
