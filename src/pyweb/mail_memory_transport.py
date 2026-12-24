@@ -4,9 +4,12 @@ from email import policy
 from email.parser import BytesParser
 
 class MemoryTransport:
-    def __init__(self,capacity=100,*,max_message_bytes=10485760):
+    def __init__(self,capacity=100,*,max_message_bytes=10485760,max_total_bytes=None):
         if type(max_message_bytes) is not int or max_message_bytes<1:raise ValueError('Invalid message budget')
         self.max_message_bytes=max_message_bytes
+        if max_total_bytes is not None and (type(max_total_bytes) is not int or not 1<=max_total_bytes<=2**40):
+            raise ValueError("Invalid mailbox byte budget")
+        self.max_total_bytes=max_total_bytes
         if type(capacity) is not int or not 1<=capacity<=10000: raise ValueError("Invalid capacity")
         self.capacity=capacity
         self._messages=[]
@@ -17,6 +20,7 @@ class MemoryTransport:
         if len(data)>self.max_message_bytes:raise ValueError('Message exceeds budget')
         with self._lock:
             if len(self._messages)>=self.capacity: raise OverflowError("Mailbox full")
+            self._require_capacity(1,len(data))
             self._messages.append(data)
     def messages(self):
         with self._lock: snapshot=tuple(self._messages)
@@ -105,17 +109,21 @@ class MemoryTransport:
         rows=tuple(islice(messages,self.capacity+1))
         if len(rows)>self.capacity:
             raise OverflowError("Mailbox full")
-        data=[]
+        data=[];total=0
         for message in rows:
             if not isinstance(message,EmailMessage):
                 raise TypeError("Expected EmailMessage")
             raw=message.as_bytes(policy=policy.SMTP)
             if len(raw)>self.max_message_bytes:
                 raise ValueError("Message exceeds budget")
+            total+=len(raw)
+            if self.max_total_bytes is not None and total>self.max_total_bytes:
+                raise OverflowError('Mailbox byte budget exceeded')
             data.append(raw)
         with self._lock:
             if len(self._messages)+len(data)>self.capacity:
                 raise OverflowError("Mailbox full")
+            self._require_capacity(len(data),total)
             self._messages.extend(data)
         return len(data)
 
@@ -207,6 +215,35 @@ class MemoryTransport:
         actual=self.mailbox_digest_inventory()
         if actual!=tuple(expected): raise AssertionError('Message digest sequence mismatch')
         return actual
+
+
+    def _require_capacity(self,count,byte_count):
+        # Caller holds the mailbox lock.
+        if len(self._messages)+count>self.capacity:
+            raise OverflowError("Mailbox full")
+        if self.max_total_bytes is not None and sum(map(len,self._messages))+byte_count>self.max_total_bytes:
+            raise OverflowError("Mailbox byte budget exceeded")
+
+    def capacity_report(self):
+        with self._lock:
+            used=sum(map(len,self._messages))
+            return {"messages":len(self._messages),"remaining_messages":self.capacity-len(self._messages),
+                    "bytes":used,"max_total_bytes":self.max_total_bytes,
+                    "remaining_bytes":None if self.max_total_bytes is None else self.max_total_bytes-used}
+
+    def drain_up_to(self,maximum,*,max_bytes):
+        """Consume only a fitting FIFO prefix, never skip an oversized head."""
+        if type(maximum) is not int or not 1<=maximum<=10000 or type(max_bytes) is not int or not 1<=max_bytes<=2**40:
+            raise ValueError("Invalid drain budget")
+        with self._lock:
+            count=total=0
+            for raw in self._messages[:maximum]:
+                if total+len(raw)>max_bytes:
+                    break
+                total+=len(raw);count+=1
+            rows=tuple(self._messages[:count])
+            del self._messages[:count]
+        return tuple(BytesParser(policy=policy.default).parsebytes(raw) for raw in rows)
 
 
 def fake_message_header(message,name):
