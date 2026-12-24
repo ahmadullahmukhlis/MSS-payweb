@@ -27,11 +27,13 @@ def delivery_timeout(seconds):
 async def deliver_one(name,channel,recipient,message,*,seconds=15):
     timeout=delivery_timeout(seconds)
     try:
-        async with asyncio.timeout(timeout):
+        timer=asyncio.timeout(timeout)
+        async with timer:
             result=channel(recipient,message)
             if not inspect.isawaitable(result):raise TypeError("Async channel required")
             accepted=await result
-            return AsyncDelivery(name,accepted is True,None if accepted is True else "Rejected")
+        if timer.expired():return AsyncDelivery(name,False,"DeadlineOutcomeUnknown")
+        return AsyncDelivery(name,accepted is True,None if accepted is True else "Rejected")
     except Exception as exc:
         return AsyncDelivery(name,False,type(exc).__name__)
 
@@ -54,20 +56,22 @@ async def async_fanout(channels,recipient,message,*,selected=None,seconds=15,con
         async with sem:
             started.add(name)
             results[name]=await deliver_one(name,registry[name],recipient,message,seconds=seconds)
-    tasks=[asyncio.create_task(run(n)) for n in names]
+    tasks={asyncio.create_task(run(n)):n for n in names}
+    expired=set()
     if not tasks:return ()
     try:
         if deadline is None:
             await asyncio.gather(*tasks)
         else:
-            done,_=await asyncio.wait(tasks,timeout=deadline)
+            done,pending=await asyncio.wait(tasks,timeout=deadline)
+            expired={tasks[t] for t in pending}
             for task in done:task.result()
     finally:
         for task in tasks:
             if not task.done():task.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
-    return tuple(results.get(n,AsyncDelivery(n,False,
-        "DeadlineOutcomeUnknown" if n in started else "DeadlineNotStarted")) for n in names)
+    return tuple(results[n] if n in results and n not in expired else AsyncDelivery(n,False,
+        "DeadlineOutcomeUnknown" if n in started else "DeadlineNotStarted") for n in names)
 
 
 def accepted(results):
@@ -87,8 +91,11 @@ async def async_retry(channels,recipient,message,previous,*,retry_errors,**optio
     return tuple(by_name.get(r.channel,r) for r in previous)
 
 async def deliver_required(channels,recipient,message,*,required,**options):
-    required=selected_channels(channel_registry(channels),required)
-    results=await async_fanout(channels,recipient,message,**options)
+    registry=channel_registry(channels)
+    required=selected_channels(registry,required)
+    selected=selected_channels(registry,options.pop("selected",None))
+    if not set(required)<=set(selected):raise ValueError("Required channel not selected")
+    results=await async_fanout(registry,recipient,message,selected=selected,**options)
     if not set(required)<=set(accepted(results)):raise RuntimeError("Required notification channel failed")
     return results
 
@@ -151,3 +158,16 @@ async def retry_async_checked(channels,recipient,message,previous,*,actor,author
     updates=await async_fanout(registry,recipient,message,selected=names,**options)
     by_name={r.channel:r for r in updates}
     return {"outcomes":tuple(by_name.get(r.channel,r) for r in rows),"plan":plan}
+
+
+async def authorized_async_fanout(channels,recipient,message,*,actor,authorize,selected=None,**options):
+    """Authorize the entire channel selection before initiating delivery."""
+    from starlette.concurrency import run_in_threadpool
+    registry=channel_registry(channels)
+    names=selected_channels(registry,selected)
+    if actor is None or not callable(authorize):raise PermissionError("Delivery denied")
+    for name in names:
+        result=await authorize(actor,recipient,name) if inspect.iscoroutinefunction(authorize) else await run_in_threadpool(authorize,actor,recipient,name)
+        if inspect.isawaitable(result):result=await result
+        if result is not True:raise PermissionError("Delivery denied")
+    return await async_fanout(registry,recipient,message,selected=names,**options)
