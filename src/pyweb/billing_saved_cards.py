@@ -40,6 +40,21 @@ class SavedCards(IntentBilling):
             seen.add(method);result.append(self._card(row,customer,method))
         return {"data":result,"next_after":result[-1]["id"] if more else None}
 
+    def default_card(self,principal,customer):
+        """Read the customer default without returning provider account metadata."""
+        self._permit(principal,customer,"card:read")
+        account=self._call("GET","/customers/"+customer)
+        if account.get("id")!=customer or account.get("deleted") is True:
+            raise PermissionError("Customer ownership mismatch")
+        settings=account.get("invoice_settings")
+        if not isinstance(settings,dict) or "default_payment_method" not in settings:
+            raise BillingError("Invalid customer response")
+        method=settings["default_payment_method"]
+        if method is None:return None
+        if not isinstance(method,str):
+            raise BillingError("Invalid default payment method")
+        return self._card(self._owned("/payment_methods",method,"pm",customer),customer,method)
+
     def detach(self,principal,customer,method,*,request_id):
         self._permit(principal,customer,"card:detach")
         self._card(self._owned("/payment_methods",method,"pm",customer),customer,method)
@@ -155,3 +170,14 @@ def card_inventory_report(billing,principal,customer,*,year,month,warning_months
 def require_complete_cards(report):
     if report.get("complete") is not True:raise ValueError("Card inventory incomplete")
     return report
+
+
+def default_card_report(billing,principal,customer,*,year,month,warning_months=2):
+    if not isinstance(billing,SavedCards):raise TypeError("Saved cards service required")
+    validate_month(year,month)
+    if type(warning_months) is not int or not 0<=warning_months<=24:
+        raise ValueError("Invalid warning window")
+    row=billing.default_card(principal,customer)
+    if row is None:return {"configured":False,"card":None,"status":"missing"}
+    card=expiry_metadata(row,year=year,month=month,warning_months=warning_months)
+    return {"configured":True,"card":card,"status":card["status"]}
