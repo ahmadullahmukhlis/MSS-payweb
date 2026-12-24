@@ -1,4 +1,5 @@
 import time
+from .orm_tools import sync_call
 from sqlalchemy import String,Integer,delete,select,update
 from sqlalchemy.orm import Mapped,mapped_column
 from sqlalchemy.exc import IntegrityError
@@ -16,7 +17,7 @@ class Presence:
         self.db,self.authorize,self.clock=db,authorize,clock
     def join(self,user,channel,connection,subject,*,ttl=60):
         if user is None or not all(isinstance(v,str) and 1<=len(v)<=n for v,n in ((channel,160),(connection,64),(subject,160))) or type(ttl) is not int or not 1<=ttl<=300:raise ValueError("Invalid membership")
-        if self.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+        if sync_call(self.authorize,user,channel,subject) is not True:raise PermissionError("Presence denied")
         for attempt in range(2):
             try:
                 with self.db.transaction() as s:
@@ -34,7 +35,7 @@ class Presence:
         """Refresh only a live membership owned by this authenticated subject."""
         if user is None or not all(isinstance(v,str) and 1<=len(v)<=n for v,n in ((channel,160),(connection,64),(subject,160))) or type(ttl) is not int or not 1<=ttl<=300:
             raise ValueError("Invalid membership")
-        if self.authorize(user,channel,subject) is not True:
+        if sync_call(self.authorize,user,channel,subject) is not True:
             raise PermissionError("Presence denied")
         now=int(self.clock())
         with self.db.transaction() as s:
@@ -45,7 +46,7 @@ class Presence:
     def leave(self,channel,connection,subject):
         with self.db.transaction() as s:return s.execute(delete(PresenceMember).where(PresenceMember.channel==channel,PresenceMember.connection==connection,PresenceMember.subject==subject)).rowcount==1
     def members(self,user,channel,subject,*,limit=100):
-        if user is None or self.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+        if user is None or sync_call(self.authorize,user,channel,subject) is not True:raise PermissionError("Presence denied")
         if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid limit")
         with self.db.transaction() as s:return list(s.scalars(select(PresenceMember.subject).where(PresenceMember.channel==channel,PresenceMember.expires>int(self.clock())).distinct().order_by(PresenceMember.subject).limit(limit)))
     def prune(self):
@@ -57,7 +58,7 @@ class Presence:
         return channel,connection,subject,ttl
 
     def require_authorized(self,user,channel,subject):
-        if user is None or not isinstance(channel,str) or not 1<=len(channel)<=160 or not isinstance(subject,str) or not 1<=len(subject)<=160 or self.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+        if user is None or not isinstance(channel,str) or not 1<=len(channel)<=160 or not isinstance(subject,str) or not 1<=len(subject)<=160 or sync_call(self.authorize,user,channel,subject) is not True:raise PermissionError("Presence denied")
         return True
 
     def leave_authorized(self,user,channel,connection,subject):
@@ -121,7 +122,7 @@ def validate_membership(channel,connection,subject,ttl=60):
     return channel,connection,subject,ttl
 
 def require_membership_access(presence,user,channel,subject):
-    if user is None or presence.authorize(user,channel,subject) is not True:raise PermissionError("Presence denied")
+    if user is None or sync_call(presence.authorize,user,channel,subject) is not True:raise PermissionError("Presence denied")
     return True
 
 def join_checked(presence,user,channel,connection,subject,*,ttl=60):
@@ -277,3 +278,53 @@ def presence_leave_selection(presence,user,channel,subject,connections,*,confirm
     rows=presence_page_connection_selection(channel,subject,connections);require_membership_access(presence,user,channel,subject)
     if confirmed is not True:raise PermissionError('Confirmation required')
     with presence.db.transaction() as s:return s.execute(delete(PresenceMember).where(PresenceMember.channel==channel,PresenceMember.subject==subject,PresenceMember.connection.in_(rows))).rowcount
+
+
+def _presence_fleet_selection(presence,user,subject,entries,ttl=60):
+    if not isinstance(presence,Presence) or not isinstance(entries,(list,tuple)) or not 1<=len(entries)<=100:
+        raise ValueError("Invalid membership selection")
+    rows=[]
+    seen=set()
+    for row in entries:
+        if not isinstance(row,(list,tuple)) or len(row)!=2:
+            raise ValueError("Invalid membership entry")
+        channel,connection=row
+        validate_membership(channel,connection,subject,ttl)
+        key=(channel,connection)
+        if key in seen:
+            raise ValueError("Duplicate membership")
+        seen.add(key)
+        rows.append(key)
+    for channel in dict.fromkeys(channel for channel,_ in rows):
+        require_membership_access(presence,user,channel,subject)
+    return tuple(rows)
+
+def presence_renew_fleet(presence,user,subject,entries,*,ttl=60):
+    """Renew a complete selection under one transaction and one time snapshot."""
+    from sqlalchemy import tuple_
+    from .reverb_presence_retention import presence_retention_cutoff
+    rows=_presence_fleet_selection(presence,user,subject,entries,ttl)
+    now=presence_retention_cutoff(presence)
+    expires=now+ttl
+    if expires>=2**31:
+        raise ValueError("Invalid membership expiration")
+    with presence.db.transaction() as s:
+        count=s.execute(update(PresenceMember).where(
+            PresenceMember.subject==subject,PresenceMember.expires>now,
+            tuple_(PresenceMember.channel,PresenceMember.connection).in_(rows)
+        ).values(expires=expires)).rowcount
+        if count!=len(rows):
+            raise LookupError("Live membership selection unavailable")
+    return {"renewed":count,"expires":expires}
+
+def presence_leave_fleet(presence,user,subject,entries,*,confirmed=False):
+    from sqlalchemy import tuple_
+    if confirmed is not True:
+        raise PermissionError("Confirmation required")
+    rows=_presence_fleet_selection(presence,user,subject,entries)
+    with presence.db.transaction() as s:
+        count=s.execute(delete(PresenceMember).where(PresenceMember.subject==subject,
+            tuple_(PresenceMember.channel,PresenceMember.connection).in_(rows))).rowcount
+        if count!=len(rows):
+            raise LookupError("Membership selection unavailable")
+    return {"removed":count}
