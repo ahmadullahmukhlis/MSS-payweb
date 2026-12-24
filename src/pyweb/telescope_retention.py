@@ -8,7 +8,7 @@ def prune_batch(db, *, days=7, limit=500, now=None):
     if type(days) is not int or not 1<=days<=365 or type(limit) is not int or not 1<=limit<=1000:
         raise ValueError("Invalid retention batch")
     end=int(time.time()) if now is None else now
-    if type(end) is not int or end<0:
+    if type(end) is not int or not 0<=end<2**63:
         raise ValueError("Invalid time")
     cutoff=end-days*86400
     counts={}
@@ -21,7 +21,7 @@ def prune_batch(db, *, days=7, limit=500, now=None):
     return {"deleted":counts,"more":more,"cutoff":cutoff}
 
 def retention_cutoff(days,now):
-    if type(days) is not int or not 1<=days<=365 or type(now) is not int or now<0:raise ValueError('Invalid retention policy')
+    if type(days) is not int or not 1<=days<=365 or type(now) is not int or not 0<=now<2**63:raise ValueError('Invalid retention policy')
     return now-days*86400
 
 def retention_models():
@@ -73,3 +73,62 @@ def retention_total(report):
 def retention_require_complete(report):
     if report['more']:raise RuntimeError('Retention batch budget exhausted')
     return report
+
+
+def _authorized_retention_plan(days,actor,authorize,*,now,limit,action):
+    from .orm_tools import sync_call
+    plan=retention_plan(days,now=now,limit=limit)
+    if actor is None or not callable(authorize) or any(
+        sync_call(authorize,actor,name,action,p["cutoff"]) is not True for name,p in plan.items()
+    ):
+        raise PermissionError("Retention denied")
+    return plan
+
+def _retention_selection(session,plan):
+    result={}
+    for name,p in plan.items():
+        model=retention_models()[name]
+        rows=session.execute(select(model.id,model.recorded).where(model.recorded<p["cutoff"])
+            .order_by(model.recorded,model.id).limit(p["limit"]+1)).all()
+        result[name]={"cutoff":p["cutoff"],"rows":[tuple(row) for row in rows[:p["limit"]]],
+                      "more":len(rows)>p["limit"]}
+    return result
+
+def _retention_digest(selection):
+    import hashlib,json
+    return hashlib.sha256(json.dumps(selection,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+def retention_confirmable_preview(db,days,*,actor,authorize,now,limit=500):
+    """Read the exact candidate identities without exposing them to callers."""
+    plan=_authorized_retention_plan(days,actor,authorize,now=now,limit=limit,action="preview")
+    with db.transaction() as session:
+        selection=_retention_selection(session,plan)
+    return {"digest":_retention_digest(selection),"tables":{
+        name:{"eligible":len(row["rows"]),"more":row["more"],"cutoff":row["cutoff"]}
+        for name,row in selection.items()}}
+
+def retention_confirmed_apply(db,days,*,actor,authorize,now,expected,limit=500):
+    """Reject changed selections and roll back all tables on a row conflict.
+
+    Confirmation detects changes to the selected IDs and recorded timestamps;
+    it is not a signature and does not replace authorization.
+    """
+    import hmac,re
+    from sqlalchemy import tuple_
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):
+        raise ValueError("Invalid confirmation")
+    plan=_authorized_retention_plan(days,actor,authorize,now=now,limit=limit,action="delete")
+    with db.transaction() as session:
+        selection=_retention_selection(session,plan)
+        if not hmac.compare_digest(_retention_digest(selection),expected):
+            raise ValueError("Retention selection changed")
+        result={}
+        for name,row in selection.items():
+            model=retention_models()[name]
+            keys=row["rows"]
+            count=session.execute(delete(model).where(tuple_(model.id,model.recorded).in_(keys),
+                model.recorded<row["cutoff"])).rowcount if keys else 0
+            if count!=len(keys):
+                raise RuntimeError("Retention selection changed")
+            result[name]={"deleted":count,"more":row["more"],"cutoff":row["cutoff"]}
+    return result
