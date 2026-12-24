@@ -24,6 +24,7 @@ class AsyncCacheAside:
         self.backend=backend;self.max_keys=max_keys;self._locks={};self._loop=None;self._closed=False;self._hits=0;self._misses=0
         self.max_operations=max_operations;self.max_waiters_per_key=max_waiters_per_key
         self._operations=0;self._idle=asyncio.Event();self._idle.set();self._rejected=0
+        self._waiting={}
 
     def key_scope(self,key):
         key=_key(key)
@@ -39,16 +40,27 @@ class AsyncCacheAside:
                 if len(self._locks)>=self.max_keys:
                     self._rejected+=1;raise OverflowError('Cache key concurrency budget exceeded')
                 row=[asyncio.Lock(),0,None];self._locks[key]=row
-            if row[2] is asyncio.current_task():raise RuntimeError('Recursive cache operation')
+            owner=asyncio.current_task()
+            if row[2] is owner:raise RuntimeError('Recursive cache operation')
+            # Follow the current lock owners, not a stale snapshot of the wait graph.
+            # This detects direct cycles within this adapter and event loop.
+            target=row[2]
+            while target is not None:
+                if target is owner:raise RuntimeError('Cyclic cache lock dependency')
+                pending=self._waiting.get(target)
+                target=None if pending is None else pending[2]
             if row[1]>=self.max_waiters_per_key:
                 self._rejected+=1;raise OverflowError('Cache key waiter budget exceeded')
             row[1]+=1;self._operations+=1;self._idle.clear()
+            self._waiting[owner]=row
             try:
                 async with row[0]:
-                    row[2]=asyncio.current_task()
+                    self._waiting.pop(owner,None)
+                    row[2]=owner
                     try:yield
                     finally:row[2]=None
             finally:
+                self._waiting.pop(owner,None)
                 row[1]-=1
                 if not row[1]:self._locks.pop(key,None)
                 self._operations-=1
