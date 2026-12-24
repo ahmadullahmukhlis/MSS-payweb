@@ -184,3 +184,90 @@ class DatabaseAssertions:
         stmt=select(*cols).where(*self._conditions({} if match is None else match)).group_by(*cols).having(func.count()>1).limit(1)
         if self.session.execute(stmt).first() is not None: raise AssertionError('Duplicate composite values')
         return self
+
+    def assert_sum_between(self,column,minimum,maximum,match=None):
+        if minimum>maximum:raise ValueError("Invalid interval")
+        value=self.session.scalar(select(func.sum(self._column(column))).where(
+            *self._conditions({} if match is None else match)))
+        if value is None or not minimum<=value<=maximum:raise AssertionError("Sum outside interval")
+        return self
+
+    def assert_any_null(self,column,match=None):
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),self._column(column).is_(None))
+        if not self.session.scalar(stmt):raise AssertionError("Expected null value")
+        return self
+
+    def assert_count_where_in(self,column,values,expected,match=None):
+        if type(expected) is not int or expected<0 or not isinstance(values,(tuple,list)) or len(values)>1000 or None in values:
+            raise ValueError("Invalid count contract")
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),self._column(column).in_(values))
+        if self.session.scalar(stmt)!=expected:raise AssertionError("Unexpected matching count")
+        return self
+
+    def assert_all_in(self,column,values,match=None):
+        from sqlalchemy import or_
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or None in values:
+            raise ValueError("Invalid allowed values")
+        col=self._column(column)
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),or_(col.is_(None),col.not_in(values)))
+        if self.session.scalar(stmt):raise AssertionError("Unexpected value outside selection")
+        return self
+
+    def assert_group_sums(self,group,column,expected,match=None):
+        if not isinstance(expected,dict) or len(expected)>10000:raise ValueError("Invalid group contract")
+        key=self._column(group)
+        stmt=select(key,func.sum(self._column(column))).where(
+            *self._conditions({} if match is None else match)).group_by(key).limit(len(expected)+1)
+        if dict(self.session.execute(stmt).all())!=expected:raise AssertionError("Unexpected group sums")
+        return self
+
+    def assert_group_distinct_counts(self,group,column,expected,match=None):
+        if not isinstance(expected,dict) or len(expected)>10000 or any(
+            type(v) is not int or v<0 for v in expected.values()):raise ValueError("Invalid group contract")
+        key=self._column(group)
+        stmt=select(key,func.count(self._column(column).distinct())).where(
+            *self._conditions({} if match is None else match)).group_by(key).limit(len(expected)+1)
+        if dict(self.session.execute(stmt).all())!=expected:raise AssertionError("Unexpected group distinct counts")
+        return self
+
+    def assert_columns_equal(self,left,right,match=None):
+        a,b=self._column(left),self._column(right)
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),a.is_distinct_from(b))
+        if self.session.scalar(stmt):raise AssertionError("Unequal column values")
+        return self
+
+    def assert_columns_different(self,left,right,match=None):
+        a,b=self._column(left),self._column(right)
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),a.is_not_distinct_from(b))
+        if self.session.scalar(stmt):raise AssertionError("Equal column values")
+        return self
+
+    def assert_no_orphans(self,column,parent_model,parent_column,match=None,*,allow_null=True):
+        from sqlalchemy import exists,or_,and_
+        from sqlalchemy.orm import aliased
+        if type(allow_null) is not bool:raise ValueError("Invalid null policy")
+        mapper=inspect(parent_model)
+        if mapper.persist_selectable is not mapper.local_table or parent_column not in mapper.column_attrs:
+            raise ValueError("Invalid parent column")
+        parent=aliased(parent_model)
+        col=self._column(column)
+        absent=~exists(select(1).select_from(parent).where(getattr(parent,parent_column)==col))
+        condition=and_(col.is_not(None),absent) if allow_null else or_(col.is_(None),absent)
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions({} if match is None else match),condition)
+        if self.session.scalar(stmt):raise AssertionError("Orphaned database row")
+        return self
+
+    def assert_active_count(self,expected,match=None):
+        if type(expected) is not int or expected<0:raise ValueError("Invalid row count")
+        match={} if match is None else match
+        if not isinstance(match,Mapping) or "deleted_at" in match:raise ValueError("Reserved lifecycle field")
+        stmt=select(func.count()).select_from(self.model).where(
+            *self._conditions(match),self._column("deleted_at").is_(None))
+        if self.session.scalar(stmt)!=expected:raise AssertionError("Unexpected active count")
+        return self
