@@ -4,8 +4,7 @@ import re
 class Pages:
     def __init__(self,inertia,names):
         self.inertia=inertia
-        self.names=frozenset(names)
-        if not self.names or any(not isinstance(n,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",n) for n in self.names):raise ValueError("Invalid component names")
+        self.names=frozenset(validate_names(names))
     def render(self,request,name,props=None,**options):
         if name not in self.names:raise ValueError("Unregistered page")
         return self.inertia.render(request,name,props,**options)
@@ -53,7 +52,8 @@ def extend_pages(pages,names):
 
 def render_authorized(pages,request,name,props=None,*,authorize,**options):
     require_component(pages,name)
-    if not callable(authorize) or authorize(request,name) is not True:
+    from .orm_tools import sync_call
+    if not callable(authorize) or sync_call(authorize,request,name) is not True:
         raise PermissionError("Page denied")
     return pages.render(request,name,props,**options)
 
@@ -86,11 +86,14 @@ def page_route_render(pages,routes,route,request,props,*,authorize,**options):
 
 def page_route_loader(pages,routes,route,loader,authorize):
     from .orm_tools import sync_call
-    name=page_route_component(pages,routes,route)
+    contract=page_route_contract(pages,routes)[route]
+    name,required=contract["component"],frozenset(contract["required"])
     if not callable(loader) or not callable(authorize):raise TypeError("Expected callbacks")
     def endpoint(request):
         if sync_call(authorize,request,name) is not True:raise PermissionError("Page denied")
-        return pages.render(request,name,page_route_props(pages,routes,route,sync_call(loader,request)))
+        props=sync_call(loader,request)
+        if not isinstance(props,dict) or not required<=props.keys():raise ValueError('Required prop missing')
+        return pages.render(request,name,dict(props))
     return endpoint
 
 def page_route_inventory(pages,routes):
