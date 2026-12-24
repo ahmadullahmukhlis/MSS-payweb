@@ -4,6 +4,8 @@ from math import isfinite
 class RequestTiming:
     def __init__(self,app,*,observe,clock=time.monotonic):
         if not callable(app) or not callable(observe) or not callable(clock):raise TypeError("Expected callable timing configuration")
+        from inspect import iscoroutinefunction
+        if iscoroutinefunction(observe):raise TypeError("Expected synchronous timing observer")
         self.app,self.observe,self.clock=app,observe,clock
     def _stamp(self):
         try:
@@ -28,7 +30,8 @@ class RequestTiming:
                     elapsed=max(0,end-start)*1000
                     if isfinite(elapsed):
                         route=scope.get("route")
-                        self.observe({"method":scope.get("method"),"route":getattr(route,"path","unknown"),"status":status,"completed":completed,"elapsed_ms":elapsed})
+                        from .orm_tools import sync_call
+                        sync_call(self.observe,{"method":scope.get("method"),"route":getattr(route,"path","unknown"),"status":status,"completed":completed,"elapsed_ms":elapsed})
                 except Exception:pass
 
 def validate_observation(row):
@@ -75,15 +78,39 @@ def route_reports(rows):
 class TimingRecorder:
     def __init__(self,limit=1000):
         from collections import deque
-        if type(limit) is not int or not 1<=limit<=10000:raise ValueError("Invalid recorder limit")
+        from threading import RLock
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid recorder limit")
         self.rows=deque(maxlen=limit)
         self.dropped=0
+        self._lock=RLock()
+
     def __call__(self,row):
-        validated=dict(validate_observation(row))
-        if len(self.rows)==self.rows.maxlen:self.dropped+=1
-        self.rows.append(validated)
+        valid=validate_observation(row)
+        validated={k:valid.get(k) for k in ("method","route","status","completed","elapsed_ms")}
+        if len(validated["route"])>512 or validated["method"] is not None and len(validated["method"])>32:
+            raise ValueError("Metric label too long")
+        with self._lock:
+            if len(self.rows)==self.rows.maxlen:
+                self.dropped+=1
+            self.rows.append(validated)
+
+    def snapshot(self):
+        with self._lock:
+            return tuple(dict(row) for row in self.rows)
+
+    def drain(self):
+        with self._lock:
+            result={"rows":self.snapshot(),"dropped":self.dropped}
+            self.rows.clear()
+            self.dropped=0
+            return result
+
     def report(self):
-        return {**timing_report(tuple(self.rows)),"dropped":self.dropped}
+        with self._lock:
+            rows=self.snapshot()
+            dropped=self.dropped
+        return {**timing_report(rows),"dropped":dropped}
 
 def completed_observations(rows):
     return tuple(r for r in validate_observations(rows) if r["completed"])
@@ -124,15 +151,16 @@ def timing_histogram(rows,bounds):
     return tuple(zip((*bounds,None),counts))
 
 def recorder_snapshot(recorder):
-    if not isinstance(recorder,TimingRecorder): raise TypeError("Expected recorder")
-    return tuple(dict(r) for r in recorder.rows)
+    if not isinstance(recorder,TimingRecorder):
+        raise TypeError("Expected recorder")
+    return recorder.snapshot()
+
 
 def recorder_drain(recorder):
-    rows=recorder_snapshot(recorder)
-    dropped=recorder.dropped
-    recorder.rows.clear()
-    recorder.dropped=0
-    return {"rows":rows,"dropped":dropped}
+    if not isinstance(recorder,TimingRecorder):
+        raise TypeError("Expected recorder")
+    return recorder.drain()
+
 
 class RollingRequestMetrics:
     """Bounded in-process timing observations using a monotonic clock."""
