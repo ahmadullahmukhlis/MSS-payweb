@@ -193,7 +193,7 @@ mss-workspace .mss-dt-filter-head,mss-workspace .mss-dt-filter-footer{display:fl
 mss-workspace .mss-dt-field{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;font-size:12px;color:var(--dt-text)}
 mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:34px;height:34px;padding:5px 8px;background:var(--dt-bg);color:var(--dt-text);border:1px solid var(--dt-border);border-radius:5px;font-size:12px}
 mss-workspace .mss-dt-filter-footer{justify-content:flex-end;border-top:1px solid var(--dt-border)}
-mss-workspace .mss-dt-filter :is(header,footer) button{min-height:34px;padding:6px 12px;border:1px solid var(--dt-border);border-radius:5px;background:var(--dt-bg);color:var(--dt-text)}
+mss-workspace .mss-dt-filter :is(.mss-dt-filter-head,.mss-dt-filter-footer) button{min-height:34px;padding:6px 12px;border:1px solid var(--dt-border);border-radius:5px;background:var(--dt-bg);color:var(--dt-text)}
 mss-workspace .mss-dt-filter button.mss-dt-primary{background:#153e75;color:#fff;border-color:#153e75}
 mss-workspace .mss-dt-page-size{display:flex;align-items:center;gap:6px;margin:0;color:var(--dt-muted);font-size:11px}
 mss-workspace .mss-dt-page-size select{width:auto;min-height:26px;height:26px;font-size:11px}
@@ -206,3 +206,11 @@ mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){height:28px;m
 mss-workspace .mss-dt-controls button.mss-dt-reset:not(:disabled){color:var(--dt-accent);border-color:var(--dt-accent);cursor:pointer}
 mss-workspace .mss-dt-controls button.mss-dt-reset:disabled{opacity:.45;cursor:not-allowed}
 @media(pointer:coarse){mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){height:40px;min-height:40px;font-size:14px}}
+
+/* Filter overlays must not inherit starter hero/header branding or layout. */
+mss-workspace dialog.mss-dt-filter > .mss-dt-filter-head{display:flex;flex-direction:row;align-items:center;justify-content:space-between;flex:0 0 auto;min-height:0;height:auto;grid-row:auto;padding:8px 12px;background:var(--dt-bg,#fff);color:var(--dt-text,#334155);text-align:start}
+mss-workspace dialog.mss-dt-filter > .mss-dt-filter-head::before,mss-workspace dialog.mss-dt-filter > .mss-dt-filter-head::after{content:none!important;display:none!important;background:none!important}
+mss-workspace .mss-dt-filter-head h3{font-size:14px;line-height:20px;margin:0;font-weight:600}
+mss-workspace dialog.mss-dt-filter .mss-dt-filter-head button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;min-height:26px;padding:0;margin:0;flex:0 0 26px;font-size:18px;line-height:1}
+mss-workspace .mss-dt-filter-body{padding:12px}
+mss-workspace .mss-dt-filter-footer{padding:8px 12px;flex:0 0 auto}
