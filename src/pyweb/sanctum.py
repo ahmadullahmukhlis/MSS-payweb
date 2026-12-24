@@ -72,6 +72,42 @@ class ScopedTokens:
                 abilities=json.dumps(sorted(values)), expires=min(now+ttl,parent.expires)))
         return {"id": identity, "token": raw}
 
+    def rotate(self,owner,parent_token,identity,abilities,*,ttl=3600):
+        """Replace a live token under its original parent, without widening
+        its authority or extending its original expiration.
+        """
+        if type(owner) is not int or owner<=0:
+            raise PermissionError("Invalid owner")
+        if not isinstance(parent_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",parent_token):
+            raise PermissionError("Invalid parent credential")
+        if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):
+            raise ValueError("Invalid token identity")
+        if type(ttl) is not int or not 1<=ttl<=86400:
+            raise ValueError("Invalid token lifetime")
+        requested=_ability_set(abilities)
+        parent_digest=digest(parent_token)
+        now=int(time.time())
+        with self.db.transaction() as session:
+            parent=session.get(Token,parent_digest)
+            old=session.get(ScopedToken,identity)
+            if (parent is None or parent.user_id!=owner or parent.expires<=now
+                    or old is None or old.parent!=parent_digest or old.expires<=now):
+                raise PermissionError("Token unavailable")
+            if not requested<=_stored_abilities(old.abilities,self.allowed):
+                raise PermissionError("Ability not allowed")
+            expires=min(old.expires,parent.expires,now+ttl)
+            raw="pat_"+secrets.token_urlsafe(32)
+            new_id=secrets.token_hex(16)
+            # Guard against another rotation or revocation of the selected row.
+            removed=session.execute(delete(ScopedToken).where(
+                ScopedToken.id==identity,ScopedToken.parent==parent_digest,
+                ScopedToken.expires==old.expires,ScopedToken.abilities==old.abilities))
+            if removed.rowcount!=1:
+                raise PermissionError("Token unavailable")
+            session.add(ScopedToken(id=new_id,digest=digest(raw),parent=parent_digest,
+                abilities=json.dumps(sorted(requested)),expires=expires))
+        return {"id":new_id,"token":raw}
+
     def revoke(self, owner, identity):
         if not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{32}", identity):
             raise ValueError("Invalid token identity")
