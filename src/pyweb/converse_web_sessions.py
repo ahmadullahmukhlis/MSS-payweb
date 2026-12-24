@@ -7,7 +7,7 @@ idempotent: queue retries can run it more than once. History is private data.
 import secrets
 import re
 from dataclasses import dataclass
-from sqlalchemy import String,Text,Integer,select,update,delete
+from sqlalchemy import String,Text,Integer,select,update,delete,tuple_
 from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import APIRouter,Depends,HTTPException,Response,Request
 from pydantic import BaseModel,ConfigDict,Field
@@ -131,6 +131,34 @@ class WebConversations:
             self._load(session,owner,identity)
             raise ConversationConflict("Conversation changed")
 
+    def inventory(self,owner,identities):
+        owner=_owner(owner)
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100:
+            raise ValueError("Invalid session inventory")
+        keys=tuple(_identity(i) for i in identities)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate session")
+        with self.queue.db.transaction() as session:
+            rows=session.execute(select(WebConversation.id,WebConversation.revision,
+                WebConversation.pending.is_not(None)).where(WebConversation.owner==owner,
+                WebConversation.id.in_(keys))).all()
+        found={i:{"id":i,"revision":revision,"pending":bool(pending)} for i,revision,pending in rows}
+        return {i:found.get(i) for i in keys}
+
+    def delete_batch(self,owner,changes):
+        """All selected revisions must match, including ownership."""
+        owner=_owner(owner)
+        if not isinstance(changes,dict) or not 1<=len(changes)<=100:
+            raise ValueError("Invalid session selection")
+        keys=tuple((_identity(i),revision) for i,revision in changes.items())
+        if any(type(revision) is not int or not 0<=revision<2**31 for _,revision in keys):
+            raise ValueError("Invalid revision")
+        with self.queue.db.transaction() as session:
+            stmt=delete(WebConversation).where(WebConversation.owner==owner,
+                tuple_(WebConversation.id,WebConversation.revision).in_(keys))
+            if session.execute(stmt.execution_options(synchronize_session=False)).rowcount!=len(keys):
+                raise ConversationConflict("Conversation selection changed")
+        return len(keys)
+
     def submit(self,owner,identity,text,*,revision):
         text=_message(text)
         if type(revision) is not int or not 0<=revision<2**31-2:
@@ -210,6 +238,15 @@ class RevisionInput(BaseModel):
     revision:int=Field(ge=0,lt=2**31-2)
 
 
+class SessionSelection(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    identities:list[str]=Field(min_length=1,max_length=100)
+
+class SessionDeletion(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    revisions:dict[str,int]=Field(min_length=1,max_length=100)
+
+
 def web_chat_router(service,current_user,owner_for,admit,authorize_mutation):
     if not isinstance(service,WebConversations) or not all(callable(v) for v in (current_user,owner_for,admit,authorize_mutation)):
         raise TypeError("Explicit web chat policies required")
@@ -245,6 +282,17 @@ def web_chat_router(service,current_user,owner_for,admit,authorize_mutation):
     def delete_session(identity:str,revision:int,request:Request,user=Depends(current_user)):
         operation(lambda:service.delete(allow(request,user),identity,revision=revision))
         return Response(status_code=204,headers=private)
+
+    @router.post("/sessions/inventory")
+    def inventory(data:SessionSelection,response:Response,user=Depends(current_user)):
+        response.headers.update(private)
+        return operation(lambda:service.inventory(owner(user),data.identities))
+
+    @router.post("/sessions/delete-batch")
+    def delete_batch(data:SessionDeletion,request:Request,response:Response,user=Depends(current_user)):
+        response.headers.update(private)
+        who=allow(request,user)
+        return {"deleted":operation(lambda:service.delete_batch(who,data.revisions))}
 
     @router.get("/sessions/{identity}")
     def get(identity:str,response:Response,user=Depends(current_user)):
