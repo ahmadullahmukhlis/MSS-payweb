@@ -295,3 +295,74 @@ class AsyncLocalCache:
                     self._items[key]=(now+ttl,row[1])
                     self._items.move_to_end(key)
             return result
+
+
+    async def add_many(self, values, *, ttl=60):
+        """Insert every absent key together, or do not insert any."""
+        _ttl(ttl); self._check()
+        if not isinstance(values,Mapping) or not 1<=len(values)<=min(1000,self._max_items):
+            raise ValueError("Invalid batch")
+        rows=[(_key(k),self._encode(v)) for k,v in values.items()]
+        if sum(len(raw) for _,raw in rows)>self._max_bytes:
+            raise ValueError("Batch exceeds budget")
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            if any(k in self._items for k,_ in rows):
+                return False
+            for key,raw in rows:
+                self._write(key,raw,now+ttl)
+            return True
+
+    async def pull_many(self, keys, *, require_all=False):
+        """Consume selected entries, optionally requiring every key to exist."""
+        self._check()
+        if type(require_all) is not bool or not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=1000:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(k) for k in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            if require_all and any(k not in self._items for k in keys):
+                return None
+            result={k:json.loads(self._items[k][1]) for k in keys if k in self._items}
+            for key in result:
+                self._remove(key)
+            return result
+
+    async def increment_many(self, amounts, *, initial=0, ttl=60):
+        """Atomically adjust counters, preserving expiration for existing entries."""
+        _ttl(ttl); self._check()
+        if (not isinstance(amounts,Mapping) or not 1<=len(amounts)<=min(1000,self._max_items)
+                or type(initial) is not int or not -(2**63)<=initial<2**63):
+            raise ValueError("Invalid counter batch")
+        changes=tuple((_key(k),v) for k,v in amounts.items())
+        if any(type(v) is not int or not -(2**63)<=v<2**63 for _,v in changes):
+            raise ValueError("Invalid counter delta")
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            prepared=[]
+            for key,delta in changes:
+                row=self._items.get(key)
+                value=initial if row is None else json.loads(row[1])
+                if type(value) is not int:raise TypeError("Cache entry is not an integer counter")
+                value+=delta
+                if not -(2**63)<=value<2**63:raise OverflowError("Counter exceeds signed 64-bit range")
+                prepared.append((key,value,self._encode(value),now+ttl if row is None else row[0]))
+            if sum(len(raw) for _,_,raw,_ in prepared)>self._max_bytes:
+                raise ValueError("Counter batch exceeds budget")
+            for key,_,_,_ in prepared:
+                self._remove(key)
+            for key,_,raw,until in prepared:
+                self._write(key,raw,until)
+            return {key:value for key,value,_,_ in prepared}
+
+    async def peek_many(self, keys):
+        """Read live entries without changing their eviction order."""
+        self._check()
+        if not isinstance(keys,(list,tuple)) or len(keys)>1000:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(k) for k in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            return {k:json.loads(self._items[k][1]) for k in keys if k in self._items}
