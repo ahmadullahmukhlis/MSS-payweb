@@ -24,8 +24,8 @@ class AsyncHealthChecks:
         return self
     def remove(self,name):
         return self._checks.pop(probe_name(name),None) is not None
-    async def run_one(self,name):
-        callback,critical,timeout=self._checks[probe_name(name)]
+    async def _evaluate(self,spec):
+        callback,critical,timeout=spec
         try:
             async with asyncio.timeout(timeout):
                 result=callback()
@@ -33,28 +33,45 @@ class AsyncHealthChecks:
                 ok=await result is True
         except Exception:ok=False
         return {"ok":ok,"critical":critical}
-    async def run(self,names=None):
-        names=tuple(self._checks) if names is None else tuple(names)
+    async def run_one(self,name):
+        return await self._evaluate(self._checks[probe_name(name)])
+    async def run(self,names=None,*,deadline=None):
+        from itertools import islice
+        names=tuple(self._checks) if names is None else tuple(islice(names,101))
         if len(names)>100 or len(set(names))!=len(names) or any(n not in self._checks for n in names):raise ValueError("Invalid probe selection")
+        if deadline is not None:deadline=probe_timeout(deadline)
+        # Pin callbacks and criticality before yielding to any probe.
+        selected={name:self._checks[name] for name in names}
         sem=asyncio.Semaphore(self.concurrency)
-        async def check(name):
-            async with sem:return name,await self.run_one(name)
-        return dict(await asyncio.gather(*(check(n) for n in names)))
-    async def ready(self):
-        return all(r["ok"] for r in (await self.run()).values() if r["critical"])
-    async def response(self,*,detailed=False):
+        report={}
+        async def check(name,spec):
+            async with sem:
+                report[name]=await self._evaluate(spec)
+        tasks=[asyncio.create_task(check(name,spec)) for name,spec in selected.items()]
+        try:
+            if tasks:
+                await asyncio.wait(tasks,timeout=deadline)
+        finally:
+            for task in tasks:
+                if not task.done():task.cancel()
+            if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+        return {name:report.get(name,{"ok":False,"critical":spec[1]}) for name,spec in selected.items()}
+    async def ready(self,*,deadline=None):
+        return all(r["ok"] for r in (await self.run(deadline=deadline)).values() if r["critical"])
+    async def response(self,*,detailed=False,deadline=None):
         if type(detailed) is not bool:raise ValueError("Invalid detail policy")
-        report=await self.run()
+        report=await self.run(deadline=deadline)
         ok=all(r["ok"] for r in report.values() if r["critical"])
         body={"status":"ok" if ok else "unavailable"}
         if detailed:body["checks"]=report
         return JSONResponse(body,status_code=200 if ok else 503,headers={"Cache-Control":"no-store"})
-    def router(self,*,prefix="/health"):
+    def router(self,*,prefix="/health",deadline=None):
         from fastapi import APIRouter
         if not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+",prefix):raise ValueError("Invalid prefix")
+        if deadline is not None:deadline=probe_timeout(deadline)
         router=APIRouter(prefix=prefix)
         @router.get("/ready",include_in_schema=False)
-        async def ready():return await self.response()
+        async def ready():return await self.response(deadline=deadline)
         @router.get("/live",include_in_schema=False)
         async def live():return JSONResponse({"status":"ok"},headers={"Cache-Control":"no-store"})
         return router
