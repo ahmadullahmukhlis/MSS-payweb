@@ -60,16 +60,43 @@ def read_secret_at(root,name,*,maximum=65536,owner=None,encoding='utf-8'):
     finally: os.close(rootfd)
 
 def secret_file_inventory(root,names,*,maximum=65536,owner=None,max_total=1048576):
+    """Read a bounded inventory through one pinned directory descriptor.
+
+    The root's ancestors must be trusted. This is not an atomic snapshot
+    of file contents if another process modifies files in place.
+    """
+    import os
     from itertools import islice
     secret_size_limit(maximum);secret_size_limit(max_total)
-    if isinstance(names,(str,bytes)): raise ValueError('Invalid names')
+    if isinstance(names,(str,bytes)):raise ValueError('Invalid names')
     rows=tuple(islice(names,101))
-    if len(rows)>100 or any(not isinstance(n,str) for n in rows) or len(set(rows))!=len(rows): raise ValueError('Invalid names')
+    if len(rows)>100:raise ValueError('Invalid names')
+    for name in rows:secret_path_under_root(root,name)
+    if len(set(rows))!=len(rows):raise ValueError('Invalid names')
+    if owner is not None and (type(owner) is not int or owner<0):
+        raise ValueError('Invalid file owner')
+    if not rows:return {}
+    if not hasattr(os,'O_NOFOLLOW') or not hasattr(os,'O_DIRECTORY'):
+        raise NotImplementedError('Secure directory open unavailable')
+    rootfd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|getattr(os,'O_CLOEXEC',0))
     result={};remaining=max_total
-    for name in rows:
-        if remaining<=0: raise ValueError('Secret budget exceeded')
-        value=read_secret_at(root,name,maximum=min(maximum,remaining),owner=owner);remaining-=len(value.encode('utf-8'));result[name]=value
-    return result
+    try:
+        for name in rows:
+            if remaining<=0:raise ValueError('Secret budget exceeded')
+            limit=min(maximum,remaining)
+            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|getattr(os,'O_CLOEXEC',0),dir_fd=rootfd)
+            try:
+                before=secret_descriptor_policy(fd,maximum=limit,owner=owner)
+                with os.fdopen(os.dup(fd),'rb') as stream:data=stream.read(limit+1)
+                after=secret_descriptor_policy(fd,maximum=limit,owner=owner)
+                if (len(data)!=before.st_size or before.st_size!=after.st_size
+                        or before.st_mtime_ns!=after.st_mtime_ns or before.st_ctime_ns!=after.st_ctime_ns):
+                    raise RuntimeError('Secret file changed during read')
+                result[name]=secret_decode(data,maximum=limit)
+                remaining-=len(data)
+            finally:os.close(fd)
+        return result
+    finally:os.close(rootfd)
 
 def secret_require_length(value,*,minimum=1,maximum=65536):
     secret_size_limit(maximum)
