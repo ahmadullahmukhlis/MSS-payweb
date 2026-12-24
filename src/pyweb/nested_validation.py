@@ -2,6 +2,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 import re
+from itertools import islice
 from fastapi import HTTPException
 from .validation import Validator, ValidationError, Rule
 
@@ -33,14 +34,18 @@ class Each:
     max_items: int=100
 
 
-def _compile(node,depth=0):
+def _compile(node,depth=0,budget=None):
+    if budget is None:budget=[10000]
+    budget[0]-=1
+    if budget[0]<0:raise ValueError('Schema node budget exceeded')
     if depth>12:raise ValueError('Schema nesting limit exceeded')
     if not isinstance(node,(Field,Object,Each)):
         raise TypeError('Expected Field, Object or Each')
     if type(node.required) is not bool or type(node.nullable) is not bool:
         raise TypeError('Expected boolean field flags')
     if isinstance(node,Field):
-        rules=node.rules.split('|') if isinstance(node.rules,str) else tuple(node.rules)
+        rules=node.rules.split('|',100) if isinstance(node.rules,str) else tuple(islice(node.rules,101))
+        if len(rules)>100:raise ValueError('Schema rule budget exceeded')
         if any(rule in ('required','sometimes','nullable') for rule in rules):
             raise ValueError('Use Field required/nullable flags instead')
         return ('field',node.required,node.nullable,Validator({'value':rules}))
@@ -50,24 +55,28 @@ def _compile(node,depth=0):
         fields={}
         for name,child in node.fields.items():
             if not isinstance(name,str) or not NAME.fullmatch(name):raise ValueError('Invalid schema field')
-            fields[name]=_compile(child,depth+1)
+            fields[name]=_compile(child,depth+1,budget)
         return ('object',node.required,node.nullable,(fields,node.reject_unknown))
     if (type(node.min_items) is not int or type(node.max_items) is not int or
         not 0<=node.min_items<=node.max_items<=1000):
         raise ValueError('Invalid array length constraints')
-    return ('array',node.required,node.nullable,(_compile(node.item,depth+1),node.min_items,node.max_items))
+    return ('array',node.required,node.nullable,(_compile(node.item,depth+1,budget),node.min_items,node.max_items))
 
 
 class NestedValidator:
-    def __init__(self,schema,*,max_nodes=5000,max_errors=100,messages=None):
+    def __init__(self,schema,*,max_nodes=5000,max_errors=100,messages=None,max_schema_nodes=10000):
         if not isinstance(schema,Object):raise TypeError('Root must be an Object schema')
         if type(max_nodes) is not int or not 1<=max_nodes<=100000:
             raise ValueError('Invalid node budget')
         if type(max_errors) is not int or not 1<=max_errors<=1000:
             raise ValueError('Invalid error budget')
-        self.schema=_compile(schema)
+        if type(max_schema_nodes) is not int or not 1<=max_schema_nodes<=100000:
+            raise ValueError('Invalid schema node budget')
+        self.schema=_compile(schema,budget=[max_schema_nodes])
         self.max_nodes=max_nodes
         self.max_errors=max_errors
+        if messages is not None and (not isinstance(messages,Mapping) or len(messages)>1000):
+            raise ValueError('Invalid custom message inventory')
         self.messages=dict(messages or {})
         for path,message in self.messages.items():
             if not isinstance(path,str) or len(path)>1024 or not isinstance(message,str) or not 1<=len(message)<=512:
