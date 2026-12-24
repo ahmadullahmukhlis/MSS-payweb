@@ -2,7 +2,7 @@
 import time
 from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
-from sqlalchemy import delete,select
+from sqlalchemy import delete,select,or_
 from .live_components import Instance,IDENT,SAFE,fail
 
 class ReleaseInput(BaseModel):
@@ -56,11 +56,17 @@ def release_match(owner,entry,now):
     if not isinstance(owner,str) or not owner or type(now) is not int or now<0:raise ValueError('Invalid release scope')
     return (Instance.id==row['identity'],Instance.owner==owner,Instance.component==row['name'],Instance.expires>now,Instance.version==row['version'])
 
+def _release_identity(row):
+    from sqlalchemy import and_
+    return and_(Instance.id==row["identity"],Instance.component==row["name"],Instance.version==row["version"])
+
 def release_batch(components,user,entries):
     owner,rows=authorize_release_plan(components,user,entries);now=int(time.time())
     with components.db.transaction() as session:
-        for row in rows:
-            if session.execute(delete(Instance).where(*release_match(owner,row,now))).rowcount!=1:raise fail(409,'Instance unavailable or stale')
+        criteria=or_(*( _release_identity(row) for row in rows))
+        deleted=session.execute(delete(Instance).where(Instance.owner==owner,Instance.expires>now,criteria))
+        if deleted.rowcount!=len(rows):
+            raise fail(409,'Instance unavailable or stale')
     return {'released':len(rows)}
 
 def release_confirmed_batch(components,user,entries,*,expected):
@@ -72,9 +78,9 @@ def release_confirmed_batch(components,user,entries,*,expected):
 def release_inventory(components,user,entries):
     owner,rows=authorize_release_plan(components,user,entries);now=int(time.time());result=[]
     with components.db.transaction() as session:
-        for row in rows:
-            present=session.scalar(select(Instance.id).where(*release_match(owner,row,now))) is not None
-            result.append({'identity':row['identity'],'ready':present})
+        criteria=or_(*(_release_identity(row) for row in rows))
+        present=set(session.scalars(select(Instance.id).where(Instance.owner==owner,Instance.expires>now,criteria)))
+        result=[{"identity":row["identity"],"ready":row["identity"] in present} for row in rows]
     return tuple(result)
 
 def release_require_ready(components,user,entries):
