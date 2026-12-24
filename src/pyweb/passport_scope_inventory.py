@@ -2,11 +2,12 @@
 import time,re
 from collections import Counter
 from sqlalchemy import select
+from .orm_tools import sync_call
 from .passport_machine import MachineCredentials,MachineGrant
 def scope_inventory(service,actor,client_id,authorize,*,limit=1000,now=None):
     if not isinstance(service,MachineCredentials) or not callable(authorize):raise TypeError("Credentials and policy required")
     if not isinstance(client_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",client_id):raise ValueError("Invalid client")
-    if actor is None or authorize(actor,client_id) is not True:raise PermissionError("Inventory denied")
+    if actor is None or sync_call(authorize,actor,client_id) is not True:raise PermissionError("Inventory denied")
     if client_id not in service.clients:raise ValueError("Unknown configured client")
     if type(limit) is not int or not 1<=limit<=5000:raise ValueError("Invalid inventory budget")
     stamp=int(time.time()) if now is None else now
@@ -62,3 +63,44 @@ def scope_inventory_report(row):
 def inspect_scope_capacity(service,actor,client_id,authorize,*,limits,**options):
     row=scope_inventory(service,actor,client_id,authorize,**options);require_scope_capacity(row,limits)
     return scope_inventory_report(row)
+
+
+def scope_inventory_batch(service,actor,client_ids,authorize,*,limit=5000,now=None):
+    """Read selected clients in one query under a shared active-grant budget."""
+    if not isinstance(service,MachineCredentials) or not callable(authorize):
+        raise TypeError("Credentials and policy required")
+    if (not isinstance(client_ids,(list,tuple)) or not 1<=len(client_ids)<=100
+            or any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",k) for k in client_ids)
+            or len(set(client_ids))!=len(client_ids)):
+        raise ValueError("Invalid client selection")
+    ids=tuple(client_ids)
+    if type(limit) is not int or not 1<=limit<=5000:
+        raise ValueError("Invalid inventory budget")
+    stamp=int(time.time()) if now is None else now
+    if type(stamp) is not int or not 0<=stamp<2**63:
+        raise ValueError("Invalid time")
+    if actor is None or any(sync_call(authorize,actor,k) is not True for k in ids):
+        raise PermissionError("Inventory denied")
+    if any(k not in service.clients for k in ids):
+        raise ValueError("Unknown configured client")
+    scopes={k:frozenset(service.clients[k].scopes) for k in ids}
+    result={k:{"client_id":k,"active_tokens":0,"scopes":dict.fromkeys(sorted(scopes[k]),0)} for k in ids}
+    with service.db.transaction() as session:
+        rows=session.execute(select(MachineGrant.client_id,MachineGrant.scopes).where(
+            MachineGrant.client_id.in_(ids),MachineGrant.expires>stamp).limit(limit+1)).all()
+    if len(rows)>limit:
+        raise ValueError("Inventory budget exceeded")
+    for key,value in rows:
+        if not isinstance(value,str) or len(value)>1024:
+            raise ValueError("Invalid grant")
+        row=result[key]
+        row["active_tokens"]+=1
+        for name in set(value.split())&scopes[key]:
+            row["scopes"][name]+=1
+    return result
+
+
+def scope_inventory_batch_report(service,actor,client_ids,authorize,**options):
+    rows=scope_inventory_batch(service,actor,client_ids,authorize,**options)
+    return {"clients":{k:scope_inventory_report(v) for k,v in rows.items()},
+            "active_tokens":sum(v["active_tokens"] for v in rows.values())}
