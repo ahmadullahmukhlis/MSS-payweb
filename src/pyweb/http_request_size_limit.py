@@ -42,9 +42,32 @@ def validate_body_budget(max_bytes):
     return max_bytes
 
 def content_length(headers):
-    values=[v for k,v in headers if k.lower()==b"content-length"]
-    if not values:return None
-    if len(values)!=1 or not values[0] or len(values[0])>20 or not values[0].isdigit():raise ValueError("Invalid Content-Length")
+    from itertools import islice
+    rows = tuple(islice(headers, 1025))
+    if len(rows) > 1024:
+        raise ValueError("Request header count exceeded")
+    values = []
+    transfer = []
+    size = 0
+    for row in rows:
+        if not isinstance(row, (tuple, list)) or len(row) != 2:
+            raise ValueError("Invalid request header pair")
+        name, value = row
+        if not isinstance(name, bytes) or not isinstance(value, bytes):
+            raise ValueError("Invalid request headers")
+        size += len(name) + len(value)
+        if size > 65536:
+            raise ValueError("Request header budget exceeded")
+        if name.lower() == b"content-length":
+            values.append(value)
+        elif name.lower() == b"transfer-encoding":
+            transfer.append(value)
+    if values and transfer:
+        raise ValueError("Conflicting request framing")
+    if not values:
+        return None
+    if len(values) != 1 or not 1 <= len(values[0]) <= 20 or not values[0].isdigit():
+        raise ValueError("Invalid Content-Length")
     return int(values[0])
 
 def declared_body_fits(headers,max_bytes):
@@ -66,8 +89,10 @@ async def collect_body(receive,*,max_bytes,max_messages=10000):
     body=bytearray()
     for _ in range(max_messages):
         message=await receive()
-        if message["type"]=="http.disconnect":return None
-        if message["type"]!="http.request":raise ValueError("Unexpected ASGI message")
+        if not isinstance(message, dict):raise ValueError("Invalid ASGI message")
+        if message.get("type")=="http.disconnect":return None
+        if message.get("type")!="http.request":raise ValueError("Unexpected ASGI message")
+        if type(message.get("more_body",False)) is not bool:raise ValueError("Invalid body continuation")
         chunk=message.get("body",b"")
         if not isinstance(chunk,bytes):raise ValueError("Invalid request body")
         if len(body)+len(chunk)>max_bytes:raise OverflowError("Request body too large")
@@ -93,9 +118,14 @@ def require_body_length(body,headers):
 
 async def read_checked_body(scope,receive,*,max_bytes,max_messages=10000):
     headers=scope.get("headers",[])
-    if not declared_body_fits(headers,max_bytes):raise OverflowError("Request body too large")
+    validate_body_budget(max_bytes)
+    validate_message_budget(max_messages)
+    declared=content_length(headers)
+    if declared is not None and declared>max_bytes:raise OverflowError("Request body too large")
     body=await collect_body(receive,max_bytes=max_bytes,max_messages=max_messages)
-    return None if body is None else require_body_length(body,headers)
+    if body is not None and declared is not None and len(body)!=declared:
+        raise ValueError("Content-Length mismatch")
+    return body
 
 class StrictRequestSizeLimit(RequestSizeLimit):
     def __init__(self,app,*,max_bytes=1048576,max_messages=10000):
@@ -106,9 +136,9 @@ class StrictRequestSizeLimit(RequestSizeLimit):
         if scope["type"]!="http":return await self.app(scope,receive,send)
         try:body=await read_checked_body(scope,receive,max_bytes=self.max_bytes,max_messages=self.max_messages)
         except OverflowError:
-            return await JSONResponse({"detail":"Request body too large"},status_code=413)(scope,receive,send)
+            return await JSONResponse({"detail":"Request body too large"},status_code=413,headers={"Cache-Control":"no-store"})(scope,receive,send)
         except ValueError:
-            return await JSONResponse({"detail":"Invalid request body"},status_code=400)(scope,receive,send)
+            return await JSONResponse({"detail":"Invalid request body"},status_code=400,headers={"Cache-Control":"no-store"})(scope,receive,send)
         if body is not None:return await self.app(scope,replay_body(body,receive),send)
 
 def validate_message_budget(value):
