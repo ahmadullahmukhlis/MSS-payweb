@@ -109,23 +109,35 @@ def query_schema_report(query,allowed,**options):
     return {**query_metrics(query),'status':status,'accepted':status is None}
 
 
+def _schema_config(allowed,options):
+    options=dict(options)
+    a,b,c=query_key_policy(allowed,required=options.pop("required",()),repeatable=options.pop("repeatable",()))
+    defaults={"max_bytes":8192,"max_fields":100,"max_key_bytes":256,"max_value_bytes":4096}
+    if not options.keys()<=defaults.keys():raise ValueError("Unknown query limit")
+    limits={**defaults,**options}
+    validate_query_budget(**limits)
+    return a,b,c,limits
+
+
 def query_schema_dependency(allowed,**options):
     from fastapi import Request,HTTPException
-    query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()))
+    a,b,c,limits=_schema_config(allowed,options)
     async def check(request:Request):
-        raw=request.scope.get('query_string',b'');status=query_schema_status(raw,allowed,**options)
-        if status:raise HTTPException(status,'Invalid query',headers={'Cache-Control':'no-store'})
-        return query_schema_values(raw,allowed,**options)
+        raw=request.scope.get("query_string",b"")
+        if len(raw)>limits["max_bytes"]:
+            raise HTTPException(414,"Invalid query",headers={"Cache-Control":"no-store"})
+        try:return query_schema_values(raw,a,required=b,repeatable=c,**limits)
+        except ValueError:raise HTTPException(400,"Invalid query",headers={"Cache-Control":"no-store"}) from None
     return check
 
 
 def query_schema_middleware(app,allowed,**options):
-    query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()))
+    a,b,c,limits=_schema_config(allowed,options)
     async def wrapped(scope,receive,send):
-        if scope.get('type')=='http':
-            status=query_schema_status(scope.get('query_string',b''),allowed,**options)
-            if status:return await PlainTextResponse('Invalid query',status_code=status,headers={'Cache-Control':'no-store'})(scope,receive,send)
-        await app(scope,receive,send)
+        if scope.get("type")=="http":
+            status=query_schema_status(scope.get("query_string",b""),a,required=b,repeatable=c,**limits)
+            if status:return await PlainTextResponse("Invalid query",status_code=status,headers={"Cache-Control":"no-store"})(scope,receive,send)
+        return await app(scope,receive,send)
     return wrapped
 
 
@@ -143,5 +155,5 @@ def query_schema_restrict(allowed,requested,*,required=()):
 
 
 def query_schema_factory(allowed,**options):
-    a,b,c=query_key_policy(allowed,required=options.get('required',()),repeatable=options.get('repeatable',()));limits={k:v for k,v in options.items() if k not in ('required','repeatable')}
+    a,b,c,limits=_schema_config(allowed,options)
     return lambda query:query_schema_values(query,a,required=b,repeatable=c,**limits)
