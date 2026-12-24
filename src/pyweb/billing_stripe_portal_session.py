@@ -3,25 +3,51 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter,Depends,HTTPException,Response
 class BillingPortal:
     def __init__(self,checkout,return_url):
-        parsed=urlsplit(return_url)
-        if parsed.scheme!="https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:raise ValueError("HTTPS return URL required")
+        from .billing_advanced import https_url
+        return_url=https_url(return_url)
         self.checkout,self.return_url=checkout,return_url
     def create(self,customer):
         if not isinstance(customer,str) or not re.fullmatch(r"cus_[A-Za-z0-9]{1,200}",customer):raise ValueError("Invalid customer")
-        response=self.checkout.client.post("https://api.stripe.com/v1/billing_portal/sessions",auth=(self.checkout.secret,""),data={"customer":customer,"return_url":self.return_url})
-        response.raise_for_status()
-        result=response.json()
-        url=result["url"]
-        parsed=urlsplit(url)
-        if parsed.scheme!="https" or parsed.hostname!="billing.stripe.com" or parsed.port not in (None,443) or parsed.username is not None or parsed.password is not None:raise ValueError("Unexpected portal origin")
-        return {"url":url}
+        from .billing_advanced import https_url,BillingError
+        from .http_json_body_strict import decode_strict_json
+        from .http_response_stream_budget import bounded_chunks
+        import httpx
+        try:
+            with self.checkout.client.stream("POST","https://api.stripe.com/v1/billing_portal/sessions",
+                    auth=(self.checkout.secret,""),data={"customer":customer,"return_url":self.return_url},
+                    headers={"Accept-Encoding":"identity","Accept":"application/json"},
+                    follow_redirects=False,timeout=20) as response:
+                response.raise_for_status()
+                codings=response.headers.get_list("content-encoding")
+                if codings and [v.strip().lower() for v in codings]!=["identity"]:
+                    raise ValueError("Unsupported encoding")
+                lengths=response.headers.get_list("content-length")
+                if len(lengths)>1 or lengths and (not lengths[0].isascii() or not lengths[0].isdecimal()
+                        or len(lengths[0])>10 or int(lengths[0])>65536):
+                    raise ValueError("Invalid response length")
+                if lengths and "transfer-encoding" in response.headers:raise ValueError("Ambiguous framing")
+                chunks=iter((response.content,)) if response.is_stream_consumed else response.iter_raw()
+                raw=b"".join(bounded_chunks(chunks,max_bytes=65536,max_chunks=4096))
+                if lengths and len(raw)!=int(lengths[0]):raise ValueError("Response length mismatch")
+            result=decode_strict_json(raw,max_bytes=65536)
+            if not isinstance(result,dict) or ("customer" in result and result["customer"]!=customer):
+                raise ValueError("Unexpected portal customer")
+            return {"url":https_url(result.get("url"),"billing.stripe.com")}
+        except (httpx.HTTPError,ValueError,TypeError,UnicodeError):
+            raise BillingError("Portal creation could not be confirmed") from None
+
 def portal_router(auth,portal,customer_for):
     router=APIRouter(prefix="/billing")
     @router.post("/portal")
     def create(response:Response,user=Depends(auth.current_user)):
-        customer=customer_for(user)
-        if not customer:raise HTTPException(404,"Billing customer unavailable")
-        result=portal.create(customer)
+        from .orm_tools import sync_call
+        from .billing_advanced import BillingError
+        private={"Cache-Control":"no-store"}
+        if user is None:raise HTTPException(401,"Authentication required",headers=private)
+        customer=sync_call(customer_for,user)
+        if not customer:raise HTTPException(404,"Billing customer unavailable",headers=private)
+        try:result=portal.create(customer)
+        except (BillingError,ValueError):raise HTTPException(502,"Billing service unavailable",headers=private) from None
         response.headers["Cache-Control"]="no-store"
         return result
     return router
