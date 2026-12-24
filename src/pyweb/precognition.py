@@ -9,8 +9,7 @@ from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from .validation import Validator, ValidationError
-from .http_json_body_strict import decode_strict_json, json_content_type
-from .http_request_size_limit import read_checked_body
+from .http_json_body_strict import strict_json_value
 
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,79}\Z')
 SAFE = {'Cache-Control': 'no-store', 'Vary': 'Precognition, Precognition-Validate-Only', 'Precognition': 'true'}
@@ -48,7 +47,9 @@ class LiveForm:
         return self.validator.validate_http(data)
 
     def valid_selection(self,fields):
-        return bool(fields) and len(fields)<=len(self.schema) and len(set(fields))==len(fields) and all(key in self.schema for key in fields)
+        return (isinstance(fields,(list,tuple)) and 1<=len(fields)<=len(self.schema)
+                and all(isinstance(key,str) and key in self.schema for key in fields)
+                and len(set(fields))==len(fields))
 
     def preview(self, data, fields):
         if not isinstance(data, dict) or any(key not in self.schema for key in data):
@@ -83,33 +84,11 @@ class LiveForm:
             if not self.valid_selection(fields):
                 raise HTTPException(400, 'Invalid field selection', headers=SAFE)
             try:
-                json_content_type(request)
+                data = await strict_json_value(request,max_bytes=max_bytes,
+                    max_messages=max_messages,timeout=intake_timeout)
+                await run_in_threadpool(self.preview,data,fields)
             except HTTPException as exc:
                 raise HTTPException(exc.status_code,exc.detail,headers=SAFE) from None
-            encodings = headers.getlist('content-encoding')
-            if encodings and [value.strip().lower() for value in encodings] != ['identity']:
-                raise HTTPException(415, 'Unsupported content encoding', headers=SAFE)
-            try:
-                async with asyncio.timeout(intake_timeout):
-                    cached=getattr(request,"_body",None)
-                    if cached is not None:
-                        async def receive_cached():
-                            return {"type":"http.request","body":cached,"more_body":False}
-                        receive=receive_cached
-                    elif getattr(request,"_stream_consumed",False):
-                        raise ValueError("Request stream already consumed")
-                    else:
-                        receive=request.receive
-                    raw = await read_checked_body(request.scope,receive,
-                            max_bytes=max_bytes,max_messages=max_messages)
-                if raw is None:
-                    raise ValueError('Disconnected')
-                data = decode_strict_json(raw,max_bytes=max_bytes)
-                await run_in_threadpool(self.preview, data, fields)
-            except TimeoutError:
-                raise HTTPException(408,'Preview intake timed out',headers=SAFE) from None
-            except OverflowError:
-                raise HTTPException(413,'Preview body too large',headers=SAFE) from None
             except ValidationError as exc:
                 return JSONResponse({'message': str(exc), 'errors': exc.errors}, status_code=422, headers=SAFE)
             except (ValueError, UnicodeError, RecursionError):
