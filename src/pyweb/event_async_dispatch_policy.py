@@ -163,3 +163,87 @@ def dependency_dispatch_require(results):
 
 async def dispatch_graph_required(listeners,payload,dependencies,**options):
     return dependency_dispatch_require(await dispatch_dependency_graph(listeners,payload,dependencies,**options))
+
+
+async def dispatch_graph_deadline(listeners,payload,dependencies,*,concurrency=4,seconds=30,
+                                  listener_seconds=None):
+    """Run independent async listeners as dependencies complete.
+
+    Overall deadline distinguishes never-started work from unknown outcomes.
+    Cancellation of a running listener cannot undo external side effects.
+    Listeners must cooperate with cancellation and must not block the loop.
+    """
+    from copy import deepcopy
+    rows=async_named_listener_inventory(listeners)
+    graph=listener_dependencies(rows,dependencies)
+    layers=listener_layers(rows,graph)
+    listener_timeout_policy(seconds)
+    if type(concurrency) is not int or not 1<=concurrency<=100 or any(
+        not inspect.iscoroutinefunction(fn) for fn in rows.values()):
+        raise ValueError("Invalid async dispatch policy")
+    limits={} if listener_seconds is None else listener_seconds
+    if not isinstance(limits,dict) or not limits.keys()<=rows.keys():
+        raise ValueError("Invalid listener deadline inventory")
+    limits={name:listener_timeout_policy(value) for name,value in limits.items()}
+    loop=asyncio.get_running_loop()
+    deadline=loop.time()+seconds
+    remaining=set(rows)
+    running={}
+    started=set()
+    results={}
+
+    async def invoke(name):
+        started.add(name)
+        end=min(deadline,loop.time()+limits.get(name,seconds))
+        timer=asyncio.timeout_at(end)
+        try:
+            async with timer:
+                value=await rows[name](deepcopy(payload))
+            if timer.expired() or loop.time()>=end:
+                return {"status":"unknown","reason":"deadline"}
+            return {"status":"ok","value":value}
+        except TimeoutError as exc:
+            if timer.expired() or loop.time()>=end:
+                return {"status":"unknown","reason":"deadline"}
+            return {"status":"failed","error_type":type(exc).__name__}
+        except Exception as exc:
+            return {"status":"failed","error_type":type(exc).__name__}
+
+    try:
+        while remaining or running:
+            if loop.time()>=deadline:break
+            # Propagate dependency failures before admitting independent work.
+            for layer in layers:
+                for name in layer:
+                    if name in remaining and any(
+                        dep in results and results[dep]["status"]!="ok" for dep in graph[name]):
+                        results[name]={"status":"skipped","reason":"dependency"}
+                        remaining.remove(name)
+            for name in rows:
+                if len(running)>=concurrency:break
+                if name in remaining and all(dep in results for dep in graph[name]):
+                    remaining.remove(name)
+                    running[asyncio.create_task(invoke(name))]=name
+            if not running:
+                break
+            done,_=await asyncio.wait(tuple(running),timeout=max(0,deadline-loop.time()),
+                                       return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                name=running.pop(task)
+                results[name]=({"status":"unknown","reason":"cancelled"} if task.cancelled()
+                               else task.result())
+            if not done:break
+        for task,name in running.items():
+            if task.done() and not task.cancelled():
+                results[name]=task.result()
+            else:
+                results[name]=({"status":"unknown","reason":"deadline"} if name in started
+                               else {"status":"not_started","reason":"deadline"})
+        for name in remaining:
+            results[name]={"status":"not_started","reason":"deadline"}
+        return {name:results[name] for name in rows}
+    finally:
+        for task in running:
+            if not task.done():task.cancel()
+        if running:
+            await asyncio.gather(*running,return_exceptions=True)
