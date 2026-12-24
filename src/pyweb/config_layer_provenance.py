@@ -50,7 +50,7 @@ def layer_conflicts(layers,protected):
 
 def resolve_protected(layers,protected):
     from itertools import islice
-    rows=tuple(islice(layers,101))
+    rows=layer_inventory(layers)
     if layer_conflicts(rows,protected): raise ValueError('Protected configuration overridden')
     return resolve_layers(rows)
 
@@ -82,7 +82,7 @@ def resolve_allowed(layers,allowed):
 
 def provenance_report(layers):
     from itertools import islice
-    rows=tuple(islice(layers,101));values,sources=resolve_layers(rows)
+    rows=layer_inventory(layers);values,sources=resolve_layers(rows)
     return {'keys':tuple(sorted(values)),'sources':sources,'overridden':overridden_keys(rows),'layers':tuple(n for n,_ in rows)}
 
 
@@ -114,7 +114,7 @@ def layer_required_sources(layers,required):
 
 def require_source_contract(layers,required):
     from itertools import islice
-    rows=tuple(islice(layers,101))
+    rows=layer_inventory(layers)
     if layer_required_sources(rows,required):raise ValueError('Required source missing')
     return resolve_layers(rows)
 
@@ -143,14 +143,19 @@ def source_history_violations(layers,allowed_sources):
 
 def resolve_strict_sources(layers,allowed_sources):
     from itertools import islice
-    rows=tuple(islice(layers,101))
+    rows=layer_inventory(layers)
     if source_history_violations(rows,allowed_sources) or layer_required_sources(rows,allowed_sources):raise ValueError('Source contract failed')
     return resolve_layers(rows)
 
 def layer_inventory(layers):
     from itertools import islice
-    rows=tuple(islice(layers,101));resolve_layers(rows)
-    return tuple((name,dict(values)) for name,values in rows)
+    rows=[]
+    for name,values in islice(layers,101):
+        if len(rows)>=100 or not isinstance(values,Mapping) or len(values)>10000:
+            raise ValueError("Invalid configuration layer inventory")
+        rows.append((name,dict(values)))
+    resolve_layers(rows)
+    return tuple(rows)
 
 def layer_validate_order(layers,expected):
     rows=layer_inventory(layers)
@@ -201,18 +206,18 @@ def layer_write_policy(policy):
 
 def layer_write_violations(layers,policy):
     from itertools import islice
-    rows=tuple(islice(layers,101));resolve_layers(rows);policy=layer_write_policy(policy)
+    rows=layer_inventory(layers);policy=layer_write_policy(policy)
     return {n:tuple(sorted(k for k in v if k not in policy.get(n,()))) for n,v in rows if n not in policy or not set(v)<=policy[n]}
 
 def layer_write_resolve(layers,policy):
     from itertools import islice
-    rows=tuple(islice(layers,101))
+    rows=layer_inventory(layers)
     if layer_write_violations(rows,policy):raise PermissionError("Layer writes denied")
     return resolve_layers(rows)
 
 def layer_write_report(layers,policy):
     from itertools import islice
-    rows=tuple(islice(layers,101));bad=layer_write_violations(rows,policy)
+    rows=layer_inventory(layers);bad=layer_write_violations(rows,policy)
     return {"ready":not bad,"violations":bad,"provenance":provenance_report(rows)}
 
 def layer_write_add(layers,name,values,policy):
@@ -238,14 +243,14 @@ def layer_write_remove(layers,name,policy):
 
 def layer_write_change_report(previous,current,policy):
     from itertools import islice
-    a,b=(tuple(islice(v,101)) for v in (previous,current))
+    a,b=(layer_inventory(v) for v in (previous,current))
     layer_write_resolve(a,policy);layer_write_resolve(b,policy)
     return {"sources":layer_source_changes(a,b),"values":layer_value_changes(a,b)}
 
 def layer_write_authorized(layers,policy,*,actor,authorize):
     from .orm_tools import sync_call
     from itertools import islice
-    rows=tuple(islice(layers,101));layer_write_resolve(rows,policy)
+    rows=layer_inventory(layers);layer_write_resolve(rows,policy)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n,k) is not True for n,v in rows for k in v):raise PermissionError("Layer denied")
     return resolve_layers(rows)
 
