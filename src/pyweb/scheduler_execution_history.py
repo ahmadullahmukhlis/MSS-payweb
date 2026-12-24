@@ -33,7 +33,8 @@ class ScheduleHistory:
             with self.db.transaction() as s:s.add(ScheduleExecution(id=identity,name=name,state="running",started=started))
             state="failed"
             try:
-                result=callback()
+                from .orm_tools import sync_call
+                result=sync_call(callback)
                 state="completed"
                 return result
             finally:
@@ -81,8 +82,19 @@ class ScheduleHistory:
 
     def stale_running(self,name,*,age_seconds,limit=50):
         if type(age_seconds) is not int or age_seconds<0:raise ValueError("Invalid age")
-        now=self._now()
-        return tuple(row for row in self.recent_by_state(name,"running",limit=limit) if now-row["started"]>=age_seconds)
+        self._name(name)
+        if type(limit) is not int or not 1<=limit<=200:
+            raise ValueError("Invalid history selection")
+        cutoff=self._now()-age_seconds
+        if cutoff<0:
+            return ()
+        stmt=select(ScheduleExecution).where(
+            ScheduleExecution.name==name,ScheduleExecution.state=="running",
+            ScheduleExecution.started<=cutoff
+        ).order_by(ScheduleExecution.started.desc(),ScheduleExecution.id).limit(limit)
+        with self.db.transaction() as session:
+            return tuple({"id":row.id,"state":row.state,"started":row.started,"finished":row.finished}
+                         for row in session.scalars(stmt))
 
     def recent_failures(self,name,limit=50):
         return self.recent_by_state(name,"failed",limit=limit)
