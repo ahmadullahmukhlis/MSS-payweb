@@ -12,8 +12,12 @@ def manifest(storage,names,*,max_bytes=104857600):
     for name in names:
         digest=hashlib.sha256();size=0
         with storage.open_read(name) as stream:
-            for chunk in iter(lambda:stream.read(65536),b""):
-                if not isinstance(chunk,bytes):raise TypeError("Expected byte stream")
+            while True:
+                requested=min(65536,max_bytes-total+1)
+                chunk=stream.read(requested)
+                if not isinstance(chunk,bytes) or len(chunk)>requested:
+                    raise ValueError("Invalid manifest stream read")
+                if not chunk:break
                 size+=len(chunk);total+=len(chunk)
                 if total>max_bytes:raise ValueError("Manifest byte budget exceeded")
                 digest.update(chunk)
@@ -123,3 +127,37 @@ def manifest_reuse_plan(previous,current):
 def manifest_reconcile_report(previous,current):
     changes=compare_manifests(previous,current)
     return {'changes':changes,'transfer_bytes':changed_bytes(previous,current),'removed_bytes':sum(previous[k]['size'] for k in changes['removed']),'reusable':manifest_reuse_plan(previous,current)}
+
+
+def verify_inventory(storage,expected,*,max_bytes=104857600,actor,authorize):
+    """Verify every authorized object, distinguishing missing and changed files.
+
+    This is a point-in-time read of each object, not a transactional disk snapshot.
+    Other read errors and budget failures propagate rather than imply integrity.
+    """
+    from .orm_tools import sync_call
+    if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid manifest budget")
+    validate_manifest(expected)
+    if actor is None or not callable(authorize):raise PermissionError("Manifest access denied")
+    snapshot={name:dict(row) for name,row in expected.items()}
+    for name in snapshot:
+        if sync_call(authorize,actor,name) is not True:raise PermissionError("Manifest access denied")
+    used=0;matched=[];changed=[];missing=[]
+    for name,row in snapshot.items():
+        digest=hashlib.sha256();size=0
+        try:stream=storage.open_read(name)
+        except FileNotFoundError:
+            missing.append(name);continue
+        with stream:
+            while True:
+                requested=min(65536,max_bytes-used+1)
+                chunk=stream.read(requested)
+                if not isinstance(chunk,bytes) or len(chunk)>requested:
+                    raise ValueError("Invalid manifest stream read")
+                if not chunk:break
+                size+=len(chunk);used+=len(chunk)
+                if used>max_bytes:raise ValueError("Manifest byte budget exceeded")
+                digest.update(chunk)
+        (matched if row=={"size":size,"sha256":digest.hexdigest()} else changed).append(name)
+    return {"matched":tuple(matched),"changed":tuple(changed),"missing":tuple(missing),
+            "bytes_read":used,"verified":not changed and not missing}
