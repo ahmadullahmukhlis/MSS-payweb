@@ -49,3 +49,32 @@ def test_frontend_upgrade(tmp_path, kind):
     assert config.read_bytes() == before
     assert resource.read_text() == "// custom resource"
     assert update_frontend(tmp_path, apply=True)["changed"] == []
+
+
+def test_angular_workspace_runtime_loader_upgrade(tmp_path):
+    from pyweb.frontend_update import prepare_frontend_start
+    frontend(tmp_path, "angular")
+    src = tmp_path / "frontend/src"
+    index = src / "index.html"
+    app = src / "app.ts"
+    tag = '<script type="module" src="/mss-workspace.js"></script>'
+    loader = " const workspaceUrl='/mss-workspace.js';\n await import(/* @vite-ignore */ workspaceUrl);\n if(!this.alive)return;\n"
+    assert tag not in index.read_text()
+    assert loader in app.read_text()
+    old_index = index.read_text().replace("</head>", tag + "</head>")
+    old_app = app.read_text().replace(loader, "", 1) + "\n// custom code\n"
+    index.write_text(old_index)
+    app.write_text(old_app)
+    workspace = tmp_path / "frontend/public/mss-workspace.js"
+    workspace.unlink()
+    preview = update_frontend(tmp_path)
+    assert {"src/index.html", "src/app.ts", "mss-workspace.js"} <= set(preview["changed"])
+    assert index.read_text() == old_index
+    result = prepare_frontend_start(tmp_path)
+    assert workspace.is_file()
+    assert tag not in index.read_text()
+    assert loader in app.read_text()
+    assert "// custom code" in app.read_text()
+    assert (Path(result["backup"]) / "src/index.html").read_text() == old_index
+    assert (Path(result["backup"]) / "src/app.ts").read_text() == old_app
+    assert prepare_frontend_start(tmp_path)["changed"] == []

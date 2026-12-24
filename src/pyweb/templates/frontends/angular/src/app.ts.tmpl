@@ -6,6 +6,9 @@ export class App implements AfterViewInit,OnDestroy {
  @ViewChild('host',{static:true}) host!:ElementRef<HTMLDivElement>;
  private router=inject(Router);private cleanup?:()=>void;private alive=true;
  async ngAfterViewInit(){
+ const workspaceUrl='/mss-workspace.js';
+ await import(/* @vite-ignore */ workspaceUrl);
+ if(!this.alive)return;
  const url='/routes/native-adapter.js';const {attachNativeRouter}=await import(/* @vite-ignore */ url);
  if(!this.alive)return;
  const node=document.createElement('mss-workspace');

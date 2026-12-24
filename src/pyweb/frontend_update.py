@@ -21,15 +21,31 @@ def update_frontend(root, *, apply=False, missing_only=False):
     if angular_path.is_symlink() or index_path.is_symlink():
         raise ValueError("Refusing symlinked Angular files")
     angular_config = None
-    if angular_path.is_file() and index_path.is_file():
-        if "/mss-workspace.js" in index_path.read_text(encoding="utf-8"):
-            data = json.loads(angular_path.read_text(encoding="utf-8"))
-            if angular_public_assets(data):
-                angular_config = (json.dumps(data, indent=2) + "\n").encode("utf-8")
-    if not (public / "mss-workspace.js").is_file() and not (
-        angular_path.is_file() and index_path.is_file()
-        and "/mss-workspace.js" in index_path.read_text(encoding="utf-8")
-    ):
+    angular_updates = {}
+    app_path = target / "src/app.ts"
+    if app_path.is_symlink() or (target / "src").is_symlink():
+        raise ValueError("Refusing symlinked Angular source")
+    managed_angular = angular_path.is_file() and index_path.is_file() and (
+        "/mss-workspace.js" in index_path.read_text(encoding="utf-8") or
+        (app_path.is_file() and "/mss-workspace.js" in app_path.read_text(encoding="utf-8"))
+    )
+    if managed_angular:
+        data = json.loads(angular_path.read_text(encoding="utf-8"))
+        if angular_public_assets(data):
+            angular_config = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    if managed_angular and app_path.is_file():
+        html = index_path.read_text(encoding="utf-8")
+        app = app_path.read_text(encoding="utf-8")
+        legacy = '<script type="module" src="/mss-workspace.js"></script>'
+        anchor = " const url='/routes/native-adapter.js';"
+        if legacy in html:
+            if "await import(/* @vite-ignore */ workspaceUrl);" not in app and anchor in app:
+                updated = app.replace(anchor, " const workspaceUrl='/mss-workspace.js';\n await import(/* @vite-ignore */ workspaceUrl);\n if(!this.alive)return;\n" + anchor, 1)
+                angular_updates["src/app.ts"] = (app_path, updated.encode("utf-8"))
+                app = updated
+            if "await import(/* @vite-ignore */ workspaceUrl);" in app and "const workspaceUrl='/mss-workspace.js';" in app:
+                angular_updates["src/index.html"] = (index_path, html.replace(legacy, "", 1).encode("utf-8"))
+    if not (public / "mss-workspace.js").is_file() and not managed_angular:
         raise ValueError("Legacy frontend: regenerate it once with the current starter")
     files = template_files("frontends", "shared-ui")
     logo = base64.b64decode(files.pop("mss-reference-logo.b64"), validate=False)
@@ -68,6 +84,9 @@ def update_frontend(root, *, apply=False, missing_only=False):
     if angular_config is not None:
         changed["angular.json"] = angular_config
         destinations["angular.json"] = angular_path
+    for name, (destination, content) in angular_updates.items():
+        changed[name] = content
+        destinations[name] = destination
     result = {"changed": list(changed), "backup": None}
     if not apply or not changed:
         return result
@@ -112,7 +131,10 @@ def prepare_frontend_start(root):
         raise ValueError("Refusing symlinked frontend startup paths")
     if not angular.is_file() or not index.is_file():
         return {"changed": [], "backup": None}
-    if "/mss-workspace.js" not in index.read_text(encoding="utf-8"):
+    app = target / "src/app.ts"
+    if app.is_symlink():
+        raise ValueError("Refusing symlinked Angular source")
+    if "/mss-workspace.js" not in index.read_text(encoding="utf-8") and not (app.is_file() and "/mss-workspace.js" in app.read_text(encoding="utf-8")):
         return {"changed": [], "backup": None}
     try:
         return update_frontend(root, apply=True, missing_only=True)
