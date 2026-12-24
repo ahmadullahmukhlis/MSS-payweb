@@ -625,6 +625,49 @@ class Collection:
         return Collection(reservoir_items(self, count, rng=rng, max_items=max_items))
 
 
+    def relational_join(self,right,*,left_keys,right_keys=None,how="inner",nulls_match=False,
+                        cardinality="many_to_many",max_inputs=10000,max_output=100000):
+        """Join mapping rows with bounded output; retain original row identity."""
+        from .collection_relational_join import relational_join
+        return Collection(relational_join(self,right,left_keys=left_keys,right_keys=right_keys,
+            how=how,nulls_match=nulls_match,cardinality=cardinality,max_inputs=max_inputs,max_output=max_output))
+
+    def inner_join(self,right,**options):
+        return self.relational_join(right,how="inner",**options)
+
+    def left_join(self,right,**options):
+        return self.relational_join(right,how="left",**options)
+
+    def right_join(self,right,**options):
+        return self.relational_join(right,how="right",**options)
+
+    def full_join(self,right,**options):
+        return self.relational_join(right,how="full",**options)
+
+    def semi_join(self,right,**options):
+        return self.relational_join(right,how="semi",**options)
+
+    def anti_join(self,right,**options):
+        return self.relational_join(right,how="anti",**options)
+
+    def require_join_match(self,right,**options):
+        """Reject any unmatched left row rather than silently dropping it."""
+        result=self.left_join(right,**options)
+        if any(match is None for _,match in result):
+            raise ValueError("Unmatched join key")
+        return result
+
+    def project_join(self,left_fields,right_fields):
+        """Project join pairs into a new collection with disjoint field names."""
+        from .collection_relational_join import join_project
+        for fields in (left_fields,right_fields):
+            if (not isinstance(fields,(list,tuple)) or len(fields)>100
+                    or any(not isinstance(k,str) or not k for k in fields)
+                    or len(set(fields))!=len(fields)):
+                raise ValueError("Invalid join projection")
+        return Collection(join_project(self,left_fields,right_fields))
+
+
 def collect(items=()):return Collection(items)
 
 
