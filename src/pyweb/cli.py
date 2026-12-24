@@ -163,6 +163,8 @@ def main(argv=None):
     p=sub.add_parser('flag:set');p.add_argument('name');p.add_argument('value',choices=['on','off'])
     p=sub.add_parser('flag:get');p.add_argument('name')
     p=sub.add_parser('queue:dispatch');p.add_argument('name');p.add_argument('--payload',default='null')
+    from .cli_redis_queue import configure_redis_queue
+    configure_redis_queue(sub)
     p=sub.add_parser('make:command',help='Generate a discoverable application command');p.add_argument('name');p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
     p=sub.add_parser('commands:list',help='List commands as structured JSON');p.add_argument('--namespace');p.add_argument('--search',help='Search command names and descriptions')
     p=sub.add_parser('help',help='Show help for a command');p.add_argument('name')
@@ -689,6 +691,9 @@ def main(argv=None):
                 if not app.queue.supervision_enabled:raise ValueError('Enable queue supervision first')
                 config=PoolConfig(args.min_workers,args.max_workers,args.jobs_per_worker,args.interval,args.down_samples,args.grace)
                 Pool(app.db,Path.cwd(),config).run()
+            elif cmd.startswith('queue:redis-'):
+                from .cli_redis_queue import run_redis_queue
+                return run_redis_queue(app,args)
             elif cmd=='queue:work': app.queue.work()
             elif cmd=='queue:once': print('Processed' if app.queue.once() else 'No pending jobs')
             elif cmd=='queue:dispatch':
