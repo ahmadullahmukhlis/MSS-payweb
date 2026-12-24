@@ -1,4 +1,6 @@
-import { bootstrapApplication } from '@angular/platform-browser';
-import { provideZonelessChangeDetection } from '@angular/core';
-import { App } from './app';
-bootstrapApplication(App, { providers: [provideZonelessChangeDetection()] }).catch(console.error);
+import {bootstrapApplication} from '@angular/platform-browser';
+import {provideZonelessChangeDetection,Component} from '@angular/core';
+import {provideRouter} from '@angular/router';
+import {App} from './app';
+@Component({standalone:true,template:''}) class RouteMarker {}
+bootstrapApplication(App,{providers:[provideZonelessChangeDetection(),provideRouter([{path:'login',component:RouteMarker},{path:'register',component:RouteMarker},{path:'dashboard',component:RouteMarker},{path:'components',component:RouteMarker},{path:'',redirectTo:'login',pathMatch:'full'},{path:'**',redirectTo:'login'}])]}).catch(console.error);
