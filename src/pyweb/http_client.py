@@ -300,36 +300,51 @@ class ServiceHttp:
         raise AssertionError('Unreachable')
 
     @contextmanager
-    def stream(self, path, *, params=None, max_bytes=8 * 1024 * 1024):
-        """Yield (response, raw-chunk iterator) with a strict wire-byte budget.
+    def stream(self,path,*,params=None,max_bytes=8*1024*1024,max_chunks=100000):
+        """Bound raw identity bytes; validate declared length on exhaustion."""
+        if type(max_bytes) is not int or max_bytes<0:
+            raise ValueError("Invalid stream byte budget")
+        if type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+            raise ValueError("Invalid stream chunk budget")
+        url=self.base+_path(path)
+        opts=self._options
+        headers=httpx.Headers(opts.headers)
+        headers["Accept-Encoding"]="identity"
+        with self.client.stream("GET",url,params=params,headers=headers,
+                timeout=opts.timeout,auth=opts.auth,follow_redirects=False) as response:
+            codings=response.headers.get_list("content-encoding")
+            if codings and [v.strip().lower() for v in codings]!=["identity"]:
+                raise ValueError("Unsupported stream content encoding")
+            lengths=response.headers.get_list("content-length")
+            if len(lengths)>1 or lengths and (not lengths[0].isascii()
+                    or not lengths[0].isdecimal() or len(lengths[0])>20):
+                raise ValueError("Invalid stream content length")
+            expected=int(lengths[0]) if lengths else None
+            if lengths and "transfer-encoding" in response.headers:
+                raise ValueError("Conflicting response framing")
+            if expected is not None and expected>max_bytes:
+                raise ValueError("Stream byte budget exceeded")
+            def raw():
+                if response.is_stream_consumed:
+                    yield response.content
+                else:
+                    yield from response.iter_raw()
+            def checked():
+                total=0
+                for chunk in bounded_chunks(raw(),max_bytes=max_bytes,max_chunks=max_chunks):
+                    total+=len(chunk)
+                    if expected is not None and total>expected:
+                        raise ValueError("Stream length mismatch")
+                    yield chunk
+                if expected is not None and total!=expected:
+                    raise ValueError("Stream length mismatch")
+            iterator=checked()
+            try:yield response,iterator
+            finally:iterator.close()
 
-        This GET-only API never retries or follows redirects. Non-identity
-        encodings are rejected to prevent hidden decompression expansion.
-        """
-        if type(max_bytes) is not int or max_bytes < 0:
-            raise ValueError('Invalid stream byte budget')
-        url = self.base + _path(path)
-        opts = self._options
-        headers = httpx.Headers(opts.headers)
-        headers['Accept-Encoding'] = 'identity'
-        with self.client.stream('GET', url, params=params, headers=headers,
-                                timeout=opts.timeout, auth=opts.auth,
-                                follow_redirects=False) as response:
-            encoding = response.headers.get('content-encoding', 'identity')
-            if encoding.strip().lower() != 'identity':
-                raise ValueError('Unsupported stream content encoding')
-            length = response.headers.get('content-length')
-            if length is not None:
-                if not length.isascii() or not length.isdecimal() or len(length) > 20:
-                    raise ValueError('Invalid stream content length')
-                if int(length) > max_bytes:
-                    raise ValueError('Stream byte budget exceeded')
-
-            yield response, bounded_chunks(response.iter_raw(), max_bytes=max_bytes)
-
-    def get_bytes(self,path,*,params=None,max_bytes=8*1024*1024):
-        """Download a successful response with the existing wire-byte budget."""
-        with self.stream(path,params=params,max_bytes=max_bytes) as (response,chunks):
+    def get_bytes(self,path,*,params=None,max_bytes=8*1024*1024,max_chunks=100000):
+        """Download a successful response with bounded raw bytes and chunks."""
+        with self.stream(path,params=params,max_bytes=max_bytes,max_chunks=max_chunks) as (response,chunks):
             response.raise_for_status()
             return b"".join(chunks)
 
