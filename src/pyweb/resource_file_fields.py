@@ -92,7 +92,7 @@ class FileField:
         self.storage.put(key, data)
         return {**ref, "signature":self._sign(ref,user,namespace)}
 
-    def validate(self, key, value, user, namespace):
+    def validate(self, key, value, user, namespace, *, existing=()):
         if not isinstance(value, list) or len(value)>self.max_files:
             invalid(key, "Invalid file count")
         checked=[]
@@ -100,9 +100,9 @@ class FileField:
             if not isinstance(item,dict) or set(item)!={"key","name","type","size","signature"}:
                 invalid(key,"Invalid file reference")
             data={k:v for k,v in item.items() if k!="signature"}
-            if not isinstance(data["key"],str) or not re.fullmatch(r"resource-files/[0-9a-f]{48}\.(pdf|txt|png|jpg|webp)",data["key"]) or data["type"] not in self.types or type(data["size"]) is not int or not 0<data["size"]<=self.max_bytes or not isinstance(data["name"],str) or not isinstance(item["signature"],str):
+            if not isinstance(data["key"],str) or not re.fullmatch(r"resource-files/[0-9a-f]{48}\.(pdf|txt|png|jpg|webp)",data["key"]) or data["type"] not in self.types or type(data["size"]) is not int or not 0<data["size"]<=self.max_bytes or not isinstance(data["name"],str) or not 1<=len(data["name"])<=200 or not isinstance(item["signature"],str) or not re.fullmatch(r"[0-9a-f]{64}",item["signature"]):
                 invalid(key,"Invalid file reference")
-            if not hmac.compare_digest(self._sign(data,user,namespace),item["signature"]):
+            if item not in existing and not hmac.compare_digest(self._sign(data,user,namespace),item["signature"]):
                 invalid(key,"File reference is unavailable")
             if data["key"] in {r["key"] for r in checked}:
                 invalid(key,"Duplicate file")
