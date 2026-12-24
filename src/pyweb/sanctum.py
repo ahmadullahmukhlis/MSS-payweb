@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 import time
+from itertools import islice
 from sqlalchemy import String, Text, BigInteger, ForeignKey, select, delete, or_
 from sqlalchemy.orm import Mapped, mapped_column
 from fastapi import HTTPException, Request
@@ -24,10 +25,31 @@ def _ability(name):
         raise ValueError("Invalid ability")
     return name
 
+def _ability_set(values):
+    if isinstance(values,(str,bytes)):
+        raise ValueError("Expected ability inventory")
+    rows=tuple(islice(values,101))
+    if not 1<=len(rows)<=100:
+        raise ValueError("Invalid ability inventory")
+    return frozenset(_ability(name) for name in rows)
+
+
+def _stored_abilities(raw,allowed):
+    if not isinstance(raw,str) or len(raw)>16384:
+        return frozenset()
+    try:
+        values=json.loads(raw)
+        if not isinstance(values,list):
+            return frozenset()
+        return _ability_set(values)&allowed
+    except (ValueError,TypeError,RecursionError):
+        return frozenset()
+
+
 class ScopedTokens:
     def __init__(self, db, allowed):
         self.db = db
-        self.allowed = frozenset(_ability(name) for name in allowed)
+        self.allowed = _ability_set(allowed)
         if not 1 <= len(self.allowed) <= 100:
             raise ValueError("Invalid ability catalog")
 
@@ -36,7 +58,7 @@ class ScopedTokens:
             raise PermissionError("Invalid parent credential")
         if type(ttl) is not int or not 1 <= ttl <= 86400:
             raise ValueError("Invalid token lifetime")
-        values = frozenset(_ability(name) for name in abilities)
+        values = _ability_set(abilities)
         if not values or not values <= self.allowed:
             raise PermissionError("Ability not allowed")
         now = int(time.time())
@@ -60,7 +82,7 @@ class ScopedTokens:
     def listing(self, owner, *, after="", limit=20):
         if type(owner) is not int or owner <= 0 or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid token listing")
-        if after and (not isinstance(after, str) or not re.fullmatch(r"[a-f0-9]{32}", after)):
+        if not isinstance(after,str) or (after and not re.fullmatch(r"[a-f0-9]{32}",after)):
             raise ValueError("Invalid cursor")
         now = int(time.time())
         with self.db.transaction() as session:
@@ -69,7 +91,7 @@ class ScopedTokens:
                 .where(Token.user_id == owner, ScopedToken.id > after,
                        ScopedToken.expires > now, Token.expires > now)
                 .order_by(ScopedToken.id).limit(limit + 1)).all()
-            data = [{"id": scoped.id, "abilities": sorted(set(json.loads(scoped.abilities)) & self.allowed),
+            data = [{"id": scoped.id, "abilities": sorted(_stored_abilities(scoped.abilities,self.allowed)),
                      "expires": min(scoped.expires, parent.expires)}
                     for scoped, parent in rows[:limit]]
         return {"data": data, "next_after": data[-1]["id"] if len(rows) > limit else None}
@@ -83,12 +105,19 @@ class ScopedTokens:
             ))).rowcount
 
     def require(self, *required):
-        needs = frozenset(_ability(name) for name in required)
+        return self._guard(required,mode="all")
+
+    def require_any(self,*required):
+        """Require at least one explicitly configured token ability."""
+        return self._guard(required,mode="any")
+
+    def _guard(self,required,*,mode):
+        needs = _ability_set(required)
         if not needs or not needs <= self.allowed:
             raise ValueError("Explicit known abilities required")
         def dependency(request: Request):
             headers = request.headers.getlist("authorization")
-            match = re.fullmatch(r"Bearer (pat_[A-Za-z0-9_-]{43})", headers[0], re.I) if len(headers) == 1 else None
+            match = re.fullmatch(r"(?i:Bearer) (pat_[A-Za-z0-9_-]{43})", headers[0]) if len(headers) == 1 else None
             if match is None:
                 raise HTTPException(401,"Scoped token required", headers={"WWW-Authenticate":"Bearer"})
             now = int(time.time())
@@ -100,7 +129,8 @@ class ScopedTokens:
                 if result is None:
                     raise HTTPException(401,"Invalid scoped token", headers={"WWW-Authenticate":"Bearer"})
                 scoped, parent, user = result
-                if not needs <= (set(json.loads(scoped.abilities)) & self.allowed):
+                granted=_stored_abilities(scoped.abilities,self.allowed)
+                if not (needs<=granted if mode=="all" else bool(needs&granted)):
                     raise HTTPException(403,"Missing token ability")
                 return {"id":user.id, "email":user.email}
         return dependency
