@@ -74,3 +74,52 @@ class SQLiteSearch:
     def count(self,query=None):
         if query is None:return self.connection.execute("SELECT count(*) FROM pyweb_fts_documents").fetchone()[0]
         return self.connection.execute("SELECT count(*) FROM pyweb_fts_documents WHERE pyweb_fts_documents MATCH ?",(literal_query(query),)).fetchone()[0]
+
+
+    def get_document(self,identity):
+        rows=self.connection.execute("SELECT identity,title,body FROM pyweb_fts_documents WHERE identity=? LIMIT 2",
+                                     (search_identity(identity),)).fetchall()
+        if len(rows)>1:
+            raise ValueError("Duplicate indexed document")
+        return dict(zip(("id","title","body"),rows[0])) if rows else None
+
+    def documents(self,*,after="",limit=100):
+        if after!="":
+            search_identity(after)
+        search_page(limit,0)
+        rows=self.connection.execute("SELECT identity,title FROM pyweb_fts_documents WHERE identity>? ORDER BY identity LIMIT ?",
+                                     (after,limit+1)).fetchall()
+        if len({r[0] for r in rows})!=len(rows):
+            raise ValueError("Duplicate indexed document")
+        return {"data":tuple({"id":i,"title":t} for i,t in rows[:limit]),
+                "next_after":rows[limit-1][0] if len(rows)>limit else None}
+
+    def delete_many(self,identities,*,require_all=False):
+        if type(require_all) is not bool or not isinstance(identities,(tuple,list)) or not 1<=len(identities)<=500:
+            raise ValueError("Invalid delete inventory")
+        keys=tuple(search_identity(i) for i in identities)
+        if len(set(keys))!=len(keys):
+            raise ValueError("Duplicate delete identity")
+        placeholders=",".join("?" for _ in keys)
+        with self._write_scope():
+            found=self.connection.execute("SELECT identity FROM pyweb_fts_documents WHERE identity IN ("+placeholders+")",keys).fetchall()
+            present={r[0] for r in found}
+            if len(present)!=len(found):
+                raise ValueError("Duplicate indexed document")
+            if require_all and len(present)!=len(keys):
+                raise LookupError("Document unavailable")
+            deleted=self.connection.execute("DELETE FROM pyweb_fts_documents WHERE identity IN ("+placeholders+")",keys).rowcount
+            if deleted!=len(present):
+                raise RuntimeError("Document inventory changed")
+        return {"deleted":deleted,"missing":tuple(k for k in keys if k not in present)}
+
+    def search_snippets(self,query,*,limit=20,offset=0,tokens=24):
+        """Return plain-text snippets, not trusted HTML."""
+        limit,offset=search_page(limit,offset)
+        if type(tokens) is not int or not 1<=tokens<=64:
+            raise ValueError("Invalid snippet budget")
+        rows=self.connection.execute(
+            "SELECT identity,title,bm25(pyweb_fts_documents),snippet(pyweb_fts_documents,2,'','','…',?) "
+            "FROM pyweb_fts_documents WHERE pyweb_fts_documents MATCH ? ORDER BY 3,identity LIMIT ? OFFSET ?",
+            (tokens,literal_query(query),limit,offset))
+        return tuple({"id":i,"title":t,"score":s,"snippet":v} for i,t,s,v in rows)
