@@ -5,6 +5,7 @@ from sqlalchemy import select,inspect
 from .scout import MeiliEngine,_key
 from .scout_collection_engine import CollectionEngine
 from .database import Model
+from .orm_tools import sync_call
 
 class ModelImport:
     def __init__(self,db,engine,model,scope,project):
@@ -14,16 +15,16 @@ class ModelImport:
         self.db,self.engine,self.model,self.scope,self.project=db,engine,model,scope,project
         self.pk=getattr(model,mapper.get_property_by_column(mapper.primary_key[0]).key)
     def batch(self,principal,*,after=0,limit=100):
-        if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid batch")
-        scope=self.scope(principal)
-        if scope is None:raise PermissionError("Scope required")
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid batch")
+        scope=sync_call(self.scope,principal)
+        if principal is None or scope is None or type(scope) is bool:raise PermissionError("Scope required")
         stmt=select(self.model).where(scope,self.pk>after)
         if hasattr(self.model,"deleted_at"):stmt=stmt.where(self.model.deleted_at.is_(None))
         with self.db.transaction() as s:
             rows=list(s.scalars(stmt.order_by(self.pk).limit(limit+1)))
             documents=[]
             for row in rows[:limit]:
-                doc=self.project(row)
+                doc=sync_call(self.project,row)
                 ident=str(getattr(row,self.pk.key))
                 if not isinstance(doc,dict) or doc.get("id")!=ident:raise ValueError("Projection identity mismatch")
                 documents.append(doc)
@@ -44,15 +45,17 @@ def wait_task(engine,uid,*,timeout=30,interval=.25,clock=time.monotonic,sleep=ti
     # Bound attempts even if an injected clock fails to advance.
     max_polls=math.ceil(timeout/interval)+2
     polls=0
+    previous=started
     while True:
         polls+=1
         state=engine.task(uid)
-        if state=="succeeded":return
+        if state=="succeeded":return True
         if state in ("failed","canceled"):raise RuntimeError("Index task unsuccessful")
         if state not in ("enqueued","processing"):raise ValueError("Unknown task status")
         now=clock()
-        if type(now) not in (int,float) or not math.isfinite(now) or now<started:
+        if type(now) not in (int,float) or not math.isfinite(now) or now<previous:
             raise ValueError("Invalid clock")
+        previous=now
         remaining=end-now
         if remaining<=0 or polls>=max_polls:raise TimeoutError("Index task pending")
         sleep(min(remaining,interval))
