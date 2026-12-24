@@ -47,28 +47,72 @@ class DependentFeatures:
             raise ValueError("Invalid feature selection")
         return tuple(names)
 
-    def decisions(self, subject, principal, *, names=None):
-        selected = self._selection(names)
-        required = set(selected)
+    def _required(self,selected):
+        required=set(selected)
         for name in reversed(self._order):
             if name in required:
                 required.update(self.prerequisites[name])
-        base = self.features.decisions(subject, principal, names=[
-            n for n in self._order if n in required
-        ])
-        result = {}
-        for name in self._order:
-            if name not in required:
-                continue
-            decision = base[name]
-            blocked = tuple(p for p in self.prerequisites[name] if not result[p]["enabled"])
-            result[name] = {
-                "enabled": decision["enabled"] is True and not blocked,
-                "reason": "prerequisite" if blocked else decision["reason"],
-                "base_reason": decision["reason"],
-                "blocked_by": blocked,
-            }
-        return {name: result[name] for name in selected}
+        return tuple(name for name in self._order if name in required)
+
+    def _evaluate(self,base,selected,required):
+        result={}
+        for name in required:
+            decision=base[name]
+            blocked=tuple(p for p in self.prerequisites[name] if not result[p]["enabled"])
+            result[name]={"enabled":decision["enabled"] is True and not blocked,
+                          "reason":"prerequisite" if blocked else decision["reason"],
+                          "base_reason":decision["reason"],"blocked_by":blocked}
+        return {name:result[name] for name in selected}
+
+    def decisions(self,subject,principal,*,names=None):
+        selected=self._selection(names)
+        required=self._required(selected)
+        base=self.features.decisions(subject,principal,names=required)
+        return self._evaluate(base,selected,required)
+
+    def subject_decisions(self,subjects,*,names=None):
+        """Resolve transitive dependencies for a bounded subject matrix.
+
+        Base assignment reads share one database query. Eligibility callbacks
+        retain the semantics of Features.subject_decisions.
+        """
+        selected=self._selection(names)
+        required=self._required(selected)
+        matrix=self.features.subject_decisions(subjects,names=required)
+        return {subject:self._evaluate(base,selected,required)
+                for subject,base in matrix.items()}
+
+    def subject_snapshots(self,subjects,*,names=None):
+        return {subject:{name:row["enabled"] for name,row in values.items()}
+                for subject,values in self.subject_decisions(subjects,names=names).items()}
+
+    def authorized_subject_decisions(self,actor,subjects,*,authorize,names=None):
+        from itertools import islice
+        from .orm_tools import sync_call
+        if actor is None or not callable(authorize):
+            raise PermissionError("Feature matrix denied")
+        if isinstance(subjects,(str,bytes)):
+            raise ValueError("Invalid subject selection")
+        rows=tuple(islice(subjects,501))
+        if len(rows)>500:
+            raise ValueError("Subject budget exceeded")
+        selected=self._selection(names)
+        required=self._required(selected)
+        seen=set()
+        for row in rows:
+            if not isinstance(row,(tuple,list)) or len(row)!=2:
+                raise ValueError("Invalid subject entry")
+            subject,_=row
+            Assignments.validate("validation",subject)
+            if subject in seen:
+                raise ValueError("Duplicate subject")
+            seen.add(subject)
+        if len(rows)*len(required)>5000:
+            raise ValueError("Feature matrix exceeds budget")
+        for subject,principal in rows:
+            if sync_call(authorize,actor,subject,principal,required) is not True:
+                raise PermissionError("Feature matrix denied")
+        return self.subject_decisions(rows,names=selected)
 
     def snapshot(self, subject, principal, *, names=None):
         return {n: d["enabled"] for n, d in self.decisions(subject, principal, names=names).items()}
