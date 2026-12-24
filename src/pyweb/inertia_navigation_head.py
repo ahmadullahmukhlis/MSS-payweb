@@ -3,17 +3,32 @@ from .inertia_head import HeadInertia,PageHead
 from .inertia import always
 class NavigationHead(HeadInertia):
     def render(self,request,component,props=None,**kwargs):
-        metadata=self.head(request,component)
-        if not isinstance(metadata,PageHead):raise TypeError("Expected PageHead")
-        metadata.render()
+        from .inertia import Inertia
+        from .orm_tools import sync_call
+        if props is not None and not isinstance(props,dict):
+            raise TypeError("Props must be dictionaries")
         values=dict(props or {})
-        if "pageHead" in values:raise ValueError("Reserved pageHead property")
-        values["pageHead"]=always({"title":metadata.title,"description":metadata.description})
-        # The parent full-page renderer invokes the callback again; use an
-        # immutable request-local adapter instead of mutating shared state.
-        adapter=HeadInertia(self.asset_url,self.version,shared=self.shared,
-            encrypt_history=self.encrypt_history,ssr=self.ssr,head=lambda req,name:metadata)
-        return adapter.render(request,component,values,**kwargs)
+        if "pageHead" in values:
+            raise ValueError("Reserved pageHead property")
+        metadata=None
+        def resolve():
+            nonlocal metadata
+            if metadata is None:
+                candidate=sync_call(self.head,request,component)
+                metadata=validate_head(candidate)
+            return head_payload(metadata)
+        # Always props are evaluated only after the base protocol admits
+        # the request. Preserve the configured template and renderer.
+        values["pageHead"]=always(resolve)
+        response=Inertia.render(self,request,component,values,**kwargs)
+        if response.media_type=="text/html" and metadata is not None:
+            marker=b"</head>"
+            if marker not in response.body:
+                raise RuntimeError("Inertia template missing head")
+            response.body=response.body.replace(marker,metadata.render_bytes()+marker,1)
+            response.headers["content-length"]=str(len(response.body))
+        return response
+
 
 def validate_component(name):
     import re
@@ -65,3 +80,22 @@ def registry_coverage(registry,components):
 
 def registered_navigation(registry,*,default=None,**kwargs):
     return NavigationHead(head=head_callback(registry,default=default),**kwargs)
+
+
+def layered_head_callback(default,registry,*,fallback=None):
+    """Combine request defaults and per-component metadata without shared mutation."""
+    from .orm_tools import sync_call
+    if not callable(default):
+        validate_head(default)
+    rows=validate_registry(registry)
+    if fallback is not None and not callable(fallback):
+        validate_head(fallback)
+    def callback(request,component):
+        validate_component(component)
+        base=validate_head(sync_call(default,request) if callable(default) else default)
+        selected=rows.get(component,fallback)
+        if selected is None:
+            return base
+        override=validate_head(sync_call(selected,request) if callable(selected) else selected)
+        return base.merge(override)
+    return callback
