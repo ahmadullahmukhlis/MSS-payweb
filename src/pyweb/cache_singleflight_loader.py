@@ -1,33 +1,74 @@
 from concurrent.futures import Future
 from threading import Lock,get_ident
+from math import isfinite
 
 class SingleFlight:
-    """Coalesce concurrent loads for the same key in one process."""
-    def __init__(self):
+    """Bounded in-process synchronous load coalescing.
+
+    Wait deadlines apply to followers only, not the leader's callback. Direct
+    dependencies between participating threads are checked for cycles.
+    """
+    def __init__(self,maximum=100,*,max_waiters=1000):
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid flight capacity")
+        if type(max_waiters) is not int or not 1<=max_waiters<=100000:
+            raise ValueError("Invalid waiter capacity")
         self._lock=Lock()
         self._pending={}
-    def load(self,key,loader):
-        if not callable(loader): raise TypeError("Expected loader")
+        self._waiting={}
+        self._maximum,self._max_waiters=maximum,max_waiters
+        self._started=self._joined=self._failed=0
+
+    def statistics(self):
+        with self._lock:
+            return {"started":self._started,"joined":self._joined,
+                    "failed":self._failed,"pending":len(self._pending),
+                    "waiting":len(self._waiting)}
+
+    def load(self,key,loader,*,timeout=None):
+        if not callable(loader):raise TypeError("Expected loader")
+        if timeout is not None and (type(timeout) not in (int,float)
+                or not isfinite(timeout) or not 0<=timeout<=86400):
+            raise ValueError("Invalid follower timeout")
+        owner=get_ident()
         with self._lock:
             entry=self._pending.get(key)
             leader=entry is None
-            if entry is not None:
-                future,owner=entry
-                if owner==get_ident():raise RuntimeError('Recursive single-flight load')
             if leader:
-                future=Future()
-                self._pending[key]=(future,get_ident())
-        if not leader: return future.result()
+                if len(self._pending)>=self._maximum:
+                    raise OverflowError("Flight capacity exceeded")
+                entry=[Future(),owner,0]
+                self._pending[key]=entry
+                self._started+=1
+            else:
+                target=entry[1]
+                while target is not None:
+                    if target==owner:raise RuntimeError("Cyclic single-flight dependency")
+                    target=self._waiting.get(target)
+                if entry[2]>=self._max_waiters:
+                    raise OverflowError("Flight waiter capacity exceeded")
+                entry[2]+=1
+                self._joined+=1
+                self._waiting[owner]=entry[1]
+        future=entry[0]
+        if not leader:
+            try:return future.result(timeout=timeout)
+            finally:
+                with self._lock:
+                    entry[2]-=1
+                    self._waiting.pop(owner,None)
         try:
             from .orm_tools import sync_call
             value=sync_call(loader)
             future.set_result(value)
             return value
         except BaseException as exc:
+            with self._lock:self._failed+=1
             future.set_exception(exc)
             raise
         finally:
-            with self._lock: self._pending.pop(key,None)
+            with self._lock:
+                if self._pending.get(key) is entry:self._pending.pop(key)
 
 class AsyncSingleFlight:
     """Coalesce in-flight async loads on a single event loop."""
