@@ -25,7 +25,6 @@ class Workspace extends HTMLElement{
  connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);this.syncRoute();}
  disconnectedCallback(){window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#token='';this.#user=null;this.#busy=false;}
  render(){const {shell,brand,panel,toast,status,report}=createLayout({authenticated:!!this.#user,onLocaleChange:()=>{if(!this.#busy)this.render();}});
- const check=action(t('health'),async()=>{try{const h=await request('/health');report('API: '+h.status);}catch(e){report(e.message);}});check.className='mss-api-check';
  if(!this.#user){const heading=el('div');heading.className='mss-auth-heading';heading.append(el('h1',this.#mode==='login'?'Sign in to your account':'Create your account'),el('p',this.#mode==='login'?'Enter your credentials to access your workspace.':'Enter your details to create your workspace account.'));panel.append(heading);
  const form=createAuthForm(this.#mode);panel.append(form);
  const toggle=action(this.#mode==='login'?t('create'):t('back'),()=>{if(!this.#busy){this.#mode=this.#mode==='login'?'register':'login';this.route(this.#mode);this.render();}});toggle.className='mss-auth-switch';const help=el('footer');help.className='mss-auth-help';help.append(toggle);panel.append(help);const recovery=recoveryView(request,report);if(uiConfig.passwordRecovery)panel.append(recovery,action(t('forgot'),()=>recovery.show()));
