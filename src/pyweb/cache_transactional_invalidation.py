@@ -39,9 +39,10 @@ def invalidation_request(session,cache,keys):
     return root,keys
 
 def invalidate_keys(cache,keys):
+    from .orm_tools import sync_call
     keys=validate_invalidation_keys(keys);completed=[];failures={}
     for key in keys:
-        try:cache.forget(key)
+        try:sync_call(cache.forget,key)
         except Exception as exc:failures[key]=type(exc).__name__
         else:completed.append(key)
     return {"completed":tuple(completed),"failures":failures}
@@ -176,3 +177,35 @@ def invalidation_pending_report(result):
     row = invalidation_result_validate(result)
     return {"completed_count": len(row["completed"]), "pending_count": len(row["failures"]),
             "pending_keys": tuple(row["failures"]), "successful": not row["failures"]}
+
+
+def scoped_invalidation(session,cache,keys,*,actor,authorize,require_success=False):
+    """Register invalidation during an existing outer transaction.
+
+    The scope must enclose commit/rollback, not merely the transaction body.
+    If it exits before the transaction ends, it detaches without invalidation.
+    An invalidation failure cannot roll back an already committed transaction.
+    """
+    from contextlib import contextmanager
+    from .orm_tools import sync_call
+    keys=validate_invalidation_keys(keys)
+    if type(require_success) is not bool:
+        raise ValueError("Invalid success policy")
+    if actor is None or not callable(authorize) or any(
+        sync_call(authorize,actor,key) is not True for key in keys
+    ):
+        raise PermissionError("Invalidation denied")
+
+    @contextmanager
+    def scope():
+        registration=register_one_shot(session,cache,keys)
+        state,callbacks=registration
+        try:
+            yield state
+        finally:
+            if state["status"]=="pending":
+                state["status"]="detached"
+            detach_registration(session,registration)
+        if require_success and state["status"]=="completed":
+            require_committed_invalidation(registration)
+    return scope()
