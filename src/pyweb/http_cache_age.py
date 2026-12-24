@@ -1,4 +1,14 @@
 from datetime import datetime,timezone
+
+
+def _header_lines(response, name):
+    headers = response.headers
+    if hasattr(headers, "get_list"):
+        return headers.get_list(name)
+    if hasattr(headers, "getlist"):
+        return headers.getlist(name)
+    raise TypeError("Expected multi-value response headers")
+
 def cache_age(date: datetime, now: datetime, age: int=0):
     if date.utcoffset() is None or now.utcoffset() is None:
         raise ValueError("Timezone required")
@@ -69,7 +79,7 @@ def age_response(response,date,now,age=0):
 
 
 def age_from_response(response,*,now):
-    dates=response.headers.getlist('date');ages=response.headers.getlist('age')
+    dates=_header_lines(response, 'date');ages=_header_lines(response, 'age')
     if len(dates)!=1 or len(ages)>1:raise ValueError('Ambiguous cache metadata')
     return cache_age(parse_http_date(dates[0]),now,parse_age(ages[0]) if ages else 0)
 
@@ -107,7 +117,7 @@ def transport_age_metadata(*,date,request_time,response_time,age=0):
     return {"date":date,"request_time":request_time,"response_time":response_time,"age":age}
 
 def transport_age_from_response(response,*,request_time,response_time):
-    dates=response.headers.getlist("date");ages=response.headers.getlist("age")
+    dates=_header_lines(response, "date");ages=_header_lines(response, "age")
     if len(dates)!=1 or len(ages)>1:raise ValueError("Ambiguous cache metadata")
     return transport_age_metadata(date=parse_http_date(dates[0]),request_time=request_time,response_time=response_time,age=parse_age(ages[0]) if ages else 0)
 
@@ -120,20 +130,39 @@ def transport_age_header(metadata,now):
 
 def transport_cache_directives(response):
     from .http_cache_policy import parse_directives
-    lines=response.headers.getlist("cache-control")
+    lines=_header_lines(response, "cache-control")
     return parse_directives(",".join(lines)) if lines else {}
 
-def transport_freshness_lifetime(response,*,shared=False):
+def transport_freshness_lifetime(response, *, shared=False, date=None):
+    """Use explicit cache directives before Expires; never guess freshness."""
     from .http_cache_policy import age_seconds
-    if type(shared) is not bool:raise ValueError("Invalid cache mode")
-    d=transport_cache_directives(response)
-    value=d.get("s-maxage",d.get("max-age")) if shared else d.get("max-age")
-    return age_seconds(value) if value is not None else 0
+    if type(shared) is not bool:
+        raise ValueError("Invalid cache mode")
+    directives = transport_cache_directives(response)
+    value = directives.get("s-maxage", directives.get("max-age")) if shared else directives.get("max-age")
+    if value is not None:
+        return age_seconds(value)
+    expires = _header_lines(response, "expires")
+    if len(expires) != 1:
+        return 0
+    try:
+        if date is None:
+            dates = _header_lines(response, "date")
+            if len(dates) != 1:
+                return 0
+            date = parse_http_date(dates[0])
+        if not isinstance(date, datetime) or date.utcoffset() is None:
+            return 0
+        target = parse_http_date(expires[0])
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    return max(0, int((target - date.astimezone(timezone.utc)).total_seconds()))
+
 
 def transport_cache_decision(response,metadata,now,*,shared=False):
     from .http_cache_policy import age_seconds
-    d=transport_cache_directives(response);age=transport_current_age(metadata,now);lifetime=transport_freshness_lifetime(response,shared=shared)
-    if "no-store" in d or shared and ("private" in d or response.headers.getlist("set-cookie")):state="forbidden"
+    d=transport_cache_directives(response);age=transport_current_age(metadata,now);lifetime=transport_freshness_lifetime(response,shared=shared,date=metadata.get("date"))
+    if "no-store" in d or any(v.strip()=="*" for line in _header_lines(response, "vary") for v in line.split(",")) or shared and ("private" in d or _header_lines(response, "set-cookie")):state="forbidden"
     elif "no-cache" in d:state="revalidate"
     elif age<lifetime:state="fresh"
     elif "must-revalidate" in d or shared and ("proxy-revalidate" in d or "s-maxage" in d):state="revalidate"
