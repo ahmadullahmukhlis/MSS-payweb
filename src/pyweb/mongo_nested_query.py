@@ -2,6 +2,7 @@
 import re,json
 from .mongo_nested import NestedDocuments
 from .mongo_store import _key
+from .mongo_bson_values import stored_version,json_document
 
 def query_nested(store,filters,*,allowed,after=None,limit=20):
     if not isinstance(store,NestedDocuments):raise TypeError("NestedDocuments required")
@@ -25,10 +26,8 @@ def query_nested(store,filters,*,allowed,after=None,limit=20):
         identity=row["_id"]
         if not isinstance(identity,str) or not identity.startswith(store.tenant+":"):
             raise ValueError("Invalid stored identity")
-        version=row.get("version")
-        if type(version) is not int or not 0<=version<2**53:
-            raise ValueError("Invalid stored version")
-        data.append({"id":_key(identity.split(":",1)[1]),"version":version,"document":store._data(row["document"])})
+        version=stored_version(row.get("version"))
+        data.append({"id":_key(identity.split(":",1)[1]),"version":version,"document":store._data(json_document(row["document"]))})
     return {"data":data,"next_after":data[-1]["id"] if len(rows)>limit else None}
 
 def nested_path_catalog(allowed):

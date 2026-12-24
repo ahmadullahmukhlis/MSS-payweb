@@ -1,6 +1,7 @@
 """Paginate the existing nested document layout without exposing foreign rows."""
 from .mongo_nested import NestedDocuments
 from .mongo_store import _key
+from .mongo_bson_values import stored_version,json_document
 
 def nested_page(store,*,after=None,limit=20):
     if not isinstance(store,NestedDocuments):raise TypeError("NestedDocuments required")
@@ -14,7 +15,6 @@ def nested_page(store,*,after=None,limit=20):
         if not isinstance(identity,str) or not identity.startswith(store.tenant+":"):
             raise ValueError("Invalid stored identity")
         suffix=_key(identity.split(":",1)[1])
-        version=row["version"]
-        if type(version) is not int or not 0<=version<2**53:raise ValueError("Invalid stored version")
-        result.append({"id":suffix,"version":version,"document":store._data(row["document"])})
+        version=stored_version(row["version"])
+        result.append({"id":suffix,"version":version,"document":store._data(json_document(row["document"]))})
     return {"data":result,"next_after":result[-1]["id"] if len(rows)>limit else None}

@@ -2,6 +2,7 @@
 import json,secrets,re
 from pydantic import BaseModel
 from .mongo_store import _key
+from .mongo_bson_values import stored_version,json_document
 
 def _check(value,depth=0):
     if depth>12:raise ValueError("Document nesting too deep")
@@ -13,6 +14,7 @@ def _check(value,depth=0):
         if len(value)>1000:raise ValueError("Array too large")
         for item in value:_check(item,depth+1)
     elif type(value) not in (str,int,float,bool,type(None)):raise ValueError("Unsupported value")
+    elif type(value) is int and not -(2**63)<=value<2**63:raise ValueError("Integer outside BSON range")
 class NestedDocuments:
     def __init__(self,collection,tenant,schema):
         if not isinstance(schema,type) or not issubclass(schema,BaseModel) or schema.model_config.get("extra")!="forbid":raise TypeError("Explicit strict schema required")
@@ -32,9 +34,8 @@ class NestedDocuments:
     def get(self,identity):
         row=self.collection.find_one(self._scope(identity),{"version":1,"document":1})
         if row is None:return None
-        version=row.get("version")
-        if type(version) is not int or not 0<=version<2**53:raise ValueError("Invalid stored version")
-        return {"id":identity,"version":version,"document":self._data(row["document"])}
+        version=stored_version(row.get("version"))
+        return {"id":identity,"version":version,"document":self._data(json_document(row["document"]))}
     def replace(self,identity,version,value):
         if type(version) is not int or not 0<=version<2**53-1:raise ValueError("Invalid version")
         return self.collection.update_one({**self._scope(identity),"version":version},{"$set":{"document":self._data(value)},"$inc":{"version":1}}).matched_count==1
