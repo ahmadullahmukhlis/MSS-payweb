@@ -85,3 +85,49 @@ class AsyncNamespacedCache:
         names=self._keys(keys)
         result=await self._invoke("forget_many",tuple(names.values()))
         return {name:result[key] for name,key in names.items()}
+
+    async def compare_exchange_many(self,expected,replacements,*,ttl=60):
+        old,new=self._values(expected),self._values(replacements)
+        if old.keys()!=new.keys():raise ValueError("Invalid comparison inventory")
+        return await self._invoke("compare_exchange_many",old,new,ttl=_ttl(ttl))
+
+    async def compare_delete_many(self,expected):
+        return await self._invoke("compare_delete_many",self._values(expected))
+
+    async def add_many(self,values,*,ttl=60):
+        return await self._invoke("add_many",self._values(values),ttl=_ttl(ttl))
+
+    async def touch_many(self,keys,*,ttl=60):
+        names=self._keys(keys)
+        result=await self._invoke("touch_many",tuple(names.values()),ttl=_ttl(ttl))
+        return {name:result[key] for name,key in names.items()}
+
+    async def pull_many(self,keys,*,require_all=False):
+        if type(require_all) is not bool:raise ValueError("Invalid pull policy")
+        names=self._keys(keys)
+        result=await self._invoke("pull_many",tuple(names.values()),require_all=require_all)
+        return None if result is None else {name:result[key] for name,key in names.items() if key in result}
+
+    async def increment_many(self,amounts,*,initial=0,ttl=60):
+        names={key:self.key(key) for key in amounts} if isinstance(amounts,Mapping) and 1<=len(amounts)<=500 else None
+        if names is None:raise ValueError("Invalid counter inventory")
+        result=await self._invoke("increment_many",{v:amounts[k] for k,v in names.items()},initial=initial,ttl=_ttl(ttl))
+        return {name:result[key] for name,key in names.items()}
+
+    async def peek_many(self,keys):
+        names=self._keys(keys)
+        result=await self._invoke("peek_many",tuple(names.values()))
+        return {name:result[key] for name,key in names.items() if key in result}
+
+    async def lookup_report(self,keys):
+        names=self._keys(keys)
+        hits=await self.get_many(tuple(names))
+        return {"hits":hits,"missing":tuple(k for k in names if k not in hits)}
+
+    async def require_many(self,keys):
+        report=await self.lookup_report(keys)
+        if report["missing"]:raise LookupError("Cache entry missing")
+        return report["hits"]
+
+    async def contains_all(self,keys):
+        return not (await self.lookup_report(keys))["missing"]
