@@ -1,0 +1,32 @@
+name: Frontend release acceptance
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'src/pyweb/templates/frontends/**'
+      - 'src/pyweb/shared_ui.py'
+      - 'src/pyweb/scaffold.py'
+      - 'scripts/frontend_*.py'
+      - '.github/workflows/frontend-release-acceptance.yml'
+permissions:
+  contents: read
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        starter: [angular, react, vue, svelte, vanilla, next, nuxt]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: python -m pip install '.[test,browser]'
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/frontend_release_acceptance.py ${{ matrix.starter }}
