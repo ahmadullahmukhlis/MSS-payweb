@@ -519,6 +519,11 @@ def main(argv=None):
             if getattr(args,'with_frontend',False):
                 if not Path('frontend/package.json').is_file(): raise ValueError('No npm frontend found. Run pyweb frontend angular (or next or nuxt) first.')
                 if not Path('frontend/node_modules').is_dir(): raise ValueError('Frontend dependencies missing. Run: cd frontend && npm install --progress && cd ..; then retry pyweb dev --with-frontend')
+                from .frontend_update import prepare_frontend_start
+                repair=prepare_frontend_start(Path.cwd())
+                if repair["changed"]:
+                    print(f"Repaired {len(repair['changed'])} frontend assets/config files",flush=True)
+                    if repair["backup"]:print("Backup:",repair["backup"],flush=True)
                 from .cli_server_display import server_url
                 env={**os.environ,'PYWEB_API_URL':server_url(args.host,args.port)}
                 process=subprocess.Popen(['npm','run','dev'],cwd='frontend',env=env,start_new_session=True)

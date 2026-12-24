@@ -8,7 +8,9 @@ from shutil import copy2
 from .template_loader import template_files
 
 
-def update_frontend(root, *, apply=False):
+def update_frontend(root, *, apply=False, missing_only=False):
+    if type(missing_only) is not bool:
+        raise ValueError("Invalid repair policy")
     root = Path(root).resolve(strict=True)
     target = root / "frontend"
     public = target / "public"
@@ -38,7 +40,7 @@ def update_frontend(root, *, apply=False):
         raise ValueError("Refusing symlinked frontend configuration")
     if not config_path.exists():
         files["mss-config.js"] = default_config
-    else:
+    elif not missing_only:
         config = config_path.read_text(encoding="utf-8")
         old = "register: 'register', dashboard: 'dashboard'"
         new = "register: 'register', forgot: 'forgot', reset: 'reset', verify: 'verify', recovery: 'recovery', dashboard: 'dashboard'"
@@ -60,7 +62,7 @@ def update_frontend(root, *, apply=False):
                 raise ValueError("Refusing symlinked frontend asset")
         if destination.exists() and not destination.is_file():
             raise ValueError("Asset path is not a regular file")
-        if not destination.exists() or destination.read_bytes() != content:
+        if not destination.exists() or (not missing_only and destination.read_bytes() != content):
             changed[name] = content
     destinations = {name: public / name for name in changed}
     if angular_config is not None:
@@ -94,3 +96,25 @@ def update_frontend(root, *, apply=False):
                 destination.unlink(missing_ok=True)
         raise
     return result
+
+
+def prepare_frontend_start(root):
+    """Repair missing packaged Angular assets before starting the dev server.
+
+    Existing browser assets are never refreshed implicitly. Explicit
+    frontend:update --apply remains the way to install a full new version.
+    """
+    root = Path(root).resolve(strict=True)
+    target = root / "frontend"
+    angular = target / "angular.json"
+    index = target / "src/index.html"
+    if target.is_symlink() or angular.is_symlink() or (target / "src").is_symlink() or index.is_symlink():
+        raise ValueError("Refusing symlinked frontend startup paths")
+    if not angular.is_file() or not index.is_file():
+        return {"changed": [], "backup": None}
+    if "/mss-workspace.js" not in index.read_text(encoding="utf-8"):
+        return {"changed": [], "backup": None}
+    try:
+        return update_frontend(root, apply=True, missing_only=True)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Angular workspace repair failed; run pyweb frontend:update --apply and inspect the frontend configuration") from exc
