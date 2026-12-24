@@ -1,0 +1,42 @@
+import {AfterViewInit,Component,ElementRef,EventEmitter,Input,OnChanges,OnDestroy,Output,ViewChild} from '@angular/core';
+
+export interface ResourceConfig {
+  path:string;
+  getToken?:()=>string;
+  columns?:readonly Record<string,unknown>[];
+  schema?:readonly Record<string,unknown>[];
+  updateSchema?:readonly Record<string,unknown>[];
+}
+type ConfiguredElement = HTMLElement & {configure(config:ResourceConfig):void;refresh?:()=>void};
+@Component({selector:'mss-resource',standalone:true,template:'<div #host></div>',})
+export class MssResourceComponent implements AfterViewInit,OnChanges,OnDestroy {
+ @Input({required:true}) config!:ResourceConfig;
+ @Input() density:'xs'|'sm'='xs';
+ @Output() loadError=new EventEmitter<unknown>();
+ @ViewChild('host',{static:true}) host!:ElementRef<HTMLDivElement>;
+ private element?:ConfiguredElement;
+ private generation=0;
+ async ngAfterViewInit(){
+  const generation=++this.generation;
+  try{
+   const url='/components/resource-page.js';
+   await import(/* webpackIgnore: true */ /* @vite-ignore */ url);
+   if(generation!==this.generation)return;
+   await customElements.whenDefined('mss-resource-page');
+   if(generation!==this.generation)return;
+   const element=document.createElement('mss-resource-page') as ConfiguredElement;
+   element.dataset['density']=this.density;
+   element.configure(this.config);
+   this.host.nativeElement.append(element);this.element=element;
+  }catch(error){if(generation===this.generation)this.loadError.emit(error);}
+ }
+ ngOnChanges(){if(this.element){this.element.dataset['density']=this.density;this.element.configure(this.config);}}
+ ngOnDestroy(){this.generation++;this.element?.remove();}
+}
+@Component({selector:'mss-native-workspace',standalone:true,template:'<div #host></div>'})
+export class MssWorkspaceComponent implements AfterViewInit,OnDestroy {
+ @ViewChild('host',{static:true}) host!:ElementRef<HTMLDivElement>;
+ private element?:HTMLElement;
+ ngAfterViewInit(){this.element=document.createElement('mss-workspace');this.host.nativeElement.append(this.element);}
+ ngOnDestroy(){this.element?.remove();}
+}
