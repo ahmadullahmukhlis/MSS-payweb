@@ -25,6 +25,7 @@ class FlushBudget:
         self.maximum_flushes=maximum_flushes
         self.net_only=net_only
         self._active=False
+        self._started=False
         self._used={k:0 for k in CATEGORIES}
         self._flushes=0
         self._denied=False
@@ -48,8 +49,9 @@ class FlushBudget:
 
     @contextmanager
     def transaction(self,session):
-        if self._active or self._flushes or self._denied or session.in_transaction():
+        if self._started or session.in_transaction():
             raise RuntimeError("Fresh budget and idle session required")
+        self._started=True
         self._active=True
         flush=self._before_flush;commit=self._before_commit
         event.listen(session,"before_flush",flush)
