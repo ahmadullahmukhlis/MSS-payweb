@@ -1,7 +1,18 @@
 import asyncio
 import math
 from contextvars import ContextVar
+from dataclasses import dataclass
+from collections.abc import Mapping
 from starlette.responses import JSONResponse
+
+@dataclass
+class _DeadlineScope:
+    end: float
+    loop: object
+    active: bool = True
+
+class HandlerDeadlineExceeded(TimeoutError):
+    pass
 
 _deadline = ContextVar("handler_deadline", default=None)
 
@@ -11,9 +22,14 @@ def validate_timeout(seconds):
     return float(seconds)
 
 def route_deadlines(routes):
+    if not isinstance(routes, Mapping) or len(routes)>1000:
+        raise ValueError("Invalid route inventory")
     result = {}
     for key, value in routes.items():
-        if not isinstance(key, tuple) or len(key) != 2 or not all(isinstance(x,str) for x in key) or not key[1].startswith("/"):
+        if (not isinstance(key, tuple) or len(key)!=2
+                or key[0] not in ("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","TRACE","CONNECT")
+                or not isinstance(key[1],str) or not key[1].startswith("/") or key[1].startswith("//")
+                or len(key[1])>2048 or any(ord(c)<32 or ord(c)==127 or c in "?#" for c in key[1])):
             raise ValueError("Invalid route")
         result[key] = validate_timeout(value)
     return result
@@ -22,7 +38,14 @@ def deadline_for(scope, routes, default):
     return routes.get((scope.get("method"),scope.get("path")), default)
 
 def current_deadline():
-    return _deadline.get()
+    scope=_deadline.get()
+    if scope is None:
+        return None
+    if not scope.active:
+        raise RuntimeError("Handler deadline scope expired")
+    if scope.loop is not asyncio.get_running_loop():
+        raise RuntimeError("Handler deadline scope belongs to another loop")
+    return scope.end
 
 def remaining():
     value = current_deadline()
@@ -31,7 +54,7 @@ def remaining():
 def require_time():
     value = remaining()
     if value is not None and value <= 0:
-        raise TimeoutError("Handler deadline exceeded")
+        raise HandlerDeadlineExceeded("Handler deadline exceeded")
     return value
 
 def timeout_response():
@@ -39,26 +62,40 @@ def timeout_response():
 
 async def run_with_deadline(awaitable, seconds):
     try:
-        delay = validate_timeout(seconds)
-    except Exception:
-        if asyncio.iscoroutine(awaitable): awaitable.close()
+        delay=validate_timeout(seconds)
+        loop=asyncio.get_running_loop()
+        parent=current_deadline()
+    except BaseException:
+        if asyncio.iscoroutine(awaitable):
+            awaitable.close()
         raise
-    loop=asyncio.get_running_loop()
     end=loop.time()+delay
-    parent=current_deadline()
-    if parent is not None: end=min(parent,end)
-    token=_deadline.set(end)
+    if parent is not None:
+        end=min(parent,end)
+    scope=_DeadlineScope(end,loop)
+    token=_deadline.set(scope)
+    timer=asyncio.timeout_at(end)
     try:
-        async with asyncio.timeout_at(end):
-            return await awaitable
+        async with timer:
+            result=await awaitable
+        if timer.expired():
+            raise HandlerDeadlineExceeded("Handler deadline exceeded")
+        return result
+    except TimeoutError as exc:
+        if timer.expired() and not isinstance(exc,HandlerDeadlineExceeded):
+            raise HandlerDeadlineExceeded("Handler deadline exceeded") from exc
+        raise
     finally:
+        scope.active=False
         _deadline.reset(token)
 
 class HandlerDeadline:
     def __init__(self,app,*,default=30,routes=None):
+        if not callable(app):
+            raise TypeError("Expected ASGI application")
         self.app=app
         self.default=validate_timeout(default)
-        self.routes=route_deadlines(routes or {})
+        self.routes=route_deadlines({} if routes is None else routes)
     async def __call__(self,scope,receive,send):
         if scope.get("type")!="http": return await self.app(scope,receive,send)
         started=False
@@ -68,7 +105,7 @@ class HandlerDeadline:
             await send(message)
         try:
             await run_with_deadline(self.app(scope,receive,track),deadline_for(scope,self.routes,self.default))
-        except TimeoutError:
+        except HandlerDeadlineExceeded:
             if started: raise
             await timeout_response()(scope,receive,send)
 
