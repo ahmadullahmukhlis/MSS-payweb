@@ -3,6 +3,7 @@ import json
 import re
 import time
 from .http_client import ServiceHttp
+from .storage_atomic_json_document import document_bytes,document_decode
 
 def _key(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", value):
@@ -48,7 +49,8 @@ class MeiliEngine:
             if not isinstance(document, dict) or "id" not in document or set(document) - self.fields:
                 raise ValueError("Unexpected document fields")
             _key(document["id"])
-            items.append(document)
+            raw=document_bytes(document,maximum=1048576)
+            items.append(document_decode(raw,maximum=1048576))
         if len({row["id"] for row in items}) != len(items):
             raise ValueError("Duplicate document identifiers")
         if len(json.dumps(items, allow_nan=False).encode()) > 1048576:
@@ -107,6 +109,11 @@ class MeiliEngine:
         hits = result.get("hits")
         if not isinstance(hits, list) or len(hits) > limit or any(not isinstance(row, dict) for row in hits):
             raise ValueError("Invalid search results")
+        identities=set()
+        for row in hits:
+            identity=_key(row.get("id"))
+            if identity in identities:raise ValueError("Duplicate search hit identity")
+            identities.add(identity)
         projected=[{field:row[field] for field in selected if field in row} for row in hits]
         if not metadata:return {"hits":projected}
         total=result.get("estimatedTotalHits")
