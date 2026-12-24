@@ -1,4 +1,5 @@
 import time
+from .orm_tools import sync_call
 from sqlalchemy import String,Integer,select,update
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
@@ -95,7 +96,7 @@ def validate_transition(expected,target):
 
 def receipt_snapshot(receipts,identity,*,actor,authorize):
     validate_identity(identity)
-    if actor is None or not callable(authorize) or authorize(actor,identity) is not True:raise PermissionError("Receipt denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,identity) is not True:raise PermissionError("Receipt denied")
     row=receipts.get(identity)
     if row is None:raise LookupError("Receipt missing")
     allowed_targets(row["status"])
@@ -103,7 +104,7 @@ def receipt_snapshot(receipts,identity,*,actor,authorize):
 
 def transition_authorized(receipts,identity,expected,target,*,actor,authorize):
     validate_identity(identity);validate_transition(expected,target)
-    if actor is None or not callable(authorize) or authorize(actor,identity,expected,target) is not True:raise PermissionError("Transition denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,identity,expected,target) is not True:raise PermissionError("Transition denied")
     return receipts.transition(identity,expected,target)
 
 def require_transition(receipts,identity,expected,target,**options):
@@ -130,3 +131,57 @@ def receipt_report(receipts,ids,**options):
 def retry_receipt(receipts,identity,*,actor,authorize,confirmed):
     if confirmed is not True:raise PermissionError("Retry not confirmed")
     return transition_authorized(receipts,identity,"failed","pending",actor=actor,authorize=authorize)
+
+
+def receipt_transition_plan(changes):
+    if not isinstance(changes,(tuple,list)) or not 1<=len(changes)<=100:
+        raise ValueError("Invalid receipt transition batch")
+    result=[];seen=set()
+    for row in changes:
+        if not isinstance(row,(tuple,list)) or len(row)!=3:
+            raise ValueError("Invalid receipt transition")
+        identity,expected,target=row
+        validate_identity(identity)
+        if not isinstance(expected,str) or not isinstance(target,str):
+            raise ValueError("Invalid receipt state")
+        validate_transition(expected,target)
+        if identity in seen:raise ValueError("Duplicate receipt")
+        seen.add(identity)
+        result.append((identity,expected,target))
+    return tuple(sorted(result))
+
+def _authorized_transition_plan(receipts,changes,actor,authorize):
+    if not isinstance(receipts,Receipts) or not callable(authorize):
+        raise TypeError("Receipt service and policy required")
+    rows=receipt_transition_plan(changes)
+    if actor is None or any(sync_call(authorize,actor,*row) is not True for row in rows):
+        raise PermissionError("Receipt transition denied")
+    return rows
+
+def preview_receipt_transitions(receipts,changes,*,actor,authorize):
+    rows=_authorized_transition_plan(receipts,changes,actor,authorize)
+    stored=receipts.get_many([row[0] for row in rows])
+    result=tuple({"id":identity,"expected":expected,"target":target,
+                  "current":stored.get(identity,{}).get("status"),
+                  "matches":stored.get(identity,{}).get("status")==expected}
+                 for identity,expected,target in rows)
+    return {"ready":all(row["matches"] for row in result),"changes":result}
+
+def transition_receipts_atomic(receipts,changes,*,actor,authorize,confirmed=False,now=None):
+    """Apply every authorized state transition or roll back the entire batch."""
+    rows=_authorized_transition_plan(receipts,changes,actor,authorize)
+    if confirmed is not True:raise PermissionError("Transition confirmation required")
+    stamp=int(time.time()) if now is None else now
+    if type(stamp) is not int or not 0<=stamp<=2147483647:
+        raise ValueError("Invalid receipt timestamp")
+    class Conflict(Exception):pass
+    try:
+        with receipts.db.transaction() as session:
+            for identity,expected,target in rows:
+                changed=session.execute(update(DeliveryReceipt)
+                    .where(DeliveryReceipt.id==identity,DeliveryReceipt.status==expected)
+                    .values(status=target,updated=stamp)).rowcount
+                if changed!=1:raise Conflict()
+    except Conflict:
+        return False
+    return True
