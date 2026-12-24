@@ -47,10 +47,13 @@ class LiveForm:
     def validate_http(self, data):
         return self.validator.validate_http(data)
 
+    def valid_selection(self,fields):
+        return bool(fields) and len(fields)<=len(self.schema) and len(set(fields))==len(fields) and all(key in self.schema for key in fields)
+
     def preview(self, data, fields):
         if not isinstance(data, dict) or any(key not in self.schema for key in data):
             raise ValidationError({'_payload': ['Unexpected form data.']})
-        if not fields or len(fields) > len(self.schema) or len(set(fields)) != len(fields) or any(key not in self.schema for key in fields):
+        if not self.valid_selection(fields):
             raise ValueError('Invalid preview field selection')
         # Validate selected fields only; cross-field rules can still inspect submitted siblings.
         Validator({key: self.schema[key] for key in fields}).validate(data)
@@ -77,7 +80,7 @@ class LiveForm:
             if len(selected) != 1 or len(selected[0]) > 8192:
                 raise HTTPException(400, 'Invalid field selection', headers=SAFE)
             fields = [key.strip() for key in selected[0].split(',')]
-            if not fields or len(fields) > len(self.schema) or len(set(fields)) != len(fields) or any(key not in self.schema for key in fields):
+            if not self.valid_selection(fields):
                 raise HTTPException(400, 'Invalid field selection', headers=SAFE)
             try:
                 json_content_type(request)
