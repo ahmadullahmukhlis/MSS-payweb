@@ -112,7 +112,7 @@ class GroupDeployment:
             if remaining<=0:
                 return "deadline"
             try:
-                result=runner(list(argv),shell=False,check=True,timeout=min(command_timeout,remaining),
+                result=sync_call(runner,list(argv),shell=False,check=True,timeout=min(command_timeout,remaining),
                               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 return None if result.returncode==0 else "nonzero"
             except subprocess.TimeoutExpired:
@@ -124,7 +124,14 @@ class GroupDeployment:
 
         deadline=time.monotonic()+timeout
         for row in plan:
-            reason=run(row.argv,deadline)
+            if sync_call(authorize,actor,row.host,row.task) is not True:
+                reason='denied'
+            elif row.rollback_task is not None and sync_call(authorize,actor,row.host,row.rollback_task) is not True:
+                reason='rollback-denied'
+            elif tuple(self.deployment.command(row.host,row.task))!=row.argv or (row.rollback_task is not None and tuple(self.deployment.command(row.host,row.rollback_task))!=row.rollback_argv):
+                reason='configuration-changed'
+            else:
+                reason=run(row.argv,deadline)
             if reason is not None:
                 failure=(row.host,row.task,reason)
                 break
@@ -138,6 +145,8 @@ class GroupDeployment:
                 # Recheck access before every compensating action.
                 if sync_call(authorize,actor,row.host,row.rollback_task) is not True:
                     reason="denied"
+                elif tuple(self.deployment.command(row.host,row.rollback_task))!=row.rollback_argv:
+                    reason='configuration-changed'
                 else:
                     reason=run(row.rollback_argv,deadline)
                 if reason is None:
