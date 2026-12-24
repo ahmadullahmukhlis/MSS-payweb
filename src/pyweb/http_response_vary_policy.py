@@ -1,54 +1,101 @@
 import re
-_FIELD=re.compile(r"[!#$%&'+.^_`|~0-9A-Za-z-]+")
-def vary(response,*fields):
-    if len(fields)>128 or any(not isinstance(f,str) or not 1<=len(f)<=128 or not _FIELD.fullmatch(f) for f in fields):raise ValueError("Invalid header field")
-    lines=response.headers.getlist("vary")
-    if sum(len(v) for v in lines)>8192:raise ValueError("Vary header too large")
-    existing=[v.strip() for line in lines for v in line.split(",") if v.strip()]
-    if "*" in existing:
-        response.headers["Vary"]="*"
-        return response
-    if any(not _FIELD.fullmatch(f) for f in existing):raise ValueError("Invalid existing Vary field")
-    seen=set();result=[]
-    for field in (*existing,*fields):
-        if field.lower() not in seen:
-            result.append(field);seen.add(field.lower())
-    if sum(map(len,result))+max(0,len(result)-1)*2>8192:raise ValueError('Vary header too large')
-    if len(result)>128:raise ValueError("Too many Vary fields")
-    if result:response.headers["Vary"]=", ".join(result)
-    return response
+from itertools import islice
+
+_FIELD = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_MAX_FIELDS = 128
+_MAX_HEADER = 8192
+
 
 def validate_field(field):
-    import re
-    if not isinstance(field,str) or not 1<=len(field)<=128 or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+",field) or field=="*":raise ValueError("Invalid field")
+    if (not isinstance(field, str) or not 1 <= len(field) <= 128
+            or field == "*" or not _FIELD.fullmatch(field)):
+        raise ValueError("Invalid field")
     return field.lower()
 
-def parse_vary(value):
-    if not isinstance(value,str) or len(value)>8192:raise ValueError("Invalid Vary")
-    if not value.strip():return ()
-    fields=[v.strip() for v in value.split(",")]
-    if "*" in fields:return ("*",)
-    return tuple(dict.fromkeys(validate_field(v) for v in fields))
 
-def vary_fields(response):
-    return parse_vary(",".join(response.headers.getlist("vary")))
+def _parse_lines(lines):
+    if isinstance(lines, (str, bytes)):
+        raise ValueError("Expected header lines")
+    rows = tuple(islice(lines, _MAX_FIELDS + 1))
+    if len(rows) > _MAX_FIELDS or any(not isinstance(v, str) for v in rows):
+        raise ValueError("Invalid Vary inventory")
+    if sum(map(len, rows)) + max(0, len(rows) - 1) > _MAX_HEADER:
+        raise ValueError("Vary header too large")
+    fields = []
+    for line in rows:
+        for raw in line.split(","):
+            field = raw.strip(" \\t")
+            if not field:
+                continue
+            if field != "*":
+                validate_field(field)
+            fields.append(field)
+            if len(fields) > _MAX_FIELDS:
+                raise ValueError("Too many Vary fields")
+    if "*" in fields:
+        return ("*",)
+    seen = set()
+    result = []
+    for field in fields:
+        lower = field.lower()
+        if lower not in seen:
+            seen.add(lower)
+            result.append(field)
+    if sum(map(len, result)) + max(0, len(result) - 1) * 2 > _MAX_HEADER:
+        raise ValueError("Vary header too large")
+    return tuple(result)
 
-def set_vary(response,*fields):
-    if len(fields)>100:raise ValueError("Too many fields")
-    if any(not isinstance(field,str) or (field!="*" and not validate_field(field)) for field in fields):raise ValueError("Invalid field")
-    value=parse_vary(",".join(fields))
-    if value:response.headers["Vary"]=", ".join(value)
-    elif "Vary" in response.headers:del response.headers["Vary"]
+
+def vary(response, *fields):
+    if len(fields) > _MAX_FIELDS:
+        raise ValueError("Too many Vary fields")
+    for field in fields:
+        validate_field(field)
+    combined = _parse_lines((*response.headers.getlist("vary"), *fields))
+    if combined:
+        response.headers["Vary"] = ", ".join(combined)
     return response
 
-def merge_vary(response,*fields):
-    return set_vary(response,*vary_fields(response),*fields)
 
-def remove_vary(response,*fields):
-    current=vary_fields(response)
-    if current==("*",):return response
-    excluded={validate_field(f) for f in fields}
-    return set_vary(response,*(f for f in current if f not in excluded))
+def parse_vary(value):
+    if not isinstance(value, str):
+        raise ValueError("Invalid Vary")
+    return tuple(field.lower() for field in _parse_lines((value,)))
+
+
+def vary_fields(response):
+    return tuple(field.lower() for field in _parse_lines(response.headers.getlist("vary")))
+
+
+def set_vary(response, *fields):
+    if len(fields) > _MAX_FIELDS:
+        raise ValueError("Too many fields")
+    for field in fields:
+        if field != "*":
+            validate_field(field)
+    value = tuple(field.lower() for field in _parse_lines(fields))
+    if value:
+        response.headers["Vary"] = ", ".join(value)
+    elif "Vary" in response.headers:
+        del response.headers["Vary"]
+    return response
+
+
+def merge_vary(response, *fields):
+    for field in fields:
+        if field != "*":
+            validate_field(field)
+    combined = _parse_lines((*response.headers.getlist("vary"), *fields))
+    return set_vary(response, *(field.lower() for field in combined))
+
+
+def remove_vary(response, *fields):
+    excluded = {validate_field(field) for field in fields}
+    current = vary_fields(response)
+    if current == ("*",):
+        return response
+    return set_vary(response, *(field for field in current if field not in excluded))
+
 
 def varies_on(response,field):
     field=validate_field(field);current=vary_fields(response)
@@ -76,11 +123,7 @@ def variant_key(response,request_headers,*,namespace='default'):
 
 
 def vary_inventory(values):
-    from itertools import islice
-    if isinstance(values,(str,bytes)):raise ValueError('Expected headers')
-    rows=tuple(islice(values,129))
-    if len(rows)>128 or any(not isinstance(v,str) for v in rows):raise ValueError('Invalid inventory')
-    return parse_vary(','.join(rows))
+    return tuple(field.lower() for field in _parse_lines(values))
 
 
 def vary_union(*values):
