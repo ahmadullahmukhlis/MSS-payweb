@@ -1,4 +1,6 @@
-from sqlalchemy import update
+from sqlalchemy import update,select
+from dataclasses import dataclass
+from .orm_tools import sync_call
 from .queue import Job
 
 def reschedule(queue,job_id,available,*,actor,authorize,expected_available=None):
@@ -6,7 +8,7 @@ def reschedule(queue,job_id,available,*,actor,authorize,expected_available=None)
         raise ValueError("Invalid schedule")
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
-        if row is None or authorize(actor,row) is not True: return False
+        if row is None or sync_call(authorize,actor,row) is not True: return False
         original=row.available
         if expected_available is not None and original!=expected_available: return False
         return s.execute(update(Job).where(Job.id==job_id,Job.state=="pending",Job.group_id.is_(None),Job.available==original).values(available=available)).rowcount==1
@@ -23,7 +25,7 @@ def schedule_preview(queue,job_id,available,*,actor,authorize):
     if actor is None or not callable(authorize):raise PermissionError("Schedule denied")
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
-        if row is None or authorize(actor,row) is not True:return {"id":job_id,"eligible":False}
+        if row is None or sync_call(authorize,actor,row) is not True:return {"id":job_id,"eligible":False}
         return {"id":job_id,"eligible":eligible_for_schedule(row),"previous":row.available,"target":available}
 
 def schedule_delay(seconds,*,clock):
@@ -162,3 +164,74 @@ def schedule_plan_admission_report(items,*,maximum_advance,maximum_delay):
     if any(type(v) is not int or v<0 for v in (maximum_advance,maximum_delay)):raise ValueError('Invalid limits')
     denied=tuple(r['id'] for r in rows if not -maximum_advance<=r['available']-r['expected']<=maximum_delay)
     return {**schedule_plan_summary(items),'denied':denied,'ready':not denied,'total_shift':schedule_plan_shift_total(items)}
+
+
+@dataclass(frozen=True)
+class PendingScheduleSnapshot:
+    id:int
+    name:str
+    available:int
+    attempts:int
+
+
+def _checked_plan(items,maximum_advance,maximum_delay,maximum_total):
+    rows=schedule_plan_limits(items,maximum_advance=maximum_advance,maximum_delay=maximum_delay)
+    schedule_plan_require_total(items,maximum_total)
+    # Job.available is SQL INTEGER on PostgreSQL.
+    if any(not 0<=r["available"]<=2147483647 or not 0<=r["expected"]<=2147483647 for r in rows):
+        raise ValueError("Schedule exceeds portable database timestamp range")
+    return tuple(sorted(rows,key=lambda row:row["id"]))
+
+
+def _checked_schedule_rows(session,rows,actor,authorize):
+    ids=[r["id"] for r in rows]
+    current={r.id:r for r in session.execute(
+        select(Job.id,Job.name,Job.available,Job.attempts)
+        .where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)))}
+    result=[]
+    for row in rows:
+        stored=current.get(row["id"])
+        snapshot=None if stored is None else PendingScheduleSnapshot(
+            stored.id,stored.name,stored.available,stored.attempts)
+        allowed=snapshot is not None and sync_call(authorize,actor,snapshot) is True
+        result.append((row,snapshot if allowed else None,
+                       bool(allowed and snapshot.available==row["expected"])))
+    return result
+
+
+def checked_schedule_preview(queue,items,*,actor,authorize,maximum_advance=86400,
+                             maximum_delay=86400,maximum_total=864000):
+    if actor is None or not callable(authorize):raise PermissionError("Schedule denied")
+    rows=_checked_plan(items,maximum_advance,maximum_delay,maximum_total)
+    with queue.db.transaction() as session:
+        checked=_checked_schedule_rows(session,rows,actor,authorize)
+        report=tuple({"id":row["id"],"eligible":matches} for row,_,matches in checked)
+    return {"ready":all(r["eligible"] for r in report),"jobs":report,
+            "digest":schedule_plan_digest([(r["id"],r["expected"],r["available"]) for r in rows])}
+
+
+def checked_schedule_apply(queue,items,*,actor,authorize,confirmed=False,digest,
+                           maximum_advance=86400,maximum_delay=86400,maximum_total=864000):
+    """Apply a reviewed, bounded schedule plan using detached policy inputs.
+
+    The digest binds the sorted requested changes, not authorization. Every
+    job is reauthorized and checked before any update is attempted.
+    """
+    if actor is None or confirmed is not True or not callable(authorize):
+        raise PermissionError("Schedule denied")
+    rows=_checked_plan(items,maximum_advance,maximum_delay,maximum_total)
+    schedule_plan_verify([(r["id"],r["expected"],r["available"]) for r in rows],digest)
+    class Conflict(Exception):pass
+    try:
+        with queue.db.transaction() as session:
+            checked=_checked_schedule_rows(session,rows,actor,authorize)
+            if not all(matches for _,_,matches in checked):raise Conflict()
+            for row,snapshot,_ in checked:
+                result=session.execute(update(Job).where(Job.id==snapshot.id,
+                    Job.name==snapshot.name,Job.attempts==snapshot.attempts,
+                    Job.state=="pending",Job.group_id.is_(None),Job.available==snapshot.available)
+                    .values(available=row["available"]))
+                if result.rowcount!=1:raise Conflict()
+        return True
+    except Conflict:
+        return False
