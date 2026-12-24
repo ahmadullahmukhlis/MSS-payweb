@@ -1,5 +1,7 @@
 """Application-facing Redis publishing with explicit channel and event authorization."""
 import json,re
+from .orm_tools import sync_call
+from .storage_atomic_json_document import document_bytes,document_decode
 from .redis_broadcast import RedisBroadcast,NAME,MAX_BYTES
 
 class ChannelPublisher:
@@ -13,18 +15,15 @@ class ChannelPublisher:
             raise ValueError("Invalid channel")
         if not isinstance(event,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,119}",event):
             raise ValueError("Invalid event name")
-        if principal is None or self.authorize(principal,channel,event) is not True:
+        if principal is None or sync_call(self.authorize,principal,channel,event) is not True:
             raise PermissionError("Publication denied")
-        payload={"event":event,"data":data}
-        raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
-        if len(raw)>MAX_BYTES-128:raise ValueError("Payload too large")
+        payload=publication_payload(channel,event,data)
         return self.transport.publish(channel,payload)
 
 def publication_payload(channel,event,data):
     if not isinstance(channel,str) or not NAME.fullmatch(channel) or not isinstance(event,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.:-]{0,119}',event):raise ValueError('Invalid publication')
-    payload={'event':event,'data':data};raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
-    if len(raw)>MAX_BYTES-128:raise ValueError('Payload too large')
-    return json.loads(raw)
+    raw=document_bytes({'event':event,'data':data},maximum=MAX_BYTES-128)
+    return document_decode(raw,maximum=MAX_BYTES-128)
 
 def publication_size(channel,event,data):
     return len(json.dumps(publication_payload(channel,event,data),ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())
@@ -37,7 +36,7 @@ def publication_batch(entries,*,maximum=100,max_bytes=1048576):
     result=[];total=0
     for row in rows:
         if not isinstance(row,(tuple,list)) or len(row)!=3:raise ValueError('Invalid publication')
-        channel,event,data=row;payload=publication_payload(channel,event,data);total+=publication_size(channel,event,data)
+        channel,event,data=row;payload=publication_payload(channel,event,data);total+=len(document_bytes(payload,maximum=MAX_BYTES-128))
         if total>max_bytes:raise ValueError('Publication budget exceeded')
         result.append((channel,payload))
     return tuple(result)
@@ -48,7 +47,7 @@ def publication_channels(entries,**options):
 def publication_authorize(publisher,principal,entries,**options):
     if not isinstance(publisher,ChannelPublisher):raise TypeError('Publisher required')
     rows=publication_batch(entries,**options)
-    if principal is None or any(publisher.authorize(principal,channel,payload['event']) is not True for channel,payload in rows):raise PermissionError('Publication denied')
+    if principal is None or any(sync_call(publisher.authorize,principal,channel,payload['event']) is not True for channel,payload in rows):raise PermissionError('Publication denied')
     return rows
 
 def publish_batch(publisher,principal,entries,**options):
@@ -59,7 +58,7 @@ def publish_channels(publisher,principal,channels,event,data,**options):
     from itertools import islice
     if isinstance(channels,(str,bytes)):raise ValueError('Expected channel inventory')
     rows=tuple(islice(channels,101))
-    if not rows or len(rows)>100 or len(set(rows))!=len(rows):raise ValueError('Invalid channels')
+    if not rows or len(rows)>100 or any(not isinstance(c,str) or not NAME.fullmatch(c) for c in rows) or len(set(rows))!=len(rows):raise ValueError('Invalid channels')
     return publish_batch(publisher,principal,[(channel,event,data) for channel in rows],**options)
 
 def publication_plan_report(entries,**options):
