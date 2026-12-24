@@ -12,6 +12,12 @@ class Issue(BaseModel):
 def personal_token_router(service,current_user,recent_user):
     if not isinstance(service,PersonalTokens) or not callable(current_user) or not callable(recent_user):raise TypeError("Token service, authentication and recent-authentication dependencies required")
     router=APIRouter(prefix="/account/personal-tokens")
+    @router.get("/abilities")
+    def abilities(response:Response,user=Depends(current_user)):
+        response.headers["Cache-Control"]="no-store"
+        if service.authorize(user,"list",frozenset()) is not True:
+            raise HTTPException(403,"Token listing denied")
+        return {"abilities":sorted(a for a in service.allowed if service.authorize(user,"issue",frozenset([a])) is True)}
     @router.post("",status_code=201)
     def issue(data:Issue,response:Response,user=Depends(recent_user)):
         response.headers["Cache-Control"]="no-store"
