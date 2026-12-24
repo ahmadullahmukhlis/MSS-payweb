@@ -1051,3 +1051,103 @@ class LazyCollection:
         """Return a context manager yielding a disk-backed sorted iterator."""
         from .collection_external_sort import external_sort
         return external_sort(self, **options)
+
+
+    def where_between(self,key,lower,upper):
+        """Stream present fields in the inclusive range."""
+        if lower>upper:raise ValueError("Invalid interval")
+        missing=object()
+        return self.filter(lambda row:(v:=data_get(row,key,missing)) is not missing
+                           and v is not None and lower<=v<=upper)
+
+    def where_not_between(self,key,lower,upper):
+        if lower>upper:raise ValueError("Invalid interval")
+        missing=object()
+        return self.filter(lambda row:(v:=data_get(row,key,missing)) is not missing
+                           and v is not None and (v<lower or v>upper))
+
+    def map_into(self,constructor):
+        from .orm_tools import sync_call
+        if not callable(constructor):raise TypeError("Expected constructor")
+        return LazyCollection(sync_call(constructor,v) for v in self)
+
+    def collapse(self):
+        def generate():
+            for value in self:
+                if isinstance(value,(list,tuple,Collection)):
+                    yield from value
+                else:yield value
+        return LazyCollection(generate())
+
+    def ensure(self,*types):
+        if not types or any(not isinstance(t,type) for t in types):
+            raise TypeError("Expected types")
+        def generate():
+            for index,item in enumerate(self):
+                if not isinstance(item,types):raise TypeError(f"Unexpected item type at index {index}")
+                yield item
+        return LazyCollection(generate())
+
+    def percentage(self,predicate,*,max_items=1000000):
+        from .orm_tools import sync_call
+        if not callable(predicate):raise TypeError("Expected predicate")
+        if type(max_items) is not int or not 1<=max_items<=1000000:raise ValueError("Invalid item budget")
+        matched=total=0
+        for value in self.bounded(max_items):
+            total+=1
+            matched+=int(bool(sync_call(predicate,value)))
+        return 100*matched/total if total else None
+
+    def pad(self,size,value=None):
+        """Right-pad a stream without truncation or eager collection."""
+        if type(size) is not int or not 0<=size<=1000000:raise ValueError("Invalid right-pad size")
+        def generate():
+            count=0
+            for item in self:
+                count+=1
+                yield item
+            for _ in range(max(0,size-count)):yield value
+        return LazyCollection(generate())
+
+    def sole_value(self,key,callback=None):
+        from .orm_tools import sync_call
+        if callback is not None and not callable(callback):raise TypeError("Expected predicate")
+        return _selector(key)(self.sole(None if callback is None else lambda row:sync_call(callback,row)))
+
+    def batch_padded(self,size,*,fill=None):
+        if type(size) is not int or not 1<=size<=100000:raise ValueError("Invalid batch size")
+        return self.chunk(size).map(lambda batch:Collection(batch).pad(size,fill))
+
+    def join(self,separator="",final_separator=None,*,key=None,max_chars=1048576,max_items=1000000):
+        """Join a finite stream with bounded output and one item of lookahead."""
+        from io import StringIO
+        from .orm_tools import sync_call
+        if not isinstance(separator,str) or (final_separator is not None and not isinstance(final_separator,str)):
+            raise TypeError("Expected string separators")
+        if type(max_chars) is not int or not 0<=max_chars<=16777216 or type(max_items) is not int or not 1<=max_items<=1000000:
+            raise ValueError("Invalid join budget")
+        output=StringIO()
+        select=_selector(key)
+        used=0
+        def write(text):
+            nonlocal used
+            used+=len(text)
+            if used>max_chars:raise ValueError("Join output exceeds budget")
+            output.write(text)
+        source=iter(self.bounded(max_items))
+        missing=object()
+        def selected(item):
+            value=sync_call(select,item)
+            if not isinstance(value,str):raise TypeError("Expected string values")
+            return value
+        first=next(source,missing)
+        if first is missing:return ""
+        write(selected(first))
+        previous=next(source,missing)
+        if previous is missing:return output.getvalue()
+        previous=selected(previous)
+        for item in source:
+            write(separator);write(previous)
+            previous=selected(item)
+        write(separator if final_separator is None else final_separator);write(previous)
+        return output.getvalue()
