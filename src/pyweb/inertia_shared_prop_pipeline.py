@@ -8,13 +8,12 @@ class SharedProps:
         if len(self.providers)>max_providers: raise ValueError("Provider budget exceeded")
         if not all(callable(p) and not inspect.iscoroutinefunction(p) for p in self.providers): raise TypeError("Synchronous provider callbacks required")
         self.max_props=max_props
+        self.max_providers=max_providers
     def __call__(self,request):
         result={}
         for provider in self.providers:
-            values=provider(request)
-            if inspect.iscoroutine(values):
-                values.close()
-                raise TypeError("Synchronous provider callbacks required")
+            from .orm_tools import sync_call
+            values=sync_call(provider,request)
             if not isinstance(values,dict) or any(not key(k) for k in values): raise ValueError("Invalid shared props")
             if result.keys() & values.keys(): raise ValueError("Duplicate shared prop")
             if len(result)+len(values)>self.max_props: raise ValueError("Shared prop budget exceeded")
@@ -25,16 +24,16 @@ class SharedProps:
         return len(self.providers)
 
     def append(self,*providers):
-        return SharedProps((*self.providers,*providers),max_providers=256,max_props=self.max_props)
+        return SharedProps((*self.providers,*providers),max_providers=self.max_providers,max_props=self.max_props)
 
     def prepend(self,*providers):
-        return SharedProps((*providers,*self.providers),max_providers=256,max_props=self.max_props)
+        return SharedProps((*providers,*self.providers),max_providers=self.max_providers,max_props=self.max_props)
 
     def without(self,provider):
-        return SharedProps(tuple(v for v in self.providers if v is not provider),max_providers=256,max_props=self.max_props)
+        return SharedProps(tuple(v for v in self.providers if v is not provider),max_providers=self.max_providers,max_props=self.max_props)
 
     def with_budget(self,max_props):
-        return SharedProps(self.providers,max_providers=256,max_props=max_props)
+        return SharedProps(self.providers,max_providers=self.max_providers,max_props=max_props)
 
     def when(self,predicate,provider):
         return self.append(conditional_provider(predicate,provider))
@@ -69,9 +68,10 @@ def extend_pipeline(pipeline,*providers):
 def conditional_provider(predicate,provider):
     if not callable(predicate) or not callable(provider):raise TypeError("Callbacks required")
     def resolve(request):
-        result=predicate(request)
+        from .orm_tools import sync_call
+        result=sync_call(predicate,request)
         if type(result) is not bool:raise ValueError("Predicate must return bool")
-        return provider(request) if result else {}
+        return sync_call(provider,request) if result else {}
     return resolve
 
 def selected_provider(provider,names):
@@ -219,7 +219,9 @@ def provider_graph_resolve(providers,dependencies,request,*,max_props=256):
     from .orm_tools import sync_call
     from types import MappingProxyType
     if type(max_props) is not int or not 1<=max_props<=4096:raise ValueError('Invalid budget')
-    order=provider_graph_order(providers,dependencies);result={};outputs={}
+    order=provider_graph_order(providers,dependencies)
+    providers=dict(providers);dependencies={k:tuple(v) for k,v in dependencies.items()}
+    result={};outputs={}
     for k in order:
         context={p:v for dep in dependencies[k] for p,v in outputs[dep].items()}
         values=sync_call(providers[k],request,MappingProxyType(context))
@@ -267,5 +269,6 @@ def provider_graph_require_depth(providers,dependencies,maximum):
 def provider_graph_authorized(providers,dependencies,request,*,authorize,max_props=256):
     from .orm_tools import sync_call
     order=provider_graph_order(providers,dependencies)
+    providers=dict(providers);dependencies={k:tuple(v) for k,v in dependencies.items()}
     if not callable(authorize) or any(sync_call(authorize,request,k) is not True for k in order):raise PermissionError('Provider graph denied')
     return provider_graph_resolve(providers,dependencies,request,max_props=max_props)
