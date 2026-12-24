@@ -3,13 +3,14 @@ import time
 def run_transaction(db,callback,*,attempts=3,sleep=time.sleep):
     if type(attempts) is not int or not 1<=attempts<=5:raise ValueError("Invalid attempt limit")
     if db.engine.dialect.name!="postgresql":raise NotImplementedError("PostgreSQL required")
+    from .orm_tools import sync_call
+    if not callable(callback) or not callable(sleep):raise TypeError("Expected transaction callbacks")
     for index in range(attempts):
         try:
-            with db.transaction() as session:return callback(session)
+            with db.transaction() as session:return sync_call(callback,session)
         except DBAPIError as exc:
-            code=getattr(exc.orig,"sqlstate",None) or getattr(exc.orig,"pgcode",None)
-            if code not in ("40001","40P01") or index+1==attempts:raise
-            sleep(min(0.05*2**index,1))
+            if not transaction_retryable(exc) or index+1==attempts:raise
+            sync_call(sleep,min(0.05*2**index,1))
 
 def transaction_retry_policy(*,attempts=3,base=0.05,cap=1):
     import math
@@ -21,7 +22,7 @@ def transaction_sqlstate(error):
     return getattr(error.orig,"sqlstate",None) or getattr(error.orig,"pgcode",None)
 
 def transaction_retryable(error):
-    return transaction_sqlstate(error) in ("40001","40P01")
+    return isinstance(error,DBAPIError) and not error.connection_invalidated and transaction_sqlstate(error) in ("40001","40P01")
 
 def transaction_delay(policy,attempt,*,random_value=1):
     import math

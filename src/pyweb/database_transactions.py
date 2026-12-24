@@ -17,11 +17,13 @@ def serialization_failure(error):
     return getattr(orig,"sqlstate",getattr(orig,"pgcode",None)) in ("40001","40P01")
 def retry_transaction(db,callback,attempts=3):
     if type(attempts) is not int or not 1<=attempts<=5:raise ValueError("Invalid attempts")
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected transaction callback")
     for attempt in range(attempts):
         try:
-            with db.transaction() as session:return callback(session)
+            with db.transaction() as session:return sync_call(callback,session)
         except DBAPIError as error:
-            if attempt+1==attempts or not serialization_failure(error):raise
+            if error.connection_invalidated or attempt+1==attempts or not serialization_failure(error):raise
 
 def execute_scalar_or_none(session,statement,parameters=None):
     return session.execute(statement,parameters or {}).scalar_one_or_none()
