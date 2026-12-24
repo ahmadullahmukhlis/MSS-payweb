@@ -204,3 +204,62 @@ def drain_fair_authorized(queues,*,actor,authorize,**options):
     from .orm_tools import sync_call
     if actor is None or not callable(authorize) or not isinstance(queues,dict) or any(sync_call(authorize,actor,k) is not True for k in queues):raise PermissionError('Drain denied')
     return drain_fair(queues,**options)
+
+
+async def drain_async_fair(queues,*,max_iterations=100,max_seconds=30,clock=monotonic,
+                           cancelled=None,on_processed=None):
+    """Round-robin admission; finish admitted work rather than cancel a job mid-commit.
+
+    The time budget prevents new admissions, not completion of an admitted job.
+    """
+    from collections import deque
+    validate_drain_bounds(max_iterations,max_seconds)
+    if (not isinstance(queues,dict) or not 1<=len(queues)<=100
+            or any(not isinstance(k,str) or not 1<=len(k)<=128
+                   or not callable(getattr(v,"once",None)) for k,v in queues.items())
+            or cancelled is not None and not callable(cancelled)
+            or on_processed is not None and not callable(on_processed)):
+        raise ValueError("Invalid async drain configuration")
+    registry=dict(queues)
+    pending=deque(registry)
+    counts=dict.fromkeys(registry,0)
+    idle=[]
+    started=previous=drain_clock(clock)
+    count=0
+
+    def report(reason):
+        return {"counts":dict(counts),"idle":tuple(idle),"reason":reason}
+
+    while pending and count<max_iterations:
+        if cancelled is not None:
+            stop=await async_drain_call(cancelled)
+            if type(stop) is not bool:
+                raise ValueError("Invalid cancellation state")
+            if stop:
+                return report("cancelled")
+        previous=drain_clock(clock,previous)
+        if previous-started>=max_seconds:
+            return report("deadline")
+        key=pending.popleft()
+        result=await async_drain_call(registry[key].once)
+        if type(result) is not bool:
+            raise TypeError("Expected boolean queue result")
+        if result:
+            counts[key]+=1
+            count+=1
+            pending.append(key)
+            if on_processed is not None:
+                await async_drain_call(on_processed,key,counts[key],count)
+        else:
+            idle.append(key)
+    return report("idle" if not pending else "limit")
+
+
+async def drain_async_fair_authorized(queues,*,actor,authorize,**options):
+    if actor is None or not callable(authorize) or not isinstance(queues,dict) or not 1<=len(queues)<=100:
+        raise PermissionError("Drain denied")
+    registry=dict(queues)
+    for key in registry:
+        if await async_drain_call(authorize,actor,key) is not True:
+            raise PermissionError("Drain denied")
+    return await drain_async_fair(registry,**options)
