@@ -13,14 +13,49 @@ class Tools:
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid result budget")
         self.max_bytes=max_bytes
 
-    async def inventory(self):
-        result=await self.session.list_tools()
+    async def inventory(self,*,max_pages=20,max_tools=1000,timeout=20):
+        """Read paginated tool definitions, publishing nothing until validated."""
+        import asyncio
+        if (type(max_pages) is not int or not 1<=max_pages<=100
+                or type(max_tools) is not int or not 1<=max_tools<=10000
+                or type(timeout) not in (int,float) or not math.isfinite(timeout)
+                or not 0<timeout<=120):
+            raise ValueError("Invalid inventory limits")
         items=[]
-        for tool in result.tools:
-            if tool.name in self.allowed:
-                items.append(tool.model_dump(mode="json",exclude_none=True))
-        if len(json.dumps(items,allow_nan=False).encode())>self.max_bytes:raise ValueError("Inventory too large")
-        return items
+        seen_names=set()
+        seen_cursors=set()
+        cursor=None
+        total=0
+        used=2
+        async with asyncio.timeout(timeout):
+            for _ in range(max_pages):
+                result=await (self.session.list_tools() if cursor is None else
+                              self.session.list_tools(cursor=cursor))
+                for tool in result.tools:
+                    total+=1
+                    if total>max_tools:
+                        raise ValueError("Tool inventory exceeds count budget")
+                    if not isinstance(tool.name,str) or len(tool.name)>256 or tool.name in seen_names:
+                        raise ValueError("Invalid or duplicate tool name")
+                    seen_names.add(tool.name)
+                    if tool.name not in self.allowed:
+                        continue
+                    value=tool.model_dump(mode="json",exclude_none=True)
+                    if not isinstance(value,dict) or value.get("name")!=tool.name:
+                        raise ValueError("Invalid tool definition")
+                    encoded=json.dumps(value,allow_nan=False,ensure_ascii=True,separators=(",",":")).encode()
+                    used+=len(encoded)+(1 if items else 0)
+                    if used>self.max_bytes:
+                        raise ValueError("Inventory too large")
+                    items.append(value)
+                cursor=getattr(result,"nextCursor",None)
+                if cursor is None:
+                    return items
+                if (not isinstance(cursor,str) or not 1<=len(cursor)<=4096
+                        or cursor in seen_cursors):
+                    raise ValueError("Invalid or repeated inventory cursor")
+                seen_cursors.add(cursor)
+        raise ValueError("Inventory page budget exceeded")
 
     async def call(self,name,arguments):
         if name not in self.allowed:raise PermissionError("Tool not allowed")
