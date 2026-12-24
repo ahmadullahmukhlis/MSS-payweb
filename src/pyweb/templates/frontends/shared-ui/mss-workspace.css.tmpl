@@ -195,3 +195,26 @@ mss-workspace .mss-dashboard.mss-dark .mss-nav-item{color:#cbd5e1}
 mss-workspace .mss-dashboard.mss-dark .mss-nav-item[aria-current=page]{background:#263f60!important;color:#dbeafe}
 @media(max-width:1024px){mss-workspace .mss-dashboard .mss-sidebar-toggle,mss-workspace .mss-topbar .mss-desktop-toggle{display:none!important}mss-workspace .mss-shell .mss-main{padding:10px}}
 @media(max-width:480px){mss-workspace .mss-shell.mss-auth .mss-panel{padding:24px}mss-workspace .mss-shell.mss-auth{padding:20px}}
+
+/* Unified neutral dark palette, scoped to the application shell. */
+mss-workspace .mss-shell.mss-dashboard.mss-dark{
+ --mss-shell-bg:#111827;--mss-shell-border:#334155;--surface:#1b2433;--line:#334155;--ink:#e5eaf1;--muted:#a9b7c9;--primary:#60a5fa;
+ --dark-raised:#222e40;--dark-hover:#29394e;--dark-selected:#243c5a;--dark-accent:#93c5fd;
+ background:var(--mss-shell-bg);color:var(--ink);color-scheme:dark
+}
+mss-workspace .mss-dashboard.mss-dark :is(aside.mss-brand,header.mss-topbar,mss-stat,.mss-profile-menu){background:var(--surface);border-color:var(--line);color:var(--ink);box-shadow:none}
+mss-workspace .mss-dashboard.mss-dark .mss-sidebar-header{background:#1e3049;border-bottom:1px solid var(--line)}
+mss-workspace .mss-dashboard.mss-dark .mss-sidebar-toggle{background:var(--dark-raised);color:var(--dark-accent);border-color:var(--line);box-shadow:none}
+mss-workspace .mss-dashboard.mss-dark .mss-sidebar-toggle:hover{background:var(--dark-selected);border-color:#60a5fa}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-nav-icon,.mss-table-icon,.mss-avatar){background:#263950!important;color:var(--dark-accent)!important;border-color:transparent!important}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-item{background:transparent;color:var(--ink)}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-item:hover{background:var(--dark-hover);color:var(--ink)}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-item[aria-current=page]{background:var(--dark-selected)!important;color:#dbeafe;border-inline-start-color:#60a5fa!important}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-main>p,.mss-main>span,.mss-footer,.mss-connection-status,.mss-profile-copy small,mss-stat small,.mss-topbar nav){color:var(--muted)}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-footer,.mss-header-divider){border-color:var(--line)}
+mss-workspace .mss-dashboard.mss-dark .mss-header-divider{background:var(--line)}
+mss-workspace .mss-dashboard.mss-dark .mss-connection-status[data-connected=true]{color:#86efac}
+mss-workspace .mss-dashboard.mss-dark .mss-connection-status[data-connected=false]{color:#fca5a5}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-header-icon,.mss-profile summary,.mss-mobile-toggle){background:var(--dark-raised);border-color:var(--line);color:var(--ink)}
+mss-workspace .mss-dashboard .mss-desktop-toggle{display:none!important}
+@media(min-width:1025px){mss-workspace .mss-dashboard .mss-mobile-toggle{display:none!important}}

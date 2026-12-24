@@ -14,13 +14,12 @@ export function createNavbar(shell,user,view='dashboard',brand,refresh){
  toggle.className='mss-mobile-toggle';toggle.setAttribute('aria-label','Open navigation');toggle.setAttribute('aria-controls','mss-sidebar');
  const collapse=btn('‹',()=>{shell.classList.toggle('mss-collapsed');write('mss-sidebar',shell.classList.contains('mss-collapsed')?'collapsed':'expanded');sync();});
  collapse.className='mss-sidebar-toggle';collapse.setAttribute('aria-label','Toggle sidebar');collapse.setAttribute('aria-controls','mss-sidebar');shell.append(collapse);
- const desktopToggle=btn('☰',()=>collapse.click());desktopToggle.className='mss-desktop-toggle';desktopToggle.setAttribute('aria-label','Toggle sidebar from navbar');desktopToggle.setAttribute('aria-controls','mss-sidebar');
- function sync(){toggle.setAttribute('aria-expanded',String(shell.classList.contains('mss-drawer-open')));collapse.setAttribute('aria-expanded',String(!shell.classList.contains('mss-collapsed')));desktopToggle.setAttribute('aria-expanded',collapse.getAttribute('aria-expanded'));collapse.textContent=shell.classList.contains('mss-collapsed')?'›':'‹';overlay.hidden=!shell.classList.contains('mss-drawer-open');}
+ function sync(){toggle.setAttribute('aria-expanded',String(shell.classList.contains('mss-drawer-open')));collapse.setAttribute('aria-expanded',String(!shell.classList.contains('mss-collapsed')));collapse.textContent=shell.classList.contains('mss-collapsed')?'›':'‹';collapse.title=shell.classList.contains('mss-collapsed')?'Expand sidebar':'Collapse sidebar';overlay.hidden=!shell.classList.contains('mss-drawer-open');}
  sync();
  shell.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&shell.classList.contains('mss-drawer-open')){shell.classList.remove('mss-drawer-open');sync();toggle.focus();}});
  const crumb=e('nav');crumb.setAttribute('aria-label','Breadcrumb');
  crumb.append(e('span','Home'),e('span',' / '),e('strong',view==='components'?'Components':view.startsWith('resource-')?(brand.querySelector('[aria-current=page]')?.getAttribute('aria-label')||'Resource'):'Dashboard'));
- left.append(toggle,desktopToggle,crumb);
+ left.append(toggle,crumb);
  const health=e('span','API not checked');health.className='mss-connection-status';health.setAttribute('role','status');
  const reload=btn('↻',async()=>{reload.disabled=true;health.textContent='Checking…';try{await refresh();health.textContent='API connected';health.dataset.connected='true';}catch{health.textContent='API unavailable';health.dataset.connected='false';}finally{reload.disabled=false;}});
  reload.className='mss-header-icon';reload.setAttribute('aria-label','Refresh API connection');reload.title='Refresh API connection';

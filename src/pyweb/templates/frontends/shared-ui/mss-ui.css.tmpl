@@ -148,3 +148,20 @@ mss-form :is(.dfb-file-drop,.dfb-repeater,.dfb-rich-field,.dfb-multi-select) but
 .mss-dark mss-form .dfb-file-drop{background:#1b293c;color:#e8eef7}
 .mss-dark mss-form .dfb-repeater-heading{color:#cbd5e1}
 @media(max-width:640px){mss-form .dfb-repeater-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Dark components use the same semantic colors as the shell. */
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table,.mss-table-toolbar,.mss-table-footer,.mss-table-filters,.mss-export-menu,.mss-gateway-toolbar,.mss-gateway-export-panel,.mss-gateway-filter-dialog,.mss-record-details,.mss-record-tabs,.mss-record-content,.mss-dialog-body,dialog){background:var(--surface);color:var(--ink);border-color:var(--line)!important}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) :is(table,thead,tbody,tr,th,td){border-color:var(--line)!important}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) th{background:#22364f;color:#e5edf9}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) td{background:var(--surface);color:var(--ink)}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) tbody tr:nth-child(even)>td{background:#202b3b}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) tbody tr:hover>td{background:var(--dark-hover)}
+mss-workspace .mss-dashboard.mss-dark :is(mss-table,mss-remote-table) .mss-detail-selected>td{background:#3b3425!important;color:#fde68a!important;border-color:#78623b!important}
+mss-workspace .mss-dashboard.mss-dark :is(input,select,textarea,.mss-table-tools button,.financial-paginator button,.filter-actions button,.mss-record-tabs button,.mss-export-menu button,.mss-gateway-tool){background:var(--dark-raised);color:var(--ink);border-color:var(--line)}
+mss-workspace .mss-dashboard.mss-dark :is(input,textarea)::placeholder{color:#a9b7c9;opacity:1}
+mss-workspace .mss-dashboard.mss-dark .financial-paginator button[aria-current=page]{background:#2563eb;color:white;border-color:#60a5fa}
+mss-workspace .mss-dashboard.mss-dark .financial-paginator button:disabled{opacity:.55}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-record-grid dt,.mss-record-array th,.dfb-file-drop,.dfb-repeater-row,.mss-rich-content){background:var(--dark-raised);color:var(--ink);border-color:var(--line)}
+mss-workspace .mss-dashboard.mss-dark :is(.mss-record-grid dd,.mss-record-array,.mss-record-array td){background:var(--surface);color:var(--ink);border-color:var(--line)}
+mss-workspace .mss-dashboard.mss-dark :is(.dfb-label,.dfb-hint,.mss-table-footer span,.mss-table-footer p){color:var(--muted)}
+mss-workspace .mss-dashboard.mss-dark :is(.dfb-error,.mss-field-error){color:#fca5a5}
