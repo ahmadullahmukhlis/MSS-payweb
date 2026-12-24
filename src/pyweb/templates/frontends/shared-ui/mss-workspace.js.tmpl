@@ -9,7 +9,7 @@ import { translate as t } from './mss-locale.js';
 import './mss-ui.js';
 import './mss-api.js';
 import './mss-rich.js';
-import { recoveryView, securityView } from './mss-auth.js';
+import { securityView } from './mss-auth.js';
 import { enhanceLayout } from './mss-layout.js';
 import { componentGallery } from './mss-extras.js';
 import { el, action } from './core/dom.js';
@@ -17,18 +17,46 @@ import { request } from './core/services/http.js';
 import { resolveRoute, navigate } from './routes/router.js';
 import { createLayout } from './layouts/main-layout.js';
 class Workspace extends HTMLElement{
- #token='';#user=null;#mode='login';#busy=false;#epoch=0;#view='dashboard';#routeListener=()=>{if(!this.#busy)this.syncRoute();};
+ #pending=null;#notice='';#token='';#user=null;#mode='login';#busy=false;#epoch=0;#view='dashboard';#routeListener=()=>{if(!this.#busy)this.syncRoute();};
  static get observedAttributes(){return ['route'];}
  attributeChangedCallback(name,oldValue,newValue){if(oldValue!==newValue&&this.isConnected&&!this.#busy)this.syncRoute();}
  route(name,replace=false){if(this.hasAttribute('route')){if(this.getAttribute('route')!==name)this.dispatchEvent(new CustomEvent('mss-navigate',{detail:{route:name,replace}}));}else navigate(name,replace);}
- syncRoute(){const key=guardRoute(this.hasAttribute('route')?this.getAttribute('route'):resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery,resourceKeys:resourceEntries().map(item=>item.key)});if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
+ syncRoute(){let key=guardRoute(this.hasAttribute('route')?this.getAttribute('route'):resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery,resourceKeys:resourceEntries().map(item=>item.key)});if(!this.#user){if(['verify','recovery'].includes(key)&&!this.#pending)key='login';if(['forgot','reset'].includes(key)&&!uiConfig.passwordRecovery)key='login';if(!['verify','recovery'].includes(key))this.#pending=null;}if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
  connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);this.syncRoute();}
- disconnectedCallback(){window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#token='';this.#user=null;this.#busy=false;}
+ disconnectedCallback(){window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#pending=null;this.#token='';this.#user=null;this.#busy=false;}
  render(){const {shell,brand,panel,toast,status,report}=createLayout({authenticated:!!this.#user,onLocaleChange:()=>{if(!this.#busy)this.render();}});
- if(!this.#user){const heading=el('div');heading.className='mss-auth-heading';heading.append(el('h1',this.#mode==='login'?'Sign in to your account':'Create your account'),el('p',this.#mode==='login'?'Enter your credentials to access your workspace.':'Enter your details to create your workspace account.'));panel.append(heading);
- const form=createAuthForm(this.#mode);panel.append(form);
- const toggle=action(this.#mode==='login'?t('create'):t('back'),()=>{if(!this.#busy){this.#mode=this.#mode==='login'?'register':'login';this.route(this.#mode);this.render();}});toggle.className='mss-auth-switch';const help=el('footer');help.className='mss-auth-help';help.append(toggle);panel.append(help);const recovery=recoveryView(request,report);if(uiConfig.passwordRecovery)panel.append(recovery,action(t('forgot'),()=>recovery.show()));
- form.addEventListener('mss-submit',async e=>{if(this.#busy)return;this.#busy=true;const epoch=this.#epoch;const buttons=[...form.querySelectorAll('button'),toggle];buttons.forEach(b=>b.disabled=true);status.textContent='Please wait…';try{const {token,user}=await authenticate(this.#mode,e.detail);if(epoch!==this.#epoch)return;this.#token=token;this.#user=user;this.#view='dashboard';this.route('dashboard');this.render();}catch(err){if(epoch===this.#epoch){form.values={email:e.detail.email};status.classList.add('mss-auth-error');report(err.message);}}finally{if(epoch===this.#epoch){this.#busy=false;buttons.forEach(b=>b.disabled=false);}}});
+ if(!this.#user){
+ const mode=this.#mode;
+ const headings={login:['Sign in to your account','Enter your credentials to access your workspace.'],register:['Create your account','Enter your details to create your workspace account.'],forgot:['Forgot your password?','Enter your email to request reset instructions.'],reset:['Reset your password','Enter your reset token and choose a new password.'],verify:['Verify your identity','Enter the code from your authenticator application.'],recovery:['Use a recovery code','Enter one of your saved recovery codes.']};
+ const heading=el('div');heading.className='mss-auth-heading';heading.append(el('h1',headings[mode][0]),el('p',headings[mode][1]));panel.append(heading);
+ const form=createAuthForm(mode);panel.append(form);
+ const help=el('footer');help.className='mss-auth-help';
+ const go=(next,label)=>{const b=action(label,()=>{if(this.#busy)return;if(!['verify','recovery'].includes(next))this.#pending=null;this.#notice='';this.#mode=next;this.route(next);this.render();});b.className='mss-auth-switch';help.append(b);};
+ if(mode==='login'){go('register',t('create'));if(uiConfig.passwordRecovery)go('forgot',t('forgot'));}
+ else if(mode==='verify'){go('recovery','Use a recovery code');go('login',t('back'));}
+ else if(mode==='recovery'){go('verify','Use authenticator code');go('login',t('back'));}
+ else{go('login',t('back'));if(mode==='forgot')go('reset','Already have a reset token?');}
+ panel.append(help);
+ if(this.#notice){status.textContent=this.#notice;this.#notice='';}
+ form.addEventListener('mss-submit',async e=>{
+  if(this.#busy)return;this.#busy=true;const epoch=this.#epoch;const buttons=[...panel.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);status.textContent='Please wait…';
+  try{
+   if(mode==='forgot'||mode==='reset'){
+    await request('/auth/password/'+mode,e.detail);
+    if(epoch!==this.#epoch)return;
+    this.#notice=mode==='forgot'?'If eligible, you will receive recovery instructions.':'Password reset. Sign in with your new password.';
+    this.#mode=mode==='forgot'?'reset':'login';this.route(this.#mode);this.render();return;
+   }
+   const credentials=['verify','recovery'].includes(mode)?{...this.#pending,...e.detail}:e.detail;
+   if(['verify','recovery'].includes(mode)&&!this.#pending)throw Error('Please sign in again');
+   const {token,user}=await authenticate(mode==='register'?'register':'login',credentials);
+   if(epoch!==this.#epoch)return;this.#pending=null;this.#token=token;this.#user=user;this.#view='dashboard';this.route('dashboard');this.render();
+  }catch(err){if(epoch===this.#epoch){
+   if(mode==='login'&&err.status===401&&err.code==='mfa_required'){
+    this.#pending={email:e.detail.email,password:e.detail.password};this.#mode='verify';this.route('verify');this.render();
+   }else{form.values=mode==='login'||mode==='register'||mode==='forgot'?{email:e.detail.email}:{};status.classList.add('mss-auth-error');report(err.message);}
+  }}finally{if(epoch===this.#epoch){this.#busy=false;buttons.forEach(b=>b.disabled=false);}}
+ });
  }else{mountNavigation(brand,[{key:'dashboard',label:t('dashboard')},...(uiConfig.componentGallery?[{key:'components',label:'Components'}]:[]),...resourceEntries()],this.#view,key=>{if(this.#busy)return;this.#view=key;this.route(key);this.render();});const resource=findResource(this.#view);if(resource){panel.append(el('h1',resource.label));const host=el('section');panel.append(host);queueMicrotask(()=>{if(host.isConnected)mountRegisteredResource(host,resource,()=>this.#token).catch(error=>{if(host.isConnected)host.replaceChildren(el('p',error.message),action('Retry',()=>this.render()));});});}else{panel.append(el('span','ACCOUNT WORKSPACE'),el('h1',t('dashboard')),el('p','Signed in as '+this.#user.email));panel.append(createAccountTable(this.#user,report));}const security=securityView(request,()=>this.#token,report,()=>{this.#token='';this.#user=null;this.#mode='login';this.route('login',true);this.render();});const securityButton=action('Security settings',()=>security.open());securityButton.dataset.mssSecurity='';securityButton.hidden=true;panel.append(security.box,securityButton);
  const dialog=el('mss-dialog');dialog.append(el('h2','Component playground'),el('p','This form demonstrates schema-driven inputs. It does not create a server record.'));const form=el('mss-form');form.schema=[{key:'name',label:'Name',required:true},{key:'email',label:'Email',type:'email',required:true},{key:'role',label:'Role',type:'select',options:[{label:'User',value:'user'},{label:'Manager',value:'manager'}]},{key:'active',label:'Active',type:'checkbox'},{key:'notes',label:'Notes',type:'textarea'}];form.addEventListener('mss-submit',()=>{dialog.close();report('Demo form validated; no server record created.');});dialog.append(form);if(uiConfig.componentGallery)panel.append(dialog,action('Open dynamic form',()=>dialog.show()));const logoutButton=action(t('logout'),async()=>{if(this.#busy)return;this.#busy=true;const epoch=this.#epoch;try{await signOut(this.#token);if(epoch===this.#epoch){this.#token='';this.#user=null;this.#mode='login';this.route('login',true);this.render();this.querySelector('.mss-status').textContent='Signed out';}}catch(e){if(epoch===this.#epoch)report(e.message);}finally{if(epoch===this.#epoch)this.#busy=false;}});logoutButton.dataset.mssLogout='';logoutButton.hidden=true;panel.append(logoutButton);}
  panel.append(status);if(this.#user){if(uiConfig.componentGallery&&this.#view==='components'){panel.append(componentGallery());const richTitle=el('h2','Rich text editor');panel.append(richTitle,el('mss-rich-editor'));}enhanceLayout(shell,brand,panel,this.#user,this.#view);}if(!this.#user){const authHeader=el('div');authHeader.className='mss-auth-header';authHeader.append(...brand.childNodes);panel.prepend(authHeader);const footer=el('p',uiConfig.brand+' · Application workspace');footer.className='mss-auth-footer';shell.append(panel,footer);}else shell.append(brand,panel);this.replaceChildren(shell,toast);}
