@@ -237,3 +237,61 @@ class AsyncLocalCache:
         async with self._lock:
             self._check(); self._prune(self._now())
             return {key:self._remove(key) is not None for key in keys}
+
+
+    async def compare_exchange_many(self,expected,replacements,*,ttl=60):
+        """Replace a complete live matching key set or leave it untouched.
+
+        Unrelated entries may be evicted according to the normal LRU budget;
+        all admitted replacement entries fit together before any mutation.
+        """
+        _ttl(ttl); self._check()
+        if (not isinstance(expected,Mapping) or not isinstance(replacements,Mapping)
+                or not 1<=len(expected)<=min(1000,self._max_items)
+                or expected.keys()!=replacements.keys()):
+            raise ValueError("Invalid comparison inventory")
+        rows=[(_key(k),self._encode(v),self._encode(replacements[k])) for k,v in expected.items()]
+        if sum(len(new) for _,_,new in rows)>self._max_bytes:
+            raise ValueError("Replacement batch exceeds budget")
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            if any(k not in self._items or self._items[k][1]!=old for k,old,_ in rows):
+                return False
+            for key,_,_ in rows:
+                self._remove(key)
+            for key,_,new in rows:
+                self._write(key,new,now+ttl)
+            return True
+
+    async def compare_delete_many(self,expected):
+        """Remove all live matching entries, or none of the selected entries."""
+        self._check()
+        if not isinstance(expected,Mapping) or not 1<=len(expected)<=1000:
+            raise ValueError("Invalid comparison inventory")
+        rows=[(_key(k),self._encode(v)) for k,v in expected.items()]
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            if any(k not in self._items or self._items[k][1]!=raw for k,raw in rows):
+                return False
+            for key,_ in rows:
+                self._remove(key)
+            return True
+
+    async def touch_many(self,keys,*,ttl=60):
+        """Refresh expiration for existing entries using a single clock snapshot."""
+        _ttl(ttl); self._check()
+        if not isinstance(keys,(tuple,list)) or len(keys)>1000:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(k) for k in keys)
+        if len(set(keys))!=len(keys):
+            raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            result={}
+            for key in keys:
+                row=self._items.get(key)
+                result[key]=row is not None
+                if row is not None:
+                    self._items[key]=(now+ttl,row[1])
+                    self._items.move_to_end(key)
+            return result
