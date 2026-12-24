@@ -1,5 +1,5 @@
 """Compare-and-set a persisted feature override without a read/write race."""
-from sqlalchemy import update,delete
+from sqlalchemy import update,delete,tuple_
 from .pennant import Features
 from .persistent_feature_assignments import FeatureAssignment,Assignments
 
@@ -63,10 +63,15 @@ def compare_assignment_batch(features,actor,changes,authorize):
     rows=authorize_assignment_plan(features,actor,changes,authorize)
     try:
         with features.db.transaction() as session:
+            groups={}
             for name,subject,expected,enabled in rows:
-                predicate=(FeatureAssignment.feature==name,FeatureAssignment.subject==subject,FeatureAssignment.enabled==expected)
-                stmt=delete(FeatureAssignment).where(*predicate) if enabled is None else update(FeatureAssignment).where(*predicate).values(enabled=enabled)
-                if session.execute(stmt).rowcount!=1:
+                groups.setdefault(enabled,[]).append((name,subject,expected))
+            for enabled,keys in groups.items():
+                predicate=tuple_(FeatureAssignment.feature,FeatureAssignment.subject,
+                                 FeatureAssignment.enabled).in_(keys)
+                stmt=delete(FeatureAssignment).where(predicate) if enabled is None else update(
+                    FeatureAssignment).where(predicate).values(enabled=enabled)
+                if session.execute(stmt.execution_options(synchronize_session=False)).rowcount!=len(keys):
                     raise AssignmentConflict("Assignment state changed")
         return True
     except AssignmentConflict:
