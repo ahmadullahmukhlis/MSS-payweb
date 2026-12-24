@@ -139,11 +139,16 @@ def attachment_stream_chunks(stream,*,chunk_size=65536):
 
 def attachment_read_stream(stream,*,maximum=10485760):
     maximum=attachment_stream_budget(maximum)
+    if not callable(getattr(stream,"read",None)):raise ValueError("Invalid stream")
     result=bytearray()
-    for chunk in attachment_stream_chunks(stream):
+    while True:
+        requested=min(65536,maximum-len(result)+1)
+        chunk=stream.read(requested)
+        if not isinstance(chunk,bytes) or len(chunk)>requested:
+            raise ValueError("Invalid stream chunk")
+        if not chunk:return bytes(result)
         if len(result)+len(chunk)>maximum:raise ValueError("Attachment exceeds budget")
         result.extend(chunk)
-    return bytes(result)
 
 def attachment_from_stream(filename,stream,*,media_type="application/octet-stream",maximum=10485760):
     Attachment(filename,b"",media_type)
@@ -154,15 +159,31 @@ def attachment_verified_stream(filename,stream,expected,**policy):
     if not verify_attachment(item,expected):raise ValueError("Attachment digest mismatch")
     return item
 
+def _stream_plan(entries,count_limit,*,reserved=()):
+    from itertools import islice
+    if type(count_limit) is not int or not 0<=count_limit<=1000:
+        raise ValueError("Invalid count")
+    plan=[]
+    names=set(reserved)
+    for row in islice(entries,count_limit+1):
+        if len(plan)>=count_limit or not isinstance(row,(list,tuple)) or len(row)!=3:
+            raise ValueError("Invalid attachment stream inventory")
+        name,stream,media=row
+        Attachment(name,b"",media)
+        if name in names:raise ValueError("Duplicate attachment name")
+        if not callable(getattr(stream,"read",None)):raise ValueError("Invalid stream")
+        names.add(name)
+        plan.append((name,stream,media))
+    return tuple(plan)
+
 def attachment_stream_batch(entries,*,maximum=10485760,count_limit=20):
     maximum=attachment_stream_budget(maximum)
-    if type(count_limit) is not int or not 1<=count_limit<=1000:raise ValueError("Invalid count")
+    plan=_stream_plan(entries,count_limit)
     rows=[];remaining=maximum
-    for name,stream,media in entries:
-        if len(rows)>=count_limit:raise ValueError("Too many attachments")
+    for name,stream,media in plan:
         item=attachment_from_stream(name,stream,media_type=media,maximum=remaining)
         rows.append(item);remaining-=len(item.content)
-    return require_unique_attachments(rows,maximum=count_limit)
+    return tuple(rows)
 
 def attachment_manifest_details(attachments):
     return {item.filename:attachment_metadata(item) for item in require_unique_attachments(attachments,maximum=1000)}
@@ -176,10 +197,12 @@ def attach_verified_manifest(message,attachments,expected,**policy):
     return attach_unique(message,attachment_require_manifest_details(attachments,expected),**policy)
 
 def attach_stream_batch(message,entries,*,maximum=10485760,count_limit=20):
-    remaining=attachment_remaining_bytes(message,maximum=maximum,count_limit=count_limit)
-    slots=attachment_remaining_count(message,maximum=maximum,count_limit=count_limit)
+    existing=attachment_inventory(message,maximum=maximum,count_limit=count_limit)
+    remaining=maximum-sum(len(row.content) for row in existing)
+    slots=count_limit-len(existing)
     if slots<1:raise ValueError("No attachment capacity")
-    return attach_unique(message,attachment_stream_batch(entries,maximum=remaining,count_limit=slots),maximum=maximum,count_limit=count_limit)
+    plan=_stream_plan(entries,slots,reserved=(row.filename for row in existing))
+    return attach_unique(message,attachment_stream_batch(plan,maximum=remaining,count_limit=slots),maximum=maximum,count_limit=count_limit)
 
 
 def attachment_scan_policy(scanner,*,maximum=10485760,count_limit=20):
