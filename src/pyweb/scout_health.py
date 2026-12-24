@@ -1,10 +1,11 @@
 """Read bounded index statistics for an explicitly authorized index."""
 from .scout import MeiliEngine
+from .orm_tools import sync_call
 
 def index_health(engine,actor,authorize):
     if not isinstance(engine,MeiliEngine) or not callable(authorize):
         raise TypeError("Engine and authorization policy required")
-    if actor is None or authorize(actor,engine.index) is not True:
+    if actor is None or sync_call(authorize,actor,engine.index) is not True:
         raise PermissionError("Index access denied")
     data=engine._call("GET",f"/indexes/{engine.index}/stats")
     count,indexing=data.get("numberOfDocuments"),data.get("isIndexing")
@@ -70,3 +71,39 @@ def index_health_summary(reports):
 def index_health_gate(engines,actor,authorize,**policy):
     rows=index_health_batch(engines,actor,authorize)
     return {k:require_index_ready(v,**policy) for k,v in rows.items()}
+
+
+def index_fleet_readiness(engines,actor,authorize,*,policies):
+    """Evaluate independently configured index policies after full authorization.
+
+    Provider failures are represented as unavailable, never as healthy.
+    """
+    if (not isinstance(engines,(tuple,list)) or not 1<=len(engines)<=100
+            or any(not isinstance(e,MeiliEngine) for e in engines)):
+        raise ValueError("Invalid index inventory")
+    registry={e.index:e for e in engines}
+    if len(registry)!=len(engines) or not isinstance(policies,dict) or set(policies)!=set(registry):
+        raise ValueError("Invalid policy inventory")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in registry):
+        raise PermissionError("Index access denied")
+    checked={}
+    for key,policy in policies.items():
+        if not isinstance(policy,dict) or not set(policy)<={"minimum_documents","required","thresholds"}:
+            raise ValueError("Invalid index policy")
+        minimum=policy.get("minimum_documents",1)
+        required=policy.get("required",())
+        thresholds=policy.get("thresholds",{})
+        empty={"index":key,"documents":0,"indexing":False,"fields":{}}
+        index_readiness(empty,minimum_documents=minimum,required=required,thresholds=thresholds)
+        if not isinstance(thresholds,dict) or not set(required)<=registry[key].fields or not set(thresholds)<=registry[key].fields:
+            raise ValueError("Unknown index field")
+        checked[key]={"minimum_documents":minimum,"required":tuple(required),"thresholds":dict(thresholds)}
+    result={}
+    for key,engine in registry.items():
+        try:
+            report=index_health(engine,actor,lambda *_:True)
+            result[key]={"available":True,**index_readiness(report,**checked[key]),"documents":report["documents"]}
+        except Exception as exc:
+            result[key]={"available":False,"ready":False,"error_type":type(exc).__name__}
+    return {"ready":all(row["ready"] for row in result.values()),"indexes":result,
+            "unready":tuple(k for k,v in result.items() if not v["ready"])}
