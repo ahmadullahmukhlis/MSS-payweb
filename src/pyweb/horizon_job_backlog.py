@@ -2,6 +2,7 @@
 import time
 from sqlalchemy import select,func,case
 from .queue import Job,Queue
+from .orm_tools import sync_call
 
 def job_backlog(queue, actor, names, authorize, *, now=None):
     if not isinstance(queue,Queue) or not callable(authorize):
@@ -10,7 +11,7 @@ def job_backlog(queue, actor, names, authorize, *, now=None):
         raise ValueError("Expected 1 to 100 registered job names")
     if any(not isinstance(n,str) or n not in queue.handlers for n in names) or len(set(names))!=len(names):
         raise ValueError("Unknown or duplicate job name")
-    if actor is None or any(authorize(actor,n) is not True for n in names):
+    if actor is None or any(sync_call(authorize,actor,n) is not True for n in names):
         raise PermissionError("Backlog access denied")
     stamp=int(time.time()) if now is None else now
     if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
@@ -126,3 +127,49 @@ def require_backlog_ready(rows,**limits):
     report=backlog_readiness(rows,**limits)
     if not report["ready"]: raise RuntimeError("Queue backlog exceeds policy")
     return report
+
+
+def job_admission_metrics(queue,actor,names,authorize,*,now=None):
+    """One query for ready/scheduled pending work and running lease health.
+
+    Wait ages measure current availability, not historical execution latency.
+    No job payloads, lease tokens or job errors are returned.
+    """
+    if not isinstance(queue,Queue) or not callable(authorize):
+        raise TypeError("Queue and policy required")
+    if (not isinstance(names,(tuple,list)) or not 1<=len(names)<=100
+            or any(not isinstance(n,str) or n not in queue.handlers for n in names)
+            or len(set(names))!=len(names)):
+        raise ValueError("Invalid handler selection")
+    names=tuple(names)
+    stamp=int(time.time()) if now is None else now
+    if type(stamp) is not int or not 0<=stamp<2**63:
+        raise ValueError("Invalid report time")
+    if actor is None or any(sync_call(authorize,actor,name) is not True for name in names):
+        raise PermissionError("Backlog access denied")
+    due=(Job.state=="pending") & (Job.available<=stamp)
+    scheduled=(Job.state=="pending") & (Job.available>stamp)
+    running=Job.state=="running"
+    expired=running & (Job.lease_until<=stamp)
+    missing=running & Job.lease_until.is_(None)
+    live=running & (Job.lease_until>stamp)
+    conditions=(due,scheduled,live,expired,missing)
+    labels=("due","scheduled","running_live","running_expired","running_missing")
+    report={name:{"name":name,**dict.fromkeys(labels,0),
+                  "oldest_due_seconds":None,"next_due_in_seconds":None} for name in names}
+    stmt=select(Job.name,*(func.sum(case((condition,1),else_=0)) for condition in conditions),
+                func.min(case((due,Job.available),else_=None)),
+                func.min(case((scheduled,Job.available),else_=None))).where(
+                    Job.name.in_(names),Job.state.in_(("pending","running"))
+                ).group_by(Job.name)
+    with queue.db.transaction() as session:
+        for name,*values in session.execute(stmt):
+            row=report[name]
+            row.update(zip(labels,map(int,values[:5])))
+            oldest,upcoming=values[5:]
+            row["oldest_due_seconds"]=None if oldest is None else stamp-oldest
+            row["next_due_in_seconds"]=None if upcoming is None else upcoming-stamp
+    rows=list(report.values())
+    return {"as_of":stamp,"jobs":rows,"totals":{key:sum(row[key] for row in rows) for key in labels},
+            "oldest_due_seconds":max((row["oldest_due_seconds"] for row in rows if row["oldest_due_seconds"] is not None),default=None),
+            "next_due_in_seconds":min((row["next_due_in_seconds"] for row in rows if row["next_due_in_seconds"] is not None),default=None)}
