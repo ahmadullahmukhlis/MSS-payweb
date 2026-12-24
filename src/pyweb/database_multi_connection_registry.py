@@ -3,7 +3,9 @@ from .database import Database
 
 class Connections:
     def __init__(self,urls,*,default="default"):
-        if default not in urls:raise ValueError("Default connection missing")
+        if not isinstance(urls,dict) or not 1<=len(urls)<=100 or default not in urls:raise ValueError("Invalid connection inventory")
+        urls=dict(urls)
+        if any(not isinstance(name,str) or not name.isidentifier() for name in urls):raise ValueError('Invalid connection name')
         self.default=default
         self.databases={}
         try:
@@ -50,13 +52,14 @@ class Connections:
     def run_transaction(self,callback,*,name=None):
         if not callable(callback):raise TypeError("Callback required")
         with self.transaction(name) as session:
-            return callback(session)
+            from .orm_tools import sync_call
+            return sync_call(callback,session)
 
     def probe_connections(self,probe,*,names=None):
         if not callable(probe):raise TypeError("Probe required")
-        selected=self.names() if names is None else names
-        self.require_connections(list(selected))
-        return {name:probe(self.connection(name)) is True for name in selected}
+        from .orm_tools import sync_call
+        selected=connection_selection(self,names)
+        return {name:sync_call(probe,self.connection(name)) is True for name in selected}
 
     def count(self):
         return len(self.databases)
@@ -106,6 +109,7 @@ class Connections:
     def transaction_results(self,callbacks):
         from .orm_tools import sync_call
         if not isinstance(callbacks,dict) or len(callbacks)>100 or any(not callable(fn) for fn in callbacks.values()): raise ValueError('Invalid callbacks')
+        callbacks=dict(callbacks)
         self.require_connections(list(callbacks))
         results={}
         # Independent transactions: no distributed atomicity is implied.
@@ -170,3 +174,19 @@ def connection_require_inventory(registry,expected,*,default=None):
     if not isinstance(expected,dict) or registry.dialects()!=expected: raise ValueError('Connection inventory mismatch')
     if default is not None: connection_default_contract(registry,name=default)
     return registry.connection_report()
+
+
+def connection_authorized_transactions(registry,callbacks,*,actor,authorize):
+    """Authorize all named connections before starting independent transactions.
+
+    A later failure cannot undo earlier commits; the return is ordered by input.
+    """
+    from .orm_tools import sync_call
+    if not isinstance(callbacks,dict) or not 1<=len(callbacks)<=100 or any(not callable(cb) for cb in callbacks.values()):
+        raise ValueError("Invalid transaction inventory")
+    callbacks=dict(callbacks)
+    registry.require_connections(list(callbacks))
+    if actor is None or not callable(authorize) or any(
+            sync_call(authorize,actor,name) is not True for name in callbacks):
+        raise PermissionError("Connection denied")
+    return registry.transaction_results(callbacks)
