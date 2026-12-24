@@ -8,6 +8,7 @@ from .resource_tables import TableContract
 from .resource_metadata import resource_metadata
 from .resource_relationships import RelationshipField
 from .resource_collections import MultiSelectField, RepeaterField
+from .resource_rich_content import RichTextField
 
 def _path(path):
     if not isinstance(path,str) or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",path):
@@ -34,7 +35,7 @@ def register_controller(router,controller,*,path,mode,current_user):
         router.add_api_route(path+suffix,handler,methods=[method],name=path.strip("/").replace("/",".")+"."+action,dependencies=[Depends(authenticated)])
     return router
 
-def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None,relationships=None,collections=None):
+def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None,relationships=None,collections=None,rich_fields=None):
     """Authorized CRUD with an explicit, configurable table field contract."""
     path=_path(path)
     if not isinstance(model,type) or not issubclass(model,Model) or not all(callable(x) for x in (current_user,scope,authorize)):
@@ -43,6 +44,11 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
     contract.check_model(model,store_schema,update_schema)
     relationships=dict(relationships or {})
     collections=dict(collections or {})
+    rich_fields=dict(rich_fields or {})
+    for key,field in rich_fields.items():
+        if key not in contract.writable or key in relationships or key in collections or not isinstance(field,RichTextField):
+            raise ValueError('Rich text requires an explicit writable text field')
+        field.check(model,key)
     for key,collection in collections.items():
         if key not in contract.writable or key in relationships or not isinstance(collection,(MultiSelectField,RepeaterField)):
             raise ValueError('Collection requires an explicit writable field')
@@ -57,6 +63,8 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
             if key in values:relation.validate(key,values[key],session,user,request)
         for key,collection in collections.items():
             if key in values:values[key]=collection.validate(key,values[key],session,user,request)
+        for key,field in rich_fields.items():
+            if key in values:values[key]=field.validate(key,values[key],session,user,request)
         return values
     router=APIRouter(prefix=path)
     def permit(user,action,resource=None):
@@ -98,6 +106,8 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
             for field in metadata['createSchema']+metadata['updateSchema']:
                 if field['key']==key:field.update(type='select',options=options,lookup=key)
         for field in metadata['createSchema']+metadata['updateSchema']:
+            rich=rich_fields.get(field['key'])
+            if rich is not None:field.update(rich.metadata())
             collection=collections.get(field['key'])
             if collection is not None:
                 field.update(collection.metadata())
