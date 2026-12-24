@@ -135,3 +135,74 @@ class EncryptedDisk:
                 return False
             self.put(name, data)
             return True
+
+
+    def plaintext_inventory(self,names,*,max_total=16777216):
+        """Authenticate each selected object before reporting its key and size."""
+        import hashlib
+        from .filesystem_object_key_policy import object_key_inventory
+        if type(max_total) is not int or not 1<=max_total<=16777216:
+            raise ValueError("Invalid inventory budget")
+        rows=object_key_inventory(names,maximum=100)
+        result={}
+        remaining=max_total
+        for name in rows:
+            key_id,data=self._read(name,min(self.max_bytes,remaining))
+            remaining-=len(data)
+            result[name]={"key_id":key_id,"bytes":len(data),
+                          "sha256":hashlib.sha256(data).hexdigest(),
+                          "needs_rotation":key_id!=self.active_key}
+        return result
+
+    def rotation_preview(self,names,*,max_total=16777216):
+        """Return a content-bound plan, without publishing any changes."""
+        from .storage_atomic_json_document import document_canonical_digest
+        inventory=self.plaintext_inventory(names,max_total=max_total)
+        plan={"active_key":self.active_key,"objects":inventory}
+        return {"plan":plan,"digest":document_canonical_digest(plan)}
+
+    def rotate_confirmed(self,names,expected,*,lock,max_total=16777216):
+        """Revalidate the whole plan under the shared writer lock.
+
+        Each object is replaced atomically; the batch is not a distributed
+        transaction. On storage failure, report acknowledged replacements
+        and the uncertain object instead of claiming all-or-nothing success.
+        """
+        import hashlib,hmac
+        from .filesystem_object_key_policy import object_key_inventory
+        if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):
+            raise ValueError("Invalid confirmation digest")
+        rows=object_key_inventory(names,maximum=100)
+        with lock:
+            preview=self.rotation_preview(rows,max_total=max_total)
+            if not hmac.compare_digest(expected,preview["digest"]):
+                raise ValueError("Rotation plan changed")
+            rotated=[]
+            unchanged=[]
+            remaining=max_total
+            for name in rows:
+                entry=preview["plan"]["objects"][name]
+                try:
+                    key_id,data=self._read(name,min(self.max_bytes,remaining))
+                    remaining-=len(data)
+                    if key_id!=entry["key_id"] or hashlib.sha256(data).hexdigest()!=entry["sha256"] or len(data)!=entry["bytes"]:
+                        raise ValueError("Object changed")
+                    if key_id==self.active_key:
+                        unchanged.append(name)
+                        continue
+                    self.put(name,data)
+                    rotated.append(name)
+                except Exception as exc:
+                    return {"rotated":tuple(rotated),"unchanged":tuple(unchanged),
+                            "pending":tuple(k for k in rows if k not in rotated and k not in unchanged),
+                            "uncertain":name,"error_type":type(exc).__name__}
+            return {"rotated":tuple(rotated),"unchanged":tuple(unchanged),
+                    "pending":(),"uncertain":None,"error_type":None}
+
+    def get_verified(self,name,expected,*,max_bytes=None,size=None):
+        from .storage_verified_read_snapshot import validate_digest,require_snapshot
+        validate_digest(expected)
+        if size is not None and (type(size) is not int or not 0<=size<=self.max_bytes):
+            raise ValueError("Invalid expected size")
+        return require_snapshot(self.get_bounded(name,max_bytes=self.max_bytes if max_bytes is None else max_bytes),
+                                expected,size=size)
