@@ -29,3 +29,8 @@ class Pulse:
                 .order_by(func.count().desc(), RequestEntry.route, RequestEntry.method).limit(limit)).all()
         return {"minutes": minutes, "total": total,
                 "routes": [{"route": item[0], "method": item[1], **row(item[2:])} for item in groups]}
+
+    def watcher_metrics(self, **options):
+        """Aggregate captured diagnostic watcher observations."""
+        from .pulse_watcher_metrics import WatcherMetrics
+        return WatcherMetrics(self.db).report(**options)
