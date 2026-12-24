@@ -3,6 +3,23 @@ from pathlib import Path
 import base64
 from .template_loader import template_files
 
+def angular_public_assets(data):
+    """Ensure shared public files are served at / in every build configuration."""
+    build = data["projects"]["pyweb"]["architect"]["build"]
+    options = build["options"]
+    changed = False
+    for settings in (options, *(v for v in build.get("configurations", {}).values() if "assets" in v)):
+        assets = settings.setdefault("assets", [])
+        if not isinstance(assets, list):
+            raise ValueError("Invalid Angular assets configuration")
+        if not any(isinstance(row, dict) and row.get("glob") == "**/*"
+                   and row.get("input", "").rstrip("/") == "public"
+                   and row.get("output", "").strip("/") == ""
+                   and not row.get("ignore") for row in assets):
+            assets.append({"glob": "**/*", "input": "public", "output": "/"})
+            changed = True
+    return changed
+
 def install_shared_ui(target, kind):
     target = Path(target)
     files = template_files('frontends', 'shared-ui')
@@ -18,6 +35,5 @@ def install_shared_ui(target, kind):
         import json
         config = target / 'angular.json'
         data = json.loads(config.read_text())
-        options = data['projects']['pyweb']['architect']['build']['options']
-        options.setdefault('assets', []).append({'glob': '**/*', 'input': 'public', 'output': '/'})
-        config.write_text(json.dumps(data, indent=2) + '\n')
+        if angular_public_assets(data):
+            config.write_text(json.dumps(data, indent=2) + '\n')
