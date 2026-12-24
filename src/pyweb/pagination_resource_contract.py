@@ -19,7 +19,8 @@ def checked_resource(items, *, total, page, size, url, serialize, maximum_size=1
     rows = list(islice(items, expected + 1))
     if len(rows) != expected:
         raise ValueError("Page row count differs from metadata")
-    return paginated_resource(rows, total, page, size, url, serialize)
+    from .orm_tools import sync_call
+    return paginated_resource(rows, total, page, size, url, lambda item:sync_call(serialize,item))
 
 
 def expected_page_rows(total,page,size,*,maximum_size=100):
@@ -38,8 +39,9 @@ def checked_page_items(items,*,total,page,size,maximum_size=100):
 
 def page_identity_contract(items,identity,**policy):
     if not callable(identity): raise TypeError('Expected identity callback')
-    rows=checked_page_items(items,**policy);keys=[identity(v) for v in rows]
-    if None in keys or len(set(keys))!=len(keys): raise ValueError('Invalid page identities')
+    from .orm_tools import sync_call
+    rows=checked_page_items(items,**policy);keys=[sync_call(identity,v) for v in rows]
+    _require_unique_identities(keys)
     return rows
 
 
@@ -51,9 +53,8 @@ def page_resource_with_identity(items,*,identity,total,page,size,url,serialize,m
 def page_resource_json(items,*,maximum_bytes=1048576,**options):
     import json
     if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216: raise ValueError('Invalid JSON budget')
-    raw=json.dumps(checked_resource(items,**options),allow_nan=False,ensure_ascii=False,separators=(',',':')).encode()
-    if len(raw)>maximum_bytes: raise ValueError('Page exceeds byte budget')
-    return raw
+    from .storage_atomic_json_document import document_bytes
+    return document_bytes(checked_resource(items,**options),maximum=maximum_bytes)
 
 
 def page_resource_response(items,**options):
@@ -99,7 +100,8 @@ def page_offset(page,size):
 def page_scoped_fetch(fetch,principal,*,page,size,maximum_size=100):
     from .orm_tools import sync_call
     if principal is None:raise PermissionError("Authentication required")
-    page_query_options({"page":page,"size":size},maximum_size=maximum_size)
+    normalized=page_query_options({"page":page,"size":size},maximum_size=maximum_size)
+    page,size=normalized['page'],normalized['size']
     result=sync_call(fetch,principal,page_offset(page,size),size)
     if not isinstance(result,(tuple,list)) or len(result)!=2:raise ValueError("Expected total and items")
     total,items=result
@@ -112,6 +114,8 @@ def page_scoped_serialize(items,principal,serialize):
 def page_authorized_resource(fetch,serialize,authorize,principal,*,page,size,url,maximum_size=100):
     from .orm_tools import sync_call
     if principal is None or sync_call(authorize,principal) is not True:raise PermissionError("Page denied")
+    normalized=page_query_options({'page':page,'size':size},maximum_size=maximum_size)
+    page,size=normalized['page'],normalized['size']
     total,rows=page_scoped_fetch(fetch,principal,page=page,size=size,maximum_size=maximum_size)
     values=page_scoped_serialize(rows,principal,serialize)
     return checked_resource(values,total=total,page=page,size=size,url=url,serialize=lambda v:v,maximum_size=maximum_size)
@@ -120,8 +124,8 @@ def page_scoped_response(*args,maximum_bytes=1048576,**options):
     import json
     from starlette.responses import Response
     if type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216:raise ValueError("Invalid response budget")
-    raw=json.dumps(page_authorized_resource(*args,**options),allow_nan=False,ensure_ascii=False).encode()
-    if len(raw)>maximum_bytes:raise ValueError("Response exceeds budget")
+    from .storage_atomic_json_document import document_bytes
+    raw=document_bytes(page_authorized_resource(*args,**options),maximum=maximum_bytes)
     return Response(raw,media_type="application/json",headers={"Cache-Control":"no-store"})
 
 def page_endpoint(fetch,serialize,authorize,current_user,*,url,default_size=20,maximum_size=100):
@@ -148,7 +152,9 @@ def page_request_report(query,**options):
 
 def page_sequence_metadata(resource):
     if not isinstance(resource,dict) or not isinstance(resource.get('meta'),dict) or not isinstance(resource.get('data'),list): raise ValueError('Invalid resource')
-    m=resource['meta']; total,page,size=m['total'],m['current_page'],m['per_page']
+    m=resource['meta']
+    if not {'total','current_page','per_page'}<=m.keys():raise ValueError('Missing metadata')
+    total,page,size=m['total'],m['current_page'],m['per_page']
     checked_page_items(resource['data'],total=total,page=page,size=size,maximum_size=10000)
     if m.get('last_page')!=page_count(total,size) or (m.get('from'),m.get('to'))!=item_bounds(total,page,size): raise ValueError('Invalid metadata')
     return total,page,size
@@ -167,8 +173,9 @@ def page_sequence_items(resources):
 
 def page_sequence_identities(resources,identity):
     if not callable(identity): raise TypeError('Expected identity')
-    keys=tuple(identity(x) for x in page_sequence_items(resources))
-    if None in keys or len(set(keys))!=len(keys): raise ValueError('Duplicate or missing identity')
+    from .orm_tools import sync_call
+    keys=tuple(sync_call(identity,x) for x in page_sequence_items(resources))
+    _require_unique_identities(keys)
     return keys
 
 def page_sequence_complete(resources):
@@ -195,3 +202,9 @@ def page_sequence_export(resources,identity):
 def page_sequence_compare(before,after,identity):
     a=set(page_sequence_identities(before,identity));b=set(page_sequence_identities(after,identity))
     return {'added':b-a,'removed':a-b,'retained':a&b}
+
+
+def _require_unique_identities(keys):
+    try:valid=None not in keys and len(set(keys))==len(keys)
+    except TypeError:valid=False
+    if not valid:raise ValueError("Invalid page identities")
