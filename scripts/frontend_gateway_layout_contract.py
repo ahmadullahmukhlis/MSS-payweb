@@ -41,7 +41,10 @@ def main(url):
             item = nav.get_by_role("button", name="Dashboard")
             assert item.bounding_box()["y"] - sidebar.bounding_box()["y"] < 90
             edge = workspace.get_by_role("button", name="Toggle sidebar", exact=True)
-            assert abs(edge.bounding_box()["y"] + edge.bounding_box()["height"]/2 - 450) <= 2
+            bar = topbar.bounding_box()
+            arrow = edge.bounding_box()
+            assert abs(arrow["y"] + arrow["height"]/2 - (bar["y"] + bar["height"]/2)) <= 2
+            assert abs(arrow["x"] + arrow["width"]/2 - (sidebar.bounding_box()["x"] + sidebar.bounding_box()["width"])) <= 2
             expect(workspace.locator(".mss-desktop-toggle")).to_have_count(0)
             expect(workspace.locator(".mss-mobile-toggle")).not_to_be_visible()
             theme.click()
