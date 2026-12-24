@@ -1,0 +1,84 @@
+/* Shared Gateway-style record details for local and remote tables.
+ * Opt in with config.showDetails, choose config.detailMode ('sidebar' or 'below').
+ * Only supplied record fields are rendered; use detailRecord to project permitted fields.
+ */
+const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
+const label=k=>String(k).replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').replace(/^./,s=>s.toUpperCase());
+const sensitive=k=>/password|secret|token|credential|private.?key|recovery.?code|^digest$/i.test(k);
+const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const display=v=>v==null||v===''?'—':typeof v==='boolean'?(v?'Yes':'No'):typeof v==='object'?'—':String(v);
+function entries(record,prefix='',depth=0){
+ if(depth>5||!object(record))return [];
+ return Object.entries(record).filter(([k])=>!sensitive(k)).slice(0,100).flatMap(([k,v])=>object(v)?entries(v,prefix+label(k)+' / ',depth+1):Array.isArray(v)?[]:[[prefix+label(k),display(v)]]);
+}
+export function detailTabs(record,labels={}){
+ if(!object(record))return [];
+ const tabs=[{key:'general',title:'General',entries:entries(Object.fromEntries(Object.entries(record).filter(([,v])=>!object(v)&&!Array.isArray(v))))}];
+ const keys=Object.keys(record).filter(k=>!sensitive(k)&&(object(record[k])||Array.isArray(record[k])&&record[k].length));
+ keys.sort((a,b)=>{const order=Object.keys(labels);return (order.includes(a)?order.indexOf(a):Infinity)-(order.includes(b)?order.indexOf(b):Infinity);});
+ for(const key of keys.slice(0,50)){
+  const v=record[key],title=labels[key]||label(key);
+  if(Array.isArray(v)){
+   const rows=v.slice(0,500).map(item=>object(item)?Object.fromEntries(Object.entries(item).filter(([k])=>!sensitive(k))):{value:item});
+   const columns=[...new Set(rows.flatMap(Object.keys))].slice(0,50);
+   tabs.push({key,title:title+' ('+v.length+')',rows,columns,truncated:v.length>rows.length});
+  }else tabs.push({key,title,entries:entries(v)});
+ }
+ return tabs;
+}
+export class RecordDetails {
+ constructor(host){this.host=host;this.row=null;this.active='general';this.panel=null;this.trigger=null;this.rows=[];}
+ get config(){return this.host.config||{};}
+ get enabled(){return typeof this.config.showDetails==='boolean'?this.config.showDetails:this.host.getAttribute('show-details')==='true';}
+ get mode(){return (this.config.detailMode||this.host.getAttribute('detail-mode'))==='sidebar'?'sidebar':'below';}
+ key(row){const key=this.config.rowKey||'id';return typeof key==='function'?key(row):row?.[key];}
+ same(a,b){const x=this.key(a),y=this.key(b);return x!=null&&y!=null?x===y:a===b;}
+ bind(line,row){
+  if(!this.enabled)return;
+  line.classList.add('mss-detail-row');
+  const target=line.querySelector('td');
+  if(!target)return;
+  const trigger=el('button','›');trigger.type='button';trigger.className='mss-detail-trigger';trigger.setAttribute('aria-label','View record details');trigger.setAttribute('aria-expanded','false');
+  trigger.addEventListener('click',e=>{e.stopPropagation();this.open(row,trigger);});
+  target.prepend(trigger);
+  line.addEventListener('click',e=>{if(!e.target.closest('button,a,input,select,textarea,summary,label,[role=button]'))this.open(row,trigger);});
+  this.rows.push({line,row,trigger});
+ }
+ begin(){this.rows=[];}
+ reconcile(){
+  if(!this.enabled){this.close(false);return;}
+  if(!this.row)return;
+  const match=this.rows.find(item=>this.same(item.row,this.row));
+  if(!match){this.close(false);return;}
+  if(this.row!==match.row)this.extra=null;this.row=match.row;this.trigger=match.trigger;this.paint();
+ }
+ open(row,trigger){if(!this.enabled)return;this.row=row;this.trigger=trigger;this.active='general';this.extra=null;this.paint();this.host.dispatchEvent(new CustomEvent('mss-detail-open',{detail:row,bubbles:true}));}
+ update(row,details,replace=false){if(!this.row||!this.same(this.row,row)||!object(details))return;this.extra={details,replace};this.paint();}
+ close(restore=true){const trigger=this.trigger;this.row=null;this.extra=null;this.active='general';this.panel?.remove();this.panel=null;this.mark();if(restore&&trigger?.isConnected)trigger.focus();}
+ mark(){for(const item of this.rows){const active=!!this.row&&this.same(item.row,this.row);item.line.classList.toggle('mss-detail-selected',active);item.trigger.setAttribute('aria-expanded',String(active));}}
+ paint(){
+  if(!this.row||!this.enabled||!this.host.isConnected)return;
+  this.mark();
+  let record=typeof this.config.detailRecord==='function'?this.config.detailRecord(this.row):this.row;
+  if(this.extra)record=this.extra.replace?this.extra.details:{...record,...this.extra.details};
+  const tabs=detailTabs(record,this.config.detailTabLabels);
+  if(!tabs.length){this.close(false);return;}
+  const drawer=this.mode==='sidebar';
+  if(!this.panel||this.panel.tagName!==(drawer?'DIALOG':'SECTION')||!this.panel.isConnected){
+   this.panel?.remove();this.panel=el(drawer?'dialog':'section');this.panel.className='mss-record-details '+(drawer?'mss-record-drawer':'mss-record-below');
+   if(drawer){this.panel.addEventListener('cancel',e=>{e.preventDefault();this.close();});this.panel.addEventListener('click',e=>{if(e.target===this.panel){const r=this.panel.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)this.close();}});}
+   this.host.append(this.panel);
+  }
+  const panel=this.panel,header=el('div');header.className='mss-record-details-header';const title=el('h3',this.config.detailTitle||'Record Details');title.id='mss-detail-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));panel.setAttribute('aria-labelledby',title.id);
+  const close=el('button','×');close.type='button';close.setAttribute('aria-label','Close details');close.onclick=()=>this.close();header.append(title,close);
+  const nav=el('div');nav.className='mss-record-tabs';nav.setAttribute('role','tablist');nav.setAttribute('aria-label','Record detail sections');
+  const body=el('div');body.className='mss-record-content';body.setAttribute('role','tabpanel');body.id=title.id+'-body';
+  if(!tabs.some(t=>t.key===this.active))this.active=tabs[0].key;
+  const select=key=>{this.active=key;this.paint();this.panel.querySelector('[aria-selected=true]')?.focus();};
+  tabs.forEach((tab,index)=>{const b=el('button',tab.title);b.type='button';b.setAttribute('role','tab');b.id=title.id+'-tab-'+index;b.setAttribute('aria-controls',body.id);b.setAttribute('aria-selected',String(tab.key===this.active));b.tabIndex=tab.key===this.active?0:-1;b.onclick=()=>select(tab.key);b.onkeydown=e=>{const next=e.key==='ArrowRight'?(index+1)%tabs.length:e.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:e.key==='Home'?0:e.key==='End'?tabs.length-1:null;if(next!==null){e.preventDefault();select(tabs[next].key);}};nav.append(b);if(tab.key===this.active)body.setAttribute('aria-labelledby',b.id);});
+  const tab=tabs.find(t=>t.key===this.active);
+  if(tab.rows){const scroll=el('div');scroll.className='mss-record-array';const table=el('table'),head=el('thead'),tr=el('tr');for(const key of tab.columns){const th=el('th',label(key));th.scope='col';tr.append(th);}head.append(tr);const tbody=el('tbody');for(const row of tab.rows){const line=el('tr');for(const key of tab.columns)line.append(el('td',display(row[key])));tbody.append(line);}table.append(head,tbody);scroll.append(table);body.append(scroll);if(tab.truncated)body.append(el('p','Showing first 500 records.'));}
+  else{const grid=el('dl');grid.className='mss-record-grid';for(const [name,value] of tab.entries)grid.append(el('dt',name),el('dd',value));body.append(grid);if(!tab.entries.length)body.append(el('p','No details available.'));}
+  panel.replaceChildren(header,nav,body);if(drawer&&!panel.open){panel.showModal();close.focus();}
+ }
+}
