@@ -2,7 +2,7 @@ const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.
 const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
 export function filterOverlay(fields,{apply,clear}){
  const dialog=el('dialog');dialog.className='mss-dt-filter';dialog.setAttribute('aria-label','Table filters');
- const head=el('header');head.className='mss-dt-filter-head';const close=button('×',()=>dialog.close());close.setAttribute('aria-label','Close filters');head.append(el('h3','Filters and columns'),close);
+ const head=el('header');head.className='mss-dt-filter-head';const close=button('×',()=>dialog.close());close.setAttribute('aria-label','Close filters');head.append(el('h3','Filters'),close);
  const body=el('div');body.className='mss-dt-filter-body';body.append(fields);
  const footer=el('footer');footer.className='mss-dt-filter-footer';
  const trigger=button('Filters',()=>{if(!dialog.open)dialog.showModal();});trigger.className='mss-dt-tool';trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-expanded','false');
