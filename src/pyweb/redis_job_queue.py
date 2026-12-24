@@ -78,6 +78,17 @@ elseif op=='claim' then
   redis.call('ZREM',ready,key)
   redis.call('ZADD',leased,row.until_ms,key)
   return {key,cjson.encode(row)}
+elseif op=='metrics' then
+  local oldest=redis.call('ZRANGE',ready,0,0,'WITHSCORES')
+  local due=redis.call('ZCOUNT',ready,'-inf',now)
+  local pending=redis.call('ZCARD',ready)
+  local running=redis.call('ZCARD',leased)
+  local finished=redis.call('ZCARD',terminal)
+  local total=redis.call('HLEN',records)
+  local expired=redis.call('ZCOUNT',leased,'-inf',now)
+  local age=0
+  if due>0 and #oldest==2 then age=math.max(0,now-tonumber(oldest[2])) end
+  return {now,due,pending-due,running-expired,expired,finished,total,age}
 elseif op=='stats' then
   return {redis.call('ZCARD',ready),redis.call('ZCARD',leased),redis.call('ZCARD',terminal),redis.call('HLEN',records)}
 elseif op=='purge' then
@@ -244,3 +255,11 @@ class RedisQueue:
         except Exception:
             return {"id":job.id,"outcome":"failed" if self.fail(job,delay=retry_delay) else "lease_lost"}
         return {"id":job.id,"outcome":"completed" if self.acknowledge(job) else "lease_lost"}
+
+
+    def metrics(self):
+        """Atomic server-clock metrics; does not recover or mutate jobs."""
+        result=self._run("metrics")
+        if not isinstance(result,(list,tuple)) or len(result)!=8 or any(type(v) is not int or v<0 for v in result):
+            raise RuntimeError("Invalid Redis metrics")
+        return dict(zip(("timestamp_ms","due","delayed","active","expired","terminal","total","oldest_due_ms"),result))
