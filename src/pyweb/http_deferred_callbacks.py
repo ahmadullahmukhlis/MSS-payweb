@@ -42,19 +42,30 @@ class DeferredQueue:
         with self._lock:
             self._callbacks.clear()
             self._closed=True
-    async def run(self):
+    async def run(self,*,total_timeout=None):
+        budget=None if total_timeout is None else deferred_timeout(total_timeout)
         with self._lock:
             if self._closed:raise RuntimeError("Deferred queue closed")
             self._closed=True
             callbacks=tuple(self._callbacks.items())
             self._callbacks.clear()
         results=[]
+        loop=asyncio.get_running_loop()
+        end=None if budget is None else loop.time()+budget
         for name,(callback,timeout) in callbacks:
+            remaining=timeout if end is None else min(timeout,end-loop.time())
+            if remaining<=0:
+                results.append(DeferredResult(name,"skipped"))
+                continue
+            timer=asyncio.timeout(remaining)
             try:
-                async with asyncio.timeout(timeout):await callback()
-                status="completed"
-            except TimeoutError:status="timeout"
-            except Exception:status="failed"
+                async with timer:
+                    await callback()
+                status="timeout" if timer.expired() else "completed"
+            except TimeoutError:
+                status="timeout" if timer.expired() else "failed"
+            except Exception:
+                status="failed"
             results.append(DeferredResult(name,status))
         return tuple(results)
 
@@ -67,8 +78,10 @@ def defer(name,callback,*,timeout=10):
     return current_deferred().add(name,callback,timeout=timeout)
 
 class DeferredMiddleware:
-    def __init__(self,app,*,maximum=32,observe=None):
+    def __init__(self,app,*,maximum=32,observe=None,total_timeout=None):
+        if not callable(app):raise TypeError("Expected ASGI application")
         self.app=app
+        self.total_timeout=None if total_timeout is None else deferred_timeout(total_timeout)
         DeferredQueue(maximum=maximum)
         if observe is not None and not callable(observe):raise TypeError("Invalid observer")
         self.maximum=maximum
@@ -87,10 +100,14 @@ class DeferredMiddleware:
         try:
             await self.app(scope,receive,track)
             if complete and status is not None and 200<=status<400:
-                results=await queue.run()
+                results=await queue.run(total_timeout=self.total_timeout)
                 if self.observe is not None:
                     from .orm_tools import sync_call
-                    sync_call(self.observe,results)
+                    try:
+                        sync_call(self.observe,results)
+                    except Exception:
+                        # Observability must not break an already-sent response.
+                        pass
             else:queue.discard()
         finally:
             queue.discard()
