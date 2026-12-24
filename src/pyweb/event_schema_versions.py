@@ -106,8 +106,9 @@ class EventSchemaVersions:
     def upgrade_trace(self,name,payload,source,target):
         if not isinstance(payload,Mapping) or not self.can_upgrade(name,source,target): raise ValueError('Invalid upgrade')
         result=deepcopy(dict(payload)); trace=[{'version':source,'payload':deepcopy(result)}]
+        steps=event_migration_copy(self)
         for version in range(source,target):
-            result=self.upgrade(name,result,version,version+1)
+            result=steps.upgrade(name,result,version,version+1)
             trace.append({'version':version+1,'payload':deepcopy(result)})
         return tuple(trace)
 
@@ -146,6 +147,8 @@ def upgrade_event_document(registry,document,target):
 def upgrade_event_batch(registry,documents,targets,*,maximum=100):
     from itertools import islice
     if not isinstance(targets,Mapping) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
+    registry=event_migration_copy(registry)
+    targets=dict(targets)
     rows=tuple(islice(documents,maximum+1))
     if len(rows)>maximum: raise ValueError('Batch exceeds budget')
     prepared=[]
@@ -205,6 +208,8 @@ def event_version_validation_plan(registry,document,target,validators):
     return plan
 
 def upgrade_validated_event(registry,document,target,validators):
+    registry=event_migration_copy(registry)
+    validators=dict(validators)
     plan=event_version_validation_plan(registry,document,target,validators);row=validate_event_version_payload(document,validators)
     for version in plan['steps']: row=validate_event_version_payload(upgrade_event_document(registry,row,version+1),validators)
     return row
@@ -214,8 +219,11 @@ def upgrade_validated_batch(registry,documents,targets,validators,*,maximum=100)
     if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(targets,Mapping): raise ValueError('Invalid batch')
     rows=tuple(islice(documents,maximum+1))
     if len(rows)>maximum: raise ValueError('Batch exceeded')
-    for row in rows: event_version_validation_plan(registry,row,targets[row['name']],validators)
-    return tuple(upgrade_validated_event(registry,row,targets[row['name']],validators) for row in rows)
+    registry=event_migration_copy(registry)
+    targets=dict(targets);validators=dict(validators)
+    prepared=[event_version_document(**row) for row in rows]
+    for row in prepared:event_version_validation_plan(registry,row,targets[row['name']],validators)
+    return tuple(upgrade_validated_event(registry,row,targets[row['name']],validators) for row in prepared)
 
 def event_migration_validator_report(registry,name,source,target,validators):
     plan=event_version_plan(registry,name,source,target);missing=[]
@@ -281,7 +289,9 @@ def event_upgrade_authorized(registry,documents,targets,*,actor,authorize,maximu
     from itertools import islice
     from .orm_tools import sync_call
     if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
+    registry=event_migration_copy(registry);targets=event_target_inventory(targets)
     rows=tuple(islice(documents,maximum+1));plan=event_upgrade_admission_plan(registry,rows,targets,maximum=maximum)
+    rows=tuple(event_version_document(**row) for row in rows)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r['name'],r['target']) is not True for r in plan):raise PermissionError('Migration denied')
     return upgrade_event_batch(registry,rows,targets,maximum=maximum)
 
