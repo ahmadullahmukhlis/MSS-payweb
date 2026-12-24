@@ -31,6 +31,11 @@ def main(url):
             table.get_by_role("button", name="Filters", exact=True).click()
             dialog = table.get_by_role("dialog", name="Table filters")
             expect(dialog).to_be_visible()
+            head = dialog.locator(".mss-dt-filter-head")
+            assert head.evaluate("(e) => getComputedStyle(e, '::before').content") in ("none", "normal")
+            assert head.bounding_box()["height"] <= 50
+            assert head.evaluate("(e) => getComputedStyle(e).flexDirection") == "row"
+            expect(head.locator("img")).to_have_count(0)
             expect(dialog.locator("input[type=checkbox]")).to_have_count(0)
             assert abs(table.bounding_box()["height"] - baseline) <= 1
             assert abs(grid.bounding_box()["y"] - y) <= 1
