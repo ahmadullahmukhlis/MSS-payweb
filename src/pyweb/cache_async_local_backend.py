@@ -7,6 +7,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 
 from .cache_async_aside import _key, _ttl
+from .cache_json_codec import canonical_cache_bytes
 
 
 class AsyncLocalCache:
@@ -35,11 +36,7 @@ class AsyncLocalCache:
             raise RuntimeError("Cache unavailable")
 
     def _encode(self, value):
-        raw = json.dumps(value, allow_nan=False, ensure_ascii=False,
-                         sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if len(raw) > self._max_value_bytes:
-            raise ValueError("Cache value exceeds budget")
-        return raw
+        return canonical_cache_bytes(value,maximum=self._max_value_bytes)
 
     def _now(self):
         value = self._clock()
@@ -131,6 +128,44 @@ class AsyncLocalCache:
             for key, raw in rows:
                 self._write(key, raw, now + ttl)
             return len(rows)
+
+    async def get_many(self, keys):
+        """Return only present entries, preserving the requested key order."""
+        self._check()
+        if not isinstance(keys,(list,tuple)) or len(keys)>1000:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(k) for k in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check();self._prune(self._now())
+            result={}
+            for key in keys:
+                if key in self._items:
+                    result[key]=json.loads(self._items[key][1])
+                    self._items.move_to_end(key)
+            return result
+
+    async def touch(self,key,ttl=60):
+        """Extend a live entry without changing its value."""
+        _key(key);_ttl(ttl);self._check()
+        async with self._lock:
+            self._check();now=self._now();self._prune(now)
+            row=self._items.get(key)
+            if row is None:return False
+            self._items[key]=(now+ttl,row[1])
+            self._items.move_to_end(key)
+            return True
+
+    async def compare_delete(self,key,expected):
+        """Delete only a matching live JSON value under the backend lock."""
+        _key(key);self._check()
+        raw=self._encode(expected)
+        async with self._lock:
+            self._check();self._prune(self._now())
+            row=self._items.get(key)
+            if row is None or row[1]!=raw:return False
+            self._remove(key)
+            return True
 
     async def ttl(self, key):
         _key(key); self._check()
