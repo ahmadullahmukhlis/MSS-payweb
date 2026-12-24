@@ -77,3 +77,62 @@ class RetryPolicy:
             delay=self.delay_for(attempt,header=getattr(response,'headers',{}).get('Retry-After'),now=now)
             if spent+delay>max_wait: return response
             response.close();wait(delay);spent+=delay
+
+    async def execute_async(self, method, send, *, max_wait=30.0,
+                            deadline_seconds=60.0, wait=None, now=None):
+        """Retry replayable async requests; return the final open response.
+
+        The caller supplies a fresh request on each invocation of send.
+        Budget exhaustion returns the last response; cancellation propagates.
+        """
+        import asyncio
+        from datetime import datetime, timezone
+        from inspect import isawaitable
+        from .http_retry_after import retry_after
+
+        if (not isinstance(method, str) or not callable(send)
+                or type(max_wait) not in (int, float) or not isfinite(max_wait)
+                or max_wait < 0 or type(deadline_seconds) not in (int, float)
+                or not isfinite(deadline_seconds) or deadline_seconds <= 0
+                or (wait is not None and not callable(wait))):
+            raise ValueError("Invalid asynchronous retry budget")
+        sleeper = asyncio.sleep if wait is None else wait
+        spent = 0.0
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(deadline_seconds) as timeout:
+            for attempt in range(1, self.attempts + 1):
+                pending = send()
+                if not isawaitable(pending):
+                    raise TypeError("Expected asynchronous send")
+                response = await pending
+                try:
+                    if not self.retryable(method, response.status_code) or attempt == self.attempts:
+                        return response
+                    delay = self.delay_for(attempt)
+                    if self.respect_retry_after:
+                        headers = response.headers
+                        if hasattr(headers, "get_list"):
+                            values = headers.get_list("Retry-After")
+                        elif hasattr(headers, "getlist"):
+                            values = headers.getlist("Retry-After")
+                        else:
+                            value = headers.get("Retry-After")
+                            values = [] if value is None else [value]
+                        if len(values) > 1:
+                            return response
+                        if values:
+                            try:
+                                requested = retry_after(values[0], now=now or datetime.now(timezone.utc),
+                                                        maximum=86400)
+                            except (ValueError, TypeError, OverflowError):
+                                return response
+                            delay = max(delay, requested)
+                    if (delay > self.maximum_delay or spent + delay > max_wait
+                            or delay >= timeout.when() - loop.time()):
+                        return response
+                except BaseException:
+                    await response.aclose()
+                    raise
+                await response.aclose()
+                await sleeper(delay)
+                spent += delay
