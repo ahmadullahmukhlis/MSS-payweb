@@ -3,11 +3,12 @@ import time
 import math
 from sqlalchemy import select,inspect
 from .scout import MeiliEngine,_key
+from .scout_collection_engine import CollectionEngine
 from .database import Model
 
 class ModelImport:
     def __init__(self,db,engine,model,scope,project):
-        if not isinstance(engine,MeiliEngine) or not isinstance(model,type) or not issubclass(model,Model) or not callable(scope) or not callable(project):raise TypeError("Engine, model and explicit scope required")
+        if not isinstance(engine,(MeiliEngine,CollectionEngine)) or not isinstance(model,type) or not issubclass(model,Model) or not callable(scope) or not callable(project):raise TypeError("Engine, model and explicit scope required")
         mapper=inspect(model)
         if len(mapper.primary_key)!=1 or mapper.primary_key[0].type.python_type is not int:raise ValueError("Integer primary key required")
         self.db,self.engine,self.model,self.scope,self.project=db,engine,model,scope,project
