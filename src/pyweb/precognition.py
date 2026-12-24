@@ -88,7 +88,16 @@ class LiveForm:
                 raise HTTPException(415, 'Unsupported content encoding', headers=SAFE)
             try:
                 async with asyncio.timeout(intake_timeout):
-                    raw = await read_checked_body(request.scope,request.receive,
+                    cached=getattr(request,"_body",None)
+                    if cached is not None:
+                        async def receive_cached():
+                            return {"type":"http.request","body":cached,"more_body":False}
+                        receive=receive_cached
+                    elif getattr(request,"_stream_consumed",False):
+                        raise ValueError("Request stream already consumed")
+                    else:
+                        receive=request.receive
+                    raw = await read_checked_body(request.scope,receive,
                             max_bytes=max_bytes,max_messages=max_messages)
                 if raw is None:
                     raise ValueError('Disconnected')

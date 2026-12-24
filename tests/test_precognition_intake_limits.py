@@ -51,3 +51,13 @@ def test_disconnect_and_invalid_limits():
     assert asgi_status(setup(),receive)==400
     for opts in ({"max_messages":0},{"intake_timeout":float("nan")},{"intake_timeout":True}):
         with pytest.raises(ValueError):setup(**opts)
+
+
+def test_authorization_can_read_cached_body():
+    from fastapi import Request
+    app=FastAPI()
+    async def authorize(user,request):
+        await request.body()
+        return True
+    app.include_router(LiveForm({"email":"required|email"}).router(lambda:"user",authorize))
+    assert TestClient(app).post("/validate",json={"email":"a@example.org"},headers=HEADERS).status_code==204
