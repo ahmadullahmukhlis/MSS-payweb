@@ -14,8 +14,10 @@ def channel_registry(channels):
     return dict(channels)
 
 def selected_channels(channels,selected=None):
-    names=tuple(channels) if selected is None else tuple(selected)
-    if len(names)>32 or len(set(names))!=len(names) or any(n not in channels for n in names):raise ValueError("Invalid channel selection")
+    from itertools import islice
+    if isinstance(selected,(str,bytes)):raise ValueError('Invalid channel selection')
+    names=tuple(channels) if selected is None else tuple(islice(selected,33))
+    if len(names)>32 or any(not isinstance(n,str) or n not in channels for n in names) or len(set(names))!=len(names):raise ValueError("Invalid channel selection")
     return names
 
 def delivery_timeout(seconds):
@@ -33,15 +35,36 @@ async def deliver_one(name,channel,recipient,message,*,seconds=15):
     except Exception as exc:
         return AsyncDelivery(name,False,type(exc).__name__)
 
-async def async_fanout(channels,recipient,message,*,selected=None,seconds=15,concurrency=4):
+async def async_fanout(channels,recipient,message,*,selected=None,seconds=15,concurrency=4,deadline=None):
+    """Optional total deadline includes admission to the concurrency semaphore.
+
+    A started channel cancelled at the deadline has unknown delivery outcome.
+    Callbacks must cooperate with cancellation; retry only with an appropriate
+    delivery idempotency policy.
+    """
     registry=channel_registry(channels)
     names=selected_channels(registry,selected)
     delivery_timeout(seconds)
+    if deadline is not None:deadline=delivery_timeout(deadline)
     if type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid concurrency")
     sem=asyncio.Semaphore(concurrency)
+    started=set()
+    results={}
     async def run(name):
-        async with sem:return await deliver_one(name,registry[name],recipient,message,seconds=seconds)
-    return tuple(await asyncio.gather(*(run(n) for n in names)))
+        async with sem:
+            started.add(name)
+            results[name]=await deliver_one(name,registry[name],recipient,message,seconds=seconds)
+    tasks=[asyncio.create_task(run(n)) for n in names]
+    if not tasks:return ()
+    try:
+        await asyncio.wait(tasks,timeout=deadline)
+    finally:
+        for task in tasks:
+            if not task.done():task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    return tuple(results.get(n,AsyncDelivery(n,False,
+        "DeadlineOutcomeUnknown" if n in started else "DeadlineNotStarted")) for n in names)
+
 
 def accepted(results):
     return tuple(r.channel for r in results if r.accepted)
