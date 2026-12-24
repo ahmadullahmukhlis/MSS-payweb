@@ -108,12 +108,13 @@ class CollectionEngine:
         row=document_decode(raw,maximum=65536)
         return {k:row[k] for k in selected if k in row}
 
-    def search_page(self,term,*,limit=20,offset=0,fields=None):
+    def search_page(self,term,*,limit=20,offset=0,fields=None,filters=None):
         if (not isinstance(term,str) or not term.strip() or len(term.encode())>1024
                 or type(limit) is not int or not 1<=limit<=100
                 or type(offset) is not int or not 0<=offset<=10000):
             raise ValueError("Invalid search query or pagination")
         selected=self._selection(fields)
+        filters=self._filters(filters)
         terms=tuple(dict.fromkeys(self._normalize(term).split()))
         if not 1<=len(terms)<=32:
             raise ValueError("Invalid search terms")
@@ -125,6 +126,8 @@ class CollectionEngine:
             nonlocal total
             for identity,raw in snapshot:
                 row=document_decode(raw,maximum=65536)
+                if any(k not in row or type(row[k]) is not type(v) or row[k]!=v for k,v in filters.items()):
+                    continue
                 text=[self._normalize(row[k]) for k in self.searchable if k in row]
                 if not all(any(term in value for value in text) for term in terms):
                     continue
@@ -139,8 +142,23 @@ class CollectionEngine:
             hits.append({k:row[k] for k in selected if k in row})
         return {"hits":hits,"limit":limit,"offset":offset,"estimated_total":total}
 
-    def search(self,term,*,limit=20,offset=0,fields=None):
-        return self.search_page(term,limit=limit,offset=offset,fields=fields)["hits"]
+    def _filters(self,filters):
+        import math
+        if filters is None:
+            return {}
+        if not isinstance(filters,dict) or len(filters)>16:
+            raise ValueError("Invalid filters")
+        for key,value in filters.items():
+            if key not in self.fields or type(value) not in (str,int,float,bool,type(None)):
+                raise ValueError("Invalid filter field or value")
+            if (type(value) is str and len(value.encode("utf-8"))>4096
+                    or type(value) is float and not math.isfinite(value)
+                    or type(value) is int and not -(2**63)<=value<2**63):
+                raise ValueError("Invalid filter value")
+        return dict(filters)
+
+    def search(self,term,*,limit=20,offset=0,fields=None,filters=None):
+        return self.search_page(term,limit=limit,offset=offset,fields=fields,filters=filters)["hits"]
 
     def statistics(self):
         with self._lock:
