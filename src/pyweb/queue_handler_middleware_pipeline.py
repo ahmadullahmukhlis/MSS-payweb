@@ -1,4 +1,5 @@
 from itertools import islice
+from .orm_tools import sync_call
 
 class JobPipeline:
     def __init__(self,handler,middleware=(),*,single_use=False):
@@ -8,15 +9,15 @@ class JobPipeline:
         self.handler,self.single_use=handler,single_use
     def __call__(self,payload):
         def invoke(index,value):
-            if index==len(self.middleware):return self.handler(value)
+            if index==len(self.middleware):return sync_call(self.handler,value)
             used=False
             active=True
             def proceed(next_value):
                 nonlocal used
-                if self.single_use and (used or not active):raise RuntimeError("Middleware continuation already consumed or expired")
+                if not active or self.single_use and used:raise RuntimeError("Middleware continuation already consumed or expired")
                 used=True
                 return invoke(index+1,next_value)
-            try:return self.middleware[index](value,proceed)
+            try:return sync_call(self.middleware[index],value,proceed)
             finally:active=False
         return invoke(0,payload)
 
@@ -79,21 +80,23 @@ def extend_pipeline(pipeline,*middleware):
 def conditional_middleware(predicate,middleware):
     if not callable(predicate) or not callable(middleware):raise TypeError("Callbacks required")
     def run(payload,next_call):
-        decision=predicate(payload)
+        decision=sync_call(predicate,payload)
         if type(decision) is not bool:raise ValueError("Invalid predicate")
-        return middleware(payload,next_call) if decision else next_call(payload)
+        return sync_call(middleware,payload,next_call) if decision else sync_call(next_call,payload)
     return run
 
 def single_continuation(middleware):
     if not callable(middleware):raise TypeError("Middleware required")
     def run(payload,next_call):
         called=False
+        active=True
         def proceed(value):
             nonlocal called
-            if called:raise RuntimeError("Continuation already called")
+            if called or not active:raise RuntimeError("Continuation already called or expired")
             called=True
-            return next_call(value)
-        return middleware(payload,proceed)
+            return sync_call(next_call,value)
+        try:return sync_call(middleware,payload,proceed)
+        finally:active=False
     return run
 
 def guarded_pipeline(handler,*middleware):
@@ -102,17 +105,17 @@ def guarded_pipeline(handler,*middleware):
 def authorize_middleware(authorize):
     if not callable(authorize):raise TypeError("Authorization required")
     def run(payload,next_call):
-        if authorize(payload) is not True:raise PermissionError("Job denied")
+        if sync_call(authorize,payload) is not True:raise PermissionError("Job denied")
         return next_call(payload)
     return run
 
 def transform_middleware(transform):
     if not callable(transform):raise TypeError("Transform required")
-    return lambda payload,next_call:next_call(transform(payload))
+    return lambda payload,next_call:sync_call(next_call,sync_call(transform,payload))
 
 def result_middleware(transform):
     if not callable(transform):raise TypeError("Transform required")
-    return lambda payload,next_call:transform(next_call(payload))
+    return lambda payload,next_call:sync_call(transform,sync_call(next_call,payload))
 
 def pipeline_report(pipeline):
     return {"middleware_count":len(validate_middleware(pipeline.middleware)),"handler_callable":callable(pipeline.handler)}
