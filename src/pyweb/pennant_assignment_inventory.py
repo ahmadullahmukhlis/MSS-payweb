@@ -11,7 +11,7 @@ def assignment_page(features,actor,name,authorize,*,after=None,limit=100):
     if type(limit) is not int or not 1<=limit<=500:
         raise ValueError("Invalid limit")
     if after is not None:Assignments.validate(name,after)
-    if actor is None or authorize(actor,name) is not True:
+    if actor is None or sync_call(authorize,actor,name) is not True:
         raise PermissionError("Assignment inventory denied")
     stmt=select(FeatureAssignment.subject,FeatureAssignment.enabled).where(FeatureAssignment.feature==name)
     if after is not None:stmt=stmt.where(FeatureAssignment.subject>after)
