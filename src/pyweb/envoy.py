@@ -106,3 +106,8 @@ class Deployment:
     def without_task(self,name):
         if name not in self.tasks:raise KeyError(name)
         return Deployment(self.hosts,[t for k,t in self.tasks.items() if k!=name])
+
+    def group_deployment(self, groups):
+        """Create a reviewed host-group orchestration service."""
+        from .envoy_group_orchestration import GroupDeployment
+        return GroupDeployment(self, groups)
