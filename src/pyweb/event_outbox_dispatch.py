@@ -1,4 +1,8 @@
 import json
+from copy import deepcopy
+from .orm_tools import sync_call,savepoint
+from .http_json_body_strict import decode_strict_json
+from .cache_json_codec import canonical_cache_bytes
 from sqlalchemy import String,Text,Integer,select,update,delete,func
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
@@ -15,6 +19,7 @@ class EventOutbox:
         self.db,self.events=db,events
     def enqueue(self,session,name,payload):
         if not isinstance(name,str) or not 1<=len(name)<=160 or any(ord(c)<32 or ord(c)==127 for c in name):raise ValueError("Invalid event")
+        canonical_cache_bytes(payload,maximum=65536)
         raw=json.dumps(payload,allow_nan=False)
         if len(raw.encode())>65536:raise ValueError("Payload too large")
         row=OutboxEvent(name=name,payload=raw,delivered=0)
@@ -32,7 +37,7 @@ class EventOutbox:
             rows=list(s.execute(select(OutboxEvent.id,OutboxEvent.name,OutboxEvent.payload).where(OutboxEvent.delivered==0,*filters).order_by(OutboxEvent.id).limit(limit)))
         done=0
         for identity,event_name,payload in rows:
-            self.events.dispatch(event_name,json.loads(payload))
+            sync_call(self.events.dispatch,event_name,decode_strict_json(payload.encode('utf-8'),max_bytes=65536))
             with self.db.transaction() as s:
                 done+=s.execute(update(OutboxEvent).where(OutboxEvent.id==identity,OutboxEvent.delivered==0).values(delivered=1)).rowcount
         return done
@@ -50,6 +55,7 @@ class EventOutbox:
 
 def prepare_event(name,payload,*,max_bytes=65536):
     if not isinstance(name,str) or not 1<=len(name)<=160 or any(ord(c)<33 or ord(c)==127 for c in name) or type(max_bytes) is not int or not 1<=max_bytes<=65536:raise ValueError("Invalid event")
+    canonical_cache_bytes(payload,maximum=max_bytes)
     raw=json.dumps(payload,allow_nan=False);size=len(raw.encode())
     if size>max_bytes:raise ValueError("Payload exceeds budget")
     return {"name":name,"payload":json.loads(raw),"bytes":size}
@@ -79,7 +85,7 @@ def enqueue_batch(outbox,session,entries,**limits):
 
 def enqueue_authorized(outbox,session,entries,*,actor,authorize,**limits):
     require_transaction(session);rows=prepare_batch(entries,**limits)
-    if actor is None or not callable(authorize) or any(authorize(actor,r["name"],r["payload"]) is not True for r in rows):raise PermissionError("Event denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["name"],deepcopy(r["payload"])) is not True for r in rows):raise PermissionError("Event denied")
     return tuple(outbox.enqueue(session,r["name"],r["payload"]) for r in rows)
 
 def batch_report(entries,**limits):
@@ -89,7 +95,7 @@ def batch_report(entries,**limits):
 
 def pending_page(outbox,*,actor,authorize,after=0,limit=100):
     if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid selection")
-    if actor is None or not callable(authorize) or authorize(actor,"inventory") is not True:raise PermissionError("Inventory denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,"inventory") is not True:raise PermissionError("Inventory denied")
     with outbox.db.transaction() as s:
         rows=list(s.execute(select(OutboxEvent.id,OutboxEvent.name).where(OutboxEvent.delivered==0,OutboxEvent.id>after).order_by(OutboxEvent.id).limit(limit+1)))
     return {"items":tuple({"id":i,"name":n} for i,n in rows[:limit]),"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
@@ -100,7 +106,7 @@ def inventory_report(page):
 
 def drain_authorized(outbox,*,actor,authorize,limit=100,confirmed=False):
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
-    if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"drain") is not True:raise PermissionError("Drain denied")
+    if confirmed is not True or actor is None or not callable(authorize) or sync_call(authorize,actor,"drain") is not True:raise PermissionError("Drain denied")
     return outbox.drain(limit=limit)
 
 def outbox_consumer_registry(handlers):
@@ -124,11 +130,11 @@ def outbox_consumer_process(session,identity,name,handler):
     from .orm_tools import sync_call
     if not callable(handler):raise TypeError("Expected handler")
     require_transaction(session)
-    with session.begin_nested():
+    with savepoint(session):
         raw=outbox_consumer_claim(session,identity,name)
         if raw is None:return False
         # Handler must perform its database work in this same transaction.
-        sync_call(handler,session,identity,json.loads(raw))
+        sync_call(handler,session,identity,decode_strict_json(raw.encode('utf-8'),max_bytes=65536))
         session.flush()
         return True
 
@@ -192,7 +198,7 @@ def outbox_byte_budgets(entries,limits,**options):
 def outbox_enqueue_manifest(outbox,session,entries,digest,*,actor,authorize,**limits):
     from .orm_tools import sync_call
     require_transaction(session);items=outbox_manifest_verify(entries,digest,**limits)
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,v) is not True for k,v in items):raise PermissionError('Event denied')
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k,deepcopy(v)) is not True for k,v in items):raise PermissionError('Event denied')
     return enqueue_batch(outbox,session,items,**limits)
 
 def outbox_manifest_checkpoint(entries,**limits):
