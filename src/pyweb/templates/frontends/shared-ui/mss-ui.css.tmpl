@@ -105,3 +105,46 @@ dialog.mss-record-drawer::backdrop{background:#0f172a66}
 .mss-detail-row:hover:not(.mss-detail-selected)>td{background:#eff6ff;}
 .mss-detail-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px;}
 .mss-dark .mss-detail-row:hover:not(.mss-detail-selected)>td{background:#28384c;}
+
+/* Gateway dynamic-form-builder reference dimensions and label hierarchy. */
+mss-form .dfb-root{display:grid;row-gap:6px;column-gap:8px;align-items:start}
+mss-form .dfb-root.dfb-two-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
+mss-form .dfb-field{display:grid;gap:2px;min-width:0;margin:0}
+mss-form .dfb-field[hidden]{display:none!important}
+mss-form .dfb-label{display:block;margin:0;font-size:11px;font-weight:600;line-height:1.2;color:#475569}
+mss-form .dfb-hint{color:#75859a;font-size:10px;line-height:1.5}
+mss-form .dfb-field-inline{display:flex;align-items:center;gap:4px}
+mss-form .dfb-field-inline .dfb-label{flex:0 0 auto;white-space:nowrap}
+mss-form .dfb-field-inline :is(input:not([type=checkbox]),select,textarea){flex:1 1 auto;min-width:0}
+mss-form .dfb-root:not(.dfb-comfortable) :is(input:not([type=checkbox]):not([type=radio]),select){min-height:24px;height:24px;padding:3px 6px;font-size:11px;line-height:1.2;border-radius:4px}
+mss-form .dfb-root:not(.dfb-comfortable) textarea{min-height:48px;padding:3px 6px;font-size:11px;line-height:16px;border-radius:4px}
+mss-form .dfb-root input[type=checkbox]{width:14px;height:14px;min-height:14px}
+mss-form .dfb-root .dfb-submit-button{min-width:72px;background:#153e75;border-color:#153e75;color:#fff;font-weight:700;box-shadow:none}
+mss-form .dfb-root .dfb-submit-button:hover{background:#1d4ed8;border-color:#1d4ed8}
+mss-form .dfb-comfortable{row-gap:16px}
+mss-form .dfb-comfortable .dfb-field{gap:6px}
+mss-form .dfb-comfortable .dfb-label{font-size:12px;color:#24354c}
+mss-form .dfb-comfortable :is(input:not([type=checkbox]):not([type=radio]),select){height:36px!important;min-height:36px!important;padding:8px 10px!important;font-size:12px!important;border:1px solid #cdd7e3;border-radius:5px!important}
+mss-form .dfb-comfortable .dfb-submit-button{width:100%;min-height:36px!important;margin-top:12px;border-radius:5px;font-size:12px}
+mss-form .dfb-error{font-size:11px;line-height:16px;color:#dc2626}
+.mss-dark mss-form .dfb-label{color:#cbd5e1}
+@media(max-width:640px){mss-form .dfb-root.dfb-two-columns{grid-template-columns:minmax(0,1fr)}}
+
+/* Shared specialized field components, using Gateway compact control sizing. */
+mss-form .dfb-proxy{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;opacity:0;overflow:hidden;pointer-events:none}
+mss-form :is(.dfb-file-drop,.dfb-repeater,.dfb-rich-field,.dfb-multi-select){position:relative;display:grid;gap:6px;min-width:0;font-size:11px}
+mss-form .dfb-file-drop{border:1px dashed #94a3b8;border-radius:5px;padding:10px;background:#f8fafc}
+mss-form .dfb-file-drop.dfb-drag-over{border-color:#1d4ed8;background:#eff6ff}
+mss-form .dfb-file-list{display:grid;gap:4px}
+mss-form .dfb-file-item{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+mss-form .dfb-profile-preview{width:64px;height:64px;object-fit:cover;border-radius:50%;border:1px solid #cbd5e1}
+mss-form .dfb-repeater-row{border:1px solid #dfe6ef;border-radius:5px;margin-bottom:6px;padding:8px}
+mss-form .dfb-repeater-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;color:#153e75}
+mss-form .dfb-repeater-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px}
+mss-form .dfb-multi-select select[multiple]{height:auto!important;min-height:90px!important}
+mss-form .dfb-rich-field .mss-rich-content{min-height:100px;max-height:320px;overflow:auto;border:1px solid #cbd5e1;padding:8px;border-radius:4px}
+mss-form .dfb-rich-field .mss-actions{display:flex!important;flex-wrap:wrap;gap:4px;margin:0!important}
+mss-form :is(.dfb-file-drop,.dfb-repeater,.dfb-rich-field,.dfb-multi-select) button{width:auto;justify-self:start;min-height:24px;font-size:11px;padding:3px 8px}
+.mss-dark mss-form .dfb-file-drop{background:#1b293c;color:#e8eef7}
+.mss-dark mss-form .dfb-repeater-heading{color:#cbd5e1}
+@media(max-width:640px){mss-form .dfb-repeater-grid{grid-template-columns:minmax(0,1fr)}}
