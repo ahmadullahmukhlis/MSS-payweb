@@ -57,7 +57,11 @@ async def async_fanout(channels,recipient,message,*,selected=None,seconds=15,con
     tasks=[asyncio.create_task(run(n)) for n in names]
     if not tasks:return ()
     try:
-        await asyncio.wait(tasks,timeout=deadline)
+        if deadline is None:
+            await asyncio.gather(*tasks)
+        else:
+            done,_=await asyncio.wait(tasks,timeout=deadline)
+            for task in done:task.result()
     finally:
         for task in tasks:
             if not task.done():task.cancel()
