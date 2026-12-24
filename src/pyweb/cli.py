@@ -111,6 +111,7 @@ def main(argv=None):
     output.add_argument('--table',action='store_true',help='Display a formatted readiness report')
     output.add_argument('--json',action='store_true',help='Print structured readiness findings')
     p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
+    p=sub.add_parser('backend:update',help='Preview or install password recovery integration');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     p=sub.add_parser('frontend:register',help='Register a generated resource in frontend navigation');p.add_argument('slug');p.add_argument('--label')
@@ -339,6 +340,13 @@ def main(argv=None):
             print('Created',install(Path.cwd(),args.frontend))
         elif cmd=='inertia:build':
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
+        elif cmd=='backend:update':
+            from .backend_update import update_backend
+            result=update_backend(Path.cwd(),apply=args.apply)
+            for name in result['changed']: print(name)
+            print(f"{len(result['changed'])} changed files")
+            if result['backup']: print('Backup:',result['backup'])
+            if not args.apply: print('Preview only. Run backend:update --apply to update.')
         elif cmd=='frontend:update':
             from .frontend_update import update_frontend
             result=update_frontend(Path.cwd(),apply=args.apply)
