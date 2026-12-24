@@ -2,7 +2,7 @@
 import re,time
 from fastapi import APIRouter,Depends,HTTPException,Response
 from pydantic import BaseModel,ConfigDict,Field
-from sqlalchemy import select,update
+from sqlalchemy import select,update,case,and_,or_
 from .queue_supervision import Worker
 from .orm_tools import sync_call
 from fastapi import Query
@@ -68,10 +68,17 @@ def compare_worker_states(db,actor,changes,authorize,*,now=None):
         raise ValueError("Invalid time")
     try:
         with db.transaction() as s:
+            groups={}
+            targets={}
             for identity,expected,target in rows:
-                stmt=update(Worker).where(Worker.id==identity,Worker.state!="stopped",Worker.expires>stamp,Worker.paused.is_(expected)).values(paused=target)
-                if s.execute(stmt).rowcount!=1:
-                    raise WorkerStateConflict("Worker state changed")
+                groups.setdefault(expected,[]).append(identity)
+                targets[identity]=target
+            match=or_(*(and_(Worker.id.in_(ids),Worker.paused.is_(expected))
+                         for expected,ids in groups.items()))
+            stmt=update(Worker).where(Worker.state!="stopped",Worker.expires>stamp,match).values(
+                paused=case(targets,value=Worker.id,else_=Worker.paused))
+            if s.execute(stmt.execution_options(synchronize_session=False)).rowcount!=len(rows):
+                raise WorkerStateConflict("Worker state changed")
         return True
     except WorkerStateConflict:
         return False
