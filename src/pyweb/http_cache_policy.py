@@ -121,14 +121,39 @@ def cache_request_accepts_fresh(request_header,response_header,age,*,shared=Fals
     return True
 
 def cache_response_policy(response_header,age,*,request_header=None,shared=False,origin_error=False):
-    if type(origin_error) is not bool: raise TypeError("Expected boolean origin status")
+    """Return a conservative reuse decision, honoring request directives."""
+    if type(origin_error) is not bool or type(shared) is not bool:
+        raise TypeError("Expected boolean cache policy")
+    _seconds(age)
+    request = parse_directives(request_header) if request_header else {}
+    response = parse_directives(response_header)
+    fallback = "gateway-timeout" if "only-if-cached" in request else "origin"
+    if "no-store" in request or "no-cache" in request or "no-store" in response or "no-cache" in response:
+        return fallback
+    if shared and "private" in response:
+        return fallback
     if cache_request_accepts_fresh(request_header,response_header,age,shared=shared):
         return "fresh"
-    if not cache_request_requires_origin(request_header) and origin_error and cache_can_serve_stale_on_error(response_header,age,shared=shared):
+    lifetime = cache_max_age(response_header,shared=shared)
+    if lifetime is None or age < lifetime:
+        return fallback
+    if "max-age" in request and age > age_seconds(request["max-age"]):
+        return fallback
+    if "min-fresh" in request and age_seconds(request["min-fresh"]) > 0:
+        return fallback
+    if cache_requires_revalidation(response_header,shared=shared):
+        return fallback
+    stale = age-lifetime
+    if "max-stale" in request:
+        allowance = request["max-stale"]
+        if allowance is True or stale <= age_seconds(allowance):
+            return "max-stale"
+        return fallback
+    if origin_error and cache_can_serve_stale_on_error(response_header,age,shared=shared):
         return "stale-if-error"
-    if not cache_request_requires_origin(request_header) and cache_can_revalidate_in_background(response_header,age,shared=shared):
+    if "only-if-cached" not in request and cache_can_revalidate_in_background(response_header,age,shared=shared):
         return "stale-while-revalidate"
-    return "gateway-timeout" if cache_request_only_cached(request_header) else "origin"
+    return fallback
 
 def cache_vary_names(value):
     if not isinstance(value,str) or len(value)>8192:
