@@ -22,5 +22,7 @@ export function mountResource(host, {getToken, density='xs', path=resource.path}
  host.append(element);
  return {element,dispose(){element.remove();}};
 }
-""".replace("PATH",path).replace("TITLE",title).replace("SLUG",json.dumps(slug))
+"""
+    replacements={"PATH":path,"TITLE":title,"SLUG":json.dumps(slug)}
+    source=re.sub(r"\b(?:PATH|TITLE|SLUG)\b",lambda match:replacements[match.group()],source)
     return {"frontend/public/resources/"+slug+".js":source}
