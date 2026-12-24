@@ -22,9 +22,21 @@ def scan(items,combine,initial):return accumulate(items,combine,initial=initial)
 def tail(items,count):
     if type(count) is not int or count<0:raise ValueError("Invalid count")
     return list(deque(items,maxlen=count))
-def consecutive_groups(items,key):
+def consecutive_groups(items,key,*,max_items=100000,max_groups=10000):
     from itertools import groupby
-    return [(k,list(g)) for k,g in groupby(items,key)]
+    from .orm_tools import sync_call
+    if (type(max_items) is not int or not 0<=max_items<=1000000
+            or type(max_groups) is not int or not 0<=max_groups<=100000 or not callable(key)):
+        raise ValueError("Invalid grouping policy")
+    def bounded():
+        for index,item in enumerate(islice(items,max_items+1)):
+            if index==max_items:raise ValueError("Group item budget exceeded")
+            yield item
+    result=[]
+    for k,g in groupby(bounded(),lambda item:sync_call(key,item)):
+        if len(result)>=max_groups:raise ValueError("Group count budget exceeded")
+        result.append((k,list(g)))
+    return result
 def insert_between(items,separator):
     it=iter(items)
     try:yield next(it)
@@ -32,12 +44,48 @@ def insert_between(items,separator):
     for item in it:
         yield separator
         yield item
-def combinations_of(items,size):
+def _combinatorial_budget(max_inputs,max_results):
+    if type(max_inputs) is not int or not 1<=max_inputs<=100000:
+        raise ValueError("Invalid combinatorial input budget")
+    if type(max_results) is not int or not 0<=max_results<=10000000:
+        raise ValueError("Invalid combinatorial result budget")
+
+
+def combinations_of(items,size,*,max_inputs=10000,max_results=1000000):
     from itertools import combinations
-    return combinations(items,_size(size))
-def cartesian_rows(*items):
+    from math import comb
+    _combinatorial_budget(max_inputs,max_results)
+    _size(size)
+    pool=tuple(islice(items,max_inputs+1))
+    if len(pool)>max_inputs:raise ValueError("Combination input budget exceeded")
+    if size>len(pool):return iter(())
+    # Avoid calculating an enormous exact integer when it is already over budget.
+    k=min(size,len(pool)-size)
+    count=1
+    for i in range(1,k+1):
+        count=count*(len(pool)-i+1)//i
+        if count>max_results:raise ValueError("Combination result budget exceeded")
+    if count>max_results:raise ValueError("Combination result budget exceeded")
+    return combinations(pool,size)
+
+
+def cartesian_rows(*items,max_inputs=10000,max_results=1000000):
     from itertools import product
-    return product(*items)
+    _combinatorial_budget(max_inputs,max_results)
+    if len(items)>100:raise ValueError("Cartesian source limit exceeded")
+    pools=[];used=0
+    for source in items:
+        pool=tuple(islice(source,max_inputs-used+1))
+        used+=len(pool)
+        if used>max_inputs:raise ValueError("Cartesian input budget exceeded")
+        pools.append(pool)
+        if not pool:return iter(())
+    count=1
+    for pool in pools:
+        count*=len(pool)
+        if count>max_results:raise ValueError("Cartesian result budget exceeded")
+    if count>max_results:raise ValueError("Cartesian result budget exceeded")
+    return product(*pools)
 def enumerate_from(items,start=1):return enumerate(items,start)
 
 
