@@ -6,6 +6,11 @@ from threading import RLock
 from typing import get_type_hints
 
 
+class _ScopeCache(dict):
+    """Shared lifetime marker for copies of the same context."""
+    closed = False
+
+
 class Container:
     def __init__(self):
         self._bindings = {}
@@ -61,7 +66,7 @@ class Container:
         """Whether a reusable instance has been resolved in this context."""
         with self._lock:
             if key in self._instances:return True
-            scope=self._scope.get()
+            scope=self._active_scope()
             if scope is None or key not in scope or key not in self._bindings:return False
             return scope[key][0] is self._bindings[key]
 
@@ -75,7 +80,7 @@ class Container:
     def forget_scoped(self,key):
         """Evict one cached dependency in the current scope only."""
         with self._lock:
-            scope=self._scope.get()
+            scope=self._active_scope()
             if scope is None or key not in scope:return False
             del scope[key]
             return True
@@ -83,7 +88,7 @@ class Container:
     def clear_scope(self):
         """Evict all cached dependencies from the current scope only."""
         with self._lock:
-            scope=self._scope.get()
+            scope=self._active_scope()
             if scope is None:raise RuntimeError("No active dependency scope")
             count=len(scope)
             scope.clear()
@@ -97,16 +102,26 @@ class Container:
             existed=key in self._bindings or key in self._instances
             self._bindings.pop(key,None)
             self._instances.pop(key,None)
-            scope=self._scope.get()
+            scope=self._active_scope()
             if scope is not None:scope.pop(key,None)
             return existed
 
+    def _active_scope(self):
+        scope = self._scope.get()
+        return None if scope is None or scope.closed else scope
+
     @contextmanager
     def scope(self):
-        token = self._scope.set({})
+        cache = _ScopeCache()
+        token = self._scope.set(cache)
         try:
             yield self
         finally:
+            # A copied context retains the same cache object. Invalidate it
+            # before restoring the caller context, and release cached objects.
+            with self._lock:
+                cache.closed = True
+                cache.clear()
             self._scope.reset(token)
 
     def resolve(self, key):
@@ -120,7 +135,7 @@ class Container:
             stack = self._resolving.get()
             if any(k == key for k, _ in stack):
                 raise RuntimeError(f'Circular dependency: {key!r}')
-            scope = self._scope.get()
+            scope = self._active_scope()
             if lifetime == 'scoped':
                 if any(kind == 'singleton' for _, kind in stack):
                     raise RuntimeError('Singleton cannot capture a scoped dependency')
@@ -147,7 +162,7 @@ class Container:
 
     def in_scope(self):
         """Report whether the current context has an active dependency scope."""
-        return self._scope.get() is not None
+        return self._active_scope() is not None
 
     def singleton(self,key,factory):
         self.bind(key,factory,singleton=True)
@@ -327,7 +342,7 @@ class Container:
 
     def scope_keys(self):
         with self._lock:
-            scope=self._scope.get()
+            scope=self._active_scope()
             if scope is None: raise RuntimeError('No active dependency scope')
             return tuple(key for key,(binding,_) in scope.items() if self._bindings.get(key) is binding)
 
