@@ -101,16 +101,55 @@ def request_id_scope_value(scope):
 def request_id_inbound_values(scope):
     from itertools import islice
     rows=tuple(islice(scope.get('headers',()),1001))
-    if len(rows)>1000: raise ValueError('Header budget exceeded')
-    return tuple(v.decode('ascii') for k,v in rows if k.lower()==b'x-request-id')
+    if len(rows)>1000:raise ValueError('Header budget exceeded')
+    values=[]
+    for row in rows:
+        if not isinstance(row,(tuple,list)) or len(row)!=2:
+            raise ValueError('Invalid header')
+        key,value=row
+        if not isinstance(key,bytes) or not isinstance(value,bytes):
+            raise ValueError('Invalid header')
+        if key.lower()==b'x-request-id':
+            if len(value)>64:raise ValueError('Invalid request identifier')
+            values.append(value.decode('ascii'))
+    return tuple(values)
 
-def request_id_select(scope,*,authorize=None):
-    if authorize is not None and not callable(authorize): raise TypeError('Expected trust callback')
-    if authorize is None or authorize(scope) is not True: return {'id':request_id(),'source':'generated'}
+def _trusted_candidate(scope):
     try:
         rows=request_id_inbound_values(scope)
-        if len(rows)==1 and request_id_valid(rows[0]): return {'id':rows[0],'source':'trusted'}
-    except (ValueError,UnicodeError): pass
+        if len(rows)==1 and request_id_valid(rows[0]):return rows[0]
+    except (ValueError,TypeError,UnicodeError):
+        pass
+    return None
+
+def request_id_select(scope,*,authorize=None):
+    from inspect import isawaitable,iscoroutine
+    if authorize is not None and not callable(authorize):raise TypeError('Expected trust callback')
+    if authorize is not None:
+        candidate=_trusted_candidate(scope)
+        if candidate is not None:
+            result=authorize(scope)
+            if isawaitable(result):
+                if iscoroutine(result):result.close()
+                raise TypeError('Use asynchronous request ID selection for async authorization')
+            if result is True:return {'id':candidate,'source':'trusted'}
+    return {'id':request_id(),'source':'generated'}
+
+async def request_id_select_async(scope,*,authorize=None):
+    """Accept exactly one valid inbound ID only after explicit trust approval."""
+    from inspect import isawaitable,iscoroutinefunction
+    from starlette.concurrency import run_in_threadpool
+    if authorize is not None and not callable(authorize):raise TypeError('Expected trust callback')
+    if authorize is not None:
+        candidate=_trusted_candidate(scope)
+        if candidate is not None:
+            try:
+                decision=await authorize(scope) if iscoroutinefunction(authorize) else await run_in_threadpool(authorize,scope)
+                if isawaitable(decision):decision=await decision
+            except Exception:
+                # Correlation remains available even if trust policy is unavailable.
+                decision=False
+            if decision is True:return {'id':candidate,'source':'trusted'}
     return {'id':request_id(),'source':'generated'}
 
 def request_id_context(scope,fields=None):
@@ -121,7 +160,7 @@ def request_id_trusted_middleware(app,*,authorize=None):
     if not callable(app) or authorize is not None and not callable(authorize): raise TypeError('Invalid middleware')
     async def wrapped(scope,receive,send):
         if scope['type']!='http': return await app(scope,receive,send)
-        row=request_id_select(scope,authorize=authorize);current=request_id_scope(scope,row['id']);current['state']['request_id_source']=row['source']
+        row=await request_id_select_async(scope,authorize=authorize);current=request_id_scope(scope,row['id']);current['state']['request_id_source']=row['source']
         async def output(message): await send(request_id_message(message,row['id']))
         return await app(current,receive,output)
     return wrapped
