@@ -668,6 +668,56 @@ class Collection:
         return Collection(join_project(self,left_fields,right_fields))
 
 
+    def bag_counts(self,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_counts
+        return dict(bounded_bag_counts(self,maximum=maximum))
+
+    def bag_intersection(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return Collection((a&b).elements())
+
+    def bag_union(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return Collection((a|b).elements())
+
+    def bag_difference(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return Collection((a-b).elements())
+
+    def bag_sum(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return Collection((a+b).elements())
+
+    def bag_symmetric_difference(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return Collection(chain((a-b).elements(),(b-a).elements()))
+
+    def bag_equal(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return a==b
+
+    def bag_contains(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return not (b-a)
+
+    def bag_disjoint(self,other,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,other,maximum=maximum)
+        return not (a&b)
+
+    def bag_reconcile(self,expected,*,maximum=100000):
+        from .collection_multiset_operations import bounded_bag_pair
+        a,b=bounded_bag_pair(self,expected,maximum=maximum)
+        return {"shortages":dict(b-a),"surpluses":dict(a-b),"matched":dict(a&b)}
+
+
 def collect(items=()):return Collection(items)
 
 
