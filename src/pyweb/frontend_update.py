@@ -17,7 +17,20 @@ def update_frontend(root, *, apply=False):
     files = template_files("frontends", "shared-ui")
     logo = base64.b64decode(files.pop("mss-reference-logo.b64"), validate=False)
     # Configuration belongs to the application, including custom resources.
-    files.pop("mss-config.js", None)
+    default_config = files.pop("mss-config.js")
+    config_path = public / "mss-config.js"
+    if not config_path.exists():
+        files["mss-config.js"] = default_config
+    else:
+        if config_path.is_symlink():
+            raise ValueError("Refusing symlinked frontend configuration")
+        config = config_path.read_text(encoding="utf-8")
+        old = "register: 'register', dashboard: 'dashboard'"
+        new = "register: 'register', forgot: 'forgot', reset: 'reset', verify: 'verify', recovery: 'recovery', dashboard: 'dashboard'"
+        updated = config.replace(old, new, 1)
+        if updated != config:
+            updated = updated.replace("passwordRecovery: false", "passwordRecovery: true", 1)
+            files["mss-config.js"] = updated
     assets = {name: content.encode("utf-8") for name, content in files.items()}
     assets["mss-logo.png"] = logo
     changed = {}
