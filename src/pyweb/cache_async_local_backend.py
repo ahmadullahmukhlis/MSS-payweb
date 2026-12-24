@@ -3,11 +3,21 @@ import asyncio
 import json
 import math
 import time
+from dataclasses import dataclass
 from collections import OrderedDict
 from collections.abc import Mapping
 
 from .cache_async_aside import _key, _ttl
 from .cache_json_codec import canonical_cache_bytes
+
+
+@dataclass(frozen=True)
+class CacheStateChange:
+    exists: bool
+    expected: object = None
+    value: object = None
+    remove: bool = False
+    ttl: int | None = 60
 
 
 class AsyncLocalCache:
@@ -366,3 +376,69 @@ class AsyncLocalCache:
         async with self._lock:
             self._check(); self._prune(self._now())
             return {k:json.loads(self._items[k][1]) for k in keys if k in self._items}
+
+
+    def _state_plan(self,changes):
+        if not isinstance(changes,Mapping) or not 1<=len(changes)<=min(1000,self._max_items):
+            raise ValueError("Invalid state inventory")
+        rows=[];total=0
+        for key,change in changes.items():
+            _key(key)
+            if (not isinstance(change,CacheStateChange) or type(change.exists) is not bool
+                    or type(change.remove) is not bool
+                    or not change.exists and (change.expected is not None or change.remove or change.ttl is None)
+                    or change.remove and change.value is not None):
+                raise ValueError("Invalid state change")
+            if change.ttl is not None:_ttl(change.ttl)
+            expected=self._encode(change.expected) if change.exists else None
+            replacement=None if change.remove else self._encode(change.value)
+            total+=sum(len(v) for v in (expected,replacement) if v is not None)
+            if total>self._max_bytes*2:raise ValueError("State inventory exceeds budget")
+            rows.append((key,expected,replacement,change.ttl))
+        if sum(len(new) for _,_,new,_ in rows if new is not None)>self._max_bytes:
+            raise ValueError("Replacement inventory exceeds budget")
+        return tuple(rows)
+
+    def _state_check(self,plan,now,allow_evict):
+        rows=[];size=self._bytes;count=len(self._items)
+        for key,expected,new,ttl in plan:
+            current=self._items.get(key)
+            matches=(current is None if expected is None else
+                     current is not None and current[1]==expected)
+            if current is not None:
+                size-=len(current[1]);count-=1
+            if new is not None:
+                size+=len(new);count+=1
+            rows.append((key,matches,new,
+                         (current[0] if current is not None else now) if ttl is None else now+ttl))
+        capacity=allow_evict or (size<=self._max_bytes and count<=self._max_items)
+        return rows,capacity
+
+    async def preview_states(self,changes,*,allow_evict=False):
+        """Inspect conditions and capacity without touching live LRU order."""
+        self._check()
+        if type(allow_evict) is not bool:raise ValueError("Invalid eviction policy")
+        plan=self._state_plan(changes)
+        async with self._lock:
+            self._check();now=self._now();self._prune(now)
+            rows,capacity=self._state_check(plan,now,allow_evict)
+            matches={key:matched for key,matched,_,_ in rows}
+            return {"ready":capacity and all(matches.values()),"capacity":capacity,"matches":matches}
+
+    async def compare_states(self,changes,*,allow_evict=False):
+        """Atomically mix absent inserts, matching updates and deletions.
+
+        Default admission refuses eviction of unrelated entries. Expired
+        entries may be pruned even if the transaction does not match.
+        """
+        self._check()
+        if type(allow_evict) is not bool:raise ValueError("Invalid eviction policy")
+        plan=self._state_plan(changes)
+        async with self._lock:
+            self._check();now=self._now();self._prune(now)
+            rows,capacity=self._state_check(plan,now,allow_evict)
+            if not capacity or not all(row[1] for row in rows):return False
+            for key,_,_,_ in rows:self._remove(key)
+            for key,_,new,until in rows:
+                if new is not None:self._write(key,new,until)
+            return True
