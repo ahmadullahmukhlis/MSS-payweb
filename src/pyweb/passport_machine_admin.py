@@ -2,6 +2,7 @@
 import re,time
 from sqlalchemy import select,func,delete
 from .passport_machine import MachineGrant,MachineCredentials
+from .orm_tools import sync_call
 
 class MachineClientAdmin:
     def __init__(self,credentials,authorize):
@@ -12,7 +13,7 @@ class MachineClientAdmin:
     def _permit(self,actor,client_id,action):
         if not isinstance(client_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",client_id):
             raise ValueError("Invalid machine client")
-        if actor is None or self.authorize(actor,client_id,action) is not True:
+        if actor is None or sync_call(self.authorize,actor,client_id,action) is not True:
             raise PermissionError("Machine client access denied")
 
     def inventory(self,actor,client_id):
@@ -29,14 +30,14 @@ class MachineClientAdmin:
 
 def machine_client_selection(clients,*,maximum=100):
     from itertools import islice
-    if isinstance(clients,str) or type(maximum) is not int or not 1<=maximum<=500:raise ValueError('Invalid selection')
+    if isinstance(clients,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=500:raise ValueError('Invalid selection')
     rows=tuple(islice(clients,maximum+1))
     if len(rows)>maximum or any(not isinstance(c,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',c) for c in rows) or len(set(rows))!=len(rows):raise ValueError('Invalid client selection')
     return rows
 
 def machine_admin_time(now=None):
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError('Invalid time')
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError('Invalid time')
     return stamp
 
 def machine_authorize_selection(admin,actor,clients,action):
