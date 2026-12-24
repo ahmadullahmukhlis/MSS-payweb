@@ -46,3 +46,31 @@ mss-profile-image{text-align:center}.mss-profile-image{width:128px;height:128px;
 mss-tree,mss-tree-table,mss-kanban,mss-calendar,mss-datetime-range,mss-command-palette,mss-action-menu,mss-notification-center,mss-resource-page{display:block;margin:10px 0;border:1px solid #cbd5e1;border-radius:8px;padding:10px;font-size:12px;min-width:0}mss-tree ul{list-style:none;padding-inline-start:16px}mss-tree input[type=checkbox]{width:auto;margin-inline-end:5px}mss-tree-table,mss-resource-page{overflow:auto}mss-tree-table table,mss-resource-page table{width:100%;border-collapse:collapse}mss-tree-table th,mss-resource-page th{background:#153e75;color:#fff;text-align:start}mss-tree-table td,mss-resource-page td,mss-tree-table th,mss-resource-page th{padding:5px 8px;border:1px solid #cbd5e1}mss-kanban section{border:1px solid #cbd5e1;border-radius:6px;padding:8px;background:var(--surface,#f8fafc)}mss-kanban article{border:1px solid #cbd5e1;border-radius:4px;padding:8px;margin:6px 0}mss-calendar header,mss-notification-center header{display:flex;align-items:center;justify-content:space-between;gap:8px}mss-calendar header+div>div{min-width:0;min-height:48px;border:1px solid #e2e8f0;overflow-wrap:anywhere}mss-calendar header+div>div button{width:100%;padding:3px;margin:0}mss-command-palette dialog{width:min(420px,90vw);border:1px solid #cbd5e1;border-radius:8px;padding:14px}mss-command-palette dialog div button,mss-action-menu details button{display:block;width:100%;text-align:start}mss-notification-center ul{list-style:none;padding:0}mss-notification-center li{padding:8px;border-bottom:1px solid #e2e8f0}
 
 .mss-field-error{display:block;color:#b91c1c;font-size:11px;margin-top:3px;font-weight:500}.mss-form [aria-invalid=true]{border-color:#dc2626!important;outline-color:#dc2626}.mss-dark .mss-field-error{color:#fca5a5}
+
+/* Gateway reference table and form component structure. */
+mss-workspace :is(mss-table,mss-remote-table) .mss-table-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:#fff;border-bottom:1px solid #e2e8f0;padding:8px 10px!important}
+.mss-table-heading,.mss-table-tools{display:flex;align-items:center;gap:6px;min-width:0}
+.mss-table-tools{justify-content:flex-end;flex-wrap:wrap;margin-inline-start:auto}
+.mss-table-heading h2{font-size:12px!important;font-weight:600;color:inherit;margin:0!important}
+.mss-table-icon{display:grid;place-items:center;width:26px;height:26px;border-radius:5px;background:#eff6ff;color:#153e75;font-size:15px}
+.mss-table-tools input[type=search]{width:180px;min-width:100px;max-width:100%;border:1px solid #cbd5e1}
+.mss-table-tools button,.financial-paginator button,.filter-actions button{background:#fff;color:#153e75;border:1px solid #cbd5e1}
+.mss-table-filters{padding:8px 10px;border-bottom:1px solid #e2e8f0;margin:0}
+.mss-table-filters summary{font-size:11px;font-weight:600;cursor:pointer}
+.mss-table-filters .mss-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:8px}
+.mss-table-filters label{display:flex;flex-direction:column;margin:0;min-width:0}
+.filter-actions{display:flex;justify-content:flex-end;margin-top:8px}
+.mss-table-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid #e2e8f0}
+.mss-table-footer [role=status]{margin:0;min-height:0;font-size:11px}
+.financial-paginator{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.financial-paginator button[aria-current=page]{background:#153e75;color:#fff;border-color:#153e75}
+.financial-paginator button:disabled{opacity:.45}
+.mss-form.dfb-root.dfb-two-columns{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dfb-field-wide,.dfb-root>.mss-actions{grid-column:1/-1}
+.dfb-field-inline{flex-direction:row!important;align-items:center}
+.mss-dashboard .dfb-root .dfb-field{margin:0;min-width:0;font-weight:600}
+.mss-dashboard .dfb-root>.mss-actions{justify-content:flex-end;border-top:1px solid #e2e8f0;padding-top:8px}
+mss-dialog .mss-dialog-header{min-height:0;display:flex;flex-direction:row;justify-content:space-between;align-items:center;background:#fff;color:#334155}
+mss-dialog .mss-dialog-header::before{content:none;display:none}
+.mss-dark .mss-table-toolbar,.mss-dark .mss-dialog-header{background:#1b293c!important;color:#e8eef7}
+@media(max-width:600px){.mss-form.dfb-root.dfb-two-columns,.mss-table-filters .mss-filter-grid{grid-template-columns:1fr}.mss-table-tools{justify-content:flex-start;margin-inline-start:0}.mss-table-tools input[type=search]{width:140px}}
