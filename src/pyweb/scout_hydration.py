@@ -5,7 +5,7 @@ from .orm_tools import global_predicates,sync_call
 from sqlalchemy.sql.elements import ColumnElement
 from .scout import MeiliEngine
 from .scout_collection_engine import CollectionEngine
-def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+def _search_models_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
     if not isinstance(engine,(MeiliEngine,CollectionEngine)) or not isinstance(model,type) or not issubclass(model,Model) or not callable(scope) or not callable(project):raise TypeError("Explicit model scope and projection required")
     if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:raise ValueError('Invalid search page')
     keys=inspect(model).primary_key
@@ -23,13 +23,17 @@ def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset
         identity=int(raw)
         if str(identity)!=raw or identity in seen:raise ValueError("Duplicate or ambiguous search identity")
         seen.add(identity);ids.append(identity)
-    if not ids:return []
+    if not ids:return [],False
     stmt=select(model).where(predicate,pk.in_(ids))
     if hasattr(model,"deleted_at"):stmt=stmt.where(model.deleted_at.is_(None))
     with db.transaction() as s:
         stmt=stmt.where(*global_predicates(model,s))
         rows={getattr(r,pk.key):r for r in s.scalars(stmt).unique()}
-        return [sync_call(project,rows[i]) for i in ids if i in rows]
+        return [sync_call(project,rows[i]) for i in ids if i in rows],len(ids)==limit
+
+def search_models(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+    rows,_=_search_models_page(db,engine,model,principal,term,scope=scope,project=project,limit=limit,offset=offset)
+    return rows
 
 def hydration_page_policy(limit,offset):
     if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:raise ValueError('Invalid search page')
@@ -47,12 +51,12 @@ def hydration_hit_identities(hits,*,limit=100):
 def hydration_projection_order(identities,rows,project):
     if not callable(project) or not isinstance(rows,dict):raise TypeError('Projection and row mapping required')
     if not isinstance(identities,(tuple,list)) or len(identities)>100 or len(set(identities))!=len(identities) or any(type(i) is not int or i<=0 for i in identities):raise ValueError('Invalid identities')
-    return [project(rows[i]) for i in identities if i in rows]
+    return [sync_call(project,rows[i]) for i in identities if i in rows]
 
 def hydration_search_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
     options=hydration_page_policy(limit,offset)
-    rows=search_models(db,engine,model,principal,term,scope=scope,project=project,**options)
-    return {'data':rows,'offset':offset,'limit':limit,'returned':len(rows),'next_offset':offset+limit if offset+limit<=10000 else None}
+    rows,has_more=_search_models_page(db,engine,model,principal,term,scope=scope,project=project,**options)
+    return {'data':rows,'offset':offset,'limit':limit,'returned':len(rows),'next_offset':offset+limit if has_more and offset+limit<=10000 else None}
 
 def hydration_search_pages(db,engine,model,principal,term,*,scope,project,limit=20,offset=0,max_pages=5):
     if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError('Invalid page budget')
@@ -71,7 +75,10 @@ def hydration_collect(pages,*,maximum=1000):
         hydration_page_policy(page['limit'],page['offset'])
         if len(page['data'])>page['limit'] or last is not None and page['offset']!=last:raise ValueError('Invalid page sequence')
         if count and last is None:raise ValueError('Page follows terminal offset')
-        result.extend(page['data']);last=page['next_offset'];count+=1
+        following=page['next_offset']
+        if following is not None and (type(following) is not int or following!=page['offset']+page['limit'] or following>10000):
+            raise ValueError('Invalid next offset')
+        result.extend(page['data']);last=following;count+=1
         if len(result)>maximum:raise ValueError('Row budget exceeded')
     return {'data':result,'pages':count,'next_offset':last}
 
