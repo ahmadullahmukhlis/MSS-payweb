@@ -2,39 +2,45 @@ from itertools import islice
 from .orm_tools import sync_call
 
 class JobPipeline:
-    def __init__(self,handler,middleware=(),*,single_use=False):
-        if not callable(handler) or type(single_use) is not bool or isinstance(middleware,(str,bytes)):raise ValueError("Invalid pipeline")
+    def __init__(self,handler,middleware=(),*,single_use=False,thread_bound=False):
+        if not callable(handler) or type(single_use) is not bool or type(thread_bound) is not bool or isinstance(middleware,(str,bytes)):raise ValueError("Invalid pipeline")
         self.middleware=tuple(islice(middleware,33))
         if len(self.middleware)>32 or not all(callable(m) for m in self.middleware):raise ValueError("Invalid pipeline")
-        self.handler,self.single_use=handler,single_use
+        self.handler,self.single_use,self.thread_bound=handler,single_use,thread_bound
     def __call__(self,payload):
+        from threading import get_ident
+        owner=get_ident()
+        handler,middleware,single_use,thread_bound=self.handler,self.middleware,self.single_use,self.thread_bound
         def invoke(index,value):
-            if index==len(self.middleware):return sync_call(self.handler,value)
+            if index==len(middleware):return sync_call(handler,value)
             used=False
             active=True
             def proceed(next_value):
                 nonlocal used
-                if not active or self.single_use and used:raise RuntimeError("Middleware continuation already consumed or expired")
+                if (thread_bound and get_ident()!=owner) or not active or single_use and used:raise RuntimeError("Middleware continuation already consumed or expired")
                 used=True
                 return invoke(index+1,next_value)
-            try:return sync_call(self.middleware[index],value,proceed)
+            try:return sync_call(middleware[index],value,proceed)
             finally:active=False
         return invoke(0,payload)
 
     def append(self,*middleware):
-        return JobPipeline(self.handler,(*self.middleware,*middleware),single_use=self.single_use)
+        return JobPipeline(self.handler,(*self.middleware,*middleware),single_use=self.single_use,thread_bound=self.thread_bound)
 
     def prepend(self,*middleware):
-        return JobPipeline(self.handler,(*middleware,*self.middleware),single_use=self.single_use)
+        return JobPipeline(self.handler,(*middleware,*self.middleware),single_use=self.single_use,thread_bound=self.thread_bound)
 
     def without(self,middleware):
-        return JobPipeline(self.handler,tuple(m for m in self.middleware if m is not middleware),single_use=self.single_use)
+        return JobPipeline(self.handler,tuple(m for m in self.middleware if m is not middleware),single_use=self.single_use,thread_bound=self.thread_bound)
 
     def with_handler(self,handler):
-        return JobPipeline(handler,self.middleware,single_use=self.single_use)
+        return JobPipeline(handler,self.middleware,single_use=self.single_use,thread_bound=self.thread_bound)
 
     def strict(self):
-        return JobPipeline(self.handler,self.middleware,single_use=True)
+        return JobPipeline(self.handler,self.middleware,single_use=True,thread_bound=self.thread_bound)
+
+    def owned(self):
+        return JobPipeline(self.handler,self.middleware,single_use=True,thread_bound=True)
 
     def when(self,condition,*middleware):
         if type(condition) is not bool: raise TypeError('Expected boolean')
@@ -121,32 +127,37 @@ def pipeline_report(pipeline):
     return {"middleware_count":len(validate_middleware(pipeline.middleware)),"handler_callable":callable(pipeline.handler)}
 
 class AsyncJobPipeline:
-    def __init__(self,handler,middleware=()):
-        if not callable(handler):raise TypeError("Expected handler")
-        self.handler=handler;self.middleware=validate_middleware(middleware)
+    def __init__(self,handler,middleware=(),*,task_bound=False):
+        if not callable(handler) or type(task_bound) is not bool:raise TypeError("Invalid async pipeline")
+        self.handler=handler;self.middleware=validate_middleware(middleware);self.task_bound=task_bound
 
     async def execute(self,payload):
-        import inspect
+        import inspect,asyncio
+        owner=asyncio.current_task()
+        handler,middleware,task_bound=self.handler,self.middleware,self.task_bound
         async def call(fn,*args):
             value=fn(*args)
             return await value if inspect.isawaitable(value) else value
         async def invoke(index,value):
-            if index==len(self.middleware):return await call(self.handler,value)
+            if index==len(middleware):return await call(handler,value)
             used=False;active=True
             async def proceed(next_value):
                 nonlocal used
-                if used or not active:raise RuntimeError("Continuation consumed or expired")
+                if (task_bound and asyncio.current_task() is not owner) or used or not active:raise RuntimeError("Continuation consumed or expired")
                 used=True
                 return await invoke(index+1,next_value)
-            try:return await call(self.middleware[index],value,proceed)
+            try:return await call(middleware[index],value,proceed)
             finally:active=False
         return await invoke(0,payload)
 
     def append(self,*middleware):
-        return AsyncJobPipeline(self.handler,(*self.middleware,*middleware))
+        return AsyncJobPipeline(self.handler,(*self.middleware,*middleware),task_bound=self.task_bound)
 
     def prepend(self,*middleware):
-        return AsyncJobPipeline(self.handler,(*middleware,*self.middleware))
+        return AsyncJobPipeline(self.handler,(*middleware,*self.middleware),task_bound=self.task_bound)
+
+    def owned(self):
+        return AsyncJobPipeline(self.handler,self.middleware,task_bound=True)
 
     async def timeout(self,payload,seconds):
         import asyncio,math
