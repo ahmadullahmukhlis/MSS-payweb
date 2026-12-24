@@ -151,15 +151,9 @@ class AsyncJobPipeline:
         async with asyncio.timeout(seconds):return await self.execute(payload)
 
     async def batch(self,payloads,*,maximum=100,concurrency=4):
-        import asyncio
-        if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid batch limits")
-        rows=tuple(islice(payloads,maximum+1))
-        if len(rows)>maximum:raise ValueError("Batch limit exceeded")
-        semaphore=asyncio.Semaphore(concurrency)
-        async def run(value):
-            async with semaphore:return await self.execute(value)
-        async with asyncio.TaskGroup() as group:tasks=[group.create_task(run(v)) for v in rows]
-        return tuple(t.result() for t in tasks)
+        rows=_pipeline_batch_rows(payloads,maximum,concurrency)
+        return await _pipeline_workers(self.execute,rows,concurrency,settled=False)
+
 
 def async_authorize_middleware(authorize):
     import inspect
@@ -295,18 +289,46 @@ def async_finally_middleware(callback):
         finally:await async_pipeline_call(callback)
     return middleware
 
-async def async_pipeline_bounded_outcomes(pipeline,payloads,*,maximum=100,concurrency=4):
-    import asyncio
-    if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError('Invalid batch')
+def _pipeline_batch_rows(payloads,maximum,concurrency):
+    if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:
+        raise ValueError("Invalid batch")
     rows=tuple(islice(payloads,maximum+1))
-    if len(rows)>maximum:raise ValueError('Batch exceeded')
-    sem=asyncio.Semaphore(concurrency)
-    async def one(i,v):
-        async with sem:
-            try:result=await async_pipeline_call(pipeline,v)
-            except Exception as exc:return {'index':i,'ok':False,'error_type':type(exc).__name__}
-            return {'index':i,'ok':True,'result':result}
-    return tuple(await asyncio.gather(*(one(i,v) for i,v in enumerate(rows))))
+    if len(rows)>maximum:
+        raise ValueError("Batch exceeded")
+    return rows
+
+
+async def _pipeline_workers(pipeline,rows,concurrency,*,settled):
+    import asyncio
+    missing=object()
+    results=[missing]*len(rows)
+    work=iter(enumerate(rows))
+
+    async def worker():
+        for index,value in work:
+            try:
+                result=await async_pipeline_call(pipeline,value)
+            except Exception as exc:
+                if not settled:
+                    raise
+                results[index]={"index":index,"ok":False,"error_type":type(exc).__name__}
+            else:
+                results[index]={"index":index,"ok":True,"result":result} if settled else result
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(concurrency,len(rows))):
+            group.create_task(worker())
+    if any(result is missing for result in results):
+        raise asyncio.CancelledError("Pipeline worker cancelled")
+    return tuple(results)
+
+
+async def async_pipeline_bounded_outcomes(pipeline,payloads,*,maximum=100,concurrency=4):
+    if not callable(pipeline):
+        raise TypeError("Expected pipeline")
+    rows=_pipeline_batch_rows(payloads,maximum,concurrency)
+    return await _pipeline_workers(pipeline,rows,concurrency,settled=True)
+
 
 def pipeline_outcome_index(rows):
     if not isinstance(rows,(list,tuple)) or len(rows)>1000 or any(not isinstance(v,dict) or type(v.get('index')) is not int or v['index']!=i or type(v.get('ok')) is not bool for i,v in enumerate(rows)):raise ValueError('Invalid outcomes')
