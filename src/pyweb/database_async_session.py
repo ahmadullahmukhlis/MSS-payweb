@@ -43,7 +43,7 @@ async def async_ping(engine):
 async def async_select_rows(session,statement,*,limit=1000):
     from sqlalchemy.sql import Select
     if not isinstance(statement,Select) or type(limit) is not int or not 1<=limit<=10000:raise ValueError('Expected bounded SELECT')
-    result=await session.stream(statement.limit(limit+1));rows=[]
+    result=await session.stream(_bounded_select(statement,limit));rows=[]
     try:
         async for row in result.mappings():
             if len(rows)>=limit:raise ValueError('Row budget exceeded')
@@ -68,3 +68,116 @@ def async_database_lifespan(engine,*,attribute='pyweb_async_sessions'):
         finally:
             delattr(app.state,attribute);await engine.dispose()
     return lifespan
+
+
+def _bounded_select(statement,limit):
+    from sqlalchemy.sql import Select
+    if not isinstance(statement,Select) or type(limit) is not int or not 1<=limit<=10000:
+        raise ValueError("Expected bounded SELECT")
+    cap=limit+1
+    if statement._limit_clause is not None:
+        existing=getattr(statement._limit_clause,"value",None)
+        if type(existing) is not int or existing<0:raise ValueError("Expected static query limit")
+        cap=min(cap,existing)
+    if statement._fetch_clause is not None:raise ValueError("FETCH clause unsupported")
+    return statement.limit(cap)
+
+
+async def async_stream_rows(session,statement,*,limit=1000):
+    result=await session.stream(_bounded_select(statement,limit))
+    count=0
+    try:
+        async for row in result.mappings():
+            count+=1
+            if count>limit:raise ValueError("Row budget exceeded")
+            yield dict(row)
+    finally:await result.close()
+
+
+async def async_first_row(session,statement):
+    from contextlib import aclosing
+    from sqlalchemy.sql import Select
+    if not isinstance(statement,Select):raise ValueError("Expected SELECT")
+    # First-row lookup deliberately truncates; preserve an explicit LIMIT 0.
+    bounded=_bounded_select(statement,1)
+    if bounded._limit_clause.value!=0:bounded=bounded.limit(1)
+    async with aclosing(async_stream_rows(session,bounded,limit=1)) as rows:
+        return await anext(rows,None)
+
+
+async def async_sole_row(session,statement):
+    from contextlib import aclosing
+    async with aclosing(async_stream_rows(session,statement,limit=2)) as rows:
+        first=await anext(rows,None)
+        if first is None or await anext(rows,None) is not None:
+            raise ValueError("Expected exactly one row")
+        return first
+
+
+async def async_exists(session,statement):
+    return await async_first_row(session,statement) is not None
+
+
+async def async_scalar_value(session,statement):
+    row=await async_sole_row(session,statement)
+    if len(row)!=1:raise ValueError("Expected one projected column")
+    return next(iter(row.values()))
+
+
+async def async_pluck(session,statement,*,limit=1000):
+    from contextlib import aclosing
+    values=[]
+    async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
+        async for row in rows:
+            if len(row)!=1:raise ValueError("Expected one projected column")
+            values.append(next(iter(row.values())))
+    return values
+
+
+async def async_index_rows(session,statement,identity,*,limit=1000):
+    from contextlib import aclosing
+    if not isinstance(identity,str) or not identity:raise ValueError("Invalid identity column")
+    result={}
+    async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
+        async for row in rows:
+            key=row.get(identity)
+            try:valid=key is not None and key not in result
+            except TypeError:valid=False
+            if not valid:raise ValueError("Duplicate or missing identity")
+            result[key]=row
+    return result
+
+
+async def async_transaction_batch(factory,callbacks):
+    if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(
+            not callable(cb) for cb in callbacks):raise ValueError("Invalid callback selection")
+    callbacks=tuple(callbacks)
+    async with async_transaction(factory) as session:
+        transaction=session.get_transaction()
+        result=[]
+        for callback in callbacks:
+            result.append(await async_call(callback,session))
+            if not transaction.is_active or session.get_transaction() is not transaction:
+                raise RuntimeError("Callback ended its transaction")
+        return tuple(result)
+
+
+async def async_transaction_timeout(factory,callback,*,seconds=30):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+        raise ValueError("Invalid timeout")
+    # Check owned timeout before the transaction context commits.
+    async with async_transaction(factory) as session:
+        timer=asyncio.timeout(seconds)
+        async with timer:result=await async_call(callback,session)
+        if timer.expired():raise TimeoutError("Transaction deadline exceeded")
+        return result
+
+
+async def async_authorized_rows(session,statement,*,actor,authorize,limit=1000):
+    _bounded_select(statement,limit)
+    if actor is None or not callable(authorize):raise PermissionError("Query denied")
+    decision=authorize(actor)
+    if inspect.isawaitable(decision):decision=await decision
+    if decision is not True:raise PermissionError("Query denied")
+    return await async_select_rows(session,statement,limit=limit)
