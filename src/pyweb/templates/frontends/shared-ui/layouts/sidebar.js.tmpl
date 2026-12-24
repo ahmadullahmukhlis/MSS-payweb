@@ -1,4 +1,41 @@
 import { uiConfig } from '../mss-config.js';
 import { el, action } from '../core/dom.js';
 export function createSidebar(){const brand=el('aside');brand.className='mss-brand';brand.id='mss-sidebar';const header=el('div');header.className='mss-sidebar-header';const logo=el('img');logo.src=uiConfig.logo==='/mss-logo.png'?'/mss-brand.svg':uiConfig.logo;logo.alt=uiConfig.brand;const copy=el('div');copy.className='mss-brand-copy';copy.append(el('strong',uiConfig.brand),el('small','Software Solutions'));header.append(logo,copy);brand.append(header);return brand;}
-export function mountNavigation(brand,items,active,onNavigate){const nav=el('nav');nav.setAttribute('aria-label','Main navigation');nav.className='mss-sidebar-nav';for(const item of items){const link=action('',()=>onNavigate(item.key));link.className='mss-nav-item';link.title=item.label;link.setAttribute('aria-label',item.label);const icon=el('span',item.key==='dashboard'?'▦':'◇');icon.className='mss-nav-icon';icon.setAttribute('aria-hidden','true');const label=el('span',item.label);label.className='mss-nav-label';link.append(icon,label);if(active===item.key)link.setAttribute('aria-current','page');nav.append(link);}brand.append(nav);return nav;}
+const expanded=new Set();
+export function mountNavigation(brand,items,active,onNavigate){
+ const nav=el('nav');nav.className='mss-sidebar-nav';nav.setAttribute('aria-label','Main navigation');
+ const groups=new Map(),ordered=[];
+ let preview=null,anchor=null,hideTimer;
+ const collapsed=()=>brand.closest('.mss-dashboard')?.classList.contains('mss-collapsed')&&!matchMedia('(max-width:1024px)').matches;
+ const hide=()=>{clearTimeout(hideTimer);anchor?.removeAttribute('aria-describedby');preview?.remove();preview=null;anchor=null;};
+ const later=()=>{clearTimeout(hideTimer);hideTimer=setTimeout(hide,180);};
+ function show(button,item){
+  if(!collapsed())return;
+  hide();const shell=brand.closest('.mss-dashboard');if(!shell)return;
+  anchor=button;preview=el('div');preview.className='mss-nav-preview';
+  const heading=el('strong',item.label);preview.append(heading);
+  if(item.children){preview.setAttribute('role','group');preview.setAttribute('aria-label',item.label+' navigation');for(const child of item.children){const link=action(child.label,()=>{hide();onNavigate(child.key);});link.className='mss-nav-preview-link';if(child.key===active)link.setAttribute('aria-current','page');preview.append(link);}}
+  else{preview.setAttribute('role','tooltip');preview.id='mss-sidebar-hover-label';button.setAttribute('aria-describedby',preview.id);}
+  preview.addEventListener('pointerenter',()=>clearTimeout(hideTimer));preview.addEventListener('pointerleave',later);
+  preview.addEventListener('keydown',e=>{if(e.key==='Escape'){const old=anchor;hide();old?.focus();hide();}});preview.addEventListener('focusin',()=>clearTimeout(hideTimer));preview.addEventListener('focusout',e=>{if(!preview?.contains(e.relatedTarget)&&e.relatedTarget!==anchor)later();});
+  shell.append(preview);const box=button.getBoundingClientRect(),side=brand.getBoundingClientRect(),rtl=getComputedStyle(brand).direction==='rtl';
+  preview.style.top=Math.max(8,Math.min(box.top,innerHeight-preview.offsetHeight-8))+'px';
+  if(rtl)preview.style.right=(innerWidth-side.left-1)+'px';else preview.style.left=(side.right-1)+'px';
+ }
+ function bindPreview(button,item){
+  button.removeAttribute('title');
+  button.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')show(button,item);});button.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch')later();});
+  button.addEventListener('focus',()=>show(button,item));button.addEventListener('blur',e=>{if(!preview?.contains(e.relatedTarget))later();});
+  button.addEventListener('keydown',e=>{if(e.key==='Escape'){hide();}else if(collapsed()&&item.children&&e.key==='ArrowRight'){e.preventDefault();show(button,item);preview?.querySelector('button')?.focus();}});
+ }
+ brand.addEventListener('mss-sidebar-change',hide);
+ nav.addEventListener('scroll',hide,{passive:true});
+ nav.addEventListener('keydown',e=>{if(e.key==='Escape')hide();});
+ for(const item of items){if(!item.group){ordered.push(item);continue;}if(!groups.has(item.group)){const group={label:item.group,children:[]};groups.set(item.group,group);ordered.push(group);}groups.get(item.group).children.push(item);}
+ function leaf(item){const link=action('',()=>{brand.dispatchEvent(new Event('mss-navigation-selected'));onNavigate(item.key);});link.className='mss-nav-item';link.title=item.label;link.setAttribute('aria-label',item.label);const icon=el('span',item.key==='dashboard'?'▦':'◇');icon.className='mss-nav-icon';icon.setAttribute('aria-hidden','true');const label=el('span',item.label);label.className='mss-nav-label';link.append(icon,label);if(active===item.key)link.setAttribute('aria-current','page');return link;}
+ for(const item of ordered){if(!item.children){const link=leaf(item);bindPreview(link,item);nav.append(link);continue;}
+ const group=el('div');group.className='mss-nav-group';const children=el('div');children.className='mss-nav-children';children.id='mss-nav-group-'+groups.size+'-'+ordered.indexOf(item);const selected=item.children.some(c=>c.key===active);if(selected)expanded.add(item.label);
+ const toggle=action('',()=>{const shell=brand.closest('.mss-dashboard');if(shell?.classList.contains('mss-collapsed')&&!matchMedia('(max-width:1024px)').matches){shell.querySelector('.mss-sidebar-toggle')?.click();expanded.add(item.label);}else if(expanded.has(item.label))expanded.delete(item.label);else expanded.add(item.label);sync();});toggle.className='mss-nav-item mss-nav-parent';toggle.title=item.label;toggle.setAttribute('aria-label',item.label);toggle.setAttribute('aria-controls',children.id);const icon=el('span','▱');icon.className='mss-nav-icon';icon.setAttribute('aria-hidden','true');const label=el('span',item.label);label.className='mss-nav-label';const arrow=el('span','›');arrow.className='mss-nav-chevron';arrow.setAttribute('aria-hidden','true');toggle.append(icon,label,arrow);if(selected)toggle.classList.add('mss-nav-parent-active');
+ function sync(){const open=expanded.has(item.label);children.hidden=!open;toggle.setAttribute('aria-expanded',String(open));}for(const child of item.children)children.append(leaf(child));bindPreview(toggle,item);group.append(toggle,children);nav.append(group);sync();}
+ brand.append(nav);return nav;
+}
