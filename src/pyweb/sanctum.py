@@ -54,6 +54,8 @@ class ScopedTokens:
             raise ValueError("Invalid ability catalog")
 
     def issue(self, owner, parent_token, abilities, *, ttl=3600):
+        if type(owner) is not int or not 1<=owner<2**63:
+            raise PermissionError("Invalid owner")
         if not isinstance(parent_token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", parent_token):
             raise PermissionError("Invalid parent credential")
         if type(ttl) is not int or not 1 <= ttl <= 86400:
@@ -109,6 +111,8 @@ class ScopedTokens:
         return {"id":new_id,"token":raw}
 
     def revoke(self, owner, identity):
+        if type(owner) is not int or not 1<=owner<2**63:
+            raise ValueError("Invalid owner")
         if not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{32}", identity):
             raise ValueError("Invalid token identity")
         with self.db.transaction() as session:
@@ -170,3 +174,49 @@ class ScopedTokens:
                     raise HTTPException(403,"Missing token ability")
                 return {"id":user.id, "email":user.email}
         return dependency
+
+
+    def revoke_many(self,owner,identities,*,confirmed=False):
+        """Revoke all selected owner tokens, or none if any is unavailable."""
+        if type(owner) is not int or not 1<=owner<2**63:
+            raise ValueError("Invalid owner")
+        if confirmed is not True:
+            raise PermissionError("Revocation confirmation required")
+        if not isinstance(identities,(tuple,list)) or not 1<=len(identities)<=100:
+            raise ValueError("Invalid token inventory")
+        ids=tuple(identities)
+        if any(not isinstance(v,str) or not re.fullmatch(r"[a-f0-9]{32}",v) for v in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid token identities")
+        class Conflict(Exception):pass
+        try:
+            with self.db.transaction() as session:
+                result=session.execute(delete(ScopedToken).where(
+                    ScopedToken.id.in_(ids),
+                    ScopedToken.parent.in_(select(Token.digest).where(Token.user_id==owner))))
+                if result.rowcount!=len(ids):
+                    raise Conflict()
+            return True
+        except Conflict:
+            return False
+
+    def token_status(self,owner,identities):
+        """Owner-only status without returning credential material."""
+        if type(owner) is not int or not 1<=owner<2**63:
+            raise ValueError("Invalid owner")
+        if not isinstance(identities,(tuple,list)) or not 1<=len(identities)<=100:
+            raise ValueError("Invalid token inventory")
+        ids=tuple(identities)
+        if any(not isinstance(v,str) or not re.fullmatch(r"[a-f0-9]{32}",v) for v in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid token identities")
+        now=int(time.time())
+        with self.db.transaction() as session:
+            rows=session.execute(select(ScopedToken,Token)
+                .join(Token,ScopedToken.parent==Token.digest)
+                .where(Token.user_id==owner,ScopedToken.id.in_(ids))).all()
+            result={}
+            for scoped,parent in rows:
+                expires=min(scoped.expires,parent.expires)
+                abilities=sorted(_stored_abilities(scoped.abilities,self.allowed))
+                result[scoped.id]={"id":scoped.id,"active":expires>now and bool(abilities),
+                                   "expires":expires,"abilities":abilities}
+        return {identity:result[identity] for identity in ids if identity in result}
