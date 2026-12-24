@@ -37,7 +37,8 @@ class SessionFlash:
         if locked!=1:raise HTTPException(401,'Invalid session')
         row=s.get(BrowserSession,sid)
         if request.method not in ('GET','HEAD','OPTIONS'):
-            csrf=request.headers.get('X-CSRF-Token','')
+            tokens=request.headers.getlist('X-CSRF-Token')
+            csrf=tokens[0] if len(tokens)==1 else ''
             if not csrf or len(csrf)>256 or not hmac.compare_digest(row.csrf,digest(csrf)):
                 raise HTTPException(403,'Invalid CSRF token')
         return sid
@@ -64,8 +65,8 @@ class SessionFlash:
             return self._decode_value(row.value) if row else default
 
     def pull(self,request,name,default=None):
-        if request.method=='HEAD':
-            raise HTTPException(405,'HEAD cannot consume flash data')
+        if request.method in ('HEAD','OPTIONS'):
+            raise HTTPException(405,'Method cannot consume flash data')
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
@@ -130,6 +131,7 @@ class SessionFlash:
             keys = {name: self._key(sid, name) for name in names}
             rows = {row.key: row for row in s.scalars(select(FlashEntry).where(
                 FlashEntry.session_id == sid, FlashEntry.key.in_(keys.values())))}
+            self._read_budget(row.value for row in rows.values())
             result = {}
             for name, key in keys.items():
                 row = rows.get(key)
@@ -180,6 +182,7 @@ class SessionFlash:
             keys={name:self._key(sid,name) for name in names}
             rows={row.key:row.value for row in s.scalars(select(FlashEntry).where(
                 FlashEntry.session_id==sid,FlashEntry.key.in_(keys.values())))}
+            self._read_budget(rows.values())
             return {name:self._decode_value(rows[key]) for name,key in keys.items() if key in rows}
 
     def existing_names(self,request,names):
@@ -240,3 +243,12 @@ class SessionFlash:
                     s.delete(row)
                     return name,value
             return None
+
+
+    @staticmethod
+    def _read_budget(values):
+        total=0
+        for value in values:
+            if not isinstance(value,str):raise ValueError("Invalid flash value")
+            total+=len(value.encode("utf-8"))
+            if total>32768:raise ValueError("Flash snapshot exceeds budget")
