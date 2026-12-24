@@ -1,4 +1,7 @@
 import json
+from copy import deepcopy
+from .orm_tools import sync_call,savepoint
+from .cache_json_codec import canonical_cache_bytes
 
 def dispatch_batch(queue,items,*,session,max_jobs=100,max_total_bytes=16777216):
     if not session.in_transaction():raise RuntimeError("Active transaction required")
@@ -9,9 +12,10 @@ def dispatch_batch(queue,items,*,session,max_jobs=100,max_total_bytes=16777216):
         if len(prepared)>=max_jobs:raise ValueError("Batch limit exceeded")
         if not isinstance(name,str) or name not in queue.handlers or type(delay) is not int or not 0<=delay<=365*86400:raise ValueError("Invalid job")
         try:
+            canonical_cache_bytes(payload,maximum=65536)
             raw=json.dumps(payload,allow_nan=False)
             size=len(raw.encode("utf-8"))
-        except (TypeError,ValueError,RecursionError) as exc:raise ValueError("Invalid payload") from exc
+        except (TypeError,ValueError,RecursionError,UnicodeError) as exc:raise ValueError("Invalid payload") from exc
         total+=size
         if size>65536 or total>max_total_bytes:raise ValueError("Payload budget exceeded")
         prepared.append((name,json.loads(raw),delay))
@@ -24,7 +28,8 @@ def validate_limits(max_jobs,max_payload_bytes,max_total_bytes):
 def encode_payload(payload,*,max_bytes=65536):
     import json
     validate_limits(1,max_bytes,max_bytes)
-    raw=json.dumps(payload,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
+    try:raw=canonical_cache_bytes(payload,maximum=max_bytes)
+    except (TypeError,RecursionError,UnicodeError):raise ValueError("Invalid payload") from None
     if len(raw)>max_bytes:raise ValueError("Payload exceeds budget")
     return raw
 
@@ -59,7 +64,7 @@ def dispatch_authorized(queue,items,*,session,actor,authorize,**limits):
     if actor is None or not callable(authorize):raise PermissionError("Dispatch denied")
     if not session.in_transaction():raise RuntimeError("Active transaction required")
     rows=prepare_batch(queue,items,**limits)
-    if any(authorize(actor,r["name"],r["payload"]) is not True for r in rows):raise PermissionError("Dispatch denied")
+    if any(sync_call(authorize,actor,r["name"],deepcopy(r["payload"])) is not True for r in rows):raise PermissionError("Dispatch denied")
     return tuple(queue.dispatch(r["name"],r["payload"],delay=r["delay"],session=session) for r in rows)
 
 def dispatch_report(queue,items,*,session,**limits):
@@ -114,13 +119,13 @@ def batch_plan_fingerprint(queue,items,**limits):
 def dispatch_batch_savepoint(queue,items,*,session,**limits):
     if not session.in_transaction():raise RuntimeError('Active transaction required')
     rows=prepare_batch(queue,items,**limits)
-    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+    with savepoint(session):return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
 
 
 def dispatch_allowed_savepoint(queue,items,*,session,allowed,**limits):
     if not session.in_transaction():raise RuntimeError('Active transaction required')
     rows=prepare_allowed_batch(queue,items,allowed=allowed,**limits)
-    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+    with savepoint(session):return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
 
 
 def dispatch_authorized_savepoint(queue,items,*,session,actor,authorize,**limits):
@@ -128,8 +133,8 @@ def dispatch_authorized_savepoint(queue,items,*,session,actor,authorize,**limits
     if actor is None or not callable(authorize):raise PermissionError('Dispatch denied')
     if not session.in_transaction():raise RuntimeError('Active transaction required')
     rows=prepare_batch(queue,items,**limits)
-    if any(authorize(actor,r['name'],deepcopy(r['payload'])) is not True for r in rows):raise PermissionError('Dispatch denied')
-    with session.begin_nested():return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
+    if any(sync_call(authorize,actor,r['name'],deepcopy(r['payload'])) is not True for r in rows):raise PermissionError('Dispatch denied')
+    with savepoint(session):return tuple(queue.dispatch(r['name'],r['payload'],delay=r['delay'],session=session) for r in rows)
 
 
 def dispatch_fingerprint_savepoint(queue,items,*,session,expected,**limits):
