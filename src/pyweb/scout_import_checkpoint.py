@@ -43,7 +43,7 @@ def checkpoint_digest(document):
 
 def checkpoint_verify(document,expected):
     import hmac
-    return isinstance(expected,str) and hmac.compare_digest(checkpoint_digest(document),expected)
+    return isinstance(expected,str) and expected.isascii() and hmac.compare_digest(checkpoint_digest(document),expected)
 
 def checkpoint_progress(documents):
     from itertools import islice
