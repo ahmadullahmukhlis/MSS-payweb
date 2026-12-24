@@ -123,3 +123,89 @@ class WeightedLRU:
             return {"items": len(self._data), "weight": self._weight,
                     "max_items": self._max_items, "max_weight": self._max_weight,
                     "hits": self._hits, "misses": self._misses, "evictions": self._evictions}
+
+    @staticmethod
+    def _selection(keys):
+        rows=tuple(islice(keys,1001))
+        if len(rows)>1000:raise ValueError("Key budget exceeded")
+        if len(set(rows))!=len(rows):raise ValueError("Duplicate keys")
+        return rows
+
+    def contains(self,key):
+        with self._lock:return key in self._data
+
+    def weight_of(self,key):
+        with self._lock:
+            row=self._data.get(key)
+            return None if row is None else row[1]
+
+    def get_many(self,keys):
+        rows=self._selection(keys)
+        with self._lock:
+            result={}
+            for key in rows:
+                if key in self._data:
+                    self._hits+=1
+                    result[key]=self._data[key][0]
+                    self._data.move_to_end(key)
+                else:self._misses+=1
+            return result
+
+    def peek_many(self,keys):
+        rows=self._selection(keys)
+        with self._lock:return {k:self._data[k][0] for k in rows if k in self._data}
+
+    def pop_many(self,keys,*,require_all=False):
+        if type(require_all) is not bool:raise ValueError("Invalid presence policy")
+        rows=self._selection(keys)
+        with self._lock:
+            if require_all and any(k not in self._data for k in rows):return None
+            return {k:self.pop(k) for k in rows if k in self._data}
+
+    def touch_many(self,keys):
+        rows=self._selection(keys)
+        with self._lock:return {k:self.touch(k) for k in rows}
+
+    def put_if_absent(self,key,value):
+        key,value,weight=self._entry(key,value)
+        with self._lock:
+            if key in self._data:return False,()
+            if weight>self._max_weight:raise ValueError("Entry exceeds weight budget")
+            return True,self._put(key,value,weight)
+
+    def put_without_eviction(self,entries):
+        """Publish the complete batch only when no existing entry needs eviction."""
+        rows=tuple(islice(entries,1001))
+        if len(rows)>1000:raise ValueError("Batch exceeds budget")
+        prepared=tuple(self._entry(*row) for row in rows)
+        keys={row[0] for row in prepared}
+        if len(keys)!=len(prepared):raise ValueError("Duplicate keys")
+        with self._lock:
+            final_items=len(self._data)+len(keys-self._data.keys())
+            final_weight=self._weight+sum(w-(self._data[k][1] if k in self._data else 0)
+                                          for k,_,w in prepared)
+            if final_items>self._max_items or final_weight>self._max_weight:return False
+            for key,_,_ in prepared:
+                prior=self._data.pop(key,None)
+                if prior is not None:self._weight-=prior[1]
+            for key,value,weight in prepared:
+                self._data[key]=(value,weight)
+                self._weight+=weight
+            return True
+
+    def evict_to_weight(self,target):
+        if type(target) is not int or target<0:raise ValueError("Invalid target")
+        with self._lock:
+            removed=[]
+            while self._weight>target:
+                key,(value,weight)=self._data.popitem(last=False)
+                self._weight-=weight
+                self._evictions+=1
+                removed.append((key,value))
+            return tuple(removed)
+
+    def reset_statistics(self):
+        with self._lock:
+            previous=self.statistics()
+            self._hits=self._misses=self._evictions=0
+            return previous
