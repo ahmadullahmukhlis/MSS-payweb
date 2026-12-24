@@ -1,5 +1,6 @@
 """Explicit bounded Meilisearch document deletion."""
 from .scout import MeiliEngine,_key
+from .orm_tools import sync_call
 
 def delete_documents(engine,principal,identities,authorize):
     if not isinstance(engine,MeiliEngine) or not callable(authorize):
@@ -8,7 +9,7 @@ def delete_documents(engine,principal,identities,authorize):
         raise ValueError("Invalid deletion batch")
     keys=[_key(identity) for identity in identities]
     if len(set(keys))!=len(keys):raise ValueError("Duplicate document identity")
-    if principal is None or any(authorize(principal,engine.index,key) is not True for key in keys):
+    if principal is None or any(sync_call(authorize,principal,engine.index,key) is not True for key in keys):
         raise PermissionError("Index deletion denied")
     return engine._task(engine._call("POST",f"/indexes/{engine.index}/documents/delete-batch",json=keys))
 
@@ -60,3 +61,55 @@ def require_deletion_complete(requested,completed):
     report=deletion_report(requested,completed)
     if report['missing']:raise RuntimeError('Deletion incomplete')
     return report
+
+
+def delete_confirmed_progress(engine,principal,identities,authorize,*,expected,size=100,wait=None,on_progress=None):
+    """Submit and acknowledge deletion tasks in order.
+
+    On an ambiguous provider failure, stop instead of automatically retrying.
+    Only positively acknowledged task batches are counted as completed.
+    """
+    import hmac
+    identities=deletion_keys(identities)
+    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(
+        expected,deletion_digest(engine,identities)):
+        raise ValueError("Deletion plan changed")
+    batches=deletion_batches(identities,size=size)
+    if (wait is not None and not callable(wait) or on_progress is not None and not callable(on_progress)):
+        raise TypeError("Invalid progress callback")
+    authorize_deletion(engine,principal,identities,authorize)
+    wait=(lambda e,t:e.wait_task(t)) if wait is None else wait
+    completed=[]
+    tasks=[]
+    for batch in batches:
+        # Recheck the current policy before each provider mutation.
+        try:
+            authorize_deletion(engine,principal,batch,authorize)
+        except PermissionError as exc:
+            return {"completed":tuple(completed),"tasks":tuple(tasks),
+                    "pending":tuple(k for k in identities if k not in completed),
+                    "uncertain_task":None,"error_type":type(exc).__name__}
+        task=None
+        try:
+            task=engine.delete_documents(list(batch))
+            status=sync_call(wait,engine,task)
+            if status not in ("succeeded","failed","canceled"):
+                raise ValueError("Unconfirmed task state")
+        except Exception as exc:
+            return {"completed":tuple(completed),"tasks":tuple(tasks),
+                    "pending":tuple(k for k in identities if k not in completed),
+                    "uncertain_task":task,"error_type":type(exc).__name__}
+        tasks.append({"task":task,"status":status})
+        if status!="succeeded":
+            break
+        completed.extend(batch)
+        if on_progress is not None:
+            try:
+                sync_call(on_progress,{"completed":tuple(completed),"task":task})
+            except Exception as exc:
+                return {"completed":tuple(completed),"tasks":tuple(tasks),
+                        "pending":tuple(k for k in identities if k not in completed),
+                        "uncertain_task":None,"error_type":type(exc).__name__}
+    return {"completed":tuple(completed),"tasks":tuple(tasks),
+            "pending":tuple(k for k in identities if k not in completed),
+            "uncertain_task":None,"error_type":None}
