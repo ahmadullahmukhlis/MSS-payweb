@@ -53,7 +53,7 @@ def run(kind):
                         time.sleep(1)
                 else:
                     raise RuntimeError("Frontend server did not become ready")
-                for script in ("frontend_component_contract.py", "frontend_auth_contract.py", "frontend_auth_pages_contract.py", "frontend_database_contract.py", "frontend_widget_contract.py", "frontend_gateway_layout_contract.py"):
+                for script in ("frontend_component_contract.py", "frontend_auth_contract.py", "frontend_auth_pages_contract.py", "frontend_database_contract.py", "frontend_widget_contract.py", "frontend_gateway_layout_contract.py", "frontend_record_details_contract.py"):
                     subprocess.run([sys.executable, str(ROOT / "scripts" / script), url], check=True, timeout=180)
                 print(f"PASS: {kind} build and browser contracts", flush=True)
             except BaseException:
