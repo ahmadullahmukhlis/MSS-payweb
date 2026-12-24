@@ -8,5 +8,6 @@ export const uiConfig = Object.freeze({
   routes: Object.freeze({ login: 'login', register: 'register', forgot: 'forgot', reset: 'reset', verify: 'verify', recovery: 'recovery', dashboard: 'dashboard', components: 'components' }),
   resources: Object.freeze([]), // e.g. {slug:'products',label:'Products'}
   componentGallery: false,
-  passwordRecovery: true
+  passwordRecovery: true,
+  personalTokens: false // Enable only after mounting authorized personal token routes
 });
