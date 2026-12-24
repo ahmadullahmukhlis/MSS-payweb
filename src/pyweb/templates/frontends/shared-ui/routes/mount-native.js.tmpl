@@ -1,3 +1,4 @@
+import {findResource} from '../core/resource-registry.js';
 import {attachNativeRouter} from './native-adapter.js';
 export function mountRoutedWorkspace(host,adapter){
  const node=document.createElement('mss-workspace');
@@ -7,4 +8,4 @@ export function mountRoutedWorkspace(host,adapter){
  return ()=>{detach();node.remove();};
 }
 export function routeName(path){return String(path||'').split(/[?#]/)[0].replace(/^\/+|\/+$/g,'')||'login';}
-export function routePath(name){if(!['login','register','dashboard','components'].includes(name))throw Error('Unknown route');return '/'+name;}
+export function routePath(name){if(!['login','register','dashboard','components'].includes(name)&&!findResource(name))throw Error('Unknown route');return '/'+name;}

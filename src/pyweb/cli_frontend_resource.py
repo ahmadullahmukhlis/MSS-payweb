@@ -11,7 +11,7 @@ def frontend_resource_plan(name, slug):
     title=json.dumps(name)
     source="""// Generated resource: authorization and tenant scope remain server-owned.
 import '/components/resource-page.js';
-export const resource = Object.freeze({path: PATH, title: TITLE});
+export const resource = Object.freeze({path: PATH, title: TITLE, navigation: Object.freeze({slug: SLUG, label: TITLE})});
 export function mountResource(host, {getToken, density='xs', path=resource.path}={}){
  if(!(host instanceof HTMLElement))throw TypeError('Expected resource host');
  if(typeof getToken!=='function')throw TypeError('Provide the authenticated token callback');
@@ -22,5 +22,5 @@ export function mountResource(host, {getToken, density='xs', path=resource.path}
  host.append(element);
  return {element,dispose(){element.remove();}};
 }
-""".replace("PATH",path).replace("TITLE",title)
+""".replace("PATH",path).replace("TITLE",title).replace("SLUG",json.dumps(slug))
     return {"frontend/public/resources/"+slug+".js":source}
