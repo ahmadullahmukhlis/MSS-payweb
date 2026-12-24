@@ -93,7 +93,21 @@ def release_batch_router(components,current_user):
         model_config=ConfigDict(extra='forbid',strict=True)
         entries:list[dict]=Field(min_length=1,max_length=100)
         digest:str=Field(min_length=64,max_length=64)
+    class PreviewInput(BaseModel):
+        model_config=ConfigDict(extra='forbid',strict=True)
+        entries:list[dict]=Field(min_length=1,max_length=100)
     router=APIRouter(prefix='/live-components')
+    @router.post('/unmount-batch/preview')
+    def preview(data:PreviewInput,user=Depends(current_user)):
+        from starlette.responses import JSONResponse
+        try:
+            rows=release_plan(data.entries)
+            inventory=release_inventory(components,user,rows)
+            result={"digest":release_plan_digest(rows),"entries":inventory,
+                    "ready":all(row["ready"] for row in inventory)}
+        except ValueError:raise fail(422,'Invalid release plan') from None
+        return JSONResponse(result,headers=SAFE)
+
     @router.post('/unmount-batch')
     def unmount_batch(data:BatchInput,user=Depends(current_user)):
         from starlette.responses import JSONResponse
