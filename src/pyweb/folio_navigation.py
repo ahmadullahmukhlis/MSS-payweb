@@ -43,8 +43,10 @@ class Navigation:
         self.items=MappingProxyType(checked)
         self.authorize=authorize
 
-    def _link(self,request,item,*,active=None):
+    def _link(self,request,item,*,active=None,active_parameters=None):
         params=dict(item.parameters)
+        if item.page==active and active_parameters is not None:
+            params=dict(active_parameters)
         page=self.pages[item.page]
         if sync_call(self.authorize,request,page,params.copy()) is not True:
             return None
@@ -64,7 +66,7 @@ class Navigation:
             raise ValueError("Invalid local navigation path")
         return {"name":item.page,"label":item.label,"url":path,"active":item.page==active}
 
-    def _resolved(self,request,active):
+    def _resolved(self,request,active,active_parameters=None):
         # Cache only for this rendering operation, never across requests.
         links={}
         visible={}
@@ -74,7 +76,7 @@ class Navigation:
             if item.parent is not None and not resolve(item.parent):
                 visible[name]=False
                 return False
-            link=self._link(request,item,active=active)
+            link=self._link(request,item,active=active,active_parameters=active_parameters)
             visible[name]=link is not None
             if link is not None:links[name]=link
             return visible[name]
@@ -90,10 +92,20 @@ class Navigation:
             current=self.items.get(current.parent)
         return tuple(reversed(trail))
 
-    def context(self,request,*,active=None):
-        links=self._resolved(request,active)
+    def context(self,request,*,active=None,active_parameters=None):
+        links=self._resolved(request,active,active_parameters)
         return {"navigation":tuple(dict(links[name]) for name in self.items if name in links),
                 "breadcrumbs":self._breadcrumbs(links,active)}
+
+    def tree(self,request,*,active=None,active_parameters=None):
+        links=self._resolved(request,active,active_parameters)
+        children={None:[]}
+        for name in self.items:
+            if name not in links:continue
+            children.setdefault(self.items[name].parent,[]).append(name)
+        def node(name):
+            return {**links[name],"children":tuple(node(child) for child in children.get(name,()))}
+        return tuple(node(name) for name in children[None])
 
     def menu(self,request,*,active=None):
         return self.context(request,active=active)["navigation"]
@@ -123,5 +135,5 @@ def navigation_router(root,items,*,authorize,context=None):
         extra={} if context is None else dict(sync_call(context,request,page,params))
         if {"navigation","breadcrumbs"} & extra.keys():
             raise ValueError("Reserved navigation context")
-        return {**extra,**nav.context(request,active=page.name)}
+        return {**extra,**nav.context(request,active=page.name,active_parameters=params)}
     return page_router(root,authorize=lambda *a:sync_call(authorize,*a) is True,context=values)
