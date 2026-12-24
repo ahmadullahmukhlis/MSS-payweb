@@ -1,0 +1,9 @@
+// A native router owns the URL; the workspace owns authentication and its route guard.
+export function attachNativeRouter(workspace,{read,write,subscribe,onError=console.error}){
+ if(!(workspace instanceof HTMLElement)||![read,write,subscribe].every(fn=>typeof fn==='function'))throw TypeError('Invalid router adapter');
+ let active=true,writing=false,queued=null;
+ const sync=()=>{if(!active||writing)return;const route=read();if(typeof route==='string')workspace.setAttribute('route',route);};
+ const navigate=async event=>{if(event.target!==workspace||!active)return;queued=event.detail;if(writing)return;writing=true;try{while(active&&queued){const next=queued;queued=null;if(read()!==next.route)await write(next.route,next.replace);}}catch(error){if(active)onError(error);}finally{writing=false;sync();}};
+ workspace.addEventListener('mss-navigate',navigate);const unsubscribe=subscribe(sync);sync();
+ return()=>{active=false;queued=null;workspace.removeEventListener('mss-navigate',navigate);if(typeof unsubscribe==='function')unsubscribe();};
+}
