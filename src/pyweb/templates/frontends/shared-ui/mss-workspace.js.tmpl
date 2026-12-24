@@ -22,7 +22,7 @@ class Workspace extends HTMLElement{
  attributeChangedCallback(name,oldValue,newValue){if(oldValue!==newValue&&this.isConnected&&!this.#busy)this.syncRoute();}
  route(name,replace=false){if(this.hasAttribute('route')){if(this.getAttribute('route')!==name)this.dispatchEvent(new CustomEvent('mss-navigate',{detail:{route:name,replace}}));}else navigate(name,replace);}
  syncRoute(){let key=guardRoute(this.hasAttribute('route')?this.getAttribute('route'):resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery,resourceKeys:resourceEntries().map(item=>item.key)});if(!this.#user){if(this.#resetToken)key='reset';if(['verify','recovery'].includes(key)&&!this.#pending)key='login';if(['forgot','reset'].includes(key)&&!uiConfig.passwordRecovery)key='login';if(!['verify','recovery'].includes(key))this.#pending=null;}if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
- connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);const fragment=new URLSearchParams(location.hash.slice(1));const token=fragment.get('token');if(token&&token.length>=32&&token.length<=128){this.#resetToken=token;history.replaceState(null,'',location.pathname+location.search);this.#mode='reset';}this.syncRoute();const epoch=this.#epoch;if(uiConfig.passwordRecovery)request('/auth/password/status').then(result=>{if(epoch!==this.#epoch||!this.isConnected)return;this.#recoveryEnabled=result?.enabled===true;if(this.#resetToken){this.#mode='reset';this.route('reset',true);this.render();}else if(!this.#user&&!this.#busy&&this.#mode==='login')this.render();}).catch(()=>{});}
+ connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);const fragment=new URLSearchParams(location.hash.slice(1));const token=fragment.get('token');if(token&&token.length>=32&&token.length<=128){this.#resetToken=token;history.replaceState(null,'',location.pathname+location.search);this.#mode='reset';}this.syncRoute();const epoch=this.#epoch;if(uiConfig.passwordRecovery)request('/auth/password/status').then(result=>{if(epoch!==this.#epoch||!this.isConnected)return;this.#recoveryEnabled=result?.enabled===true;if(this.#resetToken){this.#mode='reset';this.route('reset',true);this.render();}else if(!this.#user&&this.#mode==='login'&&this.#recoveryEnabled){const help=this.querySelector('.mss-auth-help');if(help&&!help.querySelector('[data-forgot]')){const b=action(t('forgot'),()=>{if(this.#busy)return;this.#mode='forgot';this.route('forgot');this.render();});b.className='mss-auth-switch';b.dataset.forgot='';help.append(b);}}}).catch(()=>{});}
  disconnectedCallback(){window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#resetToken='';this.#pending=null;this.#token='';this.#user=null;this.#busy=false;}
  render(){const {shell,brand,panel,toast,status,report}=createLayout({authenticated:!!this.#user,onLocaleChange:()=>{if(!this.#busy)this.render();}});
  if(!this.#user){
@@ -48,12 +48,12 @@ class Workspace extends HTMLElement{
     this.#mode=mode==='forgot'?'reset':'login';this.route(this.#mode);this.render();return;
    }
    const credentials=['verify','recovery'].includes(mode)?{...this.#pending,...e.detail}:e.detail;
-   if(['verify','recovery'].includes(mode)&&!this.#pending)throw Error('Please sign in again');
+   if(['verify','recovery'].includes(mode)&&(!this.#pending||Date.now()>this.#pending.expires)){this.#pending=null;this.#mode='login';this.#notice='Verification expired. Please sign in again.';this.route('login',true);this.render();return;}delete credentials.expires;
    const {token,user}=await authenticate(mode==='register'?'register':'login',credentials);
    if(epoch!==this.#epoch)return;this.#pending=null;this.#token=token;this.#user=user;this.#view='dashboard';this.route('dashboard');this.render();
   }catch(err){if(epoch===this.#epoch){
    if(mode==='login'&&err.status===401&&err.code==='mfa_required'){
-    this.#pending={email:e.detail.email,password:e.detail.password};this.#mode='verify';this.route('verify');this.render();
+    this.#pending={email:e.detail.email,password:e.detail.password,expires:Date.now()+300000};this.#mode='verify';this.route('verify');this.render();
    }else{form.values=mode==='login'||mode==='register'||mode==='forgot'?{email:e.detail.email}:{};status.classList.add('mss-auth-error');report(err.message);}
   }}finally{if(epoch===this.#epoch){this.#busy=false;buttons.forEach(b=>b.disabled=false);}}
  });
