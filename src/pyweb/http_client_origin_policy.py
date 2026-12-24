@@ -19,8 +19,7 @@ class OriginPolicy:
         return url
     def request(self,client,method,url,**kwargs):
         if "follow_redirects" in kwargs and kwargs["follow_redirects"] is not False:raise ValueError("Redirects forbidden")
-        kwargs["follow_redirects"]=False
-        return client.request(method,self.check(url),**kwargs)
+        return self.request_checked(client,method,url,**kwargs)
 
     @staticmethod
     def format_origin(origin):
@@ -57,7 +56,20 @@ class OriginPolicy:
         if kwargs.get("follow_redirects") not in (None,False):raise ValueError("Redirects forbidden")
         if "headers" in kwargs:
             headers=kwargs["headers"]
-            if not isinstance(headers,dict) or any(not isinstance(k,str) or k.lower() in ("host",":authority") for k in headers):raise ValueError("Host override forbidden")
+            if not isinstance(headers,dict) or len(headers)>100:
+                raise ValueError("Invalid header inventory")
+            seen=set()
+            size=0
+            for key,value in headers.items():
+                if (not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}",key)
+                        or key.lower() in ("host","proxy-authorization") or key.lower() in seen
+                        or not isinstance(value,str) or not value.isascii()
+                        or any(ord(c)<32 or ord(c)==127 for c in value)):
+                    raise ValueError("Invalid request headers")
+                seen.add(key.lower())
+                size+=len(key)+len(value)
+                if size>65536:raise ValueError("Header budget exceeded")
+            kwargs["headers"]=dict(headers)
         return method,self.check(url),{**kwargs,"follow_redirects":False}
 
     def request_checked(self,client,method,url,**kwargs):
@@ -136,11 +148,14 @@ def origin_path_rules(policy,rules):
     if not rows or len(rows)>100: raise ValueError('Invalid rule count')
     return tuple(origin_path_rule(policy,*r) for r in rows)
 
-def origin_path_check(policy,rules,method,url):
+def _check_compiled_rules(policy,compiled,method,url):
     policy.check(url);p=urlsplit(url);path=p.path or '/'
     if '%' in path or any(v in ('.','..') for v in path.split('/')): raise ValueError('Ambiguous path')
-    if not any(policy.origin(url)==o and method in methods and (prefix=='/' or path==prefix or path.startswith(prefix+'/')) for o,prefix,methods in origin_path_rules(policy,rules)): raise PermissionError('Path or method denied')
+    if not any(policy.origin(url)==o and method in methods and (prefix=='/' or path==prefix or path.startswith(prefix+'/')) for o,prefix,methods in compiled): raise PermissionError('Path or method denied')
     return url
+
+def origin_path_check(policy,rules,method,url):
+    return _check_compiled_rules(policy,origin_path_rules(policy,rules),method,url)
 
 def origin_path_permits(policy,rules,method,url):
     try: origin_path_check(policy,rules,method,url);return True
@@ -161,7 +176,14 @@ async def origin_path_async_request(policy,rules,client,method,url,**options):
 def origin_path_plan(policy,rules,requests):
     rows=tuple(islice(requests,101))
     if not rows or len(rows)>100: raise ValueError('Invalid request batch')
-    return tuple(origin_path_prepare(policy,rules,**row) for row in rows)
+    compiled=origin_path_rules(policy,rules)
+    result=[]
+    for row in rows:
+        if not isinstance(row,dict) or not {'method','url'}<=row.keys():
+            raise ValueError('Invalid request entry')
+        _check_compiled_rules(policy,compiled,row['method'],row['url'])
+        result.append(policy.prepare_request(**row))
+    return tuple(result)
 
 def origin_path_batch(policy,rules,client,requests):
     return tuple(client.request(m,u,**opts) for m,u,opts in origin_path_plan(policy,rules,requests))
