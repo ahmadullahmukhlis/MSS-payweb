@@ -228,3 +228,77 @@ mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:24px}
 mss-workspace .mss-dashboard .mss-desktop-toggle{display:none!important}
 @media(min-width:1025px){mss-workspace .mss-dashboard .mss-mobile-toggle{display:none!important}}
 @media(max-width:1024px){mss-workspace .mss-shell.mss-dashboard .mss-sidebar-toggle{display:none!important}mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:8px}}
+
+/* Single desktop arrow at the sidebar/navbar junction; compact nested menus. */
+mss-workspace .mss-dashboard{--mss-current-sidebar:var(--sidebar-expanded)}
+mss-workspace .mss-dashboard.mss-collapsed{--mss-current-sidebar:var(--sidebar-collapsed)}
+mss-workspace .mss-dashboard .mss-sidebar-toggle{position:fixed;inset-inline-start:calc(var(--mss-current-sidebar) - 12px);top:24px;transform:translateY(-50%);z-index:60;background:#fff;color:#153e75;border:1px solid #cbd5e1;border-radius:5px!important;width:24px!important;height:26px!important;min-height:26px!important;box-shadow:0 2px 6px #153e751a;transition:inset-inline-start 220ms ease}
+mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:24px}
+mss-workspace .mss-dashboard .mss-brand nav.mss-sidebar-nav{display:flex!important;flex-direction:column!important;align-items:stretch!important;justify-content:flex-start!important;gap:4px;padding:10px 6px;flex:1 1 auto;min-height:0;overflow:auto}
+mss-workspace .mss-dashboard .mss-sidebar-nav .mss-nav-item{flex:0 0 auto;min-height:32px;border-radius:5px!important}
+.mss-nav-group{display:flex;flex-direction:column;gap:2px;flex:0 0 auto;min-width:0}
+.mss-nav-chevron{margin-inline-start:auto;font-size:16px;transition:transform 150ms ease}
+.mss-nav-parent[aria-expanded=true] .mss-nav-chevron{transform:rotate(90deg)}
+.mss-nav-children{display:flex;flex-direction:column;gap:2px;margin-inline-start:17px;padding-inline-start:8px;border-inline-start:1px solid #dce4ee}
+mss-workspace .mss-dashboard .mss-nav-children .mss-nav-item{min-height:30px;font-size:11px}
+mss-workspace .mss-dashboard .mss-nav-parent-active{color:#153e75;background:#eff6ff}
+.mss-dark .mss-nav-children{border-color:#40516a}
+mss-workspace .mss-dashboard.mss-collapsed:not(.mss-drawer-open) .mss-nav-chevron,mss-workspace .mss-dashboard.mss-collapsed:not(.mss-drawer-open) .mss-nav-children{display:none}
+@media(max-width:1024px){mss-workspace .mss-dashboard .mss-sidebar-toggle{display:none!important}mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:8px}}
+
+/* Desktop midpoint control and collapsed menu flyouts. */
+mss-workspace .mss-dashboard .mss-sidebar-toggle{top:50%;height:32px!important;min-height:32px!important}
+mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:12px}
+mss-workspace .mss-dashboard .mss-sidebar-toggle:hover{background:#153e75;color:#fff;border-color:#153e75}
+mss-workspace .mss-dashboard .mss-nav-preview{position:fixed;z-index:90;min-width:120px;max-width:min(260px,calc(100vw - 80px));max-height:calc(100dvh - 16px);overflow:auto;display:grid;gap:4px;padding:8px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 8px 24px #172b4226;font-size:12px}
+.mss-nav-preview strong{padding:4px 8px;font-size:12px;color:#153e75;overflow-wrap:anywhere}
+mss-workspace .mss-dashboard .mss-nav-preview-link{display:block;text-align:start;background:transparent;color:#475569;border:0!important;min-height:30px!important;height:auto!important;padding:6px 8px!important;white-space:normal}
+mss-workspace .mss-dashboard .mss-nav-preview-link:hover,mss-workspace .mss-dashboard .mss-nav-preview-link[aria-current=page]{background:#e8f0fc;color:#153e75}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview{background:#1b293c;color:#e8eef7;border-color:#40516a}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview strong,mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link{color:#dbeafe}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link:hover,mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link[aria-current=page]{background:#314762}
+@media(max-width:1024px){mss-workspace .mss-dashboard .mss-nav-preview{display:none!important}}
+
+/* Responsive shell: compact desktop, touch-friendly off-canvas navigation. */
+mss-workspace .mss-drawer-close{display:none}
+mss-workspace .mss-dashboard .mss-main{min-width:0;max-width:100%;overscroll-behavior:contain}
+mss-workspace .mss-dashboard .mss-main :is(mss-table,mss-remote-table,mss-resource-page,mss-form){min-width:0;max-width:100%}
+mss-workspace .mss-dashboard .table-wrap{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+@media(max-width:1024px){
+ mss-workspace .mss-dashboard .mss-brand,mss-workspace .mss-dashboard.mss-collapsed .mss-brand{width:min(300px,calc(100vw - 48px));max-width:100%;height:100dvh;visibility:hidden;overscroll-behavior:contain}
+ mss-workspace .mss-dashboard.mss-drawer-open .mss-brand{visibility:visible;transform:translateX(0)}
+ mss-workspace .mss-dashboard.mss-drawer-open .mss-brand-copy{display:grid}
+ mss-workspace .mss-dashboard.mss-drawer-open .mss-nav-label{display:block}
+ mss-workspace .mss-dashboard.mss-drawer-open .mss-nav-item{justify-content:flex-start;padding-inline:8px}
+ mss-workspace .mss-dashboard .mss-sidebar-header{height:56px;min-height:56px;padding:0 12px;gap:8px}
+ mss-workspace .mss-dashboard .mss-sidebar-header .mss-drawer-close{display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px!important;min-height:44px!important;padding:0!important;font-size:22px!important;background:transparent;color:white;border:0}
+ mss-workspace .mss-dashboard .mss-brand nav.mss-sidebar-nav{padding:8px 10px max(12px,env(safe-area-inset-bottom));overflow-y:auto}
+ mss-workspace .mss-dashboard .mss-sidebar-nav .mss-nav-item{min-height:44px!important;font-size:13px}
+ mss-workspace .mss-dashboard .mss-nav-children .mss-nav-item{min-height:44px!important;font-size:12px}
+ mss-workspace .mss-dashboard header.mss-topbar{height:56px;min-height:56px;max-height:56px;flex-basis:56px;padding-inline:8px;gap:6px}
+ mss-workspace .mss-topbar .mss-mobile-toggle{width:44px;height:44px!important;min-height:44px!important;font-size:20px!important;flex-shrink:0}
+ mss-workspace .mss-topbar .mss-header-icon{width:36px;height:40px!important;min-height:40px!important;flex-shrink:0}
+ mss-workspace .mss-topbar-left{gap:6px;overflow:hidden}
+ mss-workspace .mss-topbar-right{gap:4px}
+ mss-workspace .mss-profile summary{min-height:44px}
+ mss-workspace .mss-profile-menu{max-width:calc(100vw - 24px)}
+ mss-workspace .mss-dashboard .mss-drawer-overlay{touch-action:none;background:#0f172a66}
+ mss-workspace .mss-shell .mss-main{padding:8px max(8px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+}
+@media(max-width:480px){
+ mss-workspace .mss-connection-status,mss-workspace .mss-header-divider{display:none}
+ mss-workspace .mss-topbar nav{font-size:10px}
+ mss-workspace .mss-main .mss-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ mss-workspace .mss-main mss-stat strong{font-size:15px;overflow-wrap:anywhere}
+ mss-workspace .mss-shell.mss-auth{min-height:100dvh;justify-content:safe center;padding:16px}
+ mss-workspace .mss-shell.mss-auth .mss-panel{max-width:100%;padding:20px}
+}
+@media(max-width:360px){mss-workspace .mss-topbar .mss-header-icon{width:32px}mss-workspace .mss-topbar nav span{display:none}mss-workspace .mss-main .mss-stats{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){mss-workspace .mss-dashboard .mss-brand,mss-workspace .mss-dashboard .mss-panel,mss-workspace .mss-sidebar-toggle,mss-workspace .mss-nav-chevron{transition:none!important}}
+
+/* Preserve the requested top header arrow after responsive integration. */
+mss-workspace .mss-shell.mss-dashboard .mss-sidebar-toggle{top:calc(var(--topbar-height,48px)/2);inset-inline-start:calc(var(--mss-sidebar-width,var(--sidebar-expanded)) - 12px)}
+mss-workspace .mss-shell.mss-dashboard.mss-collapsed .mss-sidebar-toggle{inset-inline-start:calc(var(--sidebar-collapsed) - 12px)}
+mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:24px}
+@media(max-width:1024px){mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:8px}}
+.mss-nav-children[hidden]{display:none!important}
