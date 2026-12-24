@@ -169,3 +169,37 @@ class Stringable:
 
     def is_blank(self):
         return Str.is_blank(self.value)
+
+    def start(self,prefix):
+        return Stringable(Str.start(self.value,prefix))
+
+    def finish(self,suffix):
+        return Stringable(Str.finish(self.value,suffix))
+
+    def ucfirst(self):
+        return Stringable(Str.ucfirst(self.value))
+
+    def lcfirst(self):
+        return Stringable(Str.lcfirst(self.value))
+
+    def between_last(self,start,end):
+        return Stringable(Str.between_last(self.value,start,end))
+
+    def split_lines(self,*,keepends=False):
+        from .collections import Collection
+        return Collection(Stringable(v) for v in Str.split_lines(self.value,keepends=keepends))
+
+    def common_prefix(self,*values):
+        return Stringable(Str.common_prefix(self.value,*(v.value if isinstance(v,Stringable) else v for v in values)))
+
+    def common_suffix(self,*values):
+        if any(not isinstance(v,(str,Stringable)) for v in values):raise TypeError("Expected strings")
+        return Stringable(Str.common_suffix(self.value,*(v.value if isinstance(v,Stringable) else v for v in values)))
+
+    def casefold_equals(self,other):
+        if isinstance(other,Stringable):other=other.value
+        if not isinstance(other,str):raise TypeError("Expected string")
+        return Str.casefold_equals(self.value,other)
+
+    def strip_diacritics(self):
+        return Stringable(Str.strip_diacritics(self.value))
