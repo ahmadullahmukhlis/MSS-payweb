@@ -14,8 +14,11 @@ def transport_registry(transports):
     return dict(transports)
 
 def transport_order(transports,order=None):
-    names=tuple(transports) if order is None else tuple(order)
-    if not names or len(names)>16 or len(set(names))!=len(names) or any(n not in transports for n in names):raise ValueError("Invalid transport order")
+    from itertools import islice
+    if isinstance(order,(str,bytes)):
+        raise ValueError("Invalid transport order")
+    names=tuple(transports) if order is None else tuple(islice(order,17))
+    if not names or len(names)>16 or len(set(names))!=len(names) or any(not isinstance(n,str) or n not in transports for n in names):raise ValueError("Invalid transport order")
     return names
 
 def failover_plan(transports,order=None):
@@ -52,3 +55,53 @@ def failover_sender(transports,*,order=None):
     registry=transport_registry(transports)
     names=transport_order(registry,order)
     return lambda message:require_submission(send_failover(registry,message,order=names))
+
+
+class AmbiguousMailSubmission(TimeoutError):
+    """A timed-out transport may already have submitted the message."""
+
+
+async def send_async_failover(transports,message,*,order=None,timeout=30):
+    """Fallback only after explicit, confirmed non-delivery.
+
+    The timeout covers the entire attempt sequence. No transport is retried
+    after cancellation, timeout, or an ambiguous failure.
+    """
+    import asyncio
+    import math
+    from inspect import isawaitable
+    if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300:
+        raise ValueError("Invalid submission timeout")
+    plan=failover_plan(transports,order)
+    attempts=[]
+    timer=asyncio.timeout(timeout)
+    try:
+        async with timer:
+            for name,transport in plan:
+                try:
+                    pending=transport(message)
+                    if not isawaitable(pending):
+                        raise TypeError("Expected asynchronous mail transport")
+                    result=await pending
+                except ConfirmedNotDelivered:
+                    attempts.append(MailAttempt(name,"not_delivered"))
+                    if timer.expired():
+                        raise AmbiguousMailSubmission("Submission deadline exceeded")
+                    continue
+                if timer.expired():
+                    raise AmbiguousMailSubmission("Submission deadline exceeded")
+                attempts.append(MailAttempt(name,"submitted"))
+                return {"result":result,"attempts":tuple(attempts),"transport":name}
+    except TimeoutError as exc:
+        if timer.expired() and not isinstance(exc,AmbiguousMailSubmission):
+            raise AmbiguousMailSubmission("Submission deadline exceeded") from exc
+        raise
+    return {"result":None,"attempts":tuple(attempts),"transport":None}
+
+
+def async_failover_sender(transports,*,order=None,timeout=30):
+    registry=transport_registry(transports)
+    names=transport_order(registry,order)
+    async def send(message):
+        return require_submission(await send_async_failover(registry,message,order=names,timeout=timeout))
+    return send
