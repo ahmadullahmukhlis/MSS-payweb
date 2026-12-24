@@ -3,10 +3,13 @@ from collections.abc import Mapping
 def apply_scopes(statement, registry, requested, *, maximum=20):
     if not isinstance(registry,Mapping) or not isinstance(requested,Mapping) or type(maximum) is not int or not 1<=maximum<=100 or len(requested)>maximum:
         raise ValueError("Invalid scope configuration")
+    registry=dict(registry)
+    requested=dict(requested)
     if any(name not in registry or not callable(registry[name]) for name in requested):
         raise ValueError("Unknown scope")
     from sqlalchemy.sql import Select
     from .orm_tools import sync_call
+    if not isinstance(statement,Select):raise TypeError('Expected Select')
     for name,value in requested.items():
         statement=sync_call(registry[name],statement,value)
         if not isinstance(statement,Select):
@@ -73,8 +76,13 @@ def scope_query_checked(statement,registry,requested,rules):
 
 def scope_authorized(statement,registry,requested,*,actor,authorize):
     from .orm_tools import sync_call
-    if actor is None or not callable(authorize) or not isinstance(requested,Mapping) or any(sync_call(authorize,actor,k,v) is not True for k,v in requested.items()): raise PermissionError('Scope denied')
-    return apply_scopes(statement,registry,requested)
+    from copy import deepcopy
+    if actor is None or not callable(authorize):raise PermissionError('Scope denied')
+    rows=scope_registry(registry)
+    if not isinstance(requested,Mapping) or len(requested)>20 or not requested.keys()<=rows.keys():raise ValueError('Invalid scope selection')
+    snapshot=deepcopy(dict(requested))
+    if any(sync_call(authorize,actor,k,deepcopy(v)) is not True for k,v in snapshot.items()):raise PermissionError('Scope denied')
+    return apply_scopes(statement,rows,snapshot)
 
 
 def scope_changes(before,after):
