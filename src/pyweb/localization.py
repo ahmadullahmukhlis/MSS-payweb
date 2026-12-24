@@ -1,5 +1,6 @@
 """Request-independent, JSON-based translation with explicit locale fallback."""
 import json
+from collections import OrderedDict
 from decimal import Decimal
 import re
 from pathlib import Path
@@ -11,10 +12,13 @@ _PARAMETER = re.compile(r'(?<![\w:]):([A-Za-z_][A-Za-z0-9_]*)')
 
 
 class Translator:
-    def __init__(self, directory='lang', fallback='en'):
+    def __init__(self, directory='lang', fallback='en', *, max_cached_locales=64):
+        if type(max_cached_locales) is not int or not 1<=max_cached_locales<=256:
+            raise ValueError('Invalid locale cache capacity')
+        self.max_cached_locales=max_cached_locales
         self.directory = Path(directory).resolve()
         self.fallback = self._locale(fallback)
-        self._cache = {}
+        self._cache = OrderedDict()
         self._lock = RLock()
 
     @staticmethod
@@ -52,17 +56,22 @@ class Translator:
                     except UnicodeEncodeError:
                         raise ValueError("Invalid Unicode in translation catalog") from None
                 self._cache[locale] = MappingProxyType(data)
+            self._cache.move_to_end(locale)
+            while len(self._cache)>self.max_cached_locales:
+                self._cache.popitem(last=False)
             return self._cache[locale]
 
     def reload(self,locale):
         """Reload a catalog, preserving the previous cached snapshot on error."""
         locale=self._locale(locale)
         with self._lock:
-            previous=self._cache.pop(locale,None)
+            previous=self._cache.copy()
+            self._cache.pop(locale,None)
             try:
                 return self.catalog(locale)
             except Exception:
-                if previous is not None:self._cache[locale]=previous
+                self._cache.clear()
+                self._cache.update(previous)
                 raise
 
     def reload_many(self,locales):
@@ -83,6 +92,12 @@ class Translator:
     def clear(self):
         with self._lock:
             self._cache.clear()
+
+    def cache_inventory(self):
+        """Return metadata only, in least- to most-recently used order."""
+        with self._lock:
+            return {"capacity":self.max_cached_locales,"cached":len(self._cache),
+                    "locales":tuple(self._cache)}
 
     def cached_locales(self):
         """Return an immutable snapshot of the currently cached locale names."""

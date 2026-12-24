@@ -9,16 +9,17 @@ class Outcome:
     observer_error_type:str|None=None
 
 def run_callbacks(callbacks,*,on_failure=None,isolate_observer=False):
+    from .orm_tools import sync_call
     if not isinstance(callbacks,Mapping) or len(callbacks)>1000 or (on_failure is not None and not callable(on_failure)) or type(isolate_observer) is not bool:raise ValueError("Invalid callbacks")
     entries=tuple(callbacks.items())
     if any(not isinstance(k,str) or not 1<=len(k)<=200 or not callable(fn) for k,fn in entries):raise ValueError("Invalid callbacks")
     outcomes=[]
     for name,callback in entries:
-        try:callback()
+        try:sync_call(callback)
         except Exception as exc:
             observer_error=None
             if on_failure is not None:
-                try:on_failure(name,exc)
+                try:sync_call(on_failure,name,exc)
                 except Exception as observer:
                     if not isolate_observer:raise
                     observer_error=type(observer).__name__
@@ -31,10 +32,11 @@ def validate_callbacks(callbacks):
     return tuple(callbacks.items())
 
 def run_isolated(callbacks,*,on_failure=None):
+    from .orm_tools import sync_call
     if on_failure is not None and not callable(on_failure):raise TypeError("Invalid failure hook")
     results=[];hook_failures=[]
     for name,fn in validate_callbacks(callbacks):
-        try:fn()
+        try:sync_call(fn)
         except Exception as exc:
             results.append(Outcome(name,False,type(exc).__name__))
             if on_failure is not None:

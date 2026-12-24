@@ -1,19 +1,38 @@
 from time import perf_counter
 class ResponseTimingMiddleware:
-    def __init__(self, app):
-        self.app=app
+    def __init__(self, app, *, clock=perf_counter, name="app", enabled=True):
+        if not callable(app) or not callable(clock) or type(enabled) is not bool:
+            raise ValueError("Invalid response timing policy")
+        timing_metric(name,0)
+        self.app,self.clock,self.name,self.enabled=app,clock,name,enabled
+
+    def stamp(self):
+        try:
+            from math import isfinite
+            value=self.clock()
+            return value if type(value) in (int,float) and isfinite(value) else None
+        except Exception:
+            return None
+
     async def __call__(self, scope, receive, send):
-        if scope["type"]!="http":
+        if scope["type"]!="http" or not self.enabled:
             return await self.app(scope,receive,send)
-        start=perf_counter()
+        start=self.stamp()
+        recorded=False
         async def wrapped(message):
-            if message["type"]=="http.response.start":
-                elapsed=max(0,(perf_counter()-start)*1000)
-                headers=list(message.get("headers",[]))
-                headers.append((b"server-timing",f"app;dur={elapsed:.3f}".encode("ascii")))
-                message={**message,"headers":headers}
+            nonlocal recorded
+            if message["type"]=="http.response.start" and not recorded:
+                recorded=True
+                end=self.stamp()
+                if start is not None and end is not None:
+                    try:
+                        metric=timing_metric(self.name,elapsed_ms(start,end)).encode("ascii")
+                    except (ValueError,OverflowError):
+                        metric=None
+                    if metric is not None:
+                        message={**message,"headers":[*message.get("headers",[]),(b"server-timing",metric)]}
             await send(message)
-        await self.app(scope,receive,wrapped)
+        return await self.app(scope,receive,wrapped)
 
 
 def timing_metric(name,duration_ms,*,description=None):
@@ -52,7 +71,8 @@ def timed_call(callback,*args,clock=perf_counter,**kwargs):
 
 def timing_summary(metrics):
     from math import fsum
-    rows=tuple(metrics)
+    from itertools import islice
+    rows=tuple(islice(metrics,101))
     if len(rows)>100 or len({name for name,_ in rows})!=len(rows): raise ValueError('Invalid metric inventory')
     for name,duration in rows: timing_metric(name,duration)
     return {'count':len(rows),'total_ms':fsum(v for _,v in rows),'metrics':dict(rows)}
@@ -75,8 +95,8 @@ def timing_context(name,collector,*,clock=perf_counter):
     return scope()
 
 
-def install_response_timing(app):
-    app.add_middleware(ResponseTimingMiddleware)
+def install_response_timing(app,**options):
+    app.add_middleware(ResponseTimingMiddleware,**options)
     return app
 
 
