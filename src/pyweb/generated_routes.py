@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from .database import Model,Query
 from .resource_tables import TableContract
 from .resource_metadata import resource_metadata
+from .resource_relationships import RelationshipField
 
 def _path(path):
     if not isinstance(path,str) or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",path):
@@ -32,13 +33,23 @@ def register_controller(router,controller,*,path,mode,current_user):
         router.add_api_route(path+suffix,handler,methods=[method],name=path.strip("/").replace("/",".")+"."+action,dependencies=[Depends(authenticated)])
     return router
 
-def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None):
+def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None,relationships=None):
     """Authorized CRUD with an explicit, configurable table field contract."""
     path=_path(path)
     if not isinstance(model,type) or not issubclass(model,Model) or not all(callable(x) for x in (current_user,scope,authorize)):
         raise TypeError("Model, authentication, row scope and policy required")
     contract=contract or TableContract()
     contract.check_model(model,store_schema,update_schema)
+    relationships=dict(relationships or {})
+    for key, relation in relationships.items():
+        if key not in contract.fields or not isinstance(relation,RelationshipField) or dict(contract.filters).get(key)!='integer':
+            raise ValueError('Relationship requires an exposed integer filter')
+        relation.check(model,key)
+    def checked_values(payload,creating,session,user,request):
+        values=contract.values(payload,creating=creating)
+        for key,relation in relationships.items():
+            if key in values:relation.validate(key,values[key],session,user,request)
+        return values
     router=APIRouter(prefix=path)
     def permit(user,action,resource=None):
         if user is None:raise HTTPException(401,"Authentication required")
@@ -57,18 +68,28 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
     @router.get("",name=name+".index")
     def index(request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"view_any")
+        for key,relation in relationships.items():
+            raw=request.query_params.get('filter_'+key)
+            if raw:relation.validate(key,raw,session,user,request)
         return contract.list(scoped(session,user,request),request.query_params)
     @router.post("",name=name+".store",status_code=201)
     def store(request:Request,payload:store_schema,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"create",payload)
-        row=model.create(session,**contract.values(payload,creating=True))
+        row=model.create(session,**checked_values(payload,True,session,user,request))
         find(session,user,request,row.id)
         return view(row)
     @router.get("/_schema",name=name+".schema")
-    def schema(response:Response,user=Depends(current_user)):
+    def schema(request:Request,response:Response,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"view_any")
         response.headers["Cache-Control"]="no-store"
-        return resource_metadata(model,contract,store_schema,update_schema)
+        metadata=resource_metadata(model,contract,store_schema,update_schema)
+        for key,relation in relationships.items():
+            options=relation.options(session,user,request)
+            for column in metadata['columns']:
+                if column['key']==key:column.update(filterType='relationship',options=options)
+            for field in metadata['createSchema']+metadata['updateSchema']:
+                if field['key']==key:field.update(type='select',options=options)
+        return metadata
     @router.get("/{id}",name=name+".show")
     def show(id:int,request:Request,user=Depends(current_user),session=Depends(db.dependency)):
         if user is None:raise HTTPException(401,"Authentication required")
@@ -81,7 +102,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         if user is None:raise HTTPException(401,"Authentication required")
         row=find(session,user,request,id)
         permit(user,"update",row)
-        for field,value in contract.values(payload,creating=False).items():
+        for field,value in checked_values(payload,False,session,user,request).items():
             setattr(row,field,value)
         session.flush()
         find(session,user,request,id)
