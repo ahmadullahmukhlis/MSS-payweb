@@ -161,3 +161,64 @@ class PersistentExperiment(Experiment):
                 VariantAssignment.feature==self.name,VariantAssignment.subject.in_(keys))
             found={s:AssignmentState(v,e) for s,v,e in session.execute(stmt)}
         return {s:found.get(s) for s in keys}
+
+
+    def compare_assignments(self,changes,*,actor,authorize):
+        """Apply a bounded collection of conditional changes in one transaction.
+
+        Missing, stale, or concurrently changed assignments cause the entire
+        batch to roll back. Expired assignments remain explicit stored states.
+        """
+        if not isinstance(changes,(list,tuple)) or not 1<=len(changes)<=100:
+            raise ValueError("Invalid assignment batch")
+        rows=[]
+        seen=set()
+        for row in changes:
+            if not isinstance(row,(list,tuple)) or len(row)!=3:
+                raise ValueError("Invalid assignment transition")
+            subject,expected,replacement=row
+            key=self._identity(subject)
+            if subject in seen or expected is None and replacement is None:
+                raise ValueError("Invalid assignment transition")
+            seen.add(subject)
+            if expected is not None and (not isinstance(expected,AssignmentState)
+                    or not isinstance(expected.variant,str) or not 1<=len(expected.variant)<=64
+                    or expected.expires is not None and (type(expected.expires) is not int or not 0<=expected.expires<2**63)):
+                raise ValueError("Invalid expected assignment")
+            self._state(replacement)
+            rows.append((key,expected,replacement))
+        rows.sort(key=lambda row:row[0])
+        if actor is None or not callable(authorize) or any(
+                sync_call(authorize,actor,self.name,key[2],replacement) is not True
+                for key,_,replacement in rows):
+            raise PermissionError("Assignment change denied")
+        table=VariantAssignment.__table__
+        class Conflict(Exception):
+            pass
+        try:
+            with self.features.db.transaction() as session:
+                insert=None
+                if any(expected is None for _,expected,_ in rows):
+                    dialect=session.get_bind(mapper=VariantAssignment).dialect.name
+                    if dialect=="sqlite":
+                        from sqlalchemy.dialects.sqlite import insert
+                    elif dialect=="postgresql":
+                        from sqlalchemy.dialects.postgresql import insert
+                    else:
+                        raise ValueError("Unsupported conditional insert database")
+                for key,expected,replacement in rows:
+                    if expected is None:
+                        stmt=insert(table).values(namespace=key[0],feature=key[1],subject=key[2],
+                            variant=replacement.variant,expires=replacement.expires).on_conflict_do_nothing(
+                            index_elements=[table.c.namespace,table.c.feature,table.c.subject])
+                    else:
+                        match=(table.c.namespace==key[0],table.c.feature==key[1],table.c.subject==key[2],
+                               table.c.variant==expected.variant,
+                               table.c.expires.is_(None) if expected.expires is None else table.c.expires==expected.expires)
+                        stmt=delete(table).where(*match) if replacement is None else update(table).where(*match).values(
+                            variant=replacement.variant,expires=replacement.expires)
+                    if session.execute(stmt).rowcount!=1:
+                        raise Conflict()
+            return True
+        except Conflict:
+            return False
