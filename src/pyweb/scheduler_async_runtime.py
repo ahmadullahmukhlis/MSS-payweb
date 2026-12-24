@@ -22,6 +22,7 @@ class AsyncScheduler:
         self.concurrency=concurrency
         self.clock=clock
         self._tasks={}
+        self._paused=set()
         self._due={}
         self._running={}
         self._results={}
@@ -53,21 +54,24 @@ class AsyncScheduler:
         return task
     def unregister(self,name):
         if name in self._running:raise RuntimeError("Task is running")
+        self._paused.discard(name)
         self._due.pop(name,None)
         self._results.pop(name,None)
         return self._tasks.pop(name,None)
     def _due_at(self,now):
-        return tuple(n for n,due in self._due.items() if due<=now and n not in self._running)
+        return tuple(n for n,due in self._due.items() if due<=now and n not in self._running and n not in self._paused)
     def due(self):
         return self._due_at(self.now())
     async def _run(self,name):
         task=self._tasks[name]
         try:
             async with self._sem:
-                async with asyncio.timeout(task.timeout):
+                timer=asyncio.timeout(task.timeout)
+                async with timer:
                     value=task.callback()
                     if not inspect.isawaitable(value):raise TypeError("Async callback required")
                     await value
+                if timer.expired():raise TimeoutError("Task deadline exceeded")
                 self._results[name]="completed"
         except asyncio.CancelledError:
             self._results[name]="cancelled"
@@ -130,3 +134,75 @@ class AsyncScheduler:
         finally:
             try:await self.stop()
             finally:self._serving=False
+
+
+    def names(self):
+        return tuple(self._tasks)
+
+    def paused(self):
+        return tuple(n for n in self._tasks if n in self._paused)
+
+    def is_paused(self,name):
+        if name not in self._tasks:raise KeyError(name)
+        return name in self._paused
+
+    def pause(self,name):
+        if name not in self._tasks:raise KeyError(name)
+        if name in self._running:raise RuntimeError("Task is running")
+        self._paused.add(name)
+
+    def resume(self,name,*,restart=True):
+        if type(restart) is not bool:raise ValueError("Invalid restart policy")
+        if name not in self._tasks:raise KeyError(name)
+        if name not in self._paused:return False
+        if restart:
+            due=self.now()+self._tasks[name].interval
+            if not math.isfinite(due):raise ValueError("Invalid schedule deadline")
+            self._due[name]=due
+        self._paused.remove(name)
+        return True
+
+    def next_due(self,name):
+        return self._due[name]
+
+    def catalog(self):
+        return {n:{"interval":task.interval,"timeout":task.timeout,"next_due":self._due[n],
+                   "paused":n in self._paused,"running":n in self._running,
+                   "last_result":self._results.get(n)} for n,task in self._tasks.items()}
+
+    def register_many(self,tasks):
+        """Validate every task and deadline before publishing any registration."""
+        if not isinstance(tasks,(tuple,list)) or not 1<=len(tasks)<=1000:
+            raise ValueError("Invalid task inventory")
+        prepared={}
+        for item in tasks:
+            if not isinstance(item,PeriodicTask):raise TypeError("Expected periodic task")
+            task=periodic_task(item.name,item.interval,item.callback,timeout=item.timeout)
+            if task.name in prepared or task.name in self._tasks:raise ValueError("Duplicate task")
+            prepared[task.name]=task
+        if len(prepared)+len(self._tasks)>1000:raise ValueError("Task budget exceeded")
+        now=self.now()
+        deadlines={n:now+task.interval for n,task in prepared.items()}
+        if any(not math.isfinite(due) or due<=now for due in deadlines.values()):
+            raise ValueError("Invalid schedule deadline")
+        self._tasks.update(prepared)
+        self._due.update(deadlines)
+        return tuple(prepared)
+
+    def reschedule(self,name,interval,*,timeout=None):
+        if name not in self._tasks:raise KeyError(name)
+        if name in self._running:raise RuntimeError("Task is running")
+        previous=self._tasks[name]
+        task=periodic_task(name,interval,previous.callback,timeout=previous.timeout if timeout is None else timeout)
+        now=self.now()
+        due=now+task.interval
+        if not math.isfinite(due) or due<=now:raise ValueError("Invalid schedule deadline")
+        self._tasks[name]=task
+        self._due[name]=due
+        return task
+
+    def schedule_now(self,name):
+        if name not in self._tasks:raise KeyError(name)
+        if name in self._paused or name in self._running:
+            raise RuntimeError("Task is paused or running")
+        self._due[name]=self.now()
