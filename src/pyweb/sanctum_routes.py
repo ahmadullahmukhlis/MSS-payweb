@@ -2,6 +2,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, Query, Path
 from pydantic import BaseModel, ConfigDict, Field
 from .sanctum import ScopedTokens
+from .orm_tools import sync_call
+import re
 
 class Issue(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -12,13 +14,14 @@ def token_router(auth,service,authorize):
     if not isinstance(service,ScopedTokens) or not callable(authorize):raise TypeError("Explicit token service and policy required")
     router=APIRouter(prefix="/account/tokens")
     def check(user,action,abilities=()):
-        if authorize(user,action,abilities) is not True:raise HTTPException(403,"Token management denied",headers={"Cache-Control":"no-store"})
+        if sync_call(authorize,user,action,abilities) is not True:raise HTTPException(403,"Token management denied",headers={"Cache-Control":"no-store"})
     @router.post("",status_code=201)
     def issue(data:Issue,request:Request,response:Response,user=Depends(auth.current_user)):
         check(user,"issue",tuple(data.abilities))
         headers=request.headers.getlist("authorization")
-        if len(headers)!=1:raise HTTPException(401,"Parent credential required")
-        raw=headers[0].partition(" ")[2]
+        match=re.fullmatch(r"(?i:Bearer) ([A-Za-z0-9_-]{43})",headers[0]) if len(headers)==1 else None
+        if match is None:raise HTTPException(401,"Parent credential required",headers={"Cache-Control":"no-store","WWW-Authenticate":"Bearer"})
+        raw=match[1]
         try:result=service.issue(user["id"],raw,data.abilities,ttl=data.ttl)
         except PermissionError:raise HTTPException(403,"Token issuance denied") from None
         except ValueError:raise HTTPException(422,"Invalid token options") from None
@@ -31,6 +34,20 @@ def token_router(auth,service,authorize):
         except ValueError:raise HTTPException(422,"Invalid cursor") from None
         response.headers["Cache-Control"]="no-store"
         return result
+    @router.post("/{identity}/rotate",status_code=201)
+    def rotate(data:Issue,request:Request,response:Response,
+               identity:str=Path(pattern=r"^[a-f0-9]{32}$"),user=Depends(auth.current_user)):
+        check(user,"rotate",tuple(data.abilities))
+        headers=request.headers.getlist("authorization")
+        match=re.fullmatch(r"(?i:Bearer) ([A-Za-z0-9_-]{43})",headers[0]) if len(headers)==1 else None
+        safe={"Cache-Control":"no-store"}
+        if match is None:raise HTTPException(401,"Parent credential required",headers={**safe,"WWW-Authenticate":"Bearer"})
+        try:result=service.rotate(user["id"],match[1],identity,data.abilities,ttl=data.ttl)
+        except PermissionError:raise HTTPException(403,"Token rotation denied",headers=safe) from None
+        except ValueError:raise HTTPException(422,"Invalid token options",headers=safe) from None
+        response.headers.update(safe)
+        return result
+
     @router.delete("/{identity}",status_code=204)
     def revoke(identity:str=Path(pattern=r"^[a-f0-9]{32}$"),user=Depends(auth.current_user)):
         check(user,"revoke")
