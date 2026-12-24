@@ -132,3 +132,93 @@ class StreamingTextDisk:
                 raise TypeError("Expected boolean predicate")
             return line if result else None
         return self.transform_to(source, destination, transform, overwrite=overwrite)
+
+
+    def line_at(self,name,index):
+        from contextlib import closing
+        if type(index) is not int or index<1:raise ValueError("Invalid line number")
+        with closing(self.iter_numbered(name)) as rows:
+            for number,line in rows:
+                if number==index:return line
+        raise IndexError("Line unavailable")
+
+    def head(self,name,count):
+        from contextlib import closing
+        from itertools import islice
+        if type(count) is not int or not 0<=count<=1000:raise ValueError("Invalid line count")
+        with closing(self.iter_lines(name)) as rows:
+            return tuple(islice(rows,count))
+
+    def tail(self,name,count):
+        from collections import deque
+        if type(count) is not int or not 0<=count<=1000:raise ValueError("Invalid line count")
+        return tuple(deque(self.iter_lines(name),maxlen=count))
+
+    def window(self,name,start,count):
+        from contextlib import closing
+        from itertools import islice
+        if type(start) is not int or start<1 or type(count) is not int or not 0<=count<=1000:
+            raise ValueError("Invalid record window")
+        if count==0:return ()
+        with closing(self.iter_lines(name)) as rows:
+            return tuple(islice(rows,start-1,start-1+count))
+
+    def first_matching(self,name,predicate):
+        from contextlib import closing
+        if not callable(predicate):raise TypeError("Expected predicate")
+        with closing(self.iter_numbered(name)) as rows:
+            for index,line in rows:
+                result=sync_call(predicate,line)
+                if type(result) is not bool:raise TypeError("Expected boolean predicate")
+                if result:return index,line
+        return None
+
+    def count_matching(self,name,predicate):
+        from contextlib import closing
+        if not callable(predicate):raise TypeError("Expected predicate")
+        total=0
+        with closing(self.iter_lines(name)) as rows:
+            for line in rows:
+                result=sync_call(predicate,line)
+                if type(result) is not bool:raise TypeError("Expected boolean predicate")
+                total+=int(result)
+        return total
+
+    def statistics(self,name):
+        """Count decoded records and their UTF-8 payload bytes (excluding separators)."""
+        lines=characters=payload_bytes=longest=0
+        for line in self.iter_lines(name):
+            length=len(line.encode("utf-8"))
+            lines+=1
+            characters+=len(line)
+            payload_bytes+=length
+            longest=max(longest,length)
+        return {"lines":lines,"characters":characters,"payload_bytes":payload_bytes,
+                "longest_line_bytes":longest}
+
+    def map_to(self,source,destination,callback,*,overwrite=False):
+        if not callable(callback):raise TypeError("Expected transformation")
+        def checked(line):
+            result=sync_call(callback,line)
+            if not isinstance(result,str):raise TypeError("Expected text")
+            return result
+        return self.transform_to(source,destination,checked,overwrite=overwrite)
+
+    def unique_to(self,source,destination,*,maximum_keys=10000,overwrite=False):
+        if type(maximum_keys) is not int or not 1<=maximum_keys<=100000:
+            raise ValueError("Invalid distinct budget")
+        seen=set()
+        def unique(line):
+            if line in seen:return None
+            if len(seen)>=maximum_keys:raise ValueError("Distinct line budget exceeded")
+            seen.add(line)
+            return line
+        return self.transform_to(source,destination,unique,overwrite=overwrite)
+
+    def reject_to(self,source,destination,predicate,*,overwrite=False):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        def inverse(line):
+            result=sync_call(predicate,line)
+            if type(result) is not bool:raise TypeError("Expected boolean predicate")
+            return not result
+        return self.filter_to(source,destination,inverse,overwrite=overwrite)

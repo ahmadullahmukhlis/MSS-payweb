@@ -51,3 +51,52 @@ class AsyncHttpFake:
         return self
     async def __aexit__(self,*exc):
         await self.close()
+
+
+    def request_count(self):
+        return len(self.requests)
+
+    def pending_count(self):
+        return sum(len(queue) for queue in self.routes.values())
+
+    def assert_not_requested(self,method,path):
+        self.assert_requested(method,path,0)
+
+    def assert_no_requests(self):
+        if self.requests:raise AssertionError("Unexpected HTTP requests")
+
+    def assert_body(self,method,path,expected):
+        if not isinstance(expected,bytes):raise TypeError("Expected bytes")
+        rows=self.matching(method,path)
+        if not rows or rows[-1].content!=expected:raise AssertionError("Unexpected request body")
+
+    def assert_query(self,method,path,expected):
+        """Check decoded query pairs including duplicate keys, in request order."""
+        if not isinstance(path,str) or not path.startswith("/") or "?" in path or "#" in path:
+            raise ValueError("Expected path without query")
+        if not isinstance(expected,(list,tuple)) or any(not isinstance(row,(list,tuple)) or len(row)!=2 or any(not isinstance(v,str) for v in row) for row in expected):
+            raise ValueError("Expected query pairs")
+        rows=[r for r in self.requests if r.method==method.upper()
+              and str(r.url.copy_with(query=None))==self.base_url+path]
+        if not rows or rows[-1].url.params.multi_items()!=[tuple(v) for v in expected]:
+            raise AssertionError("Unexpected query parameters")
+
+    def assert_header_absent(self,method,path,name):
+        rows=self.matching(method,path)
+        if not rows or name in rows[-1].headers:raise AssertionError("Unexpected request header")
+
+    def assert_all_json(self,method,path,expected):
+        from .http_json_body_strict import decode_strict_json
+        if not isinstance(expected,(list,tuple)):raise TypeError("Expected request sequence")
+        rows=self.matching(method,path)
+        if len(rows)!=len(expected) or any(decode_strict_json(r.content,max_bytes=1048576)!=value for r,value in zip(rows,expected)):
+            raise AssertionError("Unexpected JSON request sequence")
+
+    def assert_pending(self,method,path,count):
+        if type(count) is not int or count<0:raise ValueError("Invalid count")
+        if len(self.routes.get((method.upper(),self.base_url+path),()))!=count:
+            raise AssertionError("Unexpected pending response count")
+
+    def reset_requests(self):
+        """Clear request history without discarding unconsumed scripts."""
+        self.requests.clear()
