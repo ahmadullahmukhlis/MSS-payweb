@@ -176,3 +176,16 @@ mss-workspace .mss-dashboard .mss-nav-parent-active{color:#153e75;background:#ef
 .mss-dark .mss-nav-children{border-color:#40516a}
 mss-workspace .mss-dashboard.mss-collapsed:not(.mss-drawer-open) .mss-nav-chevron,mss-workspace .mss-dashboard.mss-collapsed:not(.mss-drawer-open) .mss-nav-children{display:none}
 @media(max-width:1024px){mss-workspace .mss-dashboard .mss-sidebar-toggle{display:none!important}mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:8px}}
+
+/* Desktop midpoint control and collapsed menu flyouts. */
+mss-workspace .mss-dashboard .mss-sidebar-toggle{top:50%;height:32px!important;min-height:32px!important}
+mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:12px}
+mss-workspace .mss-dashboard .mss-sidebar-toggle:hover{background:#153e75;color:#fff;border-color:#153e75}
+mss-workspace .mss-dashboard .mss-nav-preview{position:fixed;z-index:90;min-width:120px;max-width:min(260px,calc(100vw - 80px));max-height:calc(100dvh - 16px);overflow:auto;display:grid;gap:4px;padding:8px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 8px 24px #172b4226;font-size:12px}
+.mss-nav-preview strong{padding:4px 8px;font-size:12px;color:#153e75;overflow-wrap:anywhere}
+mss-workspace .mss-dashboard .mss-nav-preview-link{display:block;text-align:start;background:transparent;color:#475569;border:0!important;min-height:30px!important;height:auto!important;padding:6px 8px!important;white-space:normal}
+mss-workspace .mss-dashboard .mss-nav-preview-link:hover,mss-workspace .mss-dashboard .mss-nav-preview-link[aria-current=page]{background:#e8f0fc;color:#153e75}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview{background:#1b293c;color:#e8eef7;border-color:#40516a}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview strong,mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link{color:#dbeafe}
+mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link:hover,mss-workspace .mss-dashboard.mss-dark .mss-nav-preview-link[aria-current=page]{background:#314762}
+@media(max-width:1024px){mss-workspace .mss-dashboard .mss-nav-preview{display:none!important}}
