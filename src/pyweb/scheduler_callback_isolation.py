@@ -40,7 +40,7 @@ def run_isolated(callbacks,*,on_failure=None):
         except Exception as exc:
             results.append(Outcome(name,False,type(exc).__name__))
             if on_failure is not None:
-                try:on_failure(name,exc)
+                try:sync_call(on_failure,name,exc)
                 except Exception as hook:hook_failures.append({"name":name,"error_type":type(hook).__name__})
         else:results.append(Outcome(name,True))
     return {"outcomes":tuple(results),"hook_failures":tuple(hook_failures)}
@@ -181,3 +181,51 @@ def callback_require_ratio(result,minimum):
 def callback_retry_report(previous,retried):
     result=callback_retry_merge(previous,retried)
     return {**execution_report(result),**callback_retry_progress(previous,retried)}
+
+
+
+async def run_async_bounded(callbacks,*,concurrency=4,deadline=60,callback_timeout=15):
+    """Run trusted asynchronous callbacks with bounded concurrency and deadlines.
+
+    Pending work is cancelled and drained before returning. A started callback
+    whose deadline expires may already have performed side effects. Callbacks
+    must cooperate with cancellation and must not block the event loop.
+    """
+    import asyncio,inspect,math
+    if type(concurrency) is not int or not 1<=concurrency<=64:
+        raise ValueError("Invalid callback concurrency")
+    for value in (deadline,callback_timeout):
+        if type(value) not in (int,float) or not math.isfinite(value) or not 0<value<=3600:
+            raise ValueError("Invalid callback deadline")
+    entries=validate_callbacks(callbacks)
+    permits=asyncio.Semaphore(concurrency)
+    started=set()
+    results={}
+    async def invoke(name,callback):
+        async with permits:
+            started.add(name)
+            timer=asyncio.timeout(callback_timeout)
+            try:
+                async with timer:
+                    value=callback()
+                    if not inspect.isawaitable(value):raise TypeError("Expected asynchronous callback")
+                    await value
+                if timer.expired():
+                    results[name]=Outcome(name,False,"CallbackDeadlineExceeded")
+                else:
+                    results[name]=Outcome(name,True)
+            except TimeoutError as exc:
+                results[name]=Outcome(name,False,"CallbackDeadlineExceeded" if timer.expired() else type(exc).__name__)
+            except Exception as exc:
+                results[name]=Outcome(name,False,type(exc).__name__)
+    tasks=[asyncio.create_task(invoke(name,callback)) for name,callback in entries]
+    try:
+        done,_=await asyncio.wait(tasks,timeout=deadline)
+        for task in done:task.result()
+    finally:
+        for task in tasks:
+            if not task.done():task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+    return {"outcomes":tuple(results.get(name,Outcome(name,False,
+                "BatchDeadlineOutcomeUnknown" if name in started else "BatchDeadlineNotStarted"))
+                for name,_ in entries),"hook_failures":()}
