@@ -40,9 +40,11 @@ class Resource:
             raise ValueError('Invalid pagination metadata')
         if meta['last_page'] != (meta['total'] + meta['per_page'] - 1) // meta['per_page']:
             raise ValueError('Invalid last page')
-        data = [cls.item(value) for value in result['data']]
-        if len(data) > meta['per_page'] or len(data) > max(0, meta['total'] - (meta['page'] - 1) * meta['per_page']):
-            raise ValueError('Invalid page size')
+        from itertools import islice
+        maximum=min(meta['per_page'],max(0,meta['total']-(meta['page']-1)*meta['per_page']))
+        rows=list(islice(result['data'],maximum+1))
+        if len(rows)>maximum:raise ValueError('Invalid page size')
+        data=[cls.item(value) for value in rows]
         return {'data': data, 'meta': meta}
 
     @classmethod
@@ -222,8 +224,10 @@ class Resource:
     @classmethod
     def require_fields(cls, value, fields):
         row = cls.item(value)
-        fields = tuple(fields)
-        if len(set(fields)) != len(fields) or any(k not in row for k in fields):
+        from itertools import islice
+        if isinstance(fields,(str,bytes)):raise ValueError('Invalid field inventory')
+        fields=tuple(islice(fields,len(row)+1))
+        if len(fields)>len(row) or any(not isinstance(k,str) or k not in row for k in fields) or len(set(fields))!=len(fields):
             raise ValueError("Missing or duplicate public field")
         return {k: row[k] for k in fields}
 
