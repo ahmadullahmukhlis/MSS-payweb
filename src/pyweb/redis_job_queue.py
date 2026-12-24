@@ -1,0 +1,246 @@
+"""Redis-backed at-least-once queue with server-clock leases.
+
+Use a dedicated Redis database with persistence and no-eviction configured.
+All keys of one queue share a Redis Cluster hash slot. Handlers must be
+idempotent; a lease is not a fencing token for external side effects.
+"""
+import json
+import re
+import secrets
+from dataclasses import dataclass, field
+from .orm_tools import sync_call
+
+_SCRIPT = """
+local records, ready, leased, terminal = KEYS[1], KEYS[2], KEYS[3], KEYS[4]
+local op, id = ARGV[1], ARGV[2]
+local clock = redis.call('TIME')
+local now = tonumber(clock[1])*1000+math.floor(tonumber(clock[2])/1000)
+local function load(key)
+  local raw=redis.call('HGET',records,key)
+  if raw then return cjson.decode(raw) end
+end
+local function save(key,row)
+  redis.call('HSET',records,key,cjson.encode(row))
+end
+local function finish(key,row,state)
+  row.state=state
+  row.token=nil
+  row.until_ms=nil
+  redis.call('ZREM',leased,key)
+  redis.call('ZREM',ready,key)
+  redis.call('ZADD',terminal,now,key)
+  save(key,row)
+end
+local function recover(limit)
+  local ids=redis.call('ZRANGEBYSCORE',leased,'-inf',now,'LIMIT',0,limit)
+  for _,key in ipairs(ids) do
+    local row=load(key)
+    if row and row.state=='running' then
+      if row.attempts>=row.maximum then
+        finish(key,row,'failed')
+      else
+        row.state='pending'
+        row.token=nil
+        row.until_ms=nil
+        save(key,row)
+        redis.call('ZREM',leased,key)
+        redis.call('ZADD',ready,now,key)
+      end
+    else
+      redis.call('ZREM',leased,key)
+    end
+  end
+  return #ids
+end
+if op=='dispatch' then
+  if redis.call('HEXISTS',records,id)==1 then return 0 end
+  local row={name=ARGV[3],payload=ARGV[4],state='pending',attempts=0,maximum=tonumber(ARGV[6])}
+  save(id,row)
+  redis.call('ZADD',ready,now+tonumber(ARGV[5]),id)
+  return 1
+elseif op=='recover' then
+  return recover(tonumber(ARGV[3]))
+elseif op=='claim' then
+  recover(tonumber(ARGV[5]))
+  local ids=redis.call('ZRANGEBYSCORE',ready,'-inf',now,'LIMIT',0,1)
+  if #ids==0 then return false end
+  local key=ids[1]
+  local row=load(key)
+  if not row or row.state~='pending' then
+    redis.call('ZREM',ready,key)
+    return false
+  end
+  row.state='running'
+  row.attempts=row.attempts+1
+  row.token=ARGV[3]
+  row.until_ms=now+tonumber(ARGV[4])
+  save(key,row)
+  redis.call('ZREM',ready,key)
+  redis.call('ZADD',leased,row.until_ms,key)
+  return {key,cjson.encode(row)}
+elseif op=='stats' then
+  return {redis.call('ZCARD',ready),redis.call('ZCARD',leased),redis.call('ZCARD',terminal),redis.call('HLEN',records)}
+elseif op=='purge' then
+  local ids=redis.call('ZRANGEBYSCORE',terminal,'-inf',now-tonumber(ARGV[3]),'LIMIT',0,tonumber(ARGV[4]))
+  for _,key in ipairs(ids) do
+    redis.call('HDEL',records,key)
+    redis.call('ZREM',terminal,key)
+  end
+  return #ids
+end
+local row=load(id)
+if not row then return 0 end
+if op=='cancel' then
+  if row.state~='pending' then return 0 end
+  finish(id,row,'cancelled')
+  return 1
+elseif op=='retry' then
+  if row.state~='failed' then return 0 end
+  row.state='pending'
+  row.attempts=0
+  redis.call('ZREM',terminal,id)
+  save(id,row)
+  redis.call('ZADD',ready,now+tonumber(ARGV[3]),id)
+  return 1
+end
+if row.state~='running' or row.token~=ARGV[3] or row.until_ms<=now then return 0 end
+if op=='renew' then
+  row.until_ms=now+tonumber(ARGV[4])
+  save(id,row)
+  redis.call('ZADD',leased,row.until_ms,id)
+elseif op=='ack' then
+  finish(id,row,'completed')
+elseif op=='fail' then
+  if row.attempts>=row.maximum then
+    finish(id,row,'failed')
+  else
+    row.state='pending'
+    row.token=nil
+    row.until_ms=nil
+    save(id,row)
+    redis.call('ZREM',leased,id)
+    redis.call('ZADD',ready,now+tonumber(ARGV[4]),id)
+  end
+else
+  return redis.error_reply('Unknown queue operation')
+end
+return 1
+"""
+
+
+def _integer(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError("Invalid queue budget")
+    return value
+
+
+def _label(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}",value):
+        raise ValueError("Invalid queue name")
+    return value
+
+
+def _identity(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{32}",value):
+        raise ValueError("Invalid job identity")
+    return value
+
+
+def _token(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{64}",value):
+        raise ValueError("Invalid job lease")
+    return value
+
+
+@dataclass(frozen=True)
+class RedisJob:
+    id: str
+    name: str
+    payload: object
+    attempt: int
+    token: str = field(repr=False)
+
+
+class RedisQueue:
+    def __init__(self,client,name="default",*,namespace="pyweb",max_attempts=3,lease_seconds=300,max_bytes=1048576):
+        prefix=f"pyweb:queue:{{{_label(namespace)}:{_label(name)}}}"
+        self.client=client
+        self.keys=tuple(prefix+":"+k for k in ("records","ready","leased","terminal"))
+        self.max_attempts=_integer(max_attempts,1,100)
+        self.lease_ms=_integer(lease_seconds,1,86400)*1000
+        self.max_bytes=_integer(max_bytes,1,1048576)
+        self.handlers={}
+
+    def _run(self,op,id="",*args):
+        return self.client.eval(_SCRIPT,4,*self.keys,op,id,*args)
+
+    def register(self,name,handler):
+        _label(name)
+        if not callable(handler):raise TypeError("Expected job handler")
+        self.handlers[name]=handler
+
+    def dispatch(self,name,payload=None,delay=0):
+        _label(name)
+        if name not in self.handlers:raise ValueError("Unknown job")
+        delay=_integer(delay,0,365*86400)*1000
+        raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":"))
+        if len(raw.encode("utf-8"))>self.max_bytes:raise ValueError("Job payload too large")
+        identity=secrets.token_hex(16)
+        if self._run("dispatch",identity,name,raw,delay,self.max_attempts)!=1:
+            raise RuntimeError("Job identity collision")
+        return identity
+
+    def recover(self,*,limit=100):
+        return int(self._run("recover","",_integer(limit,1,1000)))
+
+    def claim(self,*,recovery_limit=100):
+        token=secrets.token_hex(32)
+        result=self._run("claim","",token,self.lease_ms,_integer(recovery_limit,1,1000))
+        if result is None or result is False:return None
+        identity,raw=result
+        if isinstance(identity,bytes):identity=identity.decode("ascii")
+        row=json.loads(raw)
+        return RedisJob(_identity(identity),_label(row["name"]),json.loads(row["payload"]),row["attempts"],token)
+
+    def _owned(self,op,job,*args):
+        if not isinstance(job,RedisJob):raise TypeError("Expected claimed job")
+        return self._run(op,_identity(job.id),_token(job.token),*args)==1
+
+    def renew(self,job):
+        return self._owned("renew",job,self.lease_ms)
+
+    def acknowledge(self,job):
+        return self._owned("ack",job)
+
+    def fail(self,job,*,delay=0):
+        return self._owned("fail",job,_integer(delay,0,365*86400)*1000)
+
+    def cancel(self,id):
+        return self._run("cancel",_identity(id))==1
+
+    def retry(self,id,*,confirmed=False,delay=0):
+        if confirmed is not True:raise PermissionError("Retry confirmation required")
+        return self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000)==1
+
+    def status(self,id):
+        raw=self.client.hget(self.keys[0],_identity(id))
+        if raw is None:return None
+        row=json.loads(raw)
+        return {k:row[k] for k in ("name","state","attempts","maximum")}
+
+    def stats(self):
+        return dict(zip(("pending","running","terminal","total"),map(int,self._run("stats"))))
+
+    def purge(self,*,older_than=86400,limit=100,confirmed=False):
+        if confirmed is not True:raise PermissionError("Purge confirmation required")
+        return int(self._run("purge","",_integer(older_than,0,365*86400)*1000,_integer(limit,1,1000)))
+
+    def work_once(self,*,retry_delay=0):
+        _integer(retry_delay,0,365*86400)
+        job=self.claim()
+        if job is None:return None
+        try:
+            sync_call(self.handlers[job.name],job.payload,job)
+        except Exception:
+            return {"id":job.id,"outcome":"failed" if self.fail(job,delay=retry_delay) else "lease_lost"}
+        return {"id":job.id,"outcome":"completed" if self.acknowledge(job) else "lease_lost"}
