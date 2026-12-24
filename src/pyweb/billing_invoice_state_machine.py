@@ -1,4 +1,4 @@
-from sqlalchemy import String,Integer,update
+from sqlalchemy import String,Integer,update,select,tuple_
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 class InvoiceLifecycle(Model):
@@ -77,11 +77,17 @@ class InvoiceStates:
             _identity(plan["identity"])
             if plan["identity"] in seen or not isinstance(plan["expected"],str) or not isinstance(plan["target"],str) or not self.can_transition(plan["expected"],plan["target"]) or type(plan["revision"]) is not int or not 0<=plan["revision"]<2**31-1:raise ValueError("Invalid transition plan")
             seen.add(plan["identity"])
+        rows=self.invoice_batch_validate(plans)
+        groups={}
+        for row in rows:
+            groups.setdefault(row["target"],[]).append((row["identity"],row["expected"],row["revision"]))
         with self.db.transaction() as session:
-            for plan in plans:
-                changed=session.execute(update(InvoiceLifecycle).where(InvoiceLifecycle.identity==plan["identity"],InvoiceLifecycle.status==plan["expected"],InvoiceLifecycle.revision==plan["revision"]).values(status=plan["target"],revision=plan["revision"]+1)).rowcount
-                if changed!=1:raise RuntimeError("Invoice revision conflict")
-        return len(plans)
+            for target,keys in groups.items():
+                stmt=update(InvoiceLifecycle).where(tuple_(InvoiceLifecycle.identity,InvoiceLifecycle.status,
+                    InvoiceLifecycle.revision).in_(keys)).values(status=target,revision=InvoiceLifecycle.revision+1)
+                if session.execute(stmt.execution_options(synchronize_session=False)).rowcount!=len(keys):
+                    raise RuntimeError("Invoice revision conflict")
+        return len(rows)
 
     def invoice_transition_edges(self):
         return tuple((a,b) for a in self.known_states() for b in self.allowed_targets(a))
@@ -140,7 +146,10 @@ class InvoiceStates:
 
     def invoice_batch_plan(self,targets):
         if not isinstance(targets,dict) or not 1<=len(targets)<=100:raise ValueError('Invalid targets')
-        return self.invoice_batch_validate([self.plan_transition(k,v) for k,v in targets.items()])
+        snapshot=self.state_inventory(tuple(targets))
+        if any(v is None for v in snapshot.values()):raise LookupError("Invoice unavailable")
+        return self.invoice_batch_validate([{"identity":k,"expected":snapshot[k][0],
+            "revision":snapshot[k][1],"target":v} for k,v in targets.items()])
 
     def invoice_batch_preview(self,plans):
         return tuple(self.invoice_plan_preview(v) for v in self.invoice_batch_validate(plans))
@@ -156,7 +165,9 @@ class InvoiceStates:
         return self.apply_batch(self.invoice_batch_authorize(plans,actor=actor,authorize=authorize))
 
     def invoice_batch_stale(self,plans):
-        return tuple(v['identity'] for v in self.invoice_batch_validate(plans) if not self.matches_revision(v['identity'],v['expected'],v['revision']))
+        rows=self.invoice_batch_validate(plans)
+        snapshot=self.state_inventory(tuple(v["identity"] for v in rows))
+        return tuple(v["identity"] for v in rows if snapshot[v["identity"]]!=(v["expected"],v["revision"]))
 
     def invoice_batch_require_current(self,plans):
         rows=self.invoice_batch_validate(plans)
@@ -173,3 +184,19 @@ class InvoiceStates:
     def invoice_batch_report(self,plans):
         rows=self.invoice_batch_validate(plans);stale=self.invoice_batch_stale(rows)
         return {'count':len(rows),'stale':stale,'ready':not stale,'targets':self.invoice_batch_target_counts(rows),'terminal':self.invoice_batch_terminal_targets(rows)}
+
+
+    def state_inventory(self,identities):
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100:
+            raise ValueError("Invalid invoice inventory")
+        keys=tuple(identities)
+        for key in keys:_identity(key)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate invoice")
+        with self.db.transaction() as session:
+            found={i:(status,revision) for i,status,revision in session.execute(
+                select(InvoiceLifecycle.identity,InvoiceLifecycle.status,InvoiceLifecycle.revision)
+                .where(InvoiceLifecycle.identity.in_(keys)))}
+        for status,revision in found.values():
+            if status not in _ALLOWED or type(revision) is not int or not 0<=revision<2**31:
+                raise ValueError("Invalid stored invoice state")
+        return {i:found.get(i) for i in keys}
