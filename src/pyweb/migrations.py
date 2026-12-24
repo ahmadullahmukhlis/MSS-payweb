@@ -250,3 +250,14 @@ class Migrator:
         """Render SQL for explicit trusted migration files without a connection."""
         from .migration_sql_preview import preview_sql
         return preview_sql(self, names, **options)
+
+
+    def review_batch(self, *, rollback=False, steps=100, max_source_bytes=1048576):
+        """Review a bounded migration batch under the database migration lock."""
+        from .migration_reviewed_batch import review_batch
+        return review_batch(self,rollback=rollback,steps=steps,max_source_bytes=max_source_bytes)
+
+    def apply_reviewed_batch(self, review, *, confirmed=False, max_source_bytes=1048576):
+        """Recheck ledger and source bytes before executing reviewed migrations."""
+        from .migration_reviewed_batch import apply_reviewed_batch
+        return apply_reviewed_batch(self,review,confirmed=confirmed,max_source_bytes=max_source_bytes)
