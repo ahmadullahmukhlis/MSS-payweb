@@ -1,0 +1,24 @@
+const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
+export function filterOverlay(fields,{apply,clear}){
+ const dialog=el('dialog');dialog.className='mss-dt-filter';dialog.setAttribute('aria-label','Table filters');
+ const head=el('header');head.className='mss-dt-filter-head';const close=button('×',()=>dialog.close());close.setAttribute('aria-label','Close filters');head.append(el('h3','Filters and columns'),close);
+ const body=el('div');body.className='mss-dt-filter-body';body.append(fields);
+ const footer=el('footer');footer.className='mss-dt-filter-footer';
+ const trigger=button('Filters',()=>{if(!dialog.open)dialog.showModal();});trigger.className='mss-dt-tool';trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-expanded','false');
+ const reset=button('Clear filters',()=>{clear();if(dialog.open)dialog.close();});
+ const submit=button('Apply filters',()=>{if(apply()!==false&&dialog.open)dialog.close();});submit.className='mss-dt-primary';
+ footer.append(reset,submit);dialog.append(head,body,footer);
+ trigger.addEventListener('click',()=>trigger.setAttribute('aria-expanded',String(dialog.open)));
+ dialog.addEventListener('close',()=>{trigger.setAttribute('aria-expanded','false');if(trigger.isConnected)trigger.focus();});
+ return {dialog,trigger};
+}
+export function exportOverlay(actions){
+ const root=el('div');root.className='mss-dt-export';const panel=el('div');panel.className='mss-dt-export-panel';panel.setAttribute('popover','auto');panel.setAttribute('aria-label','Export formats');
+ const trigger=button('Export ▾',()=>{if(panel.matches(':popover-open'))panel.hidePopover();else{panel.showPopover();position();panel.querySelector('button')?.focus();}});trigger.className='mss-dt-tool';trigger.setAttribute('aria-expanded','false');trigger.setAttribute('aria-label','Export');
+ function position(){const r=trigger.getBoundingClientRect(),w=panel.offsetWidth,h=panel.offsetHeight;panel.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+'px';panel.style.top=Math.max(8,r.bottom+h+8>innerHeight?r.top-h-4:r.bottom+4)+'px';}
+ for(const [label,fn] of actions){panel.append(button(label,()=>{panel.hidePopover();trigger.focus();fn();}));}
+ panel.addEventListener('toggle',()=>{trigger.setAttribute('aria-expanded',String(panel.matches(':popover-open')));});
+ panel.addEventListener('keydown',e=>{if(e.key==='Escape'){panel.hidePopover();trigger.focus();}});
+ root.append(trigger,panel);return root;
+}
