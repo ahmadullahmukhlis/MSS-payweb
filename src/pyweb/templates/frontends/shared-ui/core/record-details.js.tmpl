@@ -36,13 +36,12 @@ export class RecordDetails {
  bind(line,row){
   if(!this.enabled)return;
   line.classList.add('mss-detail-row');
-  const target=line.querySelector('td');
-  if(!target)return;
-  const trigger=el('button','›');trigger.type='button';trigger.className='mss-detail-trigger';trigger.setAttribute('aria-label','View record details');trigger.setAttribute('aria-expanded','false');
-  trigger.addEventListener('click',e=>{e.stopPropagation();this.open(row,trigger);});
-  target.prepend(trigger);
-  line.addEventListener('click',e=>{if(!e.target.closest('button,a,input,select,textarea,summary,label,[role=button]'))this.open(row,trigger);});
-  this.rows.push({line,row,trigger});
+  line.tabIndex=0;
+  line.setAttribute('aria-expanded','false');
+  const interactive=e=>e.target instanceof Element&&e.target.closest('button,a,input,select,textarea,summary,label,[role=button],[role=link],[contenteditable=true],[data-no-details]');
+  line.addEventListener('click',e=>{if(!interactive(e)&&!e.defaultPrevented)this.open(row,line);});
+  line.addEventListener('keydown',e=>{if(e.target===line&&(e.key==='Enter'||e.key===' ')){e.preventDefault();this.open(row,line);}});
+  this.rows.push({line,row,trigger:line});
  }
  begin(){this.rows=[];}
  reconcile(){
