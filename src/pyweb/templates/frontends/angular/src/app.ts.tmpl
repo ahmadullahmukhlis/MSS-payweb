@@ -1,3 +1,18 @@
-import {Component} from '@angular/core';import {MssWorkspaceComponent} from './mss-components';
-@Component({selector:'app-root',standalone:true,imports:[MssWorkspaceComponent],template:'<mss-native-workspace/>'})
-export class App {}
+import {Component} from '@angular/core';
+import {Router,NavigationEnd} from '@angular/router';
+import {AfterViewInit,OnDestroy,ElementRef,ViewChild,inject} from '@angular/core';
+@Component({selector:'app-root',standalone:true,template:'<div #host></div>'})
+export class App implements AfterViewInit,OnDestroy {
+ @ViewChild('host',{static:true}) host!:ElementRef<HTMLDivElement>;
+ private router=inject(Router);private cleanup?:()=>void;private alive=true;
+ async ngAfterViewInit(){
+ const url='/routes/native-adapter.js';const {attachNativeRouter}=await import(/* @vite-ignore */ url);
+ if(!this.alive)return;
+ const node=document.createElement('mss-workspace');
+ const read=()=>this.router.url.split(/[?#]/)[0].replace(/^\//,'')||'login';
+ node.setAttribute('route',read());
+ const detach=attachNativeRouter(node,{read,write:(route:string,replace:boolean)=>this.router.navigate(['/',route],{replaceUrl:replace}),subscribe:(sync:()=>void)=>{const sub=this.router.events.subscribe(e=>{if(e instanceof NavigationEnd)sync();});return()=>sub.unsubscribe();}});
+ this.host.nativeElement.append(node);this.cleanup=()=>{detach();node.remove();};
+ }
+ ngOnDestroy(){this.alive=false;this.cleanup?.();}
+}
