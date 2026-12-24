@@ -1,0 +1,13 @@
+import {Component,AfterViewInit,OnDestroy,ElementRef,ViewChild,inject} from '@angular/core';
+import {Router,NavigationEnd} from '@angular/router';
+@Component({standalone:true,template:'<div #host></div>'})
+export class NativeRoutePage implements AfterViewInit,OnDestroy{
+ @ViewChild('host',{static:true}) host!:ElementRef<HTMLDivElement>;
+ private router=inject(Router);private node?:HTMLElement;private cleanup?:()=>void;private alive=true;
+ async ngAfterViewInit(){const node=document.createElement('mss-workspace');node.setAttribute('route',this.read());this.host.nativeElement.append(node);this.node=node;
+ const url='/routes/native-adapter.js';const {attachNativeRouter}=await import(/* @vite-ignore */ url);if(!this.alive)return;
+ this.cleanup=attachNativeRouter(node,{read:()=>this.read(),write:(route:string,replace:boolean)=>this.router.navigate(['/',route],{replaceUrl:replace}),subscribe:(sync:()=>void)=>{const sub=this.router.events.subscribe(event=>{if(event instanceof NavigationEnd)sync();});return()=>sub.unsubscribe();}});
+ }
+ private read(){return this.router.url.split(/[?#]/)[0].replace(/^\//,'')||'login';}
+ ngOnDestroy(){this.alive=false;this.cleanup?.();this.node?.remove();}
+}

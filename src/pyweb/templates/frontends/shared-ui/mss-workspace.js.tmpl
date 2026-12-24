@@ -17,8 +17,10 @@ import { resolveRoute, navigate } from './routes/router.js';
 import { createLayout } from './layouts/main-layout.js';
 class Workspace extends HTMLElement{
  #token='';#user=null;#mode='login';#busy=false;#epoch=0;#view='dashboard';#routeListener=()=>{if(!this.#busy)this.syncRoute();};
- route(name,replace=false){navigate(name,replace);}
- syncRoute(){const key=guardRoute(resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery});if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
+ static get observedAttributes(){return ['route'];}
+ attributeChangedCallback(name,oldValue,newValue){if(oldValue!==newValue&&this.isConnected&&!this.#busy)this.syncRoute();}
+ route(name,replace=false){if(this.hasAttribute('route')){if(this.getAttribute('route')!==name)this.dispatchEvent(new CustomEvent('mss-navigate',{detail:{route:name,replace}}));}else navigate(name,replace);}
+ syncRoute(){const key=guardRoute(this.hasAttribute('route')?this.getAttribute('route'):resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery});if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
  connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);this.syncRoute();}
  disconnectedCallback(){window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#token='';this.#user=null;this.#busy=false;}
  render(){const {shell,brand,panel,toast,status,report}=createLayout({authenticated:!!this.#user,onLocaleChange:()=>{if(!this.#busy)this.render();}});
