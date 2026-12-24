@@ -7,6 +7,7 @@ from .database import Model,Query
 from .resource_tables import TableContract
 from .resource_metadata import resource_metadata
 from .resource_relationships import RelationshipField
+from .resource_collections import MultiSelectField, RepeaterField
 
 def _path(path):
     if not isinstance(path,str) or not re.fullmatch(r"/[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*",path):
@@ -33,7 +34,7 @@ def register_controller(router,controller,*,path,mode,current_user):
         router.add_api_route(path+suffix,handler,methods=[method],name=path.strip("/").replace("/",".")+"."+action,dependencies=[Depends(authenticated)])
     return router
 
-def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None,relationships=None):
+def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,authorize,contract=None,relationships=None,collections=None):
     """Authorized CRUD with an explicit, configurable table field contract."""
     path=_path(path)
     if not isinstance(model,type) or not issubclass(model,Model) or not all(callable(x) for x in (current_user,scope,authorize)):
@@ -41,6 +42,11 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
     contract=contract or TableContract()
     contract.check_model(model,store_schema,update_schema)
     relationships=dict(relationships or {})
+    collections=dict(collections or {})
+    for key,collection in collections.items():
+        if key not in contract.writable or key in relationships or not isinstance(collection,(MultiSelectField,RepeaterField)):
+            raise ValueError('Collection requires an explicit writable field')
+        collection.check(model,key)
     for key, relation in relationships.items():
         if key not in contract.fields or not isinstance(relation,RelationshipField) or dict(contract.filters).get(key)!='integer':
             raise ValueError('Relationship requires an exposed integer filter')
@@ -49,6 +55,8 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         values=contract.values(payload,creating=creating)
         for key,relation in relationships.items():
             if key in values:relation.validate(key,values[key],session,user,request)
+        for key,collection in collections.items():
+            if key in values:values[key]=collection.validate(key,values[key],session,user,request)
         return values
     router=APIRouter(prefix=path)
     def permit(user,action,resource=None):
@@ -89,10 +97,21 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
                 if column['key']==key:column.update(filterType='relationship',options=options,lookup=key)
             for field in metadata['createSchema']+metadata['updateSchema']:
                 if field['key']==key:field.update(type='select',options=options,lookup=key)
+        for field in metadata['createSchema']+metadata['updateSchema']:
+            collection=collections.get(field['key'])
+            if collection is not None:
+                field.update(collection.metadata())
+                if isinstance(collection,MultiSelectField):field.update(lookup=field['key'],options=[])
         return metadata
     @router.get("/_options/{field}",name=name+".options")
     def options(field:str,request:Request,response:Response,search:str="",page:int=1,page_size:int=25,selected:int|None=None,user=Depends(current_user),session=Depends(db.dependency)):
         permit(user,"view_any")
+        collection=collections.get(field)
+        if isinstance(collection,MultiSelectField):
+            raw=request.query_params.get('selected_ids','')
+            if len(raw)>2100:raise HTTPException(422,'Invalid selected records')
+            response.headers['Cache-Control']='no-store'
+            return collection.lookup_many(session,user,request,search=search,page=page,size=page_size,selected_ids=raw.split(',') if raw else [])
         relation=relationships.get(field)
         if relation is None:raise HTTPException(404,"Relationship not found")
         response.headers["Cache-Control"]="no-store"
