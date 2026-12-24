@@ -4,6 +4,8 @@ import asyncio
 import json
 import httpx
 from .http_client import _origin,_path,_seconds
+from .http_json_body_strict import decode_strict_json,validate_json_limit
+from .http_response_stream_budget import bounded_async_chunks
 
 class AsyncServiceHttp:
     def __init__(self,base_url,*,client=None,headers=(),timeout=15):
@@ -28,25 +30,61 @@ class AsyncServiceHttp:
         return AsyncServiceHttp(self.base,client=self.client,headers=self.headers,timeout=seconds)
 
     async def request(self,method,path,*,params=None,json=None,data=None,content=None):
-        if method not in ('GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE'):raise ValueError('Invalid method')
+        if not isinstance(method,str) or method.upper() not in ('GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE'):
+            raise ValueError('Invalid method')
+        method=method.upper()
+        if sum(value is not None for value in (json,data,content))>1:
+            raise ValueError('Select one request body format')
         async with asyncio.timeout(self.timeout_seconds):
             return await self.client.request(method,self.base+_path(path),headers=self.headers,params=params,json=json,data=data,content=content,timeout=self.timeout_seconds,follow_redirects=False)
 
-    def stream(self,path,*,params=None,maximum=1048576):
-        if type(maximum) is not int or not 1<=maximum<=67108864:raise ValueError('Invalid response limit')
+    def stream(self,path,*,params=None,maximum=1048576,max_chunks=100000):
+        """Stream identity-encoded bytes; reject mismatched framing on exhaustion."""
+        if type(maximum) is not int or not 1<=maximum<=67108864:
+            raise ValueError('Invalid response limit')
+        if type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+            raise ValueError('Invalid chunk limit')
         url=self.base+_path(path)
+        headers=httpx.Headers(self.headers)
+        headers["Accept-Encoding"]="identity"
         @asynccontextmanager
         async def opened():
             async with asyncio.timeout(self.timeout_seconds):
-                async with self.client.stream('GET',url,params=params,headers=self.headers,timeout=self.timeout_seconds,follow_redirects=False) as response:
+                async with self.client.stream('GET',url,params=params,headers=headers,
+                        timeout=self.timeout_seconds,follow_redirects=False) as response:
                     response.raise_for_status()
+                    codings=response.headers.get_list("content-encoding")
+                    if codings and [v.strip().lower() for v in codings]!=["identity"]:
+                        raise ValueError("Unsupported response encoding")
+                    lengths=response.headers.get_list("content-length")
+                    if len(lengths)>1 or lengths and (not lengths[0].isascii()
+                            or not lengths[0].isdecimal() or len(lengths[0])>20):
+                        raise ValueError("Invalid response length")
+                    expected=int(lengths[0]) if lengths else None
+                    if lengths and "transfer-encoding" in response.headers:
+                        raise ValueError("Conflicting response framing")
+                    if expected is not None and expected>maximum:
+                        raise ValueError("Response exceeds budget")
                     async def chunks():
                         total=0
-                        async for chunk in response.aiter_bytes(65536):
+                        # Mock transports may provide already-buffered content.
+                        async def raw():
+                            if response.is_stream_consumed:
+                                yield response.content
+                            else:
+                                async for chunk in response.aiter_raw():
+                                    yield chunk
+                        async for chunk in bounded_async_chunks(raw(),
+                                max_bytes=maximum,max_chunks=max_chunks):
                             total+=len(chunk)
-                            if total>maximum:raise ValueError('Response exceeds budget')
+                            if expected is not None and total>expected:
+                                raise ValueError("Response length mismatch")
                             yield chunk
-                    yield response,chunks()
+                        if expected is not None and total!=expected:
+                            raise ValueError("Response length mismatch")
+                    iterator=chunks()
+                    try:yield response,iterator
+                    finally:await iterator.aclose()
         return opened()
 
     async def get_bytes(self,path,**options):
@@ -57,12 +95,20 @@ class AsyncServiceHttp:
         return bytes(body)
 
     async def get_json(self,path,**options):
-        def pairs(rows):
-            result=dict(rows)
-            if len(result)!=len(rows):raise ValueError('Duplicate JSON keys')
-            return result
-        def invalid(value):raise ValueError('Invalid JSON constant')
-        return json.loads(await self.get_bytes(path,**options),object_pairs_hook=pairs,parse_constant=invalid)
+        maximum=validate_json_limit(options.get("maximum",1048576))
+        value=decode_strict_json(await self.get_bytes(path,**options),max_bytes=maximum)
+        # Reject escaped, unpaired UTF-16 surrogates as well.
+        json.dumps(value,ensure_ascii=False,allow_nan=False).encode("utf-8")
+        return value
+
+    async def get_verified(self,path,expected_sha256,**options):
+        import hashlib,hmac,re
+        if not isinstance(expected_sha256,str) or not re.fullmatch(r"[a-fA-F0-9]{64}",expected_sha256):
+            raise ValueError("Invalid SHA-256 digest")
+        value=await self.get_bytes(path,**options)
+        if not hmac.compare_digest(hashlib.sha256(value).hexdigest(),expected_sha256.lower()):
+            raise ValueError("Response digest mismatch")
+        return value
 
     async def get_many(self,paths,*,concurrency=4,maximum=1048576):
         from itertools import islice
