@@ -26,6 +26,10 @@ def main(root,kit):
         with sync_playwright() as p:
             browser=p.chromium.launch(headless=True);page=browser.new_page();page.goto(url,wait_until='domcontentloaded')
             page.get_by_role('button',name='Check API connection').click();expect(page.locator('.mss-status')).to_have_text('API: ok')
+            field=page.get_by_label('Email address',exact=True)
+            expect(field).to_be_visible()
+            assert 23 <= field.bounding_box()["height"] <= 29, "Desktop input is not compact"
+            assert 23 <= page.get_by_role('button',name='Sign in',exact=True).bounding_box()["height"] <= 29
             page.get_by_role('button',name='Create an account').click()
             page.get_by_label('Email address',exact=True).fill('browser@example.org');page.get_by_label('Password',exact=True).fill('browser-test-password-123')
             page.get_by_role('button',name='Create account',exact=True).click();page.get_by_role('heading',name='Dashboard').wait_for();page.get_by_text('Signed in as browser@example.org').wait_for()

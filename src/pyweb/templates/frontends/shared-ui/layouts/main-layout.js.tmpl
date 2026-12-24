@@ -4,6 +4,7 @@ import { getLocale, localeControl } from '../mss-locale.js';
 import { el } from '../core/dom.js';
 export function createLayout({authenticated,onLocaleChange}){
  const shell=el('div');shell.className='mss-shell '+(authenticated?'mss-dashboard':'mss-auth');
+ shell.dataset.density=uiConfig.density==='sm'?'sm':'xs';
  const brand=createSidebar();
  const panel=el('section');panel.className='mss-panel';const toast=el('mss-toast');const status=el('p');status.setAttribute('role','status');status.className='mss-status';
  const report=message=>{status.textContent=message;toast.show(message);};
