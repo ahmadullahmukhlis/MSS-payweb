@@ -228,3 +228,60 @@ def attachment_scan_confirm(message,attachments,policy,expected):
     rows=attachment_scan_selection(attachments,policy)
     if not attachment_verify_manifest(rows,expected):raise ValueError("Attachment changed")
     return attachment_scan_attach(message,rows,policy)
+
+
+async def attachment_async_scan_report(attachments,policy,*,concurrency=4,seconds=10,
+                                       actor=None,authorize=None):
+    """Authorize before scanning and return ordered, fail-closed outcomes.
+
+    Each scanner has its own cooperative deadline. No message is changed.
+    """
+    import asyncio
+    import inspect
+    import math
+    policy=attachment_scan_policy(**policy)
+    rows=attachment_scan_selection(attachments,policy)
+    if (type(concurrency) is not int or not 1<=concurrency<=16
+            or type(seconds) not in (int,float) or not math.isfinite(seconds)
+            or not 0<seconds<=300):
+        raise ValueError("Invalid scan budget")
+    async def invoke(fn,*args):
+        result=fn(*args)
+        return await result if inspect.isawaitable(result) else result
+    if authorize is not None:
+        if actor is None or not callable(authorize):
+            raise PermissionError("Attachment denied")
+        for item in rows:
+            if await invoke(authorize,actor,attachment_metadata(item)) is not True:
+                raise PermissionError("Attachment denied")
+    work=iter(rows)
+    outcomes={}
+    async def worker():
+        for item in work:
+            try:
+                timer=asyncio.timeout(seconds)
+                async with timer:
+                    decision=await invoke(policy["scanner"],item)
+                if timer.expired():
+                    raise TimeoutError("Scan deadline")
+                outcomes[item.filename]="accepted" if decision is True else "rejected"
+            except Exception:
+                outcomes[item.filename]="error"
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(concurrency,len(rows))):
+            group.create_task(worker())
+    if len(outcomes)!=len(rows):
+        raise asyncio.CancelledError("Scanner cancelled")
+    return {"accepted":tuple(v.filename for v in rows if outcomes[v.filename]=="accepted"),
+            "rejected":tuple(v.filename for v in rows if outcomes[v.filename]!="accepted"),
+            "errors":tuple(v.filename for v in rows if outcomes[v.filename]=="error"),
+            "bytes":sum(len(v.content) for v in rows)}
+
+
+async def attachment_async_scan_attach(message,attachments,policy,**options):
+    policy=attachment_scan_policy(**policy)
+    rows=attachment_scan_selection(attachments,policy)
+    report=await attachment_async_scan_report(rows,policy,**options)
+    if report["rejected"]:
+        raise PermissionError("Attachment scan rejected")
+    return attach_unique(message,rows,maximum=policy["maximum"],count_limit=policy["count_limit"])
