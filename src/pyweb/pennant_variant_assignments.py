@@ -96,3 +96,68 @@ class PersistentExperiment(Experiment):
             if row.variant not in self.weights:
                 return VariantDecision(self.control,"stale_assignment")
             return VariantDecision(row.variant,"stored_assignment")
+
+
+    def decisions(self,subjects):
+        """Resolve feature gates and stored variants in at most two reads.
+
+        The two reads are independent snapshots, not an authorization cache.
+        """
+        if not isinstance(subjects,(tuple,list)) or len(subjects)>500:
+            raise ValueError("Invalid subject selection")
+        rows=[]
+        seen=set()
+        for row in subjects:
+            if not isinstance(row,(tuple,list)) or len(row)!=2:
+                raise ValueError("Expected subject and principal")
+            subject,principal=row
+            self._identity(subject)
+            if subject in seen:
+                raise ValueError("Duplicate subject")
+            seen.add(subject)
+            rows.append((subject,principal))
+        eligible=[(s,p) for s,p in rows if p is not None and sync_call(self.eligible,p) is True]
+        gates=self.features.subject_decisions(eligible,names=[self.name]) if eligible else {}
+        active=[s for s in gates if gates[s][self.name]["enabled"] is True]
+        stored={}
+        if active:
+            stamp=int(time.time())
+            with self.features.db.transaction() as session:
+                stmt=select(VariantAssignment.subject,VariantAssignment.variant).where(
+                    VariantAssignment.namespace==self.rollout.namespace,
+                    VariantAssignment.feature==self.name,
+                    VariantAssignment.subject.in_(active),
+                    (VariantAssignment.expires.is_(None)) | (VariantAssignment.expires>stamp))
+                stored=dict(session.execute(stmt).all())
+        result=[]
+        for subject,_ in rows:
+            if subject not in gates:
+                decision=VariantDecision(self.control,"ineligible")
+            elif not gates[subject][self.name]["enabled"]:
+                decision=VariantDecision(self.control,"disabled")
+            elif subject not in stored:
+                decision=VariantDecision(self._choose(subject),"allocation")
+            elif stored[subject] not in self.weights:
+                decision=VariantDecision(self.control,"stale_assignment")
+            else:
+                decision=VariantDecision(stored[subject],"stored_assignment")
+            result.append(decision)
+        return tuple(result)
+
+    def assignment_inventory(self,subjects,*,actor,authorize):
+        if not isinstance(subjects,(tuple,list)) or not 1<=len(subjects)<=500:
+            raise ValueError("Invalid assignment inventory")
+        keys=tuple(subjects)
+        for subject in keys:
+            self._identity(subject)
+        if len(set(keys))!=len(keys):
+            raise ValueError("Duplicate subject")
+        if actor is None or not callable(authorize) or any(
+                sync_call(authorize,actor,self.name,subject,"read") is not True for subject in keys):
+            raise PermissionError("Assignment access denied")
+        with self.features.db.transaction() as session:
+            stmt=select(VariantAssignment.subject,VariantAssignment.variant,VariantAssignment.expires).where(
+                VariantAssignment.namespace==self.rollout.namespace,
+                VariantAssignment.feature==self.name,VariantAssignment.subject.in_(keys))
+            found={s:AssignmentState(v,e) for s,v,e in session.execute(stmt)}
+        return {s:found.get(s) for s in keys}
