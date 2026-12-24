@@ -1,1 +1,7 @@
-<script setup>import {ref,onMounted} from 'vue';const root=ref(null);onMounted(()=>root.value.append(document.createElement('mss-workspace')));</script><template><div ref="root"></div></template>
+<script setup>
+import {ref,onMounted,onBeforeUnmount,watch} from 'vue';
+import {useRoute,useRouter} from 'vue-router';
+const root=ref(null),route=useRoute(),router=useRouter();let active=true,dispose,sync;
+onMounted(async()=>{try{const url='/routes/mount-native.js';const {mountRoutedWorkspace,routeName,routePath}=await import(/* @vite-ignore */ url);if(!active)return;dispose=mountRoutedWorkspace(root.value,{read:()=>routeName(route.path),write:(name,replace)=>router[replace?'replace':'push'](routePath(name)),subscribe:fn=>{sync=fn;return()=>{sync=undefined;}}});}catch(error){console.error(error);}});
+watch(()=>route.path,()=>sync?.());onBeforeUnmount(()=>{active=false;dispose?.();});
+</script><template><div ref="root"></div></template>

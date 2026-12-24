@@ -1,1 +1,5 @@
-<script>import {onMount} from 'svelte';let root;onMount(()=>{root.append(document.createElement('mss-workspace'));});</script><div bind:this={root}></div>
+<script>
+import {onMount} from 'svelte';
+let root;
+onMount(()=>{let active=true,dispose;const url='/routes/mount-native.js';import(/* @vite-ignore */ url).then(({mountRoutedWorkspace,routeName,routePath})=>{if(!active)return;dispose=mountRoutedWorkspace(root,{read:()=>routeName(location.pathname),write:(name,replace)=>history[replace?'replaceState':'pushState'](null,'',routePath(name)),subscribe:fn=>{window.addEventListener('popstate',fn);return()=>window.removeEventListener('popstate',fn);}});}).catch(console.error);return()=>{active=false;dispose?.();};});
+</script><div bind:this={root}></div>
