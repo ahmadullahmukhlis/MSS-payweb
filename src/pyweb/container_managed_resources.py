@@ -3,8 +3,7 @@ from contextlib import ExitStack,contextmanager
 @contextmanager
 def managed_scope(container,resources):
     """Resolve explicitly registered context-manager factories in order."""
-    resources=tuple(resources)
-    if len(resources)>100 or len(set(resources))!=len(resources):raise ValueError("Invalid resource list")
+    resources=require_resources(container,resources)
     with container.scope(),ExitStack() as stack:
         values={}
         for key in resources:
@@ -17,7 +16,11 @@ def resource_inventory(resources):
     from itertools import islice
     if isinstance(resources,(str,bytes)): raise ValueError('Expected resource keys')
     rows=tuple(islice(resources,101))
-    if len(rows)>100 or len(set(rows))!=len(rows): raise ValueError('Invalid resources')
+    try:
+        invalid=len(rows)>100 or len(set(rows))!=len(rows)
+    except TypeError as exc:
+        raise ValueError('Invalid resource key') from exc
+    if invalid: raise ValueError('Invalid resources')
     return rows
 
 
@@ -29,6 +32,7 @@ def require_resources(container,resources):
 
 def resource_aliases(container,aliases):
     if not isinstance(aliases,dict) or len(aliases)>100 or any(not isinstance(k,str) or not k for k in aliases): raise ValueError('Invalid aliases')
+    aliases=dict(aliases)
     @contextmanager
     def scope():
         keys=require_resources(container,tuple(dict.fromkeys(aliases.values())))
@@ -55,6 +59,7 @@ def resource_group_keys(groups):
 
 
 def resource_groups(container,groups):
+    if not isinstance(groups,dict) or len(groups)>32:raise ValueError('Invalid groups')
     rows={k:resource_inventory(v) for k,v in groups.items()};keys=resource_group_keys(rows)
     @contextmanager
     def scope():
@@ -156,7 +161,11 @@ def async_resource_dependency(container,resources):
 async def async_resource_with_timeout(container,resources,callback,*,seconds):
     import asyncio,math
     if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0: raise ValueError("Invalid timeout")
-    async with asyncio.timeout(seconds): return await async_resource_call(container,resources,callback)
+    timer=asyncio.timeout(seconds)
+    async with timer:
+        result=await async_resource_call(container,resources,callback)
+    if timer.expired():raise TimeoutError('Resource deadline exceeded')
+    return result
 
 def resource_value_contract(container,contracts):
     if not isinstance(contracts,dict) or not 1<=len(contracts)<=100 or any(not isinstance(v,type) for v in contracts.values()):raise ValueError("Invalid resource contract")
