@@ -2,6 +2,7 @@
 import asyncio
 import inspect
 import math
+from contextlib import aclosing
 
 from .collections import Collection
 
@@ -60,8 +61,12 @@ class AsyncCollection:
             raise ValueError("Invalid item timeout")
 
         async def apply(item):
-            async with asyncio.timeout(timeout):
-                return await _call(callback, item)
+            timer = asyncio.timeout(timeout)
+            async with timer:
+                result = await _call(callback, item)
+            if timer.expired():
+                raise TimeoutError('Collection item deadline exceeded')
+            return result
 
         async def generate():
             iterator = aiter(self)
@@ -184,6 +189,107 @@ class AsyncCollection:
             return initial
         finally:
             await iterator.aclose()
+
+
+    def skip(self,count):
+        if type(count) is not int or not 0<=count<=1000000:
+            raise ValueError("Invalid skip count")
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                for _ in range(count):
+                    try:await anext(rows)
+                    except StopAsyncIteration:return
+                async for item in rows:yield item
+        return AsyncCollection(generate())
+
+    def enumerate(self,start=0):
+        if type(start) is not int:raise ValueError("Invalid start")
+        async def generate():
+            index=start
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    yield index,item
+                    index+=1
+        return AsyncCollection(generate())
+
+    def tap_each(self,callback):
+        if not callable(callback):raise TypeError("Expected callback")
+        async def apply(item):
+            await _call(callback,item)
+            return item
+        return self.map(apply)
+
+    def scan(self,callback,initial):
+        if not callable(callback):raise TypeError("Expected reducer")
+        async def generate():
+            value=initial
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    value=await _call(callback,value,item)
+                    yield value
+        return AsyncCollection(generate())
+
+    def distinct(self,key=None,*,maximum_keys=10000):
+        _limit(maximum_keys,1000000)
+        if key is not None and not callable(key):raise TypeError("Expected key callback")
+        async def generate():
+            seen=set()
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    marker=item if key is None else await _call(key,item)
+                    if marker in seen:continue
+                    if len(seen)>=maximum_keys:raise ValueError("Distinct key budget exceeded")
+                    seen.add(marker)
+                    yield item
+        return AsyncCollection(generate())
+
+    def take_while(self,predicate):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    if not await _predicate(predicate,item):return
+                    yield item
+        return AsyncCollection(generate())
+
+    def skip_while(self,predicate):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def generate():
+            skipping=True
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    if skipping:
+                        skipping=await _predicate(predicate,item)
+                        if skipping:continue
+                    yield item
+        return AsyncCollection(generate())
+
+    async def first(self,predicate=None,*,default=None,maximum=10000):
+        _limit(maximum,1000000)
+        if predicate is not None and not callable(predicate):raise TypeError("Expected predicate")
+        async with aclosing(aiter(self)) as rows:
+            count=0
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection exceeds budget")
+                if predicate is None or await _predicate(predicate,item):return item
+        return default
+
+    async def any(self,predicate,*,maximum=10000):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        sentinel=object()
+        return await self.first(predicate,default=sentinel,maximum=maximum) is not sentinel
+
+    async def all(self,predicate,*,maximum=10000):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def inverse(item):return not await _predicate(predicate,item)
+        return not await self.any(inverse,maximum=maximum)
+
+
+async def _predicate(predicate,item):
+    result=await _call(predicate,item)
+    if type(result) is not bool:raise TypeError("Expected boolean predicate result")
+    return result
 
 
 def collect_async(items):
