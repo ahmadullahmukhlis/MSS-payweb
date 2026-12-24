@@ -39,6 +39,23 @@ def main(url):
           } finally { window.fetch = original; }
         }""")
         assert result is True
+        from playwright.sync_api import expect
+        page.route("**/api/auth/login", lambda r: r.fulfill(json={"access_token":"refresh-test"}))
+        page.route("**/api/auth/me", lambda r: r.fulfill(json={"id":1,"email":"refresh@example.test"}))
+        page.route("**/api/auth/logout", lambda r: r.fulfill(status=204))
+        page.reload()
+        workspace=page.locator("mss-workspace")
+        workspace.get_by_label("Email address",exact=True).fill("refresh@example.test")
+        workspace.get_by_label("Password",exact=True).fill("example-password")
+        workspace.get_by_role("button",name="Sign in",exact=True).click()
+        expect(workspace.locator(".mss-dashboard")).to_be_visible()
+        page.reload()
+        expect(workspace.locator(".mss-dashboard")).to_be_visible()
+        page.unroute("**/api/auth/me")
+        page.route("**/api/auth/me",lambda r:r.fulfill(status=401,json={"detail":"Expired"}))
+        page.reload()
+        expect(workspace.get_by_role("heading",name="Sign in to your account")).to_be_visible()
+        assert page.evaluate("sessionStorage.getItem('mss.auth.session.v1')") is None
         browser.close()
 
 
