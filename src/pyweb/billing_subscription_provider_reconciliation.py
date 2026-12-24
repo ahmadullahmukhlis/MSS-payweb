@@ -1,5 +1,7 @@
 import re
 from .billing import Subscription
+from sqlalchemy import select
+from .orm_tools import sync_call
 class SubscriptionReconciler:
     def __init__(self,db,checkout):self.db,self.checkout=db,checkout
     def inspect(self,identity,customer):
@@ -35,12 +37,12 @@ def validate_result(row,identity):
 
 def inspect_authorized(reconciler,identity,customer,*,actor,authorize):
     validate_subscription(identity);validate_customer(customer)
-    if actor is None or not callable(authorize) or authorize(actor,customer,identity) is not True:raise PermissionError("Reconciliation denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,customer,identity) is not True:raise PermissionError("Reconciliation denied")
     return validate_result(reconciler.inspect(identity,customer),identity)
 
 def inspect_batch(reconciler,ids,customer,*,actor,authorize):
     ids=validate_selection(ids);validate_customer(customer)
-    if actor is None or not callable(authorize) or any(authorize(actor,customer,i) is not True for i in ids):raise PermissionError("Reconciliation denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,customer,i) is not True for i in ids):raise PermissionError("Reconciliation denied")
     return tuple(inspect_authorized(reconciler,i,customer,actor=actor,authorize=authorize) for i in ids)
 
 def mismatches(rows):
@@ -59,3 +61,42 @@ def require_consistent(rows):
 
 def reconcile_report(reconciler,ids,customer,**options):
     return reconciliation_report(inspect_batch(reconciler,ids,customer,**options))
+
+
+def inspect_snapshot_batch(reconciler,ids,customer,*,actor,authorize):
+    """Preflight all owners before provider I/O, using one local snapshot.
+
+    Results are diagnostic observations, not entitlement grants or updates.
+    """
+    from .billing_subscription_owned_listing import validate_statuses
+    if not isinstance(reconciler,SubscriptionReconciler):
+        raise TypeError("Subscription reconciler required")
+    ids=validate_selection(ids)
+    validate_customer(customer)
+    if actor is None or not callable(authorize) or any(
+        sync_call(authorize,actor,customer,i) is not True for i in ids):
+        raise PermissionError("Reconciliation denied")
+    with reconciler.db.transaction() as s:
+        rows={i:(status,stamp) for i,status,stamp in s.execute(
+            select(Subscription.id,Subscription.status,Subscription.event_time)
+            .where(Subscription.customer==customer,Subscription.id.in_(ids)))}
+    if len(rows)!=len(ids):raise LookupError("Subscription selection unavailable")
+    for status,stamp in rows.values():
+        validate_statuses([status])
+        if type(stamp) is not int or stamp<0:raise ValueError("Invalid event timestamp")
+    results=[]
+    for identity in ids:
+        if sync_call(authorize,actor,customer,identity) is not True:
+            raise PermissionError("Reconciliation denied")
+        response=reconciler.checkout.client.get("https://api.stripe.com/v1/subscriptions/"+identity,
+            auth=(reconciler.checkout.secret,""),follow_redirects=False,timeout=20)
+        response.raise_for_status()
+        remote=response.json()
+        if not isinstance(remote,dict) or remote.get("id")!=identity or remote.get("customer")!=customer:
+            raise ValueError("Provider identity mismatch")
+        validate_statuses([remote.get("status")])
+        status,stamp=rows[identity]
+        results.append(validate_result({"id":identity,"local_status":status,
+            "provider_status":remote["status"],"event_time":stamp,
+            "matches":status==remote["status"]},identity))
+    return tuple(results)
