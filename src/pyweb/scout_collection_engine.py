@@ -163,3 +163,74 @@ class CollectionEngine:
     def statistics(self):
         with self._lock:
             return {"documents":len(self._rows),"bytes":self._bytes}
+
+
+    def browse(self,*,after="",limit=20,fields=None,filters=None,revision=None):
+        """Browse an index in stable ID order, rejecting stale revisions.
+
+        Revision is process-local and is not an authorization credential.
+        """
+        if (type(limit) is not int or not 1<=limit<=100
+                or not isinstance(after,str)
+                or revision is not None and (type(revision) is not int or revision<0)):
+            raise ValueError("Invalid browse options")
+        if after:_key(after)
+        selected=self._selection(fields)
+        conditions=self._filters(filters)
+        with self._lock:
+            current=self._task_id
+            if revision is not None and revision!=current:
+                raise RuntimeError("Index revision changed")
+            snapshot=tuple(self._rows.items())
+        matches=[]
+        for identity,raw in sorted(snapshot):
+            if identity<=after:continue
+            row=document_decode(raw,maximum=65536)
+            if any(k not in row or type(row[k]) is not type(v) or row[k]!=v for k,v in conditions.items()):
+                continue
+            matches.append((identity,{k:row[k] for k in selected if k in row}))
+            if len(matches)>limit:break
+        page=matches[:limit]
+        return {"data":[row for _,row in page],"revision":current,
+                "next_after":page[-1][0] if len(matches)>limit else None}
+
+    def browse_pages(self,*,limit=20,fields=None,filters=None,maximum_pages=100):
+        if type(maximum_pages) is not int or not 1<=maximum_pages<=1000:
+            raise ValueError("Invalid page budget")
+        after="";revision=None
+        selected=tuple(sorted(self._selection(fields)))
+        conditions=self._filters(filters)
+        for _ in range(maximum_pages):
+            page=self.browse(after=after,limit=limit,fields=selected,filters=conditions,revision=revision)
+            revision=page["revision"]
+            yield page
+            after=page["next_after"]
+            if after is None:return
+        raise ValueError("Browse page budget exceeded")
+
+    def collect_documents(self,*,fields=None,filters=None,maximum=1000):
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid document budget")
+        result=[]
+        for page in self.browse_pages(limit=min(maximum,100),fields=fields,filters=filters):
+            if len(result)+len(page["data"])>maximum:
+                raise ValueError("Document budget exceeded")
+            result.extend(page["data"])
+        return result
+
+    def get_documents(self,identities,*,fields=None,require_all=False):
+        if (not isinstance(identities,(tuple,list)) or not 1<=len(identities)<=500
+                or type(require_all) is not bool):
+            raise ValueError("Invalid document inventory")
+        ids=tuple(_key(v) for v in identities)
+        if len(set(ids))!=len(ids):raise ValueError("Duplicate document identity")
+        selected=self._selection(fields)
+        with self._lock:
+            if require_all and any(k not in self._rows for k in ids):
+                raise LookupError("Document unavailable")
+            snapshot=tuple((k,self._rows[k]) for k in ids if k in self._rows)
+        result={}
+        for identity,raw in snapshot:
+            row=document_decode(raw,maximum=65536)
+            result[identity]={k:row[k] for k in selected if k in row}
+        return result
