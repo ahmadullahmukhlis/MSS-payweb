@@ -52,12 +52,38 @@ def slo_require_met(report):
     if row["met"] is not True: raise RuntimeError("SLO unmet or insufficient samples")
     return row
 
-def slo_route_batch(db,routes,*,actor,authorize,now=None,**policy):
+def slo_route_batch(db,routes,*,actor,authorize,now=None,minutes=60,latency_ms=500,
+                    target_basis_points=9900,method=None,minimum_samples=1):
     from .orm_tools import sync_call
-    if not isinstance(routes,(list,tuple)) or not 1<=len(routes)<=100 or len(set(routes))!=len(routes) or any(not isinstance(v,str) or not v.startswith("/") or len(v)>255 or any(ord(c)<32 or ord(c)==127 for c in v) for v in routes): raise ValueError("Invalid routes")
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in routes): raise PermissionError("SLO access denied")
+    if (not isinstance(routes,(list,tuple)) or not 1<=len(routes)<=100
+            or any(not isinstance(v,str) or not v.startswith("/") or len(v)>255
+                   or any(ord(c)<32 or ord(c)==127 for c in v) for v in routes)
+            or len(set(routes))!=len(routes)):
+        raise ValueError("Invalid routes")
+    routes=tuple(routes)
+    for value,low,high in ((minutes,1,1440),(latency_ms,1,3600000),
+                           (target_basis_points,1,10000),(minimum_samples,1,1000000)):
+        if type(value) is not int or not low<=value<=high:raise ValueError("Invalid SLO parameters")
+    if method is not None and method not in METHODS:raise ValueError("Invalid HTTP method")
     end=int(time.time()) if now is None else now
-    return {v:request_slo(db,route=v,now=end,**policy) for v in routes}
+    if type(end) is not int or not 0<=end<2**63:raise ValueError("Invalid end time")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,v) is not True for v in routes):
+        raise PermissionError("SLO access denied")
+    bad=(RequestEntry.status>=500) | RequestEntry.incomplete.is_(True) | (RequestEntry.duration_ms>latency_ms)
+    stmt=select(RequestEntry.route,func.count(),func.sum(case((bad,1),else_=0))).where(
+        RequestEntry.route.in_(routes),RequestEntry.recorded>end-minutes*60,RequestEntry.recorded<=end)
+    if method is not None:stmt=stmt.where(RequestEntry.method==method)
+    with db.transaction() as s:
+        counts={route:(total,int(failures or 0)) for route,total,failures in s.execute(stmt.group_by(RequestEntry.route))}
+    result={}
+    for route in routes:
+        total,failures=counts.get(route,(0,0))
+        good=total-failures
+        allowed=total*(10000-target_basis_points)//10000
+        result[route]={"samples":total,"good":good,"bad":failures,"allowed_bad":allowed,
+            "remaining_bad":allowed-failures,"met":None if total<minimum_samples else good*10000>=total*target_basis_points,
+            "success_basis_points":None if not total else good*10000//total}
+    return result
 
 def slo_route_summary(reports):
     if not isinstance(reports,dict) or not 1<=len(reports)<=100: raise ValueError("Invalid reports")
