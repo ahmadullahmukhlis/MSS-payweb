@@ -64,6 +64,16 @@ def main(url):
             expect(workspace.locator(".mss-dashboard")).to_have_class(__import__("re").compile("mss-drawer-open"))
             page.keyboard.press("Escape")
             expect(toggle).to_have_attribute("aria-expanded", "false")
+            for width,height in [(320,568),(768,1024),(1024,768)]:
+                page.set_viewport_size({"width":width,"height":height})
+                expect(toggle).to_be_visible()
+                toggle.click()
+                expect(sidebar).to_be_visible()
+                assert sidebar.bounding_box()["width"] <= width
+                workspace.get_by_role("button",name="Close navigation drawer").click()
+                expect(toggle).to_have_attribute("aria-expanded","false")
+            page.set_viewport_size({"width":1440,"height":900})
+            expect(edge).to_be_visible()
             profile.click()
             workspace.locator(".mss-profile-menu").get_by_role("button", name="Sign out").click()
             expect(workspace.get_by_role("heading", name="Sign in to your account")).to_be_visible()
