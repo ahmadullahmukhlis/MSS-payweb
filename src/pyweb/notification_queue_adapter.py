@@ -1,4 +1,6 @@
 import re
+from .orm_tools import sync_call
+from .cache_json_codec import canonical_cache_bytes
 _NAME=re.compile(r"[A-Za-z0-9_.:-]{1,160}")
 def _validate(channels,channel,delivery_id,recipient,message):
     if not isinstance(channel,str) or channel not in channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
@@ -10,11 +12,11 @@ class NotificationJobs:
         queue.register(name,self.deliver)
     def deliver(self,payload):
         if not isinstance(payload,dict) or set(payload)!={"channel","delivery_id","recipient","message"}:raise ValueError("Invalid delivery envelope")
-        data=_validate(self.channels,**payload)
-        return self.channels[data["channel"]](data["delivery_id"],data["recipient"],data["message"])
+        data=validate_delivery(self,**payload)
+        return sync_call(self.channels[data["channel"]],data["delivery_id"],data["recipient"],data["message"])
     def dispatch(self,channel,delivery_id,recipient,message,*,session=None,delay=0):
         if type(delay) is not int or not 0<=delay<=86400*365:raise ValueError("Invalid delivery delay")
-        return self.queue.dispatch(self.name,_validate(self.channels,channel,delivery_id,recipient,message),delay=delay,session=session)
+        return self.queue.dispatch(self.name,validate_delivery(self,channel,delivery_id,recipient,message),delay=delay,session=session)
 
 
     def channel_names(self):
@@ -74,8 +76,8 @@ def validate_delivery(adapter,channel,delivery_id,recipient,message):
     import json
     if not isinstance(channel,str) or channel not in adapter.channels or not isinstance(delivery_id,str) or not _NAME.fullmatch(delivery_id):raise ValueError("Invalid delivery")
     if not isinstance(recipient,str) or not 1<=len(recipient)<=512 or any(ord(c)<32 or ord(c)==127 for c in recipient):raise ValueError("Invalid recipient")
-    raw=json.dumps(message,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
-    if len(raw)>32768:raise ValueError("Message exceeds budget")
+    try:raw=canonical_cache_bytes(message,maximum=32768)
+    except (TypeError,RecursionError,UnicodeError):raise ValueError("Invalid notification message") from None
     return {"channel":channel,"delivery_id":delivery_id,"recipient":recipient,"message":json.loads(raw)}
 
 def validate_entry(adapter,entry):
