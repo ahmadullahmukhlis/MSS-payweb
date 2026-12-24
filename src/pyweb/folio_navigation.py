@@ -64,33 +64,54 @@ class Navigation:
             raise ValueError("Invalid local navigation path")
         return {"name":item.page,"label":item.label,"url":path,"active":item.page==active}
 
-    def menu(self,request,*,active=None):
-        links=[]
-        for item in self.items.values():
-            # A child is not displayed when its parent is hidden.
-            current=item
-            allowed=True
-            while current is not None:
-                if self._link(request,current,active=active) is None:
-                    allowed=False
-                    break
-                current=self.items.get(current.parent)
-            if allowed:
-                links.append(self._link(request,item,active=active))
-        return tuple(row for row in links if row is not None)
+    def _resolved(self,request,active):
+        # Cache only for this rendering operation, never across requests.
+        links={}
+        visible={}
+        def resolve(name):
+            if name in visible:return visible[name]
+            item=self.items[name]
+            if item.parent is not None and not resolve(item.parent):
+                visible[name]=False
+                return False
+            link=self._link(request,item,active=active)
+            visible[name]=link is not None
+            if link is not None:links[name]=link
+            return visible[name]
+        for name in self.items:resolve(name)
+        return links
 
-    def breadcrumbs(self,request,page):
-        if page not in self.items:
-            return ()
+    def _breadcrumbs(self,links,page):
+        if page not in links:return ()
         trail=[]
         current=self.items[page]
         while current is not None:
-            link=self._link(request,current,active=page)
-            if link is None:
-                return ()
-            trail.append(link)
+            trail.append(dict(links[current.page]))
             current=self.items.get(current.parent)
         return tuple(reversed(trail))
+
+    def context(self,request,*,active=None):
+        links=self._resolved(request,active)
+        return {"navigation":tuple(dict(links[name]) for name in self.items if name in links),
+                "breadcrumbs":self._breadcrumbs(links,active)}
+
+    def menu(self,request,*,active=None):
+        return self.context(request,active=active)["navigation"]
+
+    def breadcrumbs(self,request,page):
+        # A standalone breadcrumb lookup should not inspect unrelated pages.
+        if page not in self.items:return ()
+        chain=[]
+        current=self.items[page]
+        while current is not None:
+            chain.append(current)
+            current=self.items.get(current.parent)
+        links={}
+        for item in reversed(chain):
+            link=self._link(request,item,active=page)
+            if link is None:return ()
+            links[item.page]=link
+        return self._breadcrumbs(links,page)
 
 
 def navigation_router(root,items,*,authorize,context=None):
@@ -102,6 +123,5 @@ def navigation_router(root,items,*,authorize,context=None):
         extra={} if context is None else dict(sync_call(context,request,page,params))
         if {"navigation","breadcrumbs"} & extra.keys():
             raise ValueError("Reserved navigation context")
-        return {**extra,"navigation":nav.menu(request,active=page.name),
-                "breadcrumbs":nav.breadcrumbs(request,page.name)}
+        return {**extra,**nav.context(request,active=page.name)}
     return page_router(root,authorize=lambda *a:sync_call(authorize,*a) is True,context=values)

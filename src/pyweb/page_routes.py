@@ -6,6 +6,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from starlette.responses import HTMLResponse
+from .orm_tools import sync_call
 
 STATIC=re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\Z')
 PARAM=re.compile(r'\[([a-zA-Z_][a-zA-Z0-9_]{0,63})\]\Z')
@@ -66,9 +67,9 @@ def page_router(root,*,authorize,context=None):
     def endpoint(page,template):
         def render(request:Request):
             params=dict(request.path_params)
-            if not authorize(request,page,params.copy()):
+            if sync_call(authorize,request,page,params.copy()) is not True:
                 raise HTTPException(404,'Page not found',headers={'Cache-Control':'no-store'})
-            values={} if context is None else dict(context(request,page,params.copy()))
+            values={} if context is None else dict(sync_call(context,request,page,params.copy()))
             if 'params' in values:raise ValueError('params is a reserved page context key')
             return HTMLResponse(template.render(params=params,**values),headers={'Cache-Control':'no-store'})
         return render
