@@ -24,62 +24,82 @@ class AsyncNamedRateLimits(NamedRateLimits):
             raise ValueError("Invalid retry interval")
         self.retry_after = retry_after
 
-    async def decision_async(self, name, identity):
-        limiter, _ = self._get(name)
-        key = scoped_key(name, identity)
+    def _snapshot(self,names):
+        # No await between registry lookup and capturing the selected callbacks.
+        # Configuration changes apply to subsequent requests, not in-flight checks.
         try:
-            decision = await invoke(limiter.allow, key)
-        except Exception:
-            raise HTTPException(503, "Rate limiter unavailable", headers=PRIVATE) from None
-        if type(decision) is not bool:
-            raise HTTPException(503, "Rate limiter unavailable", headers=PRIVATE)
-        return {"allowed": decision, "namespace": name}
+            return tuple((name,*self._get(name)) for name in names)
+        except KeyError:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
 
-    async def require_async(self, name, identity):
+    async def _decision(self,name,limiter,key):
         try:
-            result = await self.decision_async(name, identity)
-        except (ValueError, UnicodeError):
-            raise HTTPException(400, "Invalid rate limit identity", headers=PRIVATE) from None
+            decision=await invoke(limiter.allow,key)
+        except Exception:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
+        if type(decision) is not bool:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE)
+        return {"allowed":decision,"namespace":name}
+
+    async def decision_async(self,name,identity):
+        _,limiter,_=self._snapshot((name,))[0]
+        return await self._decision(name,limiter,scoped_key(name,identity))
+
+    def _require(self,result):
         if not result["allowed"]:
-            raise HTTPException(429, "Rate limit exceeded", headers={
-                **PRIVATE, "Retry-After": str(self.retry_after)})
+            raise HTTPException(429,"Rate limit exceeded",headers={
+                **PRIVATE,"Retry-After":str(self.retry_after)})
         return True
 
-    async def resolve_identity(self, name, request):
-        _, resolver = self._get(name)
+    async def require_async(self,name,identity):
         try:
-            value = await invoke(resolver, request)
-            scoped_key(name, value)
-        except (ValueError, UnicodeError):
-            raise HTTPException(400, "Invalid rate limit identity", headers=PRIVATE) from None
+            result=await self.decision_async(name,identity)
+        except (ValueError,UnicodeError):
+            raise HTTPException(400,"Invalid rate limit identity",headers=PRIVATE) from None
+        return self._require(result)
+
+    async def _identity(self,name,resolver,request):
+        try:
+            value=await invoke(resolver,request)
+            scoped_key(name,value)
+        except (ValueError,UnicodeError):
+            raise HTTPException(400,"Invalid rate limit identity",headers=PRIVATE) from None
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
         return value
 
-    def dependency(self, name):
-        self._get(name)
-        async def check(request: Request):
-            value = await self.resolve_identity(name, request)
-            return await self.require_async(name, value)
-        return check
+    async def resolve_identity(self,name,request):
+        _,_,resolver=self._snapshot((name,))[0]
+        return await self._identity(name,resolver,request)
 
-    def dependencies(self, names):
-        names = self.require_names(names)
-        async def check(request: Request):
-            # Resolve and validate all identities before consuming any permit.
-            identities = [await self.resolve_identity(name, request) for name in names]
-            for name, identity in zip(names, identities):
-                await self.require_async(name, identity)
+    def dependency(self,name):
+        self._get(name)
+        return self.dependencies((name,))
+
+    def dependencies(self,names):
+        names=self.require_names(names)
+        async def check(request:Request):
+            rows=self._snapshot(names)
+            # Resolve every identity before consuming any permit. Preserve each
+            # resolver/limiter pair even if a callback replaces the registry.
+            keys=[scoped_key(name,await self._identity(name,resolver,request))
+                  for name,limiter,resolver in rows]
+            for (name,limiter,_),key in zip(rows,keys):
+                self._require(await self._decision(name,limiter,key))
             return True
         return check
 
-    async def decisions_async(self, identities):
-        if not isinstance(identities, dict):
+    async def decisions_async(self,identities):
+        if not isinstance(identities,dict):
             raise ValueError("Invalid identities")
-        names = self.require_names(list(identities))
-        for name in names:
-            scoped_key(name, identities[name])
-        result = {}
-        for name in names:
-            result[name] = await self.decision_async(name, identities[name])
+        names=self.require_names(list(identities))
+        rows=self._snapshot(names)
+        keys=tuple(scoped_key(name,identities[name]) for name in names)
+        result={}
+        for (name,limiter,_),key in zip(rows,keys):
+            result[name]=await self._decision(name,limiter,key)
         return result
 
     def clone(self):
