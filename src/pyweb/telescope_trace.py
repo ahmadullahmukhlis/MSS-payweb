@@ -2,6 +2,8 @@
 import re
 from sqlalchemy import select
 from .watchers import WatcherEntry
+from .watcher_hooks import ACTIONS
+from .orm_tools import sync_call
 
 class TraceReader:
     def __init__(self, db, authorize):
@@ -12,9 +14,9 @@ class TraceReader:
     def get(self, principal, correlation, *, limit=100, after=0):
         if not isinstance(correlation, str) or not re.fullmatch(r"[a-f0-9]{32}", correlation):
             raise ValueError("Invalid correlation")
-        if type(limit) is not int or not 1 <= limit <= 500 or type(after) is not int or after < 0:
+        if type(limit) is not int or not 1 <= limit <= 500 or type(after) is not int or not 0<=after<2**63:
             raise ValueError("Invalid pagination")
-        if self.authorize(principal, correlation) is not True:
+        if principal is None or sync_call(self.authorize,principal,correlation) is not True:
             raise PermissionError("Trace access denied")
         stmt = (select(WatcherEntry).where(WatcherEntry.correlation == correlation,
                 WatcherEntry.id > after).order_by(WatcherEntry.id).limit(limit + 1))
@@ -77,3 +79,36 @@ def trace_export_ndjson(reader,principal,correlation,**options):
         for event in page['events']: yield json.dumps({'correlation':correlation,**event},separators=(',',':'))+'\n'
         if page['next_after'] is None:return
     raise RuntimeError('Trace export page budget exhausted')
+
+
+def trace_query_page(reader,principal,correlation,*,limit=100,after=0,kinds=None,
+                     outcome=None,minimum_ms=0,start=None,end=None):
+    """Filter at the database before pagination, not after collecting a page."""
+    if not isinstance(reader,TraceReader):
+        raise TypeError("Trace reader required")
+    if not isinstance(correlation,str) or not re.fullmatch(r"[a-f0-9]{32}",correlation):
+        raise ValueError("Invalid correlation")
+    if (type(limit) is not int or not 1<=limit<=500 or type(after) is not int or not 0<=after<2**63
+            or type(minimum_ms) is not int or not 0<=minimum_ms<=3600000
+            or outcome not in (None,"ok","error")):
+        raise ValueError("Invalid trace query")
+    if kinds is not None and (not isinstance(kinds,(list,tuple)) or not 1<=len(kinds)<=len(ACTIONS)
+        or any(not isinstance(k,str) or k not in ACTIONS for k in kinds) or len(set(kinds))!=len(kinds)):
+        raise ValueError("Invalid trace kinds")
+    if (any(v is not None and (type(v) is not int or not 0<=v<2**63) for v in (start,end))
+            or start is not None and end is not None and start>=end):
+        raise ValueError("Invalid trace window")
+    if principal is None or sync_call(reader.authorize,principal,correlation) is not True:
+        raise PermissionError("Trace access denied")
+    stmt=select(WatcherEntry).where(WatcherEntry.correlation==correlation,
+        WatcherEntry.id>after,WatcherEntry.duration_ms>=minimum_ms)
+    if kinds is not None:stmt=stmt.where(WatcherEntry.kind.in_(tuple(kinds)))
+    if outcome is not None:stmt=stmt.where(WatcherEntry.outcome==outcome)
+    if start is not None:stmt=stmt.where(WatcherEntry.recorded>=start)
+    if end is not None:stmt=stmt.where(WatcherEntry.recorded<end)
+    with reader.db.transaction() as s:
+        rows=list(s.scalars(stmt.order_by(WatcherEntry.id).limit(limit+1)))
+        events=[{key:getattr(row,key) for key in ("id","kind","action","outcome","duration_ms",
+            "status","count","recorded")} for row in rows[:limit]]
+    return {"correlation":correlation,"events":events,
+            "next_after":events[-1]["id"] if len(rows)>limit else None}
