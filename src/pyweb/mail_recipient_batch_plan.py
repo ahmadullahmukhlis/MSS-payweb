@@ -186,3 +186,39 @@ def recipient_batch_budget(recipients,*,size=50,batches=100,maximum=10000):
 def recipient_checkpoint_report(recipients,checkpoint,*,maximum=10000):
     state=recipient_validate_checkpoint(recipients,checkpoint,maximum=maximum)
     return {**state,"remaining":state["total"]-state["offset"],"complete":state["total"]==state["offset"]}
+
+
+async def recipient_async_dispatch_batches(recipients,*,authorize,dispatch,size=50,
+                                           maximum=10000,checkpoint=None,on_checkpoint=None):
+    """Authorize every pending recipient before dispatching any batch.
+
+    A checkpoint records successful callback returns, not confirmed email
+    delivery. A failed or cancelled dispatch is never automatically retried.
+    """
+    import inspect
+    if not callable(authorize) or not callable(dispatch) or on_checkpoint is not None and not callable(on_checkpoint):
+        raise TypeError("Expected asynchronous dispatch policy")
+    rows=recipient_inventory(recipients,maximum=maximum)
+    state=(recipient_checkpoint(rows,maximum=maximum) if checkpoint is None else
+           recipient_validate_checkpoint(rows,checkpoint,maximum=maximum))
+    batches=recipient_batch_resume(rows,state["offset"],size=size,maximum=maximum)
+
+    async def invoke(callback,*args):
+        result=callback(*args)
+        return await result if inspect.isawaitable(result) else result
+
+    for batch in batches:
+        for address in batch:
+            decision=await invoke(authorize,address)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean authorization")
+            if not decision:
+                raise PermissionError("Recipient denied")
+
+    results=[]
+    for batch in batches:
+        results.append(await invoke(dispatch,batch))
+        state=recipient_checkpoint_advance(rows,state,len(batch),maximum=maximum)
+        if on_checkpoint is not None:
+            await invoke(on_checkpoint,dict(state))
+    return {"results":tuple(results),"checkpoint":dict(state)}
