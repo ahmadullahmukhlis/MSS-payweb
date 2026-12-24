@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+from sqlalchemy import select
 
 @dataclass(frozen=True)
 class FlashChange:
@@ -111,3 +112,76 @@ class TransactionalFlash(SessionFlash):
             if row is None or s.get(FlashEntry,b) is not None:return False
             s.add(FlashEntry(key=b,session_id=sid,value=row.value))
             return True
+
+
+@dataclass(frozen=True)
+class FlashStateChange:
+    name:str
+    exists:bool
+    expected:object=None
+    value:object=None
+    remove:bool=False
+
+
+class ConditionalFlash(TransactionalFlash):
+    """Mix missing-key insertion with existing-value updates/deletions."""
+    def state_plan(self,changes):
+        if not isinstance(changes,(tuple,list)) or not 1<=len(changes)<=32:
+            raise ValueError("Invalid state changes")
+        if any(not isinstance(c,FlashStateChange) or type(c.exists) is not bool or
+                type(c.remove) is not bool or not c.exists and (c.remove or c.expected is not None)
+                or c.remove and c.value is not None for c in changes):
+            raise ValueError("Invalid flash state transition")
+        self._selection([c.name for c in changes])
+        result=[];total=0
+        for change in changes:
+            expected=self._encode_value(change.expected) if change.exists else None
+            replacement=None if change.remove else self._encode_value(change.value)
+            total+=sum(len(v.encode("utf-8")) for v in (expected,replacement) if v is not None)
+            if total>32768:raise ValueError("Flash state budget exceeded")
+            result.append((change.name,change.exists,
+                self._decode_value(expected) if change.exists else None,replacement))
+        return tuple(result)
+
+    def _state_rows(self,session,sid,plan):
+        keys={name:self._key(sid,name) for name,_,_,_ in plan}
+        rows={row.key:row for row in session.scalars(
+            select(FlashEntry).where(
+                FlashEntry.session_id==sid,FlashEntry.key.in_(keys.values())))}
+        total=0;result=[]
+        for name,exists,expected,replacement in plan:
+            row=rows.get(keys[name])
+            if row is not None:
+                total+=len(row.value.encode("utf-8"))
+                if total>32768:raise ValueError("Flash snapshot exceeds budget")
+            value=None if row is None else self._decode_value(row.value)
+            matches=(row is not None)==exists and (not exists or json_equal(value,expected))
+            result.append((name,keys[name],row,matches,replacement))
+        return result
+
+    def preview_states(self,request,changes):
+        plan=self.state_plan(changes)
+        with self.sessions.db.transaction() as session:
+            sid=self._session(session,request)
+            rows=self._state_rows(session,sid,plan)
+            return {"ready":all(r[3] for r in rows),
+                    "changes":tuple({"name":name,"present":row is not None,"matches":matches}
+                          for name,_,row,matches,_ in rows)}
+
+    def compare_states(self,request,changes):
+        plan=self.state_plan(changes)
+        with self.sessions.db.transaction() as session:
+            sid=self._session(session,request,write=True)
+            rows=self._state_rows(session,sid,plan)
+            if not all(r[3] for r in rows):return False
+            for name,key,row,matches,replacement in rows:
+                if row is None:
+                    session.add(FlashEntry(key=key,session_id=sid,value=replacement))
+                elif replacement is None:session.delete(row)
+                else:row.value=replacement
+            return True
+
+    def require_states(self,request,changes):
+        if not self.compare_states(request,changes):
+            raise HTTPException(409,"Flash state changed",headers={"Cache-Control":"no-store"})
+        return True
