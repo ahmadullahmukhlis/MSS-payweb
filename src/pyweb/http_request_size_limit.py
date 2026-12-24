@@ -114,10 +114,15 @@ def validate_intake_timeout(timeout):
 async def admit_body(app,scope,receive,send,*,max_bytes,max_messages,timeout):
     import asyncio
     private={"Cache-Control":"no-store"}
+    timer=asyncio.timeout(validate_intake_timeout(timeout))
     try:
-        async with asyncio.timeout(timeout):
+        async with timer:
             body=await read_checked_body(scope,receive,max_bytes=max_bytes,max_messages=max_messages)
+        if timer.expired():
+            raise TimeoutError("Request body intake timed out")
     except TimeoutError:
+        if not timer.expired():
+            raise
         return await JSONResponse({"detail":"Request body intake timed out"},status_code=408,headers=private)(scope,receive,send)
     except OverflowError:
         return await JSONResponse({"detail":"Request body too large"},status_code=413,headers=private)(scope,receive,send)
