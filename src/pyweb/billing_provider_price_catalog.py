@@ -84,7 +84,7 @@ def catalog_digest(snapshot):
 def catalog_require_digest(catalog,plans,expected):
     import hmac
     snapshot=catalog_snapshot(catalog,plans)
-    if not isinstance(expected,str) or len(expected)!=64 or not hmac.compare_digest(catalog_digest(snapshot),expected):raise RuntimeError("Price catalog changed")
+    if not isinstance(expected,str) or len(expected)!=64 or not expected.isascii() or not hmac.compare_digest(catalog_digest(snapshot),expected):raise RuntimeError("Price catalog changed")
     return snapshot
 
 def catalog_authorized_gate(catalog,expected,*,actor,authorize):
@@ -101,3 +101,44 @@ def catalog_release_check(catalog,expected,callback):
 def catalog_public_prices(catalog,expected):
     report=catalog_require(catalog,expected)
     return tuple({"plan":plan,**row} for plan,row in report["prices"].items())
+
+
+def detailed_catalog_snapshot(catalog,plans,*,actor,authorize):
+    """Read each distinct configured price once; require explicit cadence.
+
+    This is a read-only snapshot. It cannot reserve or lock a Stripe price.
+    """
+    from .orm_tools import sync_call
+    from .billing_advanced import BillingError
+    if not isinstance(catalog,PriceCatalog):
+        raise TypeError("Price catalog required")
+    names=catalog.plan_selection(plans)
+    if not names:raise ValueError("Empty catalog selection")
+    identities={plan:catalog.price_identity(plan) for plan in names}
+    if actor is None or not callable(authorize) or any(
+        sync_call(authorize,actor,plan) is not True for plan in names):
+        raise PermissionError("Catalog inspection denied")
+    records={}
+    for identity in dict.fromkeys(identities.values()):
+        response=catalog.checkout.client.get("https://api.stripe.com/v1/prices/"+identity,
+            auth=(catalog.checkout.secret,""),follow_redirects=False,timeout=20)
+        response.raise_for_status()
+        row=response.json()
+        if not isinstance(row,dict) or row.get("id")!=identity or row.get("active") is not True:
+            raise BillingError("Invalid provider price")
+        amount,currency,kind=row.get("unit_amount"),row.get("currency"),row.get("type")
+        if (type(amount) is not int or not 0<=amount<=10**15 or not isinstance(currency,str)
+            or not re.fullmatch(r"[a-z]{3}",currency) or kind not in ("one_time","recurring")
+            or row.get("billing_scheme")!="per_unit"):
+            raise BillingError("Unsupported provider price")
+        recurring=row.get("recurring")
+        interval=count=usage=None
+        if kind=="recurring":
+            if not isinstance(recurring,dict):raise BillingError("Invalid recurring price")
+            interval,count,usage=(recurring.get(k) for k in ("interval","interval_count","usage_type"))
+            if interval not in ("day","week","month","year") or type(count) is not int or not 1<=count<=365 or usage not in ("licensed","metered"):
+                raise BillingError("Invalid recurring cadence")
+        elif recurring is not None:raise BillingError("Unexpected recurring settings")
+        records[identity]={"price_id":identity,"currency":currency,"amount_minor":amount,
+            "type":kind,"interval":interval,"interval_count":count,"usage_type":usage}
+    return {plan:dict(records[identity]) for plan,identity in identities.items()}
