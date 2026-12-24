@@ -1,0 +1,8 @@
+<script setup>
+import {ref,onMounted,onBeforeUnmount,watch} from 'vue';
+const props=defineProps({config:{type:Object,required:true},density:{type:String,default:'xs'}});
+const emit=defineEmits(['load-error']);const host=ref(null);let node,active=true;
+onMounted(async()=>{try{const url='/components/resource-page.js';await import(/* @vite-ignore */ url);if(!active)return;await customElements.whenDefined('mss-resource-page');if(!active)return;node=document.createElement('mss-resource-page');node.dataset.density=props.density;node.configure(props.config);host.value.append(node);}catch(error){if(active)emit('load-error',error);}});
+watch(()=>[props.config,props.density],()=>{if(node){node.dataset.density=props.density;node.configure(props.config);}});
+onBeforeUnmount(()=>{active=false;node?.remove();});
+</script><template><div ref="host"></div></template>

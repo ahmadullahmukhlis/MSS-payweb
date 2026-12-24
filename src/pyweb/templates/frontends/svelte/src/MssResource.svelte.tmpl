@@ -1,0 +1,9 @@
+<script>
+import {onMount} from 'svelte';
+export let config;
+export let density='xs';
+export let onError=()=>{};
+let host,node;
+onMount(()=>{let active=true;(async()=>{try{const url='/components/resource-page.js';await import(/* @vite-ignore */ url);if(!active)return;await customElements.whenDefined('mss-resource-page');if(!active)return;node=document.createElement('mss-resource-page');node.dataset.density=density;node.configure(config);host.append(node);}catch(error){if(active)onError(error);}})();return()=>{active=false;node?.remove();};});
+$: if(node){node.dataset.density=density;node.configure(config);}
+</script><div bind:this={host}></div>

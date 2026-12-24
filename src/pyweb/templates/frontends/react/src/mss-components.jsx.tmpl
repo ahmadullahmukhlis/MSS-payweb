@@ -1,0 +1,11 @@
+import {useEffect,useRef,useState} from 'react';
+export function MssResource({config,density='xs',onError}){
+ const host=useRef(null),element=useRef(null),latest=useRef({config,density,onError});
+ latest.current={config,density,onError};
+ useEffect(()=>{let active=true;const container=host.current;
+ (async()=>{try{const url='/components/resource-page.js';await import(/* @vite-ignore */ /* webpackIgnore: true */ url);if(!active)return;await customElements.whenDefined('mss-resource-page');if(!active)return;const node=document.createElement('mss-resource-page');node.dataset.density=latest.current.density;node.configure(latest.current.config);container.append(node);element.current=node;}catch(e){if(active)latest.current.onError?.(e);}})();
+ return()=>{active=false;element.current?.remove();element.current=null;};},[]);
+ useEffect(()=>{if(element.current){element.current.dataset.density=density;element.current.configure(config);}},[config,density]);
+ return <div ref={host}/>;
+}
+export function MssWorkspace(){const host=useRef(null);useEffect(()=>{const node=document.createElement('mss-workspace');host.current.append(node);return()=>node.remove();},[]);return <div ref={host}/>;}
