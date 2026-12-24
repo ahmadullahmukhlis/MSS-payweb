@@ -47,7 +47,7 @@ export function repeaterField(input,field,initial){
  function draw(){body.replaceChildren();rows.forEach((row,index)=>{const card=el('div');card.className='dfb-repeater-row';const title=el('div');title.className='dfb-repeater-heading';const remove=button('Remove row',()=>{rows.splice(index,1);draw();emit();});remove.disabled=disabled||rows.length<=min;title.append(el('strong','Record '+(index+1)),remove);card.append(title);const grid=el('div');grid.className='dfb-repeater-grid';
   for(const f of schema){const key=f.key??f.name;if(!key)continue;const label=el('label',f.label||key);let control;
    if(f.type==='select'){control=el('select');control.append(new Option('Select…',''));for(const o of f.options||[])control.append(new Option(String(o.label),String(o.value)));}else{control=el('input');control.type=['text','number','date','email','checkbox'].includes(f.type)?f.type:'text';}
-   if(control.type==='checkbox')control.checked=!!row[key];else control.value=row[key]??'';control.disabled=disabled||!!f.disabled;control.required=!!f.required;control.oninput=()=>{row[key]=control.type==='checkbox'?control.checked:control.type==='number'&&control.value!==''?control.valueAsNumber:control.value;emit();};label.append(control);grid.append(label);}
+   if(control.type==='checkbox')control.checked=!!row[key];else control.value=row[key]??'';control.disabled=disabled||!!f.disabled;control.required=!!f.required;for(const prop of ['min','max','minLength','maxLength'])if(f[prop]!=null)control[prop]=f[prop];control.oninput=()=>{row[key]=control.type==='checkbox'?control.checked:control.type==='number'&&control.value!==''?control.valueAsNumber:control.value;emit();};label.append(control);grid.append(label);}
   card.append(grid);body.append(card);});add.disabled=disabled||rows.length>=max;}
  root.append(input,body,add);draw();input.value=JSON.stringify(rows);input.defaultValue=input.value;queueMicrotask(()=>{emit();input.form?.addEventListener('reset',()=>queueMicrotask(()=>{rows=seed();draw();emit();}));});
  return {root,read:()=>rows.map(r=>({...r})),sync:value=>{if(disabled!==value){disabled=value;draw();}}};
@@ -60,14 +60,15 @@ export function multiSelectField(select,field,initial){
   if(disabled||!root.isConnected)return;
   if(!remote){const query=search.value.toLowerCase();for(const o of select.options)o.hidden=!o.selected&&!o.text.toLowerCase().includes(query);return;}
   controller?.abort();controller=new AbortController();const seq=++epoch;more.disabled=true;status.textContent='Loading…';const next=reset?1:page+1;
-  try{const result=await field.lookupSource({search:search.value,page:next,page_size:25},controller.signal);if(seq!==epoch||!root.isConnected)return;
+  try{const result=await field.lookupSource({search:search.value,page:next,page_size:25,selected_ids:[...selected].join(',')},controller.signal);if(seq!==epoch||!root.isConnected)return;
    if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Invalid options response');
+   if(Array.isArray(result.selected_items)){const verified=new Set(result.selected_items.map(item=>String(item.value)));for(const item of result.selected_items){const option=Array.from(select.options).find(o=>o.value===String(item.value));if(option)option.text=String(item.label);}select.setCustomValidity([...selected].some(id=>!verified.has(id))?'One or more selected records are unavailable.':'');}
    if(reset)for(const option of Array.from(select.options))if(!selected.has(option.value))option.remove();
    for(const item of result.data){const id=String(item.value);let option=Array.from(select.options).find(o=>o.value===id);if(!option){option=new Option(String(item.label),id);select.append(option);}option.text=String(item.label);option.selected=selected.has(id);}
    page=next;status.textContent=result.total+' results';more.disabled=page*25>=result.total;
   }catch(e){if(seq===epoch&&root.isConnected&&e.name!=='AbortError'){status.textContent=e.message;more.disabled=false;}}
  }
- select.addEventListener('change',()=>{selected=new Set(Array.from(select.selectedOptions,o=>o.value));});
+ select.addEventListener('change',()=>{selected=new Set(Array.from(select.selectedOptions,o=>o.value));const max=Number(field.maxItems)||100;select.setCustomValidity(selected.size>max?'Select at most '+max+' records.':'');if(remote)load(true);});
  search.oninput=()=>{clearTimeout(timer);controller?.abort();epoch++;timer=setTimeout(()=>load(true),250);};
  queueMicrotask(()=>{if(root.isConnected){load(true);select.form?.addEventListener('reset',()=>queueMicrotask(()=>{selected=new Set(ids);search.value='';for(const o of select.options)o.selected=selected.has(o.value);load(true);}));}});
  return {root,sync:value=>{const was=disabled;disabled=value;search.disabled=value;if(value){controller?.abort();epoch++;more.disabled=true;}else if(was)load(true);}};
