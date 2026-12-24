@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 from copy import deepcopy
+from .mongo_bson_values import scalar,stored_version
 
 def _key(value):
     if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",value):
@@ -50,9 +51,8 @@ class Documents:
         if not isinstance(identity,str) or not identity.startswith(prefix):
             raise ValueError("Invalid stored identity")
         identity=_key(identity[len(prefix):])
-        if type(version) is not int or not 0<=version<2**53:
-            raise ValueError("Invalid stored version")
-        values={f:row[f] for f in self.fields if f in row}
+        version=stored_version(version)
+        values={f:scalar(row[f]) for f in self.fields if f in row}
         if values:values=_fields(values,self.fields)
         return {"id":identity,"version":version,**values}
 
