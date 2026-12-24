@@ -162,3 +162,77 @@ def schedule_plan_admission_report(items,*,maximum_advance,maximum_delay):
     if any(type(v) is not int or v<0 for v in (maximum_advance,maximum_delay)):raise ValueError('Invalid limits')
     denied=tuple(r['id'] for r in rows if not -maximum_advance<=r['available']-r['expected']<=maximum_delay)
     return {**schedule_plan_summary(items),'denied':denied,'ready':not denied,'total_shift':schedule_plan_shift_total(items)}
+
+
+def schedule_snapshot(queue,items,*,actor,authorize):
+    """Read eligible job metadata in one query; the policy receives no payload."""
+    from sqlalchemy import select
+    from .orm_tools import sync_call
+    from types import MappingProxyType
+    rows=validate_batch(items)
+    if actor is None or not callable(authorize):raise PermissionError("Schedule denied")
+    with queue.db.transaction() as s:
+        found={row["id"]:dict(row) for row in s.execute(
+            select(Job.id,Job.name,Job.available,Job.attempts).where(
+                Job.id.in_([i for i,t in rows]),Job.state=="pending",
+                Job.group_id.is_(None),Job.lease_token.is_(None),
+                Job.lease_until.is_(None))).mappings()}
+    if len(found)!=len(rows):raise LookupError("Schedule selection unavailable")
+    plan=[]
+    for identity,target in rows:
+        row=found[identity]
+        validate_schedule(identity,row["available"])
+        if type(row["attempts"]) is not int or row["attempts"]<0:raise ValueError("Invalid job attempt")
+        proposal={**row,"target":target}
+        if sync_call(authorize,actor,MappingProxyType(proposal)) is not True:
+            raise PermissionError("Schedule denied")
+        plan.append(proposal)
+    return tuple(plan)
+
+
+def schedule_snapshot_digest(plan):
+    import hashlib,json
+    if not isinstance(plan,(tuple,list)) or not 1<=len(plan)<=100:
+        raise ValueError("Invalid snapshot")
+    rows=[]
+    for row in plan:
+        if not isinstance(row,dict) or set(row)!={"id","name","available","attempts","target"}:
+            raise ValueError("Invalid snapshot row")
+        validate_schedule(row["id"],row["available"])
+        validate_schedule(row["id"],row["target"])
+        if (not isinstance(row["name"],str) or not 1<=len(row["name"])<=200
+                or type(row["attempts"]) is not int or row["attempts"]<0):
+            raise ValueError("Invalid snapshot row")
+        rows.append(dict(row))
+    if len({r["id"] for r in rows})!=len(rows):raise ValueError("Duplicate job")
+    return hashlib.sha256(json.dumps(rows,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def schedule_snapshot_preview(queue,items,*,actor,authorize):
+    plan=schedule_snapshot(queue,items,actor=actor,authorize=authorize)
+    return {"plan":plan,"digest":schedule_snapshot_digest(plan)}
+
+
+def schedule_snapshot_apply(queue,items,*,actor,authorize,expected):
+    """Confirm the current snapshot and use one conditional update per target.
+
+    A changed selected job rolls back the entire batch. This does not authorize
+    or inspect job payloads; policy decisions must use the projected metadata.
+    """
+    import hmac,re
+    from sqlalchemy import tuple_
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):
+        raise ValueError("Invalid confirmation digest")
+    preview=schedule_snapshot_preview(queue,items,actor=actor,authorize=authorize)
+    if not hmac.compare_digest(expected,preview["digest"]):raise RuntimeError("Schedule changed")
+    groups={}
+    for row in preview["plan"]:
+        groups.setdefault(row["target"],[]).append((row["id"],row["name"],row["available"],row["attempts"]))
+    with queue.db.transaction() as s:
+        for target,keys in groups.items():
+            stmt=update(Job).where(Job.state=="pending",Job.group_id.is_(None),
+                Job.lease_until.is_(None),Job.lease_token.is_(None),
+                tuple_(Job.id,Job.name,Job.available,Job.attempts).in_(keys)).values(available=target)
+            if s.execute(stmt.execution_options(synchronize_session=False)).rowcount!=len(keys):
+                raise RuntimeError("Schedule changed")
+    return tuple(row["id"] for row in preview["plan"])
