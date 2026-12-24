@@ -2,7 +2,7 @@
 from types import MappingProxyType
 import re
 
-from sqlalchemy import String, Text, select, delete
+from sqlalchemy import String, Text, select, delete, update
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 from .localization import Translator, _PARAMETER
@@ -90,11 +90,12 @@ class DatabaseTranslations:
         if len(rows)>self.max_entries:
             raise ValueError("Translation override budget exceeded")
         total=0
+        base_catalogs={name:dict(values) for name,values in catalogs.items()}
         for name,key,message in rows:
             # Revalidate against the current base catalog. A stale override
             # must not silently resurrect a removed key or broken placeholder.
             candidates=tuple(dict.fromkeys((name,name.split("-")[0],self.translator.fallback)))
-            original=next((catalogs[n][key] for n in candidates if n in catalogs and key in catalogs[n]),None)
+            original=next((base_catalogs[n][key] for n in candidates if n in base_catalogs and key in base_catalogs[n]),None)
             if original is None or set(_PARAMETER.findall(original))!=set(_PARAMETER.findall(message)):
                 raise ValueError("Stale translation override")
             size=len(message.encode("utf-8"))
@@ -103,3 +104,71 @@ class DatabaseTranslations:
                 raise ValueError("Translation override budget exceeded")
             catalogs[name][key]=message
         return LocaleSnapshot(catalogs,self.translator.fallback)
+
+
+    def inventory(self,locale,keys,*,actor,authorize):
+        locale=self.translator._locale(locale)
+        if not isinstance(keys,(tuple,list)) or not 1<=len(keys)<=100:
+            raise ValueError("Invalid override inventory")
+        keys=tuple(_key(key) for key in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate override key")
+        for key in keys:self._authorize(actor,authorize,locale,key,"read")
+        with self.db.transaction() as session:
+            rows=session.execute(select(TranslationOverride.key,TranslationOverride.message)
+                .where(TranslationOverride.locale==locale,TranslationOverride.key.in_(keys)))
+            found=dict(rows.all())
+        return {key:found.get(key) for key in keys}
+
+    def compare_many(self,locale,changes,*,actor,authorize):
+        """Apply all expected/replacement pairs or roll back on conflict.
+
+        None means absent or remove. The reference catalog is a file snapshot,
+        not a transaction shared with the database. SQLite/PostgreSQL only.
+        """
+        locale=self.translator._locale(locale)
+        if not isinstance(changes,dict) or not 1<=len(changes)<=100:
+            raise ValueError("Invalid override transitions")
+        reference=self.translator.effective_catalog(locale)
+        plan=[]
+        for key,pair in changes.items():
+            _key(key)
+            if not isinstance(pair,(tuple,list)) or len(pair)!=2:
+                raise ValueError("Expected old and new message")
+            expected,replacement=pair
+            if expected is None and replacement is None:
+                raise ValueError("Empty override transition")
+            for value in pair:
+                if value is not None and (not isinstance(value,str)
+                    or len(value)>self.max_message_bytes or len(value.encode("utf-8"))>self.max_message_bytes):
+                    raise ValueError("Invalid translation message")
+            if replacement is not None and (key not in reference or
+                    set(_PARAMETER.findall(replacement))!=set(_PARAMETER.findall(reference[key]))):
+                raise ValueError("Invalid translation replacement")
+            plan.append((key,expected,replacement))
+        for key,_,replacement in plan:
+            self._authorize(actor,authorize,locale,key,"remove" if replacement is None else "set")
+        table=TranslationOverride.__table__
+        with self.db.transaction() as session:
+            dialect=session.get_bind(mapper=TranslationOverride).dialect.name
+            if dialect=="sqlite":
+                from sqlalchemy.dialects.sqlite import insert
+            elif dialect=="postgresql":
+                from sqlalchemy.dialects.postgresql import insert
+            else:
+                raise ValueError("Unsupported override database")
+            for key,expected,replacement in sorted(plan):
+                criteria=(table.c.locale==locale,table.c.key==key)
+                if expected is None:
+                    stmt=insert(table).values(locale=locale,key=key,message=replacement).on_conflict_do_nothing(
+                        index_elements=[table.c.locale,table.c.key])
+                elif replacement is None:
+                    stmt=delete(table).where(*criteria,table.c.message==expected)
+                else:
+                    stmt=update(table).where(*criteria,table.c.message==expected).values(message=replacement)
+                if session.execute(stmt).rowcount!=1:
+                    raise OverrideConflict("Translation override changed")
+        return len(plan)
+
+
+class OverrideConflict(RuntimeError):
+    """A compare-and-set transition did not match stored state."""
