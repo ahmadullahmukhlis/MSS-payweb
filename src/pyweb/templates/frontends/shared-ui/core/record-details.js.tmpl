@@ -27,9 +27,9 @@ export function detailTabs(record,labels={}){
  return tabs;
 }
 export class RecordDetails {
- constructor(host){this.host=host;this.row=null;this.active='general';this.panel=null;this.trigger=null;this.rows=[];this.serial=0;}
+ constructor(host){this.host=host;this.row=null;this.active='general';this.panel=null;this.trigger=null;this.rows=[];}
  get config(){return this.host.config||{};}
- get enabled(){return this.config.showDetails===true||this.host.getAttribute('show-details')==='true';}
+ get enabled(){return typeof this.config.showDetails==='boolean'?this.config.showDetails:this.host.getAttribute('show-details')==='true';}
  get mode(){return (this.config.detailMode||this.host.getAttribute('detail-mode'))==='sidebar'?'sidebar':'below';}
  key(row){const key=this.config.rowKey||'id';return typeof key==='function'?key(row):row?.[key];}
  same(a,b){const x=this.key(a),y=this.key(b);return x!=null&&y!=null?x===y:a===b;}
@@ -50,7 +50,7 @@ export class RecordDetails {
   if(!this.row)return;
   const match=this.rows.find(item=>this.same(item.row,this.row));
   if(!match){this.close(false);return;}
-  this.row=match.row;this.trigger=match.trigger;this.paint();
+  if(this.row!==match.row)this.extra=null;this.row=match.row;this.trigger=match.trigger;this.paint();
  }
  open(row,trigger){if(!this.enabled)return;this.row=row;this.trigger=trigger;this.active='general';this.extra=null;this.paint();this.host.dispatchEvent(new CustomEvent('mss-detail-open',{detail:row,bubbles:true}));}
  update(row,details,replace=false){if(!this.row||!this.same(this.row,row)||!object(details))return;this.extra={details,replace};this.paint();}
@@ -66,7 +66,7 @@ export class RecordDetails {
   const drawer=this.mode==='sidebar';
   if(!this.panel||this.panel.tagName!==(drawer?'DIALOG':'SECTION')||!this.panel.isConnected){
    this.panel?.remove();this.panel=el(drawer?'dialog':'section');this.panel.className='mss-record-details '+(drawer?'mss-record-drawer':'mss-record-below');
-   if(drawer){this.panel.addEventListener('cancel',e=>{e.preventDefault();this.close();});this.panel.addEventListener('click',e=>{if(e.target===this.panel)this.close();});}
+   if(drawer){this.panel.addEventListener('cancel',e=>{e.preventDefault();this.close();});this.panel.addEventListener('click',e=>{if(e.target===this.panel){const r=this.panel.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)this.close();}});}
    this.host.append(this.panel);
   }
   const panel=this.panel,header=el('div');header.className='mss-record-details-header';const title=el('h3',this.config.detailTitle||'Record Details');title.id='mss-detail-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));panel.setAttribute('aria-labelledby',title.id);
