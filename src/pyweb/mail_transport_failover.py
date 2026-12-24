@@ -18,7 +18,7 @@ def transport_order(transports,order=None):
     if isinstance(order,(str,bytes)):
         raise ValueError("Invalid transport order")
     names=tuple(transports) if order is None else tuple(islice(order,17))
-    if not names or len(names)>16 or len(set(names))!=len(names) or any(not isinstance(n,str) or n not in transports for n in names):raise ValueError("Invalid transport order")
+    if not names or len(names)>16 or any(not isinstance(n,str) or n not in transports for n in names) or len(set(names))!=len(names):raise ValueError("Invalid transport order")
     return names
 
 def failover_plan(transports,order=None):
@@ -100,8 +100,16 @@ async def send_async_failover(transports,message,*,order=None,timeout=30):
 
 
 def async_failover_sender(transports,*,order=None,timeout=30):
+    import math
+    if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300:
+        raise ValueError("Invalid submission timeout")
     registry=transport_registry(transports)
     names=transport_order(registry,order)
     async def send(message):
         return require_submission(await send_async_failover(registry,message,order=names,timeout=timeout))
     return send
+
+
+async def send_failover_async(transports,message,*,order=None,timeout=30):
+    """Compatibility entry point preserving ambiguous submission protection."""
+    return await send_async_failover(transports,message,order=order,timeout=timeout)
