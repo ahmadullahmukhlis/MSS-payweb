@@ -50,7 +50,11 @@ class AsyncServiceHttp:
         return opened()
 
     async def get_bytes(self,path,**options):
-        async with self.stream(path,**options) as (_,chunks):return b''.join([chunk async for chunk in chunks])
+        body=bytearray()
+        async with self.stream(path,**options) as (_,chunks):
+            async for chunk in chunks:
+                body.extend(chunk)
+        return bytes(body)
 
     async def get_json(self,path,**options):
         def pairs(rows):
@@ -72,5 +76,35 @@ class AsyncServiceHttp:
         async with asyncio.TaskGroup() as group:tasks={p:group.create_task(get(p)) for p in rows}
         return {p:t.result() for p,t in tasks.items()}
 
+    async def __aenter__(self):
+        if self.client.is_closed:
+            raise RuntimeError("HTTP client closed")
+        return self
+
+    async def __aexit__(self,exc_type,exc,tb):
+        await self.close()
+
+    def without_headers(self,*names):
+        import re
+        if len(names)>128 or any(not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_|~-]{1,128}",name) for name in names):
+            raise ValueError("Invalid header selection")
+        headers=httpx.Headers(self.headers)
+        for name in names:
+            if name in headers:
+                del headers[name]
+        return AsyncServiceHttp(self.base,client=self.client,headers=headers,timeout=self.timeout_seconds)
+
+    def accept_json(self):
+        return self.with_headers({"Accept":"application/json"})
+
+    def accept_text(self):
+        return self.with_headers({"Accept":"text/plain"})
+
+    async def get_text(self,path,*,encoding="utf-8",**options):
+        if encoding not in ("utf-8","ascii","latin-1"):
+            raise ValueError("Unsupported text encoding")
+        return (await self.get_bytes(path,**options)).decode(encoding,errors="strict")
+
     async def close(self):
-        if self.owned:await self.client.aclose()
+        if self.owned and not self.client.is_closed:
+            await self.client.aclose()
