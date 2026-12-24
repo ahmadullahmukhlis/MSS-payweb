@@ -5,6 +5,16 @@ from collections.abc import Mapping
 
 _UNSET=object()
 
+
+class _Override:
+    """Shared lease invalidated in every copied context when using() exits."""
+    def __init__(self,service):
+        self.service=service
+
+    def close(self):
+        self.service=_UNSET
+
+
 class ServiceFacade:
     def __init__(self,container,key,*,methods):
         from .container import Container
@@ -23,14 +33,21 @@ class ServiceFacade:
         return isinstance(name,str) and name in self._methods
 
     def bound(self):
-        return self.overridden() or self.container.bound(self.key)
+        lease=self._override.get()
+        return self.container.bound(self.key) if lease is _UNSET else lease.service is not _UNSET
 
     def overridden(self):
-        return self._override.get() is not _UNSET
+        lease=self._override.get()
+        return lease is not _UNSET and lease.service is not _UNSET
 
     def resolve(self):
         value=self._override.get()
-        return self.container.resolve(self.key) if value is _UNSET else value
+        if value is _UNSET:
+            return self.container.resolve(self.key)
+        service=value.service
+        if service is _UNSET:
+            raise RuntimeError("Facade override scope has expired")
+        return service
 
     def method(self,name):
         if not self.supports(name): raise AttributeError('Method is not exposed')
@@ -51,9 +68,12 @@ class ServiceFacade:
     def using(self,service):
         if any(not callable(getattr(service,name,None)) for name in self._methods):
             raise TypeError('Invalid facade override')
-        token=self._override.set(service)
+        lease=_Override(service)
+        token=self._override.set(lease)
         try: yield self
-        finally: self._override.reset(token)
+        finally:
+            lease.close()
+            self._override.reset(token)
 
     @contextmanager
     def without_override(self):
