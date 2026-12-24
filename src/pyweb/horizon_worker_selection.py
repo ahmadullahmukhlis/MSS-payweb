@@ -2,23 +2,27 @@
 import time,re
 from sqlalchemy import select
 from .queue_supervision import Worker
+from .orm_tools import sync_call
 def worker_selection(db,actor,identities,authorize,*,now=None):
     if not callable(authorize):raise TypeError("Explicit worker policy required")
     if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i) for i in identities) or len(set(identities))!=len(identities):
         raise ValueError("Invalid worker selection")
-    if actor is None or any(authorize(actor,i) is not True for i in identities):raise PermissionError("Worker selection denied")
+    if actor is None or any(sync_call(authorize,actor,i) is not True for i in identities):raise PermissionError("Worker selection denied")
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     with db.transaction() as s:
-        rows=list(s.scalars(select(Worker).where(Worker.id.in_(identities))))
-        result={r.id:{"id":r.id,"state":"stale" if r.state!="stopped" and r.expires<=stamp else r.state,"pause_requested":r.paused,"last_seen":r.seen,"expires":r.expires} for r in rows}
+        rows=s.execute(select(Worker.id,Worker.state,Worker.paused,Worker.seen,Worker.expires)
+                       .where(Worker.id.in_(identities))).all()
+    result={identity:{"id":identity,"state":"stale" if state!="stopped" and expires<=stamp else state,
+                      "pause_requested":paused,"last_seen":seen,"expires":expires}
+            for identity,state,paused,seen,expires in rows}
     return {"workers":[result[i] for i in identities if i in result],"missing":[i for i in identities if i not in result]}
 
 def selection_validate(report):
     if not isinstance(report,dict) or set(report)!={'workers','missing'} or not isinstance(report['workers'],list) or not isinstance(report['missing'],list) or len(report['workers'])+len(report['missing'])>100:raise ValueError('Invalid worker report')
     ids=[]
     for row in report['workers']:
-        if not isinstance(row,dict) or row.get('state') not in ('idle','running','paused','stale','stopped') or type(row.get('pause_requested')) is not bool or any(type(row.get(k)) is not int or row[k]<0 for k in ('last_seen','expires')):raise ValueError('Invalid worker row')
+        if not isinstance(row,dict) or row.get('state') not in ('idle','busy','running','paused','stale','stopped') or type(row.get('pause_requested')) is not bool or any(type(row.get(k)) is not int or row[k]<0 for k in ('last_seen','expires')):raise ValueError('Invalid worker row')
         ids.append(row.get('id'))
     ids+=report['missing']
     if any(not isinstance(i,str) or not re.fullmatch(r'[a-f0-9]{32}',i) for i in ids) or len(set(ids))!=len(ids):raise ValueError('Invalid worker identities')
@@ -62,3 +66,34 @@ def inspect_selection_capacity(db,actor,identities,authorize,*,minimum,now=None)
     report=worker_selection(db,actor,identities,authorize,now=now)
     selection_require_complete(report);selection_require_capacity(report,minimum)
     return selection_report(report)
+
+
+def selection_admission(report,*,now,minimum=1,minimum_lease=5,maximum_heartbeat_age=30):
+    """Classify selected workers for admission without claiming job leases."""
+    if (type(now) is not int or not 0<=now<2**63
+            or type(minimum) is not int or not 0<=minimum<=100
+            or type(minimum_lease) is not int or not 1<=minimum_lease<=3600
+            or type(maximum_heartbeat_age) is not int or not 0<=maximum_heartbeat_age<=3600):
+        raise ValueError("Invalid worker admission policy")
+    rows=selection_validate(report)
+    eligible=[]; excluded={}
+    for row in rows["workers"]:
+        identity=row["id"]
+        if row["state"]!="idle":reason="not_idle"
+        elif row["pause_requested"]:reason="pause_requested"
+        elif row["last_seen"]>now:reason="future_heartbeat"
+        elif row["expires"]<=now:reason="expired"
+        elif row["expires"]-now<minimum_lease:reason="short_lease"
+        elif now-row["last_seen"]>maximum_heartbeat_age:reason="old_heartbeat"
+        else:
+            eligible.append(identity)
+            continue
+        excluded[identity]=reason
+    excluded.update((identity,"missing") for identity in rows["missing"])
+    return {"ready":len(eligible)>=minimum,"eligible":tuple(eligible),"excluded":excluded,
+            "required":minimum,"shortfall":max(0,minimum-len(eligible))}
+
+def inspect_worker_admission(db,actor,identities,authorize,*,now=None,**policy):
+    stamp=int(time.time()) if now is None else now
+    report=worker_selection(db,actor,identities,authorize,now=stamp)
+    return selection_admission(report,now=stamp,**policy)
