@@ -2,10 +2,11 @@
 import time
 from sqlalchemy import select,func,case
 from .request_diagnostics import RequestEntry
+from .orm_tools import sync_call
 
 def query_budget(db,actor,route,authorize,*,threshold=20,minutes=60,now=None):
     if not isinstance(route,str) or not 1<=len(route)<=255:raise ValueError("Invalid route")
-    if not callable(authorize) or actor is None or authorize(actor,route) is not True:
+    if not callable(authorize) or actor is None or sync_call(authorize,actor,route) is not True:
         raise PermissionError("Route diagnostics denied")
     if type(threshold) is not int or not 0<=threshold<=1000000 or type(minutes) is not int or not 1<=minutes<=1440:
         raise ValueError("Invalid budget")
@@ -26,13 +27,30 @@ def validate_route_budgets(budgets,*,limit=100):
 def authorize_budget_routes(actor,budgets,authorize):
     if actor is None or not callable(authorize): raise PermissionError('Route diagnostics denied')
     values=validate_route_budgets(budgets)
-    if any(authorize(actor,r) is not True for r in values): raise PermissionError('Route diagnostics denied')
+    if any(sync_call(authorize,actor,r) is not True for r in values): raise PermissionError('Route diagnostics denied')
     return values
 
 def query_budget_batch(db,actor,budgets,authorize,*,minutes=60,now=None):
     values=authorize_budget_routes(actor,budgets,authorize)
     stamp=int(time.time()) if now is None else now
-    return {r:query_budget(db,actor,r,authorize,threshold=t,minutes=minutes,now=stamp) for r,t in values.items()}
+    if type(minutes) is not int or not 1<=minutes<=1440 or type(stamp) is not int or not 0<=stamp<2**63:
+        raise ValueError("Invalid report window")
+    result={route:{"requests":0,"queries":0,"maximum":None,"over_budget":0,"average":None}
+            for route in values}
+    if not values:
+        return result
+    threshold=case(values,value=RequestEntry.route,else_=0)
+    stmt=select(RequestEntry.route,func.count(),func.sum(RequestEntry.queries),
+                func.max(RequestEntry.queries),
+                func.sum(case((RequestEntry.queries>threshold,1),else_=0))).where(
+        RequestEntry.route.in_(values),RequestEntry.recorded>stamp-minutes*60,
+        RequestEntry.recorded<=stamp,RequestEntry.incomplete.is_(False)
+    ).group_by(RequestEntry.route)
+    with db.transaction() as session:
+        for route,count,total,maximum,over in session.execute(stmt):
+            result[route]={"requests":count,"queries":int(total or 0),"maximum":maximum,
+                           "over_budget":int(over or 0),"average":round(total/count,2) if count else None}
+    return result
 
 def budget_violation_rate(report):
     n=report['requests'];over=report['over_budget']
