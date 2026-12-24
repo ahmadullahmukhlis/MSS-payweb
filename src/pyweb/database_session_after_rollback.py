@@ -74,10 +74,54 @@ def rollback_observed_transaction(session,operation,callbacks):
     from .orm_tools import sync_call
     if not callable(operation): raise TypeError('Expected operation')
     if session.in_transaction(): raise RuntimeError('Idle session required')
-    with session.begin() as transaction:
-        with managed_rollback_callbacks(session,callbacks) as report:
-            result=sync_call(operation,session);transaction.commit()
+    rows=rollback_callback_inventory(callbacks)
+    transaction=session.begin()
+    with managed_rollback_callbacks(session,rows) as report:
+        with transaction:
+            result=sync_call(operation,session)
     return {'result':result,'report':rollback_report(report)}
 
 def rollback_registered_callback(session,callback):
     return managed_rollback_callbacks(session,[callback])
+
+
+class RollbackObservation:
+    """Own a root transaction and keep its report even when an operation fails."""
+    def __init__(self,session,callbacks):
+        self.session=session
+        self.callbacks=rollback_callback_inventory(callbacks)
+        self.report=None
+        self._running=False
+
+    @property
+    def completed(self):
+        return self.report is not None and self.report["ended"]
+
+    def summary(self):
+        if self.report is None:raise RuntimeError("Transaction not started")
+        return rollback_report(self.report)
+
+    def run(self,operation):
+        from .orm_tools import sync_call
+        if not callable(operation):raise TypeError("Expected operation")
+        if self._running or self.report is not None or self.session.in_transaction():
+            raise RuntimeError("Unused observer and idle session required")
+        self._running=True
+        try:
+            transaction=self.session.begin()
+            with managed_rollback_callbacks(self.session,self.callbacks) as report:
+                self.report=report
+                with transaction:
+                    result=sync_call(operation,self.session)
+            return result
+        finally:
+            self._running=False
+
+    def require_rollback(self):
+        if self.report is None:raise RuntimeError("Transaction not started")
+        return rollback_require_callbacks(self.report)
+
+    def retry_failed(self,*,confirmed=False):
+        if not self.completed or not self.report["rolled_back"]:
+            raise RuntimeError("Completed rollback required")
+        return rollback_retry_failed(self.callbacks,self.report,confirmed=confirmed)
