@@ -1,5 +1,6 @@
 """Run a bounded number of confirmed import batches without losing the resume position."""
 from .scout_import import ModelImport,wait_task
+import httpx
 from .scout_import_checkpoint import import_checkpoint
 def run_import(importer,principal,*,after=0,limit=100,max_batches=10,wait=wait_task):
     if not isinstance(importer,ModelImport) or not callable(wait):raise TypeError("Importer and waiter required")
@@ -36,13 +37,15 @@ def import_progress_start(after=0):
     return {"indexed":0,"finished":False,"next_after":after,"tasks":[],"batches":0}
 
 def import_progress_validate(progress):
-    if not isinstance(progress,dict) or set(progress)!={"indexed","finished","next_after","tasks","batches"} or type(progress["indexed"]) is not int or progress["indexed"]<0 or type(progress["finished"]) is not bool or type(progress["batches"]) is not int or not 0<=progress["batches"]<=1000:
+    if not isinstance(progress,dict) or set(progress)!={"indexed","finished","next_after","tasks","batches"} or type(progress["indexed"]) is not int or not 0<=progress["indexed"]<=500000 or type(progress["finished"]) is not bool or type(progress["batches"]) is not int or not 0<=progress["batches"]<=1000:
         raise ValueError("Invalid import progress")
     cursor=progress["next_after"]
     if progress["finished"]!=(cursor is None) or cursor is not None and (type(cursor) is not int or not 0<=cursor<2**63):
         raise ValueError("Invalid progress cursor")
+    if progress["indexed"]>500*progress["batches"] or progress["finished"] and progress["batches"]==0:
+        raise ValueError("Invalid progress counts")
     tasks=progress["tasks"]
-    if not isinstance(tasks,list) or len(tasks)>progress["batches"] or any(type(t) is not int or not 0<=t<2**63 for t in tasks):
+    if not isinstance(tasks,list) or len(tasks)>progress["batches"] or len(tasks)>progress["indexed"] or any(type(t) is not int or not 0<=t<2**63 for t in tasks):
         raise ValueError("Invalid task inventory")
     return {**progress,"tasks":list(tasks)}
 
@@ -55,8 +58,8 @@ def import_progress_advance(progress,checkpoint):
 def confirmed_import_wait(engine,task,*,wait=wait_task):
     if not callable(wait): raise TypeError("Task waiter required")
     result=sync_call(wait,engine,task)
-    if result is False: raise RuntimeError("Task not acknowledged")
-    # Default wait_task signals success by returning None.
+    if result is not None and result is not True: raise RuntimeError("Task not acknowledged")
+    # Legacy waiters may signal success by returning None.
     return True
 
 def run_import_progress(importer,principal,*,progress=None,after=0,limit=100,max_batches=10,wait=wait_task,persist=None):
@@ -72,7 +75,7 @@ def run_import_progress(importer,principal,*,progress=None,after=0,limit=100,max
             candidate=import_progress_advance(current,row)
             if persist is not None and sync_call(persist,import_progress_validate(candidate)) is not True:
                 raise RuntimeError("Checkpoint persistence not acknowledged")
-        except (ValueError,TypeError,PermissionError,RuntimeError,TimeoutError) as exc:
+        except (ValueError,TypeError,PermissionError,RuntimeError,OSError,httpx.HTTPError) as exc:
             raise ImportInterrupted(import_progress_validate(current)) from exc
         current=candidate
         if current["finished"]: break
