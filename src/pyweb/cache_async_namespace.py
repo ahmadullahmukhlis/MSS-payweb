@@ -131,3 +131,13 @@ class AsyncNamespacedCache:
 
     async def contains_all(self,keys):
         return not (await self.lookup_report(keys))["missing"]
+
+
+    async def compare_states(self,changes,*,allow_evict=False):
+        return await self._invoke("compare_states",self._values(changes),allow_evict=allow_evict)
+
+    async def preview_states(self,changes,*,allow_evict=False):
+        values=self._values(changes)
+        result=await self._invoke("preview_states",values,allow_evict=allow_evict)
+        return {"ready":result["ready"],"capacity":result["capacity"],
+                "matches":{key:result["matches"][self.key(key)] for key in changes}}
