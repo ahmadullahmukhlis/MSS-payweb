@@ -91,3 +91,63 @@ async def deliver_required(channels,recipient,message,*,required,**options):
     results=await async_fanout(channels,recipient,message,**options)
     if not set(required)<=set(accepted(results)):raise RuntimeError("Required notification channel failed")
     return results
+
+
+def checked_async_outcomes(results):
+    from itertools import islice
+    rows=tuple(islice(results,33))
+    if len(rows)>32 or any(not isinstance(r,AsyncDelivery) or
+        not isinstance(r.channel,str) or not 1<=len(r.channel)<=80 or
+        type(r.accepted) is not bool or
+        (r.error_type is not None if r.accepted else
+         not isinstance(r.error_type,str) or not 1<=len(r.error_type)<=128)
+        for r in rows):
+        raise ValueError("Invalid delivery outcomes")
+    if len({r.channel for r in rows})!=len(rows):
+        raise ValueError("Duplicate delivery outcome")
+    return rows
+
+
+def async_retry_plan(previous,*,attempt,maximum_attempts=3,retry_errors=(),idempotent=()):
+    """Unknown delivery outcomes require an explicit idempotency assurance.
+
+    A declared idempotent channel must implement duplicate protection itself.
+    """
+    rows=checked_async_outcomes(previous)
+    if type(attempt) is not int or type(maximum_attempts) is not int or not 1<=attempt<=maximum_attempts<=100:
+        raise ValueError("Invalid retry budget")
+    for values in (retry_errors,idempotent):
+        if not isinstance(values,(tuple,list,set,frozenset)) or len(values)>32 or any(
+            not isinstance(v,str) or not 1<=len(v)<=128 for v in values):
+            raise ValueError("Invalid retry selection")
+    if not set(idempotent)<={r.channel for r in rows}:
+        raise ValueError("Unknown idempotent channel")
+    retry=[];blocked={};terminal=[]
+    for row in rows:
+        if row.accepted:continue
+        if attempt==maximum_attempts or row.error_type not in retry_errors:
+            terminal.append(row.channel)
+        elif row.error_type not in ("Rejected","DeadlineNotStarted") and row.channel not in idempotent:
+            blocked[row.channel]="idempotency_required"
+        else:retry.append(row.channel)
+    return {"retry":tuple(retry),"blocked":blocked,"terminal":tuple(terminal)}
+
+
+async def retry_async_checked(channels,recipient,message,previous,*,actor,authorize,
+                              attempt,maximum_attempts=3,retry_errors=(),idempotent=(),**options):
+    from starlette.concurrency import run_in_threadpool
+    rows=checked_async_outcomes(previous)
+    registry=channel_registry(channels)
+    plan=async_retry_plan(rows,attempt=attempt,maximum_attempts=maximum_attempts,
+                          retry_errors=retry_errors,idempotent=idempotent)
+    names=selected_channels(registry,plan["retry"])
+    if actor is None or not callable(authorize):raise PermissionError("Retry denied")
+    # Complete policy preflight before initiating any channel side effect.
+    for name in names:
+        result=(await authorize(actor,recipient,name) if inspect.iscoroutinefunction(authorize)
+                else await run_in_threadpool(authorize,actor,recipient,name))
+        if inspect.isawaitable(result):result=await result
+        if result is not True:raise PermissionError("Retry denied")
+    updates=await async_fanout(registry,recipient,message,selected=names,**options)
+    by_name={r.channel:r for r in updates}
+    return {"outcomes":tuple(by_name.get(r.channel,r) for r in rows),"plan":plan}
