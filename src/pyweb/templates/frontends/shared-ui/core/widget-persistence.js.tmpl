@@ -1,0 +1,61 @@
+import {createResource,uploadFiles} from '../mss-api.js';
+import '../mss-extras.js';
+import {cleanRichText} from '../mss-rich.js';
+
+// Bind only application-selected widgets to application-authorized endpoints.
+// Explicit Save avoids committing every keystroke or intermediate reorder.
+const events=Object.freeze({
+ 'mss-date-range':'mss-range','mss-autocomplete':'mss-select',
+ 'mss-reorder':'mss-reorder','mss-rich-editor':'mss-rich-change'
+});
+export function bindWidgetPersistence(widget,{path,getToken,recordId,field,serialize,status,saveButton}={}){
+ if(!(widget instanceof HTMLElement)||!Object.hasOwn(events,widget.localName))throw TypeError('Unsupported widget');
+ if(typeof getToken!=='function'||typeof field!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field))throw TypeError('Explicit token callback and field required');
+ if(!(saveButton instanceof HTMLButtonElement)||!(status instanceof HTMLElement))throw TypeError('Save button and status required');
+ if(serialize!=null&&typeof serialize!=='function')throw TypeError('Invalid serializer');
+ const api=createResource(path,{getToken});
+ let value,dirty=false,busy=false,disposed=false,version=0;
+ const sync=()=>{if(!disposed)saveButton.disabled=!dirty||busy;};
+ const change=event=>{
+  if(disposed||event.target!==widget)return;
+  value=event.detail;version++;dirty=true;status.textContent='Unsaved changes';sync();
+ };
+ const save=async()=>{
+  if(disposed||busy||!dirty)return;
+  const revision=version;busy=true;sync();status.textContent='Saving…';
+  try{
+   if(!getToken())throw Error('Authentication required');
+   let payload=serialize?serialize(value):value;
+   if(widget.localName==='mss-rich-editor')payload=cleanRichText(payload);
+   const body={[field]:payload};
+   if(recordId==null)throw Error('Existing record ID required');
+   await api.update(recordId,body);
+   if(!disposed){dirty=version!==revision;status.textContent=dirty?'Unsaved changes':'Saved';}
+  }catch(error){if(!disposed)status.textContent=error.message;}
+  finally{busy=false;sync();}
+ };
+ status.setAttribute('role','status');widget.addEventListener(events[widget.localName],change);
+ saveButton.type='button';saveButton.addEventListener('click',save);sync();
+ return {save,dispose(){disposed=true;widget.removeEventListener(events[widget.localName],change);saveButton.removeEventListener('click',save);saveButton.disabled=true;}};
+}
+
+export function bindFilePreviewUpload(widget,{path,getToken,field='files',saveButton,status,onUploaded=()=>{}}={}){
+ if(!(widget instanceof HTMLElement)||widget.localName!=='mss-file-preview'||typeof getToken!=='function'||!(saveButton instanceof HTMLButtonElement)||!(status instanceof HTMLElement)||typeof onUploaded!=='function')throw TypeError('Explicit upload configuration required');
+ if(typeof field!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(field))throw TypeError('Invalid upload field');
+ let files=[],controller,disposed=false,version=0;
+ const sync=()=>{if(!disposed)saveButton.disabled=!!controller||!files.length;};
+ const change=event=>{if(event.target!==widget||disposed)return;files=Array.from(event.detail||[]);version++;status.textContent=files.length+' files selected';sync();};
+ const save=async()=>{
+  if(disposed||controller||!files.length)return;
+  const revision=version;controller=new AbortController();sync();
+  try{
+   if(!getToken())throw Error('Authentication required');
+   const result=await uploadFiles(path,files,{getToken,field,signal:controller.signal,onProgress:ratio=>{if(!disposed)status.textContent='Uploading '+Math.round(ratio*100)+'%';}});
+   if(!disposed){if(version===revision)files=[];status.textContent='Upload completed';onUploaded(result);}
+  }catch(error){if(!disposed)status.textContent=error.message;}
+  finally{controller=null;sync();}
+ };
+ status.setAttribute('role','status');widget.addEventListener('mss-files',change);
+ saveButton.type='button';saveButton.addEventListener('click',save);sync();
+ return {save,cancel(){controller?.abort();},dispose(){disposed=true;controller?.abort();widget.removeEventListener('mss-files',change);saveButton.removeEventListener('click',save);saveButton.disabled=true;}};
+}
