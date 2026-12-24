@@ -2,12 +2,30 @@
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
-import json,math,re
+import asyncio,json,math,re
+from itertools import islice
+from .cache_json_codec import canonical_cache_bytes
 
 class Tools:
-    def __init__(self,session,allowed,*,max_bytes=262144):
+    def __init__(self,session,allowed,*,max_bytes=262144,max_arguments=65536,
+                 call_timeout=20,concurrency=4,max_pending=32):
         self.session=session
-        self.allowed=frozenset(allowed)
+        if isinstance(allowed,(str,bytes)):
+            raise ValueError("Expected tool inventory")
+        names=tuple(islice(allowed,101))
+        if (not 1<=len(names)<=100 or any(not isinstance(n,str) for n in names)
+                or len(set(names))!=len(names)):
+            raise ValueError("Invalid tool inventory")
+        self.allowed=frozenset(names)
+        if (type(max_arguments) is not int or not 1<=max_arguments<=1048576
+                or type(call_timeout) not in (int,float) or not math.isfinite(call_timeout)
+                or not 0<call_timeout<=120 or type(concurrency) is not int
+                or type(max_pending) is not int or not 1<=concurrency<=max_pending<=1000):
+            raise ValueError("Invalid tool execution limits")
+        self.max_arguments,self.call_timeout=max_arguments,call_timeout
+        self._permits=asyncio.Semaphore(concurrency)
+        self._max_pending,self._pending=max_pending,0
+        self._loop=None
         if not 1<=len(self.allowed)<=100 or any(not isinstance(name,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}",name) for name in self.allowed):
             raise ValueError("Explicit tool allowlist required")
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid result budget")
@@ -57,14 +75,42 @@ class Tools:
                 seen_cursors.add(cursor)
         raise ValueError("Inventory page budget exceeded")
 
-    async def call(self,name,arguments):
-        if name not in self.allowed:raise PermissionError("Tool not allowed")
-        if not isinstance(arguments,dict) or len(json.dumps(arguments,allow_nan=False).encode())>65536:
+    @property
+    def pending(self):
+        return self._pending
+
+    async def call(self,name,arguments,*,timeout=None):
+        """Admit a bounded tool call; a timeout does not prove nonexecution."""
+        if not isinstance(name,str) or name not in self.allowed:
+            raise PermissionError("Tool not allowed")
+        seconds=self.call_timeout if timeout is None else timeout
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=120:
+            raise ValueError("Invalid tool deadline")
+        if type(arguments) is not dict:
             raise ValueError("Invalid tool arguments")
-        result=await self.session.call_tool(name,arguments=arguments)
-        output=result.model_dump(mode="json",exclude_none=True)
-        if len(json.dumps(output,allow_nan=False).encode())>self.max_bytes:raise ValueError("Tool result too large")
-        return output
+        # Copy before yielding, and reject lossy JSON values.
+        try:
+            raw=canonical_cache_bytes(arguments,maximum=self.max_arguments)
+        except (TypeError,RecursionError,UnicodeError) as exc:
+            raise ValueError("Invalid tool arguments") from None
+        snapshot=json.loads(raw)
+        loop=asyncio.get_running_loop()
+        if self._loop is None:self._loop=loop
+        if self._loop is not loop:raise RuntimeError("Tool client belongs to another event loop")
+        if self._pending>=self._max_pending:raise OverflowError("Tool call admission limit exceeded")
+        self._pending+=1
+        try:
+            async with asyncio.timeout(seconds):
+                async with self._permits:
+                    result=await self.session.call_tool(name,arguments=snapshot)
+                    output=result.model_dump(mode="json",exclude_none=True)
+                    if type(output) is not dict:raise ValueError("Invalid tool result")
+                    try:
+                        return json.loads(canonical_cache_bytes(output,maximum=self.max_bytes))
+                    except (TypeError,RecursionError,UnicodeError):
+                        raise ValueError("Invalid tool result") from None
+        finally:
+            self._pending-=1
 
 @asynccontextmanager
 async def local_client(executable,args,*,allowed,timeout=20,env=None):
@@ -74,9 +120,8 @@ async def local_client(executable,args,*,allowed,timeout=20,env=None):
         raise ValueError("Invalid executable arguments")
     if type(timeout) not in (float,int) or not math.isfinite(timeout) or not 1<=timeout<=120:raise ValueError("Invalid timeout")
     if env is not None and (not isinstance(env,dict) or len(env)>32 or any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",k) or not isinstance(v,str) or "\x00" in v for k,v in env.items())):raise ValueError("Invalid child environment")
-    allowed=tuple(allowed)
     # Check policy before launching any child process.
-    Tools(None,allowed)
+    allowed=tuple(Tools(None,allowed).allowed)
     from mcp import ClientSession,StdioServerParameters
     from mcp.client.stdio import stdio_client
     parameters=StdioServerParameters(command=str(path),args=list(args),env=env or {})
