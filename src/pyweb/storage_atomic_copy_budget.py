@@ -4,12 +4,11 @@ def copy_bounded(storage,source,destination,*,max_bytes,expected_bytes=None,over
     with storage.open_read(source) as stream:
         def chunks():
             count=0
-            while chunk:=stream.read(65536):
-                if not isinstance(chunk,bytes):raise TypeError("Expected bytes")
+            for chunk in checked_chunks(stream,max_bytes=max_bytes if expected_bytes is None else expected_bytes):
                 count+=len(chunk)
-                if count>max_bytes or (expected_bytes is not None and count>expected_bytes):raise ValueError("Copy exceeds budget")
                 yield chunk
-            if expected_bytes is not None and count!=expected_bytes:raise ValueError("Copy length mismatch")
+            if expected_bytes is not None and count!=expected_bytes:
+                raise ValueError("Copy length mismatch")
         if overwrite:return storage.put_stream(destination,chunks(),max_bytes=max_bytes)
         return storage.put_stream(destination,chunks(),max_bytes=max_bytes,overwrite=False)
 
@@ -39,11 +38,12 @@ def require_copy_plan(storage,source,destination,*,max_bytes):
     return plan
 
 def copy_checked(storage,source,destination,*,max_bytes):
-    require_copy_plan(storage,source,destination,max_bytes=max_bytes)
-    return copy_bounded(storage,source,destination,max_bytes=max_bytes)
+    plan=require_copy_plan(storage,source,destination,max_bytes=max_bytes)
+    return copy_bounded(storage,source,destination,max_bytes=max_bytes,expected_bytes=plan['bytes'])
 
 def copy_authorized(storage,source,destination,*,actor,authorize,max_bytes):
-    if actor is None or not callable(authorize) or authorize(actor,source,destination) is not True:
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,source,destination) is not True:
         raise PermissionError("Copy denied")
     return copy_checked(storage,source,destination,max_bytes=max_bytes)
 
