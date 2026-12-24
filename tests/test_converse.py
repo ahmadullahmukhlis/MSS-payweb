@@ -38,6 +38,6 @@ def test_reply_rechecks_principal():
             return text.upper()
     handler = agent_reply_handler(Registry(), lambda chat: {'id':1} if chat == 10 else None,
                                   lambda chat, text: sent.append((chat,text)))
-    handler({'chat_id':11,'text':'no'})
-    handler({'chat_id':10,'text':'yes'})
+    handler({'chat_id':11,'text':'no','update_id':1})
+    handler({'chat_id':10,'text':'yes','update_id':2})
     assert sent == [(10,'YES')]
