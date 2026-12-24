@@ -113,3 +113,79 @@ def join_project(pairs,left_fields,right_fields):
 def group_join_count(left,right,key):
     index=index_many(right,key)
     return [(row,len(index.get(row[key],()))) for row in left]
+
+
+
+def relational_join(left,right,*,left_keys,right_keys=None,how="inner",
+                    nulls_match=False,cardinality="many_to_many",
+                    max_inputs=10000,max_output=100000):
+    """Bounded composite-key equijoin with explicit null and cardinality policies.
+
+    Rows retain their original mapping identity. Results follow left input order,
+    then unmatched right input order. No implicit string/numeric coercion.
+    """
+    from itertools import islice
+    from collections.abc import Mapping
+    if how not in ("inner","left","right","full","semi","anti"):
+        raise ValueError("Unsupported join type")
+    if cardinality not in ("one_to_one","one_to_many","many_to_one","many_to_many"):
+        raise ValueError("Invalid cardinality policy")
+    if (type(nulls_match) is not bool or type(max_inputs) is not int
+            or not 0<=max_inputs<=100000 or type(max_output) is not int
+            or not 0<=max_output<=100000):
+        raise ValueError("Invalid join budget")
+    def columns(keys):
+        if (not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=16
+                or any(not isinstance(k,str) or not k for k in keys)
+                or len(set(keys))!=len(keys)):
+            raise ValueError("Invalid join columns")
+        return tuple(keys)
+    lk=columns(left_keys)
+    rk=lk if right_keys is None else columns(right_keys)
+    if len(lk)!=len(rk):raise ValueError("Mismatched join columns")
+    def prepare(rows,keys,remaining,unique):
+        result=[];index={}
+        for row in islice(rows,remaining+1):
+            if len(result)>=remaining:raise ValueError("Join input budget exceeded")
+            if not isinstance(row,Mapping) or any(k not in row for k in keys):
+                raise ValueError("Missing join column")
+            key=tuple(row[k] for k in keys)
+            if not nulls_match and any(v is None for v in key):
+                key=None
+            else:
+                try:hash(key)
+                except TypeError:raise ValueError("Unhashable join key") from None
+            result.append((row,key))
+            if key is not None:
+                matches=index.setdefault(key,[])
+                if unique and matches:raise ValueError("Join cardinality violation")
+                matches.append(len(result)-1)
+        return result,index
+    a,ai=prepare(left,lk,max_inputs,cardinality in ("one_to_one","one_to_many"))
+    b,bi=prepare(right,rk,max_inputs-len(a),cardinality in ("one_to_one","many_to_one"))
+    # Preflight cardinality of the actual output before allocating result pairs.
+    total=0
+    for row,key in a:
+        count=len(bi.get(key,()))
+        if how=="semi":total+=bool(count)
+        elif how=="anti":total+=not count
+        elif how in ("left","full"):total+=max(1,count)
+        else:total+=count
+        if total>max_output:raise ValueError("Join output exceeds budget")
+    if how in ("right","full"):
+        total+=sum(key not in ai for _,key in b)
+    if total>max_output:raise ValueError("Join output exceeds budget")
+    output=[]
+    for row,key in a:
+        matches=bi.get(key,())
+        if how=="semi":
+            if matches:output.append(row)
+        elif how=="anti":
+            if not matches:output.append(row)
+        elif matches:
+            output.extend((row,b[i][0]) for i in matches)
+        elif how in ("left","full"):
+            output.append((row,None))
+    if how in ("right","full"):
+        output.extend((None,row) for row,key in b if key not in ai)
+    return output
