@@ -84,23 +84,40 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
     private={"Cache-Control":"no-store"}
     if encodings and [v.strip().lower() for v in encodings]!=["identity"]:
         raise HTTPException(415,"Unsupported JSON encoding",headers=private)
+    timer=asyncio.timeout(timeout)
     try:
-        async with asyncio.timeout(timeout):
+        async with timer:
             cached=getattr(request,"_body",None)
+            messages=0
             if cached is not None:
+                original=getattr(request,"_pyweb_checked_message_count",1)
+                if original>max_messages:
+                    raise OverflowError("Request message budget exceeded")
                 async def receive_cached():
                     return {"type":"http.request","body":cached,"more_body":False}
                 receive=receive_cached
             elif getattr(request,"_stream_consumed",False):
                 raise ValueError("Request stream already consumed")
             else:
-                receive=request.receive
+                # The stream belongs to this intake once reading begins. A
+                # failed or concurrent second intake cannot resume mid-body.
+                request._stream_consumed=True
+                async def receive():
+                    nonlocal messages
+                    messages+=1
+                    return await request.receive()
             body=await read_checked_body(request.scope,receive,
                                          max_bytes=max_bytes,max_messages=max_messages)
+        if timer.expired():
+            raise TimeoutError("JSON intake timed out")
         if body is None:
             raise ValueError("Disconnected")
+        if cached is None:
+            request._body=body
+            request._pyweb_checked_message_count=messages
         return body
     except TimeoutError:
+        if not timer.expired():raise
         raise HTTPException(408,"JSON intake timed out",headers=private) from None
     except OverflowError:
         raise HTTPException(413,"JSON body too large",headers=private) from None
@@ -126,16 +143,22 @@ async def strict_json_array(request,*,max_items=1000,**options):
     if not isinstance(value,list) or len(value)>max_items: raise HTTPException(422,'Invalid JSON array',headers={'Cache-Control':'no-store'})
     return value
 
-def json_object_contract(value,*,required=(),allowed=None):
+def _field_policy(required,allowed):
     if not isinstance(required,(tuple,list)) or len(required)>1000 or any(not isinstance(k,str) for k in required) or allowed is not None and (not isinstance(allowed,(tuple,list)) or len(allowed)>1000 or any(not isinstance(k,str) for k in allowed) or not set(required)<=set(allowed)): raise ValueError('Invalid field policy')
+    return tuple(required),None if allowed is None else tuple(allowed)
+
+
+def json_object_contract(value,*,required=(),allowed=None):
+    required,allowed=_field_policy(required,allowed)
     if not isinstance(value,dict) or not set(required)<=value.keys() or allowed is not None and not value.keys()<=set(allowed): raise HTTPException(422,'Invalid JSON object fields',headers={'Cache-Control':'no-store'})
     return value
 
 async def strict_json_fields(request,*,required=(),allowed=None,**options):
+    required,allowed=_field_policy(required,allowed)
     return json_object_contract(await strict_json_object(request,**options),required=required,allowed=allowed)
 
 def strict_json_dependency(*,max_bytes=65536,allow_suffix=False,required=(),allowed=None,max_messages=10000,timeout=10,max_depth=64,max_nodes=100000):
-    validate_json_limit(max_bytes);json_object_contract(dict.fromkeys(required),required=required,allowed=allowed)
+    validate_json_limit(max_bytes);required,allowed=_field_policy(required,allowed)
     validate_json_complexity(max_depth,max_nodes)
     required=tuple(required)
     allowed=None if allowed is None else tuple(allowed)
