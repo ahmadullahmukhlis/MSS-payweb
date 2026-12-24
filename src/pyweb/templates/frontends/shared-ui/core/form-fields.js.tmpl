@@ -34,8 +34,8 @@ export function richField(input,field,initial){
  const root=el('div');root.className='dfb-rich-field';const editor=el('mss-rich-editor');editor.value=initial??'';input.classList.add('dfb-proxy');input.tabIndex=-1;input.value=editor.value;input.defaultValue=input.value;
  editor.addEventListener('mss-rich-change',()=>{input.value=editor.value;notify(input);});
  root.append(input,editor);
- queueMicrotask(()=>input.form?.addEventListener('reset',()=>queueMicrotask(()=>{editor.value=input.defaultValue;input.value=editor.value;})));
- return {root,sync:disabled=>{const box=editor.querySelector('[contenteditable]');if(box)box.contentEditable=String(!disabled);editor.querySelectorAll('button').forEach(b=>b.disabled=disabled);}};
+ queueMicrotask(()=>{input.form?.addEventListener('reset',()=>queueMicrotask(()=>{editor.value=input.defaultValue;input.value=editor.value;notify(input);}));if(input.disabled){const box=editor.querySelector('[contenteditable]');if(box)box.contentEditable='false';editor.querySelectorAll('button').forEach(b=>b.disabled=true);}});
+ return {root,sync:disabled=>{if(field.required)input.setCustomValidity(editor.value.replace(/<[^>]*>/g,'').trim()?'':'Enter content.');const box=editor.querySelector('[contenteditable]');if(box)box.contentEditable=String(!disabled);editor.querySelectorAll('button').forEach(b=>b.disabled=disabled);}};
 }
 export function repeaterField(input,field,initial){
  const root=el('div');root.className='dfb-repeater';input.classList.add('dfb-proxy');input.tabIndex=-1;
@@ -43,7 +43,7 @@ export function repeaterField(input,field,initial){
  const defaults=()=>Object.fromEntries(schema.map(f=>[f.key??f.name,f.defaultValue??f.default??(f.type==='checkbox'?false:'')]));
  const seed=()=>Array.isArray(initial)?initial.slice(0,max).map(v=>({...defaults(),...v})):Array.from({length:min},defaults);
  let rows=seed(),disabled=false;const body=el('div');const add=button(field.addLabel||'Add row',()=>{if(rows.length<max){rows.push(defaults());draw();emit();}});
- function emit(){input.value=JSON.stringify(rows);const bad=rows.length<min||rows.some(r=>schema.some(f=>f.required&&(r[f.key??f.name]===''||r[f.key??f.name]==null)));input.setCustomValidity(bad?'Complete all required row fields.':'');notify(input);}
+ function emit(){input.value=JSON.stringify(rows);const bad=rows.length<Math.max(min,field.required?1:0)||rows.some(r=>schema.some(f=>f.required&&(r[f.key??f.name]===''||r[f.key??f.name]==null||f.type==='checkbox'&&!r[f.key??f.name])))||Array.from(body.querySelectorAll('input,select')).some(c=>!c.disabled&&!c.validity.valid);input.setCustomValidity(bad?'Complete all required row fields.':'');notify(input);}
  function draw(){body.replaceChildren();rows.forEach((row,index)=>{const card=el('div');card.className='dfb-repeater-row';const title=el('div');title.className='dfb-repeater-heading';const remove=button('Remove row',()=>{rows.splice(index,1);draw();emit();});remove.disabled=disabled||rows.length<=min;title.append(el('strong','Record '+(index+1)),remove);card.append(title);const grid=el('div');grid.className='dfb-repeater-grid';
   for(const f of schema){const key=f.key??f.name;if(!key)continue;const label=el('label',f.label||key);let control;
    if(f.type==='select'){control=el('select');control.append(new Option('Select…',''));for(const o of f.options||[])control.append(new Option(String(o.label),String(o.value)));}else{control=el('input');control.type=['text','number','date','email','checkbox'].includes(f.type)?f.type:'text';}
