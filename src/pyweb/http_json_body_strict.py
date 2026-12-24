@@ -1,22 +1,10 @@
 import json
 from fastapi import Request,HTTPException
 
-async def strict_json(request:Request,*,max_bytes=65536):
-    if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid limit")
-    if request.headers.get("content-type","").split(";")[0].strip().lower()!="application/json":raise HTTPException(415)
-    body=bytearray()
-    async for chunk in request.stream():
-        if len(body)+len(chunk)>max_bytes:raise HTTPException(413)
-        body.extend(chunk)
-    def pairs(items):
-        result={}
-        for key,value in items:
-            if key in result:raise ValueError("Duplicate key")
-            result[key]=value
-        return result
-    def invalid(value):raise ValueError("Invalid number")
-    try:return json.loads(body.decode("utf-8"),object_pairs_hook=pairs,parse_constant=invalid)
-    except (ValueError,UnicodeError,RecursionError):raise HTTPException(400,"Invalid JSON") from None
+async def strict_json(request:Request,*,max_bytes=65536,max_messages=10000,timeout=10):
+    """Compatibility entry point for the shared strict request admission path."""
+    return await strict_json_value(request,max_bytes=max_bytes,
+                                   max_messages=max_messages,timeout=timeout)
 
 def validate_json_limit(max_bytes):
     if type(max_bytes) is not int or not 1<=max_bytes<=16777216: raise ValueError('Invalid JSON byte budget')
@@ -49,22 +37,49 @@ def json_content_type(request,*,allow_suffix=False):
         return kind
     except ValueError: raise HTTPException(415,'Unsupported JSON media') from None
 
-async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False):
-    validate_json_limit(max_bytes);json_content_type(request,allow_suffix=allow_suffix)
-    lengths=request.headers.getlist('content-length')
-    if len(lengths)>1 or lengths and (not lengths[0].isascii() or not lengths[0].isdecimal() or len(lengths[0])>20): raise HTTPException(400,'Invalid Content-Length')
-    if lengths and int(lengths[0])>max_bytes: raise HTTPException(413,'JSON body too large')
-    body=bytearray()
-    async for chunk in request.stream():
-        if len(body)+len(chunk)>max_bytes: raise HTTPException(413,'JSON body too large')
-        body.extend(chunk)
-    if lengths and int(lengths[0])!=len(body): raise HTTPException(400,'Invalid body length')
-    return bytes(body)
+async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
+                          max_messages=10000,timeout=10):
+    import asyncio
+    import math
+    from .http_request_size_limit import read_checked_body,validate_message_budget
+    validate_json_limit(max_bytes)
+    validate_message_budget(max_messages)
+    if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=120:
+        raise ValueError("Invalid JSON intake deadline")
+    json_content_type(request,allow_suffix=allow_suffix)
+    encodings=request.headers.getlist("content-encoding")
+    private={"Cache-Control":"no-store"}
+    if encodings and [v.strip().lower() for v in encodings]!=["identity"]:
+        raise HTTPException(415,"Unsupported JSON encoding",headers=private)
+    try:
+        async with asyncio.timeout(timeout):
+            cached=getattr(request,"_body",None)
+            if cached is not None:
+                async def receive_cached():
+                    return {"type":"http.request","body":cached,"more_body":False}
+                receive=receive_cached
+            elif getattr(request,"_stream_consumed",False):
+                raise ValueError("Request stream already consumed")
+            else:
+                receive=request.receive
+            body=await read_checked_body(request.scope,receive,
+                                         max_bytes=max_bytes,max_messages=max_messages)
+        if body is None:
+            raise ValueError("Disconnected")
+        return body
+    except TimeoutError:
+        raise HTTPException(408,"JSON intake timed out",headers=private) from None
+    except OverflowError:
+        raise HTTPException(413,"JSON body too large",headers=private) from None
+    except ValueError:
+        raise HTTPException(400,"Invalid JSON body framing",headers=private) from None
 
-async def strict_json_value(request,*,max_bytes=65536,allow_suffix=False):
-    body=await read_json_bytes(request,max_bytes=max_bytes,allow_suffix=allow_suffix)
-    try: return decode_strict_json(body,max_bytes=max_bytes)
-    except ValueError: raise HTTPException(400,'Invalid JSON') from None
+async def strict_json_value(request,*,max_bytes=65536,allow_suffix=False,
+                            max_messages=10000,timeout=10):
+    body=await read_json_bytes(request,max_bytes=max_bytes,allow_suffix=allow_suffix,
+                               max_messages=max_messages,timeout=timeout)
+    try:return decode_strict_json(body,max_bytes=max_bytes)
+    except ValueError:raise HTTPException(400,"Invalid JSON",headers={"Cache-Control":"no-store"}) from None
 
 async def strict_json_object(request,**options):
     value=await strict_json_value(request,**options)
@@ -85,9 +100,15 @@ def json_object_contract(value,*,required=(),allowed=None):
 async def strict_json_fields(request,*,required=(),allowed=None,**options):
     return json_object_contract(await strict_json_object(request,**options),required=required,allowed=allowed)
 
-def strict_json_dependency(*,max_bytes=65536,allow_suffix=False,required=(),allowed=None):
+def strict_json_dependency(*,max_bytes=65536,allow_suffix=False,required=(),allowed=None,max_messages=10000,timeout=10):
     validate_json_limit(max_bytes);json_object_contract(dict.fromkeys(required),required=required,allowed=allowed)
     if type(allow_suffix) is not bool: raise ValueError('Invalid suffix policy')
+    from .http_request_size_limit import validate_message_budget
+    import math
+    validate_message_budget(max_messages)
+    if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=120:
+        raise ValueError("Invalid JSON intake deadline")
     async def dependency(request:Request):
-        return await strict_json_fields(request,required=required,allowed=allowed,max_bytes=max_bytes,allow_suffix=allow_suffix)
+        return await strict_json_fields(request,required=required,allowed=allowed,max_bytes=max_bytes,
+                                        allow_suffix=allow_suffix,max_messages=max_messages,timeout=timeout)
     return dependency
