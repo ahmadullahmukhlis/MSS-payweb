@@ -69,3 +69,48 @@ def require_mapping(queue,mapping,names):
     if unmapped_events(names,valid):raise ValueError("Missing event route")
     return valid
 
+
+
+def enqueue_atomic(queue,events,mapping,*,session,actor,authorize,limit=100,
+                   max_bytes=65536,max_total=1048576):
+    """Validate every event and authorize its route before inserting jobs.
+
+    An insertion failure rolls back this batch's savepoint; the caller retains
+    ownership of the outer transaction. The backend must support savepoints.
+    """
+    from .orm_tools import sync_call
+    from .events_listener_payload_isolation import json_snapshot
+    from itertools import islice
+    if not session.in_transaction():
+        raise RuntimeError("Transaction required")
+    if actor is None or not callable(authorize):
+        raise PermissionError("Event dispatch denied")
+    if (type(limit) is not int or not 1<=limit<=1000
+            or type(max_bytes) is not int or not 1<=max_bytes<=65536
+            or type(max_total) is not int or not 1<=max_total<=16777216
+            or isinstance(events,(str,bytes))):
+        raise ValueError("Invalid event budget")
+    mapping=validate_mapping(queue,mapping)
+    rows=[]
+    total=0
+    for entry in islice(events,limit+1):
+        if len(rows)>=limit:
+            raise ValueError("Event limit exceeded")
+        if not isinstance(entry,(list,tuple)) or len(entry)!=2:
+            raise ValueError("Invalid event entry")
+        name,payload=entry
+        if not isinstance(name,str) or not 1<=len(name)<=160 or name not in mapping:
+            raise ValueError("Unmapped event")
+        value=json_snapshot({"event":name,"data":payload},max_bytes=max_bytes)
+        total+=len(json.dumps(value,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+        if total>max_total:
+            raise ValueError("Batch exceeds budget")
+        rows.append((mapping[name],value))
+    for handler,value in rows:
+        if sync_call(authorize,actor,value["event"],handler) is not True:
+            raise PermissionError("Event dispatch denied")
+    if not rows:
+        return {"count":0,"bytes":0,"results":()}
+    with session.begin_nested():
+        results=tuple(queue.dispatch(handler,payload,session=session) for handler,payload in rows)
+    return {**prepared_summary(rows),"bytes":total,"results":results}
