@@ -179,3 +179,53 @@ def duration_budget_fleet_report(budgets,elapsed):
     rows=duration_budget_inventory(budgets)
     if not isinstance(elapsed,dict) or elapsed.keys()!=rows.keys():raise ValueError('Elapsed inventory mismatch')
     return {k:v.report(elapsed[k]) for k,v in rows.items()}
+
+
+async def duration_execute_async_tasks(budget,estimates,handlers,*,clock=None,
+                                       cancelled=None,on_completed=None):
+    """Run tasks in order while estimates fit the remaining admission budget.
+
+    Admitted work is not forcibly interrupted by the budget: callers can
+    apply task-specific deadlines where cancellation is safe.
+    """
+    import asyncio
+    from inspect import isawaitable
+    if not isinstance(budget,DurationBudget):
+        raise ValueError("Invalid duration budget")
+    duration_task_plan(budget,estimates)
+    if (not isinstance(handlers,dict) or handlers.keys()!=estimates.keys()
+            or any(not callable(v) for v in handlers.values())
+            or cancelled is not None and not callable(cancelled)
+            or on_completed is not None and not callable(on_completed)):
+        raise ValueError("Invalid execution policy")
+    estimates=dict(estimates)
+    handlers=dict(handlers)
+    clock=asyncio.get_running_loop().time if clock is None else clock
+    start=previous=duration_clock_value(clock)
+    results={}
+    reason="completed"
+
+    async def invoke(callback,*args):
+        result=callback(*args)
+        return await result if isawaitable(result) else result
+
+    for key,estimate in estimates.items():
+        if cancelled is not None:
+            stop=await invoke(cancelled)
+            if type(stop) is not bool:
+                raise TypeError("Expected boolean cancellation")
+            if stop:
+                reason="cancelled"
+                break
+        previous=duration_clock_value(clock,previous)
+        elapsed=timedelta(seconds=previous-start)
+        if not budget.allows(elapsed,estimate):
+            reason="budget"
+            break
+        results[key]=await invoke(handlers[key])
+        if on_completed is not None:
+            await invoke(on_completed,key,results[key])
+    end=duration_clock_value(clock,previous)
+    elapsed=timedelta(seconds=end-start)
+    return {"results":results,"deferred":tuple(k for k in estimates if k not in results),
+            "elapsed":elapsed,"overrun":budget.overrun(elapsed),"reason":reason}
