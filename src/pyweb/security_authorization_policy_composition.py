@@ -1,8 +1,9 @@
 def _compose(policies,*,match_all,fail_closed):
     if not 1<=len(policies)<=100 or not all(callable(p) for p in policies) or type(fail_closed) is not bool:raise ValueError("Expected policies")
+    from .orm_tools import sync_call
     def check(*args,**kwargs):
         for policy in policies:
-            try:allowed=policy(*args,**kwargs) is True
+            try:allowed=sync_call(policy,*args,**kwargs) is True
             except Exception:
                 if fail_closed:return False
                 raise
@@ -19,15 +20,17 @@ def any_policy(*policies,fail_closed=False):
 
 def deny_unless(policy):
     if not callable(policy): raise TypeError('Expected policy')
+    from .orm_tools import sync_call
     def check(*args,**kwargs):
-        if policy(*args,**kwargs) is not True: raise PermissionError('Policy denied')
+        if sync_call(policy,*args,**kwargs) is not True: raise PermissionError('Policy denied')
         return True
     return check
 
 def not_policy(policy):
     if not callable(policy): raise TypeError('Expected policy')
+    from .orm_tools import sync_call
     def check(*args,**kwargs):
-        result=policy(*args,**kwargs)
+        result=sync_call(policy,*args,**kwargs)
         return result is False
     return check
 
@@ -46,12 +49,12 @@ def evaluate_policies(policies,*args,**kwargs):
 
 def require_named(policies,names):
     p=named_policies(policies)
-    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or len(set(names))!=len(names) or not set(names)<=p.keys(): raise ValueError('Invalid policies')
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names) or not set(names)<=p.keys(): raise ValueError('Invalid policies')
     return all_policies(*(p[n] for n in names),fail_closed=True)
 
 def require_any_named(policies,names):
     p=named_policies(policies)
-    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or len(set(names))!=len(names) or not set(names)<=p.keys(): raise ValueError('Invalid policies')
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names) or not set(names)<=p.keys(): raise ValueError('Invalid policies')
     return any_policy(*(p[n] for n in names),fail_closed=True)
 
 def policy_decision(policies,*args,**kwargs):
