@@ -1,1 +1,1 @@
-export function guardRoute(route,{authenticated=false,componentGallery=false}={}){if(!authenticated)return route==='register'?'register':'login';return route==='components'&&componentGallery?'components':'dashboard';}
+export function guardRoute(route,{authenticated=false,componentGallery=false,resourceKeys=[]}={}){if(!authenticated)return route==='register'?'register':'login';if(resourceKeys.includes(route))return route;return route==='components'&&componentGallery?'components':'dashboard';}
