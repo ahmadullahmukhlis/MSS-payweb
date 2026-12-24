@@ -3,7 +3,7 @@
 A digest ID identifies a caller-owned delivery window. The queue does not
 deduplicate delivery IDs: callers must use an idempotent delivery channel.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import islice
@@ -49,12 +49,19 @@ class DigestQueue:
         self.max_total_bytes=max_total_bytes
         self.max_groups=max_groups
 
-    def prepare(self, digest_id, events, *, actor, authorize, consent, render):
+    def prepare(self, digest_id, events, *, actor, authorize, consent, render, window=None):
         if not isinstance(digest_id,str) or not _ID.fullmatch(digest_id):
             raise ValueError("Invalid digest ID")
         if actor is None or not all(callable(v) for v in (authorize,consent,render)):
             raise PermissionError("Digest policy required")
+        if window is not None:
+            if (not isinstance(window,(tuple,list)) or len(window)!=2 or any(
+                not isinstance(v,datetime) or v.utcoffset() is None for v in window)):
+                raise ValueError("Expected aware digest window")
+            window=tuple(v.astimezone(timezone.utc) for v in window)
+            if window[0]>=window[1]:raise ValueError("Invalid digest window")
         groups={}
+        admitted=[]
         seen=set()
         total=0
         for index,event in enumerate(islice(events,self.max_events+1)):
@@ -63,6 +70,9 @@ class DigestQueue:
             if (not isinstance(event.event_id,str) or not _ID.fullmatch(event.event_id)
                     or not isinstance(event.occurred_at,datetime) or event.occurred_at.utcoffset() is None):
                 raise ValueError("Invalid event identity or timestamp")
+            stamp=event.occurred_at.astimezone(timezone.utc)
+            if window is not None and not window[0]<=stamp<window[1]:
+                raise ValueError("Event outside digest window")
             key=(_text(event.recipient,512),_text(event.channel,160),_text(event.topic,160))
             if not self.jobs.has_channel(event.channel):
                 raise ValueError("Unknown digest channel")
@@ -70,9 +80,10 @@ class DigestQueue:
             if identity in seen:
                 raise ValueError("Duplicate digest event")
             seen.add(identity)
-            if sync_call(authorize,actor,event) is not True:
-                raise PermissionError("Digest event denied")
             raw=encode_notification(event.payload,maximum=self.max_event_bytes)
+            snapshot=replace(event,occurred_at=event.occurred_at.astimezone(timezone.utc),
+                             payload=decode_notification(raw,maximum=self.max_event_bytes))
+            admitted.append(snapshot)
             total+=len(raw)
             if total>self.max_total_bytes:
                 raise ValueError("Digest payload budget exceeded")
@@ -80,6 +91,9 @@ class DigestQueue:
                                               event.event_id,raw))
             if len(groups)>self.max_groups:
                 raise ValueError("Digest group budget exceeded")
+        for snapshot in admitted:
+            if sync_call(authorize,actor,snapshot) is not True:
+                raise PermissionError("Digest event denied")
         entries=[]
         for (recipient,channel,topic),rows in sorted(groups.items()):
             if sync_call(consent,recipient,channel,topic) is not True:
@@ -96,8 +110,8 @@ class DigestQueue:
                             "message":message})
         return self.jobs.prepare_batch(entries,max_total=self.max_total_bytes) if entries else ()
 
-    def dispatch(self, digest_id, events, *, actor, authorize, consent, render):
-        prepared=self.prepare(digest_id,events,actor=actor,authorize=authorize,consent=consent,render=render)
+    def dispatch(self, digest_id, events, *, actor, authorize, consent, render, window=None):
+        prepared=self.prepare(digest_id,events,actor=actor,authorize=authorize,consent=consent,render=render,window=window)
         if not prepared:
             return ()
         # Consent was evaluated during preparation; delivery handlers must
