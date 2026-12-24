@@ -6,17 +6,24 @@ from .config import Settings
 
 def validate_production(settings):
     errors=[]
-    if settings.environment.lower() not in ("production","prod"):return errors
-    if settings.debug:errors.append("Debug must be disabled")
+    if not is_production(settings):return errors
+    if settings.debug is not False:errors.append("Debug must be disabled")
     try:
         raw=settings.database_url
         if not isinstance(raw,str) or not raw.strip() or raw!=raw.strip():raise ValueError("Invalid database URL")
         url=make_url(raw)
-        valid=url.get_backend_name()!="sqlite" and bool(url.database)
+        valid=url.get_backend_name() in ("postgresql","mysql","mariadb","mssql","oracle") and bool(url.database)
     except (ArgumentError,TypeError,ValueError,AttributeError):valid=False
     if not valid:errors.append("Configure a production database")
+    if not isinstance(settings.cors_origins,(list,tuple)) or len(settings.cors_origins)>100:
+        errors.append("Invalid production CORS origin")
+        return errors
+    seen=set()
     for origin in settings.cors_origins:
         try:
+            canonical=canonical_origin(origin)
+            if canonical in seen:raise ValueError("Duplicate origin")
+            seen.add(canonical)
             parsed=urlsplit(origin)
             port=parsed.port
             valid=parsed.scheme=="https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None and not parsed.query and not parsed.fragment and parsed.path in ("","/") and (port is None or 1<=port<=65535) and not parsed.netloc.endswith(":") and not any(c.isspace() or ord(c)<32 or ord(c)==127 or c in "\\?#" for c in origin)
@@ -76,6 +83,7 @@ def production_issues(settings):
     try:
         if database_scheme(settings)=="sqlite":
             issues.append("sqlite_database")
+        else:production_database_contract(settings)
     except ValueError:
         issues.append("invalid_database")
     try:
