@@ -18,7 +18,8 @@ def introspect(service,client,raw):
 def revoke_client(service,client):
     if client not in service.clients:raise ValueError("Unknown client")
     with service.db.transaction() as s:return s.execute(delete(MachineGrant).where(MachineGrant.client_id==client)).rowcount
-def introspection_router(service):
+def introspection_router(service,*,batch=False):
+    if type(batch) is not bool:raise ValueError('Invalid batch introspection policy')
     if not isinstance(service,MachineCredentials):raise TypeError("Machine credentials required")
     router=APIRouter(prefix="/oauth/machine")
     @router.post("/introspect")
@@ -30,6 +31,32 @@ def introspection_router(service):
         except (ValueError,UnicodeError):return error("invalid_request")
         if set(data)!={"token"} or not 1<=len(data["token"])<=256:return error("invalid_request")
         return JSONResponse(await run_in_threadpool(introspect,service,client[0],data["token"]),headers=SAFE)
+    if batch:
+        @router.post("/introspect-batch")
+        async def inspect_batch(request:Request):
+            from .orm_tools import sync_call
+            from .http_request_size_limit import read_checked_body
+            from .storage_atomic_json_document import document_decode
+            import asyncio
+            if sync_call(service.limiter.allow,"machine-inspect-batch:"+(request.client.host if request.client else "unknown")) is not True:
+                return error("rate_limited",429)
+            client=service.authenticate(request)
+            if client is None:return invalid_client()
+            types=request.headers.getlist("content-type")
+            if len(types)!=1 or types[0].split(";")[0].strip().lower()!="application/json":
+                return error("invalid_request")
+            try:
+                async with asyncio.timeout(10):
+                    raw=await read_checked_body(request.scope,request.receive,max_bytes=32768,max_messages=1024)
+                if raw is None:return error("invalid_request")
+                data=document_decode(raw,maximum=32768)
+                if (not isinstance(data,dict) or set(data)!={"tokens"} or not isinstance(data["tokens"],list)
+                    or not 1<=len(data["tokens"])<=100 or any(not isinstance(v,str) or not 1<=len(v)<=256 for v in data["tokens"])):
+                    return error("invalid_request")
+            except (ValueError,TypeError,UnicodeError,OverflowError,TimeoutError):
+                return error("invalid_request")
+            result=await run_in_threadpool(introspect_many,service,client[0],data["tokens"])
+            return JSONResponse({"tokens":result},headers=SAFE)
     return router
 
 
