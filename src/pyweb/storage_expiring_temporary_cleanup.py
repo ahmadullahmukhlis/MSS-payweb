@@ -4,13 +4,18 @@ import time
 from math import isfinite
 from pathlib import Path
 
-def cleanup_uploads(storage,*,older_than,limit=100,confirmed=False,clock=time.time):
+def cleanup_uploads(storage,*,older_than,limit=100,confirmed=False,clock=time.time,scan_limit=None):
     if type(older_than) is not int or older_than<1 or type(limit) is not int or not 1<=limit<=1000 or type(confirmed) is not bool or not callable(clock):raise ValueError("Invalid cleanup policy")
+    if scan_limit is not None and (type(scan_limit) is not int or not 1<=scan_limit<=1000000):
+        raise ValueError("Invalid scan budget")
     now=clock()
     if type(now) not in (int,float) or not isfinite(now):raise ValueError("Invalid cleanup clock")
     cutoff=now-older_than
-    root=storage.root
+    root=Path(storage.root)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Invalid storage root")
     selected=[]
+    scanned=0
     def eligible(path):
         try:
             relative=path.relative_to(root)
@@ -26,6 +31,9 @@ def cleanup_uploads(storage,*,older_than,limit=100,confirmed=False,clock=time.ti
     for parent,dirs,files in os.walk(root,followlinks=False):
         dirs[:]=sorted(n for n in dirs if not (Path(parent)/n).is_symlink())
         for name in sorted(files):
+            scanned+=1
+            if scan_limit is not None and scanned>scan_limit:
+                raise ValueError("Cleanup scan budget exceeded")
             path=Path(parent)/name
             identity=eligible(path)
             if identity is not None:selected.append((path,identity))
@@ -89,7 +97,8 @@ def cleanup_report(preview):
     return {"count":len(preview_names(preview)),"bytes":preview_bytes(preview),"cutoff":preview["cutoff"]}
 
 def authorized_preview(storage,*,actor,authorize,**options):
-    if actor is None or not callable(authorize) or authorize(actor,"preview") is not True:raise PermissionError("Cleanup denied")
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,"preview") is not True:raise PermissionError("Cleanup denied")
     return cleanup_preview(storage,**options)
 
 def same_candidate(path,row,cutoff):
@@ -100,11 +109,15 @@ def same_candidate(path,row,cutoff):
     return st.st_mtime<cutoff and (st.st_size,st.st_mtime_ns,st.st_ino,st.st_dev)==(row["bytes"],row["mtime_ns"],row["inode"],row["device"])
 
 def execute_preview(storage,preview,*,actor,authorize,confirmed,lock):
-    if confirmed is not True or actor is None or not callable(authorize) or authorize(actor,"delete") is not True:raise PermissionError("Cleanup denied")
+    from .orm_tools import sync_call
+    if confirmed is not True or actor is None or not callable(authorize) or sync_call(authorize,actor,"delete") is not True:raise PermissionError("Cleanup denied")
     if not isinstance(preview,dict) or set(preview)!={"cutoff","items"} or type(preview["cutoff"]) not in (float,int) or not isfinite(preview["cutoff"]) or preview["cutoff"]>time.time():raise ValueError("Invalid preview")
     rows=preview["items"]
-    if not isinstance(rows,list) or len(rows)>1000 or len(set(preview_names(preview)))!=len(rows):raise ValueError("Invalid preview")
+    if not isinstance(rows,list) or len(rows)>1000:raise ValueError("Invalid preview")
     if any(not isinstance(row,dict) or set(row)!={"name","bytes","mtime_ns","inode","device"} or any(type(row[k]) is not int or row[k]<0 for k in ("bytes","inode","device")) or type(row["mtime_ns"]) is not int for row in rows):raise ValueError("Invalid preview entry")
+    if any(not is_temporary_name(row["name"]) for row in rows) or len(set(preview_names(preview)))!=len(rows):
+        raise ValueError("Invalid preview")
+    rows=[dict(row) for row in rows]
     deleted=[];skipped=[]
     with lock:
         for row in rows:
