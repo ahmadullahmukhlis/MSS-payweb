@@ -41,8 +41,13 @@ def collect_range(storage,name,start,end,*,max_bytes=1048576,chunk_size=65536):
     return b"".join(read_range(storage,name,start,end,chunk_size=chunk_size,max_bytes=max_bytes))
 
 def read_suffix(storage,name,length,*,max_bytes=1048576):
-    start,end=suffix_range(object_size(storage,name),length)
-    return collect_range(storage,name,start,end,max_bytes=max_bytes)
+    if type(length) is not int or length<1 or type(max_bytes) is not int or max_bytes<1:
+        raise ValueError("Invalid suffix policy")
+    with storage.open_read(name) as stream:
+        stream.seek(0,2)
+        start,end=suffix_range(stream.tell(),length)
+        spans=validate_ranges([(start,end)],max_bytes=max_bytes)
+        return _collect_open_ranges(stream,spans)[0]
 
 def validate_ranges(ranges,*,max_bytes=1048576):
     if not isinstance(ranges,(list,tuple)) or not 1<=len(ranges)<=100 or type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid range selection")
@@ -52,7 +57,7 @@ def validate_ranges(ranges,*,max_bytes=1048576):
 
 def collect_ranges(storage,name,ranges,*,max_bytes=1048576):
     spans=validate_ranges(ranges,max_bytes=max_bytes)
-    return tuple(collect_range(storage,name,*span,max_bytes=max_bytes) for span in spans)
+    return range_collect_snapshot(storage,name,spans,max_bytes=max_bytes)
 
 def range_digest(storage,name,start,end,*,max_bytes=1048576,chunk_size=65536):
     import hashlib
@@ -154,19 +159,33 @@ def range_require_disjoint(ranges,*,max_bytes=1048576):
     if any(a[1]>=b[0] for a,b in zip(spans,spans[1:])): raise ValueError('Overlapping ranges')
     return tuple(spans)
 
-def range_collect_snapshot(storage,name,ranges,*,max_bytes=1048576):
-    spans=validate_ranges(ranges,max_bytes=max_bytes)
-    with storage.open_read(name) as stream:
-        stream.seek(0,2);size=stream.tell();range_plan_many(size,spans,max_bytes=max_bytes)
-        result=[]
-        for start,end in spans:
-            stream.seek(start);length=range_length(start,end);data=bytearray()
-            while len(data)<length:
-                n=min(65536,length-len(data));chunk=stream.read(n)
-                if not isinstance(chunk,bytes) or not 1<=len(chunk)<=n: raise IOError('Truncated read')
-                data.extend(chunk)
-            result.append(bytes(data))
+def _collect_open_ranges(stream,spans):
+    result=[]
+    for start,end in spans:
+        stream.seek(start)
+        length=range_length(start,end)
+        data=bytearray()
+        while len(data)<length:
+            n=min(65536,length-len(data))
+            chunk=stream.read(n)
+            if not isinstance(chunk,bytes) or not 1<=len(chunk)<=n:
+                raise IOError("Truncated read")
+            data.extend(chunk)
+        result.append(bytes(data))
     return tuple(result)
+
+
+def range_collect_snapshot(storage,name,ranges,*,max_bytes=1048576,expected_size=None):
+    spans=validate_ranges(ranges,max_bytes=max_bytes)
+    if expected_size is not None and (type(expected_size) is not int or not 1<=expected_size<2**63):
+        raise ValueError("Invalid expected size")
+    with storage.open_read(name) as stream:
+        stream.seek(0,2)
+        size=stream.tell()
+        if expected_size is not None and size!=expected_size:
+            raise ValueError("Object size changed")
+        range_plan_many(size,spans,max_bytes=max_bytes)
+        return _collect_open_ranges(stream,spans)
 
 def range_authorized_snapshot(storage,name,ranges,*,actor,authorize,max_bytes=1048576):
     from .orm_tools import sync_call
@@ -186,7 +205,7 @@ def range_require_full_coverage(size,ranges,*,max_bytes=1048576):
 
 def range_reassemble(storage,name,ranges,*,size,max_bytes=1048576):
     spans=range_require_full_coverage(size,ranges,max_bytes=max_bytes)
-    return b''.join(range_collect_snapshot(storage,name,spans,max_bytes=max_bytes))
+    return b''.join(range_collect_snapshot(storage,name,spans,max_bytes=max_bytes,expected_size=size))
 
 def range_split_plan(size,*,chunk_size=65536,max_ranges=100):
     if type(size) is not int or not 1<=size<2**63 or type(max_ranges) is not int or not 1<=max_ranges<=100: raise ValueError('Invalid split')
@@ -194,11 +213,11 @@ def range_split_plan(size,*,chunk_size=65536,max_ranges=100):
     if (size+chunk_size-1)//chunk_size>max_ranges: raise ValueError('Too many ranges')
     return tuple(range_windows(0,size-1,window=chunk_size))
 
-def range_snapshot_verified(storage,name,ranges,digests,*,max_bytes=1048576):
+def range_snapshot_verified(storage,name,ranges,digests,*,max_bytes=1048576,expected_size=None):
     import hashlib,hmac,re
     spans=validate_ranges(ranges,max_bytes=max_bytes)
     if not isinstance(digests,(list,tuple)) or len(digests)!=len(spans) or any(not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{64}',v) for v in digests): raise ValueError('Invalid digest inventory')
-    rows=range_collect_snapshot(storage,name,spans,max_bytes=max_bytes)
+    rows=range_collect_snapshot(storage,name,spans,max_bytes=max_bytes,expected_size=expected_size)
     if any(not hmac.compare_digest(hashlib.sha256(v).hexdigest(),d) for v,d in zip(rows,digests)): raise ValueError('Integrity mismatch')
     return rows
 
@@ -248,10 +267,11 @@ def range_checkpoint_read(storage,name,document,digests,*,actor,authorize,max_by
     from .orm_tools import sync_call
     row=range_checkpoint_validate(document,max_bytes=max_bytes);pending=range_checkpoint_pending(row,max_bytes=max_bytes)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name,*v) is not True for _,v in pending):raise PermissionError('Read denied')
-    if object_size(storage,name)!=row['size']:raise ValueError('Object size changed')
-    if not pending:return ()
+    if not pending:
+        if object_size(storage,name)!=row['size']:raise ValueError('Object size changed')
+        return ()
     if not isinstance(digests,(list,tuple)) or len(digests)!=len(row['ranges']):raise ValueError('Invalid digests')
-    data=range_snapshot_verified(storage,name,[v for _,v in pending],[digests[i] for i,_ in pending],max_bytes=max_bytes)
+    data=range_snapshot_verified(storage,name,[v for _,v in pending],[digests[i] for i,_ in pending],max_bytes=max_bytes,expected_size=row['size'])
     return tuple((i,v) for (i,_),v in zip(pending,data))
 
 def range_checkpoint_require_complete(document,**limits):
