@@ -154,3 +154,39 @@ class AsyncServiceHttp:
     async def close(self):
         if self.owned and not self.client.is_closed:
             await self.client.aclose()
+
+    async def get(self,path,**options):
+        return await self.request("GET",path,**options)
+
+    async def post(self,path,**options):
+        return await self.request("POST",path,**options)
+
+    async def put(self,path,**options):
+        return await self.request("PUT",path,**options)
+
+    async def patch(self,path,**options):
+        return await self.request("PATCH",path,**options)
+
+    async def delete(self,path,**options):
+        return await self.request("DELETE",path,**options)
+
+    async def head(self,path,**options):
+        return await self.request("HEAD",path,**options)
+
+    async def options(self,path,**options):
+        return await self.request("OPTIONS",path,**options)
+
+    async def request_checked(self,method,path,**options):
+        response=await self.request(method,path,**options)
+        response.raise_for_status()
+        return response
+
+    async def get_object(self,path,**options):
+        result=await self.get_json(path,**options)
+        if not isinstance(result,dict):raise ValueError("Expected JSON object")
+        return result
+
+    async def get_array(self,path,**options):
+        result=await self.get_json(path,**options)
+        if not isinstance(result,list):raise ValueError("Expected JSON array")
+        return result
