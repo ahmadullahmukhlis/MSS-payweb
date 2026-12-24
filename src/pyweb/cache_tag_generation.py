@@ -6,14 +6,29 @@ def _name(value):
     return value
 
 class TaggedCache:
-    def __init__(self,cache,*,namespace="tags",generation_ttl=86400):
+    def __init__(self,cache,*,namespace="tags",generation_ttl=86400,atomic_init=False):
         if type(generation_ttl) is not int or not 60<=generation_ttl<=2592000:raise ValueError("Invalid generation lifetime")
+        if type(atomic_init) is not bool or atomic_init and not callable(getattr(cache,'add',None)):
+            raise ValueError('Atomic generation initialization requires cache.add')
         self.cache,self.namespace,self.ttl=cache,_name(namespace),generation_ttl
+        self.atomic_init=atomic_init
     def _key(self,parts):
         return self.namespace+":"+hashlib.sha256(json.dumps(parts,separators=(",",":")).encode()).hexdigest()
     def _generation(self,tag):
         key=self._key(["tag",tag])
         value=self.cache.get(key)
+        if self.atomic_init:
+            # Never overwrite a generation created by a concurrent invalidation.
+            # The backend must implement atomic add-if-absent.
+            for _ in range(8):
+                if value is not None:
+                    if not isinstance(value,str) or len(value)!=32 or any(c not in "0123456789abcdef" for c in value):
+                        raise ValueError("Invalid cache generation")
+                    return value
+                candidate=secrets.token_hex(16)
+                if self.cache.add(key,candidate,self.ttl) is True:return candidate
+                value=self.cache.get(key)
+            raise RuntimeError("Cache generation unavailable")
         if value is None:
             value=secrets.token_hex(16)
             self.cache.put(key,value,self.ttl)
@@ -71,13 +86,14 @@ def invalidate_many(tagged,tags):
     return tags
 
 def invalidate_authorized(tagged,tags,*,actor,authorize):
+    from .orm_tools import sync_call
     tags=normalize_tags(tags)
-    if actor is None or not callable(authorize) or any(authorize(actor,t) is not True for t in tags):raise PermissionError("Invalidation denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,t) is not True for t in tags):raise PermissionError("Invalidation denied")
     return invalidate_many(tagged,tags)
 
 def tagged_scope(tagged,namespace,*,generation_ttl=None):
     ttl=tagged.ttl if generation_ttl is None else generation_ttl
-    return TaggedCache(tagged.cache,namespace=validate_tag(namespace),generation_ttl=ttl)
+    return TaggedCache(tagged.cache,namespace=validate_tag(namespace),generation_ttl=ttl,atomic_init=tagged.atomic_init)
 
 def tag_report(tagged,tags,keys):
     rows=lookup_many(tagged,tags,keys)
