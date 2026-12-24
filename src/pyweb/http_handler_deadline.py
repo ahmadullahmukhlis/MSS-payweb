@@ -72,13 +72,17 @@ async def run_with_deadline(awaitable, seconds):
     end=loop.time()+delay
     if parent is not None:
         end=min(parent,end)
+    if end<=loop.time():
+        if asyncio.iscoroutine(awaitable):
+            awaitable.close()
+        raise HandlerDeadlineExceeded("Handler deadline exceeded")
     scope=_DeadlineScope(end,loop)
     token=_deadline.set(scope)
     timer=asyncio.timeout_at(end)
     try:
         async with timer:
             result=await awaitable
-        if timer.expired():
+        if timer.expired() or loop.time()>=end:
             raise HandlerDeadlineExceeded("Handler deadline exceeded")
         return result
     except TimeoutError as exc:
@@ -95,19 +99,40 @@ class HandlerDeadline:
             raise TypeError("Expected ASGI application")
         self.app=app
         self.default=validate_timeout(default)
-        self.routes=route_deadlines({} if routes is None else routes)
+        from types import MappingProxyType
+        self.routes=MappingProxyType(route_deadlines({} if routes is None else routes))
     async def __call__(self,scope,receive,send):
         if scope.get("type")!="http": return await self.app(scope,receive,send)
         started=False
+        owner=None
+        def check():
+            if owner is None or not owner.active:
+                raise RuntimeError("Handler deadline scope expired")
+            if owner.loop is not asyncio.get_running_loop():
+                raise RuntimeError("Handler deadline scope belongs to another loop")
+            if owner.loop.time()>=owner.end:
+                raise HandlerDeadlineExceeded("Handler deadline exceeded")
         async def track(message):
             nonlocal started
+            check()
             if message["type"]=="http.response.start": started=True
             await send(message)
+            check()
+        async def checked_receive():
+            check()
+            message=await receive()
+            check()
+            return message
+        async def execute():
+            nonlocal owner
+            owner=_deadline.get()
+            await self.app(scope,checked_receive,track)
         try:
-            await run_with_deadline(self.app(scope,receive,track),deadline_for(scope,self.routes,self.default))
+            await run_with_deadline(execute(),deadline_for(scope,self.routes,self.default))
         except HandlerDeadlineExceeded:
             if started: raise
             await timeout_response()(scope,receive,send)
+
 
 def install_handler_deadline(app, **options):
     app.add_middleware(HandlerDeadline,**options)
