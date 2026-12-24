@@ -16,6 +16,7 @@ def admit_records(records, *, required, allowed, identity, maximum=1000, validat
     rows = list(islice(records, maximum + 1))
     if len(rows) > maximum:
         raise ValueError("Record limit exceeded")
+    from .orm_tools import sync_call
     result, seen = [], set()
     for index, row in enumerate(rows):
         if not isinstance(row, Mapping) or not required_keys(row, required) or not allowed_keys(row, allowed):
@@ -24,7 +25,7 @@ def admit_records(records, *, required, allowed, identity, maximum=1000, validat
         if type(key) not in (str, int) or key == "" or key in seen:
             raise ValueError(f"Invalid identity at row {index}")
         for field, check in validators.items():
-            if field in row and not check(row[field]):
+            if field in row and not sync_call(check,row[field]):
                 raise ValueError(f"Invalid field at row {index}")
         seen.add(key)
         result.append(dict(row))
@@ -88,7 +89,8 @@ def intake_missing(records,identities,**policy):
 
 def intake_require_ids(records,identities,**policy):
     rows=admit_records(records,**policy)
-    if intake_missing(rows,identities,**policy): raise ValueError('Required identity missing')
+    if not isinstance(identities,(list,tuple)) or len(identities)>1000 or any(type(v) not in (int,str) for v in identities): raise ValueError('Invalid identities')
+    if not set(identities)<={r[policy['identity']] for r in rows}: raise ValueError('Required identity missing')
     return rows
 
 def intake_filter(records,predicate,**policy):
@@ -105,8 +107,8 @@ def intake_field_missing(records,field,**policy):
     return tuple(r[policy['identity']] for r in admit_records(records,**policy) if field not in r)
 
 def intake_merge_disjoint(left,right,**policy):
-    a,b=(admit_records(v,**policy) for v in (left,right))
-    return admit_records(a+b,**policy)
+    from itertools import chain
+    return admit_records(chain(left,right),**policy)
 
 def intake_require_unchanged(before,after,**policy):
     report=intake_compare(before,after,**policy)
@@ -141,12 +143,20 @@ def intake_policy(*,required,allowed,identity,maximum=1000,validators=None):
 
 def intake_strict(records,**policy):
     from copy import deepcopy
-    return deepcopy(admit_records(records,**intake_policy(**policy)))
+    p=intake_policy(**policy)
+    rows=list(islice(records,p['maximum']+1))
+    if len(rows)>p['maximum']:raise ValueError('Record limit exceeded')
+    if any(not isinstance(row,Mapping) for row in rows):raise ValueError('Invalid record')
+    # Detach all rows before invoking callbacks, including nested values.
+    snapshot=[deepcopy(dict(row)) for row in rows]
+    p['validators']={k:(lambda value,fn=fn:fn(deepcopy(value))) for k,fn in p['validators'].items()}
+    return admit_records(snapshot,**p)
 
 def intake_strict_types(records,*,types,**policy):
     p=intake_policy(**policy)
     if not isinstance(types,dict) or not types.keys()<=set(p['allowed']) or any(not isinstance(v,type) for v in types.values()): raise ValueError('Invalid field types')
-    rows=admit_records(records,**p)
+    types=dict(types)
+    rows=intake_strict(records,**p)
     if any(type(row[k]) is not v for row in rows for k,v in types.items() if k in row): raise ValueError('Type mismatch')
     return rows
 
@@ -173,8 +183,9 @@ def intake_authorized(records,*,actor,authorize,**policy):
 def intake_checked_transform(records,transform,**policy):
     from .orm_tools import sync_call
     if not callable(transform): raise TypeError('Expected transform')
-    rows=intake_strict(records,**policy)
-    return intake_strict((sync_call(transform,v) for v in rows),**policy)
+    p=intake_policy(**policy)
+    rows=intake_strict(records,**p)
+    return intake_strict((sync_call(transform,v) for v in rows),**p)
 
 def intake_identity_report(records,**policy):
     rows=intake_strict(records,**policy);key=policy['identity']
