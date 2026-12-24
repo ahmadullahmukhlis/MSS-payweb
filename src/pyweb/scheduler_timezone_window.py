@@ -1,4 +1,4 @@
-from datetime import datetime,time
+from datetime import datetime,time,timezone,date
 from zoneinfo import ZoneInfo
 from itertools import islice
 
@@ -62,7 +62,7 @@ class ExecutionWindow:
 
 def wall_candidates(zone,day,clock):
     from datetime import timezone
-    if not isinstance(zone,ZoneInfo) or not isinstance(clock,time) or clock.tzinfo is not None: raise ValueError('Invalid wall time')
+    if not isinstance(zone,ZoneInfo) or type(day) is not date or not isinstance(clock,time) or clock.tzinfo is not None: raise ValueError('Invalid wall time')
     wall=datetime.combine(day,clock)
     values=set()
     for fold in (0,1):
@@ -81,6 +81,7 @@ def resolve_wall(zone,day,clock,*,ambiguous='earliest',nonexistent='skip'):
 
 def window_bounds(window,day,*,ambiguous='earliest',nonexistent='skip'):
     from datetime import timedelta
+    if type(day) is not date:raise ValueError('Expected opening date')
     if day.weekday() not in window.days: return None
     start=resolve_wall(window.zone,day,window.start,ambiguous=ambiguous,nonexistent=nonexistent)
     end=resolve_wall(window.zone,day+timedelta(days=int(window.crosses_midnight())),window.end,ambiguous=ambiguous,nonexistent=nonexistent)
@@ -93,11 +94,13 @@ def window_intervals(window,start_day,days,**policy):
 
 def window_next_open(window,instant,*,days=14,**policy):
     local=window.local_instant(instant)
+    instant=instant.astimezone(timezone.utc)
     return next((a for a,b in window_intervals(window,local.date(),days,**policy) if a>instant),None)
 
 def window_current_interval(window,instant,**policy):
     from datetime import timedelta
     local=window.local_instant(instant)
+    instant=instant.astimezone(timezone.utc)
     return next((v for v in window_intervals(window,local.date()-timedelta(days=1),2,**policy) if v[0]<=instant<v[1]),None)
 
 def window_next_close(window,instant,**policy):
@@ -110,11 +113,12 @@ def window_duration(window,day,**policy):
 
 def window_remaining(window,instant,**policy):
     end=window_next_close(window,instant,**policy)
-    return 0 if end is None else (end-instant).total_seconds()
+    return 0 if end is None else (end-instant.astimezone(timezone.utc)).total_seconds()
 
 def window_overlap(window,start,end,*,days=366,**policy):
     from datetime import timedelta
     local=window.local_instant(start);window.local_instant(end)
+    start,end=start.astimezone(timezone.utc),end.astimezone(timezone.utc)
     if end<=start: raise ValueError('Invalid range')
     span=(window.local_instant(end).date()-local.date()).days+2
     if span>days: raise ValueError('Range budget exceeded')
