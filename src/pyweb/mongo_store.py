@@ -31,6 +31,11 @@ class Documents:
             raise ValueError("Invalid field catalog")
         self.projection={"_id":1,"version":1,**{f:1 for f in self.fields}}
 
+    def mutate_atomic(self, mutations, **options):
+        """Apply an authorized optimistic batch in a MongoDB transaction."""
+        from .mongo_atomic_mutations import mutate_documents
+        return mutate_documents(self,mutations,**options)
+
     def ensure_indexes(self):
         self.collection.create_index([("tenant",1),("_id",1)])
 
