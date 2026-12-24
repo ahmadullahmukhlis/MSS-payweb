@@ -56,13 +56,42 @@ def validate_health_headers(headers):
     return True
 
 def inspect_health_response(response,*,detailed=False):
-    import json
+    from .http_json_body_strict import decode_strict_json
     validate_health_headers(response.headers)
     raw=response.content
     if len(raw)>16384:raise ValueError("Health response exceeds budget")
-    body=validate_health_body(json.loads(raw),detailed=detailed)
+    body=validate_health_body(decode_strict_json(raw,max_bytes=16384,max_depth=4,max_nodes=100),detailed=detailed)
     if response.status_code!=expected_health_status(body,detailed=detailed):raise ValueError("Inconsistent health response")
     return body
+
+def check_endpoint_streamed(client,path,*,detailed=False,max_bytes=16384,max_chunks=256):
+    """Check a trusted HTTPX client's probe without unbounded response buffering."""
+    from .http_json_body_strict import decode_strict_json
+    from .http_response_stream_budget import bounded_chunks
+    path=validate_health_path(path)
+    if type(detailed) is not bool or path=="/health/live" and detailed:
+        raise ValueError("Invalid health detail policy")
+    if type(max_bytes) is not int or not 1<=max_bytes<=16384 or type(max_chunks) is not int or not 1<=max_chunks<=4096:
+        raise ValueError("Invalid health response budget")
+    with client.stream("GET",path,follow_redirects=False,headers={"Accept-Encoding":"identity"}) as response:
+        validate_health_headers(response.headers)
+        encodings=response.headers.get_list("content-encoding")
+        if encodings and [v.strip().lower() for v in encodings]!=["identity"]:
+            raise ValueError("Unsupported health encoding")
+        lengths=response.headers.get_list("content-length")
+        if len(lengths)>1 or lengths and (not lengths[0].isascii() or not lengths[0].isdecimal()
+                or len(lengths[0])>10 or int(lengths[0])>max_bytes):
+            raise ValueError("Invalid health content length")
+        if lengths and "transfer-encoding" in response.headers:
+            raise ValueError("Ambiguous health framing")
+        chunks=iter((response.content,)) if response.is_stream_consumed else response.iter_raw()
+        raw=b"".join(bounded_chunks(chunks,max_bytes=max_bytes,max_chunks=max_chunks))
+        if lengths and len(raw)!=int(lengths[0]):raise ValueError("Health response length mismatch")
+        body=validate_health_body(decode_strict_json(raw,max_bytes=max_bytes,max_depth=4,max_nodes=100),detailed=detailed)
+        if response.status_code!=expected_health_status(body,detailed=detailed):
+            raise ValueError("Inconsistent health response")
+        return body
+
 
 def check_endpoint(client,path,*,detailed=False):
     path=validate_health_path(path)
