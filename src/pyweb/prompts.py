@@ -3,6 +3,7 @@ import getpass
 import re
 import sys
 import warnings
+from .orm_tools import sync_call
 from collections.abc import Mapping
 
 _MISSING = object()
@@ -70,7 +71,7 @@ class Prompts:
         if type(required) is not bool or (validate is not None and not callable(validate)):
             raise ValueError('Invalid text options')
         def parse(value):
-            if not isinstance(value, str) or len(value) > 4096 or (required and not value.strip()) or (validate is not None and not validate(value)):
+            if not isinstance(value, str) or len(value) > 4096 or (required and not value.strip()) or (validate is not None and not sync_call(validate,value)):
                 raise ValueError('Invalid text')
             return value
         return self._ask(label, parse, default)
@@ -126,6 +127,53 @@ class Prompts:
             default = ','.join(str(keys.index(key)+1) for key in default)
         return self._ask(label + ' (comma-separated numbers)', parse, default)
 
+    def search(self,label,options,*,default=_MISSING,case_sensitive=False,max_results=20):
+        """Search a fixed, bounded option inventory without shell or network access."""
+        _label(label)
+        if type(case_sensitive) is not bool or type(max_results) is not int or not 1<=max_results<=100:
+            raise ValueError("Invalid search options")
+        if not isinstance(options,Mapping) or not 1<=len(options)<=100:
+            raise ValueError("Expected named options")
+        snapshot=dict(options)
+        for key,value in snapshot.items():
+            if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",key):
+                raise ValueError("Invalid option key")
+            _label(value)
+        if default is not _MISSING and default not in snapshot:
+            raise ValueError("Invalid default option")
+        if not self.interactive:
+            if default is _MISSING:raise PromptUnavailable("Interactive input required")
+            return default
+        def normalized(value):
+            return value if case_sensitive else value.casefold()
+        for _ in range(self.attempts):
+            query=self._read(label+" (search): ")
+            if query=="" and default is not _MISSING:return default
+            needle=normalized(query.strip())
+            matches=[key for key,value in snapshot.items()
+                if needle in normalized(key) or needle in normalized(value)]
+            if not matches:
+                self._write("No matching options. Try again.\\n".replace("\\n","\n"))
+                continue
+            if len(matches)>max_results:
+                self._write("Too many matches. Refine the search.\\n".replace("\\n","\n"))
+                continue
+            for index,key in enumerate(matches,1):
+                self._write(f"{index}. {snapshot[key]}\n")
+            try:return self._choice(self._read("Select number: "),matches)
+            except ValueError:self._write("Invalid input. Try again.\n")
+        raise PromptCancelled("Too many invalid attempts")
+
+    def confirmed_password(self,label,*,minimum=8,confirmation_label="Confirm password"):
+        import hmac
+        _label(label);_label(confirmation_label)
+        for _ in range(self.attempts):
+            value=self.password(label,minimum=minimum)
+            confirmation=self.password(confirmation_label,minimum=minimum)
+            if hmac.compare_digest(value.encode("utf-8"),confirmation.encode("utf-8")):return value
+            self._write("Passwords do not match. Try again.\n")
+        raise PromptCancelled("Too many mismatched passwords")
+
     def password(self, label, *, minimum=8):
         _label(label)
         if type(minimum) is not int or not 1 <= minimum <= 4096:
@@ -137,7 +185,7 @@ class Prompts:
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter('error', getpass.GetPassWarning)
-                    value = reader(label + ': ', stream=self.output)
+                    value = sync_call(reader,label + ': ', stream=self.output)
             except getpass.GetPassWarning:
                 raise PromptUnavailable('Non-echoing password input unavailable') from None
             except (EOFError, KeyboardInterrupt):
