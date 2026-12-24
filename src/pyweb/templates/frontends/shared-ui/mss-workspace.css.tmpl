@@ -218,3 +218,13 @@ mss-workspace .mss-dashboard.mss-dark .mss-connection-status[data-connected=fals
 mss-workspace .mss-dashboard.mss-dark :is(.mss-header-icon,.mss-profile summary,.mss-mobile-toggle){background:var(--dark-raised);border-color:var(--line);color:var(--ink)}
 mss-workspace .mss-dashboard .mss-desktop-toggle{display:none!important}
 @media(min-width:1025px){mss-workspace .mss-dashboard .mss-mobile-toggle{display:none!important}}
+
+/* Align the only desktop collapse control with the navbar, not the content. */
+mss-workspace .mss-shell.mss-dashboard .mss-sidebar-toggle{
+ position:fixed;top:calc(var(--topbar-height,48px) / 2);inset-inline-start:calc(var(--mss-sidebar-width,var(--sidebar-expanded)) - 12px);transform:translateY(-50%);z-index:60;
+}
+mss-workspace .mss-shell.mss-dashboard.mss-collapsed .mss-sidebar-toggle{inset-inline-start:calc(var(--sidebar-collapsed) - 12px)}
+mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:24px}
+mss-workspace .mss-dashboard .mss-desktop-toggle{display:none!important}
+@media(min-width:1025px){mss-workspace .mss-dashboard .mss-mobile-toggle{display:none!important}}
+@media(max-width:1024px){mss-workspace .mss-shell.mss-dashboard .mss-sidebar-toggle{display:none!important}mss-workspace .mss-dashboard header.mss-topbar{padding-inline-start:8px}}
