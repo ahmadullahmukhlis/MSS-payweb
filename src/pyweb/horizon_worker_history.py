@@ -2,13 +2,14 @@
 import re,time
 from sqlalchemy import select,func
 from .queue_history import QueueAttempt
+from .orm_tools import sync_call
 
 def worker_history(db, actor, worker, authorize, *, minutes=60, now=None):
     if not isinstance(worker,str) or not re.fullmatch(r"[a-f0-9]{32}",worker):
         raise ValueError("Invalid worker")
     if type(minutes) is not int or not 1<=minutes<=1440:
         raise ValueError("Invalid history window")
-    if not callable(authorize) or actor is None or authorize(actor,worker) is not True:
+    if not callable(authorize) or actor is None or sync_call(authorize,actor,worker) is not True:
         raise PermissionError("Worker history denied")
     stamp=int(time.time()) if now is None else now
     if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
@@ -75,11 +76,49 @@ def history_worker_rank(rows,*,limit=10):
     return tuple(r['worker'] for r in sorted(rows,key=lambda r:(-r['counts']['done'],r['worker']))[:limit])
 
 def history_batch(db,actor,workers,authorize,*,minutes=60,now=None):
-    from .orm_tools import sync_call
-    if not isinstance(workers,(list,tuple)) or not 1<=len(workers)<=100 or any(not isinstance(w,str) or not re.fullmatch(r'[a-f0-9]{32}',w) for w in workers) or len(set(workers))!=len(workers):raise ValueError('Invalid workers')
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,w) is not True for w in workers):raise PermissionError('Worker history denied')
+    if not isinstance(workers,(list,tuple)) or not 1<=len(workers)<=100 or any(not isinstance(w,str) or not re.fullmatch(r"[a-f0-9]{32}",w) for w in workers) or len(set(workers))!=len(workers):
+        raise ValueError("Invalid workers")
+    workers=tuple(workers)
+    if type(minutes) is not int or not 1<=minutes<=1440:
+        raise ValueError("Invalid history window")
     stamp=int(time.time()) if now is None else now
-    return tuple(worker_history(db,actor,w,authorize,minutes=minutes,now=stamp) for w in workers)
+    if type(stamp) is not int or not 0<=stamp<2**63:
+        raise ValueError("Invalid time")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,w) is not True for w in workers):
+        raise PermissionError("Worker history denied")
+    end=stamp//60
+    result={w:{"worker":w,"minutes":minutes,"attempts":0,
+               "counts":dict.fromkeys(("done","failed","retried"),0),"average_runtime_ms":None} for w in workers}
+    runtimes=dict.fromkeys(workers,0)
+    with db.transaction() as s:
+        rows=s.execute(select(QueueAttempt.worker,QueueAttempt.outcome,func.count(),func.sum(QueueAttempt.runtime_ms))
+            .where(QueueAttempt.worker.in_(workers),QueueAttempt.minute.between(end-minutes+1,end),
+                   QueueAttempt.outcome.in_(("done","failed","retried")))
+            .group_by(QueueAttempt.worker,QueueAttempt.outcome))
+        for worker,outcome,count,total in rows:
+            result[worker]["counts"][outcome]=count
+            result[worker]["attempts"]+=count
+            runtimes[worker]+=int(total or 0)
+    for worker,row in result.items():
+        if row["attempts"]:
+            row["average_runtime_ms"]=round(runtimes[worker]/row["attempts"],2)
+    return tuple(result.values())
+
+def history_fleet_alerts(db,actor,workers,authorize,*,policies,minutes=60,now=None):
+    from .horizon_alerts import AlertPolicy,checked_alerts
+    if not isinstance(workers,(list,tuple)) or any(not isinstance(w,str) for w in workers):
+        raise ValueError("Invalid workers")
+    if not isinstance(policies,dict) or set(policies)!=set(workers) or any(not isinstance(p,AlertPolicy) for p in policies.values()):
+        raise ValueError("Invalid alert policies")
+    policies=dict(policies)
+    rows=history_batch(db,actor,workers,authorize,minutes=minutes,now=now)
+    result={}
+    for row in rows:
+        worker=row["worker"]
+        alert=checked_alerts({"points":[row["counts"]],"average_runtime_ms":row["average_runtime_ms"]},policies[worker])
+        result[worker]={**row,**alert}
+    return {"workers":result,"unhealthy":tuple(w for w,v in result.items() if v["alerts"]),
+            "insufficient_samples":tuple(w for w,v in result.items() if not v["sufficient_samples"])}
 
 def inspect_fleet_history(db,actor,workers,authorize,**options):
     return history_fleet_summary(history_batch(db,actor,workers,authorize,**options))
