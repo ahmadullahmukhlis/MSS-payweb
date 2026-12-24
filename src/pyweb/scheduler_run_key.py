@@ -1,8 +1,8 @@
 import hashlib,json
-from datetime import timezone
+from datetime import datetime, timezone
 def scheduled_run_key(name,instant,*,namespace="default"):
     if any(not isinstance(v,str) or not v or len(v)>256 for v in (name,namespace)): raise ValueError("Invalid schedule identity")
-    if instant.utcoffset() is None: raise ValueError("Timezone required")
+    if not isinstance(instant,datetime) or instant.utcoffset() is None: raise ValueError("Timezone required")
     data=json.dumps([namespace,name,instant.astimezone(timezone.utc).isoformat()],ensure_ascii=True,separators=(",",":"))
     return hashlib.sha256(data.encode("ascii")).hexdigest()
 
@@ -65,7 +65,8 @@ def run_identity_pending(documents,completed):
     from itertools import islice
     rows=run_identity_index(documents);keys=tuple(islice(completed,10001))
     if len(keys)>10000 or any(not isinstance(k,str) or len(k)!=64 or any(c not in '0123456789abcdef' for c in k) for k in keys): raise ValueError('Invalid completed keys')
-    return tuple(v for k,v in rows.items() if k not in set(keys))
+    completed_keys=set(keys)
+    return tuple(v for k,v in rows.items() if k not in completed_keys)
 
 
 def run_identity_partition(documents):
@@ -98,7 +99,7 @@ def run_identity_inventory_verify(documents,digest):
 
 def run_identity_due(documents,now):
     from datetime import datetime
-    if now.utcoffset() is None:raise ValueError('Aware clock required')
+    if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError('Aware clock required')
     return tuple(v for v in run_identity_index(documents).values() if datetime.fromisoformat(v['instant'])<=now)
 
 def run_identity_due_pending(documents,completed,now):
@@ -136,3 +137,44 @@ def run_identity_require_complete(documents,completed):
     r=run_identity_completed_report(documents,completed)
     if r['pending']:raise RuntimeError('Runs pending')
     return r
+
+
+async def run_identity_dispatch_async(documents,completed,now,claim,dispatch,*,maximum=100,
+                                      on_outcome=None,stop_on_unknown=True):
+    """Submit due identities in order using a caller-provided atomic claim.
+
+    A failed submission after a claim is uncertain, not automatically retried
+    or released. Cancellation propagates; durable recovery belongs to the
+    implementation of the claim and dispatch callbacks.
+    """
+    import inspect
+    if (not callable(claim) or not callable(dispatch)
+            or on_outcome is not None and not callable(on_outcome)
+            or type(stop_on_unknown) is not bool):
+        raise ValueError("Invalid dispatch policy")
+    plan=run_identity_due_plan(documents,completed,now,maximum=maximum)
+    results=[]
+    async def invoke(callback,*args):
+        result=callback(*args)
+        return await result if inspect.isawaitable(result) else result
+    for row in plan["dispatch"]:
+        key=row["key"]
+        decision=await invoke(claim,key)
+        if type(decision) is not bool:
+            raise TypeError("Expected boolean claim")
+        if not decision:
+            result={"key":key,"status":"unclaimed"}
+        else:
+            try:
+                submitted=await invoke(dispatch,dict(row))
+            except Exception as exc:
+                result={"key":key,"status":"unknown","error_type":type(exc).__name__}
+            else:
+                result={"key":key,"status":"submitted","result":submitted}
+        results.append(result)
+        if on_outcome is not None:
+            await invoke(on_outcome,dict(result))
+        if stop_on_unknown and result["status"]=="unknown":
+            break
+    return {"results":tuple(results),
+            "remaining":plan["remaining"]+len(plan["dispatch"])-len(results)}
