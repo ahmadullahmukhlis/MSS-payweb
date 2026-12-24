@@ -1,12 +1,13 @@
 from fastapi import APIRouter,Depends,Response,HTTPException
-from sqlalchemy import select
+from sqlalchemy import select,func
+from .orm_tools import sync_call
 from .billing import Subscription
 def subscription_router(auth,customer_for):
     router=APIRouter(prefix="/billing")
     @router.get("/subscriptions")
     def listing(response:Response,after:str="",limit:int=50,user=Depends(auth.current_user)):
         if not 1<=limit<=100 or len(after)>255:raise HTTPException(422,"Invalid page")
-        customer=customer_for(user)
+        customer=sync_call(customer_for,user) if user is not None else None
         if not customer:raise HTTPException(404,"Billing customer unavailable")
         with auth.db.transaction() as s:
             rows=list(s.scalars(select(Subscription).where(Subscription.customer==customer,Subscription.id>after).order_by(Subscription.id).limit(limit+1)))
@@ -41,7 +42,7 @@ def owned_page(db,customer,*,after="",limit=50,statuses=()):
     return {"items":rows[:limit],"next_cursor":ids[limit-1] if len(rows)>limit else None}
 
 def authorized_page(db,customer,*,actor,authorize,**options):
-    if actor is None or not callable(authorize) or authorize(actor,customer) is not True:raise PermissionError("Subscription inventory denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,customer) is not True:raise PermissionError("Subscription inventory denied")
     return owned_page(db,customer,**options)
 
 def collect_pages(db,customer,*,actor,authorize,max_pages=10,limit=50,statuses=()):
@@ -66,6 +67,16 @@ def require_complete(page):
 
 def filtered_subscription_router(auth,customer_for):
     router=APIRouter(prefix="/billing")
+    @router.get("/subscription-inventory/summary")
+    def summary(response:Response,user=Depends(auth.current_user)):
+        headers={"Cache-Control":"no-store"}
+        customer=sync_call(customer_for,user) if user is not None else None
+        if not customer:raise HTTPException(404,"Billing customer unavailable",headers=headers)
+        try:result=subscription_status_summary(auth.db,customer)
+        except ValueError:raise HTTPException(422,"Invalid inventory request",headers=headers) from None
+        response.headers.update(headers)
+        return result
+
     @router.get("/subscription-inventory")
     def listing(response:Response,after:str="",limit:int=50,status:str|None=None,user=Depends(auth.current_user)):
         customer=customer_for(user)
@@ -75,3 +86,25 @@ def filtered_subscription_router(auth,customer_for):
         response.headers["Cache-Control"]="no-store"
         return page
     return router
+
+
+def subscription_status_summary(db,customer):
+    """Aggregate the local webhook projection; not a live provider balance."""
+    validate_page(customer,"",1)
+    stmt=select(Subscription.status,func.count(),func.min(Subscription.event_time),
+                func.max(Subscription.event_time)).where(
+        Subscription.customer==customer).group_by(Subscription.status)
+    with db.transaction() as s:
+        rows=s.execute(stmt).all()
+    statuses={}
+    oldest=latest=None
+    for status,count,first,last in rows:
+        validate_statuses([status])
+        if type(first) is not int or type(last) is not int or not 0<=first<=last:
+            raise ValueError("Invalid event timestamp")
+        statuses[status]=count
+        oldest=first if oldest is None else min(oldest,first)
+        latest=last if latest is None else max(latest,last)
+    return {"total":sum(statuses.values()),"statuses":dict(sorted(statuses.items())),
+            "oldest_event_time":oldest,"latest_event_time":latest,
+            "source":"local_projection"}
