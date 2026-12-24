@@ -52,7 +52,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         field.check(model,key)
     rich_fields=dict(rich_fields or {})
     for key,field in rich_fields.items():
-        if key not in contract.writable or key in relationships or key in collections or not isinstance(field,RichTextField):
+        if key not in contract.writable or key in relationships or key in collections or key in file_fields or not isinstance(field,RichTextField):
             raise ValueError('Rich text requires an explicit writable text field')
         field.check(model,key)
     for key,collection in collections.items():
@@ -63,7 +63,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         if key not in contract.fields or not isinstance(relation,RelationshipField) or dict(contract.filters).get(key)!='integer':
             raise ValueError('Relationship requires an exposed integer filter')
         relation.check(model,key)
-    def checked_values(payload,creating,session,user,request):
+    def checked_values(payload,creating,session,user,request,row=None):
         values=contract.values(payload,creating=creating)
         for key,relation in relationships.items():
             if key in values:relation.validate(key,values[key],session,user,request)
@@ -72,7 +72,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         for key,field in rich_fields.items():
             if key in values:values[key]=field.validate(key,values[key],session,user,request)
         for key,field in file_fields.items():
-            if key in values:values[key]=field.validate(key,values[key],user,path+'/'+key)
+            if key in values:values[key]=field.validate(key,values[key],user,path+'/'+key,existing=(getattr(row,key) or []) if row is not None else ())
         return values
     router=APIRouter(prefix=path)
     def permit(user,action,resource=None):
@@ -174,7 +174,7 @@ def crud_router(db,model,store_schema,update_schema,*,path,current_user,scope,au
         if user is None:raise HTTPException(401,"Authentication required")
         row=find(session,user,request,id)
         permit(user,"update",row)
-        for field,value in checked_values(payload,False,session,user,request).items():
+        for field,value in checked_values(payload,False,session,user,request,row).items():
             setattr(row,field,value)
         session.flush()
         find(session,user,request,id)
