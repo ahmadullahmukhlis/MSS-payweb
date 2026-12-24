@@ -87,14 +87,43 @@ def image_grayscale(data,*,format='PNG',quality=85):
         with ImageOps.grayscale(im).convert('RGBA') as result:
             result.putalpha(im.getchannel('A'));return image_encode_clean(result,format=format,quality=quality)
 
-def image_thumbnail_set(data,sizes,*,format='WEBP',quality=85,max_total=16777216):
-    if not isinstance(sizes,dict) or not 1<=len(sizes)<=12 or any(not isinstance(k,str) or not k or len(k)>64 for k in sizes) or type(max_total) is not int or not 1<=max_total<=67108864:raise ValueError('Invalid thumbnail budget')
-    result={};total=0
+def image_thumbnail_set(data,sizes,*,format='WEBP',quality=85,max_total=16777216,
+                        max_output_pixels=32000000,mode="contain"):
+    """Decode once, validate the entire plan, then encode independent variants."""
+    if (not isinstance(sizes,dict) or not 1<=len(sizes)<=12
+            or any(not isinstance(k,str) or not k or len(k)>64 or any(ord(c)<32 or ord(c)==127 for c in k) for k in sizes)
+            or type(max_total) is not int or not 1<=max_total<=67108864
+            or type(max_output_pixels) is not int or not 1<=max_output_pixels<=64000000
+            or mode not in ("contain","cover") or format not in ("PNG","JPEG","WEBP")
+            or type(quality) is not int or not 1<=quality<=95):
+        raise ValueError("Invalid thumbnail policy")
+    plan={}
     for name,size in sizes.items():
-        raw=convert(data,size=size,format=format,quality=quality);total+=len(raw)
-        if total>max_total:raise ValueError('Thumbnail budget exceeded')
-        result[name]=raw
+        if not isinstance(size,(list,tuple)) or len(size)!=2 or any(type(n) is not int or not 1<=n<=4096 for n in size):
+            raise ValueError("Invalid thumbnail dimensions")
+        if mode=="cover" and size[0]*size[1]>16000000:
+            raise ValueError("Thumbnail exceeds pixel budget")
+        plan[name]=tuple(size)
+    from PIL import Image,ImageOps
+    result={}
+    total=0
+    pixels=0
+    with image_open_checked(data) as source:
+        for name,size in plan.items():
+            if mode=="cover":
+                variant=ImageOps.fit(source,size,method=Image.Resampling.LANCZOS)
+            else:
+                variant=source.copy()
+            with variant:
+                if mode=="contain":variant.thumbnail(size,Image.Resampling.LANCZOS)
+                pixels+=variant.width*variant.height
+                if pixels>max_output_pixels:raise ValueError("Thumbnail pixel budget exceeded")
+                raw=image_encode_clean(variant,format=format,quality=quality)
+                total+=len(raw)
+                if total>max_total:raise ValueError("Thumbnail byte budget exceeded")
+                result[name]=raw
     return result
+
 
 def image_require_aspect(data,width,height,*,tolerance=0):
     from fractions import Fraction
