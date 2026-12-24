@@ -3,6 +3,7 @@ from fastapi import APIRouter,Depends,HTTPException,Query,Response
 from .queue import Queue
 from .horizon_worker_history import worker_history
 from .horizon_job_backlog import job_backlog
+from .horizon_due_age import due_age_histogram
 from .horizon_expired_leases import expired_leases
 
 def reports_router(queue,current_user,authorize):
@@ -24,4 +25,9 @@ def reports_router(queue,current_user,authorize):
     @router.get("/expired-leases")
     def leases(response:Response,names:list[str]=Query(min_length=1,max_length=100),after:int=Query(0,ge=0,lt=2**63),limit:int=Query(100,ge=1,le=500),user=Depends(current_user)):
         return run(response,lambda:expired_leases(queue,user,names,lambda u,n:authorize(u,"expired_leases",n),after=after,limit=limit))
+    @router.get("/due-age")
+    def due_age(response:Response,names:list[str]=Query(min_length=1,max_length=100),
+                boundaries:list[int]=Query(default=[30,60,300,900,3600]),user=Depends(current_user)):
+        return run(response,lambda:due_age_histogram(queue,user,names,
+                   lambda u,n:authorize(u,"due_age",n),boundaries=boundaries))
     return router
