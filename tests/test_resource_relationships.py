@@ -49,4 +49,16 @@ def test_relationship_scope_and_metadata():
     assert client.get("/products",params={"filter_category_id":2}).status_code==422
     assert client.get("/products",params={"filter_category_id":1}).json()["total"]==1
     assert client.put("/products/1",json={"name":"Denied","category_id":2}).status_code==422
+    with Session(engine) as s:
+        s.add_all([RelatedCategory(id=i,name=f"Category {i}",tenant=1) for i in range(3,130)])
+        s.commit()
+    lookup=client.get("/products/_options/category_id",params={"page":2,"page_size":25,"selected":129})
+    assert lookup.status_code==200
+    assert len(lookup.json()["data"])==25
+    assert lookup.json()["total"]==128
+    assert lookup.json()["selected"]=={"value":"129","label":"Category 129"}
+    assert client.get("/products/_options/category_id",params={"search":"Private","selected":2}).json()["selected"] is None
+    assert client.get("/products/_options/category_id",params={"search":"Private"}).json()["total"]==0
+    assert client.get("/products/_options/category_id",params={"page_size":101}).status_code==422
+    assert client.get("/products/_options/unknown").status_code==404
     engine.dispose()

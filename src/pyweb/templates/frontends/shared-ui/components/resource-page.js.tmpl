@@ -9,6 +9,8 @@ class ResourcePage extends HTMLElement{
  async render(){const generation=++this.#generation;if(!this.#config){this.replaceChildren(el('p','Configure a resource endpoint'));return;}
  const {path,getToken}=this.#config,api=createResource(path,{getToken});let {schema,columns,updateSchema}=this.#config;
  if(!schema||!columns){this.replaceChildren(el('p','Loading resource configuration…'));try{const meta=await api.schema();if(generation!==this.#generation)return;if(meta?.version!==1||!Array.isArray(meta.columns)||!Array.isArray(meta.createSchema)||!Array.isArray(meta.updateSchema))throw Error('Unsupported resource schema');columns??=meta.columns;schema??=meta.createSchema;updateSchema??=meta.updateSchema;}catch(e){if(generation===this.#generation)this.replaceChildren(el('p',e.message),action('Retry',()=>this.render()));return;}}
+ const enrich=items=>items?.map(item=>item.lookup?{...item,lookupSource:(query,signal)=>api.lookup(item.lookup,query,signal)}:item);
+ schema=enrich(schema);updateSchema=enrich(updateSchema);columns=enrich(columns);
  const status=el('p'),dialog=el('mss-dialog'),form=el('mss-form'),confirm=el('mss-confirm'),table=el('mss-remote-table'),formStatus=el('p');
  status.setAttribute('role','status');formStatus.setAttribute('role','alert');dialog.setAttribute('title','Record');form.schema=schema;dialog.append(formStatus,form);let editId=null;
  const open=row=>{if(this.#busy)return;editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();};

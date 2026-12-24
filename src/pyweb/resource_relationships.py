@@ -32,6 +32,20 @@ class RelationshipField:
         result=self.query(session,user,request).reorder("id").page(1,100)
         return [{"value":row.id,"label":str(getattr(row,self.label))} for row in result["data"]]
 
+    def lookup(self, session, user, request, *, search="", page=1, size=25, selected=None):
+        if not isinstance(search,str) or len(search)>256 or not 1<=page<=1000000 or not 1<=size<=100:
+            raise HTTPException(422,"Invalid relationship lookup")
+        query=self.query(session,user,request)
+        def option(row):return {"value":str(row.id),"label":str(getattr(row,self.label))}
+        chosen=None
+        if selected is not None:
+            if not 0<selected<2**63:raise HTTPException(422,"Invalid selected record")
+            row=query.where_key(selected).first()
+            if row is not None:chosen=option(row)
+        if search:query=query.where_contains(self.label,search,insensitive=True)
+        result=query.reorder("id").page(page,size)
+        return {"data":[option(row) for row in result["data"]],"total":result["total"],"page":page,"page_size":size,"selected":chosen}
+
     def validate(self, key, value, session, user, request):
         if value is None:return
         try:
