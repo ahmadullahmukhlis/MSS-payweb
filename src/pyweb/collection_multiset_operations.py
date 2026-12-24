@@ -33,7 +33,8 @@ def bag_disjoint(a,b):
 
 
 def bag_symmetric_difference(a,b):
-    return bag_difference(a,b)+bag_difference(b,a)
+    left,right=Counter(a),Counter(b)
+    return list((left-right).elements())+list((right-left).elements())
 
 
 def bag_duplicates(items):
@@ -132,3 +133,21 @@ def bag_compare_exchange(counts,expected,delta,*,maximum=1000000):
     a,b=bag_validate_counts(counts,maximum=maximum),bag_validate_counts(expected,maximum=maximum)
     if a!=b:raise ValueError('Inventory changed')
     return bag_apply_delta(a,delta,maximum=maximum)
+
+
+def bounded_bag_counts(items,*,maximum=100000):
+    """Count actual iterable elements, rather than interpreting mappings as counts."""
+    from itertools import islice
+    if type(maximum) is not int or not 0<=maximum<=1000000:
+        raise ValueError("Invalid multiplicity budget")
+    result=Counter()
+    for i,item in enumerate(islice(items,maximum+1)):
+        if i>=maximum:raise ValueError("Multiplicity input budget exceeded")
+        result[item]+=1
+    return result
+
+
+def bounded_bag_pair(left,right,*,maximum=100000):
+    a=bounded_bag_counts(left,maximum=maximum)
+    b=bounded_bag_counts(right,maximum=maximum-sum(a.values()))
+    return a,b
