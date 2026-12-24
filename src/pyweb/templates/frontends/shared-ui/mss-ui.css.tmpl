@@ -103,3 +103,27 @@ dialog.mss-record-drawer::backdrop{background:#0f172a66}
 .mss-dark .mss-record-details,.mss-dark .mss-record-grid dd{background:#1b293c;color:#e8eef7}
 .mss-dark .mss-record-tabs,.mss-dark .mss-record-grid dt,.mss-dark .mss-record-array th{background:#28384c;color:#e8eef7}
 @media(max-width:640px){.mss-record-grid,.mss-record-drawer .mss-record-grid{grid-template-columns:minmax(95px,1fr) minmax(0,2fr);min-width:0}}
+
+/* Gateway dynamic-form-builder reference dimensions and label hierarchy. */
+mss-form .dfb-root{display:grid;row-gap:6px;column-gap:8px;align-items:start}
+mss-form .dfb-root.dfb-two-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
+mss-form .dfb-field{display:grid;gap:2px;min-width:0;margin:0}
+mss-form .dfb-field[hidden]{display:none!important}
+mss-form .dfb-label{display:block;margin:0;font-size:11px;font-weight:600;line-height:1.2;color:#475569}
+mss-form .dfb-hint{color:#75859a;font-size:10px;line-height:1.5}
+mss-form .dfb-field-inline{display:flex;align-items:center;gap:4px}
+mss-form .dfb-field-inline .dfb-label{flex:0 0 auto;white-space:nowrap}
+mss-form .dfb-field-inline :is(input:not([type=checkbox]),select,textarea){flex:1 1 auto;min-width:0}
+mss-form .dfb-root:not(.dfb-comfortable) :is(input:not([type=checkbox]):not([type=radio]),select){min-height:24px;height:24px;padding:3px 6px;font-size:11px;line-height:1.2;border-radius:4px}
+mss-form .dfb-root:not(.dfb-comfortable) textarea{min-height:48px;padding:3px 6px;font-size:11px;line-height:16px;border-radius:4px}
+mss-form .dfb-root input[type=checkbox]{width:14px;height:14px;min-height:14px}
+mss-form .dfb-root .dfb-submit-button{min-width:72px;background:#153e75;border-color:#153e75;color:#fff;font-weight:700;box-shadow:none}
+mss-form .dfb-root .dfb-submit-button:hover{background:#1d4ed8;border-color:#1d4ed8}
+mss-form .dfb-comfortable{row-gap:16px}
+mss-form .dfb-comfortable .dfb-field{gap:6px}
+mss-form .dfb-comfortable .dfb-label{font-size:12px;color:#24354c}
+mss-form .dfb-comfortable :is(input:not([type=checkbox]):not([type=radio]),select){height:36px!important;min-height:36px!important;padding:8px 10px!important;font-size:12px!important;border:1px solid #cdd7e3;border-radius:5px!important}
+mss-form .dfb-comfortable .dfb-submit-button{width:100%;min-height:36px!important;margin-top:12px;border-radius:5px;font-size:12px}
+mss-form .dfb-error{font-size:11px;line-height:16px;color:#dc2626}
+.mss-dark mss-form .dfb-label{color:#cbd5e1}
+@media(max-width:640px){mss-form .dfb-root.dfb-two-columns{grid-template-columns:minmax(0,1fr)}}
