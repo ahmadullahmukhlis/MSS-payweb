@@ -100,10 +100,11 @@ def controller_plan(name,args):
     return plan
 
 def model_plan(name,args):
-    selected=set(MODEL_BUILDERS) if getattr(args,"all",False) else {key for key in MODEL_BUILDERS if getattr(args,key,False)}
+    selected=set(MODEL_BUILDERS)-{"frontend"} if getattr(args,"all",False) else {key for key in MODEL_BUILDERS if getattr(args,key,False)}
     resource=getattr(args,"resource",False)
     api=getattr(args,"api",False)
     if resource and api:raise ValueError("Choose resource or API controller")
+    if getattr(args,"frontend",False):selected.update(("frontend","routes","migration"))
     if "routes" in selected:selected.update(("controller","requests"))
     if resource or api or "requests" in selected:selected.add("controller")
     if not selected:return None
@@ -157,7 +158,7 @@ MODEL_BUILDERS["migration"]=migration_plan
 def model_controller_plan(name,args):
     controller=name+"Controller"
     mode="api" if getattr(args,"api",False) else "resource"
-    source=controller_source(controller,mode,name,name if getattr(args,"requests",False) or getattr(args,"all",False) or getattr(args,"routes",False) else None)
+    source=controller_source(controller,mode,name,name if getattr(args,"requests",False) or getattr(args,"all",False) or getattr(args,"routes",False) or getattr(args,"frontend",False) else None)
     return {f"app/controllers/{controller}.py":source}
 
 model_flag("--controller","-c",action="store_true",help="Generate model-bound resource controller")
@@ -219,6 +220,12 @@ def model_routes_plan(name,args):
 controller_flag("--routes",action="store_true",help="Generate an explicit controller route registration module")
 model_flag("--routes",action="store_true",help="Generate authenticated, scoped CRUD route registration module")
 MODEL_BUILDERS["routes"]=model_routes_plan
+
+model_flag("--frontend",action="store_true",help="Generate a reusable schema-driven frontend resource module, routes and migration")
+def model_frontend_plan(name,args):
+    from .cli_frontend_resource import frontend_resource_plan
+    return frontend_resource_plan(name,table_name(name).replace("_","-"))
+MODEL_BUILDERS["frontend"]=model_frontend_plan
 
 def run_seeder(db,name,root=None):
     """Invoke an explicitly named project seeder without importing arbitrary paths."""
