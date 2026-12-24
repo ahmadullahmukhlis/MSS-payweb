@@ -1,2 +1,28 @@
 import {createResource} from '../mss-api.js';
-export function remoteSource(path,{getToken,sortKeys=[],filterKeys=[]}={}){const api=createResource(path,{getToken});return async (query,signal)=>{const {page=1,page_size=10,search='',sort='',direction='asc',filters={}}=query;if(!Number.isSafeInteger(page)||page<1||![10,25,50,100].includes(page_size))throw Error('Invalid pagination');if(sort&&!sortKeys.includes(sort))throw Error('Invalid sort field');if(!['asc','desc'].includes(direction))throw Error('Invalid direction');const params={page,page_size,search:String(search).slice(0,256),sort,direction};for(const [k,v] of Object.entries(filters)){if(!filterKeys.includes(k))throw Error('Invalid filter field');params['filter_'+k]=String(v).slice(0,256)}const result=await api.list(params,signal);if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Server must return data and total');return result}}
+
+export function remoteSource(path,{getToken,sortKeys=[],filterKeys=[]}={}){
+ const api=createResource(path,{getToken});
+ const sortable=new Set(sortKeys),filterable=new Set(filterKeys);
+ return async (query={},signal)=>{
+  const {page=1,page_size=10,search='',sort='',direction='asc',filters={}}=query;
+  if(!Number.isSafeInteger(page)||page<1||page>1000000||!Number.isSafeInteger(page_size)||page_size<1||page_size>100)throw Error('Invalid pagination');
+  if(typeof sort!=='string'||(sort&&!sortable.has(sort)))throw Error('Invalid sort field');
+  if(!['asc','desc'].includes(direction))throw Error('Invalid direction');
+  if(typeof search!=='string'||Array.from(search).length>256)throw Error('Search exceeds 256 characters');
+  if(!filters||typeof filters!=='object'||Array.isArray(filters))throw Error('Invalid filters');
+  const params={page,page_size,direction};
+  if(search)params.search=search;
+  if(sort)params.sort=sort;
+  for(const [key,value] of Object.entries(filters)){
+   if(!filterable.has(key))throw Error('Invalid filter field');
+   if(value==null||value==='')continue;
+   if(!['string','boolean','number'].includes(typeof value)||(typeof value==='number'&&!Number.isFinite(value)))throw Error('Invalid filter value');
+   const raw=String(value);
+   if(Array.from(raw).length>256)throw Error('Filter exceeds 256 characters');
+   params['filter_'+key]=raw;
+  }
+  const result=await api.list(params,signal);
+  if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0||result.data.length>page_size||result.data.length>result.total)throw Error('Invalid paginated response');
+  return result;
+ };
+}
