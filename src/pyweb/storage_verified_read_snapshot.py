@@ -52,7 +52,8 @@ def read_verified(storage,name,expected,*,size=None,max_bytes=1048576):
     return require_snapshot(read_snapshot(storage,name,max_bytes=max_bytes),expected,size=size)
 
 def authorized_snapshot(storage,name,expected,*,actor,authorize,**limits):
-    if actor is None or not callable(authorize) or authorize(actor,name) is not True:raise PermissionError("Read denied")
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,name) is not True:raise PermissionError("Read denied")
     return read_verified(storage,name,expected,**limits)
 
 def verified_report(storage,name,expected,**limits):
@@ -63,14 +64,33 @@ def snapshot_difference(previous,current):
     return {"changed":not hmac.compare_digest(a["sha256"],b["sha256"]),"byte_delta":b["bytes"]-a["bytes"]}
 
 def verified_batch(storage,entries,*,actor,authorize,max_bytes=1048576,max_total=16777216):
-    validate_snapshot_limit(max_bytes);validate_snapshot_limit(max_total)
-    if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=100:raise ValueError("Invalid snapshot batch")
-    names=[n for n,d in entries]
-    if len(set(names))!=len(names):raise ValueError("Repeated object")
-    result={};total=0
-    for name,digest in entries:
-        raw=authorized_snapshot(storage,name,digest,actor=actor,authorize=authorize,max_bytes=min(max_bytes,max_total-total))
-        total+=len(raw);result[name]=raw
+    from .orm_tools import sync_call
+    validate_snapshot_limit(max_bytes)
+    validate_snapshot_limit(max_total)
+    if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=100:
+        raise ValueError("Invalid snapshot batch")
+    if actor is None or not callable(authorize):
+        raise PermissionError("Read denied")
+    rows=[]
+    seen=set()
+    for entry in entries:
+        if not isinstance(entry,(list,tuple)) or len(entry)!=2:
+            raise ValueError("Invalid snapshot entry")
+        name,digest=entry
+        if not isinstance(name,str) or not 1<=len(name)<=4096 or name in seen:
+            raise ValueError("Invalid or repeated object")
+        validate_digest(digest)
+        seen.add(name)
+        rows.append((name,digest))
+    for name,_ in rows:
+        if sync_call(authorize,actor,name) is not True:
+            raise PermissionError("Read denied")
+    result={}
+    total=0
+    for name,digest in rows:
+        raw=read_verified(storage,name,digest,max_bytes=min(max_bytes,max_total-total))
+        total+=len(raw)
+        result[name]=raw
     return result
 
 def snapshot(storage,name,*,max_bytes=1048576):
