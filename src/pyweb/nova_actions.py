@@ -5,6 +5,7 @@ from pydantic import BaseModel,ValidationError
 from sqlalchemy import select
 from fastapi import APIRouter,Depends,HTTPException,Response
 from .nova_resources import AdminResources
+from .orm_tools import sync_call
 
 @dataclass(frozen=True)
 class Action:
@@ -25,10 +26,10 @@ class RecordActions:
     def _record(self,s,user,name,identity,operation,*,lock=False):
         if user is None:raise HTTPException(401,'Authentication required')
         resource=self.resources.resources.get(name)
-        if resource is None or resource.authorize(user,operation) is not True:
+        if resource is None or sync_call(resource.authorize,user,operation) is not True:
             raise HTTPException(404,"Resource unavailable")
         if type(identity) is not int or identity<=0:raise HTTPException(404,"Record unavailable")
-        predicate=resource.scope(user)
+        predicate=sync_call(resource.scope,user)
         if predicate is None:raise HTTPException(403,"Row scope required")
         stmt=select(resource.model).where(predicate,resource.pk==identity)
         if hasattr(resource.model,"deleted_at"):stmt=stmt.where(resource.model.deleted_at.is_(None))
@@ -53,8 +54,8 @@ class RecordActions:
         except ValidationError:raise HTTPException(422,"Invalid action data") from None
         with self.resources.db.transaction() as s:
             resource,row=self._record(s,user,name,identity,"action:"+action,lock=True)
-            if definition.authorize(user,row) is not True:raise HTTPException(403,"Action denied")
-            definition.handler(s,row,validated)
+            if sync_call(definition.authorize,user,row) is not True:raise HTTPException(403,"Action denied")
+            sync_call(definition.handler,s,row,validated)
             s.flush()
         return {"completed":True}
 
