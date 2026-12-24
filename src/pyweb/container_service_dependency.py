@@ -24,7 +24,10 @@ def service_keys(keys):
     from itertools import islice
     if isinstance(keys,(str,bytes)): raise ValueError('Expected service keys')
     rows=tuple(islice(keys,101))
-    if not 1<=len(rows)<=100 or len(set(rows))!=len(rows): raise ValueError('Invalid service selection')
+    try:
+        invalid=not 1<=len(rows)<=100 or len(set(rows))!=len(rows)
+    except TypeError as exc:raise ValueError('Invalid service key') from exc
+    if invalid:raise ValueError('Invalid service selection')
     return rows
 
 
@@ -32,7 +35,7 @@ def resolve_services(keys):
     rows=service_keys(keys)
     def dependency(request:Request):
         container=request_container(request)
-        return {k:container.resolve(k) for k in rows}
+        return container.resolve_many(rows)
     return dependency
 
 
@@ -106,8 +109,10 @@ def require_service_contracts(container,contracts):
 def resolve_service_contracts(contracts):
     rows=service_contracts(contracts)
     def dependency(request:Request):
-        container=request_container(request);require_service_contracts(container,rows)
-        values={k:container.resolve(k) for k in rows}
+        container=request_container(request)
+        with container._lock:
+            require_service_contracts(container,rows)
+            values=container.resolve_many(tuple(rows))
         if any(not isinstance(v,rows[k]) for k,v in values.items()):raise TypeError("Service contract mismatch")
         return values
     return dependency
@@ -127,6 +132,7 @@ def resolve_authorized_service(key,authorize):
     return dependency
 
 def resolve_authorized_contracts(contracts,authorize):
+    if not callable(authorize):raise TypeError('Expected policy')
     rows=service_contracts(contracts)
     resolve=resolve_service_contracts(rows)
     def dependency(request:Request):
@@ -135,11 +141,12 @@ def resolve_authorized_contracts(contracts,authorize):
     return dependency
 
 def resolve_checked_lifetime(key,lifetime):
-    if lifetime not in ("singleton","scoped","transient"):raise ValueError("Invalid lifetime")
+    if lifetime not in ("singleton","scoped","transient","instance"):raise ValueError("Invalid lifetime")
     def dependency(request:Request):
         container=request_container(request)
-        if container.lifetime(key)!=lifetime:raise RuntimeError("Service lifetime mismatch")
-        return container.resolve(key)
+        with container._lock:
+            if container.lifetime(key)!=lifetime:raise RuntimeError("Service lifetime mismatch")
+            return container.resolve(key)
     return dependency
 
 def resolve_service_pipeline(key,transforms):
@@ -183,8 +190,12 @@ def resolve_async_service(key,*,expected_type=None):
 def resolve_async_contracts(contracts):
     rows=service_contracts(contracts)
     async def dependency(request:Request):
-        require_service_contracts(request_container(request),rows)
-        return {k:await resolve_async_service(k,expected_type=t)(request) for k,t in rows.items()}
+        container=request_container(request)
+        with container._lock:
+            require_service_contracts(container,rows)
+            values=container.resolve_many(tuple(rows))
+        if any(not isinstance(v,rows[k]) for k,v in values.items()):raise TypeError('Service contract mismatch')
+        return values
     return dependency
 
 def resolve_async_authorized(key,authorize,*,expected_type=None):
