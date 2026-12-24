@@ -23,23 +23,57 @@ def _validate(value,depth=0):
     elif isinstance(value,(list,tuple)):
         for item in value:_validate(item,depth+1)
 
+def _bounded_encode(value,maximum,*,canonical=False):
+    _validate(value)
+    encoder=json.JSONEncoder(ensure_ascii=False,allow_nan=False,sort_keys=canonical,separators=(",",":"))
+    result=bytearray()
+    for part in encoder.iterencode(value):
+        # Reject oversized fragments before allocating their UTF-8 representation.
+        if len(part)>maximum-len(result):
+            raise ValueError("Document exceeds limit")
+        raw=part.encode("utf-8")
+        if len(raw)>maximum-len(result):
+            raise ValueError("Document exceeds limit")
+        result.extend(raw)
+    return bytes(result)
+
+
+def _read_document(stream,maximum):
+    result=bytearray()
+    while True:
+        size=min(65536,maximum+1-len(result))
+        chunk=stream.read(size)
+        if not isinstance(chunk,bytes) or len(chunk)>size:
+            raise ValueError("Invalid document stream")
+        if not chunk:
+            return bytes(result)
+        result.extend(chunk)
+        if len(result)>maximum:
+            raise ValueError("Document exceeds limit")
+
+
+def _decode_document(raw):
+    try:
+        value=json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs,parse_constant=_constant,parse_float=_float)
+    except RecursionError as exc:
+        raise ValueError("JSON nesting exceeded") from exc
+    _validate(value)
+    return value
+
+
 class JsonDocuments:
     def __init__(self,storage,*,max_bytes=1048576):
         if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid size limit")
         self.storage,self.max_bytes=storage,max_bytes
     def put(self,name,value,*,overwrite=True):
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
-        _validate(value)
-        raw=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
-        if len(raw)>self.max_bytes:raise ValueError("Document exceeds limit")
+        raw=_bounded_encode(value,self.max_bytes)
         if overwrite:return self.storage.put_stream(name,[raw],max_bytes=self.max_bytes)
         return self.storage.put_stream(name,[raw],max_bytes=self.max_bytes,overwrite=False)
     def get(self,name):
-        with self.storage.open_read(name) as stream:raw=stream.read(self.max_bytes+1)
-        if len(raw)>self.max_bytes:raise ValueError("Document exceeds limit")
-        result=json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs,parse_constant=_constant,parse_float=_float)
-        _validate(result)
-        return result
+        with self.storage.open_read(name) as stream:
+            raw=_read_document(stream,self.max_bytes)
+        return _decode_document(raw)
 
 
     def get_strict(self,name):
@@ -89,15 +123,12 @@ class JsonDocuments:
 
 def document_bytes(value,*,maximum=1048576):
     if type(maximum) is not int or not 1<=maximum<=16777216:raise ValueError('Invalid budget')
-    _validate(value);raw=json.dumps(value,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':')).encode()
-    if len(raw)>maximum:raise ValueError('Document exceeds budget')
-    return raw
+    return _bounded_encode(value,maximum,canonical=True)
 
 
 def document_decode(raw,*,maximum=1048576):
     if not isinstance(raw,bytes) or type(maximum) is not int or not 1<=maximum<=16777216 or len(raw)>maximum:raise ValueError('Invalid document')
-    value=json.loads(raw.decode('utf-8'),object_pairs_hook=_pairs,parse_constant=_constant,parse_float=_float);_validate(value)
-    return value
+    return _decode_document(raw)
 
 
 def document_canonical_digest(value,**limits):
