@@ -22,6 +22,17 @@ metrics=Metrics()
 queue=Queue(db,history=os.getenv('PYWEB_QUEUE_HISTORY','false').lower()=='true',supervision=os.getenv('PYWEB_QUEUE_SUPERVISION','false').lower()=='true')
 register(queue)
 app=Application(web,settings=settings)
+# Redis queue is opt-in; the existing SQL queue stays the default.
+if os.getenv("PYWEB_REDIS_QUEUE_URL"):
+    from pyweb.redis_queue_registry import RedisQueueRegistry, RedisQueueSettings
+    from app.jobs import redis_handlers
+    redis_settings=RedisQueueSettings.from_mapping(os.environ)
+    redis_registry=RedisQueueRegistry(redis_settings,redis_handlers(redis_settings.names))
+    redis_registry.attach(app)
+    redis_queues=redis_registry.queues
+    app.container.instance(RedisQueueRegistry,redis_registry)
+    app.add_event_handler("shutdown",redis_registry.close)
+
 app.container.instance(Database,db)
 app.container.instance(Config,Config.load())
 disks=Disks()

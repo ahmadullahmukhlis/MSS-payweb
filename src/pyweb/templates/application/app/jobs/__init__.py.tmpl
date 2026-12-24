@@ -1,2 +1,16 @@
+def example(payload):
+    print(payload)
+
+
 def register(queue):
-    queue.register('example', lambda payload: print(payload))
+    queue.register("example",example)
+
+
+def redis_example(payload,job):
+    # The claimed job is available for lease renewal in long handlers.
+    return example(payload)
+
+
+def redis_handlers(names):
+    # Customize this explicit handler inventory for each named queue.
+    return dict((name,dict(example=redis_example)) for name in names)

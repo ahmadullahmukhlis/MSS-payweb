@@ -3,6 +3,9 @@ name = "{project}"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["mss-pyweb>=0.4.0a3"]
+[project.optional-dependencies]
+redis = ["mss-pyweb[redis]>=0.4.0a3"]
+
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.11,<1"]
 
