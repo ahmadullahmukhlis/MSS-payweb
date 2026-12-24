@@ -106,3 +106,71 @@ def jitter_authorized_batch(cache,values,*,actor,authorize,salt="default"):
     from .orm_tools import sync_call
     if not isinstance(values,dict) or actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in values):raise PermissionError("Cache write denied")
     return jitter_stable_batch(cache,values,salt=salt)
+
+
+class AsyncJitteredCache:
+    """Jitter individual TTLs before awaiting native async backend writes.
+
+    Batch plans are fully validated before the first write. Backend failures
+    can leave a partially written batch; this adapter does not claim atomicity.
+    """
+    def __init__(self,cache,*,spread=10,randbelow=secrets.randbelow):
+        if any(not callable(getattr(cache,name,None)) for name in ("get","put","forget")):
+            raise TypeError("Expected async cache backend")
+        self.cache=cache
+        self.policy=JitteredCache(cache,spread=spread,randbelow=randbelow)
+
+    async def _call(self,name,*args):
+        from inspect import isawaitable
+        result=getattr(self.cache,name)(*args)
+        if not isawaitable(result):
+            raise TypeError("Expected async cache backend")
+        return await result
+
+    @staticmethod
+    def _key(key):
+        if not isinstance(key,str) or not 1<=len(key)<=512:
+            raise ValueError("Invalid key")
+        return key
+
+    async def get(self,key,default=None):
+        return await self._call("get",self._key(key),default)
+
+    async def forget(self,key):
+        return await self._call("forget",self._key(key))
+
+    async def put(self,key,value,ttl=60):
+        self._key(key)
+        return await self._call("put",key,value,self.policy.sample_ttl(ttl))
+
+    async def put_stable(self,key,value,ttl=60,*,salt="default"):
+        self._key(key)
+        effective=jitter_stable_ttl(self.policy,key,ttl,salt=salt)
+        await self._call("put",key,value,effective)
+        return effective
+
+    async def put_many(self,values,*,salt=None,actor=None,authorize=None):
+        from inspect import isawaitable
+        if not isinstance(values,dict) or len(values)>500:
+            raise ValueError("Invalid batch")
+        rows=dict(values)
+        for key,row in rows.items():
+            self._key(key)
+            if not isinstance(row,(tuple,list)) or len(row)!=2:
+                raise ValueError("Expected value and TTL")
+            self.policy.ttl_bounds(row[1])
+        rows={k:tuple(v) for k,v in rows.items()}
+        if authorize is not None:
+            if actor is None or not callable(authorize):
+                raise PermissionError("Cache write denied")
+            for key in rows:
+                decision=authorize(actor,key)
+                if isawaitable(decision):
+                    decision=await decision
+                if decision is not True:
+                    raise PermissionError("Cache write denied")
+        plan={k:self.policy.sample_ttl(v[1]) if salt is None else
+              jitter_stable_ttl(self.policy,k,v[1],salt=salt) for k,v in rows.items()}
+        for key,ttl in plan.items():
+            await self._call("put",key,rows[key][0],ttl)
+        return plan
