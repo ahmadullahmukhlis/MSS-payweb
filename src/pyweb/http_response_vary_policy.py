@@ -24,7 +24,7 @@ def _parse_lines(lines):
     fields = []
     for line in rows:
         for raw in line.split(","):
-            field = raw.strip(" \\t")
+            field = raw.strip(" \t")
             if not field:
                 continue
             if field != "*":
@@ -107,7 +107,17 @@ def vary_all(response):
 def vary_dimensions(response,request_headers):
     fields=vary_fields(response)
     if fields==("*",):raise ValueError("Wildcard cannot form a reusable cache variant")
-    return tuple((field,tuple(request_headers.getlist(field))) for field in sorted(fields))
+    rows=[]
+    count=total=0
+    for field in sorted(fields):
+        values=tuple(request_headers.getlist(field))
+        count+=len(values)
+        if count>1000 or any(not isinstance(v,str) for v in values):
+            raise ValueError("Invalid variant headers")
+        total+=sum(map(len,values))
+        if total>16384:raise ValueError("Variant budget exceeded")
+        rows.append((field,values))
+    return tuple(rows)
 
 def variant_matches(response,left,right):
     if vary_fields(response)==("*",):return False
@@ -206,7 +216,10 @@ def vary_middleware(app,fields,*,predicate=None):
     if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
     fields=tuple(validate_field(f) for f in fields)
     async def wrapped(scope,receive,send):
-        if scope.get("type")!="http" or (predicate is not None and predicate(scope) is not True): return await app(scope,receive,send)
+        if scope.get("type")!="http":return await app(scope,receive,send)
+        if predicate is not None:
+            from .orm_tools import sync_call
+            if sync_call(predicate,scope) is not True:return await app(scope,receive,send)
         async def observed(message): await send(vary_asgi_message(message,fields))
         return await app(scope,receive,observed)
     return wrapped
@@ -309,7 +322,7 @@ def vary_cache_contract_digest(policy):
 
 def vary_cache_contract_verify(policy,digest):
     import hmac
-    if not isinstance(digest,str) or not hmac.compare_digest(vary_cache_contract_digest(policy),digest):raise ValueError('Contract mismatch')
+    if not isinstance(digest,str) or not re.fullmatch(r'[0-9a-f]{64}',digest) or not hmac.compare_digest(vary_cache_contract_digest(policy),digest):raise ValueError('Contract mismatch')
     return vary_cache_contract(**policy)
 
 def vary_cache_contract_apply(response,policy):
