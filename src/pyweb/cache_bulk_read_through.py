@@ -275,3 +275,90 @@ async def async_bulk_timeout(bulk,keys,loader,*,seconds,validate,ttl=60):
 async def async_bulk_report(bulk,keys,loader,*,validate,ttl=60):
     keys=bulk.validate_keys(keys);values=await async_bulk_load(bulk,keys,loader,validate=validate,ttl=ttl)
     return {"count":len(values),"keys":keys}
+
+
+class AsyncBulkCache:
+    """Read-through for native async backends with get_many and put_many.
+
+    Backend batch writes must provide their own consistency guarantees.
+    Concurrent callers may independently load the same misses.
+    """
+    def __init__(self,backend):
+        if any(not callable(getattr(backend,name,None)) for name in ("get_many","put_many")):
+            raise TypeError("Expected asynchronous bulk backend")
+        self.backend=backend
+
+    @staticmethod
+    def keys(keys):
+        if isinstance(keys,(str,bytes)):
+            raise ValueError("Expected key inventory")
+        rows=tuple(islice(keys,501))
+        if len(rows)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 for k in rows):
+            raise ValueError("Invalid cache keys")
+        return tuple(dict.fromkeys(rows))
+
+    async def _backend_call(self,name,*args,**kwargs):
+        from inspect import isawaitable
+        pending=getattr(self.backend,name)(*args,**kwargs)
+        if not isawaitable(pending):
+            raise TypeError("Expected asynchronous cache backend")
+        return await pending
+
+    async def lookup(self,keys):
+        keys=self.keys(keys)
+        if not keys:
+            return {}
+        result=await self._backend_call("get_many",keys)
+        if not isinstance(result,dict) or not result.keys()<=set(keys):
+            raise ValueError("Unexpected cache entries")
+        return {key:result[key] for key in keys if key in result}
+
+    async def get_many(self,keys,loader,*,validate,ttl=60,max_load=500,
+                       actor=None,authorize=None,refresh=False):
+        keys=self.keys(keys)
+        ttl=bulk_ttl_policy(ttl)
+        if (not callable(loader) or not callable(validate) or type(max_load) is not int
+                or not 0<=max_load<=500 or type(refresh) is not bool):
+            raise ValueError("Invalid load policy")
+        if authorize is not None:
+            if actor is None or not callable(authorize):
+                raise PermissionError("Cache denied")
+            for key in keys:
+                if await async_bulk_call(lambda k:authorize(actor,k),key) is not True:
+                    raise PermissionError("Cache denied")
+        if not keys:
+            return {}
+        hits={} if refresh else await self.lookup(keys)
+        good={}
+        for key,value in hits.items():
+            decision=await async_bulk_call(lambda pair:validate(*pair),(key,value))
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean validation")
+            if decision:
+                good[key]=value
+        needed=tuple(key for key in keys if key not in good)
+        if len(needed)>max_load:
+            raise ValueError("Load budget exceeded")
+        if needed:
+            loaded=await async_bulk_call(loader,needed)
+            if not isinstance(loaded,dict) or set(loaded)!=set(needed):
+                raise ValueError("Loader must return exactly missing keys")
+            loaded=dict(loaded)
+            await async_bulk_validate(loaded,needed,validate)
+            await self._backend_call("put_many",loaded,ttl=ttl)
+            good.update(loaded)
+        return {key:good[key] for key in keys}
+
+    async def require_cached(self,keys):
+        keys=self.keys(keys)
+        result=await self.lookup(keys)
+        if len(result)!=len(keys):
+            raise LookupError("Cache entries unavailable")
+        return result
+
+    async def get_with_timeout(self,keys,loader,*,seconds,**options):
+        import asyncio,math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+            raise ValueError("Invalid timeout")
+        async with asyncio.timeout(seconds):
+            return await self.get_many(keys,loader,**options)
