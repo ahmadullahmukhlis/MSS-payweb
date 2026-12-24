@@ -1,4 +1,6 @@
 import sqlite3
+from contextlib import contextmanager
+from secrets import token_hex
 import re
 from dataclasses import dataclass
 
@@ -27,22 +29,42 @@ class SQLiteSearch:
         self.connection=connection
     def install(self):
         self.connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS pyweb_fts_documents USING fts5(identity UNINDEXED, title, body)")
-    def index(self,identity,title,body):
-        identity=search_identity(identity);title=search_text(title);body=search_text(body)
-        self.delete(identity)
-        self.connection.execute("INSERT INTO pyweb_fts_documents(identity,title,body) VALUES (?,?,?)",(identity,title,body))
-    def index_many(self,rows):
-        if not isinstance(rows,(list,tuple)) or len(rows)>500:raise ValueError("Invalid batch")
-        validated=[(search_identity(i),search_text(t),search_text(b)) for i,t,b in rows]
-        if len({r[0] for r in validated})!=len(validated) or sum(len(t.encode())+len(b.encode()) for _,t,b in validated)>1048576:raise ValueError("Invalid batch budget")
-        self.connection.execute("SAVEPOINT pyweb_fts_batch")
+    @contextmanager
+    def _write_scope(self):
+        # SQLite releases an outermost savepoint by committing it. Ensure the
+        # caller retains the transaction, even on an otherwise idle connection.
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
+        name="pyweb_fts_"+token_hex(12)
+        self.connection.execute("SAVEPOINT "+name)
         try:
-            for row in validated:self.index(*row)
+            yield
         except BaseException:
-            self.connection.execute("ROLLBACK TO pyweb_fts_batch")
-            self.connection.execute("RELEASE pyweb_fts_batch")
+            self.connection.execute("ROLLBACK TO "+name)
+            self.connection.execute("RELEASE "+name)
             raise
-        self.connection.execute("RELEASE pyweb_fts_batch")
+        else:
+            self.connection.execute("RELEASE "+name)
+
+    def _index_validated(self,identity,title,body):
+        self.delete(identity)
+        self.connection.execute("INSERT INTO pyweb_fts_documents(identity,title,body) VALUES (?,?,?)",
+                                (identity,title,body))
+
+    def index(self,identity,title,body):
+        row=(search_identity(identity),search_text(title),search_text(body))
+        with self._write_scope():
+            self._index_validated(*row)
+
+    def index_many(self,rows):
+        if not isinstance(rows,(list,tuple)) or len(rows)>500:
+            raise ValueError("Invalid batch")
+        validated=[(search_identity(i),search_text(t),search_text(b)) for i,t,b in rows]
+        if len({r[0] for r in validated})!=len(validated) or sum(len(t.encode())+len(b.encode()) for _,t,b in validated)>1048576:
+            raise ValueError("Invalid batch budget")
+        if not validated:return
+        with self._write_scope():
+            for row in validated:self._index_validated(*row)
     def delete(self,identity):
         return self.connection.execute("DELETE FROM pyweb_fts_documents WHERE identity=?",(search_identity(identity),)).rowcount
     def search(self,query,*,limit=20,offset=0):
