@@ -1,27 +1,41 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from sqlalchemy import event
+from threading import RLock
+
+class _Count(dict):
+    def __init__(self):
+        super().__init__(statements=0)
+        self.active=True
+
 class StatementCounter:
     def __init__(self,engine):
         self.engine=engine
         self.current=ContextVar("statement_counter",default=None)
         self.closed=False
+        self._lock=RLock()
         self.listener=self._observe
         event.listen(engine,"before_cursor_execute",self.listener)
     def _observe(self,conn,cursor,statement,parameters,context,executemany):
         current=self.current.get()
-        if current is not None:current["statements"]+=1
+        with self._lock:
+            if not self.closed and current is not None and current.active:
+                current["statements"]+=1
     @contextmanager
     def scope(self):
-        if self.closed:raise RuntimeError("Counter closed")
-        result={"statements":0}
+        with self._lock:
+            if self.closed:raise RuntimeError("Counter closed")
+            result=_Count()
         token=self.current.set(result)
         try:yield result
-        finally:self.current.reset(token)
+        finally:
+            with self._lock:result.active=False
+            self.current.reset(token)
     def close(self):
-        if not self.closed:
-            event.remove(self.engine,"before_cursor_execute",self.listener)
+        with self._lock:
+            if self.closed:return
             self.closed=True
+        event.remove(self.engine,"before_cursor_execute",self.listener)
 
 def statement_budget(maximum):
     if type(maximum) is not int or not 0<=maximum<=100000:raise ValueError('Invalid query budget')
@@ -44,10 +58,13 @@ def nested_statement_scope(counter):
     @contextmanager
     def scope():
         parent=counter.current.get()
-        with counter.scope() as result:
-            try:yield result
-            finally:
-                if parent is not None:parent['statements']+=result['statements']
+        result=None
+        try:
+            with counter.scope() as result:yield result
+        finally:
+            with counter._lock:
+                if result is not None and parent is not None and parent.active and not counter.closed:
+                    parent['statements']+=result['statements']
     return scope()
 
 def budgeted_statement_scope(counter,maximum):
