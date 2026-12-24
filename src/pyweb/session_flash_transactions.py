@@ -25,7 +25,7 @@ class TransactionalFlash(SessionFlash):
             replacement=None if c.remove else self._encode_value(c.value)
             total+=len(expected.encode("utf-8"))+(0 if replacement is None else len(replacement.encode("utf-8")))
             if total>32768:raise ValueError("Flash batch exceeds budget")
-            result.append((c.name,json.loads(expected),replacement))
+            result.append((c.name,self._decode_value(expected),replacement))
         return tuple(result)
 
     def compare_batch(self,request,changes):
@@ -35,7 +35,7 @@ class TransactionalFlash(SessionFlash):
             selected=[]
             for name,expected,replacement in plan:
                 row=s.get(FlashEntry,self._key(sid,name))
-                if row is None or not json_equal(json.loads(row.value),expected):return False
+                if row is None or not json_equal(self._decode_value(row.value),expected):return False
                 selected.append((row,replacement))
             for row,replacement in selected:
                 if replacement is None:s.delete(row)
@@ -72,7 +72,7 @@ class TransactionalFlash(SessionFlash):
             sid=self._session(s,request)
             rows={name:s.get(FlashEntry,self._key(sid,name)) for name in names}
             if any(row is None for row in rows.values()):return None
-            result={name:json.loads(row.value) for name,row in rows.items()}
+            result={name:self._decode_value(row.value) for name,row in rows.items()}
             if sum(len(row.value.encode("utf-8")) for row in rows.values())>32768:raise ValueError("Flash batch exceeds budget")
             for row in rows.values():s.delete(row)
             return result
@@ -86,7 +86,7 @@ class TransactionalFlash(SessionFlash):
             rows={name:s.get(FlashEntry,self._key(sid,name)) for name in names}
             if any(row is None for row in rows.values()):return None
             if sum(len(row.value.encode("utf-8")) for row in rows.values())>32768:raise ValueError("Flash batch exceeds budget")
-            values={name:json.loads(row.value) for name,row in rows.items()}
+            values={name:self._decode_value(row.value) for name,row in rows.items()}
             # Callback is trusted application code; it receives a separate snapshot.
             if sync_call(condition,json.loads(json.dumps(values))) is not True:return None
             for row in rows.values():s.delete(row)

@@ -9,6 +9,8 @@ from sqlalchemy import ForeignKey,String,Text,update,delete,select
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 from .security import BrowserSession,digest
+from .http_json_body_strict import decode_strict_json
+from .orm_tools import sync_call
 
 
 class FlashEntry(Model):
@@ -47,8 +49,7 @@ class SessionFlash:
         return digest('flash:'+sid+':'+name)
 
     def put(self,request,name,value):
-        data=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
-        if len(data.encode('utf-8'))>8192:raise ValueError('Flash value too large')
+        data=self._encode_value(value)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request,write=True)
             key=self._key(sid,name)
@@ -60,7 +61,7 @@ class SessionFlash:
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
-            return json.loads(row.value) if row else default
+            return self._decode_value(row.value) if row else default
 
     def pull(self,request,name,default=None):
         if request.method=='HEAD':
@@ -69,7 +70,7 @@ class SessionFlash:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
             if not row:return default
-            value=json.loads(row.value)
+            value=self._decode_value(row.value)
             s.delete(row)
             return value
 
@@ -84,8 +85,8 @@ class SessionFlash:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
             if row is None:return default
-            value=json.loads(row.value)
-            if predicate(value) is not True:return default
+            value=self._decode_value(row.value)
+            if sync_call(predicate,value) is not True:return default
             s.delete(row)
             return value
 
@@ -98,8 +99,7 @@ class SessionFlash:
         total = 0
         for name, value in values.items():
             self._key('', name)
-            data = json.dumps(value, ensure_ascii=False, allow_nan=False,
-                              separators=(',', ':'))
+            data = self._encode_value(value)
             size = len(data.encode('utf-8'))
             total += size
             if size > 8192 or total > 32768:
@@ -134,7 +134,7 @@ class SessionFlash:
             for name, key in keys.items():
                 row = rows.get(key)
                 if row is not None:
-                    result[name] = json.loads(row.value)
+                    result[name] = self._decode_value(row.value)
                     s.delete(row)
             return result
 
@@ -147,9 +147,26 @@ class SessionFlash:
         return tuple(names)
 
     def _encode_value(self,value):
-        data=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
-        if len(data.encode('utf-8'))>8192: raise ValueError('Flash value too large')
+        def validate(item,depth):
+            if depth>32:raise ValueError("Flash nesting limit exceeded")
+            if type(item) is dict:
+                for key,child in item.items():
+                    if type(key) is not str:raise ValueError("Flash keys must be strings")
+                    validate(child,depth+1)
+            elif type(item) is list:
+                for child in item:validate(child,depth+1)
+            elif type(item) not in (str,int,float,bool,type(None)):
+                raise ValueError("Expected JSON flash value")
+        validate(value,0)
+        try:
+            data=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+            self._decode_value(data)
+        except (UnicodeError,RecursionError,TypeError):raise ValueError("Invalid flash value") from None
         return data
+
+    def _decode_value(self,data):
+        if not isinstance(data,str) or len(data)>8192:raise ValueError("Invalid flash value")
+        return decode_strict_json(data.encode("utf-8"),max_bytes=8192)
 
     def has(self,request,name):
         with self.sessions.db.transaction() as s:
@@ -163,7 +180,7 @@ class SessionFlash:
             keys={name:self._key(sid,name) for name in names}
             rows={row.key:row.value for row in s.scalars(select(FlashEntry).where(
                 FlashEntry.session_id==sid,FlashEntry.key.in_(keys.values())))}
-            return {name:json.loads(rows[key]) for name,key in keys.items() if key in rows}
+            return {name:self._decode_value(rows[key]) for name,key in keys.items() if key in rows}
 
     def existing_names(self,request,names):
         return tuple(self.peek_many(request,names))
@@ -207,7 +224,7 @@ class SessionFlash:
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request,write=True)
             row=s.get(FlashEntry,self._key(sid,name))
-            if row is None or not json_equal(json.loads(row.value),expected): return False
+            if row is None or not json_equal(self._decode_value(row.value),expected): return False
             row.value=data
             return True
 
@@ -219,7 +236,7 @@ class SessionFlash:
             for name in names:
                 row=s.get(FlashEntry,self._key(sid,name))
                 if row is not None:
-                    value=json.loads(row.value)
+                    value=self._decode_value(row.value)
                     s.delete(row)
                     return name,value
             return None
