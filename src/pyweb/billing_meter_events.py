@@ -130,3 +130,45 @@ def reconcile_summary_total(page,expected):
     actual=summary_total(page)
     return {"expected":expected,"actual":actual,"difference":actual-expected,"matches":actual==expected}
 
+
+
+def summary_coverage(page,*,start,end):
+    """Distinguish observed usage from unreported time intervals.
+
+    Missing intervals are not implicitly treated as zero usage.
+    """
+    if type(start) is not int or type(end) is not int or not 0<=start<end or end-start>366*86400:
+        raise ValueError("Invalid coverage interval")
+    if not isinstance(page,dict) or set(page)!={"data","next_after"} or page["next_after"] is not None:
+        raise ValueError("Complete summary inventory required")
+    rows=page["data"]
+    if not isinstance(rows,(list,tuple)) or len(rows)>10000:
+        raise ValueError("Invalid summary inventory")
+    intervals=[]
+    seen=set()
+    for row in rows:
+        if not isinstance(row,dict) or set(row)!={"id","start_time","end_time","aggregated_value"}:
+            raise ValueError("Invalid usage summary")
+        rid,a,b,value=(row[k] for k in ("id","start_time","end_time","aggregated_value"))
+        if (not isinstance(rid,str) or not re.fullmatch(r"mtrusg_[A-Za-z0-9_]{1,512}",rid)
+                or rid in seen or type(a) is not int or type(b) is not int or not start<=a<b<=end
+                or type(value) is not int or abs(value)>2**63-1):
+            raise ValueError("Invalid usage summary")
+        seen.add(rid)
+        intervals.append((a,b,value))
+    cursor=start
+    gaps=[]
+    observed=0
+    for a,b,value in sorted(intervals):
+        if a<cursor:raise ValueError("Overlapping usage intervals")
+        if a>cursor:gaps.append((cursor,a))
+        observed+=value
+        cursor=b
+    if cursor<end:gaps.append((cursor,end))
+    missing=sum(b-a for a,b in gaps)
+    return {"observed_total":observed,"covered_seconds":end-start-missing,
+            "missing_seconds":missing,"gaps":tuple(gaps),"complete_coverage":not gaps}
+
+def meter_coverage_report(billing,principal,customer,name,*,start,end,**options):
+    page=collect_summaries(billing,principal,customer,name,start=start,end=end,**options)
+    return summary_coverage(page,start=start,end=end)
