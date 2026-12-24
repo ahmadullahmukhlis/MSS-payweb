@@ -1,6 +1,6 @@
 import re
 def allow_header(methods):
-    if isinstance(methods,str): raise TypeError("Expected method collection")
+    if isinstance(methods,(str,bytes)): raise TypeError("Expected method collection")
     result=set()
     from itertools import islice
     methods = tuple(islice(methods, 129))
@@ -14,9 +14,13 @@ def allow_header(methods):
 
 def parse_allow(value):
     if not isinstance(value,str) or len(value)>8192: raise ValueError('Invalid Allow header')
-    if not value.strip(): return ()
-    raw=tuple(v.strip() for v in value.split(','))
-    return tuple(allow_header(raw).split(', '))
+    if any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value):
+        raise ValueError("Invalid Allow header")
+    fields=value.split(",")
+    if len(fields)>128:
+        raise ValueError("Method inventory exceeds limit")
+    raw=tuple(v.strip(" \t") for v in fields if v.strip(" \t"))
+    return tuple(allow_header(raw).split(", ")) if raw else ()
 
 def allows_method(value,method):
     allow_header([method])
@@ -34,7 +38,7 @@ def with_head(methods):
     return allow_header(normalized)
 
 def with_options(methods):
-    return allow_header((*parse_allow(allow_header(methods)),'OPTIONS'))
+    return allow_header(set(parse_allow(allow_header(methods)))|{"OPTIONS"})
 
 def allow_union(*headers):
     if len(headers)>32: raise ValueError('Too many headers')
@@ -99,15 +103,38 @@ def allow_dependency(methods,*,implicit_head=True,options=False):
     def dependency(request:Request): return require_method(value,request.method)
     return dependency
 
-def allow_route_inventory(routes):
+def allow_route_inventory(routes,*,include_mounts=False):
+    """Inspect route templates without dispatching requests or executing handlers."""
     from itertools import islice
-    rows=tuple(islice(routes,1001))
-    if len(rows)>1000: raise ValueError("Route budget exceeded")
+    if type(include_mounts) is not bool:
+        raise ValueError("Invalid route inventory policy")
     result={}
-    for route in rows:
-        path=getattr(route,"path",None);methods=getattr(route,"methods",None)
-        if not isinstance(path,str) or methods is None: continue
-        result[path]=allow_union(result.get(path,""),allow_header(methods))
+    count=0
+
+    def visit(items,prefix,ancestors,depth):
+        nonlocal count
+        if depth>16:
+            raise ValueError("Route nesting exceeds limit")
+        for route in islice(items,1001):
+            count+=1
+            if count>1000:
+                raise ValueError("Route budget exceeded")
+            if id(route) in ancestors:
+                raise ValueError("Cyclic route inventory")
+            path=getattr(route,"path",None)
+            methods=getattr(route,"methods",None)
+            if not isinstance(path,str):
+                continue
+            full=prefix+path
+            if methods is not None:
+                if len(full)>4096 or not full.startswith("/"):
+                    raise ValueError("Invalid route path")
+                result[full]=allow_union(result.get(full,""),allow_header(methods))
+            elif include_mounts:
+                children=getattr(route,"routes",None)
+                if children is not None:
+                    visit(children,full.rstrip("/"),ancestors|{id(route)},depth+1)
+    visit(routes,"",set(),0)
     return result
 
 def allow_route_report(routes,path,method):
