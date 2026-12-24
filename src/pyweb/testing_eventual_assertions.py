@@ -1,6 +1,7 @@
 import asyncio
 import time
 import math
+from .orm_tools import sync_call
 
 def eventually(assertion,*,timeout=2,interval=.05,clock=time.monotonic,sleep=time.sleep):
     if any(type(v) not in (int,float) or not math.isfinite(v) for v in (timeout,interval)) or not 0<=timeout<=120 or not 0<interval<=10 or not all(callable(v) for v in (assertion,clock,sleep)):
@@ -12,7 +13,7 @@ def eventually(assertion,*,timeout=2,interval=.05,clock=time.monotonic,sleep=tim
     previous=start
     maximum=min(100000,math.ceil(timeout/interval)+1) if timeout else 1
     for attempt in range(maximum):
-        try:return assertion()
+        try:return sync_call(assertion)
         except AssertionError:
             if attempt+1==maximum:raise
             now=clock()
@@ -31,47 +32,54 @@ async def eventually_async(assertion, *, timeout=2, interval=.05):
     loop=asyncio.get_running_loop()
     deadline=loop.time()+timeout
     last_error=None
+    timer=asyncio.timeout_at(deadline)
     try:
-        async with asyncio.timeout_at(deadline):
+        async with timer:
             while True:
-                try:return await assertion()
+                try:
+                    value=await assertion()
+                    break
                 except AssertionError as exc:
                     last_error=exc
                     remaining=deadline-loop.time()
                     if remaining<=0:raise
                     await asyncio.sleep(min(interval,remaining))
     except TimeoutError:
-        if last_error is not None and loop.time()>=deadline:raise last_error from None
+        if timer.expired() and last_error is not None:raise last_error from None
         raise
+    if timer.expired():
+        if last_error is not None:raise last_error from None
+        raise TimeoutError("Assertion deadline exceeded")
+    return value
 
 def assert_eventually_true(predicate,**options):
     def check():
-        value=predicate()
+        value=sync_call(predicate)
         if value is not True:raise AssertionError("Condition is not true")
         return value
     return eventually(check,**options)
 
 def assert_eventually_equal(read,expected,**options):
     def check():
-        value=read()
+        value=sync_call(read)
         if value!=expected:raise AssertionError("Unexpected value")
         return value
     return eventually(check,**options)
 
 def assert_eventually_contains(read,item,**options):
     def check():
-        value=read()
+        value=sync_call(read)
         if item not in value:raise AssertionError("Item missing")
         return value
     return eventually(check,**options)
 
 def assert_eventually_count(read,count,**options):
     if type(count) is not int or count<0:raise ValueError("Invalid count")
-    return assert_eventually_equal(lambda:len(read()),count,**options)
+    return assert_eventually_equal(lambda:len(sync_call(read)),count,**options)
 
 def assert_eventually_greater(read,minimum,**options):
     def check():
-        value=read()
+        value=sync_call(read)
         if not value>minimum:raise AssertionError("Value did not exceed minimum")
         return value
     return eventually(check,**options)
@@ -81,7 +89,7 @@ def poll_samples(read,count,*,interval=.05,sleep=time.sleep):
     result=[]
     for i in range(count):
         if i:sleep(interval)
-        result.append(read())
+        result.append(sync_call(read))
     return tuple(result)
 
 def assert_stable(read,expected,count,**options):
@@ -97,7 +105,7 @@ def assert_monotonic(read,count,*,strict=False,**options):
 
 def eventually_all(assertions,**options):
     if not isinstance(assertions,(tuple,list)) or not 1<=len(assertions)<=100 or any(not callable(a) for a in assertions):raise ValueError("Invalid assertions")
-    return eventually(lambda:tuple(a() for a in assertions),**options)
+    return eventually(lambda:tuple(sync_call(a) for a in assertions),**options)
 
 async def assert_eventually_true_async(predicate,**options):
     async def check():
@@ -184,14 +192,14 @@ async def assert_eventually_predicate_async(read,predicate,**options):
 
 def assert_eventually_false(predicate,**options):
     def check():
-        value=predicate()
+        value=sync_call(predicate)
         if value is not False: raise AssertionError('Condition is not false')
         return value
     return eventually(check,**options)
 
 def assert_eventually_missing(read,item,**options):
     def check():
-        value=read()
+        value=sync_call(read)
         if item in value: raise AssertionError('Unexpected item')
         return value
     return eventually(check,**options)
@@ -199,8 +207,8 @@ def assert_eventually_missing(read,item,**options):
 def assert_eventually_predicate(read,predicate,**options):
     if not callable(predicate): raise TypeError('Expected predicate')
     def check():
-        value=read()
-        if predicate(value) is not True: raise AssertionError('Predicate failed')
+        value=sync_call(read)
+        if sync_call(predicate,value) is not True: raise AssertionError('Predicate failed')
         return value
     return eventually(check,**options)
 
@@ -228,3 +236,57 @@ def assert_eventually_keys(read,keys,**options):
     from collections.abc import Mapping
     if not isinstance(keys,(tuple,list)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid key selection')
     return assert_eventually_predicate(read,lambda v:isinstance(v,Mapping) and set(keys)<=v.keys(),**options)
+
+
+async def assert_eventually_false_async(read,**options):
+    return await assert_eventually_predicate_async(read,lambda v:v is False,**options)
+
+
+async def assert_eventually_less_async(read,maximum,**options):
+    return await assert_eventually_predicate_async(read,lambda v:v<maximum,**options)
+
+
+async def assert_eventually_between_async(read,minimum,maximum,**options):
+    if minimum>maximum:raise ValueError("Reversed interval")
+    return await assert_eventually_predicate_async(read,lambda v:minimum<=v<=maximum,**options)
+
+
+async def assert_eventually_not_equal_async(read,expected,**options):
+    return await assert_eventually_predicate_async(read,lambda v:v!=expected,**options)
+
+
+async def assert_eventually_nonempty_async(read,**options):
+    return await assert_eventually_predicate_async(read,lambda v:len(v)>0,**options)
+
+
+async def assert_eventually_empty_async(read,**options):
+    return await assert_eventually_predicate_async(read,lambda v:len(v)==0,**options)
+
+
+async def assert_eventually_type_async(read,expected,**options):
+    if not isinstance(expected,type):raise TypeError("Expected type")
+    return await assert_eventually_predicate_async(read,lambda v:type(v) is expected,**options)
+
+
+async def assert_eventually_keys_async(read,keys,**options):
+    from collections.abc import Mapping
+    if not isinstance(keys,(list,tuple)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys):
+        raise ValueError("Invalid key selection")
+    required=frozenset(keys)
+    return await assert_eventually_predicate_async(read,lambda v:isinstance(v,Mapping) and required<=v.keys(),**options)
+
+
+async def assert_eventually_exact_keys_async(read,keys,**options):
+    from collections.abc import Mapping
+    if not isinstance(keys,(list,tuple)) or len(keys)>1000 or any(not isinstance(k,str) for k in keys):
+        raise ValueError("Invalid key selection")
+    required=frozenset(keys)
+    return await assert_eventually_predicate_async(read,lambda v:isinstance(v,Mapping) and required==v.keys(),**options)
+
+
+async def assert_eventually_subset_async(read,expected,**options):
+    from collections.abc import Mapping
+    from copy import deepcopy
+    if not isinstance(expected,Mapping) or len(expected)>1000:raise ValueError("Invalid expected mapping")
+    expected=deepcopy(dict(expected))
+    return await assert_eventually_predicate_async(read,lambda v:isinstance(v,Mapping) and all(k in v and v[k]==x for k,x in expected.items()),**options)
