@@ -1,4 +1,4 @@
-import {createResource} from '../mss-api.js';
+import {createResource,uploadResourceFile} from '../mss-api.js';
 import {remoteSource} from '../core/remote-query.js';
 import {el,action} from '../core/dom.js';
 import '../mss-ui.js';
@@ -35,13 +35,13 @@ class ResourcePage extends HTMLElement {
   const status=el('p'),dialog=el('mss-dialog'),form=el('mss-form'),confirm=el('mss-confirm'),table=el('mss-remote-table'),formStatus=el('p');
   status.setAttribute('role','status');formStatus.setAttribute('role','alert');dialog.setAttribute('title','Record');
   form.schema=schema;dialog.append(formStatus,form);
-  let editId=null,busy=false;
+  let editId=null,busy=false,editingRow=null;
   const open=row=>{
    if(!active()||busy)return;
-   editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();
+   editingRow=row;editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();
   };
   const add=action('Add record',()=>open(null));
-  const setBusy=value=>{busy=value;if(active()){add.disabled=value;form.setAttribute('aria-busy',String(value));}};
+  const setBusy=value=>{busy=value;if(active()){add.disabled=value;form.setAttribute('aria-busy',String(value));form.submitting=value;}};
   table.columns=columns;table.source=source;
   table.rowActions=row=>{
    const box=el('div');
@@ -62,7 +62,22 @@ class ResourcePage extends HTMLElement {
    if(!active()||busy)return;
    const id=editId;setBusy(true);formStatus.textContent='Saving…';
    try{
-    if(id==null)await api.create(event.detail);else await api.update(id,event.detail);
+    const payload={...event.detail};
+    for(const field of (id==null?schema:(updateSchema||schema))){
+     if(!field.privateUpload||!(field.key in payload))continue;
+     const files=payload[field.key];
+     if(!Array.isArray(files))throw Error('Invalid file selection');
+     const refs=[];
+     for(const file of files){
+      if(file instanceof File){
+       formStatus.textContent='Uploading '+file.name+'…';
+       refs.push(await uploadResourceFile(path,field.key,file,{getToken,onProgress:progress=>{if(active())formStatus.textContent='Uploading '+file.name+' '+Math.round(progress*100)+'%';}}));
+      }else refs.push(file);
+      if(!active())return;
+     }
+     payload[field.key]=refs;
+    }
+    if(id==null)await api.create(payload);else await api.update(id,payload);
     if(active()){dialog.close();table.refresh();status.textContent='Record saved';}
    }catch(error){if(active()){formStatus.textContent=error.message;form.showErrors(error.fields||{});}}
    finally{setBusy(false);}
