@@ -1,19 +1,29 @@
 from time import monotonic
 
 def listen_observed(events,name,listener,record,*,clock=monotonic):
-    if not callable(listener) or not callable(record):raise TypeError("Callbacks required")
-    def receive(payload):
-        start=clock()
-        outcome="failed"
-        try:
-            result=listener(payload)
-            outcome="completed"
-            return result
-        finally:
-            try:record({"event":name,"outcome":outcome,"seconds":max(0,clock()-start)})
-            except Exception:pass
+    receive=observed_callback(name,listener,record,clock=clock)
     events.listen(name,receive)
     return receive
+
+def _stamp(clock):
+    import math
+    try:
+        value=clock()
+        if type(value) in (int,float) and math.isfinite(value):
+            return value
+    except Exception:
+        pass
+    return None
+
+def _observation(name,outcome,start,clock):
+    import math
+    end=_stamp(clock)
+    if start is None or end is None or end<start:
+        return None
+    duration=end-start
+    if not math.isfinite(duration):
+        return None
+    return {"event":name,"outcome":outcome,"seconds":duration}
 
 def validate_outcome(row):
     import math
@@ -57,24 +67,51 @@ def event_reports(rows):
 class OutcomeRecorder:
     def __init__(self,limit=1000):
         from collections import deque
-        if type(limit) is not int or not 1<=limit<=10000:raise ValueError("Invalid limit")
-        self.rows=deque(maxlen=limit);self.dropped=0
+        from threading import RLock
+        if type(limit) is not int or not 1<=limit<=10000:
+            raise ValueError("Invalid limit")
+        self.rows=deque(maxlen=limit)
+        self.dropped=0
+        self._lock=RLock()
+
     def __call__(self,row):
-        item=dict(validate_outcome(row))
-        if len(self.rows)==self.rows.maxlen:self.dropped+=1
-        self.rows.append(item)
+        validated=validate_outcome(row)
+        item={k:validated[k] for k in ("event","outcome","seconds")}
+        if len(item["event"])>200:
+            raise ValueError("Event label exceeds limit")
+        with self._lock:
+            if len(self.rows)==self.rows.maxlen:
+                self.dropped+=1
+            self.rows.append(item)
+
+    def snapshot(self):
+        with self._lock:
+            return tuple(dict(row) for row in self.rows)
+
+    def drain(self):
+        with self._lock:
+            result={"rows":self.snapshot(),"dropped":self.dropped}
+            self.rows.clear()
+            self.dropped=0
+            return result
+
     def report(self):
-        return {**outcome_report(tuple(self.rows)),"dropped":self.dropped}
+        with self._lock:
+            rows=self.snapshot()
+            dropped=self.dropped
+        return {**outcome_report(rows),"dropped":dropped}
 
 def observed_callback(name,listener,record,*,clock=monotonic):
     from .orm_tools import sync_call
     if not isinstance(name,str) or not name or not all(callable(v) for v in (listener,record,clock)): raise ValueError("Invalid callbacks")
     def receive(payload):
-        start=clock();outcome="failed"
+        start=_stamp(clock);outcome="failed"
         try:
             result=sync_call(listener,payload);outcome="completed";return result
         finally:
-            try: sync_call(record,validate_outcome({"event":name,"outcome":outcome,"seconds":max(0,clock()-start)}))
+            try:
+                row=_observation(name,outcome,start,clock)
+                if row is not None:sync_call(record,row)
             except Exception: pass
     return receive
 
@@ -82,14 +119,16 @@ def observed_async_callback(name,listener,record,*,clock=monotonic):
     from inspect import isawaitable
     if not isinstance(name,str) or not name or not all(callable(v) for v in (listener,record,clock)): raise ValueError("Invalid callbacks")
     async def receive(payload):
-        start=clock();outcome="failed"
+        start=_stamp(clock);outcome="failed"
         try:
             result=listener(payload);result=await result if isawaitable(result) else result
             outcome="completed";return result
         finally:
             try:
-                v=record(validate_outcome({"event":name,"outcome":outcome,"seconds":max(0,clock()-start)}))
-                if isawaitable(v): await v
+                row=_observation(name,outcome,start,clock)
+                if row is not None:
+                    v=record(row)
+                    if isawaitable(v): await v
             except Exception: pass
     return receive
 
