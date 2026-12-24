@@ -82,3 +82,75 @@ class SortedCursorPaginator:
         return {"data":rows,"per_page":per_page,
                 "next_cursor":token(rows[-1],False) if rows and (more if not backward else cursor is not None) else None,
                 "previous_cursor":token(rows[0],True) if rows and (more if backward else cursor is not None) else None}
+
+
+    def pages(self,model,session,*filters,scope,order,per_page=20,cursor=None,
+              backward=False,maximum_pages=100):
+        """Walk pages in one direction with a bounded number of queries."""
+        if type(backward) is not bool or type(maximum_pages) is not int or not 1<=maximum_pages<=1000:
+            raise ValueError("Invalid traversal policy")
+        if backward and cursor is None:
+            raise ValueError("Backward traversal requires a previous cursor")
+        if cursor is not None:
+            if not isinstance(cursor,str) or not 1<=len(cursor)<=4096:
+                raise ValueError("Invalid cursor")
+            payload=self.signer.verify_for("sorted-cursor-v1",cursor)
+            if not isinstance(payload,list) or len(payload)!=3 or payload[1] is not backward:
+                raise ValueError("Cursor direction mismatch")
+        key="previous_cursor" if backward else "next_cursor"
+        seen=set()
+        for _ in range(maximum_pages):
+            page=self.page(model,session,*filters,scope=scope,order=order,
+                           per_page=per_page,cursor=cursor)
+            yield page
+            next_cursor=page[key]
+            if next_cursor is None:
+                return
+            # Tokens can contain changing timestamps; compare positions too.
+            payload=self.signer.verify_for("sorted-cursor-v1",next_cursor)
+            position=tuple(payload[2])
+            if next_cursor==cursor or position in seen:
+                raise RuntimeError("Cursor did not progress")
+            seen.add(position)
+            cursor=next_cursor
+        raise ValueError("Page budget exceeded")
+
+    def collect(self,model,session,*filters,scope,order,per_page=20,
+                maximum=1000,maximum_pages=100,cursor=None,backward=False):
+        if type(maximum) is not int or not 1<=maximum<=10000:
+            raise ValueError("Invalid record budget")
+        rows=[]
+        for page in self.pages(model,session,*filters,scope=scope,order=order,
+                per_page=per_page,maximum_pages=maximum_pages,cursor=cursor,backward=backward):
+            if len(rows)+len(page["data"])>maximum:
+                raise ValueError("Record budget exceeded")
+            rows.extend(reversed(page["data"]) if backward else page["data"])
+        return rows
+
+    def project_page(self,model,session,*filters,project,**options):
+        from .orm_tools import sync_call
+        if not callable(project):
+            raise TypeError("Expected projection")
+        page=self.page(model,session,*filters,**options)
+        return {**page,"data":[sync_call(project,row) for row in page["data"]]}
+
+    def page_ids(self,model,session,*filters,**options):
+        mapper=inspect(model)
+        if len(mapper.primary_key)!=1:
+            raise ValueError("Expected one primary key")
+        key=mapper.get_property_by_column(mapper.primary_key[0]).key
+        return self.project_page(model,session,*filters,project=lambda row:getattr(row,key),**options)
+
+    def first_item(self,model,session,*filters,scope,order):
+        page=self.page(model,session,*filters,scope=scope,order=order,per_page=1)
+        return page["data"][0] if page["data"] else None
+
+    def has_items(self,model,session,*filters,scope,order):
+        return self.first_item(model,session,*filters,scope=scope,order=order) is not None
+
+    def map_pages(self,model,session,*filters,project,**options):
+        from .orm_tools import sync_call
+        if not callable(project):
+            raise TypeError("Expected projection")
+        for page in self.pages(model,session,*filters,**options):
+            yield {**page,"data":[sync_call(project,row) for row in page["data"]]}
