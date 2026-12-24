@@ -112,6 +112,7 @@ def main(argv=None):
     output.add_argument('--json',action='store_true',help='Print structured readiness findings')
     p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
+    p=sub.add_parser('frontend:register',help='Register a generated resource in frontend navigation');p.add_argument('slug');p.add_argument('--label')
     for kind in [*GENERATORS,'migration','test']:
         p=sub.add_parser('make:'+kind);p.add_argument('name')
         from .cli_generators import configure
@@ -337,6 +338,11 @@ def main(argv=None):
             print('Created',install(Path.cwd(),args.frontend))
         elif cmd=='inertia:build':
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
+        elif cmd=='frontend:register':
+            from .frontend_resource_registration import register_frontend_resource
+            changed=register_frontend_resource(Path.cwd(),args.slug,args.label)
+            print('Resource registered' if changed else 'Resource already registered')
+            print('Backend route authorization and scope must be configured separately.')
         elif cmd=='frontend:list':
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
         elif cmd.startswith('make:'):
