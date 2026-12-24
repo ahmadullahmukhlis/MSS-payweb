@@ -191,12 +191,18 @@ mss-workspace .mss-dt-filter-head,mss-workspace .mss-dt-filter-footer{display:fl
 .mss-dt-filter-body{padding:16px;overflow:auto;min-height:0}
 .mss-dt-filter-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
 mss-workspace .mss-dt-field{display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;font-size:12px;color:var(--dt-text)}
-mss-workspace .mss-dt-column{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-weight:600;font-size:12px;color:var(--dt-text)}
 mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:34px;height:34px;padding:5px 8px;background:var(--dt-bg);color:var(--dt-text);border:1px solid var(--dt-border);border-radius:5px;font-size:12px}
-mss-workspace .mss-dt-column input[type=checkbox]{width:15px;height:15px;min-height:15px;margin:0;accent-color:#2563eb}
 mss-workspace .mss-dt-filter-footer{justify-content:flex-end;border-top:1px solid var(--dt-border)}
 mss-workspace .mss-dt-filter :is(header,footer) button{min-height:34px;padding:6px 12px;border:1px solid var(--dt-border);border-radius:5px;background:var(--dt-bg);color:var(--dt-text)}
 mss-workspace .mss-dt-filter button.mss-dt-primary{background:#153e75;color:#fff;border-color:#153e75}
 mss-workspace .mss-dt-page-size{display:flex;align-items:center;gap:6px;margin:0;color:var(--dt-muted);font-size:11px}
 mss-workspace .mss-dt-page-size select{width:auto;min-height:26px;height:26px;font-size:11px}
 @media(max-width:600px){.mss-dt-filter-grid{grid-template-columns:1fr}.mss-dt-search{max-width:none;flex-basis:100%}.mss-dt-controls .mss-table-tools{margin-inline-start:auto}mss-workspace .mss-dt-controls button{min-height:36px;height:36px}}
+
+/* Compact input-only filters and explicit active reset state. */
+mss-workspace .mss-dt-filter-grid{gap:8px 12px}
+mss-workspace .mss-dt-field{gap:4px;font-size:11px;font-weight:600}
+mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){height:28px;min-height:28px;font-size:11px;font-weight:400}
+mss-workspace .mss-dt-controls button.mss-dt-reset:not(:disabled){color:var(--dt-accent);border-color:var(--dt-accent);cursor:pointer}
+mss-workspace .mss-dt-controls button.mss-dt-reset:disabled{opacity:.45;cursor:not-allowed}
+@media(pointer:coarse){mss-workspace .mss-dt-field :is(input:not([type=checkbox]),select){height:40px;min-height:40px;font-size:14px}}
