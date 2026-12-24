@@ -1,0 +1,6 @@
+import {request} from './http.js';
+const KEY='mss.auth.session.v1';
+export function readSession(){try{const value=JSON.parse(sessionStorage.getItem(KEY)||'null');return typeof value?.token==='string'&&value.token.length<=2048&&!/\s/.test(value.token)&&value.token?value.token:'';}catch{return '';}}
+export function saveSession(token){if(typeof token!=='string'||!token||token.length>2048||/\s/.test(token))throw Error('Invalid session token');try{sessionStorage.setItem(KEY,JSON.stringify({token}));}catch{/* In-memory authentication remains available. */}}
+export function clearSession(){try{sessionStorage.removeItem(KEY);}catch{}}
+export async function restoreSession(){const token=readSession();if(!token)return null;try{const user=await request('/auth/me',undefined,token);if(!user||typeof user!=='object'||Array.isArray(user)||user.id==null)throw Error('Invalid account response');return {token,user};}catch(error){if(error.status===401||error.status===403){clearSession();return null;}throw error;}}
