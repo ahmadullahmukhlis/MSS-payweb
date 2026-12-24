@@ -187,3 +187,71 @@ def dependency_quorum_observe(checks,minimum,observer,**options):
     if not callable(observer):raise TypeError('Expected observer')
     report=dependency_quorum_report(checks,minimum,**options);sync_call(observer,report)
     return report
+
+
+async def async_readiness_bounded(checks,*,concurrency=8,seconds=5,fail_closed=True):
+    """Evaluate dependency checks with bounded workers and per-check deadlines."""
+    import asyncio
+    import math
+    import inspect
+    rows=validate_checks(checks)
+    if (type(concurrency) is not int or not 1<=concurrency<=32
+            or type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300
+            or type(fail_closed) is not bool):
+        raise ValueError("Invalid readiness budget")
+    work=iter(rows.items())
+    outcomes={}
+    errors={}
+    async def worker():
+        for key,check in work:
+            try:
+                timer=asyncio.timeout(seconds)
+                async with timer:
+                    result=check()
+                    if inspect.isawaitable(result):
+                        result=await result
+                if timer.expired():
+                    raise TimeoutError("Dependency check expired")
+                if type(result) is not bool:
+                    raise TypeError("Expected boolean dependency outcome")
+                outcomes[key]=result
+            except Exception as exc:
+                if not fail_closed:
+                    raise
+                outcomes[key]=False
+                errors[key]=type(exc).__name__
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(concurrency,len(rows))):
+            group.create_task(worker())
+    if len(outcomes)!=len(rows):
+        raise asyncio.CancelledError("Dependency worker cancelled")
+    ordered={key:outcomes[key] for key in rows}
+    return {"ready":all(ordered.values()),"checks":ordered,
+            "blocked":blocked_dependencies(ordered),"errors":{k:errors[k] for k in rows if k in errors}}
+
+
+async def async_readiness_quorum(checks,minimum,*,required=(),**options):
+    rows=validate_checks(checks)
+    policy=dependency_quorum_policy(rows,minimum,required=required)
+    report=await async_readiness_bounded(rows,**options)
+    ready=ready_dependencies(report["checks"])
+    return {**report,"ready":len(ready)>=minimum and set(policy["required"])<=set(ready),
+            "count":len(ready),"minimum":minimum}
+
+
+def async_guarded_quorum_task(task,checks,minimum,*,required=(),on_skip=None,**options):
+    import inspect
+    if not callable(task) or on_skip is not None and not callable(on_skip):
+        raise TypeError("Expected callbacks")
+    checks=validate_checks(checks)
+    policy=dependency_quorum_policy(checks,minimum,required=required)
+    async def run():
+        report=await async_readiness_quorum(checks,minimum,required=policy["required"],**options)
+        if report["ready"]:
+            result=task()
+        elif on_skip is not None:
+            result=on_skip(report)
+        else:
+            return None
+        return await result if inspect.isawaitable(result) else result
+    return run
