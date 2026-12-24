@@ -44,13 +44,14 @@ class MiddlewareRegistry:
 
     def expand(self,names):
         result=[]
-        def walk(name,depth):
+        def walk(name,depth,ancestors=()):
+            if name in ancestors:raise ValueError('Middleware group cycle')
             if depth>16: raise ValueError('Middleware nesting exceeds budget')
             if name in self._factories:
                 result.append(name)
                 if len(result)>64: raise ValueError('Middleware expansion exceeds budget')
             elif name in self._groups:
-                for member in self._groups[name]: walk(member,depth+1)
+                for member in self._groups[name]: walk(member,depth+1,(*ancestors,name))
             else: raise KeyError(name)
         for name in _selection(names): walk(name,0)
         return tuple(result)
@@ -67,8 +68,10 @@ class MiddlewareRegistry:
 
     def compose(self,app,names):
         if not callable(app): raise TypeError('Expected ASGI application')
-        for name in reversed(self.expand(names)):
-            app=self.factory(name)(app)
+        from .orm_tools import sync_call
+        factories=tuple(self.factory(name) for name in self.expand(names))
+        for factory in reversed(factories):
+            app=sync_call(factory,app)
             if not callable(app): raise TypeError('Middleware must return ASGI application')
         return app
 
@@ -276,7 +279,13 @@ def middleware_without_unused(registry,roots):
 def middleware_group_plan(registry,updates,policies=None):
     if not isinstance(updates,dict) or len(updates)>64: raise ValueError("Invalid updates")
     clone=middleware_clone(registry)
+    prepared={}
     for name,members in updates.items():
-        clone.replace_group(name,members)
+        name=_name(name);members=_selection(members)
+        if not clone.is_group(name) or not members or any(not clone.has(m) for m in members):
+            raise ValueError('Invalid group')
+        prepared[name]=members
+    clone._groups.update(prepared)
+    for name in clone.groups():clone.expand([name])
     if policies is not None: middleware_order_group_require(clone,policies)
     return clone
