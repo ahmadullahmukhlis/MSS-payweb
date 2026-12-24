@@ -1,13 +1,15 @@
 from collections.abc import Mapping
+from types import MappingProxyType
+from .orm_tools import sync_call
 
 class CastRegistry:
     def __init__(self, casts):
-        if not isinstance(casts,Mapping) or any(not isinstance(k,str) or not callable(v) for k,v in casts.items()):
+        if not isinstance(casts,Mapping) or len(casts)>1000 or any(not isinstance(k,str) or not k or len(k)>128 or not callable(v) for k,v in casts.items()):
             raise ValueError("Invalid casts")
-        self._casts=dict(casts)
+        self._casts=MappingProxyType(dict(casts))
     def cast(self,attributes):
         if not isinstance(attributes,Mapping): raise TypeError("Expected mapping")
-        return {k:self._casts[k](v) if k in self._casts and v is not None else v for k,v in attributes.items()}
+        return {k:self.cast_value(k,v) if k in self._casts else v for k,v in dict(attributes).items()}
     def fields(self):
         return tuple(self._casts)
 
@@ -53,10 +55,57 @@ class CastRegistry:
         if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError("Invalid budget")
         rows=tuple(islice(rows,maximum+1))
         if len(rows)>maximum: raise ValueError("Cast budget exceeded")
-        return tuple(self.cast_strict(row) for row in rows)
+        prepared=[]
+        for row in rows:
+            if not isinstance(row,Mapping) or len(row)>1000 or not row.keys()<=self._casts.keys():
+                raise ValueError('Unregistered cast fields')
+            prepared.append(dict(row))
+        return tuple(self.cast_strict(row) for row in prepared)
 
     def cast_type_contract(self,attributes,types):
         if not isinstance(types,Mapping) or any(not isinstance(t,type) for t in types.values()): raise ValueError("Invalid types")
         result=self.cast_required(attributes,list(types))
         if any(type(result[k]) is not t for k,t in types.items()): raise TypeError("Cast type mismatch")
         return result
+
+
+
+class AttributeCasts:
+    """Explicit paired inbound/outbound attribute conversions.
+
+    Inbound converts external values to model values; outbound converts model
+    values for presentation. Applications choose fields and apply the returned
+    mapping themselves. This is not a transparent SQLAlchemy column type.
+    """
+    def __init__(self,inbound,outbound,*,nullable=()):
+        self.inbound=CastRegistry(inbound)
+        self.outbound=CastRegistry(outbound)
+        fields=set(self.inbound.fields())
+        if fields!=set(self.outbound.fields()):
+            raise ValueError("Both cast directions must cover the same fields")
+        if (not isinstance(nullable,(list,tuple,set,frozenset)) or len(nullable)>1000
+                or any(not isinstance(k,str) or k not in fields for k in nullable)):
+            raise ValueError("Invalid nullable fields")
+        self.nullable=frozenset(nullable)
+
+    def _convert(self,registry,attributes,*,required=()):
+        if not isinstance(attributes,Mapping) or len(attributes)>1000:
+            raise ValueError("Invalid attribute inventory")
+        rows=dict(attributes)
+        fields=set(registry.fields())
+        if (not isinstance(required,(tuple,list)) or len(required)>1000
+                or any(not isinstance(k,str) for k in required) or not set(required)<=rows.keys()
+                or not rows.keys()<=fields):
+            raise ValueError("Invalid cast fields")
+        if any(value is None and key not in self.nullable for key,value in rows.items()):
+            raise ValueError("Unexpected null attribute")
+        result=registry.cast_strict(rows)
+        if any(value is None and key not in self.nullable for key,value in result.items()):
+            raise ValueError("Cast returned unexpected null")
+        return result
+
+    def decode(self,attributes,*,required=()):
+        return self._convert(self.inbound,attributes,required=required)
+
+    def encode(self,attributes,*,required=()):
+        return self._convert(self.outbound,attributes,required=required)
