@@ -53,7 +53,16 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
         raise HTTPException(415,"Unsupported JSON encoding",headers=private)
     try:
         async with asyncio.timeout(timeout):
-            body=await read_checked_body(request.scope,request.receive,
+            cached=getattr(request,"_body",None)
+            if cached is not None:
+                async def receive_cached():
+                    return {"type":"http.request","body":cached,"more_body":False}
+                receive=receive_cached
+            elif getattr(request,"_stream_consumed",False):
+                raise ValueError("Request stream already consumed")
+            else:
+                receive=request.receive
+            body=await read_checked_body(request.scope,receive,
                                          max_bytes=max_bytes,max_messages=max_messages)
         if body is None:
             raise ValueError("Disconnected")

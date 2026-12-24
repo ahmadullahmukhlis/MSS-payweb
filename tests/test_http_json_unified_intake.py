@@ -46,3 +46,12 @@ def test_direct_asgi_intake(mode,status):
         assert err.value.status_code==status
         assert err.value.headers["Cache-Control"]=="no-store"
     asyncio.run(run())
+
+
+def test_cached_request_body_remains_available():
+    app=FastAPI()
+    @app.post("/")
+    async def endpoint(request:Request):
+        await request.body()
+        return await strict_json(request,max_bytes=128)
+    assert TestClient(app).post("/",json={"x":1}).json()=={"x":1}
