@@ -126,3 +126,45 @@ class AsyncEventBus:
         for callback in self.listeners(name):
             v=callback(payload); payload=await v if inspect.isawaitable(v) else v
         return payload
+
+
+    async def dispatch_concurrent_settled(self,name,payload=None,*,maximum=10,
+                                          timeout=None,isolate=False):
+        """Bound worker count and preserve registration order in the results.
+
+        External cancellation propagates. A total timeout cancels unfinished
+        work; it does not claim that already-started effects were rolled back.
+        """
+        import asyncio
+        import math
+        from copy import deepcopy
+        if (type(maximum) is not int or not 1<=maximum<=100 or type(isolate) is not bool
+                or timeout is not None and (type(timeout) not in (int,float)
+                    or not math.isfinite(timeout) or not 0<timeout<=3600)):
+            raise ValueError("Invalid dispatch policy")
+        callbacks=self.listeners(name)
+        if len(callbacks)>1000:
+            raise ValueError("Listener budget exceeded")
+        results=[None]*len(callbacks)
+        work=iter(enumerate(callbacks))
+
+        async def worker():
+            for index,callback in work:
+                try:
+                    value=callback(deepcopy(payload) if isolate else payload)
+                    if inspect.isawaitable(value):
+                        value=await value
+                except Exception as exc:
+                    results[index]={"ok":False,"error":exc}
+                else:
+                    results[index]={"ok":True,"value":value}
+
+        async with asyncio.timeout(timeout):
+            async with asyncio.TaskGroup() as group:
+                for _ in range(min(maximum,len(callbacks))):
+                    group.create_task(worker())
+        # TaskGroup treats a child CancelledError as cancellation rather than
+        # a failure. Do not silently report incomplete dispatch as successful.
+        if any(row is None for row in results):
+            raise asyncio.CancelledError("Listener cancelled")
+        return results
