@@ -109,7 +109,7 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
             body=await read_checked_body(request.scope,receive,
                                          max_bytes=max_bytes,max_messages=max_messages)
         if timer.expired():
-            raise TimeoutError("JSON intake timed out")
+            raise HTTPException(408,"JSON intake timed out",headers=private)
         if body is None:
             raise ValueError("Disconnected")
         if cached is None:
@@ -117,8 +117,9 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
             request._pyweb_checked_message_count=messages
         return body
     except TimeoutError:
-        if not timer.expired():raise
-        raise HTTPException(408,"JSON intake timed out",headers=private) from None
+        if timer.expired():
+            raise HTTPException(408,"JSON intake timed out",headers=private) from None
+        raise
     except OverflowError:
         raise HTTPException(413,"JSON body too large",headers=private) from None
     except ValueError:
