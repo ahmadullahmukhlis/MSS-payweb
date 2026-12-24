@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from sqlalchemy import inspect
 from .database import Model
-from .orm_tools import sync_call
+from .orm_tools import sync_call,savepoint
 
 @dataclass(frozen=True)
 class Ref:
@@ -24,6 +24,13 @@ def fixture_dependencies(node):
 def fixture_order(nodes):
     if not isinstance(nodes,dict) or len(nodes)>500 or any(not isinstance(k,str) or not k for k in nodes):raise ValueError("Invalid fixture graph")
     nodes={k:fixture_node(*v) for k,v in nodes.items()}
+    for model,values in nodes.values():
+        for value in values.values():
+            if isinstance(value,Ref):
+                if not isinstance(value.node,str) or value.node not in nodes:
+                    raise ValueError("Missing fixture reference")
+                if not isinstance(value.column,str) or value.column not in inspect(nodes[value.node][0]).column_attrs:
+                    raise ValueError("Unknown reference column")
     result=[];visiting=set();done=set()
     def visit(name):
         if name in done:return
@@ -46,6 +53,7 @@ def fixture_values(node,created):
 
 def build_fixtures(session,nodes):
     order=fixture_order(nodes)
+    nodes={k:fixture_node(*v) for k,v in nodes.items()}
     created={}
     for name in order:
         model,values=fixture_node(*nodes[name])
@@ -59,7 +67,12 @@ def transactional_fixtures(database,nodes,callback):
         return sync_call(callback,session,build_fixtures(session,nodes))
 
 def fixture_savepoint(session,nodes):
-    with session.begin_nested():return build_fixtures(session,nodes)
+    # SQLAlchemy flushes pending state before opening a nested transaction.
+    # Require an isolated fixture boundary, rather than flushing unrelated work.
+    if session.new or session.dirty or session.deleted:
+        raise ValueError("Flush pending changes before fixture savepoint")
+    fixture_order(nodes)
+    with savepoint(session):return build_fixtures(session,nodes)
 
 def fixture_identities(created):
     return {name:tuple(inspect(model).identity or ()) for name,model in created.items()}
