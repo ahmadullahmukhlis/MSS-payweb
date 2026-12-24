@@ -27,6 +27,7 @@ class AsyncLocalCache:
         self._lock = asyncio.Lock()
         self._loop = None
         self._closed = False
+        self._last_clock = None
 
     def _check(self):
         loop = asyncio.get_running_loop()
@@ -40,8 +41,10 @@ class AsyncLocalCache:
 
     def _now(self):
         value = self._clock()
-        if type(value) not in (int, float) or not math.isfinite(value):
+        if (type(value) not in (int, float) or not math.isfinite(value)
+                or self._last_clock is not None and value < self._last_clock):
             raise ValueError("Invalid cache clock")
+        self._last_clock = value
         return value
 
     def _remove(self, key):
@@ -187,3 +190,50 @@ class AsyncLocalCache:
             self._items.clear()
             self._bytes = 0
             self._closed = True
+
+
+    async def replace(self, key, value, ttl=60):
+        """Replace a live entry only."""
+        _key(key); _ttl(ttl); self._check()
+        raw=self._encode(value)
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            if key not in self._items:
+                return False
+            self._write(key,raw,now+ttl)
+            return True
+
+    async def increment(self,key,amount=1,*,initial=0,ttl=60):
+        """Atomically update an integer, preserving a live entry's expiration."""
+        _key(key); _ttl(ttl); self._check()
+        if type(amount) is not int or type(initial) is not int:
+            raise ValueError("Expected integer counter")
+        async with self._lock:
+            self._check(); now=self._now(); self._prune(now)
+            row=self._items.get(key)
+            value=initial if row is None else json.loads(row[1])
+            if type(value) is not int:
+                raise TypeError("Cache entry is not an integer counter")
+            result=value+amount
+            if not -(2**63)<=result<2**63:
+                raise OverflowError("Counter exceeds signed 64-bit range")
+            raw=self._encode(result)
+            self._write(key,raw,now+ttl if row is None else row[0])
+            return result
+
+    async def decrement(self,key,amount=1,**options):
+        if type(amount) is not int or amount<0:
+            raise ValueError("Expected nonnegative integer decrement")
+        return await self.increment(key,-amount,**options)
+
+    async def forget_many(self,keys):
+        """Validate the full key inventory before mutating the cache."""
+        self._check()
+        if not isinstance(keys,(tuple,list)) or len(keys)>1000:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(key) for key in keys)
+        if len(set(keys))!=len(keys):
+            raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            return {key:self._remove(key) is not None for key in keys}
