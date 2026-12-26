@@ -69,15 +69,31 @@ def backup_changes(root,kind,name):
         result.append({**row,"state":state})
     return result
 
+def _snapshot_files(path):
+    """Traverse explicitly so inaccessible directories cannot be silently omitted."""
+    import stat
+    path=Path(path)
+    if path.is_symlink() or not path.is_dir():raise ValueError("Invalid snapshot directory")
+    pending=[path]
+    while pending:
+        directory=pending.pop()
+        if directory.is_symlink():raise ValueError("Symlink in snapshot")
+        for child in sorted(directory.iterdir()):
+            info=child.lstat()
+            if stat.S_ISLNK(info.st_mode):raise ValueError("Symlink in snapshot")
+            if stat.S_ISDIR(info.st_mode):
+                if getattr(child,"is_junction",lambda:False)():raise ValueError("Junction in snapshot")
+                pending.append(child)
+            elif stat.S_ISREG(info.st_mode):
+                yield child,info
+            else:raise ValueError("Non-regular snapshot file")
+
+
 def _snapshot_inventory(path):
     import hashlib
     import stat
     records={}
-    for file in sorted(path.rglob("*")):
-        if file.is_symlink():raise ValueError("Symlink in snapshot")
-        mode=file.stat().st_mode
-        if stat.S_ISDIR(mode):continue
-        if not stat.S_ISREG(mode):raise ValueError("Non-regular snapshot file")
+    for file,info in _snapshot_files(path):
         name=file.relative_to(path).as_posix()
         if name in (MANIFEST,".mss-complete"):continue
         digest=hashlib.sha256()
@@ -416,11 +432,7 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
         path=Path(record["path"])
         row={**record,"name":path.name,"bytes":0,"files":0,"integrity":"not-checked","error":None}
         try:
-            for file in path.rglob("*"):
-                if file.is_symlink():raise ValueError("Symlink in snapshot")
-                info=file.stat()
-                if stat.S_ISDIR(info.st_mode):continue
-                if not stat.S_ISREG(info.st_mode):raise ValueError("Non-regular snapshot file")
+            for file,info in _snapshot_files(path):
                 row["bytes"]+=info.st_size
                 row["files"]+=1
         except (OSError,ValueError) as error:
