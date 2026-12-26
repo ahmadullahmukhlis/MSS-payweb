@@ -1302,3 +1302,48 @@ class EloquentModel(Model):
     def scalar_require_one(cls, field, *, session=None):
         from .orm_query_scalar_subquery import scalar_require_one
         return scalar_require_one(cls.query(session), field)
+
+    @classmethod
+    def export_pages(cls, *, size=100, max_pages=100, after=None, descending=False, session=None):
+        from .orm_scoped_keyset_export import export_pages
+        return export_pages(cls.query(session), size=size, max_pages=max_pages, after=after, descending=descending)
+
+    @classmethod
+    def export_field_policy(cls, fields, *, session=None):
+        from .orm_scoped_keyset_export import export_field_policy
+        return export_field_policy(cls.query(session), fields)
+
+    @classmethod
+    def export_projection(cls, record, fields, *, session=None):
+        from .orm_scoped_keyset_export import export_projection
+        return export_projection(cls.query(session), record, fields)
+
+    @classmethod
+    def export_projected_pages(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_projected_pages
+        return export_projected_pages(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_projected_rows(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_projected_rows
+        return export_projected_rows(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_csv_lines(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_csv_lines
+        return export_csv_lines(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_json_lines(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_json_lines
+        return export_json_lines(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_authorized_rows(cls, fields, *, actor, authorize, session=None, **options):
+        from .orm_scoped_keyset_export import export_authorized_rows
+        return export_authorized_rows(cls.query(session), fields, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def export_stream_response(cls, fields, *, format='csv', actor, authorize, maximum=10485760, session=None, **options):
+        from .orm_scoped_keyset_export import export_stream_response
+        return export_stream_response(cls.query(session), fields, format=format, actor=actor, authorize=authorize, maximum=maximum, **options)
