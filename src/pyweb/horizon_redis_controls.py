@@ -34,9 +34,9 @@ def redis_controls_router(queues,current_user,authorize):
     def execute(name,user,action,identity,data,response,callback):
         response.headers.update(HEADERS)
         try:
+            if data.confirmed is not True:raise PermissionError("Confirmation required")
             if user is None or name not in registry or sync_call(authorize,user,action,name,identity) is not True:
                 raise PermissionError("Control denied")
-            if data.confirmed is not True:raise PermissionError("Confirmation required")
             result=callback(registry[name])
             return result
         except PermissionError:raise HTTPException(403,"Control denied",headers=HEADERS) from None
