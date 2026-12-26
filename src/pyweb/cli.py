@@ -124,6 +124,7 @@ def main(argv=None):
     p=sub.add_parser('backup:migrate',help='Preview or relocate legacy project backups');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:editor-exclude',help='Preview or configure VS Code backup exclusions');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:restore',help='Preview or restore saved upgrade files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:verify',help='Verify a completed backup against its checksum manifest');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -397,6 +398,11 @@ def main(argv=None):
             if result['backup']: print('Safety backup:',result['backup'])
             if not args.apply: print('Preview only; repeat with --apply to restore saved files.')
             print('Database migrations are not reversed by this command.')
+        elif cmd=='backup:verify':
+            from .upgrade_backups import verify_backup
+            result=verify_backup(Path.cwd(),args.kind,args.name)
+            print('Integrity:',result['status'],'Files:',result['files'])
+            if result['status']!='verified': raise ValueError('Snapshot has no integrity manifest')
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', row['path'])

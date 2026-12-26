@@ -28,10 +28,68 @@ def create_backup(root,kind):
         except FileExistsError:pass
     return Path(mkdtemp(prefix=kind+"-backup-",dir=directory))
 
+MANIFEST=".mss-manifest.json"
+
+def _snapshot_inventory(path):
+    import hashlib
+    import stat
+    records={}
+    for file in sorted(path.rglob("*")):
+        if file.is_symlink():raise ValueError("Symlink in snapshot")
+        mode=file.stat().st_mode
+        if stat.S_ISDIR(mode):continue
+        if not stat.S_ISREG(mode):raise ValueError("Non-regular snapshot file")
+        name=file.relative_to(path).as_posix()
+        if name in (MANIFEST,".mss-complete"):continue
+        digest=hashlib.sha256()
+        size=0
+        with file.open("rb") as stream:
+            for chunk in iter(lambda:stream.read(1024*1024),b""):
+                digest.update(chunk)
+                size+=len(chunk)
+        records[name]={"sha256":digest.hexdigest(),"size":size}
+    return records
+
 def complete_backup(path):
+    import json
     path=Path(path)
-    with (path/".mss-complete").open("x",encoding="utf-8") as stream:
+    if path.is_symlink() or not path.is_dir():raise ValueError("Invalid snapshot directory")
+    marker=path/".mss-complete"
+    if marker.exists() or marker.is_symlink():raise ValueError("Snapshot already completed")
+    inventory=_snapshot_inventory(path)
+    with (path/MANIFEST).open("x",encoding="utf-8") as stream:
+        json.dump({"version":1,"files":inventory},stream,sort_keys=True)
+    with marker.open("x",encoding="utf-8") as stream:
         stream.write("1\n")
+
+def verify_snapshot(path):
+    """Detect accidental corruption; manifests are checksums, not signatures."""
+    import json
+    path=Path(path)
+    marker=path/".mss-complete"
+    manifest=path/MANIFEST
+    if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
+        raise ValueError("Incomplete or invalid snapshot")
+    if manifest.is_symlink():raise ValueError("Symlinked manifest")
+    if not manifest.exists():return {"status":"unverified","files":0}
+    if not manifest.is_file() or manifest.stat().st_size>16*1024*1024:
+        raise ValueError("Invalid snapshot manifest")
+    try:
+        expected=json.loads(manifest.read_text(encoding="utf-8"))
+    except (ValueError,UnicodeError,RecursionError):
+        raise ValueError("Invalid snapshot manifest") from None
+    if not isinstance(expected,dict) or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
+        raise ValueError("Unsupported snapshot manifest")
+    actual=_snapshot_inventory(path)
+    if expected["files"]!=actual:raise ValueError("Snapshot integrity mismatch")
+    return {"status":"verified","files":len(actual)}
+
+def verify_backup(root,kind,name):
+    directory=backup_directory(root,kind)
+    if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
+        raise ValueError("Specify a managed backup name")
+    return verify_snapshot(directory/name)
+
 
 def list_backups(root,kind=None):
     if kind is not None and kind not in KINDS:raise ValueError("Invalid backup type")
@@ -150,6 +208,8 @@ def restore_backup(root,kind,name,*,apply=False):
     marker=snapshot/".mss-complete"
     if snapshot.is_symlink() or not snapshot.is_dir() or marker.is_symlink() or not marker.is_file():
         raise ValueError("Only completed managed backups can be restored")
+    integrity=verify_snapshot(snapshot)
+    if integrity["status"]!="verified":raise ValueError("Snapshot has no integrity manifest; review older backups manually")
     if kind=="frontend":
         from .template_loader import template_files
         allowed=set(template_files("frontends","shared-ui"))-{"mss-reference-logo.b64"}
@@ -169,7 +229,7 @@ def restore_backup(root,kind,name,*,apply=False):
         if source.is_symlink():raise ValueError("Refusing symlinked snapshot content")
         if source.is_dir():continue
         name=source.relative_to(snapshot).as_posix()
-        if name==".mss-complete":continue
+        if name in (".mss-complete",MANIFEST):continue
         if name not in allowed:raise ValueError("Unexpected snapshot file: "+name)
         if kind=="backend":
             destination=root/name
@@ -183,7 +243,7 @@ def restore_backup(root,kind,name,*,apply=False):
         # Restore is deliberately non-destructive; missing targets need manual review.
         if not destination.is_file():raise ValueError("Missing live file: "+name)
         if source.read_bytes()!=destination.read_bytes():plan.append((name,source,destination))
-    result={"changed":[name for name,_,_ in plan],"backup":None}
+    result={"changed":[name for name,_,_ in plan],"backup":None,"integrity":integrity["status"]}
     if not apply or not plan:return result
     safety=create_backup(root,kind)
     result["backup"]=str(safety)
