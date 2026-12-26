@@ -88,3 +88,19 @@ def projected_job_contract(queue,identity,*,types,**policy):
     if any(type(row["payload"][k]) is not t for k,t in types.items()):
         raise ValueError("Payload type mismatch")
     return row
+
+
+def projected_jobs_json(queue,identities,*,maximum_jobs=100,maximum_bytes=1048576,**policy):
+    """Export only authorized projections with an aggregate UTF-8 byte limit."""
+    if type(maximum_bytes) is not int or not 2<=maximum_bytes<=16777216:
+        raise ValueError("Invalid output budget")
+    if type(maximum_jobs) is not int or not 1<=maximum_jobs<=100 or not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=maximum_jobs or any(type(i) is not int or not 1<=i<2**63 for i in identities) or len(set(identities))!=len(identities):
+        raise ValueError("Invalid job selection")
+    parts=[]
+    size=2
+    for identity in identities:
+        raw=projected_job_json(queue,identity,maximum_bytes=min(maximum_bytes,1048576),**policy)
+        size+=len(raw.encode("utf-8"))+bool(parts)
+        if size>maximum_bytes:raise ValueError("Output exceeds budget")
+        parts.append(raw)
+    return "["+",".join(parts)+"]"
