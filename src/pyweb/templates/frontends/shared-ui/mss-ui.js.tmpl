@@ -75,8 +75,8 @@ class MSSTable extends HTMLElement {
   }
 }
 class MSSDialog extends HTMLElement {
- connectedCallback(){if(this.querySelector('dialog'))return;const d=node('dialog');const header=node('header');header.className='mss-dialog-header';const title=node('h3',this.getAttribute('title')||'Details');title.id='mss-dialog-title-'+Math.random().toString(36).slice(2);d.setAttribute('aria-labelledby',title.id);const close=button('Close',()=>d.close());header.append(title,close);const body=node('div');body.className='mss-dialog-body';body.append(...this.childNodes);d.append(header,body);this.append(d);}
- show(){const d=this.querySelector('dialog');if(d&&!d.open)d.showModal();}
+ connectedCallback(){if(this.querySelector('dialog'))return;const d=node('dialog');const header=node('div');header.className='mss-dialog-header';const title=node('h3',this.getAttribute('title')||'Details');title.id='mss-dialog-title-'+Math.random().toString(36).slice(2);d.setAttribute('aria-labelledby',title.id);const close=button('Close',()=>d.close());header.append(title,close);const body=node('div');body.className='mss-dialog-body';body.append(...this.childNodes);d.append(header,body);d.addEventListener('close',()=>{if(this.returnFocus?.isConnected)this.returnFocus.focus();this.dispatchEvent(new CustomEvent('mss-close',{bubbles:true}));});this.append(d);}
+ show(){const d=this.querySelector('dialog');if(d&&!d.open){this.returnFocus=document.activeElement;d.showModal();}}
  close(){this.querySelector('dialog')?.close();}
 }
 class MSSToast extends HTMLElement {

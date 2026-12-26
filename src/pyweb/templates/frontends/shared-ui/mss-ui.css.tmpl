@@ -214,3 +214,29 @@ mss-workspace .mss-dt-filter-head h3{font-size:14px;line-height:20px;margin:0;fo
 mss-workspace dialog.mss-dt-filter .mss-dt-filter-head button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;min-height:26px;padding:0;margin:0;flex:0 0 26px;font-size:18px;line-height:1}
 mss-workspace .mss-dt-filter-body{padding:12px}
 mss-workspace .mss-dt-filter-footer{padding:8px 12px;flex:0 0 auto}
+
+/* Reusable starter controls, independent of application auth. */
+mss-upload,mss-otp-input,mss-password-strength,mss-phone-input,mss-empty-state,mss-skeleton,mss-alert,mss-breadcrumb{display:block;min-width:0;color:var(--ink,#334155)}
+mss-alert[hidden]{display:none}
+.mss-upload-drop{display:grid;gap:8px;min-height:70px;padding:12px;border:1px dashed var(--line,#cbd5e1);border-radius:6px;text-align:center;cursor:pointer;background:var(--surface,#fff)}
+.mss-upload-drop.mss-drag-active{border-color:#2563eb;outline:2px solid #2563eb}
+.mss-upload-list{list-style:none;padding:0;margin:8px 0;display:grid;gap:5px}
+.mss-upload-list li{display:flex;align-items:center;gap:8px;min-width:0;padding:5px;border:1px solid var(--line,#cbd5e1);border-radius:5px}
+.mss-upload-list img{width:36px;height:36px;object-fit:cover;border-radius:4px}
+.mss-upload-list span{flex:1;overflow-wrap:anywhere;font-size:12px}
+.mss-upload-actions{display:flex;flex-wrap:wrap;gap:6px}
+mss-upload progress,mss-password-strength meter{width:100%}
+mss-otp-input .mss-otp-input{font-variant-numeric:tabular-nums;letter-spacing:.25em;text-align:center}
+mss-password-strength ul{list-style:none;padding:0;font-size:11px;color:var(--muted,#64748b)}
+mss-password-strength li[data-met=true]{color:#15803d}
+.mss-dark mss-password-strength li[data-met=true]{color:#86efac}
+mss-empty-state{text-align:center;padding:20px 12px;border:1px dashed var(--line,#cbd5e1);border-radius:6px}
+mss-skeleton{display:grid;gap:8px;padding:8px}
+mss-skeleton span{height:12px;border-radius:4px;background:var(--line,#dce4ee)}
+mss-skeleton span:last-child{width:65%}
+mss-alert{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line,#cbd5e1);border-inline-start:3px solid #2563eb;border-radius:5px;background:var(--surface,#fff)}
+mss-alert[data-variant=error]{border-inline-start-color:#dc2626}mss-alert[data-variant=warning]{border-inline-start-color:#d97706}mss-alert[data-variant=success]{border-inline-start-color:#16a34a}
+mss-breadcrumb ol{display:flex;align-items:center;flex-wrap:wrap;gap:5px;list-style:none;padding:0;margin:6px 0}
+mss-breadcrumb li{display:flex;align-items:center;gap:5px}mss-breadcrumb li+li::before{content:'/';color:var(--muted,#64748b)}
+mss-dialog .mss-dialog-header::before,mss-dialog .mss-dialog-header::after{content:none!important;display:none!important}
+@media(max-width:600px){.mss-upload-actions button{min-height:36px}.mss-upload-list li{flex-wrap:wrap}}

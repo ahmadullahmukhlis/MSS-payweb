@@ -1,0 +1,30 @@
+import {el,action} from '../core/dom.js';
+const emit=(host,name,detail)=>host.dispatchEvent(new CustomEvent(name,{detail,bubbles:true}));
+class OTPInput extends HTMLElement {
+ #value='';get value(){return this.#value;}set value(v){this.#value=String(v??'').replace(/[^0-9]/g,'').slice(0,this.length);if(this.input)this.input.value=this.#value;}
+ get length(){return Math.min(10,Math.max(4,Number(this.getAttribute('length'))||6));}
+ connectedCallback(){const label=el('label',this.getAttribute('label')||'Verification code');const input=el('input');this.input=input;input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.maxLength=this.length;input.pattern='[0-9]{'+this.length+'}';input.required=this.hasAttribute('required');input.value=this.#value;input.className='mss-otp-input';input.oninput=()=>{this.value=input.value;emit(this,'mss-change',this.value);};label.append(input);this.replaceChildren(label);}
+}
+class PasswordStrength extends HTMLElement{
+ #value='';set value(v){this.#value=String(v??'');if(this.isConnected)this.render();}connectedCallback(){this.render();}
+ render(){const min=Math.min(256,Math.max(12,Number(this.getAttribute('min-length'))||12));const checks=[['At least '+min+' characters',this.#value.length>=min],['Uppercase and lowercase letters',/[A-Z]/.test(this.#value)&&/[a-z]/.test(this.#value)],['Number',/[0-9]/.test(this.#value)],['Special character',/[^A-Za-z0-9]/.test(this.#value)]];const score=checks.filter(x=>x[1]).length;const meter=el('meter');meter.max=checks.length;meter.value=score;meter.setAttribute('aria-label','Password checklist progress');const list=el('ul');for(const [name,ok] of checks){const li=el('li',(ok?'✓ ':'○ ')+name);li.dataset.met=String(ok);list.append(li);}this.replaceChildren(meter,list);}
+}
+class PhoneInput extends HTMLElement{
+ #value='';get value(){return this.#value;}set value(v){this.#value=String(v??'');if(this.input)this.input.value=this.#value;}
+ connectedCallback(){const label=el('label',this.getAttribute('label')||'Phone number');const input=el('input');this.input=input;input.type='tel';input.autocomplete='tel';input.placeholder='+93 700 000 000';input.maxLength=32;input.required=this.hasAttribute('required');input.value=this.#value;input.oninput=()=>{this.#value=input.value;const normalized=input.value.replace(/[\s()-]/g,'');input.setCustomValidity(!normalized||/^\+[1-9][0-9]{6,14}$/.test(normalized)?'':'Enter an international number beginning with +');emit(this,'mss-change',normalized);};label.append(input);this.replaceChildren(label);}
+}
+class EmptyState extends HTMLElement{
+ connectedCallback(){const title=el('strong',this.getAttribute('title')||'No records found');const message=el('p',this.getAttribute('message')||'There is nothing to display.');const children=[title,message];if(this.hasAttribute('action'))children.push(action(this.getAttribute('action'),()=>emit(this,'mss-action',null)));this.replaceChildren(...children);}
+}
+class Skeleton extends HTMLElement{
+ connectedCallback(){this.setAttribute('role','status');this.setAttribute('aria-label',this.getAttribute('label')||'Loading');const count=Math.min(20,Math.max(1,Number(this.getAttribute('rows'))||3));this.replaceChildren(...Array.from({length:count},()=>{const line=el('span');line.setAttribute('aria-hidden','true');return line;}));}
+}
+class Alert extends HTMLElement{
+ connectedCallback(){const variant=this.getAttribute('variant');this.dataset.variant=['success','warning','error','info'].includes(variant)?variant:'info';this.setAttribute('role',this.dataset.variant==='error'?'alert':'status');const text=this.getAttribute('message')||this.textContent;this.replaceChildren(el('span',text));if(this.hasAttribute('dismissible'))this.append(action('Dismiss',()=>{this.hidden=true;emit(this,'mss-dismiss',null);}));}
+}
+class Breadcrumb extends HTMLElement{
+ #items=[];set items(v){this.#items=Array.isArray(v)?v.slice(0,30):[];if(this.isConnected)this.render();}connectedCallback(){this.render();}
+ render(){const nav=el('nav');nav.setAttribute('aria-label','Breadcrumb');const list=el('ol');this.#items.forEach((item,i)=>{const li=el('li');if(i===this.#items.length-1){const current=el('span',item.label);current.setAttribute('aria-current','page');li.append(current);}else li.append(action(item.label,()=>emit(this,'mss-navigate',item.key)));list.append(li);});nav.append(list);this.replaceChildren(nav);}
+}
+for(const [tag,cls] of [['mss-otp-input',OTPInput],['mss-password-strength',PasswordStrength],['mss-phone-input',PhoneInput],['mss-empty-state',EmptyState],['mss-skeleton',Skeleton],['mss-alert',Alert],['mss-breadcrumb',Breadcrumb]])if(!customElements.get(tag))customElements.define(tag,cls);
+export function starterExamples(){const section=el('div');section.dataset.label='Starter controls';const otp=el('mss-otp-input'),phone=el('mss-phone-input'),strength=el('mss-password-strength'),password=el('input');password.type='password';password.setAttribute('aria-label','Example password');password.oninput=()=>strength.value=password.value;const alert=el('mss-alert');alert.setAttribute('variant','info');alert.setAttribute('message','Example account notice');alert.setAttribute('dismissible','');const empty=el('mss-empty-state');empty.setAttribute('title','No products');const skeleton=el('mss-skeleton');const breadcrumb=el('mss-breadcrumb');breadcrumb.items=[{key:'home',label:'Home'},{key:'components',label:'Components'}];section.append(breadcrumb,alert,otp,phone,password,strength,empty,skeleton);return section;}
