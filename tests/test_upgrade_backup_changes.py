@@ -43,3 +43,36 @@ def test_duplicate_change_path(tmp_path):
     complete_backup(backup)
     with pytest.raises(ValueError,match="Duplicate change path"):
         backup_changes(tmp_path,"backend",backup.name)
+
+
+def test_writer_rejects_unmanaged_snapshot(tmp_path):
+    outside=tmp_path/"other"
+    outside.mkdir()
+    with pytest.raises(ValueError,match="managed snapshot"):
+        record_upgrade_changes(outside,tmp_path,{tmp_path/"main.py":b"new"})
+    assert not (outside/".mss-changes.json").exists()
+
+def test_writer_rejects_completed_snapshot(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    with pytest.raises(ValueError,match="already completed"):
+        record_upgrade_changes(backup,tmp_path,{tmp_path/"main.py":b"new"})
+
+def test_writer_rejects_non_bytes_and_duplicate_paths(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    live=tmp_path/"main.py"
+    with pytest.raises(ValueError,match="must be bytes"):
+        record_upgrade_changes(backup,tmp_path,{live:"new"})
+    with pytest.raises(ValueError,match="Duplicate change path"):
+        record_upgrade_changes(backup,tmp_path,{live:b"one",str(live):b"two"})
+    assert not (backup/".mss-changes.json").exists()
+
+def test_writer_rejects_symlinked_parent(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    actual=tmp_path/"actual"
+    actual.mkdir()
+    link=tmp_path/"link"
+    try:link.symlink_to(actual,target_is_directory=True)
+    except (OSError,NotImplementedError):pytest.skip("Symlink creation unavailable")
+    with pytest.raises(ValueError,match="Symlinked change path"):
+        record_upgrade_changes(backup,tmp_path,{link/"main.py":b"new"})
