@@ -39,7 +39,8 @@ def fill(model, values: Mapping):
     casts = getattr(type(model), '__casts__', {})
     if any(not isinstance(key, str) or key not in allowed or key not in columns for key in values):
         raise ValueError('Unfillable attribute')
-    converted = {key: casts[key](value) if key in casts else value for key, value in values.items()}
+    from .orm_tools import sync_call
+    converted = {key: sync_call(casts[key],value) if key in casts else value for key, value in values.items()}
     for key, value in converted.items():
         setattr(model, key, value)
     return model
@@ -62,7 +63,8 @@ def observe(model, observer):
             def listener(mapper, connection, target, callback=callback, operation=operation):
                 if operation == 'update' and not object_session(target).is_modified(target, include_collections=False):
                     return
-                callback(target, connection)
+                from .orm_tools import sync_call
+                sync_call(callback,target,connection)
             listeners.append((name, listener))
     for name, listener in listeners:
         event.listen(model, name, listener)
