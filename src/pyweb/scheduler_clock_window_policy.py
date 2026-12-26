@@ -181,3 +181,24 @@ def utc_window_union_task(callback,windows,estimate,*,clock):
         instant=sync_call(clock)
         if utc_window_union_can_finish(windows,instant,estimate):return sync_call(callback)
     return run
+
+
+def utc_window_union_async_task(callback,windows,estimate,*,clock,on_skip=None):
+    """Check the current window before invoking an awaitable task."""
+    from datetime import timedelta
+    from inspect import isawaitable
+    if not callable(callback) or not callable(clock) or on_skip is not None and not callable(on_skip):
+        raise TypeError("Expected callbacks")
+    windows=utc_window_inventory(windows)
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0):
+        raise ValueError("Invalid estimate")
+    async def run():
+        instant=clock()
+        if isawaitable(instant):instant=await instant
+        if utc_window_union_can_finish(windows,instant,estimate):
+            value=callback()
+        elif on_skip is not None:
+            value=on_skip(instant)
+        else:return None
+        return await value if isawaitable(value) else value
+    return run
