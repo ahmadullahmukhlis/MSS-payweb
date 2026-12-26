@@ -522,3 +522,53 @@ class EloquentModel(Model):
     @classmethod
     def where_column(cls, left, comparison, right, *, session=None):
         return cls.query(session).where_column(cls._query_column(left), comparison, cls._query_column(right))
+
+    @classmethod
+    def where_like(cls, column, pattern, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_like(cls._query_column(column), pattern, insensitive=insensitive)
+
+    @classmethod
+    def where_contains(cls, column, value, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_contains(cls._query_column(column), value, insensitive=insensitive)
+
+    @classmethod
+    def where_not_contains(cls, column, value, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_contains(cls._query_column(column), value, insensitive=insensitive)
+
+    @classmethod
+    def where_starts_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_starts_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_ends_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_ends_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_not_starts_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_starts_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_not_ends_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_ends_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_lower_equal(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_lower_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_trimmed_equal(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_trimmed_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_length_equal(cls, column, length, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_length_equal(cls._query_column(column), length)
