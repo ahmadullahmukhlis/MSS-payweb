@@ -67,3 +67,33 @@ def join_ranges(left,right):
 
 def unsatisfied_range(total):
     return ContentRange(None,None,total)
+
+
+def range_transfer_plan(ranges, total, *, maximum=1000):
+    """Describe completed byte coverage and missing ranges without writing data."""
+    from itertools import islice
+    total=_number(total)
+    if type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid range budget")
+    rows=tuple(islice(ranges,maximum+1))
+    if len(rows)>maximum:raise ValueError("Range budget exceeded")
+    if any(not isinstance(row,ContentRange) or row.start is None or row.total!=total for row in rows):
+        raise ValueError("Expected satisfied ranges for the same resource")
+    covered=[]
+    for row in sorted(rows,key=lambda row:row.start):
+        if covered and row.start<=covered[-1].end:
+            raise ValueError("Overlapping transfer ranges")
+        if covered and row.start==covered[-1].end+1:
+            covered[-1]=join_ranges(covered[-1],row)
+        else:
+            covered.append(row)
+    gaps=[]
+    offset=0
+    for row in covered:
+        if offset<row.start:gaps.append(ContentRange(offset,row.start-1,total))
+        offset=row.end+1
+    if offset<total:gaps.append(ContentRange(offset,total-1,total))
+    received=sum(range_length(row) for row in covered)
+    return {"covered":tuple(covered),"missing":tuple(gaps),"received":received,
+            "remaining":total-received,"complete":not gaps,
+            "resume_at":gaps[0].start if gaps else total}
