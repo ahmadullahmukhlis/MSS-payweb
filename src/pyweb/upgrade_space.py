@@ -37,6 +37,19 @@ def _allocation_unit(path):
     return max(4096,unit)
 
 
+class InsufficientUpgradeSpace(ValueError):
+    """Structured capacity failure, compatible with existing ValueError handlers."""
+
+    def __init__(self,path,required_bytes,free_bytes,breakdown):
+        self.path=str(path)
+        self.required_bytes=required_bytes
+        self.free_bytes=free_bytes
+        self.shortfall_bytes=required_bytes-free_bytes
+        self.breakdown=dict(breakdown)
+        details=", ".join(f"{key}={value}" for key,value in self.breakdown.items())
+        super().__init__(f"Insufficient free disk space: need {required_bytes} bytes, available {free_bytes} bytes at {self.path}; shortfall={self.shortfall_bytes} bytes; {details}")
+
+
 def _storage_device(path):
     return path.stat().st_dev
 
@@ -138,7 +151,6 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if type(free) is not int or free<0:raise ValueError("Invalid filesystem available capacity")
         needed=entry["bytes"]+reserve
         if free<needed:
-            breakdown=", ".join(f"{key}={value}" for key,value in entry["breakdown"].items())
-            raise ValueError(f"Insufficient free disk space: need {needed} bytes, available {free} bytes at {entry['path']}; shortfall={needed-free} bytes; {breakdown}, reserve_bytes={reserve}")
+            raise InsufficientUpgradeSpace(entry["path"],needed,free,{**entry["breakdown"],"reserve_bytes":reserve})
         report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"],"breakdown":{**entry["breakdown"],"reserve_bytes":reserve},"headroom_bytes":free-needed})
     return report
