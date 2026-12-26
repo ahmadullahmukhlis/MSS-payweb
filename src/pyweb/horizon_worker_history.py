@@ -122,3 +122,23 @@ def history_fleet_alerts(db,actor,workers,authorize,*,policies,minutes=60,now=No
 
 def inspect_fleet_history(db,actor,workers,authorize,**options):
     return history_fleet_summary(history_batch(db,actor,workers,authorize,**options))
+
+
+def history_fleet_readiness(rows,*,minimum_rate=.95,minimum_attempts=1,maximum_ms=30000):
+    """Distinguish insufficient observations from actual worker policy failures."""
+    import math
+    if type(minimum_rate) not in (int,float) or not math.isfinite(minimum_rate) or not 0<=minimum_rate<=1 or type(minimum_attempts) is not int or minimum_attempts<1 or type(maximum_ms) not in (int,float) or not math.isfinite(maximum_ms) or maximum_ms<0:
+        raise ValueError("Invalid readiness policy")
+    summary=history_fleet_summary(rows)
+    failed={}
+    insufficient=[]
+    for row in rows:
+        key=row["worker"]
+        if row["attempts"]<minimum_attempts:
+            insufficient.append(key)
+            continue
+        reasons=[]
+        if history_outcome_rates(row)["done"]<minimum_rate:reasons.append("success_rate")
+        if row["average_runtime_ms"]>maximum_ms:reasons.append("runtime")
+        if reasons:failed[key]=tuple(reasons)
+    return {**summary,"ready":not failed and not insufficient,"failed":failed,"insufficient":tuple(insufficient)}
