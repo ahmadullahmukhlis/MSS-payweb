@@ -447,7 +447,7 @@ def main(argv=None):
                 report=generator_preview(cmd[5:],args,root=Path.cwd(),show_source=True)
                 value=generation_manifest({row['path']:row['source'] for row in report['files']},root=Path.cwd())
                 if not report['ready']:raise ValueError('Resolve generation conflicts before exporting a plan')
-                save_generation_manifest(value,args.plan_out)
+                save_generation_manifest(value,args.plan_out,root=Path.cwd())
                 result=manifest_report(value,root=Path.cwd())
                 result['manifest']=str(args.plan_out)
                 if args.show_source:

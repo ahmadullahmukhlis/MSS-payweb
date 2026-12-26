@@ -107,9 +107,30 @@ def load_generation_manifest(path):
         return read_generation_manifest(stream.read(_MAX + 1))
 
 
-def save_generation_manifest(value, path):
-    """Write a new manifest without overwriting an existing review file."""
-    raw = manifest_bytes(value)
-    with Path(path).open("xb") as stream:
-        stream.write(raw)
-    return Path(path)
+def save_generation_manifest(value, path, *, root=None):
+    """Write a new manifest without overwriting or occupying a planned source.
+
+    Pass root for project-aware destination checks. External review files
+    are supported; the caller must control the output directory.
+    """
+    raw=manifest_bytes(value)
+    path=Path(path)
+    if root is not None:
+        root=preview_root(root)
+        target=path.absolute()
+        if any(p.is_symlink() for p in (target,*target.parents)):
+            raise ValueError("Manifest path must not use symlinks")
+        target=target.resolve()
+        for name in manifest_sources(value):
+            planned=root/preview_path(name)
+            if target==planned or target.is_relative_to(planned) or planned.is_relative_to(target):
+                raise ValueError("Manifest destination overlaps a generated path")
+    created=False
+    try:
+        with path.open("xb") as stream:
+            created=True
+            if stream.write(raw)!=len(raw):raise OSError("Incomplete manifest write")
+    except BaseException:
+        if created:path.unlink(missing_ok=True)
+        raise
+    return path
