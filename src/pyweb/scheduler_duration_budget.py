@@ -229,3 +229,28 @@ async def duration_execute_async_tasks(budget,estimates,handlers,*,clock=None,
     elapsed=timedelta(seconds=end-start)
     return {"results":results,"deferred":tuple(k for k in estimates if k not in results),
             "elapsed":elapsed,"overrun":budget.overrun(elapsed),"reason":reason}
+
+
+def duration_priority_plan(budget,estimates,priorities,*,elapsed=timedelta(0)):
+    """Greedily admit fitting work by priority, with stable ties and explicit skips.
+
+    Unlike the sequential prefix plan, a large task does not block smaller tasks.
+    This is an estimate-based plan, not an execution deadline guarantee.
+    """
+    if not isinstance(budget,DurationBudget):
+        raise ValueError("Invalid budget")
+    duration_task_plan(budget,estimates,elapsed=elapsed)
+    if not isinstance(priorities,dict) or priorities.keys()!=estimates.keys() or any(type(v) is not int for v in priorities.values()):
+        raise ValueError("Invalid priorities")
+    remaining=budget.remaining(elapsed)
+    selected=[]
+    deferred=[]
+    for key in sorted(estimates,key=lambda k:-priorities[k]):
+        estimate=estimates[key]
+        if remaining>timedelta(0) and estimate<=remaining:
+            selected.append(key)
+            remaining-=estimate
+        else:
+            deferred.append(key)
+    return {"selected":tuple(selected),"deferred":tuple(deferred),"remaining":remaining,
+            "allocated":budget.remaining(elapsed)-remaining}
