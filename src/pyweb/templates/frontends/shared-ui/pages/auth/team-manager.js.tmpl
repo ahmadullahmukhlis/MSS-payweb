@@ -2,7 +2,7 @@ import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 export function teamManager(getToken,user){
  const box=el('section');box.className='mss-team-page';const body=el('div');const editor=el('mss-dialog');editor.setAttribute('title','Team record');const editorContent=el('div');editor.append(editorContent);box.append(body,editor);
- let generation=0,busy=false,selected=null,query='';
+ let generation=0,busy=false,selected=null;
  const call=async(method,path='',data)=>{const headers=requestHeaders(data,getToken());if(!['GET','HEAD'].includes(method)&&String(getToken()).startsWith('csrf:'))headers.set('X-CSRF-Token',getToken().slice(5));return unwrapResponse(await fetch('/api/teams'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));};
  const name={key:'name',label:'Team name',required:true,maxLength:120},email={key:'email',label:'Email address',type:'email',required:true,maxLength:254},role={key:'role',label:'Role',type:'select',required:true,default:'member',options:[{label:'Member',value:'member'},{label:'Administrator',value:'admin'}]};
  const status=el('p');status.setAttribute('role','status');const editorStatus=el('p');editorStatus.setAttribute('role','alert');
@@ -20,12 +20,15 @@ export function teamManager(getToken,user){
    const teams=await call('GET');if(epoch!==generation||!box.isConnected)return;
    if(!Array.isArray(teams))throw Error('Invalid team response');
    if(!teams.some(t=>t.id===selected))selected=teams[0]?.id??null;
-   const tools=el('div');tools.className='mss-actions';const search=el('input');search.type='search';search.placeholder='Search teams';search.setAttribute('aria-label','Search teams');search.value=query;
-   tools.append(search,action('Create team',()=>edit()),action('Refresh',load));
-   const listing=table(['Team name','Access','Actions']);
-   const draw=()=>{listing.rows.replaceChildren();const visible=teams.filter(t=>String(t.name).toLowerCase().includes(query.toLowerCase()));for(const team of visible){const row=listing.rows.insertRow();row.insertCell().textContent=team.name;row.insertCell().textContent=team.owner_id===user.id?'Owner':'Member';const cell=row.insertCell();const view=action('View',()=>{selected=team.id;load();});view.setAttribute('aria-label','View '+team.name);view.setAttribute('aria-pressed',String(selected===team.id));cell.append(view);if(team.owner_id===user.id)cell.append(action('Edit',()=>edit(team)));}if(!visible.length){const cell=listing.rows.insertRow().insertCell();cell.colSpan=3;cell.textContent='No teams found';}};
-   search.oninput=()=>{query=search.value;draw();};draw();
-   body.replaceChildren(status,section('Team records',tools,listing.wrap),section('Join a team',form([{key:'token',label:'Invitation token',required:true,minLength:43,maxLength:43}],'Accept invitation',async data=>{selected=(await call('POST','/accept',data)).id;})));
+   const listing=el('mss-table');listing.setAttribute('name','Team records');
+   listing.columns=[{key:'name',label:'Team name'},{key:'access',label:'Access'}];
+   listing.rows=teams.map(team=>({...team,access:team.owner_id===user.id?'Owner':'Member'}));
+   listing.config={addLabel:'Create team',onAdd:()=>edit(),rowActions:[
+    {label:'View',ariaLabel:team=>'View '+team.name,run:async team=>{if(busy)return;selected=team.id;await load();}},
+    {label:'Edit',visible:team=>team.owner_id===user.id,ariaLabel:team=>'Edit '+team.name,run:team=>edit(team)}
+   ]};
+   listing.addEventListener('mss-action-error',event=>status.textContent=event.detail);
+   body.replaceChildren(status,section('Your teams',action('Refresh',load),listing),section('Join a team',form([{key:'token',label:'Invitation token',required:true,minLength:43,maxLength:43}],'Accept invitation',async data=>{selected=(await call('POST','/accept',data)).id;})));
    if(selected===null)return;
    const path='/'+selected;const [team,members]=await Promise.all([call('GET',path),call('GET',path+'/members')]);if(epoch!==generation||!box.isConnected)return;
    const owner=team.owner_id===user.id;const list=table(['User ID','Role','Actions']);
