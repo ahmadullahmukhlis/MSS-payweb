@@ -8,6 +8,22 @@ from contextvars import ContextVar
 
 _held=ContextVar("pyweb_upgrade_locks",default=frozenset())
 
+def _ignore_lock(directory):
+    """Preserve project ignore rules and append a narrowly scoped runtime rule."""
+    ignore=directory/".gitignore"
+    if ignore.is_symlink():raise ValueError("Refusing symlinked upgrade ignore file")
+    if ignore.exists() and not ignore.is_file():raise ValueError("Invalid upgrade ignore file")
+    flags=os.O_RDWR|os.O_CREAT|os.O_APPEND|getattr(os,"O_NOFOLLOW",0)
+    fd=os.open(ignore,flags,0o600)
+    with os.fdopen(fd,"a+b") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError("Invalid upgrade ignore file")
+        stream.seek(0)
+        existing=stream.read()
+        if existing.splitlines() and existing.splitlines()[-1]==b"/upgrade.lock":return
+        if existing and not existing.endswith(b"\n"):stream.write(b"\n")
+        stream.write(b"/upgrade.lock\n")
+
+
 @contextmanager
 def upgrade_lock(root):
     root=Path(root).resolve(strict=True)
@@ -36,6 +52,7 @@ def upgrade_lock(root):
         except OSError as error:
             raise ValueError("Another upgrade or backup operation is active; retry when finished") from error
         acquired=True
+        _ignore_lock(directory)
         token=_held.set(_held.get()|{root})
         yield
     finally:
