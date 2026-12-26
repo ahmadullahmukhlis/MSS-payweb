@@ -9,7 +9,8 @@ from importlib.resources import files
 
 MIGRATIONS={"redis-outbox":"0017_redis_job_outbox.py",
             "experiments":"0018_variant_assignments.py",
-            "profile-photos":"0017_profile_photos.py"}
+            "profile-photos":"0017_profile_photos.py",
+            "scoped-features":"0019_scoped_feature_assignments.py"}
 ANCHOR="0015_ecosystem_services.py"
 
 def install_optional_migrations(root,features,*,apply=False):
