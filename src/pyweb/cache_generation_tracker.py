@@ -296,7 +296,8 @@ def generation_dependency_advance(tracker,plan):
     return result
 
 def generation_dependency_diff(tracker,plan):
-    tracker.matches_many(plan)
+    plan=GenerationTracker._checkpoint_values({"generations":plan})
+    if len(plan)>500:raise ValueError("Dependency budget exceeded")
     current=tracker.current_many(list(plan))
     return {k:(plan[k],current[k]) for k in plan if plan[k]!=current[k]}
 
@@ -327,4 +328,8 @@ def generation_dependency_publish(tracker,plan,value,publish):
 
 def generation_dependency_report(tracker,plans):
     if not isinstance(plans,dict) or len(plans)>100:raise ValueError("Invalid plans")
-    return {k:{"current":tracker.matches_many(v),"changed":tracker.changed(v)} for k,v in plans.items()}
+    result={}
+    for key,plan in plans.items():
+        changes=generation_dependency_diff(tracker,plan)
+        result[key]={"current":not changes,"changed":tuple(changes)}
+    return result
