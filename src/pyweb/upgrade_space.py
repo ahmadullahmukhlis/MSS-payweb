@@ -64,6 +64,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     requirements={}
     missing_directories=set()
     storage_devices={}
+    storage_identities={}
     def checked(path):
         path=Path(path)
         if not path.is_absolute():path=root/path
@@ -87,6 +88,11 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if existing in storage_devices and storage_devices[existing]!=device:
             raise ValueError("Upgrade storage filesystem changed during estimation")
         storage_devices[existing]=device
+        info=existing.lstat()
+        identity=(info.st_dev,info.st_ino)
+        if existing in storage_identities and storage_identities[existing]!=identity:
+            raise ValueError("Upgrade storage directory identity changed")
+        storage_identities[existing]=identity
         if device not in requirements:
             unit=_allocation_unit(existing)
             if type(unit) is not int or unit<=0:raise ValueError("Invalid filesystem allocation unit")
@@ -170,6 +176,8 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"],"breakdown":{**entry["breakdown"],"reserve_bytes":reserve},"headroom_bytes":free-needed})
     for directory,device in storage_devices.items():
         checked(directory)
+        info=directory.lstat()
+        if (info.st_dev,info.st_ino)!=storage_identities[directory]:raise ValueError("Upgrade storage directory identity changed")
         if not directory.is_dir() or _storage_device(directory)!=device:
             raise ValueError("Upgrade storage filesystem changed during estimation")
     for destination,expected in original_identity.items():
