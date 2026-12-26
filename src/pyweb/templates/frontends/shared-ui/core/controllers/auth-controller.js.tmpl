@@ -1,6 +1,6 @@
 import {uiConfig} from '../../mss-config.js';
 import { request } from '../services/http.js';
-import {restoreCookieSession} from '../services/session.js';
+import {restoreCookieSession,validBearerToken,validateSessionUser} from '../services/session.js';
 
 export async function authenticate(mode,credentials){
  if(!['login','register'].includes(mode))throw Error('Invalid authentication mode');
@@ -8,15 +8,15 @@ export async function authenticate(mode,credentials){
  const payload=Object.fromEntries(Object.entries(credentials).filter(([k,v])=>!['otp','recovery_code'].includes(k)||v));
  if(uiConfig.authMode==='cookie'){
   const result=await request('/auth/session/'+mode,payload);
-  if(typeof result?.csrf_token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(result.csrf_token))throw Error('Invalid CSRF response');
+  if(!validBearerToken(result?.csrf_token))throw Error('Invalid CSRF response');
   return restoreCookieSession(result.csrf_token);
  }
  delete payload.remember;
  const result=await request('/auth/'+mode,payload);
  const token=result?.access_token;
- if(typeof token!=='string'||!token.trim()||/\s/.test(token))throw Error('Authentication response did not contain a valid access token');
+ if(!validBearerToken(token)||(result.token_type!==undefined&&result.token_type!=='bearer')||(result.expires_in!==undefined&&(!Number.isSafeInteger(result.expires_in)||result.expires_in<1)))throw Error('Authentication response did not contain a valid access token');
  const user=await request('/auth/me',undefined,token);
- if(!user||typeof user!=='object'||Array.isArray(user))throw Error('Authentication response did not contain a valid user');
+ validateSessionUser(user);
  return {token,user};
 }
 
