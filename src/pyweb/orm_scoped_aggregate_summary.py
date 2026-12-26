@@ -62,3 +62,15 @@ def summarize_authorized(query,columns,*,actor,authorize):
 def summary_compare(before,after):
     if not isinstance(before,dict) or not isinstance(after,dict) or before.keys()!=after.keys(): raise ValueError("Summary scope changed")
     return {k:{"row_delta":after[k]["rows"]-before[k]["rows"],"non_null_delta":after[k]["non_null"]-before[k]["non_null"],"sum_delta":None if before[k]["sum"] is None or after[k]["sum"] is None else after[k]["sum"]-before[k]["sum"]} for k in before}
+
+
+def summarize_authorized_coverage(query,minimums,*,actor,authorize):
+    """Check field completeness only after authorizing all selected columns."""
+    from .orm_tools import sync_call
+    if not isinstance(minimums,dict) or not minimums or any(type(v) not in (int,float) or not 0<=v<=1 for v in minimums.values()):
+        raise ValueError("Invalid coverage thresholds")
+    minimums=dict(minimums)
+    names=summary_columns(query,list(minimums))
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in names):
+        raise PermissionError("Summary denied")
+    return summarize_require_coverage(query,minimums)

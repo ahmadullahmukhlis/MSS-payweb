@@ -15,8 +15,9 @@ def grouped_summary(query,group,amount,*,limit=100,include_non_null=False):
 
 def group_fields(query,fields):
     cols=set(inspect(query.model).column_attrs.keys())
-    if isinstance(fields,str): raise ValueError('Expected group fields')
-    fields=tuple(fields)
+    from itertools import islice
+    if isinstance(fields,(str,bytes)): raise ValueError('Expected group fields')
+    fields=tuple(islice(fields,9))
     if not fields or len(fields)>8 or len(set(fields))!=len(fields) or not set(fields)<=cols: raise ValueError('Invalid group fields')
     return fields
 
@@ -48,7 +49,8 @@ def group_metric_statement(query,groups,metrics,*,minimum=None):
     result=select(*keys,*(v.label(k) for k,v in expressions.items())).select_from(base).group_by(*keys)
     if minimum is not None:
         alias,threshold=minimum
-        if alias not in expressions or type(threshold) not in (int,float): raise ValueError('Invalid minimum')
+        from math import isfinite
+        if alias not in expressions or type(threshold) not in (int,float) or (type(threshold) is float and not isfinite(threshold)): raise ValueError('Invalid minimum')
         result=result.having(expressions[alias]>=threshold)
     return result.order_by(*keys)
 

@@ -62,3 +62,15 @@ def relationship_authorized_flags(statement,specifications,*,actor,authorize):
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in expressions):
         raise PermissionError("Relationship denied")
     return statement.add_columns(*(expr.label(k) for k,expr in expressions.items()))
+
+
+async def relationship_async_authorized_flags(statement,specifications,*,actor,authorize):
+    """Authorize every named relationship before exposing existence flags."""
+    from inspect import isawaitable
+    expressions=relationship_existence_specs(specifications)
+    if actor is None or not callable(authorize):raise PermissionError("Relationship denied")
+    for name in expressions:
+        decision=authorize(actor,name)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Relationship denied")
+    return statement.add_columns(*(expr.label(name) for name,expr in expressions.items()))
