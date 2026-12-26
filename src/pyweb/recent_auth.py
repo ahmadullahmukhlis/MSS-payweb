@@ -25,7 +25,7 @@ class RecentAuthentication:
             if not match:raise HTTPException(401,"Invalid credentials")
             kind,raw="bearer",match[1]
         else:
-            raw=request.cookies.get(self.auth.sessions.cookie,"")
+            raw=self.auth.sessions.request_token(request) or ""
             if not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise HTTPException(401,"Invalid credentials")
             kind="session"
         return kind+":"+digest(raw)

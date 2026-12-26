@@ -31,7 +31,7 @@ def browser_session_inventory_router(auth,*,signing_key,authorize,ttl=300):
 
     def current(request:Request,user=Depends(web)):
         if request.headers.getlist("authorization"):raise HTTPException(401,"Browser session required")
-        raw=request.cookies.get(auth.sessions.cookie,"")
+        raw=auth.sessions.request_token(request) or ""
         if not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise HTTPException(401,"Browser session required")
         return user,digest(raw)
 

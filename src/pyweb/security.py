@@ -315,6 +315,24 @@ class Sessions:
         if type(remember_ttl) is not int or not ttl<=remember_ttl<=365*86400:
             raise ValueError('Invalid remember session lifetime')
         self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie; self.remember_ttl=remember_ttl
+    def request_token(self,request):
+        """Reject ambiguous authentication cookies without rejecting unrelated duplicates."""
+        headers=request.headers.getlist("cookie")
+        if len(headers)>32 or sum(len(value) for value in headers)>16384:
+            raise HTTPException(401,"Invalid session")
+        values=[]
+        for header in headers:
+            for part in header.split(";"):
+                name,separator,value=part.strip().partition("=")
+                if name.strip()!=self.cookie:continue
+                if not separator:raise HTTPException(401,"Invalid session")
+                values.append(value.strip())
+        if len(values)>1:raise HTTPException(401,"Ambiguous session cookie")
+        if not values:return None
+        raw=values[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise HTTPException(401,"Invalid session")
+        return raw
+
     def create(self,session,user_id,response,previous=None,*,remember=False):
         if type(remember) is not bool:raise ValueError('Invalid remember selection')
         lifetime=self.remember_ttl if remember else self.ttl
@@ -328,7 +346,7 @@ class Sessions:
         response.headers['Cache-Control']='no-store'
         return csrf
     def current(self,request:Request):
-        raw=request.cookies.get(self.cookie)
+        raw=self.request_token(request)
         if not raw: raise HTTPException(401,'Session required')
         if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
             raise HTTPException(401,'Invalid session')
@@ -336,7 +354,8 @@ class Sessions:
             row=s.get(BrowserSession,digest(raw))
             if not row or row.expires<=time.time(): raise HTTPException(401,'Invalid session')
             if request.method not in ('GET','HEAD','OPTIONS'):
-                csrf=request.headers.get('X-CSRF-Token','')
+                values=request.headers.getlist('X-CSRF-Token')
+                csrf=values[0] if len(values)==1 else None
                 if not isinstance(csrf,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',csrf) or not hmac.compare_digest(row.csrf,digest(csrf)):
                     raise HTTPException(403,'Invalid CSRF token')
             return row.user_id
@@ -345,7 +364,7 @@ class Sessions:
         from .auth import User
         if request.headers.getlist("authorization"):
             raise HTTPException(401,"Browser session required")
-        raw=request.cookies.get(self.cookie,"")
+        raw=self.request_token(request) or ""
         if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
             raise HTTPException(401,"Invalid session")
         csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
@@ -359,7 +378,7 @@ class Sessions:
                 raise HTTPException(409,"Session must be renewed")
             return {"user":{"id":uid,"email":email},"csrf_token":csrf,"expires":expiry}
     def csrf_token(self,request,user_id):
-        raw=request.cookies.get(self.cookie,'')
+        raw=self.request_token(request) or ''
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):raise HTTPException(401,'Invalid session')
         csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
         with self.db.transaction() as s:
@@ -368,7 +387,7 @@ class Sessions:
             if not hmac.compare_digest(row.csrf,digest(csrf)):raise HTTPException(409,'Session must be renewed')
         return csrf
     def revoke(self,request,response):
-        raw=request.cookies.get(self.cookie)
+        raw=self.request_token(request)
         if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
             with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
