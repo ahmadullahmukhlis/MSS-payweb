@@ -12,7 +12,11 @@ def origin_port(origin):
 def origin_parts(origin):
     port=origin_port(origin);p=urlsplit(origin)
     if '%' in p.netloc or not p.hostname.isascii(): raise ValueError('Invalid hostname')
-    return p.scheme,p.hostname.lower(),port
+    host=p.hostname.lower()
+    if ':' in host:
+        from ipaddress import IPv6Address
+        host=IPv6Address(host).compressed
+    return p.scheme,host,port
 
 
 def canonical_origin(origin):
