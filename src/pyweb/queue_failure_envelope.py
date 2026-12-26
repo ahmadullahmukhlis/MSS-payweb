@@ -169,3 +169,24 @@ def failure_history_digest(rows,*,maximum=1000):
 def failure_history_audit(rows,attempts,*,maximum=1000):
     rows=failure_require_monotonic(rows,maximum=maximum)
     return {**failure_report(rows,attempts,maximum=maximum),'gaps':failure_attempt_gaps(rows,maximum=maximum),'digest':failure_history_digest(rows,maximum=maximum)}
+
+
+def failure_cohort_report(rows,start,end,*,maximum=1000):
+    """Count failure events, distinct jobs and error types in a half-open interval."""
+    selected=failure_window(rows,start,end,maximum=maximum)
+    return {"events":len(selected),"jobs":len({row.job_id for row in selected}),
+            "errors":failure_counts(selected,maximum=maximum)}
+
+
+def failure_cohort_compare(rows,before_start,before_end,after_start,after_end,*,maximum=1000):
+    """Compare non-overlapping failure windows of equal elapsed duration."""
+    rows=_failures(rows,maximum)
+    before=failure_cohort_report(rows,before_start,before_end,maximum=maximum)
+    after=failure_cohort_report(rows,after_start,after_end,maximum=maximum)
+    a,b,c,d=(v.astimezone(timezone.utc) for v in (before_start,before_end,after_start,after_end))
+    if not a<b<=c<d or b-a!=d-c:
+        raise ValueError("Expected equal non-overlapping windows")
+    keys=tuple(dict.fromkeys((*before["errors"],*after["errors"])))
+    return {"before":before,"after":after,"event_delta":after["events"]-before["events"],
+            "job_delta":after["jobs"]-before["jobs"],
+            "error_deltas":{k:after["errors"].get(k,0)-before["errors"].get(k,0) for k in keys}}
