@@ -163,9 +163,12 @@ def envelope_from_request_v2(request,body,*,principal,namespace='default'):
 
 def idempotency_snapshot(status,body,headers=None,*,maximum=1048576):
     if type(status) is not int or not 200<=status<=299 or not isinstance(body,bytes) or type(maximum) is not int or not 0<=len(body)<=maximum:raise ValueError("Invalid replay snapshot")
+    if status in (204,205) and body:raise ValueError("Response status forbids body")
     headers={} if headers is None else headers
     allowed={"content-type","location","etag"}
     if not isinstance(headers,dict) or any(not isinstance(k,str) or k.lower() not in allowed or not isinstance(v,str) or any(ord(c)<32 or ord(c)>126 for c in v) for k,v in headers.items()):raise ValueError("Unsafe replay header")
+    if len({k.lower() for k in headers})!=len(headers):raise ValueError("Duplicate replay header")
+    if any(len(v)>8192 for v in headers.values()):raise ValueError("Replay header exceeds budget")
     return {"status":status,"body":body,"headers":{k.lower():v for k,v in headers.items()}}
 
 def idempotency_snapshot_document(snapshot):
