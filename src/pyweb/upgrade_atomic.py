@@ -32,15 +32,20 @@ def atomic_write(destination,content):
     parent_info=_directory_info(parent)
     original=_destination_info(destination)
     temp=None
+    temp_info=None
+    failure=None
     try:
         with NamedTemporaryFile(dir=parent,delete=False) as stream:
             temp=Path(stream.name)
+            temp_info=os.fstat(stream.fileno())
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        if original is not None:temp.chmod(stat.S_IMODE(original.st_mode))
         if not os.path.samestat(parent_info,_directory_info(parent)):
             raise ValueError("Upgrade parent directory identity changed")
+        staged=_destination_info(temp)
+        if staged is None or not os.path.samestat(temp_info,staged):raise ValueError("Upgrade temporary file identity changed")
+        if original is not None:temp.chmod(stat.S_IMODE(original.st_mode))
         current=_destination_info(destination)
         if (original is None)!=(current is None) or (original is not None and (
             not os.path.samestat(original,current) or
@@ -49,6 +54,18 @@ def atomic_write(destination,content):
         )):
             raise ValueError("Upgrade destination changed during atomic write")
         temp.replace(destination)
+    except BaseException as error:
+        failure=error
+        raise
     finally:
-        if temp is not None and os.path.samestat(parent_info,_directory_info(parent)):
-            temp.unlink(missing_ok=True)
+        if temp is not None and failure is not None:
+            try:
+                if not os.path.samestat(parent_info,_directory_info(parent)):
+                    raise ValueError("Upgrade parent directory identity changed; temporary file retained")
+                staged=_destination_info(temp)
+                if staged is not None:
+                    if temp_info is None or not os.path.samestat(temp_info,staged):
+                        raise ValueError("Upgrade temporary file identity changed; replacement retained")
+                    temp.unlink()
+            except (OSError,ValueError) as cleanup_error:
+                failure.add_note("Atomic write cleanup: "+str(cleanup_error)+"; temporary path: "+str(temp))
