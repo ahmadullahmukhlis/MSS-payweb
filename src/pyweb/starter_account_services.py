@@ -16,8 +16,9 @@ class AccountServices:
     direct_permissions:bool=False
     notification_inbox:bool=False
     notification_content:bool=False
+    notification_preferences:bool=False
     def __post_init__(self):
-        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions,self.direct_permissions,self.notification_inbox,self.notification_content)):
+        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions,self.direct_permissions,self.notification_inbox,self.notification_content,self.notification_preferences)):
             raise ValueError("Invalid account service flags")
     @classmethod
     def from_env(cls,environ=None):
@@ -27,7 +28,7 @@ class AccountServices:
             if not isinstance(value,str) or value.lower() not in ("true","false"):
                 raise ValueError("Invalid "+name+" setting")
             return value.lower()=="true"
-        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"),flag("PYWEB_DIRECT_PERMISSIONS"),flag("PYWEB_NOTIFICATION_INBOX"),flag("PYWEB_NOTIFICATION_CONTENT"))
+        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"),flag("PYWEB_DIRECT_PERMISSIONS"),flag("PYWEB_NOTIFICATION_INBOX"),flag("PYWEB_NOTIFICATION_CONTENT"),flag("PYWEB_NOTIFICATION_PREFERENCES"))
 
 def installed_capabilities(app):
     state=app.state
@@ -45,6 +46,7 @@ def installed_capabilities(app):
         "passkey_management":bool(getattr(state,"mss_passkey_management_installed",False)),
         "notification_inbox":getattr(state,"mss_notification_inbox",None) is not None,
         "notification_content":getattr(state,"mss_notification_content",None) is not None,
+        "notification_preferences":getattr(state,"mss_notification_preferences",None) is not None,
         "invitation_retention":bool(getattr(state,"mss_jetstream_retention",False)),
     }
 
@@ -66,6 +68,11 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
         from .notification_content_install import ContentSettings
         content=ContentSettings.from_env(enabled=True)
         content.resolve()
+    preferences=None
+    if settings.notification_preferences:
+        from .notification_preferences_install import PreferencesSettings
+        preferences=PreferencesSettings.from_env(enabled=True)
+        preferences.resolve()
     if settings.browser_sessions:
         from .browser_session_install import install_browser_sessions_from_env
         install_browser_sessions_from_env(app,auth,enabled=True,prefix=prefix)
@@ -82,6 +89,9 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
     if content is not None:
         from .notification_content_install import install_configured_content
         install_configured_content(app,auth,content,prefix=prefix)
+    if preferences is not None:
+        from .notification_preferences_install import install_configured_preferences
+        install_configured_preferences(app,auth,preferences,prefix=prefix)
     if settings.discovery and not getattr(app.state,"mss_account_discovery_installed",False):
         router=APIRouter(prefix="/account",route_class=AccountRoute)
         @router.get("/capabilities")
