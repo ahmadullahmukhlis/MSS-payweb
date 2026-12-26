@@ -334,3 +334,17 @@ def test_preflight_rejects_non_file_backup_ignore(tmp_path):
     with pytest.raises(ValueError,match="Invalid backup ignore file"):
         check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
     assert (backup.parent/".gitignore").is_dir()
+
+
+@pytest.mark.parametrize("exists",[True,False])
+def test_preflight_rejects_concurrent_destination_change(tmp_path,monkeypatch,exists):
+    live=tmp_path/"main.py"
+    if exists:live.write_bytes(b"old")
+    def capacity(path):
+        live.write_bytes(b"external edit")
+        return Usage(10**9,0,10**9)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",capacity)
+    with pytest.raises(ValueError,match="destination changed during capacity estimation"):
+        check_upgrade_space(tmp_path,"backend",{live:b"new"})
+    assert live.read_bytes()==b"external edit"
+    assert not (tmp_path/".mss").exists()
