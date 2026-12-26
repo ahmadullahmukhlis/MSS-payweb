@@ -114,3 +114,27 @@ def preference_applied_value(response):
 
 def preference_response_report(response):
     return {"status":response.status_code,"applied":preference_applied_value(response),"varies":any(v.strip().lower() in ("prefer","*") for v in response.headers.get("Vary","").split(","))}
+
+
+async def async_preference_callback(value, render, *, minimal_status=204, representation_status=200):
+    """Resolve a return preference before invoking a sync or async renderer."""
+    from inspect import isawaitable
+    if not callable(render):
+        raise TypeError("Expected renderer")
+    preference = prefer_return(value)
+    if preference == "minimal":
+        return minimal_response(status=minimal_status)
+    if representation_status not in (200,201,202):
+        raise ValueError("Invalid representation status")
+    data = render()
+    if isawaitable(data):
+        data = await data
+    return preferred_response(value, data, minimal_status=minimal_status,
+                              representation_status=representation_status)
+
+
+async def async_preference_create(value, render, *, location):
+    minimal = minimal_response(status=201,location=location)
+    response = await async_preference_callback(value,render,minimal_status=201,representation_status=201)
+    response.headers["Location"] = minimal.headers["Location"]
+    return response
