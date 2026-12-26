@@ -167,3 +167,13 @@ def test_completion_rejects_redirected_root(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="Invalid snapshot directory"):
         complete_backup(backup)
     assert not (backup/".mss-manifest.json").exists()
+
+
+@pytest.mark.parametrize("name",["../outside","/absolute","nested//file",".mss-complete",".mss-manifest.json"])
+def test_manifest_rejects_invalid_file_path(tmp_path,name):
+    import json
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    (backup/".mss-manifest.json").write_text(json.dumps({"version":1,"files":{name:{"size":0,"sha256":"0"*64}}}))
+    with pytest.raises(ValueError,match="Invalid manifest file path"):
+        verify_backup(tmp_path,"backend",backup.name)
