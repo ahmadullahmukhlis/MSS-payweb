@@ -32,34 +32,51 @@ def table_name(name):
     return stem+"s"
 
 def write_plan(plan,root=None):
-    """Preflight every destination, compile Python and refuse overwrites."""
-    root=Path.cwd() if root is None else Path(root).resolve()
-    if not (root/"main.py").is_file():raise ValueError("Run inside a PyWeb project")
-    targets=[]
-    seen=set()
-    for name,source in plan.items():
-        relative=Path(name)
-        if relative.is_absolute() or not relative.parts or ".." in relative.parts or relative in seen:raise ValueError("Invalid or duplicate generated path")
-        seen.add(relative)
-        target=root/relative
-        if not target.resolve().is_relative_to(root) or any(p.is_symlink() for p in (target,*target.parents) if p!=root and p.is_relative_to(root)):
-            raise ValueError("Generated path must not use symlinks")
-        if target.exists():raise FileExistsError(target)
-        if any(p.exists() and not p.is_dir() for p in target.parents if p!=root and p.is_relative_to(root)):
-            raise ValueError("Generated parent must be a directory")
-        if target.suffix==".py":compile(source,str(relative),"exec")
-        targets.append((target,source))
-    created=[]
+    """Preflight all destinations and roll back files and newly made directories.
+
+    The project directory must be controlled by the caller. This is not a
+    filesystem transaction or protection against concurrent hostile path swaps.
+    """
+    from .cli_generator_preview import preview_plan
+    root=Path.cwd().resolve() if root is None else Path(root).resolve()
+    report=preview_plan(plan,root=root,show_source=True)
+    for row in report["files"]:
+        status=row["status"]
+        if status=="exists":raise FileExistsError(root/row["path"])
+        if status!="ready":raise ValueError("Invalid generated destination: "+row["path"])
+    created=[];directories=[]
     try:
-        for target,source in targets:
-            target.parent.mkdir(parents=True,exist_ok=True)
-            with target.open("x",encoding="utf-8") as stream:
+        for row in report["files"]:
+            target=root/row["path"]
+            missing=[]
+            parent=target.parent
+            while parent!=root and not parent.exists():
+                if parent.is_symlink():raise ValueError("Generated parent uses symlink")
+                missing.append(parent);parent=parent.parent
+            for parent in reversed(missing):
+                try:parent.mkdir()
+                except FileExistsError:
+                    if parent.is_symlink() or not parent.is_dir():raise
+                else:directories.append(parent)
+            if any(p.is_symlink() for p in (target,*target.parents) if p!=root and p.is_relative_to(root)):
+                raise ValueError("Generated path uses symlink")
+            with target.open("xb") as stream:
                 created.append(target)
-                stream.write(source)
-    except BaseException:
-        for target in reversed(created):target.unlink(missing_ok=True)
+                raw=row["source"].encode("utf-8")
+                if stream.write(raw)!=len(raw):raise OSError("Incomplete generated file write")
+    except BaseException as original:
+        failures=[]
+        for target in reversed(created):
+            try:target.unlink(missing_ok=True)
+            except OSError as error:failures.append(error)
+        for parent in reversed(directories):
+            try:parent.rmdir()
+            except FileNotFoundError:pass
+            except OSError as error:failures.append(error)
+        if failures:raise BaseExceptionGroup("Generation failed; rollback incomplete",[original,*failures])
         raise
     return [target.relative_to(root) for target in created]
+
 
 def controller_source(name,mode,model=None,requests=None):
     imports='from fastapi import HTTPException\n'
