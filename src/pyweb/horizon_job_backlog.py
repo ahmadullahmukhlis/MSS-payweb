@@ -173,3 +173,20 @@ def job_admission_metrics(queue,actor,names,authorize,*,now=None):
     return {"as_of":stamp,"jobs":rows,"totals":{key:sum(row[key] for row in rows) for key in labels},
             "oldest_due_seconds":max((row["oldest_due_seconds"] for row in rows if row["oldest_due_seconds"] is not None),default=None),
             "next_due_in_seconds":min((row["next_due_in_seconds"] for row in rows if row["next_due_in_seconds"] is not None),default=None)}
+
+
+def backlog_drain_estimates(rows,throughput):
+    """Estimate seconds to drain due work, assuming no new arrivals."""
+    from math import isfinite,ceil
+    rows=backlog_validate(rows)
+    if not isinstance(throughput,dict) or throughput.keys()!={r["name"] for r in rows} or any(type(v) not in (int,float) or not isfinite(v) or not 0<=v<=1000000 for v in throughput.values()):
+        raise ValueError("Invalid throughput")
+    result={}
+    for row in rows:
+        name=row["name"]
+        due=row["due"]
+        rate=throughput[name]
+        seconds=0 if not due else ceil(due/rate) if rate else None
+        result[name]={"due":due,"jobs_per_second":rate,"estimated_seconds":seconds}
+    return {"handlers":result,"blocked":tuple(k for k,v in result.items() if v["estimated_seconds"] is None),
+            "estimated_parallel_seconds":None if any(v["estimated_seconds"] is None for v in result.values()) else max((v["estimated_seconds"] for v in result.values()),default=0)}
