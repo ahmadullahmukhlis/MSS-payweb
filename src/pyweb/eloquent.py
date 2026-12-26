@@ -1348,6 +1348,290 @@ class EloquentModel(Model):
         from .orm_optimistic_update import optimistic_require_version
         return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
 
+    def identity(self):
+        from .model_lifecycle import identity
+        return identity(self)
+
+    def is_persistent(self):
+        from .model_lifecycle import is_persistent
+        return is_persistent(self)
+
+    def is_pending(self):
+        from .model_lifecycle import is_pending
+        return is_pending(self)
+
+    def is_transient(self):
+        from .model_lifecycle import is_transient
+        return is_transient(self)
+
+    def is_detached(self):
+        from .model_lifecycle import is_detached
+        return is_detached(self)
+
+    def is_deleted(self):
+        from .model_lifecycle import is_deleted
+        return is_deleted(self)
+
+    def changed_fields(self):
+        from .model_lifecycle import changed_fields
+        return changed_fields(self)
+
+    def field_history(self, name):
+        from .model_lifecycle import field_history
+        return field_history(self, name)
+
+    def loaded_fields(self):
+        from .model_lifecycle import loaded_fields
+        return loaded_fields(self)
+
+    def unloaded_fields(self):
+        from .model_lifecycle import unloaded_fields
+        return unloaded_fields(self)
+
+    def loaded_snapshot(self, names):
+        from .model_lifecycle import loaded_snapshot
+        return loaded_snapshot(self, names)
+
+    def selected_history(self, names):
+        from .model_lifecycle import selected_history
+        return selected_history(self, names)
+
+    def loaded_field_changes(self, names):
+        from .model_lifecycle import loaded_field_changes
+        return loaded_field_changes(self, names)
+
+    def require_loaded_fields(self, names):
+        from .model_lifecycle import require_loaded_fields
+        return require_loaded_fields(self, names)
+
+    def compare_loaded_snapshot(self, expected):
+        from .model_lifecycle import compare_loaded_snapshot
+        return compare_loaded_snapshot(self, expected)
+
+    def persistent_identity_dict(self):
+        from .model_lifecycle import persistent_identity_dict
+        return persistent_identity_dict(self)
+
+    def lifecycle_state(self):
+        from .model_lifecycle import lifecycle_state
+        return lifecycle_state(self)
+
+    def persistent_identity(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import persistent_identity
+        return persistent_identity(self, allow_detached=allow_detached)
+
+    def same_identity(self, right, *, allow_detached=False, same_session=False):
+        from .orm_model_persistent_identity import same_identity
+        return same_identity(self, right, allow_detached=allow_detached, same_session=same_session)
+
+    def identity_columns(self):
+        from .orm_model_persistent_identity import identity_columns
+        return identity_columns(self)
+
+    def identity_mapping(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_mapping
+        return identity_mapping(self, allow_detached=allow_detached)
+
+    def identity_model(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_model
+        return identity_model(self, allow_detached=allow_detached)
+
+    def identity_matches_mapping(self, expected, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_matches_mapping
+        return identity_matches_mapping(self, expected, allow_detached=allow_detached)
+
+    @classmethod
+    def model_column_contract(cls):
+        from .orm_model_column_validation import model_column_contract
+        return model_column_contract(cls)
+
+    @classmethod
+    def model_writable_fields(cls):
+        from .orm_model_column_validation import model_writable_fields
+        return model_writable_fields(cls)
+
+    @classmethod
+    def model_validate_writable(cls, values, *, required=()):
+        from .orm_model_column_validation import model_validate_writable
+        return model_validate_writable(cls, values, required=required)
+
+    @classmethod
+    def validate_attributes(cls, values, *, allowed, required=(), validators=None):
+        from .orm_model_column_validation import validate_attributes
+        return validate_attributes(cls, values, allowed=allowed, required=required, validators=validators)
+
+    @classmethod
+    def model_require_field_types(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_require_field_types
+        return model_require_field_types(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_errors(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_errors
+        return model_validation_errors(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_batch(cls, rows, *, allowed, required=(), maximum=100):
+        from .orm_model_column_validation import model_validate_batch
+        return model_validate_batch(cls, rows, allowed=allowed, required=required, maximum=maximum)
+
+    @classmethod
+    def model_validate_defaults(cls, values, defaults, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_defaults
+        return model_validate_defaults(cls, values, defaults, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_transform(cls, values, transforms, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_transform
+        return model_validate_transform(cls, values, transforms, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_authorized(cls, values, *, actor, authorize, allowed, required=()):
+        from .orm_model_column_validation import model_validate_authorized
+        return model_validate_authorized(cls, values, actor=actor, authorize=authorize, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_report(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_report
+        return model_validation_report(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def where_doesnt_have(cls, name, *criteria, include_deleted=False, session=None):
+        return cls.query(session).where_doesnt_have(name, *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def with_scoped_related(cls, name, *criteria, include_deleted=False, session=None):
+        return cls.query(session).with_scoped_related(name, *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def where_related_count(cls, name, comparison, count, *, predicate=None, include_deleted=False, session=None):
+        return cls.query(session).where_related_count(name, comparison, count, predicate=predicate, include_deleted=include_deleted)
+
+    @classmethod
+    def relation_stats(cls, *, session=None, **stats):
+        return cls.query(session).relation_stats(**stats)
+
+    @classmethod
+    def limit(cls, n, *, session=None):
+        return cls.query(session).limit(n)
+
+    @classmethod
+    def offset(cls, amount, *, session=None):
+        return cls.query(session).offset(amount)
+
+    @classmethod
+    def reorder(cls, column, *, descending=False, session=None):
+        return cls.query(session).reorder(column, descending=descending)
+
+    @classmethod
+    def reorder_many(cls, ordering, *, session=None):
+        return cls.query(session).reorder_many(ordering)
+
+    @classmethod
+    def order_by_nulls(cls, name, *, descending=False, nulls_first=False, session=None):
+        return cls.query(session).order_by_nulls(name, descending=descending, nulls_first=nulls_first)
+
+    @classmethod
+    def chunks(cls, size=100, *, session=None):
+        return cls.query(session).chunks(size)
+
+    @classmethod
+    def lazy(cls, size=100, *, session=None):
+        return cls.query(session).lazy(size)
+
+    @classmethod
+    def scope(cls, name, *args, session=None, **kwargs):
+        return cls.query(session).scope(name, *args, **kwargs)
+
+    @classmethod
+    def filter(cls, *expressions, session=None):
+        return cls.query(session).filter(*expressions)
+
+    @classmethod
+    def export_pages(cls, *, size=100, max_pages=100, after=None, descending=False, session=None):
+        from .orm_scoped_keyset_export import export_pages
+        return export_pages(cls.query(session), size=size, max_pages=max_pages, after=after, descending=descending)
+
+    @classmethod
+    def export_field_policy(cls, fields, *, session=None):
+        from .orm_scoped_keyset_export import export_field_policy
+        return export_field_policy(cls.query(session), fields)
+
+    @classmethod
+    def export_projection(cls, record, fields, *, session=None):
+        from .orm_scoped_keyset_export import export_projection
+        return export_projection(cls.query(session), record, fields)
+
+    @classmethod
+    def export_projected_pages(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_projected_pages
+        return export_projected_pages(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_projected_rows(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_projected_rows
+        return export_projected_rows(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_csv_lines(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_csv_lines
+        return export_csv_lines(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_json_lines(cls, fields, *, session=None, **options):
+        from .orm_scoped_keyset_export import export_json_lines
+        return export_json_lines(cls.query(session), fields, **options)
+
+    @classmethod
+    def export_authorized_rows(cls, fields, *, actor, authorize, session=None, **options):
+        from .orm_scoped_keyset_export import export_authorized_rows
+        return export_authorized_rows(cls.query(session), fields, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def export_stream_response(cls, fields, *, format='csv', actor, authorize, maximum=10485760, session=None, **options):
+        from .orm_scoped_keyset_export import export_stream_response
+        return export_stream_response(cls.query(session), fields, format=format, actor=actor, authorize=authorize, maximum=maximum, **options)
+
+    def patchable_columns(self):
+        from .orm_explicit_column_updates import patchable_columns
+        return patchable_columns(self)
+
+    def patch_contract(self, allowed, *, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import patch_contract
+        return patch_contract(self, allowed, nullable=nullable, immutable=immutable)
+
+    def prepare_patch(self, values, *, allowed, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import prepare_patch
+        return prepare_patch(self, values, allowed=allowed, nullable=nullable, immutable=immutable)
+
+    def patch_changes(self, values, **policy):
+        from .orm_explicit_column_updates import patch_changes
+        return patch_changes(self, values, **policy)
+
+    def patch_require_original(self, expected):
+        from .orm_explicit_column_updates import patch_require_original
+        return patch_require_original(self, expected)
+
+    @classmethod
+    def search_model_filter(cls, fields, term, *, session=None, **options):
+        from .orm_query_literal_search import search_model_filter
+        return search_model_filter(cls.query(session), fields, term, **options)
+
+    @classmethod
+    def search_model_clauses(cls, clauses, *, session=None, **options):
+        from .orm_query_literal_search import search_model_clauses
+        return search_model_clauses(cls.query(session), clauses, **options)
+
+    @classmethod
+    def search_clause_authorized(cls, clauses, *, actor, authorize, session=None, **options):
+        from .orm_query_literal_search import search_clause_authorized
+        return search_clause_authorized(cls.query(session), clauses, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def null_model_filters(cls, filters, *, session=None):
+        from .orm_query_null_policy import null_model_filters
+        return null_model_filters(cls.query(session), filters)
+
     @classmethod
     def require_record(cls, identity, *, session=None):
         from .orm_scoped_existence_contract import require_record
