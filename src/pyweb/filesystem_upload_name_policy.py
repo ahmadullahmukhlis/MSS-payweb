@@ -66,3 +66,27 @@ def upload_require_available(root,directory,values,**options):
     plan=upload_path_plan(directory,values,**options)
     if any(resolve_under(root,p).exists() for p in plan.values()): raise FileExistsError("Upload destination already exists")
     return plan
+
+
+def upload_portable_name(value,**options):
+    """Reject names that cannot be stored safely on common Windows filesystems."""
+    import re
+    name=upload_name(value,**options)
+    if name.endswith((".", " ")) or any(c in '<>"|?*' for c in name):
+        raise ValueError("Nonportable filename")
+    device=name.split(".",1)[0].rstrip(" ").upper()
+    if re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])",device):
+        raise ValueError("Reserved device name")
+    return name
+
+
+def upload_portable_inventory(values,**options):
+    """Validate portable names and case-insensitive collisions together."""
+    names=upload_inventory(values,**options)
+    seen=set()
+    for value in names:
+        name=upload_portable_name(value)
+        key=name.casefold()
+        if key in seen:raise ValueError("Portable filename collision")
+        seen.add(key)
+    return names
