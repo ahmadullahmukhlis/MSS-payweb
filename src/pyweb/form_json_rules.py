@@ -100,3 +100,28 @@ class RuleJsonForm(DetailedJsonCompositeForm):
                     errors[f"{i}.{name}"]=messages
             raise ValidationError(errors)
         return tuple(r["data"] for r in report["rows"])
+
+
+    async def batch_result_async(self,values,*,actor,authorize,maximum=100):
+        """Authorize all isolated submissions before executing form rules."""
+        from inspect import isawaitable,iscoroutinefunction
+        from starlette.concurrency import run_in_threadpool
+        from .http_json_body_strict import validate_decoded_json
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(values,(list,tuple)) or not 1<=len(values)<=maximum:
+            raise ValueError("Invalid form batch")
+        if actor is None or not callable(authorize):raise PermissionError("Form batch denied")
+        for value in values:validate_decoded_json(value,max_depth=32,max_nodes=10000)
+        rows=deepcopy(tuple(values))
+        for index,row in enumerate(rows):
+            if iscoroutinefunction(authorize):
+                decision=await authorize(actor,index,deepcopy(row))
+            else:
+                decision=await run_in_threadpool(authorize,actor,index,deepcopy(row))
+                if isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Form batch denied")
+        results=[]
+        for row in rows:
+            results.append(await run_in_threadpool(self.result,row))
+        accepted=sum(result["valid"] for result in results)
+        return {"valid":accepted==len(rows),"rows":tuple(results),
+                "accepted":accepted,"rejected":len(rows)-accepted}
