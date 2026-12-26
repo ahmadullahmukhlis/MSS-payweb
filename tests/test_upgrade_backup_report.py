@@ -65,3 +65,22 @@ def test_report_isolates_invalid_pin_metadata(tmp_path):
     assert rows[good.name]["integrity"]=="verified"
     assert report["healthy"] is False
     assert broken.exists() and good.exists()
+
+
+def test_report_isolates_unreadable_completion_marker(tmp_path,monkeypatch):
+    from pathlib import Path
+    broken=create_backup(tmp_path,"backend")
+    complete_backup(broken)
+    good=create_backup(tmp_path,"backend")
+    complete_backup(good)
+    original=Path.open
+    def deny(path,*args,**kwargs):
+        if path==broken/".mss-complete":raise PermissionError("marker unreadable")
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"open",deny)
+    report=backup_report(tmp_path,"backend",verify=True)
+    rows={row["name"]:row for row in report["backups"]}
+    assert rows[broken.name]["integrity"]=="error"
+    assert rows[broken.name]["completion_error"]=="marker unreadable"
+    assert rows[good.name]["integrity"]=="verified"
+    assert not report["healthy"]
