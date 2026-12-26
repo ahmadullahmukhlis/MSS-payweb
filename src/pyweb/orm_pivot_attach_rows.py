@@ -1,7 +1,11 @@
 from sqlalchemy import insert
 
 def attach_rows(connection, table, parent_column, related_column, parent_id, related_ids):
-    ids=tuple(dict.fromkeys(related_ids))
+    from itertools import islice
+    if isinstance(related_ids,(str,bytes)):raise ValueError("Expected related identities")
+    rows=tuple(islice(related_ids,1001))
+    if len(rows)>1000:raise ValueError("Attachment budget exceeded")
+    ids=tuple(dict.fromkeys(rows))
     if parent_id is None or None in ids or len(ids)>1000 or parent_column==related_column or parent_column not in table.c or related_column not in table.c:
         raise ValueError("Invalid pivot attachment")
     if not ids: return 0
