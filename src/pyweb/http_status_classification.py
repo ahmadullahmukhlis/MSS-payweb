@@ -166,3 +166,36 @@ def status_contract_batch(responses,*,method='GET'):
 def status_histogram_delta(before,after):
     a,b=map(status_code_counts,(before,after))
     return {k:b.get(k,0)-a.get(k,0) for k in sorted(a.keys()|b.keys()) if a.get(k,0)!=b.get(k,0)}
+
+
+def status_failure_streaks(statuses, *, server_only=False, minimum=1, maximum=10000):
+    """Report contiguous failure runs with zero-based inclusive start/exclusive end."""
+    from itertools import islice
+    if type(server_only) is not bool or type(minimum) is not int or minimum<1:
+        raise ValueError("Invalid failure policy")
+    if type(maximum) is not int or not 1<=maximum<=100000:
+        raise ValueError("Invalid status budget")
+    runs=[]
+    start=None
+    count=0
+    longest=0
+    errors=0
+    for index,status in enumerate(islice(statuses,maximum+1)):
+        if index>=maximum:raise ValueError("Status budget exceeded")
+        kind=status_class(status)
+        count=index+1
+        failed=kind=="server_error" or (not server_only and kind=="client_error")
+        if failed:
+            errors+=1
+            if start is None:start=index
+        elif start is not None:
+            length=index-start
+            longest=max(longest,length)
+            if length>=minimum:runs.append({"start":start,"end":index,"length":length})
+            start=None
+    if start is not None:
+        length=count-start
+        longest=max(longest,length)
+        if length>=minimum:runs.append({"start":start,"end":count,"length":length})
+    return {"runs":runs,"longest":longest,"samples":count,"errors":errors,
+            "error_rate":errors/count if count else None}
