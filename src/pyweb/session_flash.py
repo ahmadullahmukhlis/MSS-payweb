@@ -192,16 +192,48 @@ class SessionFlash:
         return tuple(names)
 
     def _encode_value(self,value):
+        # Reject oversized or cyclic structures before JSON allocates a large buffer.
+        from math import isfinite
+        nodes=0;size=0
+        ancestors=set()
+        def add(amount):
+            nonlocal size
+            size+=amount
+            if size>8192:raise ValueError("Flash value budget exceeded")
+        def text(value):
+            if len(value)>8192:raise ValueError("Flash string exceeds budget")
+            try:add(len(json.dumps(value,ensure_ascii=False).encode("utf-8")))
+            except UnicodeError:raise ValueError("Invalid flash string") from None
         def validate(item,depth):
-            if depth>32:raise ValueError("Flash nesting limit exceeded")
-            if type(item) is dict:
-                for key,child in item.items():
-                    if type(key) is not str:raise ValueError("Flash keys must be strings")
-                    validate(child,depth+1)
-            elif type(item) is list:
-                for child in item:validate(child,depth+1)
-            elif type(item) not in (str,int,float,bool,type(None)):
-                raise ValueError("Expected JSON flash value")
+            nonlocal nodes
+            nodes+=1
+            if depth>32 or nodes>4096:raise ValueError("Flash structure exceeds budget")
+            kind=type(item)
+            if kind in (dict,list):
+                if id(item) in ancestors:raise ValueError("Cyclic flash value")
+                if len(item)>4096:raise ValueError("Flash structure exceeds budget")
+                ancestors.add(id(item))
+                try:
+                    add(2+max(0,len(item)-1))
+                    if kind is dict:
+                        for key,child in item.items():
+                            if type(key) is not str:raise ValueError("Flash keys must be strings")
+                            nodes+=1
+                            if nodes>4096:raise ValueError("Flash structure exceeds budget")
+                            text(key);add(1);validate(child,depth+1)
+                    else:
+                        for child in item:validate(child,depth+1)
+                finally:ancestors.remove(id(item))
+            elif kind is str:text(item)
+            elif kind is int:
+                if item.bit_length()>12000:raise ValueError("Flash integer exceeds budget")
+                add(len(str(item)))
+            elif kind is float:
+                if not isfinite(item):raise ValueError("Invalid flash number")
+                add(len(json.dumps(item,allow_nan=False)))
+            elif kind is bool:add(4 if item else 5)
+            elif item is None:add(4)
+            else:raise ValueError("Expected JSON flash value")
         validate(value,0)
         try:
             data=json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
