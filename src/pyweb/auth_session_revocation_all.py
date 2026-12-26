@@ -3,7 +3,7 @@ from .auth import Token
 from .security import BrowserSession
 
 def revoke_all(session,user_id):
-    if type(user_id) is not int or user_id<1:raise ValueError("Invalid user identity")
+    if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user identity")
     tokens=session.execute(delete(Token).where(Token.user_id==user_id)).rowcount
     sessions=session.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id)).rowcount
     return {"tokens":tokens,"sessions":sessions}
@@ -47,8 +47,11 @@ def revocation_self_preview(db,actor):
 
 def revocation_self_apply(db,actor,*,confirm,reverify,audit=None):
     from .orm_tools import sync_call
-    if not isinstance(actor,dict) or not callable(reverify) or sync_call(reverify,actor) is not True:raise PermissionError("Fresh authentication required")
-    return revocation_apply(db,actor.get("id"),actor=actor,authorize=revocation_self_policy,confirmed=confirm,audit=audit)
+    if confirm is not True:raise PermissionError("Explicit confirmation required")
+    if not isinstance(actor,dict) or not callable(reverify):raise PermissionError("Fresh authentication required")
+    uid=revocation_user_id(actor.get("id"))
+    if sync_call(reverify,actor) is not True:raise PermissionError("Fresh authentication required")
+    return revocation_apply(db,uid,actor=actor,authorize=revocation_self_policy,confirmed=confirm,audit=audit)
 
 def revocation_self_router(auth,reverify,*,audit=None):
     from fastapi import APIRouter,Depends,HTTPException,Response
