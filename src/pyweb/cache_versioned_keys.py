@@ -127,3 +127,27 @@ def version_invalidate_many(cache,keys,versions,*,confirmed=False):
 def version_rollout_report(cache,keys,previous):
     report=version_compare(cache,keys,previous,cache.version)
     return {**report,'promotion_count':len(report['left_only']),'current_count':len(report['both'])+len(report['right_only'])}
+
+
+def version_transform_promote(cache,key,previous,transform,*,validate,ttl=60):
+    """Migrate a previous version only when the current version is absent.
+
+    This helper is not atomic across workers; use backend-level synchronization
+    when concurrent writers must not overwrite one another.
+    """
+    from .orm_tools import sync_call
+    from copy import deepcopy
+    if not callable(transform) or not callable(validate) or type(ttl) is not int or not 1<=ttl<=2**31-1:
+        raise ValueError("Invalid promotion policy")
+    cache.key(key)
+    version_chain(cache,[previous])
+    if previous==cache.version:raise ValueError("Expected previous version")
+    marker=object()
+    if cache.get(key,marker) is not marker:return False
+    value=cache.with_version(previous).get(key,marker)
+    if value is marker:return False
+    result=sync_call(transform,deepcopy(value))
+    if sync_call(validate,deepcopy(result)) is not True:raise ValueError("Invalid migrated payload")
+    if cache.get(key,marker) is not marker:return False
+    cache.put(key,result,ttl)
+    return True
