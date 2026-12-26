@@ -1302,3 +1302,23 @@ class EloquentModel(Model):
     def scalar_require_one(cls, field, *, session=None):
         from .orm_query_scalar_subquery import scalar_require_one
         return scalar_require_one(cls.query(session), field)
+
+    def patchable_columns(self):
+        from .orm_explicit_column_updates import patchable_columns
+        return patchable_columns(self)
+
+    def patch_contract(self, allowed, *, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import patch_contract
+        return patch_contract(self, allowed, nullable=nullable, immutable=immutable)
+
+    def prepare_patch(self, values, *, allowed, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import prepare_patch
+        return prepare_patch(self, values, allowed=allowed, nullable=nullable, immutable=immutable)
+
+    def patch_changes(self, values, **policy):
+        from .orm_explicit_column_updates import patch_changes
+        return patch_changes(self, values, **policy)
+
+    def patch_require_original(self, expected):
+        from .orm_explicit_column_updates import patch_require_original
+        return patch_require_original(self, expected)
