@@ -49,6 +49,7 @@ def atomic_write_chunks(path,chunks,*,maximum=10485760):
     return _atomic_stream(path,chunks,maximum=maximum)["size"]
 
 def atomic_write_verified(path,data,expected_digest,*,maximum=10485760):
+    if expected_digest is None:raise ValueError("Expected digest required")
     return _atomic_stream(path,[data],maximum=maximum,expected_digest=expected_digest)["size"]
 
 def atomic_write_digest(path,data,*,maximum=10485760):
@@ -83,6 +84,7 @@ def atomic_create_json(path,value,*,maximum=10485760):
     return atomic_create(path,raw,maximum=maximum)
 
 def atomic_stream_verified(path,chunks,digest,*,maximum=10485760,durable=True):
+    if digest is None:raise ValueError("Expected digest required")
     return _atomic_stream(path,chunks,maximum=maximum,expected_digest=digest,durable=durable)
 
 def atomic_stream_create(path,chunks,*,maximum=10485760,durable=True):
@@ -93,6 +95,7 @@ def atomic_copy_verified(source,destination,digest,*,maximum=10485760):
         return atomic_stream_verified(destination,iter(lambda:stream.read(65536),b""),digest,maximum=maximum)
 
 def atomic_create_verified(path,chunks,digest,*,maximum=10485760):
+    if digest is None:raise ValueError("Expected digest required")
     return _atomic_stream(path,chunks,maximum=maximum,expected_digest=digest,exclusive=True,durable=True)
 
 def atomic_write_mode(path,data,*,mode=0o600,maximum=10485760):
