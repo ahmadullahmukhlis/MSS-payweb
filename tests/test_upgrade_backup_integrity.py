@@ -148,3 +148,22 @@ def test_snapshot_inventory_rejects_replaced_file(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="identity changed"):
         backups._snapshot_inventory(backup)
     assert not (backup/".mss-complete").exists()
+
+
+def test_completion_rejects_existing_manifest(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    manifest=backup/".mss-manifest.json"
+    manifest.write_bytes(b"existing")
+    with pytest.raises(ValueError,match="manifest already exists"):
+        complete_backup(backup)
+    assert manifest.read_bytes()==b"existing"
+    assert not (backup/".mss-complete").exists()
+
+def test_completion_rejects_redirected_root(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups as backups
+    backup=create_backup(tmp_path,"backend")
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==backup or original(path))
+    with pytest.raises(ValueError,match="Invalid snapshot directory"):
+        complete_backup(backup)
+    assert not (backup/".mss-manifest.json").exists()
