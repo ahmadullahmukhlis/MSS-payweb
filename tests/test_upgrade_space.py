@@ -97,3 +97,35 @@ def test_allocation_discovery_cached_per_device(tmp_path,monkeypatch):
     live.write_bytes(b"old")
     report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
     assert len(calls)==len(report)==1
+
+
+def test_preflight_breakdown_matches_total(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","1024")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,0,100000))
+    live=tmp_path/"main.py"
+    live.write_bytes(b"old")
+    row=check_upgrade_space(tmp_path,"backend",{live:b"new"})[0]
+    assert row["breakdown"]=={"backup_bytes":8192,"replacement_bytes":8192,"metadata_bytes":8192,"reserve_bytes":1024}
+    assert row["required_bytes"]==sum(row["breakdown"].values())
+    assert row["headroom_bytes"]==100000-row["required_bytes"]
+
+def test_preflight_breakdown_for_created_file(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,0,100000))
+    row=check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"new"})[0]
+    assert row["breakdown"]["backup_bytes"]==0
+    assert row["breakdown"]["replacement_bytes"]==8192
+    assert row["required_bytes"]==sum(row["breakdown"].values())
+
+def test_preflight_error_includes_shortfall(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,99000,1000))
+    with pytest.raises(ValueError,match="shortfall=15384 bytes") as error:
+        check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"new"})
+    assert "backup_bytes=0" in str(error.value)
+    assert "replacement_bytes=8192" in str(error.value)
+    assert "metadata_bytes=8192" in str(error.value)
+    assert not (tmp_path/".mss").exists()

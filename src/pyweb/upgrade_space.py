@@ -52,7 +52,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
             if part==root:break
             if _redirected(part):raise ValueError("Refusing symlinked or redirected upgrade storage")
         return path
-    def account(path,amount):
+    def account(path,amount,category):
         existing=checked(path)
         while not existing.exists():
             if existing.is_symlink():raise ValueError("Refusing symlinked upgrade storage")
@@ -60,10 +60,12 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
         if device not in requirements:
-            requirements[device]={"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing)}
+            requirements[device]={"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing),"breakdown":{"backup_bytes":0,"replacement_bytes":0,"metadata_bytes":0}}
         entry=requirements[device]
         unit=entry["allocation_unit"]
-        entry["bytes"]+=((amount+unit-1)//unit)*unit
+        rounded=((amount+unit-1)//unit)*unit
+        entry["bytes"]+=rounded
+        entry["breakdown"][category]+=rounded
     backup=backup_directory(root,kind)
     saved=set()
     destinations=set()
@@ -78,22 +80,23 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if destination.exists():
             if not destination.is_file():raise ValueError("Invalid upgrade destination")
             saved.add(destination)
-            account(backup,destination.stat().st_size+4096)
+            account(backup,destination.stat().st_size+4096,"backup_bytes")
         # Allow for a full replacement even when the existing file is smaller.
-        account(destination.parent,len(content)+4096)
+        account(destination.parent,len(content)+4096,"replacement_bytes")
     for path in extra_backups:
         path=checked(path)
         if path not in saved:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("Invalid extra backup file")
-            account(backup,path.stat().st_size+4096)
+            account(backup,path.stat().st_size+4096,"backup_bytes")
             saved.add(path)
-    account(backup,4096+1024*(len(changes)+len(saved)))
+    account(backup,4096+1024*(len(changes)+len(saved)),"metadata_bytes")
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
         needed=entry["bytes"]+reserve
         if free<needed:
-            raise ValueError(f"Insufficient free disk space: need {needed} bytes, available {free} bytes at {entry['path']}")
-        report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"]})
+            breakdown=", ".join(f"{key}={value}" for key,value in entry["breakdown"].items())
+            raise ValueError(f"Insufficient free disk space: need {needed} bytes, available {free} bytes at {entry['path']}; shortfall={needed-free} bytes; {breakdown}, reserve_bytes={reserve}")
+        report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"],"breakdown":{**entry["breakdown"],"reserve_bytes":reserve},"headroom_bytes":free-needed})
     return report
