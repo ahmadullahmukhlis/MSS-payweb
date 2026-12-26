@@ -1,0 +1,22 @@
+import {unwrapResponse} from '../interceptors/http-interceptors.js';
+import {restoreCookieSession} from './session.js';
+
+export function passkeyLoginSupported(){
+ return !!(globalThis.isSecureContext&&globalThis.navigator?.credentials&&globalThis.PublicKeyCredential&&typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function');
+}
+const canonical=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
+function checkSignal(signal){if(signal?.aborted)throw new DOMException('Passkey sign-in cancelled','AbortError');}
+export async function signInPasskey(email,{signal}={}){
+ if(!passkeyLoginSupported())throw Error('Passkey sign-in needs a secure context and compatible browser');
+ if(typeof email!=='string'||email.length>254||!(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).test(email))throw Error('Enter a valid account email');
+ checkSignal(signal);
+ const call=async(path,body)=>unwrapResponse(await fetch('/api/auth/passkeys/login/'+path,{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ const start=await call('start',{email});checkSignal(signal);
+ if(!canonical(start?.ceremony)||!start.options||typeof start.options!=='object'||Array.isArray(start.options))throw Error('Invalid passkey options');
+ const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(start.options),signal});checkSignal(signal);
+ if(!credential||typeof credential.toJSON!=='function')throw Error('No compatible passkey returned');
+ const result=await call('finish',{email,ceremony:start.ceremony,credential:credential.toJSON()});checkSignal(signal);
+ if(!canonical(result?.csrf_token))throw Error('Invalid passkey session response');
+ const snapshot=await restoreCookieSession(result.csrf_token);checkSignal(signal);
+ return snapshot;
+}
