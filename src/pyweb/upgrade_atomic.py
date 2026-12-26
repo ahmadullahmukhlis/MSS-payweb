@@ -1,5 +1,6 @@
 """Atomic replacement for framework-managed files."""
 import os
+import hashlib
 import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -45,6 +46,13 @@ def atomic_write(destination,content):
             raise ValueError("Upgrade parent directory identity changed")
         staged=_destination_info(temp)
         if staged is None or not os.path.samestat(temp_info,staged):raise ValueError("Upgrade temporary file identity changed")
+        expected=hashlib.sha256(content).digest()
+        digest=hashlib.sha256()
+        with temp.open("rb") as staged_stream:
+            opened=os.fstat(staged_stream.fileno())
+            if not os.path.samestat(temp_info,opened) or opened.st_size!=len(content):raise ValueError("Upgrade temporary file content changed")
+            for chunk in iter(lambda:staged_stream.read(1024*1024),b""):digest.update(chunk)
+        if digest.digest()!=expected:raise ValueError("Upgrade temporary file content changed")
         if original is not None:temp.chmod(stat.S_IMODE(original.st_mode))
         current=_destination_info(destination)
         if (original is None)!=(current is None) or (original is not None and (
@@ -53,6 +61,9 @@ def atomic_write(destination,content):
             (current.st_size,current.st_mtime_ns,current.st_ctime_ns,current.st_mode)
         )):
             raise ValueError("Upgrade destination changed during atomic write")
+        final_stage=_destination_info(temp)
+        if final_stage is None or not os.path.samestat(opened,final_stage) or (opened.st_size,opened.st_mtime_ns)!=(final_stage.st_size,final_stage.st_mtime_ns):
+            raise ValueError("Upgrade temporary file changed before replacement")
         temp.replace(destination)
     except BaseException as error:
         failure=error
