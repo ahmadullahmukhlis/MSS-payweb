@@ -3,9 +3,9 @@ import time
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Query
 from pydantic import BaseModel,ConfigDict,Field
-from sqlalchemy import select,func,delete,case
+from sqlalchemy import select,func,delete,case,update
 from .accounts import AccountAction,AccountState
-from .auth import Token
+from .auth import Token,User
 from .security import BrowserSession
 from .recovery import RecoveryCodes
 from .fortify import AccountRoute
@@ -20,6 +20,13 @@ class Prune(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     limit:int=Field(default=100,ge=1,le=500)
 
+class ConditionalCancel(Cancel):
+    expected:dict[Purpose,int]
+
+class ScopedPrune(Prune):
+    purposes:list[Purpose]=Field(min_length=1,max_length=3)
+    confirmed:bool
+
 def account_security_router(auth):
     current=getattr(auth,"current_user",None);recent=getattr(auth,"recent_user",None)
     if not callable(current) or not callable(recent):
@@ -29,6 +36,9 @@ def account_security_router(auth):
         value=user.get("id") if isinstance(user,dict) else None
         if type(value) is not int or not 1<=value<2**63:raise HTTPException(401,"Authentication required")
         return value
+    def lock(s,identity):
+        if s.execute(update(User).where(User.id==identity).values(email=User.email)).rowcount!=1:
+            raise HTTPException(401,"Account unavailable")
     def counts(s,identity,now):
         rows=s.execute(select(AccountAction.purpose,func.count(),func.sum(case((AccountAction.expires>now,1),else_=0))).where(AccountAction.user_id==identity).group_by(AccountAction.purpose)).all()
         result={purpose:{"pending":0,"expired":0} for purpose in PURPOSES}
@@ -68,15 +78,51 @@ def account_security_router(auth):
         if data.confirmed is not True:raise HTTPException(403,"Confirmation required")
         if len(set(data.purposes))!=len(data.purposes):raise HTTPException(422,"Duplicate purposes")
         with auth.db.transaction() as s:
+            lock(s,identity)
             removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose.in_(data.purposes),AccountAction.expires>int(time.time()))).rowcount
         return {"cancelled":removed}
     @router.post("/actions/prune")
     def prune(data:Prune,user=Depends(recent)):
         identity=uid(user);now=int(time.time())
         with auth.db.transaction() as s:
+            lock(s,identity)
             keys=list(s.scalars(select(AccountAction.digest).where(AccountAction.user_id==identity,AccountAction.expires<=now).order_by(AccountAction.digest).limit(data.limit+1)))
             removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.digest.in_(keys[:data.limit]),AccountAction.expires<=now)).rowcount if keys else 0
         return {"removed":removed,"more":len(keys)>data.limit}
+    @router.post("/actions/cancel-conditional")
+    def conditional_cancel(data:ConditionalCancel,user=Depends(recent)):
+        identity=uid(user)
+        if data.confirmed is not True:raise HTTPException(403,"Confirmation required")
+        if len(set(data.purposes))!=len(data.purposes) or set(data.expected)!=set(data.purposes) or any(type(v) is not int or not 0<=v<2**63 for v in data.expected.values()):
+            raise HTTPException(422,"Invalid expected counts")
+        with auth.db.transaction() as s:
+            lock(s,identity);now=int(time.time())
+            actual=counts(s,identity,now)
+            if any(actual[p]["pending"]!=data.expected[p] for p in data.purposes):
+                raise HTTPException(409,"Action inventory changed")
+            removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose.in_(data.purposes),AccountAction.expires>now)).rowcount
+            return {"cancelled":removed}
+
+    @router.get("/actions/prune-preview")
+    def prune_preview(purpose:Purpose,limit:int=Query(100,ge=1,le=500),user=Depends(current)):
+        identity=uid(user);now=int(time.time())
+        with auth.db.transaction() as s:
+            total=s.scalar(select(func.count()).select_from(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose==purpose,AccountAction.expires<=now))
+            return {"purpose":purpose,"total":total,"selected":min(total,limit),"more":total>limit}
+
+    @router.post("/actions/prune-scoped")
+    def prune_scoped(data:ScopedPrune,user=Depends(recent)):
+        identity=uid(user)
+        if data.confirmed is not True:raise HTTPException(403,"Confirmation required")
+        if len(set(data.purposes))!=len(data.purposes):raise HTTPException(422,"Duplicate purposes")
+        with auth.db.transaction() as s:
+            lock(s,identity);now=int(time.time())
+            scope=(AccountAction.user_id==identity,AccountAction.purpose.in_(data.purposes),AccountAction.expires<=now)
+            keys=list(s.scalars(select(AccountAction.digest).where(*scope).order_by(AccountAction.expires,AccountAction.digest).limit(data.limit+1)))
+            removed=s.execute(delete(AccountAction).where(*scope,AccountAction.digest.in_(keys[:data.limit]))).rowcount if keys else 0
+            if removed!=min(len(keys),data.limit):raise HTTPException(409,"Action inventory changed")
+            return {"removed":removed,"more":len(keys)>data.limit}
+
     @router.get("/credentials")
     def credentials(user=Depends(current)):
         with auth.db.transaction() as s:return credential_summary(s,uid(user),int(time.time()))
