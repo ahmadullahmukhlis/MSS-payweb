@@ -210,3 +210,26 @@ def manifest_require_inventory(entries,read,**options):
     rows=tuple(manifest_index(entries).values())
     if manifest_verify_bytes_inventory(rows,read,**options): raise ValueError('Object verification failed')
     return manifest_fingerprint(rows)
+
+
+async def manifest_verify_async_stream(entry,source,*,chunk_size=65536,max_chunks=100000):
+    """Verify an async binary reader without buffering an entire object."""
+    import hashlib,hmac
+    from .filesystem_object_key_policy import object_key
+    if not isinstance(entry,ManifestEntry):raise TypeError("Expected manifest entry")
+    object_key(entry.key)
+    if type(chunk_size) is not int or not 1<=chunk_size<=1048576 or type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+        raise ValueError("Invalid verification budget")
+    digest=hashlib.sha256()
+    total=count=0
+    while True:
+        requested=min(chunk_size,entry.size-total+1)
+        data=await source.read(requested)
+        if not isinstance(data,bytes) or len(data)>requested:
+            raise ValueError("Invalid binary stream")
+        if not data:break
+        count+=1
+        if count>max_chunks or total+len(data)>entry.size:return False
+        total+=len(data)
+        digest.update(data)
+    return total==entry.size and hmac.compare_digest(digest.hexdigest(),entry.digest)
