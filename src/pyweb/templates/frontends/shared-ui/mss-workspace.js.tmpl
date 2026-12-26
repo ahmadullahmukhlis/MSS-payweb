@@ -7,6 +7,7 @@ import {readSession,saveSession,clearSession,restoreSession} from './core/servic
 import { authenticate, signOut } from './core/controllers/auth-controller.js';
 import { createAccountTable } from './pages/dashboard/account-table.js';
 import { createAuthForm } from './pages/auth/auth-form.js';
+import {fetchPasswordRequirements,passwordRequirementText,validateNewPassword,validateResetToken} from './core/services/password-requirements.js';
 import { uiConfig } from './mss-config.js';
 import { translate as t } from './mss-locale.js';
 import './mss-ui.js';
@@ -26,7 +27,7 @@ class Workspace extends HTMLElement{
  attributeChangedCallback(name,oldValue,newValue){if(oldValue!==newValue&&this.isConnected&&!this.#busy)this.syncRoute();}
  route(name,replace=false){if(this.hasAttribute('route')){if(this.getAttribute('route')!==name)this.dispatchEvent(new CustomEvent('mss-navigate',{detail:{route:name,replace}}));}else navigate(name,replace);}
  syncRoute(){if(this.#restoring)return;let key=guardRoute(this.hasAttribute('route')?this.getAttribute('route'):resolveRoute(location.hash),{authenticated:!!this.#user,componentGallery:uiConfig.componentGallery,teams:uiConfig.teams===true,resourceKeys:resourceEntries().map(item=>item.key)});if(!this.#user){if(this.#resetToken)key='reset';if(['verify','recovery'].includes(key)&&!this.#pending)key='login';if(['forgot','reset'].includes(key)&&!uiConfig.passwordRecovery)key='login';if(!['verify','recovery'].includes(key))this.#pending=null;}if(this.#user)this.#view=key;else this.#mode=key;this.route(key,true);this.render();}
- connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);const fragment=new URLSearchParams(location.hash.slice(1));const token=fragment.get('token');if(token&&token.length>=32&&token.length<=128){this.#resetToken=token;history.replaceState(null,'',location.pathname+location.search);this.#mode='reset';}if(!this.#resetToken&&readSession()){this.#restoring=true;this.restoreLogin();}else this.syncRoute();const epoch=this.#epoch;if(uiConfig.passwordRecovery)request('/auth/password/status').then(result=>{if(epoch!==this.#epoch||!this.isConnected)return;this.#recoveryEnabled=result?.enabled===true;if(this.#resetToken){/* The initial route already rendered the reset form. */}else if(!this.#user&&this.#mode==='login'&&this.#recoveryEnabled){const help=this.querySelector('.mss-auth-help');if(help&&!help.querySelector('[data-forgot]')){const b=action(t('forgot'),()=>{if(this.#busy)return;this.#mode='forgot';this.route('forgot');this.render();});b.className='mss-auth-switch';b.dataset.forgot='';help.append(b);}}}).catch(()=>{});}
+ connectedCallback(){window.addEventListener('popstate',this.#routeListener);window.addEventListener('hashchange',this.#routeListener);const fragment=new URLSearchParams(location.hash.slice(1));const token=fragment.get('token');if(token&&/^[A-Za-z0-9_-]{43}$/.test(token)){this.#resetToken=token;history.replaceState(null,'',location.pathname+location.search);this.#mode='reset';}if(!this.#resetToken&&readSession()){this.#restoring=true;this.restoreLogin();}else this.syncRoute();const epoch=this.#epoch;if(uiConfig.passwordRecovery)request('/auth/password/status').then(result=>{if(epoch!==this.#epoch||!this.isConnected)return;this.#recoveryEnabled=result?.enabled===true;if(this.#resetToken){/* The initial route already rendered the reset form. */}else if(!this.#user&&this.#mode==='login'&&this.#recoveryEnabled){const help=this.querySelector('.mss-auth-help');if(help&&!help.querySelector('[data-forgot]')){const b=action(t('forgot'),()=>{if(this.#busy)return;this.#mode='forgot';this.route('forgot');this.render();});b.className='mss-auth-switch';b.dataset.forgot='';help.append(b);}}}).catch(()=>{});}
  async restoreLogin(){const attempt=++this.#restoreAttempt;this.#restoring=true;const message=el('p','Restoring your session…');message.setAttribute('role','status');this.replaceChildren(message);try{const session=await restoreSession();if(!this.isConnected||attempt!==this.#restoreAttempt)return;if(session){this.#token=session.token;this.#user=session.user;}this.#restoring=false;this.syncRoute();}catch{if(!this.isConnected||attempt!==this.#restoreAttempt)return;message.textContent='Unable to verify your session. Check the connection and retry.';this.replaceChildren(message,action('Retry',()=>this.restoreLogin()),action('Sign in again',()=>{clearSession();this.#restoring=false;this.syncRoute();}));}}
  disconnectedCallback(){this.#restoreAttempt++;this.#restoring=false;window.removeEventListener('popstate',this.#routeListener);window.removeEventListener('hashchange',this.#routeListener);this.#epoch++;this.#resetToken='';this.#pending=null;this.#token='';this.#user=null;this.#busy=false;}
  render(){const {shell,brand,panel,toast,status,report}=createLayout({authenticated:!!this.#user,onLocaleChange:()=>{if(!this.#busy)this.render();}});
@@ -34,7 +35,14 @@ class Workspace extends HTMLElement{
  const mode=this.#mode;
  const headings={login:['Sign in to your account','Enter your credentials to access your workspace.'],register:['Create your account','Enter your details to create your workspace account.'],forgot:['Forgot your password?','Enter your email to request reset instructions.'],reset:['Reset your password','Enter your reset token and choose a new password.'],verify:['Verify your identity','Enter the code from your authenticator application.'],recovery:['Use a recovery code','Enter one of your saved recovery codes.']};
  const heading=el('div');heading.className='mss-auth-heading';heading.append(el('h1',headings[mode][0]),el('p',headings[mode][1]));panel.append(heading);
- const form=createAuthForm(mode);if(mode==='reset'&&this.#resetToken)form.values={token:this.#resetToken};panel.append(form);
+ const form=createAuthForm(mode);if(mode==='reset'&&this.#resetToken)form.values={token:this.#resetToken};
+ const fresh=['register','reset'].includes(mode);let requirements=null,requirementsTask=null;
+ if(fresh){
+  const note=el('p','Loading password requirements…');note.setAttribute('role','status');note.className='mss-password-requirements';panel.append(note);
+  const load=()=>{if(!requirementsTask)requirementsTask=fetchPasswordRequirements().then(value=>{requirements=value;if(note.isConnected)note.textContent=passwordRequirementText(value);return value;}).catch(error=>{requirementsTask=null;if(note.isConnected)note.textContent='Password requirements could not be loaded. Submit to retry.';throw error;});return requirementsTask;};
+  form.loadPasswordRequirements=load;load().catch(()=>{});
+ }
+ panel.append(form);
  const help=el('footer');help.className='mss-auth-help';
  const go=(next,label)=>{const b=action(label,()=>{if(this.#busy)return;if(!['verify','recovery'].includes(next))this.#pending=null;this.#notice='';if(next!=='reset')this.#resetToken='';this.#mode=next;this.route(next);this.render();});b.className='mss-auth-switch';help.append(b);};
  if(mode==='login'){go('register',t('create'));if(this.#recoveryEnabled){go('forgot',t('forgot'));help.lastElementChild.dataset.forgot='';}}
@@ -46,6 +54,9 @@ class Workspace extends HTMLElement{
  form.addEventListener('mss-submit',async e=>{
   if(this.#busy)return;this.#busy=true;const epoch=this.#epoch;const buttons=[...panel.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);status.textContent='Please wait…';
   try{
+   if(fresh){const policy=requirements||await form.loadPasswordRequirements();validateNewPassword(e.detail.password,policy);}
+   if(mode==='reset')validateResetToken(e.detail.token);
+   if(epoch!==this.#epoch||!this.isConnected)return;
    if(mode==='forgot'||mode==='reset'){
     await request('/auth/password/'+mode,e.detail);if(mode==='reset'){clearSession();this.#resetToken='';}
     if(epoch!==this.#epoch)return;
