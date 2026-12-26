@@ -59,7 +59,7 @@ def _relationship(state):
 
 @contextmanager
 def guard_lazy_loads(session, *, prevent=True, allowed=(), max_lazy=100,
-                     max_relationship_loads=1000, prevent_column_loads=False):
+                     max_relationship_loads=1000, prevent_column_loads=False, max_column_loads=100000):
     """Watch a single synchronous ORM Session; nested scopes are supported.
 
     Observes attempted ORM executions, not identity-map hits or flush-internal
@@ -69,7 +69,7 @@ def guard_lazy_loads(session, *, prevent=True, allowed=(), max_lazy=100,
         raise TypeError("Expected synchronous Session")
     if type(prevent) is not bool or type(prevent_column_loads) is not bool:
         raise ValueError("Invalid lazy load policy")
-    for value in (max_lazy, max_relationship_loads):
+    for value in (max_lazy, max_relationship_loads, max_column_loads):
         if type(value) is not int or not 0 <= value <= 100000:
             raise ValueError("Invalid load budget")
     allowed = _allowed_pairs(allowed)
@@ -84,6 +84,8 @@ def guard_lazy_loads(session, *, prevent=True, allowed=(), max_lazy=100,
             report.column_loads += 1
             if prevent_column_loads:
                 block("Unexpected ORM column refresh")
+            if report.column_loads > max_column_loads:
+                block("ORM column-load budget exceeded")
         if not state.is_relationship_load:
             return
         report.relationship_loads += 1
