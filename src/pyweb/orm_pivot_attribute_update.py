@@ -90,6 +90,10 @@ async def pivot_attribute_async_batch(connection,table,parent_column,related_col
         decision=authorize(actor,parent_id,key,deepcopy(values))
         if isawaitable(decision):decision=await decision
         if decision is not True:raise PermissionError("Pivot update denied")
+    if connection.dialect.name=="sqlite":
+        def ensure_outer(sync):
+            if not sync.connection.driver_connection.in_transaction:sync.exec_driver_sql("BEGIN")
+        await connection.run_sync(ensure_outer)
     async with connection.begin_nested():
         for key,values in rows:
             result=await connection.execute(update(table).where(table.c[parent_column]==parent_id,table.c[related_column]==key).values(**values))
