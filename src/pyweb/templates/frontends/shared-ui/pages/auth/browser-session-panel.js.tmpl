@@ -1,0 +1,82 @@
+import {el,action} from '../../core/dom.js';
+import {unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import {recentConfirmation} from '../../core/services/recent-confirmation.js';
+
+const base='/api/account/session-inventory';
+const states=['active','expired','all'];
+function validHandle(value){return typeof value==='string'&&value.length>0&&value.length<=2048;}
+export function browserSessionPanel(getToken,security){
+ const host=el('section');host.className='mss-settings-card';host.hidden=true;
+ const title=el('h3','Manage individual browser sessions');
+ const status=el('p');status.setAttribute('role','status');
+ const body=el('div');host.append(title,status,body);
+ const confirmation=recentConfirmation(getToken);
+ let generation=0,busy=false,state='active',after='',controller=null;
+ const call=async(method,path,data,signal)=>{
+  const token=getToken();
+  if(typeof token!=='string'||!token.startsWith('csrf:'))throw Error('Browser session authentication required');
+  const headers=confirmation.headers(data,token);
+  return unwrapResponse(await fetch(base+path,{method,headers,credentials:'same-origin',body:data===undefined?undefined:JSON.stringify(data),signal,cache:'no-store',redirect:'error'}));
+ };
+ function disable(value){busy=value;host.setAttribute('aria-busy',String(value));body.inert=value;}
+ async function load(next=''){
+  const epoch=++generation;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  disable(true);
+  try{
+   const [counts,result]=await Promise.all([call('GET','/counts',undefined,signal),call('GET','/sessions?'+new URLSearchParams({state,after:next,limit:'20'}),undefined,signal)]);
+   if(epoch!==generation||!host.isConnected)return;
+   if(!Array.isArray(result?.data)||result.data.some(row=>!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)))throw Error('Invalid session inventory response');
+   if(result.next_after!==null&&!validHandle(result.next_after))throw Error('Invalid session cursor');
+   host.hidden=false;after=next;render(counts,result);status.textContent='';
+  }catch(error){
+   if(epoch!==generation||!host.isConnected||error.name==='AbortError')return;
+   if(error.status===404){host.hidden=true;return;}
+   host.hidden=false;status.textContent=error.message;body.replaceChildren(action('Reload sessions',()=>load()));
+  }finally{if(epoch===generation)disable(false);}
+ }
+ function render(counts,result){
+  const selected=new Set(),filter=el('select');filter.setAttribute('aria-label','Session status');
+  for(const value of states){const option=el('option',value[0].toUpperCase()+value.slice(1));option.value=value;filter.append(option);}
+  filter.value=state;filter.onchange=()=>{if(!busy&&states.includes(filter.value)){state=filter.value;load();}};
+  const list=el('div');list.setAttribute('role','group');list.setAttribute('aria-label','Browser sessions');
+  const revoke=action('Revoke selected',()=>{const handles=[...selected];if(handles.length&&window.confirm('Revoke the selected browser sessions?'))prompt(()=>call('POST','/revoke-selection',{handles,confirmed:true}));});revoke.disabled=true;
+  for(const row of result.data){
+   const label=el('label'),check=el('input');check.type='checkbox';check.disabled=row.current;
+   const text=el('span',(row.current?'Current session · ':row.active?'Active · ':'Expired · ')+new Date(row.expires*1000).toLocaleString());
+   check.onchange=()=>{if(check.checked)selected.add(row.handle);else selected.delete(row.handle);revoke.disabled=!selected.size;};
+   label.append(check,text);list.append(label);
+  }
+  if(!result.data.length)list.append(el('p','No matching sessions'));
+  const other=action('Revoke all other sessions',()=>{if(window.confirm('Sign out every other browser session?'))prompt(()=>call('POST','/revoke-others',{confirmed:true}));});other.disabled=counts.total<=1;
+  const prune=action('Remove expired sessions',()=>{if(window.confirm('Remove up to 100 expired sessions?'))prompt(()=>call('POST','/prune-expired?limit=100',{}));});prune.disabled=counts.expired===0;
+  body.replaceChildren(el('p','Active: '+counts.active+' · Expired: '+counts.expired+' · Other active: '+counts.other_active),filter,list,revoke,other,prune,action('Refresh',()=>load()));
+  if(after)body.append(action('First page',()=>load()));
+  if(result.next_after)body.append(action('Next page',()=>load(result.next_after)));
+ }
+ function prompt(operation){
+  if(busy||!host.isConnected)return;
+  confirmation.clear();
+  const form=el('mss-form');
+  form.schema=[{key:'password',label:'Current password',type:'password',required:true,minLength:12,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
+  form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
+  form.addEventListener('mss-submit',async event=>{
+   if(busy||!host.isConnected)return;
+   disable(true);form.submitting=true;status.textContent='Confirming…';
+   try{
+    await confirmation.confirm(event.detail);
+    form.values={};
+    if(!host.isConnected)return;
+    const result=await operation();
+    confirmation.clear();
+    if(host.isConnected){await load();status.textContent='Sessions updated: '+(result.revoked??result.removed??0);}
+   }catch(error){
+    confirmation.clear();form.values={};
+    if(host.isConnected){if(error.status===409||error.status===422){await load();status.textContent='Session selection changed or expired. Review and retry.';}else status.textContent=error.message;}
+   }finally{form.submitting=false;disable(false);}
+  });
+  body.replaceChildren(el('p','Confirm your identity before updating sessions.'),form,action('Cancel',()=>{if(!busy){confirmation.clear();load();}}));
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){generation++;controller?.abort();confirmation.clear();body.replaceChildren();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
