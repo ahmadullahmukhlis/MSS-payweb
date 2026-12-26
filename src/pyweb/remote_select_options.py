@@ -170,3 +170,70 @@ class RemoteSelect:
         app.add_api_route(path, search_endpoint, methods=["GET"])
         app.add_api_route(path + "/selected", selected_endpoint, methods=["GET"])
         return search_endpoint, selected_endpoint
+
+    async def validate_selection(self, principal, ids, *, minimum=0, maximum=None,
+                                 allow_disabled=False):
+        """Revalidate IDs at submission time; never trust the browser inventory."""
+        maximum = self.max_selected if maximum is None else maximum
+        if (type(minimum) is not int or type(maximum) is not int
+                or not 0 <= minimum <= maximum <= self.max_selected
+                or type(allow_disabled) is not bool):
+            raise ValueError("Invalid selection policy")
+        if not isinstance(ids, (list, tuple)) or not minimum <= len(ids) <= maximum:
+            raise ValueError("Invalid selection cardinality")
+        selected = tuple(_id(value) for value in ids)
+        result = await self.selected_options(principal, selected)
+        options = result["items"]
+        if len(options) != len(selected) or any(
+                row["disabled"] and not allow_disabled for row in options):
+            raise ValueError("Invalid or unavailable selection")
+        return selected
+
+    async def selection_changes(self, principal, previous, current, **policy):
+        """Return an ordered change set. Previous IDs need not remain available."""
+        if not isinstance(previous, (list, tuple)) or len(previous) > self.max_selected:
+            raise ValueError("Invalid previous selection")
+        before = tuple(_id(value) for value in previous)
+        if len(set(before)) != len(before):
+            raise ValueError("Duplicate previous ID")
+        after = await self.validate_selection(principal, current, **policy)
+        a, b = set(before), set(after)
+        return {"added": tuple(value for value in after if value not in a),
+                "removed": tuple(value for value in before if value not in b),
+                "retained": tuple(value for value in after if value in a),
+                "selected": after}
+
+    async def validate_selection_field(self, principal, payload, field, **policy):
+        """Return a copy with the field validated and normalized to a list."""
+        if not isinstance(payload, dict) or not isinstance(field, str) or field not in payload:
+            raise ValueError("Missing selection field")
+        selected = await self.validate_selection(principal, payload[field], **policy)
+        return {**payload, field: list(selected)}
+
+    def selection_dependency(self, current_user, *, field="ids", minimum=0, maximum=None,
+                             allow_disabled=False, max_bytes=16384):
+        """Authenticated strict JSON input for selection-dependent endpoints."""
+        from .http_json_body_strict import strict_json_fields, validate_json_limit
+        if not callable(current_user) or not isinstance(field, str) or not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]{0,63}", field):
+            raise ValueError("Invalid selection dependency")
+        validate_json_limit(max_bytes)
+        maximum = self.max_selected if maximum is None else maximum
+        if (type(minimum) is not int or type(maximum) is not int
+                or not 0 <= minimum <= maximum <= self.max_selected
+                or type(allow_disabled) is not bool):
+            raise ValueError("Invalid selection policy")
+        async def resolve(request: Request, user=Depends(current_user)):
+            if user is None:
+                raise HTTPException(401, "Authentication required", headers=_PRIVATE)
+            try:
+                await self._allow(user)
+                payload = await strict_json_fields(request, required=(field,), allowed=(field,),
+                                                   max_bytes=max_bytes)
+                return await self.validate_selection(user, payload[field], minimum=minimum,
+                                                     maximum=maximum, allow_disabled=allow_disabled)
+            except PermissionError:
+                raise HTTPException(403, "Option access denied", headers=_PRIVATE) from None
+            except (ValueError, TypeError):
+                raise HTTPException(422, "Invalid or unavailable selection", headers=_PRIVATE) from None
+        return resolve
