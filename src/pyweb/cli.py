@@ -128,6 +128,7 @@ def main(argv=None):
     p=sub.add_parser('backup:changes',help='Inspect upgrade changes and current file drift');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     for command in ('backup:pin','backup:unpin'):
         p=sub.add_parser(command,help='Preview or change backup retention protection');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:inspect-incomplete',help='Inspect interrupted upgrades without changing files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--json',action='store_true')
     p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
@@ -419,6 +420,15 @@ def main(argv=None):
             result=set_backup_pin(Path.cwd(),args.kind,args.name,pinned=cmd=='backup:pin',apply=args.apply)
             print(result['name'], 'pinned' if result['pinned'] else 'unpinned')
             if not args.apply and result['changed']: print('Preview only; repeat with --apply to change protection.')
+        elif cmd=='backup:inspect-incomplete':
+            from .upgrade_backups import inspect_interrupted_upgrade
+            result=inspect_interrupted_upgrade(Path.cwd(),args.kind,args.name)
+            if args.json:
+                import json
+                print(json.dumps(result,indent=2))
+            else:
+                print(result['status'], '(unverified inventory; manual review required)')
+                for row in result['changes']: print(row['state'],row['path'],'original copy matches:',row['original_copy_matches'])
         elif cmd=='backup:report':
             from .upgrade_backups import backup_report
             result=backup_report(Path.cwd(),args.kind,verify=args.verify)

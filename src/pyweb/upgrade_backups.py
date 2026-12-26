@@ -427,3 +427,80 @@ def backup_report(root,kind=None,*,verify=False):
         summaries[category]={"count":len(subset),"pinned":sum(row["pinned"] for row in subset),"incomplete":sum(not row["completed"] for row in subset),"known_bytes":sum(row["bytes"] or 0 for row in subset),"errors":sum(row["error"] is not None for row in subset)}
     disk=disk_usage(root)
     return {"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
+
+
+def inspect_interrupted_upgrade(root,kind,name):
+    """Inspect an incomplete snapshot without trusting it or changing project files."""
+    import json
+    import hashlib
+    import stat
+    root=Path(root).resolve(strict=True)
+    directory=backup_directory(root,kind)
+    if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
+        raise ValueError("Specify a managed backup name")
+    snapshot=directory/name
+    if snapshot.is_symlink() or not snapshot.is_dir():
+        raise ValueError("Backup not found")
+    marker=snapshot/".mss-complete"
+    if marker.exists() or marker.is_symlink():
+        raise ValueError("Use backup:verify for completed snapshots")
+    inventory=snapshot/CHANGESET
+    result={"name":name,"trusted":False,"status":"no-inventory","changes":[]}
+    if inventory.is_symlink():raise ValueError("Symlinked change inventory")
+    if not inventory.exists():return result
+    if not inventory.is_file() or inventory.stat().st_size>16*1024*1024:
+        raise ValueError("Invalid change inventory")
+    try:data=json.loads(inventory.read_text(encoding="utf-8"))
+    except (ValueError,UnicodeError,RecursionError):
+        raise ValueError("Invalid change inventory") from None
+    if not isinstance(data,dict) or data.get("version")!=1 or not isinstance(data.get("changes"),list):
+        raise ValueError("Invalid change inventory")
+    seen=set()
+    for row in data["changes"]:
+        if not isinstance(row,dict):raise ValueError("Invalid change record")
+        relative=row.get("path")
+        before=row.get("before_sha256")
+        after=row.get("after_sha256")
+        operation=row.get("operation")
+        if not isinstance(relative,str) or not relative or "\\" in relative or ":" in relative:
+            raise ValueError("Invalid change path")
+        parts=relative.split("/")
+        if any(part in ("",".","..") for part in parts) or relative in seen:
+            raise ValueError("Invalid or duplicate change path")
+        seen.add(relative)
+        if operation not in ("create","replace") or not isinstance(after,str) or not re.fullmatch("[0-9a-f]{64}",after):
+            raise ValueError("Invalid change checksum")
+        if operation=="create" and before is not None or operation=="replace" and (not isinstance(before,str) or not re.fullmatch("[0-9a-f]{64}",before)):
+            raise ValueError("Invalid original checksum")
+        if kind=="backend":
+            if relative!="main.py" and relative not in ("database/migrations/0014a_team_schema.py","database/migrations/0017_profile_photos.py"):
+                raise ValueError("Unmanaged backend change path")
+            saved=snapshot/relative
+        else:
+            if relative in ("frontend/angular.json","frontend/src/app.ts","frontend/src/index.html"):
+                saved=snapshot/relative.removeprefix("frontend/")
+            elif relative.startswith("frontend/public/"):
+                from .template_loader import template_files
+                allowed=set(template_files("frontends","shared-ui"))-{"mss-reference-logo.b64"}
+                allowed.add("mss-logo.png")
+                asset=relative.removeprefix("frontend/public/")
+                if asset not in allowed:raise ValueError("Unmanaged frontend asset")
+                saved=snapshot/asset
+            else:raise ValueError("Unmanaged frontend change path")
+        def digest(path,base):
+            for part in (path,*path.parents):
+                if part==base:break
+                if part.is_symlink():raise ValueError("Symlinked recovery path")
+            if not path.resolve().is_relative_to(base):raise ValueError("Recovery path escapes project")
+            if not path.exists():return None
+            if not stat.S_ISREG(path.stat().st_mode):raise ValueError("Non-regular recovery file")
+            checksum=hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda:stream.read(1024*1024),b""):checksum.update(chunk)
+            return checksum.hexdigest()
+        live=digest(root/relative,root)
+        archived=digest(saved,snapshot) if operation=="replace" else None
+        state="matches-original" if live==before else "matches-upgrade" if live==after else "missing" if live is None else "modified"
+        result["changes"].append({"path":relative,"operation":operation,"state":state,"original_copy_matches":archived==before if operation=="replace" else None})
+    result["status"]="review-required"
+    return result
