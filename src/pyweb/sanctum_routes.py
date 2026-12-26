@@ -23,7 +23,7 @@ def token_router(auth,service,authorize):
     if not isinstance(service,ScopedTokens) or not callable(authorize):raise TypeError("Explicit token service and policy required")
     router=APIRouter(prefix="/account/tokens")
     def check(user,action,abilities=()):
-        if sync_call(authorize,user,action,abilities) is not True:raise HTTPException(403,"Token management denied",headers={"Cache-Control":"no-store"})
+        if user is None or sync_call(authorize,user,action,abilities) is not True:raise HTTPException(403,"Token management denied",headers={"Cache-Control":"no-store"})
     @router.post("",status_code=201)
     def issue(data:Issue,request:Request,response:Response,user=Depends(auth.current_user)):
         check(user,"issue",tuple(data.abilities))
@@ -32,15 +32,15 @@ def token_router(auth,service,authorize):
         if match is None:raise HTTPException(401,"Parent credential required",headers={"Cache-Control":"no-store","WWW-Authenticate":"Bearer"})
         raw=match[1]
         try:result=service.issue(user["id"],raw,data.abilities,ttl=data.ttl)
-        except PermissionError:raise HTTPException(403,"Token issuance denied") from None
-        except ValueError:raise HTTPException(422,"Invalid token options") from None
+        except PermissionError:raise HTTPException(403,"Token issuance denied",headers={"Cache-Control":"no-store"}) from None
+        except ValueError:raise HTTPException(422,"Invalid token options",headers={"Cache-Control":"no-store"}) from None
         response.headers["Cache-Control"]="no-store"
         return result
     @router.get("")
     def listing(response:Response,after:str=Query("",max_length=32),limit:int=Query(20,ge=1,le=100),user=Depends(auth.current_user)):
         check(user,"list")
         try:result=service.listing(user["id"],after=after,limit=limit)
-        except ValueError:raise HTTPException(422,"Invalid cursor") from None
+        except ValueError:raise HTTPException(422,"Invalid cursor",headers={"Cache-Control":"no-store"}) from None
         response.headers["Cache-Control"]="no-store"
         return result
     @router.post("/{identity}/rotate",status_code=201)
@@ -81,6 +81,6 @@ def token_router(auth,service,authorize):
     @router.delete("/{identity}",status_code=204)
     def revoke(identity:str=Path(pattern=r"^[a-f0-9]{32}$"),user=Depends(auth.current_user)):
         check(user,"revoke")
-        if not service.revoke(user["id"],identity):raise HTTPException(404,"Token unavailable")
+        if not service.revoke(user["id"],identity):raise HTTPException(404,"Token unavailable",headers={"Cache-Control":"no-store"})
         return Response(status_code=204,headers={"Cache-Control":"no-store"})
     return router
