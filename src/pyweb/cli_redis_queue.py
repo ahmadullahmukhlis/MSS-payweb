@@ -18,6 +18,8 @@ def configure_redis_queue(sub):
         "once":"Process at most one Redis job",
         "dispatch":"Dispatch a Redis job",
         "stats":"Show Redis queue counts",
+        "metrics":"Show server-clock backlog metrics",
+        "health":"Check Redis queue health thresholds",
         "status":"Show one Redis job status",
         "recover":"Recover expired Redis job leases",
         "cancel":"Cancel a pending Redis job",
@@ -31,7 +33,14 @@ def configure_redis_queue(sub):
         if name in ("status","cancel","retry"):p.add_argument("id")
         if name=="dispatch":
             p.add_argument("name")
-            p.add_argument("--payload",default="null")
+            payload=p.add_mutually_exclusive_group()
+            payload.add_argument("--payload",default="null")
+            payload.add_argument("--payload-file")
+            p.add_argument("--idempotency-key")
+        if name=="health":
+            p.add_argument("--max-expired",type=int,default=0)
+            p.add_argument("--max-due",type=int,default=1000)
+            p.add_argument("--max-due-ms",type=int,default=60000)
         if name in ("dispatch","retry"):p.add_argument("--delay",type=int,default=0)
         if name in ("once","work"):p.add_argument("--retry-delay",type=int,default=0)
         if name=="work":
@@ -103,6 +112,33 @@ def run_worker(queue,stop,*,max_jobs=1000,max_seconds=3600,idle_seconds=1,
     return {"reason":reason,"jobs":sum(counts.values()),**counts}
 
 
+def read_dispatch_payload(args):
+    """Read a bounded local JSON input without following a final symlink."""
+    import os
+    import stat
+    maximum=1048576
+    if args.payload_file is None:
+        raw=args.payload.encode("utf-8")
+    else:
+        flags=os.O_RDONLY|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_NOFOLLOW",0)
+        try:
+            if os.path.islink(args.payload_file):raise ValueError("Payload symlink not allowed")
+            fd=os.open(args.payload_file,flags)
+            with os.fdopen(fd,"rb") as stream:
+                info=os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size>maximum:
+                    raise ValueError("Invalid payload file")
+                raw=stream.read(maximum+1)
+        except OSError:raise ValueError("Cannot read payload file") from None
+    if len(raw)>maximum:raise ValueError("Payload exceeds budget")
+    from .redis_broadcast import _unique_pairs,_invalid_constant,_finite_float
+    try:
+        return json.loads(raw.decode("utf-8"),object_pairs_hook=_unique_pairs,
+                          parse_constant=_invalid_constant,parse_float=_finite_float)
+    except (ValueError,UnicodeError,RecursionError):
+        raise ValueError("Invalid JSON payload") from None
+
+
 def run_redis_queue(app,args):
     queue=select_redis_queue(app,args.queue)
     action=args.command.removeprefix("queue:redis-")
@@ -112,11 +148,22 @@ def run_redis_queue(app,args):
                 idle_seconds=args.idle_seconds,retry_delay=args.retry_delay,stop_when_idle=args.stop_when_idle)
     elif action=="once":result=queue.work_once(retry_delay=args.retry_delay)
     elif action=="dispatch":
-        if len(args.payload.encode("utf-8"))>1048576:raise ValueError("Payload exceeds budget")
-        from .redis_broadcast import _unique_pairs,_invalid_constant,_finite_float
-        result={"id":queue.dispatch(args.name,json.loads(args.payload,object_pairs_hook=_unique_pairs,
-                    parse_constant=_invalid_constant,parse_float=_finite_float),delay=args.delay)}
+        payload=read_dispatch_payload(args)
+        if args.idempotency_key is None:
+            result={"id":queue.dispatch(args.name,payload,delay=args.delay)}
+        else:
+            from .redis_queue_idempotent import dispatch_idempotent
+            receipt=dispatch_idempotent(queue,args.name,payload,key=args.idempotency_key,delay=args.delay)
+            result={"id":receipt.id,"created":receipt.created}
     elif action=="stats":result=queue.stats()
+    elif action=="metrics":
+        from .horizon_redis_reports import validate_metrics
+        result=validate_metrics(queue.metrics())
+    elif action=="health":
+        from .horizon_redis_reports import evaluate_metrics,COUNTS
+        limits=dict(max_expired=args.max_expired,max_due=args.max_due,max_due_ms=args.max_due_ms)
+        evaluate_metrics(dict.fromkeys(("timestamp_ms","oldest_due_ms",*COUNTS),0),**limits)
+        result=evaluate_metrics(queue.metrics(),**limits)
     elif action=="status":result=queue.status(args.id)
     elif action=="recover":result={"recovered":queue.recover(limit=args.limit)}
     elif action in ("cancel","retry","purge"):
@@ -126,4 +173,4 @@ def run_redis_queue(app,args):
         else:result={"purged":queue.purge(older_than=args.older_than,limit=args.limit,confirmed=True)}
     else:raise ValueError("Unknown Redis queue command")
     print(json.dumps(result,sort_keys=True))
-    return int(result is None and action=="status" or isinstance(result,dict) and result.get("changed") is False)
+    return int((action=="status" and result is None) or (action=="health" and not result["healthy"]) or (isinstance(result,dict) and result.get("changed") is False))
