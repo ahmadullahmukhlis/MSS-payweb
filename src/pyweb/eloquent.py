@@ -482,3 +482,43 @@ class EloquentModel(Model):
     def where_modulo(cls, column, divisor, remainder=0, *, session=None):
         """Delegate to the scoped query builder."""
         return cls.query(session).where_modulo(cls._query_column(column), divisor, remainder)
+
+    @classmethod
+    def where_null_all(cls, names, *, session=None):
+        return cls.query(session).where_null_all(names)
+
+    @classmethod
+    def where_null_any(cls, names, *, session=None):
+        return cls.query(session).where_null_any(names)
+
+    @classmethod
+    def where_not_null_all(cls, names, *, session=None):
+        return cls.query(session).where_not_null_all(names)
+
+    @classmethod
+    def where_not_null_any(cls, names, *, session=None):
+        return cls.query(session).where_not_null_any(names)
+
+    @classmethod
+    def where_true(cls, column, *, session=None):
+        return cls.query(session).where_true(cls._query_column(column))
+
+    @classmethod
+    def where_false(cls, column, *, session=None):
+        return cls.query(session).where_false(cls._query_column(column))
+
+    @classmethod
+    def where_empty_string(cls, column, *, session=None):
+        return cls.query(session).where_empty_string(cls._query_column(column))
+
+    @classmethod
+    def where_not_empty_string(cls, column, *, session=None):
+        return cls.query(session).where_not_empty_string(cls._query_column(column))
+
+    @classmethod
+    def where_length_between(cls, column, minimum, maximum, *, session=None):
+        return cls.query(session).where_length_between(cls._query_column(column), minimum, maximum)
+
+    @classmethod
+    def where_column(cls, left, comparison, right, *, session=None):
+        return cls.query(session).where_column(cls._query_column(left), comparison, cls._query_column(right))
