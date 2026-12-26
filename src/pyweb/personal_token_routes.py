@@ -2,6 +2,7 @@
 from fastapi import APIRouter,Depends,HTTPException,Query,Response,Path
 from pydantic import BaseModel,ConfigDict,Field
 from .personal_tokens import PersonalTokens
+from .fortify import AccountRoute
 
 class Issue(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -11,7 +12,7 @@ class Issue(BaseModel):
 
 def personal_token_router(service,current_user,recent_user):
     if not isinstance(service,PersonalTokens) or not callable(current_user) or not callable(recent_user):raise TypeError("Token service, authentication and recent-authentication dependencies required")
-    router=APIRouter(prefix="/account/personal-tokens")
+    router=APIRouter(prefix="/account/personal-tokens",tags=["personal-tokens"],route_class=AccountRoute)
     @router.get("/abilities")
     def abilities(response:Response,user=Depends(current_user)):
         response.headers["Cache-Control"]="no-store"
