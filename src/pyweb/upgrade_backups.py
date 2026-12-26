@@ -34,18 +34,32 @@ CHANGESET=".mss-changes.json"
 
 def record_upgrade_changes(backup,root,changes):
     """Record planned changes before modifying live files; covered by the manifest."""
-    import json,hashlib
+    import json,hashlib,os
     root=Path(root).resolve(strict=True)
+    backup=Path(backup)
+    if backup.is_symlink() or not backup.is_dir():raise ValueError("Invalid snapshot directory")
+    if not any(backup.parent==backup_directory(root,kind) and re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",backup.name) for kind in KINDS):raise ValueError("Invalid managed snapshot location")
+    if (backup/".mss-complete").exists() or (backup/".mss-complete").is_symlink():raise ValueError("Snapshot already completed")
     records=[]
+    seen=set()
     for destination,content in sorted(changes.items(),key=lambda item:str(item[0])):
         destination=Path(destination)
         relative=destination.relative_to(root).as_posix()
+        if not relative or "\\" in relative or ":" in relative or "\x00" in relative or any(part in ("",".","..") for part in relative.split("/")):raise ValueError("Invalid change path")
+        if relative in seen:raise ValueError("Duplicate change path")
+        seen.add(relative)
         if not destination.resolve().is_relative_to(root):raise ValueError("Upgrade destination escapes project")
+        if any(part.is_symlink() for part in (destination,*destination.parents) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path")
+        if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
         if destination.is_symlink() or (destination.exists() and not destination.is_file()):raise ValueError("Invalid upgrade destination")
         previous=destination.read_bytes() if destination.exists() else None
         records.append({"path":relative,"operation":"replace" if previous is not None else "create","before_sha256":hashlib.sha256(previous).hexdigest() if previous is not None else None,"after_sha256":hashlib.sha256(content).hexdigest()})
-    with (Path(backup)/CHANGESET).open("x",encoding="utf-8") as stream:
-        json.dump({"version":1,"changes":records},stream,sort_keys=True)
+    payload=json.dumps({"version":1,"changes":records},sort_keys=True).encode("utf-8")
+    if len(payload)>16*1024*1024:raise ValueError("Change inventory exceeds size limit")
+    with (backup/CHANGESET).open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
     return records
 
 def backup_changes(root,kind,name):
