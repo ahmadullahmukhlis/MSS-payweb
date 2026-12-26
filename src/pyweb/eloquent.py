@@ -524,6 +524,186 @@ class EloquentModel(Model):
         return cls.query(session).where_column(cls._query_column(left), comparison, cls._query_column(right))
 
     @classmethod
+    def where_like(cls, column, pattern, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_like(cls._query_column(column), pattern, insensitive=insensitive)
+
+    @classmethod
+    def where_contains(cls, column, value, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_contains(cls._query_column(column), value, insensitive=insensitive)
+
+    @classmethod
+    def where_not_contains(cls, column, value, *, insensitive=False, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_contains(cls._query_column(column), value, insensitive=insensitive)
+
+    @classmethod
+    def where_starts_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_starts_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_ends_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_ends_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_not_starts_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_starts_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_not_ends_with(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_not_ends_with(cls._query_column(column), value)
+
+    @classmethod
+    def where_lower_equal(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_lower_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_trimmed_equal(cls, column, value, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_trimmed_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_length_equal(cls, column, length, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_length_equal(cls._query_column(column), length)
+
+    @classmethod
+    def where_key(cls, identity, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_key(identity)
+
+    @classmethod
+    def where_keys(cls, identities, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_keys(identities)
+
+    @classmethod
+    def where_key_not(cls, identity, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_key_not(identity)
+
+    @classmethod
+    def where_keys_not(cls, identities, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_keys_not(identities)
+
+    @classmethod
+    def pluck_map(cls, column, key_column, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_map(cls._query_column(column), cls._query_column(key_column))
+
+    @classmethod
+    def pluck_rows(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_rows(names)
+
+    @classmethod
+    def pluck_tuples(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_tuples(names)
+
+    @classmethod
+    def distinct_rows(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).distinct_rows(names)
+
+    @classmethod
+    def first_n(cls, count, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).first_n(count)
+
+    @classmethod
+    def bounded_get(cls, maximum, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).bounded_get(maximum)
+
+    @classmethod
+    def where_date(cls, column, day, *, session=None):
+        return cls.query(session).where_date(cls._query_column(column), day)
+
+    @classmethod
+    def where_year(cls, column, year, *, session=None):
+        return cls.query(session).where_year(cls._query_column(column), year)
+
+    @classmethod
+    def where_month(cls, column, month, *, session=None):
+        return cls.query(session).where_month(cls._query_column(column), month)
+
+    @classmethod
+    def where_day(cls, column, day, *, session=None):
+        return cls.query(session).where_day(cls._query_column(column), day)
+
+    @classmethod
+    def where_time(cls, column, value, *, session=None):
+        return cls.query(session).where_time(cls._query_column(column), value)
+
+    @classmethod
+    def where_any(cls, *expressions, session=None):
+        return cls.query(session).where_any(*expressions)
+
+    @classmethod
+    def where_all(cls, *expressions, session=None):
+        return cls.query(session).where_all(*expressions)
+
+    @classmethod
+    def where_none(cls, *expressions, session=None):
+        return cls.query(session).where_none(*expressions)
+
+    @classmethod
+    def when(cls, condition, callback, otherwise=None, *, session=None):
+        return cls.query(session).when(condition, callback, otherwise)
+
+    @classmethod
+    def unless(cls, condition, callback, otherwise=None, *, session=None):
+        return cls.query(session).unless(condition, callback, otherwise)
+
+    @classmethod
+    def aggregate(cls, column, operation, *, session=None):
+        return cls.query(session).aggregate(cls._query_column(column), operation)
+
+    @classmethod
+    def aggregate_or(cls, column, operation, default, *, session=None):
+        return cls.query(session).aggregate_or(cls._query_column(column), operation, default)
+
+    @classmethod
+    def count_distinct_rows(cls, names, *, session=None):
+        return cls.query(session).count_distinct_rows(names)
+
+    @classmethod
+    def group_count(cls, column, *, session=None):
+        return cls.query(session).group_count(cls._query_column(column))
+
+    @classmethod
+    def group_aggregate(cls, group_column, value_column, operation, *, session=None):
+        return cls.query(session).group_aggregate(cls._query_column(group_column), cls._query_column(value_column), operation)
+
+    @classmethod
+    def aggregate_many(cls, metrics, *, session=None):
+        return cls.query(session).aggregate_many(metrics)
+
+    @classmethod
+    def column_span(cls, column, *, session=None):
+        return cls.query(session).column_span(cls._query_column(column))
+
+    @classmethod
+    def value_or_fail(cls, column, *, session=None):
+        return cls.query(session).value_or_fail(cls._query_column(column))
+
+    @classmethod
+    def sole_value(cls, column, *, session=None):
+        return cls.query(session).sole_value(cls._query_column(column))
+
+    @classmethod
+    def first_or_fail(cls, *, session=None):
+        return cls.query(session).first_or_fail()
+
+    @classmethod
     def json_string(cls, name, path, value, *, session=None):
         from .query_json import json_string
         return json_string(cls.query(session), name, path, value)

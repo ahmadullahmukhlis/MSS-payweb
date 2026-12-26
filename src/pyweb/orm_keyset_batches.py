@@ -81,3 +81,24 @@ def keyset_process(model,session,callback,**options):
 def keyset_require_exhausted(result):
     if not isinstance(result,dict) or not isinstance(result.get('checkpoint'),dict) or result['checkpoint'].get('exhausted') is not True:raise RuntimeError('Traversal incomplete')
     return result
+
+
+async def keyset_async_page(model,session,*,size=100,after=None,predicates=(),descending=False):
+    """Reuse the synchronous scoped query in an AsyncSession greenlet."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    return await session.run_sync(lambda sync_session:keyset_page(model,sync_session,size=size,after=after,predicates=predicates,descending=descending))
+
+
+async def keyset_async_pages(model,session,*,size=100,after=None,predicates=(),descending=False,max_batches=10):
+    policy=keyset_policy(size=size,descending=descending,max_batches=max_batches)
+    if isinstance(predicates,(str,bytes)):raise ValueError("Invalid predicates")
+    predicates=tuple(islice(predicates,101))
+    if len(predicates)>100:raise ValueError("Too many predicates")
+    for _ in range(policy["max_batches"]):
+        page=await keyset_async_page(model,session,size=size,after=after,predicates=predicates,descending=descending)
+        yield page
+        if page["exhausted"]:return
+        cursor=page["next_after"]
+        if cursor is None or cursor==after:raise RuntimeError("Nonadvancing keyset cursor")
+        after=cursor
