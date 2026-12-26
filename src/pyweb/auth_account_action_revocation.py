@@ -66,3 +66,13 @@ def action_require_no_active(session,user_id,*,now,purposes=PURPOSES):
     if any(v["active"] for v in rows.values()):
         raise RuntimeError("Active account actions remain")
     return rows
+
+
+def action_expiry_report(session,user_id,*,now,purposes=PURPOSES):
+    """Return non-secret aggregate counts across the selected action purposes."""
+    rows=action_expiry_summary(session,user_id,now=now,purposes=purposes)
+    active=sum(row["active"] for row in rows.values())
+    expired=sum(row["expired"] for row in rows.values())
+    return {"purposes":rows,"active":active,"expired":expired,"total":active+expired,
+            "active_purposes":tuple(key for key,row in rows.items() if row["active"]),
+            "clear":active==0}
