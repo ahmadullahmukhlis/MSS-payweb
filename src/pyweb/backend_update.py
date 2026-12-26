@@ -11,6 +11,11 @@ INSTALL = (
 )
 
 
+FORTIFY_INSTALL = (
+    "from pyweb.fortify_install import install_fortify, delivery_from_env\n"
+    "install_fortify(app,auth,deliver=delivery_from_env())"
+)
+
 TEAM_MIGRATION = "0014a_team_schema.py"
 ECOSYSTEM_MIGRATION = "0015_ecosystem_services.py"
 
@@ -57,6 +62,13 @@ def update_backend(root, *, apply=False):
         if original.count(ANCHOR) != 1 or ANCHOR not in original.splitlines():
             raise ValueError("Custom application entrypoint: mount password_recovery_router manually")
         updated = original.replace(ANCHOR, ANCHOR + "\n" + INSTALL, 1)
+        ast.parse(updated)
+    candidate = original if updated is None else updated
+    if not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id == "install_fortify" for node in ast.walk(ast.parse(candidate))):
+        if candidate.count(ANCHOR) != 1 or ANCHOR not in candidate.splitlines():
+            raise ValueError("Custom application entrypoint: mount install_fortify manually")
+        updated = candidate.replace(ANCHOR, ANCHOR + "\n" + FORTIFY_INSTALL, 1)
         ast.parse(updated)
     migration = _team_migration_plan(root)
     changed = []

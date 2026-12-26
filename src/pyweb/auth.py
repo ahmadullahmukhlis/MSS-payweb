@@ -32,6 +32,9 @@ class Credentials(BaseModel):
     otp:str|None=Field(default=None,max_length=6)
     recovery_code:str|None=Field(default=None,max_length=32)
 
+class SessionCredentials(Credentials):
+    remember:bool=Field(default=False,strict=True)
+
 class RecoveryRotation(BaseModel):
     password:str=Field(min_length=12,max_length=256)
     otp:str=Field(min_length=6,max_length=6)
@@ -68,11 +71,11 @@ class Auth:
         def login(data:Credentials):
             with db.transaction() as session: return issue(session,authenticate(session,data))
         @self.router.post('/session/login',dependencies=[Depends(limited)])
-        def session_login(data:Credentials,request:Request,response:Response):
+        def session_login(data:SessionCredentials,request:Request,response:Response):
             if not request.headers.get('content-type','').lower().startswith('application/json'): raise HTTPException(415,'JSON required')
             with db.transaction() as session:
                 user=authenticate(session,data)
-                return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie))}
+                return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
         @self.router.get('/session/me')
         def session_me(uid=Depends(self.sessions.current)):
             with db.transaction() as session:

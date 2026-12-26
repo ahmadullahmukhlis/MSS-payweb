@@ -14,6 +14,7 @@ def test_backend_upgrade(tmp_path):
     result = update_backend(tmp_path, apply=True)
     assert (Path(result["backup"]) / "main.py").read_text() == original
     assert "password_recovery_router(auth," in main.read_text()
+    assert "install_fortify(app,auth,deliver=delivery_from_env())" in main.read_text()
     assert "# custom application" in main.read_text()
     assert update_backend(tmp_path, apply=True)["changed"] == []
 
@@ -78,3 +79,17 @@ def test_angular_workspace_runtime_loader_upgrade(tmp_path):
     assert (Path(result["backup"]) / "src/index.html").read_text() == old_index
     assert (Path(result["backup"]) / "src/app.ts").read_text() == old_app
     assert prepare_frontend_start(tmp_path)["changed"] == []
+
+
+def test_existing_password_recovery_gets_fortify(tmp_path):
+    from pyweb.backend_update import INSTALL
+    main=tmp_path/"main.py"
+    original=ANCHOR+"\n"+INSTALL+"\n# custom code\n"
+    main.write_text(original)
+    assert update_backend(tmp_path)["changed"]==["main.py"]
+    result=update_backend(tmp_path,apply=True)
+    assert (Path(result["backup"])/"main.py").read_text()==original
+    assert main.read_text().count("password_recovery_router(auth,")==1
+    assert "install_fortify(app,auth,deliver=delivery_from_env())" in main.read_text()
+    assert "# custom code" in main.read_text()
+    assert update_backend(tmp_path,apply=True)["changed"]==[]

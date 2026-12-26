@@ -307,20 +307,24 @@ class BrowserSession(Model):
     expires:Mapped[int]=mapped_column(Integer,index=True)
 
 class Sessions:
-    def __init__(self,db,*,secure=True,ttl=3600,cookie='pyweb_session'):
+    def __init__(self,db,*,secure=True,ttl=3600,cookie='pyweb_session',remember_ttl=30*86400):
         if type(secure) is not bool or type(ttl) is not int or not 1<=ttl<=365*86400:
             raise ValueError("Invalid session settings")
         if not isinstance(cookie,str) or not re.fullmatch(r"[A-Za-z0-9_!#$%&'*+.^`|~-]{1,128}",cookie):
             raise ValueError("Invalid session cookie name")
-        self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie
-    def create(self,session,user_id,response,previous=None):
+        if type(remember_ttl) is not int or not ttl<=remember_ttl<=365*86400:
+            raise ValueError('Invalid remember session lifetime')
+        self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie; self.remember_ttl=remember_ttl
+    def create(self,session,user_id,response,previous=None,*,remember=False):
+        if type(remember) is not bool:raise ValueError('Invalid remember selection')
+        lifetime=self.remember_ttl if remember else self.ttl
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid user identity")
         if isinstance(previous,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',previous):
             session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
         raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
-        session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+self.ttl))
-        response.set_cookie(self.cookie,raw,max_age=self.ttl,httponly=True,secure=self.secure,samesite='strict',path='/')
+        session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+lifetime))
+        response.set_cookie(self.cookie,raw,max_age=lifetime if remember else None,httponly=True,secure=self.secure,samesite='strict',path='/')
         response.headers['Cache-Control']='no-store'
         return csrf
     def current(self,request:Request):
