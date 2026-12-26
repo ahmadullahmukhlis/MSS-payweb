@@ -26,11 +26,26 @@ def _directory_info(path):
     return info
 
 
+def _ancestor_inventory(parent):
+    """Track lexical ancestors and their resolved targets, including OS aliases."""
+    records=[]
+    for path in (parent,*parent.parents):
+        records.append((path,path.lstat(),path.stat()))
+    return records
+
+
+def _check_ancestors(records):
+    for path,original,resolved in records:
+        if not os.path.samestat(original,path.lstat()) or not os.path.samestat(resolved,path.stat()):
+            raise ValueError("Upgrade parent directory identity changed")
+
+
 def atomic_write(destination,content):
-    destination=Path(destination)
+    destination=Path(os.path.abspath(destination))
     if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
     parent=destination.parent
     parent_info=_directory_info(parent)
+    ancestors=_ancestor_inventory(parent)
     original=_destination_info(destination)
     temp=None
     temp_info=None
@@ -44,6 +59,7 @@ def atomic_write(destination,content):
             os.fsync(stream.fileno())
         if not os.path.samestat(parent_info,_directory_info(parent)):
             raise ValueError("Upgrade parent directory identity changed")
+        _check_ancestors(ancestors)
         staged=_destination_info(temp)
         if staged is None or not os.path.samestat(temp_info,staged):raise ValueError("Upgrade temporary file identity changed")
         expected=hashlib.sha256(content).digest()
@@ -64,6 +80,7 @@ def atomic_write(destination,content):
         final_stage=_destination_info(temp)
         if final_stage is None or not os.path.samestat(opened,final_stage) or (opened.st_size,opened.st_mtime_ns)!=(final_stage.st_size,final_stage.st_mtime_ns):
             raise ValueError("Upgrade temporary file changed before replacement")
+        _check_ancestors(ancestors)
         temp.replace(destination)
     except BaseException as error:
         failure=error
@@ -73,6 +90,7 @@ def atomic_write(destination,content):
             try:
                 if not os.path.samestat(parent_info,_directory_info(parent)):
                     raise ValueError("Upgrade parent directory identity changed; temporary file retained")
+                _check_ancestors(ancestors)
                 staged=_destination_info(temp)
                 if staged is not None:
                     if temp_info is None or not os.path.samestat(temp_info,staged):
