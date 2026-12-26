@@ -1,10 +1,12 @@
-from sqlalchemy import update,inspect
+from sqlalchemy import update,inspect,Integer
 def versioned_update(session,model,identity,expected,values,*,allowed,version="version"):
     mapper=inspect(model)
     if len(mapper.primary_key)!=1 or version not in mapper.column_attrs:raise ValueError("Single key and mapped version required")
+    version_columns=mapper.column_attrs[version].columns
+    if len(version_columns)!=1 or not isinstance(version_columns[0].type,Integer) or version_columns[0].primary_key:raise ValueError("Invalid version column")
     pk=mapper.primary_key[0]
     pk_name=mapper.get_property_by_column(pk).key
-    if type(expected) is not int or expected<0 or not values or not set(values)<=set(allowed) or set(values)&{pk_name,version} or not set(values)<=set(mapper.column_attrs.keys()):raise ValueError("Invalid update")
+    if identity is None or type(expected) is not int or not 0<=expected<2**63-1 or not isinstance(values,dict) or not values or not set(values)<=set(allowed) or set(values)&{pk_name,version} or not set(values)<=set(mapper.column_attrs.keys()):raise ValueError("Invalid update")
     stmt=update(model).where(pk==identity,getattr(model,version)==expected).values(**values,**{version:expected+1})
     return session.execute(stmt).rowcount==1
 
@@ -15,6 +17,8 @@ def version_contract(model,allowed,version="version"):
     mapper=inspect(model)
     if len(mapper.primary_key)!=1 or version not in mapper.column_attrs:
         raise ValueError("Single primary key and version column required")
+    version_columns=mapper.column_attrs[version].columns
+    if len(version_columns)!=1 or not isinstance(version_columns[0].type,Integer) or version_columns[0].primary_key:raise ValueError("Invalid version column")
     if not isinstance(allowed,(list,tuple,set,frozenset)) or not allowed or len(allowed)>100 or any(not isinstance(v,str) for v in allowed):
         raise ValueError("Invalid field allowlist")
     key=mapper.get_property_by_column(mapper.primary_key[0]).key
@@ -26,7 +30,8 @@ def version_update_entry(model,identity,expected,values,*,allowed,version="versi
     policy=version_contract(model,allowed,version)
     if identity is None or type(expected) is not int or not 0<=expected<2**63-1 or not isinstance(values,dict) or not values or not values.keys()<=set(policy["allowed"]):
         raise ValueError("Invalid versioned update")
-    return {"identity":identity,"expected":expected,"values":dict(values)}
+    from copy import deepcopy
+    return {"identity":deepcopy(identity),"expected":expected,"values":deepcopy(values)}
 
 def version_update_required(session,model,identity,expected,values,*,allowed,version="version"):
     row=version_update_entry(model,identity,expected,values,allowed=allowed,version=version)
@@ -63,8 +68,9 @@ def version_batch_apply(session,model,entries,*,allowed,version="version",maximu
 
 def version_batch_authorized(session,model,entries,*,actor,authorize,allowed,version="version",maximum=100):
     from .orm_tools import sync_call
+    from copy import deepcopy
     rows=version_batch_plan(model,entries,allowed=allowed,version=version,maximum=maximum)
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["identity"],dict(r["values"])) is not True for r in rows):raise PermissionError("Update denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,deepcopy(r["identity"]),deepcopy(r["values"])) is not True for r in rows):raise PermissionError("Update denied")
     return version_batch_apply(session,model,rows,allowed=allowed,version=version,maximum=maximum)
 
 def version_batch_transaction(db,model,entries,**options):
