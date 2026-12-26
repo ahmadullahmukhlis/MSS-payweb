@@ -400,3 +400,16 @@ def test_preflight_detects_new_storage_ancestor(tmp_path,monkeypatch):
         check_upgrade_space(tmp_path,"frontend",{folder/"asset.js":b"new"})
     assert folder.is_dir()
     assert not (folder/"asset.js").exists()
+
+
+def test_preflight_rejects_hardlinked_backup_ignore(tmp_path):
+    import os
+    from pyweb.upgrade_backups import backup_directory
+    directory=backup_directory(tmp_path,"backend",create=True)
+    original=tmp_path/"original-ignore"
+    original.write_bytes(b"keep")
+    try:os.link(original,directory.parent/".gitignore")
+    except (OSError,NotImplementedError):pytest.skip("Hardlinks unavailable")
+    with pytest.raises(ValueError,match="Invalid backup ignore file"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert original.read_bytes()==b"keep"
