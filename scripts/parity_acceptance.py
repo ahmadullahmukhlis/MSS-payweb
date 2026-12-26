@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 
 STATUSES=("unassessed","gap","implemented-unverified","submitted-unverified","verified")
@@ -15,6 +16,8 @@ def validate(ledger):
         raise ValueError("Invalid acceptance inventory")
     if not isinstance(ledger.get("target"),str) or not ledger["target"].strip():
         raise ValueError("Explicit comparison target required")
+    if type(ledger["schema_version"]) is not int:
+        raise ValueError("Invalid schema version")
     seen=set()
     for item in ledger["items"]:
         if not isinstance(item,dict) or not isinstance(item.get("id"),str) or not ID.fullmatch(item["id"]) or item["id"] in seen:
@@ -31,10 +34,37 @@ def validate(ledger):
                 raise ValueError("Verified criteria require commit, CI run and check evidence")
     return ledger
 
-def summary(ledger,group=None):
+def select_items(ledger, *, group=None, kind=None, statuses=(), ids=()):
+    """Select acceptance criteria without changing the original ledger."""
     validate(ledger)
-    items=[x for x in ledger["items"] if group is None or x["group"]==group]
-    if not items:raise ValueError("Unknown acceptance group")
+    if kind is not None and kind not in ("core", "package"):
+        raise ValueError("Unknown criterion kind")
+    if set(statuses) - set(STATUSES):
+        raise ValueError("Unknown criterion status")
+    known = {item["id"] for item in ledger["items"]}
+    if set(ids) - known:
+        raise ValueError("Unknown criterion identity")
+    if group is not None and group not in {item["group"] for item in ledger["items"]}:
+        raise ValueError("Unknown acceptance group")
+    return [item for item in ledger["items"] if
+            (group is None or item["group"] == group) and
+            (kind is None or item["kind"] == kind) and
+            (not statuses or item["status"] in statuses) and
+            (not ids or item["id"] in ids)]
+
+def evidence_issues(ledger, repository):
+    """Check that claimed verification runs belong to the intended repository."""
+    validate(ledger)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise ValueError("Expected owner/repository")
+    prefix = "/" + repository.casefold() + "/actions/runs/"
+    return [{"id": item["id"], "reason": "verification run belongs to another repository"}
+            for item in ledger["items"] if item["status"] == "verified" and
+            not urlsplit(item["verification"]["run"]).path.casefold().startswith(prefix)]
+
+def summary(ledger,group=None, *, kind=None, statuses=(), ids=()):
+    items=select_items(ledger, group=group, kind=kind, statuses=statuses, ids=ids)
+    if not items:raise ValueError("No matching acceptance criteria")
     counts=Counter(x["status"] for x in items)
     return {"target":ledger["target"],"criteria":len(items),"verified":counts["verified"],
             "remaining_acceptance":len(items)-counts["verified"],"states":{s:counts[s] for s in STATUSES},
@@ -44,10 +74,24 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory",type=Path,default=Path(__file__).resolve().parents[1]/"docs/PARITY-ACCEPTANCE.json")
     parser.add_argument("--group")
+    parser.add_argument("--kind", choices=("core", "package"))
+    parser.add_argument("--status", action="append", choices=STATUSES, default=[])
+    parser.add_argument("--id", action="append", default=[])
+    parser.add_argument("--list", action="store_true", help="Include matching criteria")
+    parser.add_argument("--repository", help="Reject verification evidence from another repository")
     parser.add_argument("--require-complete",action="store_true")
     args=parser.parse_args(argv)
-    result=summary(json.loads(args.inventory.read_text(encoding="utf-8")),args.group)
+    try:
+        ledger=json.loads(args.inventory.read_text(encoding="utf-8"))
+        filters=dict(group=args.group, kind=args.kind, statuses=args.status, ids=args.id)
+        result=summary(ledger, **filters)
+        if args.list:
+            result["items"]=select_items(ledger, **filters)
+        if args.repository:
+            result["evidence_issues"]=evidence_issues(ledger, args.repository)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     print(json.dumps(result,indent=2))
-    return int(args.require_complete and result["remaining_acceptance"]!=0)
+    return int(bool(result.get("evidence_issues")) or (args.require_complete and result["remaining_acceptance"]!=0))
 
 if __name__=="__main__":raise SystemExit(main())
