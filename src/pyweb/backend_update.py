@@ -112,7 +112,8 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     main = root / "main.py"
     if main.is_symlink() or not main.is_file():
         raise ValueError("Expected generated main.py")
-    original = main.read_text(encoding="utf-8")
+    original_bytes = main.read_bytes()
+    original = original_bytes.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
     tree = ast.parse(original)
     updated = None
     if not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -153,27 +154,49 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     if updated is not None:planned[main]=updated.encode("utf-8")
     check_upgrade_space(root,"backend",planned,extra_backups=(main,))
     backup = create_backup(root,"backend")
+    if main.read_bytes()!=original_bytes:raise ValueError("main.py changed during upgrade planning")
     copy2(main, backup / "main.py")
-    created = []
+    if (backup / "main.py").read_bytes()!=original_bytes:raise ValueError("main.py changed during snapshot creation")
+    created = {}
     main_written = False
     try:
         record_upgrade_changes(backup,root,planned)
         for migration in migrations:
             # Exclusive creation protects a concurrently added custom migration.
-            with migration[0].open("xb") as stream:
-                created.append(migration[0])
-                stream.write(migration[1])
+            path,content=migration
+            if any(part.is_symlink() for part in (path,*path.parents) if part!=root and part.is_relative_to(root)):
+                raise ValueError("Symlinked migration path")
+            with path.open("xb") as stream:
+                created[path]=None
+                stream.write(content)
+            created[path]=content
         if updated is not None:
             if main.read_bytes()!=(backup / "main.py").read_bytes():
                 raise ValueError("main.py changed during upgrade")
             atomic_write(main,updated.encode("utf-8"))
             main_written = True
         complete_backup(backup)
-    except BaseException:
+    except BaseException as error:
+        failures=[]
         if main_written:
-            atomic_write(main,(backup / "main.py").read_bytes())
-        for path in created:
-            path.unlink(missing_ok=True)
+            try:
+                if main.is_symlink() or not main.is_file() or main.read_bytes()!=planned[main]:
+                    raise ValueError("main.py changed after upgrade write")
+                atomic_write(main,(backup / "main.py").read_bytes())
+            except (OSError,ValueError) as rollback_error:
+                failures.append("main.py: "+str(rollback_error))
+        for path,content in reversed(list(created.items())):
+            try:
+                if any(part.is_symlink() for part in (path,*path.parents) if part!=root and part.is_relative_to(root)):
+                    raise ValueError("Symlinked migration rollback path")
+                if not path.exists():continue
+                if content is None or not path.is_file() or path.read_bytes()!=content:
+                    raise ValueError("Migration changed or write incomplete; review manually")
+                path.unlink()
+            except (OSError,ValueError) as rollback_error:
+                failures.append(str(path.relative_to(root))+": "+str(rollback_error))
+        if failures:
+            raise ValueError("Backend rollback requires manual recovery; snapshot "+str(backup)+"; "+"; ".join(failures)) from error
         raise
     result["backup"] = str(backup)
     result.update(apply_upgrade_retention(root,"backend",backup,keep))
