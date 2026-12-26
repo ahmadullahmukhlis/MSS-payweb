@@ -155,3 +155,22 @@ def expiry_read_inventory(windows,now,*,allow_stale=True):
     expiry_inventory(windows,now)
     if type(allow_stale) is not bool: raise ValueError('Invalid stale policy')
     return {k:v.read_policy(now,allow_stale=allow_stale) for k,v in windows.items()}
+
+
+def expiry_refresh_schedule(windows, now, *, lead=timedelta(0), limit=100):
+    """Select due keys by urgency without refreshing or changing entries."""
+    if not isinstance(now,datetime) or now.utcoffset() is None:
+        raise ValueError("Aware clock required")
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("Invalid refresh limit")
+    if not isinstance(lead,timedelta) or lead < timedelta(0):
+        raise ValueError("Invalid refresh lead")
+    states = expiry_inventory(windows,now)
+    priority = {"expired":0,"stale":1,"fresh":2}
+    due = [(key,window) for key,window in windows.items()
+           if expiry_refresh_due(window,now,lead=lead)]
+    due.sort(key=lambda item:(priority[states[item[0]]],item[1].expires_at,item[1].fresh_until))
+    rows = tuple({"key":key,"state":states[key],"refresh_at":expiry_refresh_at(window,lead=lead),
+                  "expires_at":window.expires_at,"ttl_seconds":expiry_ttl_seconds(window,now)}
+                 for key,window in due[:limit])
+    return {"selected":rows,"due":len(due),"deferred":len(due)-len(rows)}
