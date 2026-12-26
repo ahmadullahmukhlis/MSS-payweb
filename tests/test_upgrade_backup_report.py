@@ -98,3 +98,17 @@ def test_report_counts_redirected_snapshot_as_unknown_storage(tmp_path,monkeypat
     assert report["backup_budget"]["passed"] is False
     assert report["healthy"] is False
     assert snapshot.exists()
+
+
+def test_report_flags_non_directory_managed_entry(tmp_path):
+    from pyweb.upgrade_backups import backup_directory
+    directory=backup_directory(tmp_path,"backend",create=True)
+    invalid=directory/"backend-backup-invalid"
+    invalid.write_bytes(b"not a snapshot")
+    report=backup_report(tmp_path,"backend",verify=True,max_backup_bytes=1000000)
+    row=report["backups"][0]
+    assert row["name"]==invalid.name
+    assert row["integrity"]=="error"
+    assert row["bytes"] is None
+    assert report["backup_budget"]["passed"] is False
+    assert invalid.read_bytes()==b"not a snapshot"
