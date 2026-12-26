@@ -1347,3 +1347,58 @@ class EloquentModel(Model):
     def optimistic_require_version(cls, identity, expected_version, *, session=None, **options):
         from .orm_optimistic_update import optimistic_require_version
         return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
+
+    @classmethod
+    def require_record(cls, identity, *, session=None):
+        from .orm_scoped_existence_contract import require_record
+        return require_record(cls.query(session), identity)
+
+    @classmethod
+    def scope_identity(cls, identity, *, session=None):
+        from .orm_scoped_existence_contract import scope_identity
+        return scope_identity(cls.query(session), identity)
+
+    @classmethod
+    def scope_identity_set(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_identity_set
+        return scope_identity_set(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_key_select(cls, *, session=None):
+        from .orm_scoped_existence_contract import scope_key_select
+        return scope_key_select(cls.query(session))
+
+    @classmethod
+    def scope_lookup_many(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_lookup_many
+        return scope_lookup_many(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_find_ordered(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_find_ordered
+        return scope_find_ordered(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_require_many(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_require_many
+        return scope_require_many(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_missing(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_missing
+        return scope_missing(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_contains_all(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_contains_all
+        return scope_contains_all(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_contains_any(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_contains_any
+        return scope_contains_any(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_project_many(cls, identities, fields, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_project_many
+        return scope_project_many(cls.query(session), identities, fields, limit=limit)
