@@ -174,6 +174,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if free<needed:
             raise InsufficientUpgradeSpace(entry["path"],needed,free,{**entry["breakdown"],"reserve_bytes":reserve})
         report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"],"breakdown":{**entry["breakdown"],"reserve_bytes":reserve},"headroom_bytes":free-needed})
+    for directory in missing_directories:
+        checked(directory)
+        if directory.exists():raise ValueError("Upgrade storage directory appeared during estimation")
     for directory,device in storage_devices.items():
         checked(directory)
         info=directory.lstat()
