@@ -11,7 +11,8 @@ _METHODS = _SAFE | {"POST", "PUT", "PATCH", "DELETE"}
 
 async def retry_request(service, method, path, *, policy=None, params=None,
                         json=None, content=None, idempotency_key=None,
-                        max_body=1048576, max_wait=30, deadline_seconds=60):
+                        max_body=1048576, max_wait=30, deadline_seconds=60,
+                        transport_errors=False, jitter=None):
     """Return the final response, retrying only an explicitly replayable request.
 
     For mutations, callers must configure the retry method and supply an
@@ -62,4 +63,5 @@ async def retry_request(service, method, path, *, policy=None, params=None,
     async def send():
         return await scoped.request(method, path, params=params, content=content)
     return await policy.execute_async(method, send, max_wait=max_wait,
-                                      deadline_seconds=deadline_seconds)
+                                      deadline_seconds=deadline_seconds, transport_errors=transport_errors,
+                                      jitter=jitter)
