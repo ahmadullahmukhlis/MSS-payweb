@@ -234,3 +234,43 @@ def window_monotonic(items,size,*,strict=False,**options):
 
 def window_changes(items,size,**options):
     return window_transform(items,size,lambda row:sum(a!=b for a,b in zip(row,row[1:])),**options)
+
+def session_windows(items, timestamp, *, gap, maximum_items=100000, maximum_window=10000):
+    """Yield chronological event sessions separated by an inactivity gap.
+
+    Timestamps are finite numeric values in a common unit. Events separated
+    by exactly gap remain in the same session. Input is consumed once.
+    """
+    from math import isfinite
+    from .orm_tools import sync_call
+    if not callable(timestamp):
+        raise TypeError("Expected timestamp callback")
+    if type(gap) not in (int, float) or not isfinite(gap) or gap < 0:
+        raise ValueError("Invalid session gap")
+    if type(maximum_items) is not int or not 1 <= maximum_items <= 1000000:
+        raise ValueError("Invalid event budget")
+    if type(maximum_window) is not int or not 1 <= maximum_window <= 100000:
+        raise ValueError("Invalid session budget")
+    group = []
+    start = previous = None
+    for index, item in enumerate(items, 1):
+        if index > maximum_items:
+            raise ValueError("Event budget exceeded")
+        current = sync_call(timestamp, item)
+        if type(current) not in (int, float) or not isfinite(current):
+            raise ValueError("Invalid event timestamp")
+        if previous is not None and current < previous:
+            raise ValueError("Events must be chronological")
+        if group and current - previous > gap:
+            yield {"start": start, "end": previous, "duration": previous - start,
+                   "count": len(group), "items": tuple(group)}
+            group = []
+        if not group:
+            start = current
+        if len(group) >= maximum_window:
+            raise ValueError("Session event budget exceeded")
+        group.append(item)
+        previous = current
+    if group:
+        yield {"start": start, "end": previous, "duration": previous - start,
+               "count": len(group), "items": tuple(group)}
