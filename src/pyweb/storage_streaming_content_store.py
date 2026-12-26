@@ -24,7 +24,7 @@ class StreamingContentStore:
     def path(self,digest):return self.paths.path(digest)
 
     @contextmanager
-    def _stage(self,chunks,*,expected=None,size=None):
+    def _stage(self,chunks,*,expected=None,size=None,trusted=False):
         if expected is not None:self.path(expected)
         if size is not None and (type(size) is not int or not 0<=size<=self.max_bytes):
             raise ValueError("Invalid expected size")
@@ -33,7 +33,7 @@ class StreamingContentStore:
             iterator=iter(chunks)
             try:
                 for count,chunk in enumerate(iterator,1):
-                    if count>self.max_chunks:raise ValueError("Chunk budget exceeded")
+                    if not trusted and count>self.max_chunks:raise ValueError("Chunk budget exceeded")
                     if type(chunk) is not bytes:raise TypeError("Expected bytes")
                     total+=len(chunk)
                     if total>self.max_bytes or size is not None and total>size:raise ValueError("Content exceeds budget")
@@ -50,6 +50,9 @@ class StreamingContentStore:
 
     def put(self,chunks,*,expected=None,size=None):
         with self._stage(chunks,expected=expected,size=size) as (stream,meta):
+            return self._publish(stream,meta)
+
+    def _publish(self,stream,meta):
             try:
                 self.disk.put_stream(meta["path"],checked_chunks(stream,max_bytes=meta["bytes"]),
                                      max_bytes=meta["bytes"],overwrite=False)
@@ -63,7 +66,7 @@ class StreamingContentStore:
     def open_verified(self,digest,*,size=None):
         path=self.path(digest)
         with self.disk.open_read(path) as source:
-            with self._stage(checked_chunks(source,max_bytes=self.max_bytes),expected=digest,size=size) as result:
+            with self._stage(checked_chunks(source,max_bytes=self.max_bytes),expected=digest,size=size,trusted=True) as result:
                 yield result
 
     def verify(self,digest,*,size=None):
@@ -72,7 +75,8 @@ class StreamingContentStore:
     def copy_to(self,digest,target,*,size=None):
         if not isinstance(target,StreamingContentStore):raise TypeError("Expected content store")
         with self.open_verified(digest,size=size) as (stream,meta):
-            return target.put(checked_chunks(stream,max_bytes=meta["bytes"]),expected=digest,size=meta["bytes"])
+            if meta["bytes"]>target.max_bytes:raise ValueError("Content exceeds target budget")
+            return target._publish(stream,{**meta,"path":target.path(digest)})
 
     def put_authorized(self,chunks,*,actor,authorize,expected,size=None):
         self.path(expected)
@@ -86,3 +90,47 @@ class StreamingContentStore:
         if actor is None or not callable(authorize) or sync_call(authorize,actor,"read",digest) is not True:
             raise PermissionError("Content read denied")
         with self.open_verified(digest,size=size) as result:yield result
+
+    def manifest_validate(self,manifest,*,max_total=1073741824):
+        return self.paths.manifest_validate(manifest,max_total=max_total)
+
+    def exists(self,digest,*,size=None):
+        """Missing only; a corrupt or inaccessible object is an error."""
+        try:self.verify(digest,size=size)
+        except FileNotFoundError:return False
+        return True
+
+    def manifest_report(self,manifest,*,max_total=1073741824):
+        rows=self.manifest_validate(manifest,max_total=max_total)
+        missing=tuple(k for k,v in rows.items() if not self.exists(k,size=v))
+        return {"objects":len(rows),"bytes":sum(rows.values()),"missing":missing,
+                "missing_bytes":sum(rows[k] for k in missing)}
+
+    def manifest_require_complete(self,manifest,*,max_total=1073741824):
+        report=self.manifest_report(manifest,max_total=max_total)
+        if report["missing"]:raise FileNotFoundError("Manifest incomplete")
+        return report
+
+    def manifest_copy(self,manifest,target,*,max_total=1073741824):
+        """Preflight both manifests. Copy each object atomically, not the batch."""
+        if not isinstance(target,StreamingContentStore):raise TypeError("Expected content store")
+        rows=self.manifest_validate(manifest,max_total=max_total)
+        target.manifest_validate(rows,max_total=max_total)
+        self.manifest_require_complete(rows,max_total=max_total)
+        return {k:self.copy_to(k,target,size=v) for k,v in rows.items()}
+
+    def manifest_copy_authorized(self,manifest,target,*,actor,authorize,max_total=1073741824):
+        rows=self.manifest_validate(manifest,max_total=max_total)
+        if actor is None or not callable(authorize):raise PermissionError("Transfer denied")
+        for digest in rows:
+            for action in ("read","write"):
+                if sync_call(authorize,actor,action,digest) is not True:raise PermissionError("Transfer denied")
+        return self.manifest_copy(rows,target,max_total=max_total)
+
+    @contextmanager
+    def chunks_verified(self,digest,*,size=None,chunk_size=65536):
+        if type(chunk_size) is not int or not 1<=chunk_size<=1048576:raise ValueError("Invalid chunk size")
+        with self.open_verified(digest,size=size) as (stream,meta):
+            chunks=checked_chunks(stream,max_bytes=meta["bytes"],chunk_size=chunk_size)
+            try:yield chunks,meta
+            finally:chunks.close()
