@@ -29,21 +29,22 @@ def stateful_dependency(auth,tokens,*,origins,abilities,authorize):
         headers=request.headers.getlist("authorization")
         # An invalid Authorization header must never fall back to a session.
         if headers:
+            if len(headers)!=1:raise HTTPException(401,"Ambiguous authorization",headers={"Cache-Control":"no-store","WWW-Authenticate":"Bearer"})
             user=bearer(request)
         else:
             origin=request.headers.getlist("origin")
-            if len(origin)>1 or (origin and origin[0] not in allowed):raise HTTPException(403,"Origin denied")
+            if len(origin)>1 or (origin and origin[0] not in allowed):raise HTTPException(403,"Origin denied",headers={"Cache-Control":"no-store"})
             fetch_site=request.headers.getlist("sec-fetch-site")
             if len(fetch_site)>1 or (fetch_site and fetch_site[0] not in ("same-origin","same-site")):
-                raise HTTPException(403,"Origin denied")
+                raise HTTPException(403,"Origin denied",headers={"Cache-Control":"no-store"})
             if request.method not in ("GET","HEAD","OPTIONS") and len(request.headers.getlist("x-csrf-token"))>1:
-                raise HTTPException(403,"Ambiguous CSRF token")
-            if request.method not in ("GET","HEAD","OPTIONS") and not origin:raise HTTPException(403,"Origin required")
+                raise HTTPException(403,"Ambiguous CSRF token",headers={"Cache-Control":"no-store"})
+            if request.method not in ("GET","HEAD","OPTIONS") and not origin:raise HTTPException(403,"Origin required",headers={"Cache-Control":"no-store"})
             uid=auth.sessions.current(request)
             with auth.db.transaction() as s:
                 row=s.get(User,uid)
-                if row is None:raise HTTPException(401,"Invalid session")
+                if row is None:raise HTTPException(401,"Invalid session",headers={"Cache-Control":"no-store"})
                 user={"id":row.id,"email":row.email}
-        if user is None or sync_call(authorize,user,wanted) is not True:raise HTTPException(403,"Access denied")
+        if user is None or sync_call(authorize,user,wanted) is not True:raise HTTPException(403,"Access denied",headers={"Cache-Control":"no-store"})
         return user
     return dependency
