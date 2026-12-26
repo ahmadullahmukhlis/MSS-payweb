@@ -125,3 +125,33 @@ def xml_response(element, limits=XmlLimits()):
     parse_xml(raw, limits)
     return Response(raw, media_type="application/xml", headers={
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def xml_authorized_dependency(current_user,authorize,*,limits=XmlLimits(),seconds=10):
+    """Authorize before reading XML and bound the duration of body intake."""
+    import asyncio
+    import math
+    from inspect import isawaitable,iscoroutinefunction
+    from fastapi import Depends
+    from starlette.concurrency import run_in_threadpool
+    if not callable(current_user) or not callable(authorize) or not isinstance(limits,XmlLimits):
+        raise TypeError("Invalid XML policy")
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=120:
+        raise ValueError("Invalid deadline")
+    private={"Cache-Control":"no-store"}
+    async def dependency(request:Request,user=Depends(current_user)):
+        if user is None:raise HTTPException(403,"Forbidden",headers=private)
+        if iscoroutinefunction(authorize):decision=await authorize(user,request)
+        else:
+            decision=await run_in_threadpool(authorize,user,request)
+            if isawaitable(decision):decision=await decision
+        if decision is not True:raise HTTPException(403,"Forbidden",headers=private)
+        timer=asyncio.timeout(seconds)
+        try:
+            async with timer:return await xml_request(request,limits)
+        except TimeoutError:
+            if timer.expired():raise HTTPException(408,"XML intake timed out",headers=private) from None
+            raise
+        except HTTPException as exc:
+            raise HTTPException(exc.status_code,exc.detail,headers={**(exc.headers or {}),**private}) from None
+    return dependency
