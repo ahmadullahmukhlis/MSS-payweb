@@ -1,0 +1,81 @@
+import {el,action} from '../../core/dom.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+const roleNames=['owner','admin','member'];
+const id=value=>Number.isSafeInteger(value)&&value>0;
+export function validateRoster(page,after=0){
+ if(!page||!Array.isArray(page.members)||page.members.length>100||page.members.some(row=>!row||!id(row.user_id)||row.user_id<=after||!roleNames.includes(row.role))||new Set(page.members.map(row=>row.user_id)).size!==page.members.length|| (page.next_after!==null&&(!id(page.next_after)||page.next_after!==page.members.at(-1)?.user_id)))throw Error('Invalid roster page');
+ return page;
+}
+export function validateInvitePage(page,after=''){
+ if(!page||!Array.isArray(page.invitations)||page.invitations.length>100||page.invitations.some(row=>!row||typeof row.email!=='string'||row.email.length>254||row.email<=after||!['member','admin'].includes(row.role)||!Number.isSafeInteger(row.expires)||row.expires<0)||new Set(page.invitations.map(row=>row.email)).size!==page.invitations.length||(page.next_after!==null&&page.next_after!==page.invitations.at(-1)?.email))throw Error('Invalid invitation page');
+ return page;
+}
+export function teamContextPanel(getToken,team,user){
+ const host=el('section');host.className='mss-settings-card';host.hidden=true;
+ const status=el('p');status.setAttribute('role','status');
+ const context=el('div'),members=el('div'),invites=el('div');
+ host.append(el('h2','Team context and roster'),status,context,members,invites);
+ let epoch=0,controller=null,busy=false,role='all',memberAfter=0,inviteAfter='';
+ const root='/account/team-roster/'+team.id;
+ async function call(path,method='GET',data,signal){
+  const token=getToken();if(!token)throw Error('Authentication required');
+  const headers=requestHeaders(data,token);
+  if(!['GET','HEAD'].includes(method)&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));
+  return unwrapResponse(await fetch('/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ }
+ function lock(value){busy=value;host.setAttribute('aria-busy',String(value));context.inert=value;members.inert=value;invites.inert=value;}
+ async function refresh(){
+  const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  lock(true);
+  try{
+   const memberPath=root+'/members'+(role==='all'?'':'/by-role')+'?'+new URLSearchParams({after:String(memberAfter),limit:'20',...(role==='all'?{}:{role})});
+   const [active,report,page]=await Promise.all([call('/account/active-team','GET',undefined,signal),call(root+'/members/report','GET',undefined,signal),call(memberPath,'GET',undefined,signal)]);
+   validateRoster(page,memberAfter);
+   if(!report.counts||roleNames.some(key=>!Number.isSafeInteger(report.counts[key])||report.counts[key]<0)||report.total!==roleNames.reduce((n,key)=>n+report.counts[key],0))throw Error('Invalid roster counts');
+   if(active.team!==null&&(!id(active.team?.id)||typeof active.team.name!=='string'||!roleNames.includes(active.team.role)))throw Error('Invalid active team');
+   let invitationPage=null,counts=null;
+   if(team.owner_id===user.id){
+    [invitationPage,counts]=await Promise.all([call(root+'/invitations?'+new URLSearchParams({limit:'20',...(inviteAfter?{after:inviteAfter}:{})}),'GET',undefined,signal),call(root+'/invitations/counts','GET',undefined,signal)]);
+    validateInvitePage(invitationPage,inviteAfter);
+    if(!counts||['active','expired'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0))throw Error('Invalid invitation counts');
+   }
+   if(generation!==epoch||!host.isConnected)return;
+   host.hidden=false;status.textContent='';render(active,report,page,invitationPage,counts);
+  }catch(error){if(generation!==epoch||signal.aborted||!host.isConnected)return;if(error.status===404){host.hidden=true;return;}host.hidden=false;status.textContent=error.message;context.replaceChildren(action('Retry',refresh));members.replaceChildren();invites.replaceChildren();}
+  finally{if(generation===epoch)lock(false);}
+ }
+ async function mutate(path,method,data){
+  if(busy||!host.isConnected)return;lock(true);const generation=epoch;
+  try{await call(path,method,data);if(generation===epoch&&host.isConnected)await refresh();}
+  catch(error){if(generation===epoch&&host.isConnected)status.textContent=error.message;}
+  finally{if(generation===epoch)lock(false);}
+ }
+ function render(active,report,page,invitationPage,counts){
+  const current=active.team?.id===team.id;
+  context.replaceChildren(el('p',active.team?'Active team: '+active.team.name+' ('+active.team.role+')':'No active team selected'),current?action('Clear active team',()=>mutate('/account/active-team','DELETE')):action('Make this team active',()=>mutate('/account/active-team','PUT',{team_id:team.id})),action('Refresh',refresh));
+  const filter=el('select');filter.setAttribute('aria-label','Roster role');
+  for(const value of ['all',...roleNames]){const option=el('option',value);option.value=value;filter.append(option);}
+  filter.value=role;filter.onchange=()=>{role=filter.value;memberAfter=0;refresh();};
+  const list=el('ul');
+  if(role==='all'&&memberAfter===0&&id(page.owner_id))list.append(el('li','User '+page.owner_id+' — owner'));
+  for(const row of page.members)list.append(el('li','User '+row.user_id+' — '+row.role));
+  if(!list.childElementCount)list.append(el('li','No matching members'));
+  members.replaceChildren(el('h3','Roster overview'),el('p','Total: '+report.total+' · Owners: '+report.counts.owner+' · Administrators: '+report.counts.admin+' · Members: '+report.counts.member),filter,list);
+  if(memberAfter)members.append(action('First member page',()=>{memberAfter=0;refresh();}));
+  if(page.next_after)members.append(action('Next member page',()=>{memberAfter=page.next_after;refresh();}));
+  invites.replaceChildren();
+  if(invitationPage){
+   const list=el('ul');
+   for(const row of invitationPage.invitations){
+    const item=el('li');item.append(el('span',row.email+' · '+row.role+' · Expires '+new Date(row.expires*1000).toLocaleString()),action('Revoke',()=>{if(window.confirm('Revoke this invitation?'))mutate('/teams/'+team.id+'/invitations','DELETE',{email:row.email,role:row.role});}));list.append(item);
+   }
+   if(!list.childElementCount)list.append(el('li','No pending invitations'));
+   invites.append(el('h3','Pending invitations'),el('p','Active: '+counts.active+' · Expired: '+counts.expired),list);
+   if(inviteAfter)invites.append(action('First invitation page',()=>{inviteAfter='';refresh();}));
+   if(invitationPage.next_after)invites.append(action('Next invitation page',()=>{inviteAfter=invitationPage.next_after;refresh();}));
+  }
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});refresh();}});
+ return host;
+}

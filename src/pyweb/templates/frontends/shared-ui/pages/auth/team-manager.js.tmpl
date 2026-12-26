@@ -1,3 +1,4 @@
+import {teamContextPanel} from './team-context-panel.js';
 import {recordEditor} from '../../core/record-editor.js';
 import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
@@ -37,6 +38,7 @@ export function teamManager(getToken,user){
    const path='/'+selected;const [team,members]=await Promise.all([call('GET',path),call('GET',path+'/members')]);if(epoch!==generation||!box.isConnected)return;
    const owner=team.owner_id===user.id;const list=table(['User ID','Role','Actions']);
    for(const member of members){const row=list.rows.insertRow();row.insertCell().textContent=String(member.user_id);row.insertCell().textContent=member.role;const cell=row.insertCell();if(owner&&member.role!=='owner'){cell.append(form([role],'Update role',data=>call('PATCH',path+'/members/'+member.user_id,data),{role:member.role}),action('Remove',mutation('Remove this team member?',()=>call('DELETE',path+'/members/'+member.user_id))));}}
+   body.append(teamContextPanel(getToken,team,user));
    body.append(section(team.name+' — Members',el('p',owner?'Owner':'Member'),list.wrap));
    if(owner){
     body.append(section('Invitations',form([email,role],'Send invitation',data=>call('POST',path+'/invitations',data)),form([email],'Revoke invitation',data=>call('DELETE',path+'/invitations',data))));
