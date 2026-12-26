@@ -1945,6 +1945,51 @@ class EloquentModel(Model):
         return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
 
     @classmethod
+    def distinct_count_by(cls, fields, *, include_null=False, session=None):
+        from .orm_query_distinct_count import distinct_count_by
+        return distinct_count_by(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
+    def distinct_frequencies(cls, fields, *, include_null=False, minimum=1, limit=100, session=None):
+        from .orm_query_distinct_count import distinct_frequencies
+        return distinct_frequencies(cls.query(session), fields, include_null=include_null, minimum=minimum, limit=limit)
+
+    @classmethod
+    def duplicate_groups(cls, fields, *, include_null=False, limit=100, session=None):
+        from .orm_query_distinct_count import duplicate_groups
+        return duplicate_groups(cls.query(session), fields, include_null=include_null, limit=limit)
+
+    @classmethod
+    def distinct_has_duplicates(cls, fields, *, include_null=False, session=None):
+        from .orm_query_distinct_count import distinct_has_duplicates
+        return distinct_has_duplicates(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
+    def distinct_require_unique(cls, fields, *, include_null=False, session=None):
+        from .orm_query_distinct_count import distinct_require_unique
+        return distinct_require_unique(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
+    def distinct_frequency_total(cls, fields, *, include_null=False, session=None):
+        from .orm_query_distinct_count import distinct_frequency_total
+        return distinct_frequency_total(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
+    def distinct_most_common(cls, fields, *, include_null=False, limit=10, session=None):
+        from .orm_query_distinct_count import distinct_most_common
+        return distinct_most_common(cls.query(session), fields, include_null=include_null, limit=limit)
+
+    @classmethod
+    def distinct_singletons(cls, fields, *, include_null=False, limit=100, session=None):
+        from .orm_query_distinct_count import distinct_singletons
+        return distinct_singletons(cls.query(session), fields, include_null=include_null, limit=limit)
+
+    @classmethod
+    def distinct_frequency_coverage(cls, fields, *, include_null=False, session=None):
+        from .orm_query_distinct_count import distinct_frequency_coverage
+        return distinct_frequency_coverage(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
     def conditional_counts(cls, conditions, *, session=None):
         from .orm_query_conditional_aggregate import conditional_counts
         return conditional_counts(cls.query(session), conditions)
