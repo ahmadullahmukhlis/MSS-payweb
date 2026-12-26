@@ -637,6 +637,9 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
             if summary["verified"]<min_verified:
                 issues.append({"kind":category,"name":None,"reason":"insufficient-verified-backups","required":min_verified,"actual":summary["verified"]})
     if max_age_hours is not None:
+        for row in rows:
+            if row["integrity"]=="verified" and row.get("age_hours",0)<0:
+                issues.append({"kind":row["kind"],"name":row["name"],"reason":"future-completion-timestamp","age_hours":row["age_hours"]})
         for category,summary in summaries.items():
             ages=[row["age_hours"] for row in rows if row["kind"]==category and row["integrity"]=="verified" and 0<=row.get("age_hours",-1)]
             newest=min(ages,default=None)
