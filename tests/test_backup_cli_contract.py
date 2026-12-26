@@ -85,3 +85,11 @@ def test_interrupted_summary_cli(tmp_path):
     assert "Recovery files: 1" in result.stdout
     assert "Missing or invalid original copies: 1" in result.stdout
     assert live.read_bytes()==b"value=1"
+
+
+def test_report_prints_recovery_error(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    (backup/".mss-changes.json").write_text("invalid")
+    result=invoke(tmp_path,"backup:report","--kind","backend","--inspect-incomplete")
+    assert result.returncode==0,result.stderr
+    assert "Recovery error: Invalid change inventory" in result.stdout
