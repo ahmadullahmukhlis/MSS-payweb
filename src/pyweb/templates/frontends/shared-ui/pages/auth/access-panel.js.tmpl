@@ -1,0 +1,90 @@
+import {el,action} from '../../core/dom.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+
+const namePattern=/^[a-z][a-z0-9_.:-]{0,99}$/;
+export function parsePermissionSelection(text){
+ if(typeof text!=='string'||text.length>10100)throw Error('Invalid permission selection');
+ const names=text.split(/[,\s]+/).filter(Boolean);
+ if(!names.length||names.length>100||names.some(name=>!namePattern.test(name)))throw Error('Enter 1–100 valid permission names');
+ if(new Set(names).size!==names.length)throw Error('Duplicate permission names');
+ return names;
+}
+export function validateAccessPage(result,after=''){
+ if(!result||!Array.isArray(result.data)||result.data.length>50||result.data.some(name=>typeof name!=='string'||!namePattern.test(name)||name<=after)||new Set(result.data).size!==result.data.length||
+    (result.next_after!==null&&(!namePattern.test(result.next_after)||result.next_after!==result.data.at(-1))))
+  throw Error('Invalid access inventory response');
+ return result;
+}
+export function accessPanel(getToken){
+ const host=el('section');host.className='mss-settings-card';host.hidden=true;
+ const heading=el('h3','Roles and permissions'),status=el('p'),body=el('div'),details=el('div'),checks=el('div');
+ status.setAttribute('role','status');details.setAttribute('aria-live','polite');checks.setAttribute('aria-live','polite');
+ host.append(heading,status,body,details,checks);
+ let generation=0,controller=null,detailController=null,checkController=null,busy=false,direct=false,kind='roles',after='';
+ const routes={roles:'/account/access/roles',permissions:'/account/access/permissions',direct:'/account/direct-access/direct'};
+ const call=async(path,data,signal)=>{
+  const token=getToken();if(!token)throw Error('Authentication required');
+  return unwrapResponse(await fetch('/api'+path,{method:data===undefined?'GET':'POST',headers:requestHeaders(data,token),body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ };
+ function resetDetails(){detailController?.abort();checkController?.abort();details.replaceChildren();checks.replaceChildren();}
+ function setBusy(value){busy=value;host.setAttribute('aria-busy',String(value));body.inert=value;}
+ async function load(next='',discover=false){
+  const epoch=++generation;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  resetDetails();setBusy(true);
+  try{
+   if(discover){
+    try{const cap=await call('/account/capabilities',undefined,signal);direct=cap.direct_permissions===true;}
+    catch(error){if(error.status!==404)throw error;try{await call(routes.direct+'?limit=1',undefined,signal);direct=true;}catch(err){if(err.status!==404)throw err;direct=false;}}
+   }
+   const page=validateAccessPage(await call(routes[kind]+'?'+new URLSearchParams({after:next,limit:'50'}),undefined,signal),next);
+   if(epoch!==generation||!host.isConnected)return;
+   host.hidden=false;after=next;render(page);status.textContent='';
+  }catch(error){
+   if(epoch!==generation||!host.isConnected||error.name==='AbortError')return;
+   if(error.status===404&&discover){host.hidden=true;return;}
+   host.hidden=false;status.textContent=error.message;body.replaceChildren(action('Retry',()=>load('',true)));
+  }finally{if(epoch===generation)setBusy(false);}
+ }
+ async function showSources(name){
+  if(!direct||!namePattern.test(name)||busy)return;
+  detailController?.abort();detailController=new AbortController();const signal=detailController.signal,epoch=generation;
+  details.replaceChildren(el('p','Loading permission sources…'));
+  try{
+   const result=await call('/account/direct-access/sources/'+encodeURIComponent(name),undefined,signal);
+   if(epoch!==generation||signal.aborted||!host.isConnected)return;
+   if(typeof result.direct!=='boolean'||typeof result.allowed!=='boolean'||!Array.isArray(result.roles)||result.roles.some(role=>!namePattern.test(role)))throw Error('Invalid source response');
+   details.replaceChildren(el('h4',name),el('p',result.allowed?'Granted':'Not granted'),el('p',result.direct?'Direct grant: yes':'Direct grant: no'),el('p','Inherited roles: '+(result.roles.join(', ')||'None')),action('Close details',()=>{detailController?.abort();details.replaceChildren();}));
+  }catch(error){if(epoch===generation&&!signal.aborted&&host.isConnected)details.replaceChildren(el('p',error.message));}
+ }
+ async function checkPermissions(text,button){
+  checkController?.abort();checkController=new AbortController();const signal=checkController.signal,epoch=generation;
+  button.disabled=true;checks.replaceChildren(el('p','Checking permissions…'));
+  try{
+   const permissions=parsePermissionSelection(text);
+   const result=await call('/account/access/check',{permissions},signal);
+   if(epoch!==generation||signal.aborted||!host.isConnected)return;
+   if(typeof result.all!=='boolean'||typeof result.any!=='boolean'||!result.decisions||permissions.some(name=>typeof result.decisions[name]!=='boolean'))throw Error('Invalid permission decision response');
+   const list=el('ul');for(const name of permissions)list.append(el('li',name+' — '+(result.decisions[name]?'Granted':'Denied')));
+   checks.replaceChildren(el('p','All granted: '+(result.all?'Yes':'No')+' · Any granted: '+(result.any?'Yes':'No')),list);
+  }catch(error){if(epoch===generation&&!signal.aborted&&host.isConnected)checks.replaceChildren(el('p',error.message));}
+  finally{if(epoch===generation)button.disabled=false;}
+ }
+ function render(page){
+  const filter=el('select');filter.setAttribute('aria-label','Access inventory');
+  for(const [value,label] of [['roles','Roles'],['permissions','Effective permissions'],...(direct?[['direct','Direct grants']]:[])]){
+   const option=el('option',label);option.value=value;filter.append(option);
+  }
+  filter.value=kind;filter.onchange=()=>{if(!busy){kind=filter.value;load();}};
+  const list=el('ul');
+  for(const name of page.data){const row=el('li');row.append(el('span',name));if(direct&&kind!=='roles')row.append(action('Sources',()=>showSources(name)));list.append(row);}
+  if(!page.data.length)list.append(el('li','No records found'));
+  const query=el('textarea');query.setAttribute('aria-label','Permission names');query.placeholder='read, export';query.maxLength=10100;
+  const check=action('Check permissions',()=>checkPermissions(query.value,check));
+  body.replaceChildren(el('p','Review access granted to your account. Changes are managed by an administrator.'),filter,list,action('Refresh',()=>load()),el('h4','Check access'),query,check);
+  if(after)body.append(action('First page',()=>load()));
+  if(page.next_after)body.append(action('Next page',()=>load(page.next_after)));
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){generation++;controller?.abort();resetDetails();body.replaceChildren();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load('',true);}});
+ return host;
+}
