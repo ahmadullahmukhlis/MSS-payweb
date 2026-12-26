@@ -35,15 +35,21 @@ def install_personal_access(app,auth,*,allowed,authorize,guards=None,prefix="/ap
     for name,abilities in guards.items():
         if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name):
             raise ValueError("Invalid guard name")
+        mode="all"
+        if isinstance(abilities,dict):
+            if set(abilities)!={"mode","abilities"} or abilities["mode"] not in ("all","any"):
+                raise ValueError("Invalid guard configuration")
+            mode=abilities["mode"]
+            abilities=abilities["abilities"]
         selected=_ability_set(abilities)
         if not selected<=catalog:raise ValueError("Unknown guard ability")
-        validated[name]=selected
+        validated[name]=(mode,selected)
     if getattr(app.state,"mss_personal_access",None) is not None:
         raise ValueError("Personal access already installed")
     def policy(user,action,abilities):
         return sync_call(authorize,user,action,abilities) is True
     service=PersonalTokens(auth.db,catalog,policy)
-    registry=PersonalAccess(service,{name:service.require(*values) for name,values in validated.items()})
+    registry=PersonalAccess(service,{name:(service.require_any if mode=="any" else service.require)(*values) for name,(mode,values) in validated.items()})
     routers=[personal_token_router(service,current,recent)]
     if lifecycle:routers.append(personal_token_lifecycle_router(service,current,recent))
     status=APIRouter(prefix="/account/personal-access",route_class=AccountRoute)

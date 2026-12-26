@@ -11,6 +11,7 @@ from .personal_tokens import PersonalToken, PersonalTokens
 from .sanctum import _stored_abilities, _ability
 from .security import digest
 from .orm_tools import sync_call
+from .fortify import AccountRoute
 
 TokenId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
 IdField = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
@@ -44,7 +45,7 @@ class Conflict(Exception):
 def personal_token_lifecycle_router(service, current_user, recent_user):
     if not isinstance(service, PersonalTokens) or not all(callable(v) for v in (current_user,recent_user)):
         raise TypeError("Token service, authentication and recent authentication required")
-    router=APIRouter(prefix="/account/personal-token-lifecycle")
+    router=APIRouter(prefix="/account/personal-token-lifecycle",route_class=AccountRoute)
     safe={"Cache-Control":"private, no-store"}
 
     def permit(user, action, abilities=frozenset()):
