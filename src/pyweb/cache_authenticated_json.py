@@ -84,3 +84,28 @@ class EncryptedJsonCache:
 
     def key_status(self):
         return {"active":self.active,"accepted":tuple(sorted(self._keys))}
+
+
+    def rotation_report(self,keys,*,maximum=500):
+        """Authenticate present entries before reporting their key IDs.
+
+        This inventory is observational, not an atomic backend snapshot.
+        """
+        from itertools import islice
+        if isinstance(keys,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=1000:
+            raise ValueError("Invalid key inventory")
+        rows=tuple(islice(keys,maximum+1))
+        if len(rows)>maximum or any(not isinstance(key,str) for key in rows) or len(set(rows))!=len(rows):
+            raise ValueError("Invalid key inventory")
+        for key in rows:self._aad(key,self.active)
+        result={}
+        for key in rows:
+            raw=self.cache.get(key)
+            if raw is None:result[key]={"state":"missing"}
+            else:
+                try:self.decode(key,raw)
+                except ValueError:result[key]={"state":"invalid"}
+                else:
+                    key_id=raw.split(":",2)[1]
+                    result[key]={"state":"current" if key_id==self.active else "rotate","key_id":key_id}
+        return result
