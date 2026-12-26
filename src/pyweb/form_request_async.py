@@ -90,3 +90,63 @@ class AsyncFormRequest(FormRequest):
         if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(list,tuple)) or len(rows)>maximum:
             raise ValueError("Invalid validation batch")
         return tuple([await self.validation_result_async(row) for row in rows])
+
+    @staticmethod
+    def _keys(keys):
+        if len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid field selection")
+        return keys
+
+    async def validated_input_async(self,data):
+        from .request_input import RequestInput
+        return RequestInput(await self.validate_async(data))
+
+    async def validate_only_async(self,data,*keys):
+        self._keys(keys)
+        values=await self.validate_async(data)
+        return {k:values[k] for k in keys if k in values}
+
+    async def validate_except_async(self,data,*keys):
+        self._keys(keys)
+        values=await self.validate_async(data)
+        return {k:v for k,v in values.items() if k not in keys}
+
+    async def validate_required_async(self,data,*keys):
+        self._keys(keys)
+        if not keys:raise ValueError("Required field selection is empty")
+        values=await self.validate_async(data)
+        missing={k:["Field is required."] for k in keys if k not in values}
+        if missing:raise ValidationError(missing)
+        return {k:values[k] for k in keys}
+
+    async def validate_or_async(self,data,fallback):
+        try:return await self.validate_async(data)
+        except ValidationError:return deepcopy(fallback)
+
+    async def validate_with_async(self,data,callback):
+        if not callable(callback):raise TypeError("Expected callback")
+        return await _invoke(callback,await self.validate_async(data))
+
+    async def validate_transform_async(self,data,transforms):
+        if not isinstance(transforms,Mapping) or len(transforms)>100 or any(
+                not isinstance(k,str) or not k or not callable(v) for k,v in transforms.items()):
+            raise ValueError("Invalid field transforms")
+        transforms=dict(transforms)
+        values=await self.validate_async(data)
+        if not transforms.keys()<=values.keys():raise KeyError("Unknown validated field")
+        return {k:await _invoke(transforms[k],deepcopy(v)) if k in transforms else v
+                for k,v in values.items()}
+
+    async def authorized_validation_async(self,user,request,data):
+        await self.authorize_async(user,request)
+        return await self.validate_async(data)
+
+    async def batch_errors_async(self,rows,*,maximum=100):
+        results=await self.batch_results_async(rows,maximum=maximum)
+        return {i:r["errors"] for i,r in enumerate(results) if not r["valid"]}
+
+    async def authorized_batch_async(self,user,request,rows,*,maximum=100):
+        await self.authorize_async(user,request)
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(list,tuple)) or len(rows)>maximum:
+            raise ValueError("Invalid validation batch")
+        return tuple([await self.validate_async(row) for row in rows])
