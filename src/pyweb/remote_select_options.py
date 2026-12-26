@@ -1,4 +1,6 @@
 """Principal-scoped search and hydration for remote multi-select controls."""
+import asyncio
+import math
 from inspect import isawaitable, iscoroutinefunction
 from itertools import islice
 import re
@@ -40,6 +42,24 @@ def _rows(items, maximum):
         if callable(close):
             close()
 
+ 
+async def _bounded_rows(items, maximum):
+    if not hasattr(items, "__aiter__"):
+        return await run_in_threadpool(_rows, items, maximum)
+    iterator = aiter(items)
+    rows = []
+    try:
+        for _ in range(maximum):
+            try:
+                rows.append(await anext(iterator))
+            except StopAsyncIteration:
+                break
+    finally:
+        close = getattr(iterator, "aclose", None)
+        if callable(close):
+            await close()
+    return rows
+
 
 class RemoteSelect:
     """Application callbacks must filter rows by principal and implement stable ordering.
@@ -49,12 +69,15 @@ class RemoteSelect:
     """
 
     def __init__(self, search, hydrate, project, authorize, *, maximum=50,
-                 max_selected=100, maximum_bytes=262144):
+                 max_selected=100, maximum_bytes=262144, timeout=15):
         if not all(callable(fn) for fn in (search, hydrate, project, authorize)):
             raise TypeError("Expected option callbacks")
         for value, cap in ((maximum, 200), (max_selected, 200), (maximum_bytes, 1048576)):
             if type(value) is not int or not 1 <= value <= cap:
                 raise ValueError("Invalid option budget")
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 120:
+            raise ValueError("Invalid option timeout")
+        self.timeout = timeout
         self.search = search
         self.hydrate = hydrate
         self.project = project
@@ -82,6 +105,10 @@ class RemoteSelect:
         return result
 
     async def search_options(self, principal, *, query="", offset=0, limit=None):
+        async with asyncio.timeout(self.timeout):
+            return await self._search_options(principal, query=query, offset=offset, limit=limit)
+
+    async def _search_options(self, principal, *, query="", offset=0, limit=None):
         await self._allow(principal)
         query = _text(query, 128).strip()
         limit = self.maximum if limit is None else limit
@@ -89,7 +116,7 @@ class RemoteSelect:
                 or type(limit) is not int or not 1 <= limit <= self.maximum):
             raise ValueError("Invalid option pagination")
         values = await _call(self.search, principal, query, offset, limit + 1)
-        rows = await run_in_threadpool(_rows, values, limit + 2)
+        rows = await _bounded_rows(values, limit + 2)
         if len(rows) > limit + 1:
             raise ValueError("Search exceeded callback limit")
         projected = await self._project(principal, rows)
@@ -98,6 +125,10 @@ class RemoteSelect:
                 "next_offset": offset + limit if has_more and offset + limit <= 100000 else None}
 
     async def selected_options(self, principal, ids):
+        async with asyncio.timeout(self.timeout):
+            return await self._selected_options(principal, ids)
+
+    async def _selected_options(self, principal, ids):
         await self._allow(principal)
         if not isinstance(ids, (list, tuple)) or len(ids) > self.max_selected:
             raise ValueError("Invalid selected options")
@@ -107,7 +138,7 @@ class RemoteSelect:
         if not ids:
             return {"items": []}
         values = await _call(self.hydrate, principal, ids)
-        rows = await run_in_threadpool(_rows, values, len(ids) + 1)
+        rows = await _bounded_rows(values, len(ids) + 1)
         if len(rows) > len(ids):
             raise ValueError("Hydration exceeded callback limit")
         projected = await self._project(principal, rows)
@@ -144,6 +175,8 @@ class RemoteSelect:
                 return self._response(await self.search_options(user, query=query, offset=offset, limit=limit))
             except PermissionError:
                 raise HTTPException(403, "Option access denied", headers=_PRIVATE) from None
+            except TimeoutError:
+                raise HTTPException(503, "Options unavailable", headers=_PRIVATE) from None
             except (ValueError, TypeError):
                 raise HTTPException(500, "Options unavailable", headers=_PRIVATE) from None
 
@@ -164,6 +197,8 @@ class RemoteSelect:
                 return self._response(await self.selected_options(user, ids))
             except PermissionError:
                 raise HTTPException(403, "Option access denied", headers=_PRIVATE) from None
+            except TimeoutError:
+                raise HTTPException(503, "Options unavailable", headers=_PRIVATE) from None
             except (ValueError, TypeError):
                 raise HTTPException(500, "Options unavailable", headers=_PRIVATE) from None
 
@@ -234,6 +269,8 @@ class RemoteSelect:
                                                      maximum=maximum, allow_disabled=allow_disabled)
             except PermissionError:
                 raise HTTPException(403, "Option access denied", headers=_PRIVATE) from None
+            except TimeoutError:
+                raise HTTPException(503, "Options unavailable", headers=_PRIVATE) from None
             except (ValueError, TypeError):
                 raise HTTPException(422, "Invalid or unavailable selection", headers=_PRIVATE) from None
         return resolve
