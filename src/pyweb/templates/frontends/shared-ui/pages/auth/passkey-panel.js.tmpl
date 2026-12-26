@@ -10,8 +10,13 @@ export function validatePasskeyPage(page){
  if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!validKey(row.id))||new Set(page.data.map(row=>row.id)).size!==page.data.length|| (page.next_after!==null&&(!validKey(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid passkey inventory');
  return page;
 }
+function validCurrentPassword(value){
+ if(typeof value!=='string'||value.length>512)return false;
+ const points=Array.from(value);
+ return points.length>=12&&points.length<=256&&!points.some(c=>c.length===1&&c.charCodeAt(0)>=0xd800&&c.charCodeAt(0)<=0xdfff);
+}
 export function validatePasskeyCredentials(values,mfa){
- if(!values||typeof values.password!=='string'||values.password.length<12||values.password.length>256)throw Error('Enter your current password');
+ if(!validCurrentPassword(values?.password))throw Error('Enter your current password');
  const otp=values.otp||'',recovery=values.recovery_code||'';
  if(otp&&recovery)throw Error('Choose one verification method');
  if(otp&&!/^[0-9]{6}$/.test(otp))throw Error('Enter a six-digit authenticator code');
@@ -42,7 +47,7 @@ export function passkeyPanel(getToken,security){
   finally{if(generation===epoch)setBusy(false);}
  }
  function credentials(recent=false){
-  return [{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',required:false,maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
+  return [{key:'password',label:'Current password',type:'password',required:true,maxLength:256,codePointLength:true,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',required:false,maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
  }
  function prompt(title,operation,{recent=false,authenticator=false}={}){
   if(busy)return;host.querySelectorAll('[data-passkey-abort]').forEach(node=>node.remove());confirmation.clear();
