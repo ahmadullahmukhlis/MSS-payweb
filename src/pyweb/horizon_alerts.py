@@ -82,3 +82,18 @@ def require_queue_healthy(report,policy=AlertPolicy(),*,require_samples=True):
 def inspect_queue_windows(db,windows,*,policy=AlertPolicy()):
     if not isinstance(windows,(tuple,list)) or not 1<=len(windows)<=20 or len(set(windows))!=len(windows) or any(type(v) is not int or not 1<=v<=1440 for v in windows):raise ValueError('Invalid history windows')
     return {str(minutes):checked_alerts(history(db,minutes=minutes),policy) for minutes in windows}
+
+
+def consecutive_alerts(reports,*,minimum_windows=2,policy=AlertPolicy()):
+    """Use input order, requiring a consecutive sufficient-sample alert streak."""
+    rows=alert_windows(reports,policy)
+    if type(minimum_windows) is not int or not 1<=minimum_windows<=len(rows):
+        raise ValueError("Invalid window threshold")
+    streaks=dict.fromkeys(alert_thresholds(policy),0)
+    peaks=dict(streaks)
+    for row in rows.values():
+        for key in streaks:
+            streaks[key]=streaks[key]+1 if row["sufficient_samples"] and key in row["alerts"] else 0
+            peaks[key]=max(peaks[key],streaks[key])
+    return {"active":tuple(k for k,v in streaks.items() if v>=minimum_windows),
+            "streaks":streaks,"longest":peaks}

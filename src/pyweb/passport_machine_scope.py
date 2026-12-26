@@ -73,3 +73,12 @@ def restrict_machine_policy(credentials,policies,clients):
     matrix=machine_policy_matrix(credentials,policies)
     if not isinstance(clients,(list,tuple)) or not clients or any(not isinstance(c,str) or c not in matrix for c in clients) or len(set(clients))!=len(clients):raise ValueError('Invalid client selection')
     return {c:matrix[c] for c in clients}
+
+
+def require_machine_policy_tightening(credentials,before,after):
+    """Permit client removal or additional required scopes, not expanded access."""
+    old=machine_policy_matrix(credentials,before)
+    new=machine_policy_matrix(credentials,after)
+    if not new.keys()<=old.keys() or any(not old[key]<=scopes for key,scopes in new.items()):
+        raise PermissionError("Machine policy expansion denied")
+    return new

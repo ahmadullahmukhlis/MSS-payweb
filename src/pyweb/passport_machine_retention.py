@@ -49,3 +49,23 @@ def expired_grant_selection(service,clients,*,actor,authorize,limit=500,now=None
         if keys and not dry_run:
             removed=s.execute(delete(MachineGrant).where(*conditions,MachineGrant.digest.in_(keys))).rowcount
     return {"selected":selected,"removed":removed,"more":len(rows)>limit,"as_of":stamp}
+
+
+def prune_client_grant_rounds(service,clients,*,actor,authorize,limit=500,rounds=5,now=None):
+    """Run bounded cleanup batches at one fixed expiration cutoff."""
+    if type(rounds) is not int or not 1<=rounds<=20:
+        raise ValueError("Invalid round limit")
+    if not isinstance(clients,(list,tuple)):
+        raise ValueError("Invalid client selection")
+    clients=tuple(clients)
+    stamp=int(time.time()) if now is None else now
+    removed=0
+    reports=[]
+    for _ in range(rounds):
+        report=expired_grant_selection(service,clients,actor=actor,authorize=authorize,
+                                       limit=limit,now=stamp)
+        reports.append(report)
+        removed+=report["removed"]
+        if not report["more"] or report["removed"]==0:break
+    return {"as_of":stamp,"removed":removed,"rounds":tuple(reports),
+            "more":reports[-1]["more"]}

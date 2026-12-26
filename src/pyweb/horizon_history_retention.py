@@ -143,3 +143,23 @@ def retention_authorized_prune(db,actor,workers,authorize,*,days,now,limit=1000,
     retention_filter_criteria(days=days,now=now,workers=workers,outcomes=outcomes)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,w) is not True for w in workers): raise PermissionError("Retention denied")
     return retention_prune_scoped(db,days=days,now=now,workers=workers,outcomes=outcomes,limit=limit)
+
+
+def retention_authorized_batches(db,actor,workers,authorize,*,days,now,limit=1000,max_batches=10,outcomes=None):
+    """Recheck authorization on each bounded telemetry cleanup batch."""
+    if type(max_batches) is not int or not 1<=max_batches<=100:
+        raise ValueError("Invalid batch budget")
+    if not isinstance(workers,(tuple,list)) or not workers:
+        raise ValueError("Explicit worker selection required")
+    workers=tuple(workers)
+    if outcomes is not None:
+        if not isinstance(outcomes,(list,tuple)):raise ValueError("Invalid outcomes")
+        outcomes=tuple(outcomes)
+    removed=0
+    batches=0
+    for _ in range(max_batches):
+        report=retention_authorized_prune(db,actor,workers,authorize,days=days,now=now,limit=limit,outcomes=outcomes)
+        removed+=report["removed"]
+        batches+=1
+        if not report["more"] or not report["removed"]:break
+    return {"removed":removed,"more":report["more"],"batches":batches}

@@ -102,3 +102,20 @@ def slo_window_comparison(db,*,route,minutes=60,now=None,**policy):
     before=request_slo(db,route=route,minutes=minutes,now=end-minutes*60,**policy)
     after=request_slo(db,route=route,minutes=minutes,now=end,**policy)
     return {"before":before,"after":after,"change":slo_compare(before,after)}
+
+
+def slo_validate_target(report,*,target_basis_points,minimum_samples=1):
+    """Check supplied counters and decisions against an explicit objective."""
+    if type(target_basis_points) is not int or not 1<=target_basis_points<=10000 or type(minimum_samples) is not int or not 1<=minimum_samples<=1000000:
+        raise ValueError("Invalid objective")
+    row=slo_validate(report)
+    total=row["samples"]
+    allowed=total*(10000-target_basis_points)//10000
+    met=None if total<minimum_samples else row["good"]*10000>=total*target_basis_points
+    if row["allowed_bad"]!=allowed or row["met"] is not met:
+        raise ValueError("Report does not match objective")
+    return row
+
+
+def slo_require_target(report,**policy):
+    return slo_require_met(slo_validate_target(report,**policy))
