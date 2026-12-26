@@ -108,7 +108,7 @@ def invalidation_observe_plan(session,cache,plan):
 def invalidation_validate_report(report):
     if not isinstance(report,dict) or set(report)!={'committed','completed','failed'} or type(report['committed']) is not bool: raise ValueError('Invalid report')
     a,b=report['completed'],report['failed']
-    if any(not isinstance(v,(list,tuple)) or len(v)>500 or any(not isinstance(k,str) or not k for k in v) or len(set(v))!=len(v) for v in (a,b)) or set(a)&set(b) or not report['committed'] and (a or b): raise ValueError('Invalid report')
+    if any(not isinstance(v,(list,tuple)) or len(v)>500 or any(not isinstance(k,str) or not k for k in v) or len(set(v))!=len(v) for v in (a,b)) or len(a)+len(b)>500 or any(len(k)>1024 for k in (*a,*b)) or set(a)&set(b) or not report['committed'] and (a or b): raise ValueError('Invalid report')
     return {'committed':report['committed'],'completed':tuple(a),'failed':tuple(b)}
 
 def invalidation_reconcile(report,keys):
@@ -132,3 +132,14 @@ def invalidation_plan_authorized(session,keys,*,actor,authorize):
     rows=normalize_keys(keys)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in rows): raise PermissionError('Invalidation denied')
     return plan_invalidation(session,rows)
+
+
+def invalidation_retry_authorized(cache,report,keys,*,actor,authorize):
+    """Authorize all failed keys against the original committed inventory."""
+    from .orm_tools import sync_call
+    row=invalidation_reconcile(report,keys)
+    if not row["committed"]:raise RuntimeError("Transaction not committed")
+    if actor is None or not callable(authorize):raise PermissionError("Invalidation denied")
+    for key in row["failed"]:
+        if sync_call(authorize,actor,key) is not True:raise PermissionError("Invalidation denied")
+    return invalidation_retry_report(cache,row)
