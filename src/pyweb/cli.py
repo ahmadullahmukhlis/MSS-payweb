@@ -116,6 +116,8 @@ def main(argv=None):
     p=sub.add_parser('backend:update',help='Preview or install account backend integrations');p.add_argument('--apply',action='store_true')
     p.add_argument('--account-services',action='store_true',help='Install authenticated access and account security APIs')
     p.add_argument('--teams',action='store_true',help='Install opt-in team environment integration')
+    p.add_argument('--profile-photos',action='store_true',help='Install opt-in profile photo integration and migration')
+    p.add_argument('--personal-tokens',action='store_true',help='Install opt-in personal token policy integration')
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
     p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos'))
     p.add_argument('--apply',action='store_true')
@@ -368,7 +370,7 @@ def main(argv=None):
             print('Review the database schema separately before running migrate.')
         elif cmd=='backend:update':
             from .backend_update import update_backend
-            result=update_backend(Path.cwd(),apply=args.apply,account_services=args.account_services,teams=args.teams)
+            result=update_backend(Path.cwd(),apply=args.apply,account_services=args.account_services,teams=args.teams,profile_photos=args.profile_photos,personal_tokens=args.personal_tokens)
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed files")
             if result['backup']: print('Backup:',result['backup'])
