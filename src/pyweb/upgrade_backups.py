@@ -213,6 +213,8 @@ def verify_snapshot(path):
     if not isinstance(expected,dict) or set(expected)!={"version","files"} or type(expected.get("version")) is not int or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
         raise ValueError("Unsupported snapshot manifest")
     for name,record in expected["files"].items():
+        if not name or "\\" in name or ":" in name or "\x00" in name or any(part in ("",".","..") for part in name.split("/")) or name in (MANIFEST,".mss-complete"):
+            raise ValueError("Invalid manifest file path")
         if not isinstance(record,dict) or set(record)!={"sha256","size"}:
             raise ValueError("Invalid manifest file record")
         if type(record["size"]) is not int or record["size"]<0 or not isinstance(record["sha256"],str) or not re.fullmatch("[0-9a-f]{64}",record["sha256"]):
