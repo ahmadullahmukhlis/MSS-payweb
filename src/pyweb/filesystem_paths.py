@@ -103,9 +103,12 @@ def path_by_directory(values):
     return {k:tuple(v) for k,v in result.items()}
 
 def path_select_extensions(values,extensions):
-    selected=frozenset(extensions)
-    if any(not isinstance(ext,str) or not re.fullmatch(r"\.[A-Za-z0-9]{1,16}",ext) for ext in selected):
+    from itertools import islice
+    if isinstance(extensions,(str,bytes)):raise ValueError("Invalid extension selection")
+    rows=tuple(islice(extensions,101))
+    if len(rows)>100 or any(not isinstance(ext,str) or not re.fullmatch(r"\.[A-Za-z0-9]{1,16}",ext) for ext in rows):
         raise ValueError("Invalid extension selection")
+    selected=frozenset(ext.lower() for ext in rows)
     return tuple(v for v in path_inventory(values) if has_extension(v,selected))
 
 def path_visible(values):
