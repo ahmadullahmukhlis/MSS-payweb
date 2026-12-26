@@ -142,13 +142,14 @@ def require_host_scope(scope,hosts,ports):
 
 def host_authority_guard(app,hosts,ports):
     from starlette.responses import PlainTextResponse
+    if not callable(app):raise TypeError("Expected application")
     hosts=normalize_hosts(hosts);ports=host_port_inventory(ports)
     async def guarded(scope,receive,send):
         if scope.get("type") not in ("http","websocket"):return await app(scope,receive,send)
         try:require_host_scope(scope,hosts,ports)
         except (ValueError,PermissionError):
             if scope["type"]=="websocket":return await send({"type":"websocket.close","code":1008})
-            return await PlainTextResponse("Invalid host",status_code=400)(scope,receive,send)
+            return await PlainTextResponse("Invalid host",status_code=400,headers={"Cache-Control":"no-store"})(scope,receive,send)
         return await app(scope,receive,send)
     return guarded
 
@@ -160,7 +161,8 @@ class StrictAuthorityGuard:
         if not callable(app):
             raise TypeError("Expected application")
         self.app=app
-        rows=tuple(islice(hosts,101)) if not isinstance(hosts,(str,bytes)) else ()
+        if isinstance(hosts,(str,bytes)):raise ValueError("Invalid host inventory")
+        rows=tuple(islice(hosts,101))
         if len(rows)>100:
             raise ValueError("Invalid hosts")
         self.hosts=normalize_hosts(rows) if rows else ()
