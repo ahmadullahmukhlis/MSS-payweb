@@ -3,7 +3,8 @@ def stream_rows(session,statement,*,batch_size=100,max_rows=10000,cancelled=None
     if cancelled is not None and not callable(cancelled):raise TypeError("Cancellation callback required")
     def check():
         if cancelled is None:return False
-        result=cancelled()
+        from .orm_tools import sync_call
+        result=sync_call(cancelled)
         if type(result) is not bool:raise TypeError("Cancellation callback must return boolean")
         return result
     if check():return
@@ -62,22 +63,27 @@ def stream_map(session,statement,transform,**options):
     if not callable(transform): raise TypeError('Expected callable')
     rows=stream_rows(session,statement,**options)
     try:
-        for row in rows: yield transform(row)
+        from .orm_tools import sync_call
+        for row in rows: yield sync_call(transform,row)
     finally: rows.close()
 
 def stream_filter(session,statement,predicate,**options):
     if not callable(predicate): raise TypeError('Expected callable')
     rows=stream_rows(session,statement,**options)
     try:
+        from .orm_tools import sync_call
         for row in rows:
-            if predicate(row): yield row
+            decision=sync_call(predicate,row)
+            if type(decision) is not bool:raise TypeError("Expected boolean predicate")
+            if decision:yield row
     finally: rows.close()
 
 def stream_reduce(session,statement,reducer,initial,**options):
     if not callable(reducer): raise TypeError('Expected callable')
     rows=stream_rows(session,statement,**options)
     try:
-        for row in rows: initial=reducer(initial,row)
+        from .orm_tools import sync_call
+        for row in rows: initial=sync_call(reducer,initial,row)
         return initial
     finally: rows.close()
 
@@ -86,7 +92,8 @@ def stream_each(session,statement,callback,**options):
     rows=stream_rows(session,statement,**options)
     count=0
     try:
-        for row in rows: callback(row);count+=1
+        from .orm_tools import sync_call
+        for row in rows: sync_call(callback,row);count+=1
         return count
     finally: rows.close()
 
