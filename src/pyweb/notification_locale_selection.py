@@ -292,3 +292,21 @@ def localized_render_delivery(payloads,recipients,render,*,default):
     from .orm_tools import sync_call
     if not callable(render):raise TypeError('Expected renderer')
     return {k:{'locale':v['locale'],'payload':sync_call(render,k,v['locale'],v['payload'])} for k,v in localized_delivery_plan(payloads,recipients,default=default).items()}
+
+
+async def async_localized_render_delivery(payloads,recipients,render,*,default,authorize):
+    """Authorize the entire locale plan before rendering any recipient."""
+    from inspect import isawaitable
+    if not callable(render) or not callable(authorize):
+        raise TypeError("Expected renderer and authorization")
+    plan=localized_delivery_plan(payloads,recipients,default=default)
+    for identifier,row in plan.items():
+        decision=authorize(identifier,row["locale"])
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Notification denied")
+    output={}
+    for identifier,row in plan.items():
+        result=render(identifier,row["locale"],row["payload"])
+        if isawaitable(result):result=await result
+        output[identifier]={"locale":row["locale"],"payload":result}
+    return output
