@@ -141,3 +141,56 @@ class AsyncNamespacedCache:
         result=await self._invoke("preview_states",values,allow_evict=allow_evict)
         return {"ready":result["ready"],"capacity":result["capacity"],
                 "matches":{key:result["matches"][self.key(key)] for key in changes}}
+
+    async def replace(self,key,value,ttl=60):
+        return await self._invoke("replace",self.key(key),value,_ttl(ttl))
+
+    async def increment(self,key,amount=1,*,initial=0,ttl=60):
+        if type(amount) is not int or type(initial) is not int:raise ValueError("Expected integer counter")
+        return await self._invoke("increment",self.key(key),amount,initial=initial,ttl=_ttl(ttl))
+
+    async def decrement(self,key,amount=1,*,initial=0,ttl=60):
+        if type(amount) is not int or amount<0 or type(initial) is not int:raise ValueError("Invalid decrement")
+        return await self._invoke("decrement",self.key(key),amount,initial=initial,ttl=_ttl(ttl))
+
+    async def decrement_many(self,amounts,*,initial=0,ttl=60):
+        if not isinstance(amounts,Mapping) or not 1<=len(amounts)<=500 or any(type(v) is not int or v<0 for v in amounts.values()):
+            raise ValueError("Invalid decrements")
+        return await self.increment_many({k:-v for k,v in amounts.items()},initial=initial,ttl=ttl)
+
+    async def require(self,key):
+        missing=object()
+        value=await self.get(key,missing)
+        if value is missing:raise LookupError("Cache entry missing")
+        return value
+
+    async def present_keys(self,keys):
+        names=self._keys(keys)
+        rows=await self.peek_many(tuple(names))
+        return tuple(k for k in names if k in rows)
+
+    async def missing_keys(self,keys):
+        names=self._keys(keys)
+        rows=await self.peek_many(tuple(names))
+        return tuple(k for k in names if k not in rows)
+
+    async def contains_any(self,keys):
+        return bool(await self.present_keys(keys))
+
+    async def ttl_many(self,keys):
+        """Per-key observations, not an atomic snapshot."""
+        names=self._keys(keys)
+        return {k:await self._invoke("ttl",v) for k,v in names.items()}
+
+    async def compare_states_authorized(self,changes,*,actor,authorize,allow_evict=False):
+        """Preflight every logical key before an atomic backend state change."""
+        from copy import deepcopy
+        if type(allow_evict) is not bool:raise ValueError("Invalid eviction policy")
+        self._values(changes)
+        snapshot=deepcopy(dict(changes))
+        if actor is None or not callable(authorize):raise PermissionError("Cache mutation denied")
+        for key,change in snapshot.items():
+            decision=authorize(actor,key,deepcopy(change))
+            if isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Cache mutation denied")
+        return await self.compare_states(snapshot,allow_evict=allow_evict)
