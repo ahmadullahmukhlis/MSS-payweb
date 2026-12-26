@@ -79,6 +79,8 @@ def main(argv=None):
     p=sub.add_parser('format',help='Format Python source with Ruff');p.add_argument('--check',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('lint',help='Lint Python source with Ruff');p.add_argument('--fix',action='store_true');p.add_argument('paths',nargs='*')
     p=sub.add_parser('quality:check',help='Check lint and formatting without edits');p.add_argument('paths',nargs='*')
+    for name in ('format','lint','quality:check'):
+        sub.choices[name].add_argument('--timeout',type=int,help='Per-command timeout in seconds (1-3600)')
     p=sub.add_parser('docker:init',help='Generate a local Docker Compose stack');p.add_argument('--wheel',required=True);p.add_argument('--database',choices=['postgres','mysql','sqlite'],default='postgres');p.add_argument('--port',type=int,default=8000);p.add_argument('--frontend',action='store_true');p.add_argument('--frontend-port',type=int,default=5173);p.add_argument('--mailpit',action='store_true');p.add_argument('--mail-port',type=int,default=8025)
     for action in ('up','down','status','logs','migrate','test'):sub.add_parser('docker:'+action)
     output=sub.choices['docker:status'].add_mutually_exclusive_group()
@@ -309,7 +311,12 @@ def main(argv=None):
             if root is None: print('Project creation declined')
         elif cmd in ('format','lint','quality:check'):
             from .quality import run_quality
-            return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,check=getattr(args,'check',False),fix=getattr(args,'fix',False))
+            try:
+                return run_quality('check' if cmd=='quality:check' else cmd,paths=args.paths,
+                                   check=getattr(args,'check',False),fix=getattr(args,'fix',False),timeout=args.timeout)
+            except subprocess.TimeoutExpired:
+                print("Quality command timed out",file=sys.stderr)
+                return 124
         elif cmd=='docker:init':
             from .docker_dev import install
             print('Created',install(Path.cwd(),args.wheel,database=args.database,port=args.port,frontend=args.frontend,frontend_port=args.frontend_port,mailpit=args.mailpit,mail_port=args.mail_port))
