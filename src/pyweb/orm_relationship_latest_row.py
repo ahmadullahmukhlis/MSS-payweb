@@ -61,3 +61,22 @@ def related_authorized_groups(connection,table,foreign_key,order_column,tie_brea
 
 def related_missing_parents(groups):
     return tuple(k for k,v in groups.items() if not v)
+
+
+async def related_async_authorized_groups(connection,table,foreign_key,order_column,tie_breaker,parents,*,actor,authorize,**options):
+    """Authorize all parent IDs before reading bounded related rows."""
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from inspect import isawaitable
+    if not isinstance(connection,AsyncConnection):raise TypeError("Expected AsyncConnection")
+    parents=related_parent_ids(parents)
+    if actor is None or not callable(authorize):raise PermissionError("Relationship access denied")
+    for key in parents:
+        decision=authorize(actor,key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Relationship access denied")
+    return await connection.run_sync(lambda sync:related_top_groups(sync,table,foreign_key,order_column,tie_breaker,parents,**options))
+
+
+async def related_async_latest_map(connection,table,foreign_key,order_column,tie_breaker,parents,*,actor,authorize,**options):
+    groups=await related_async_authorized_groups(connection,table,foreign_key,order_column,tie_breaker,parents,actor=actor,authorize=authorize,n=1,descending=True,**options)
+    return {key:rows[0] if rows else None for key,rows in groups.items()}
