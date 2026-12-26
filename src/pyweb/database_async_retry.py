@@ -9,6 +9,21 @@ from .database_async_session import async_call
 from .database_async_commit_hooks import AsyncCommitHooks, _execute
 from .database_transaction_retry_classification import retry_schedule,retry_decision_for_dialect
 
+class TransactionDeadlineExceeded(TimeoutError):
+    """A deadline failure with the last known transaction phase.
+
+    committed is True after confirmed commit, False before commit was
+    attempted, and None if the commit outcome cannot be determined.
+    """
+    def __init__(self,phase,committed):
+        super().__init__("Transaction deadline exceeded during "+phase)
+        self.phase=phase
+        self.committed=committed
+
+
+def _check_deadline(timer,phase,committed):
+    if timer.expired():raise TransactionDeadlineExceeded(phase,committed)
+
 
 @dataclass(frozen=True)
 class AsyncTransactionRetry:
@@ -39,13 +54,23 @@ class AsyncTransactionRetry:
         if deadline is not None and (type(deadline) not in (int,float) or not isfinite(deadline) or not 0<deadline<=3600):
             raise ValueError("Invalid operation deadline")
         timer=asyncio.timeout(deadline)
-        async with timer:
-            return await self._attempts(factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks)
+        state={"phase":"admission","committed":False}
+        try:
+            async with timer:
+                result=await self._attempts(factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks,timer,state)
+                _check_deadline(timer,**state)
+                return result
+        except TimeoutError as exc:
+            if timer.expired() and not isinstance(exc,TransactionDeadlineExceeded):
+                raise TransactionDeadlineExceeded(**state) from exc
+            raise
 
-    async def _attempts(self,factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks):
+    async def _attempts(self,factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks,timer,state):
         schedule=retry_schedule(self.attempts,base=self.base,cap=self.cap)
         spent=0.0
         for attempt in range(1,self.attempts+1):
+            state.update(phase='admission',committed=False)
+            _check_deadline(timer,**state)
             committed=False
             hooks=None
             rows=()
@@ -54,6 +79,8 @@ class AsyncTransactionRetry:
                 async with factory() as session:
                     async with session.begin():
                         entered=True
+                        state.update(phase='callback')
+                        _check_deadline(timer,**state)
                         transaction=session.get_transaction()
                         if session.get_bind().dialect.name!=dialect:
                             raise ValueError("Database dialect mismatch")
@@ -62,10 +89,13 @@ class AsyncTransactionRetry:
                             result=await async_call(callback,session,hooks)
                         else:
                             result=await async_call(callback,session)
+                        _check_deadline(timer,**state)
                         if not transaction.is_active or session.get_transaction() is not transaction:
                             raise RuntimeError("Callback ended its transaction")
                         if hooks is not None:rows=hooks._seal()
+                        state.update(phase='commit',committed=None)
                     committed=True
+                    state.update(phase='cleanup',committed=True)
             except BaseException as error:
                 if hooks is not None:
                     if committed:hooks._state="committed"
@@ -73,10 +103,12 @@ class AsyncTransactionRetry:
                 # Never replay after a successful transaction exit, including
                 # errors from session cleanup. Hooks are not durable.
                 if committed or not entered or not isinstance(error,DBAPIError):raise
+                _check_deadline(timer,**state)
 
                 decision=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=self.attempts,
                                                    retry_lock_unavailable=self.retry_lock_unavailable)
                 if not decision["retry"]:raise
+                state.update(phase='retry_wait',committed=False)
                 value=jitter()
                 if type(value) not in (int,float) or not isfinite(value) or not 0<=value<=1:
                     raise ValueError("Invalid jitter")
@@ -85,12 +117,26 @@ class AsyncTransactionRetry:
                 if observe is not None:
                     event=observe({"attempt":attempt,"reason":decision["reason"],"delay":delay})
                     if isawaitable(event):await event
+                _check_deadline(timer,**state)
                 await async_call(pause,delay)
+                _check_deadline(timer,**state)
                 spent+=delay
                 continue
+            if hooks is not None:hooks._state="committed"
+            _check_deadline(timer,**state)
             if hooks is not None:
-                hooks._state="committed"
-                await _execute(rows)
+                state.update(phase="after_commit")
+                async def guarded(callback):
+                    _check_deadline(timer,**state)
+                    result=await async_call(callback)
+                    _check_deadline(timer,**state)
+                    return result
+                from functools import partial
+                try:await _execute(tuple((key,partial(guarded,cb)) for key,cb in rows))
+                except ExceptionGroup:
+                    _check_deadline(timer,**state)
+                    raise
+            _check_deadline(timer,**state)
             return result
 
     async def authorized(self,factory,callback,*,actor,authorize,**options):
