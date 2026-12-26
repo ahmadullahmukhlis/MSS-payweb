@@ -1,0 +1,39 @@
+import {requestHeaders,unwrapResponse} from '../interceptors/http-interceptors.js';
+const keyPattern=/^[A-Za-z_][A-Za-z0-9_.-]{0,79}$/;
+const csrfPattern=/^csrf:[A-Za-z0-9_-]{43}$/;
+function selection(names){
+ if(!Array.isArray(names)||names.length<1||names.length>32||names.some(n=>typeof n!=='string'||!keyPattern.test(n)||['__proto__','prototype','constructor'].includes(n))||new Set(names).size!==names.length)throw Error('Invalid flash selection');
+ return [...names];
+}
+export function validateFlashData(response,names){
+ const keys=new Set(selection(names)),data=response?.data;
+ if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(k=>!keys.has(k)))throw Error('Invalid flash response');
+ return Object.freeze(Object.assign(Object.create(null),data));
+}
+export function flashClient(getToken){
+ if(typeof getToken!=='function')throw Error('Session credential resolver required');
+ let epoch=0,active=null;
+ const clear=()=>{epoch++;active?.abort();active=null;};
+ async function call(operation,names,confirmed){
+  const keys=selection(names),token=getToken();
+  if(typeof token!=='string'||!csrfPattern.test(token))throw Error('Browser session required');
+  if(active)throw Error('Flash operation already pending');
+  const controller=new AbortController(),generation=epoch;active=controller;
+  const data={names:keys,...(confirmed===undefined?{}:{confirmed})};
+  try{
+   const result=await unwrapResponse(await fetch('/api/account/flash/'+operation,{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}));
+   if(generation!==epoch||controller.signal.aborted||getToken()!==token)throw Error('Flash request cancelled or account changed');
+   if(operation==='forget'){
+    if(!Number.isSafeInteger(result?.removed)||result.removed<0||result.removed>keys.length)throw Error('Invalid flash removal result');
+    return result.removed;
+   }
+   if(operation==='presence'){
+    const present=result?.present,missing=result?.missing;
+    if(!Array.isArray(present)||!Array.isArray(missing)||present.length+missing.length!==keys.length||new Set([...present,...missing]).size!==keys.length||[...present,...missing].some(k=>!keys.includes(k)))throw Error('Invalid flash presence result');
+    return {present:[...present],missing:[...missing]};
+   }
+   return validateFlashData(result,keys);
+  }finally{if(active===controller)active=null;}
+ }
+ return Object.freeze({peek:names=>call('peek',names),consume:names=>call('consume',names),presence:names=>call('presence',names),forget:(names,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');return call('forget',names,true);},clear});
+}
