@@ -284,3 +284,23 @@ def transport_request_apply(response,metadata,now,**options):
     if not report["serve"]:raise ValueError("Cached response not reusable for request")
     response.headers["Age"]=transport_age_header(metadata,now)
     return response
+
+
+def corrected_age_refresh_plan(entries,now,*,lead_seconds=0,limit=100):
+    """Plan cache refreshes by freshness deadline, without reading response bodies."""
+    from math import isfinite
+    if not isinstance(now,datetime) or now.utcoffset() is None:
+        raise ValueError("Expected aware clock")
+    if type(lead_seconds) not in (int,float) or not isfinite(lead_seconds) or not 0<=lead_seconds<=86400 or type(limit) is not int or not 1<=limit<=1000:
+        raise ValueError("Invalid refresh policy")
+    if not isinstance(entries,dict) or len(entries)>1000 or any(not isinstance(key,str) or not key for key in entries):
+        raise ValueError("Invalid entries")
+    instant=now.astimezone(timezone.utc)
+    rows=[]
+    for key,entry in entries.items():
+        decision=corrected_age_decision(entry,instant)
+        deadline=corrected_age_deadline(entry)
+        if decision["revalidate"] or (deadline-instant).total_seconds()<=lead_seconds:
+            rows.append({"key":key,"deadline":deadline,"state":decision["state"]})
+    rows.sort(key=lambda row:row["deadline"])
+    return {"selected":tuple(rows[:limit]),"due":len(rows),"deferred":max(0,len(rows)-limit)}
