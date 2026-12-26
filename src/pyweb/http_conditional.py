@@ -18,11 +18,13 @@ def parse_http_date(value):
     return result.astimezone(timezone.utc) if result and result.utcoffset() is not None else None
 
 def parse_etags(value):
-    if not isinstance(value,str) or any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value):raise ValueError("Invalid ETag list")
+    if not isinstance(value,str) or len(value)>8192 or any(ord(c)<32 and c!="\t" or ord(c)==127 for c in value):raise ValueError("Invalid ETag list")
     if value.strip(" \t")=="*": return ("*",)
     pattern=r'(?:W/)?"[!#-~\x80-\xff]*"'
     if not re.fullmatch(pattern+r'(?:[ \t]*,[ \t]*'+pattern+r')*',value.strip(" \t")): raise ValueError("Invalid ETag list")
-    return tuple(re.findall(pattern,value))
+    tags=tuple(re.findall(pattern,value))
+    if len(tags)>128:raise ValueError("ETag inventory exceeds budget")
+    return tags
 
 def strong_match(left,right):
     return isinstance(left,str) and isinstance(right,str) and left==right and re.fullmatch(r'"[!#-~\x80-\xff]*"',left) is not None
