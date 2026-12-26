@@ -1,4 +1,4 @@
-import hashlib,secrets,time,json
+import hashlib,secrets,time,json,re
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from sqlalchemy import String,Integer,ForeignKey,select,delete
@@ -47,10 +47,36 @@ class EnrollmentFinish(RecoveryRotation):
 class Auth:
     def __init__(self,db,*,secure_cookies=True,encryption=None,spa_sessions=False):
         if type(spa_sessions) is not bool:raise ValueError('Invalid SPA session setting')
-        self.db=db; self.hasher=PasswordHasher(); self.bearer=HTTPBearer(auto_error=False); self.router=APIRouter(prefix='/auth',tags=['auth']); self.dummy=self.hasher.hash(secrets.token_hex(32)); self.limiter=RateLimiter(10,60)
+        from .fortify import AccountRoute
+        self.db=db; self.hasher=PasswordHasher(); self.bearer=HTTPBearer(auto_error=False)
+        class AuthRoute(AccountRoute):
+            def get_route_handler(self):
+                handler=super().get_route_handler()
+                async def handle(request):
+                    response=await handler(request)
+                    response.headers["Cache-Control"]="no-store"
+                    return response
+                return handle
+        self.router=APIRouter(prefix='/auth',tags=['auth'],route_class=AuthRoute)
+        self.dummy=self.hasher.hash(secrets.token_hex(32)); self.limiter=RateLimiter(10,60)
+        self.account_limiter=RateLimiter(10,60)
         self.sessions=Sessions(db,secure=secure_cookies); self.accounts=Accounts(db,encryption)
+        def admit(limiter,key):
+            if limiter.allow(key) is True:return
+            headers={}
+            retry=getattr(limiter,"retry_after",None)
+            if callable(retry):
+                seconds=retry(key)
+                if type(seconds) is int and seconds>0:headers["Retry-After"]=str(seconds)
+            raise HTTPException(429,"Too many attempts",headers=headers)
         def limited(request:Request):
-            if not self.limiter.allow(request.client.host if request.client else 'unknown'): raise HTTPException(429,'Too many attempts')
+            admit(self.limiter,request.client.host if request.client else 'unknown')
+        def account_limit(action,identity):
+            admit(self.account_limiter,action+":"+hashlib.sha256(str(identity).encode()).hexdigest())
+        def require_json(request):
+            values=request.headers.getlist("content-type")
+            if len(values)!=1 or values[0].split(";",1)[0].strip().lower()!="application/json":
+                raise HTTPException(415,"JSON required")
         def issue(session,user):
             raw=secrets.token_urlsafe(32); session.add(Token(digest=self.digest(raw),user_id=user.id,expires=int(time.time())+86400)); return {'access_token':raw,'token_type':'bearer','expires_in':86400}
         @self.router.post('/register',status_code=201,dependencies=[Depends(limited)])
@@ -70,17 +96,19 @@ class Auth:
             return user
         @self.router.post('/login',dependencies=[Depends(limited)])
         def login(data:Credentials):
+            account_limit('login',data.email.casefold())
             with db.transaction() as session: return issue(session,authenticate(session,data))
         @self.router.post('/session/login',dependencies=[Depends(limited)])
         def session_login(data:SessionCredentials,request:Request,response:Response):
-            if not request.headers.get('content-type','').lower().startswith('application/json'): raise HTTPException(415,'JSON required')
+            require_json(request)
+            account_limit('login',data.email.casefold())
             with db.transaction() as session:
                 user=authenticate(session,data)
                 return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
         @self.router.post('/session/register',status_code=201,dependencies=[Depends(limited)])
         def session_register(data:SessionCredentials,request:Request,response:Response):
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
-            if not request.headers.get('content-type','').lower().startswith('application/json'):raise HTTPException(415,'JSON required')
+            require_json(request)
             try:
                 with db.transaction() as session:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password))
@@ -102,27 +130,33 @@ class Auth:
             self.sessions.revoke(request,response)
 
         def current(request:Request,credentials:HTTPAuthorizationCredentials|None=Depends(self.bearer)):
-            if spa_sessions and not request.headers.getlist('authorization') and self.sessions.cookie in request.cookies:
+            headers=request.headers.getlist("authorization")
+            challenge={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"}
+            if headers and (len(headers)!=1 or not re.fullmatch(r"(?i:Bearer) [A-Za-z0-9_-]{43}",headers[0])):
+                raise HTTPException(401,"Invalid bearer credentials",headers=challenge)
+            if spa_sessions and not headers and self.sessions.cookie in request.cookies:
                 uid=self.sessions.current(request)
                 with db.transaction() as session:
                     user=session.get(User,uid)
                     if not user:raise HTTPException(401,'Invalid session')
                     return {'id':user.id,'email':user.email}
-            if credentials is None: raise HTTPException(401,'Authentication required',headers={'WWW-Authenticate':'Bearer'})
+            if credentials is None: raise HTTPException(401,'Authentication required',headers=challenge)
             with db.transaction() as session:
                 token=session.get(Token,self.digest(credentials.credentials))
-                if not token or token.expires<=time.time(): raise HTTPException(401,'Invalid or expired token')
+                if not token or token.expires<=time.time(): raise HTTPException(401,'Invalid or expired token',headers=challenge)
                 user=session.get(User,token.user_id)
-                if not user: raise HTTPException(401,'Invalid token')
+                if not user: raise HTTPException(401,'Invalid token',headers=challenge)
                 return {'id':user.id,'email':user.email}
         self.current_user=current
         from .auth_guards import default_guards
         self.guards=default_guards(self)
         def password_ok(account,password):
+            if account is None:return False
             try: return self.hasher.verify(account.password_hash,password)
             except (VerificationError,InvalidHashError): return False
         @self.router.post('/mfa/enroll/start',dependencies=[Depends(limited)])
         def enroll_start(data:EnrollmentStart,response:Response,user=Depends(current)):
+            account_limit("mfa-enroll-start",user["id"])
             if not self.accounts.encryption: raise HTTPException(503,'MFA encryption not configured')
             with db.transaction() as s:
                 account=s.get(User,user['id']); row=s.get(AccountState,user['id'])
@@ -136,6 +170,7 @@ class Auth:
                 return {'secret':secret,'otpauth_uri':uri,'enrollment_token':token,'expires_in':300}
         @self.router.post('/mfa/enroll/confirm',dependencies=[Depends(limited)])
         def enroll_finish(data:EnrollmentFinish,response:Response,user=Depends(current)):
+            account_limit("mfa-enroll-confirm",user["id"])
             if not self.accounts.encryption: raise HTTPException(503,'MFA encryption not configured')
             from cryptography.fernet import InvalidToken
             try:
@@ -153,15 +188,17 @@ class Auth:
                 return {'remaining':RecoveryCodes.count(session,user['id'])}
         @self.router.post('/mfa/recovery/rotate',dependencies=[Depends(limited)])
         def rotate_recovery(data:RecoveryRotation,response:Response,user=Depends(current)):
+            account_limit("mfa-recovery-rotate",user["id"])
             with db.transaction() as session:
                 uid=user['id']; row=session.get(AccountState,uid); account=session.get(User,uid)
-                try: valid=self.hasher.verify(account.password_hash,data.password)
-                except (VerificationError,InvalidHashError): valid=False
+                valid=password_ok(account,data.password)
                 if not valid or not row or not row.mfa_secret or not self.accounts.check_mfa(session,uid,data.otp):
                     raise HTTPException(401,'Invalid credentials or verification code')
                 codes=RecoveryCodes.replace(session,uid)
                 session.execute(delete(Token).where(Token.user_id==uid))
                 session.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
+                from .account_token_revocation import revoke_personal_tokens
+                revoke_personal_tokens(session,uid)
                 response.headers['Cache-Control']='no-store'
                 return {'recovery_codes':codes, 'reauthenticate':True}
         @self.router.get('/me')
