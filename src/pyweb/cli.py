@@ -123,7 +123,7 @@ def main(argv=None):
     p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:migrate',help='Preview or relocate legacy project backups');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:editor-exclude',help='Preview or configure VS Code backup exclusions');p.add_argument('--apply',action='store_true')
-    p=sub.add_parser('backup:restore',help='Preview or restore saved upgrade files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:restore',help='Preview or restore saved upgrade files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true');p.add_argument('--allow-conflicts',action='store_true')
     p=sub.add_parser('backup:verify',help='Verify a completed backup against its checksum manifest');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     p=sub.add_parser('backup:changes',help='Inspect upgrade changes and current file drift');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
@@ -394,8 +394,10 @@ def main(argv=None):
             print('Editor exclusions '+('updated' if args.apply else 'would change') if changed else 'Editor exclusions already configured')
         elif cmd=='backup:restore':
             from .upgrade_backups import restore_backup
-            result=restore_backup(Path.cwd(),args.kind,args.name,apply=args.apply)
+            result=restore_backup(Path.cwd(),args.kind,args.name,apply=args.apply,allow_conflicts=args.allow_conflicts)
             for name in result['changed']: print(name)
+            for name in result['conflicts']: print('Conflict:',name)
+            if not result['has_change_inventory']: print('Warning: no original change inventory; newer edits cannot be checked.')
             if result['backup']: print('Safety backup:',result['backup'])
             if not args.apply: print('Preview only; repeat with --apply to restore saved files.')
             print('Database migrations are not reversed by this command.')
