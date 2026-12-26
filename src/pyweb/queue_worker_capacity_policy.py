@@ -275,3 +275,33 @@ def owner_capacity_scope(state,owner,slots=1):
         try:yield token
         finally:owner_capacity_release(state,owner,token)
     return scope()
+
+
+def owner_capacity_resize(state,owner,token,slots):
+    """Resize an existing reservation atomically, without releasing its token."""
+    owner_capacity_validate(owner)
+    if type(slots) is not int or slots<1:
+        raise ValueError("Invalid slots")
+    pool=state["pool"]
+    with pool._lock:
+        if state["owners"].get(token)!=owner or token not in pool._leases:
+            raise PermissionError("Lease owner mismatch")
+        current=pool._leases[token]
+        if slots-current>pool.available():
+            return False
+        pool._leases[token]=slots
+        return True
+
+
+def owner_capacity_compare_resize(state,owner,token,expected,slots):
+    """Apply a resize only when the reservation still has the expected size."""
+    owner_capacity_validate(owner)
+    if type(expected) is not int or expected<1 or type(slots) is not int or slots<1:
+        raise ValueError("Invalid slots")
+    pool=state["pool"]
+    with pool._lock:
+        if state["owners"].get(token)!=owner or token not in pool._leases:
+            raise PermissionError("Lease owner mismatch")
+        if pool._leases[token]!=expected:
+            return False
+        return owner_capacity_resize(state,owner,token,slots)
