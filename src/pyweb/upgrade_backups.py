@@ -140,6 +140,7 @@ def _snapshot_files(path):
 def _snapshot_inventory(path):
     import hashlib
     import stat
+    import os
     records={}
     for file,info in _snapshot_files(path):
         name=file.relative_to(path).as_posix()
@@ -147,9 +148,15 @@ def _snapshot_inventory(path):
         digest=hashlib.sha256()
         size=0
         with file.open("rb") as stream:
+            opened=os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(info,opened):raise ValueError("Snapshot file identity changed")
             for chunk in iter(lambda:stream.read(1024*1024),b""):
                 digest.update(chunk)
                 size+=len(chunk)
+            final=os.fstat(stream.fileno())
+        current=file.lstat()
+        if _redirected(file) or not os.path.samestat(opened,current) or size!=opened.st_size or (opened.st_size,opened.st_mtime_ns,opened.st_ctime_ns)!=(final.st_size,final.st_mtime_ns,final.st_ctime_ns) or (final.st_size,final.st_mtime_ns,final.st_ctime_ns)!=(current.st_size,current.st_mtime_ns,current.st_ctime_ns):
+            raise ValueError("Snapshot file changed during checksum")
         records[name]={"sha256":digest.hexdigest(),"size":size}
     return records
 

@@ -129,3 +129,22 @@ def test_manifest_uses_bounded_binary_read(tmp_path,monkeypatch):
         return original(path,*args,**kwargs)
     monkeypatch.setattr(Path,"read_text",reject)
     assert verify_backup(tmp_path,"backend",backup.name)["status"]=="verified"
+
+
+def test_snapshot_inventory_rejects_replaced_file(tmp_path,monkeypatch):
+    from pathlib import Path
+    from pyweb import upgrade_backups as backups
+    backup=create_backup(tmp_path,"backend")
+    saved=backup/"main.py"
+    saved.write_bytes(b"original")
+    original=Path.open
+    def replace_before_open(path,*args,**kwargs):
+        if path==saved and args and args[0]=="rb":
+            replacement=backup/"replacement"
+            replacement.write_bytes(b"changed")
+            replacement.replace(saved)
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"open",replace_before_open)
+    with pytest.raises(ValueError,match="identity changed"):
+        backups._snapshot_inventory(backup)
+    assert not (backup/".mss-complete").exists()
