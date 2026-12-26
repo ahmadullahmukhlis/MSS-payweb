@@ -35,4 +35,15 @@ export async function loadRemoteLocale(locale,{signal}={}){
  }catch(error){await reader.cancel().catch(()=>{});throw error;}
  finally{reader.releaseLock();}
 }
-export function localeControl(onChange){const label=document.createElement('label');label.textContent=translate('language');const select=document.createElement('select');for(const [v,n] of [['en','English'],['fa','دری'],['ps','پښتو'],['ar','العربية']])select.append(new Option(n,v));select.value=getLocale();let attempt=0,controller=null;select.onchange=async()=>{const locale=select.value,id=++attempt;controller?.abort();controller=new AbortController();select.disabled=true;try{await loadRemoteLocale(locale,{signal:controller.signal});}catch{/* Bundled translations remain available. */}finally{if(id===attempt&&select.isConnected){saveLocale(locale);select.disabled=false;onChange(locale);}}};label.append(select);return label;}
+export async function preloadLocale({signal,timeout=2000}={}){
+ if(!uiConfig.remoteLocales)return false;
+ if(!Number.isInteger(timeout)||timeout<1||timeout>10000)throw Error('Invalid locale deadline');
+ const controller=new AbortController();const abort=()=>controller.abort();
+ if(signal?.aborted)return false;
+ signal?.addEventListener('abort',abort,{once:true});
+ const timer=setTimeout(abort,timeout);
+ try{return await loadRemoteLocale(getLocale(),{signal:controller.signal});}
+ catch{return false;}
+ finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
+}
+export function localeControl(onChange){const label=document.createElement('label');label.textContent=translate('language');const select=document.createElement('select');for(const [v,n] of [['en','English'],['fa','دری'],['ps','پښتو'],['ar','العربية']])select.append(new Option(n,v));select.value=getLocale();let attempt=0,controller=null;select.onchange=async()=>{const locale=select.value,id=++attempt;controller?.abort();controller=new AbortController();select.disabled=true;const active=controller,timer=setTimeout(()=>active.abort(),2000);try{await loadRemoteLocale(locale,{signal:active.signal});}catch{/* Bundled translations remain available. */}finally{clearTimeout(timer);if(id===attempt&&select.isConnected){saveLocale(locale);select.disabled=false;onChange(locale);}}};label.append(select);return label;}
