@@ -388,3 +388,15 @@ def test_preflight_detects_replaced_storage_directory(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="directory identity changed"):
         check_upgrade_space(tmp_path,"frontend",{folder/"asset.js":b"new"})
     assert not (folder/"asset.js").exists()
+
+
+def test_preflight_detects_new_storage_ancestor(tmp_path,monkeypatch):
+    folder=tmp_path/"new-folder"
+    def capacity(path):
+        folder.mkdir(exist_ok=True)
+        return Usage(10**9,0,10**9)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",capacity)
+    with pytest.raises(ValueError,match="directory appeared during estimation"):
+        check_upgrade_space(tmp_path,"frontend",{folder/"asset.js":b"new"})
+    assert folder.is_dir()
+    assert not (folder/"asset.js").exists()
