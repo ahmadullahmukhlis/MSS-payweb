@@ -1937,3 +1937,36 @@ class EloquentModel(Model):
     def set_query_overlap(cls, right, *fields, session=None):
         from .orm_query_union_records import set_query_overlap
         return set_query_overlap(cls.query(session), right, *fields)
+
+    @classmethod
+    def assignment_contract(cls, validators=None, *, required=(), guarded=()):
+        from .orm_mass_assignment_policy import AssignmentPolicy, assignment_validation_contract
+        return assignment_validation_contract(cls, AssignmentPolicy(cls._creation_fields(), guarded=guarded), validators or {}, required=required)
+
+    @classmethod
+    def create_authorized(cls, values, contract, *, actor, authorize, session=None):
+        from .orm_mass_assignment_policy import assignment_create_model
+        if not set(values) <= set(cls._creation_fields()):
+            raise ValueError("Unfillable model attributes")
+        result = assignment_create_model(_session(session), cls, values, contract, actor=actor, authorize=authorize)
+        _session(session).flush()
+        return result
+
+    @classmethod
+    def create_authorized_batch(cls, records, contract, *, actor, authorize, maximum=100, session=None):
+        from itertools import islice
+        from .orm_mass_assignment_policy import assignment_create_batch
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid batch budget")
+        rows = tuple(islice(records, maximum + 1))
+        if len(rows) > maximum or any(not set(row) <= set(cls._creation_fields()) for row in rows):
+            raise ValueError("Invalid batch attributes")
+        return assignment_create_batch(_session(session), cls, rows, contract, actor=actor, authorize=authorize, maximum=maximum)
+
+    def update_authorized(self, values, contract, *, actor, authorize, session=None):
+        from .orm_mass_assignment_policy import assignment_update_model
+        if not set(values) <= set(type(self)._creation_fields()):
+            raise ValueError("Unfillable model attributes")
+        result = assignment_update_model(_session(session), self, values, contract, actor=actor, authorize=authorize)
+        _session(session).flush()
+        return result
