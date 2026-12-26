@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 import inspect
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine,async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine,AsyncSession,async_sessionmaker
 
 def async_database_factory(engine,*,expire_on_commit=False):
     if not isinstance(engine,AsyncEngine) or type(expire_on_commit) is not bool:raise TypeError('AsyncEngine required')
@@ -31,10 +31,58 @@ async def async_call(callback,*args,**kwargs):
 async def async_run_transaction(factory,callback):
     async with async_transaction(factory) as session:return await async_call(callback,session)
 
-async def async_savepoint(session,callback):
-    if not session.in_transaction():raise RuntimeError('Active transaction required')
+@asynccontextmanager
+async def async_savepoint_scope(session):
+    """Keep SQLite SAVEPOINT release inside a real outer transaction.
+
+    The caller owns the outer transaction. Never commit it from a callback.
+    """
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    if isinstance(session,AsyncSession):
+        connection=await session.connection()
+        if connection.dialect.name=="sqlite":
+            def ensure_outer(conn):
+                if not conn.connection.driver_connection.in_transaction:
+                    conn.exec_driver_sql("BEGIN")
+            await connection.run_sync(ensure_outer)
     async with session.begin_nested():
-        result=await async_call(callback,session);await session.flush();return result
+        yield session
+
+async def async_savepoint(session,callback):
+    async with async_savepoint_scope(session):
+        result=await async_call(callback,session)
+        await session.flush()
+        return result
+
+async def async_savepoint_batch(session,callbacks):
+    if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(not callable(cb) for cb in callbacks):
+        raise ValueError("Invalid callback selection")
+    callbacks=tuple(callbacks)
+    async with async_savepoint_scope(session):
+        results=[]
+        for callback in callbacks:
+            results.append(await async_call(callback,session))
+            await session.flush()
+        return tuple(results)
+
+async def async_savepoint_authorized(session,callback,*,actor,authorize):
+    if actor is None or not callable(authorize):raise PermissionError("Savepoint denied")
+    decision=authorize(actor)
+    if inspect.isawaitable(decision):decision=await decision
+    if decision is not True:raise PermissionError("Savepoint denied")
+    return await async_savepoint(session,callback)
+
+async def async_savepoint_timeout(session,callback,*,seconds=30):
+    import asyncio,math
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+        raise ValueError("Invalid savepoint timeout")
+    async with async_savepoint_scope(session):
+        timer=asyncio.timeout(seconds)
+        async with timer:
+            result=await async_call(callback,session)
+            await session.flush()
+        if timer.expired():raise TimeoutError("Savepoint deadline exceeded")
+        return result
 
 async def async_ping(engine):
     if not isinstance(engine,AsyncEngine):raise TypeError('AsyncEngine required')
