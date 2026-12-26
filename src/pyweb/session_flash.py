@@ -25,8 +25,10 @@ class SessionFlash:
         self.sessions=sessions
 
     def _session(self,s,request,*,write=False):
-        raw=request.cookies.get(self.sessions.cookie,'')
-        if not raw or len(raw)>256:
+        if request.headers.getlist('authorization'):
+            raise HTTPException(401,'Browser session required')
+        raw=self.sessions.request_token(request)
+        if not raw:
             raise HTTPException(401,'Session required')
         if write and request.method in ('GET','HEAD','OPTIONS'):
             raise HTTPException(405,'Flash writes require an unsafe method')
@@ -39,9 +41,14 @@ class SessionFlash:
         if request.method not in ('GET','HEAD','OPTIONS'):
             tokens=request.headers.getlist('X-CSRF-Token')
             csrf=tokens[0] if len(tokens)==1 else ''
-            if not csrf or len(csrf)>256 or not hmac.compare_digest(row.csrf,digest(csrf)):
+            if not re.fullmatch(r'[A-Za-z0-9_-]{43}',csrf) or not hmac.compare_digest(row.csrf,digest(csrf)):
                 raise HTTPException(403,'Invalid CSRF token')
         return sid
+
+    @staticmethod
+    def _method(request,allowed):
+        if request.method not in allowed:
+            raise HTTPException(405,'Flash operation not allowed',headers={'Allow':', '.join(allowed),'Cache-Control':'private, no-store'})
 
     @staticmethod
     def _key(sid,name):
@@ -59,14 +66,15 @@ class SessionFlash:
             else:s.add(FlashEntry(key=key,session_id=sid,value=data))
 
     def peek(self,request,name,default=None):
+        self._key('',name)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
             return self._decode_value(row.value) if row else default
 
     def pull(self,request,name,default=None):
-        if request.method in ('HEAD','OPTIONS'):
-            raise HTTPException(405,'Method cannot consume flash data')
+        self._method(request,('GET','POST','PUT','PATCH','DELETE'))
+        self._key('',name)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
@@ -76,12 +84,15 @@ class SessionFlash:
             return value
 
     def forget(self,request,name):
+        self._key('',name)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request,write=True)
             return bool(s.execute(delete(FlashEntry).where(FlashEntry.key==self._key(sid,name))).rowcount)
 
     def pull_if(self,request,name,predicate,default=None):
-        if request.method!='GET':raise HTTPException(405,'Conditional flash reads require GET')
+        self._method(request,('GET','POST'))
+        self._key('',name)
+        if not callable(predicate):raise TypeError('Expected flash predicate')
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             row=s.get(FlashEntry,self._key(sid,name))
@@ -118,8 +129,7 @@ class SessionFlash:
 
     def pull_many(self, request, names):
         """Consume present keys atomically; missing keys are omitted."""
-        if request.method != 'GET':
-            raise HTTPException(405, 'Batch flash reads require GET')
+        self._method(request,('GET','POST'))
         if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 32:
             raise ValueError('Expected 1 to 32 flash keys')
         for name in names:
@@ -171,6 +181,7 @@ class SessionFlash:
         return decode_strict_json(data.encode("utf-8"),max_bytes=8192)
 
     def has(self,request,name):
+        self._key('',name)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
             return s.get(FlashEntry,self._key(sid,name)) is not None
@@ -232,7 +243,7 @@ class SessionFlash:
             return True
 
     def pull_first(self,request,names):
-        if request.method!='GET': raise HTTPException(405,'Flash reads require GET')
+        self._method(request,('GET','POST'))
         names=self._selection(names)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)

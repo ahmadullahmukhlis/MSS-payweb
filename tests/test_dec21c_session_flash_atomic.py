@@ -1,5 +1,6 @@
 import pytest
 from types import SimpleNamespace
+from starlette.datastructures import Headers
 from fastapi.testclient import TestClient
 from pyweb import Application,Database,Model
 from pyweb.auth import Auth
@@ -18,8 +19,8 @@ def flash(tmp_path):
         response=client.post('/auth/session/login',json=credentials)
         assert response.status_code==200
         cookies={auth.sessions.cookie:client.cookies.get(auth.sessions.cookie)}
-        read=SimpleNamespace(method='GET',cookies=cookies,headers={})
-        write=SimpleNamespace(method='POST',cookies=cookies,headers={'X-CSRF-Token':response.json()['csrf_token']})
+        read=SimpleNamespace(method='GET',cookies=cookies,headers=Headers({"Cookie": "; ".join(k+"="+v for k,v in cookies.items())}))
+        write=SimpleNamespace(method='POST',cookies=cookies,headers=Headers({"Cookie": "; ".join(k+"="+v for k,v in cookies.items()),"X-CSRF-Token":response.json()["csrf_token"]}))
         service=SessionFlash(auth.sessions)
         service.put_many(write,{'a':None,'b':2})
         yield service,read,write

@@ -67,7 +67,7 @@ class TransactionalFlash(SessionFlash):
             return True
 
     def pull_all_present(self,request,names):
-        if request.method!="GET":raise HTTPException(405,"Flash reads require GET")
+        self._method(request,("GET","POST"))
         names=self._selection(names)
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request)
@@ -79,7 +79,7 @@ class TransactionalFlash(SessionFlash):
             return result
 
     def pull_when(self,request,names,condition):
-        if request.method!="GET":raise HTTPException(405,"Flash reads require GET")
+        self._method(request,("GET","POST"))
         if not callable(condition):raise TypeError("Expected condition")
         names=self._selection(names)
         with self.sessions.db.transaction() as s:

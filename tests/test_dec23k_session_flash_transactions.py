@@ -1,5 +1,6 @@
 import pytest
 from types import SimpleNamespace
+from starlette.datastructures import Headers
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pyweb import Application,Database,Model
@@ -17,8 +18,8 @@ def flash(tmp_path):
         response=client.post("/auth/session/login",json=credentials)
         assert response.status_code==200
         cookies={auth.sessions.cookie:client.cookies.get(auth.sessions.cookie)}
-        r=SimpleNamespace(method="GET",cookies=cookies,headers={})
-        w=SimpleNamespace(method="POST",cookies=cookies,headers={"X-CSRF-Token":response.json()["csrf_token"]})
+        r=SimpleNamespace(method="GET",cookies=cookies,headers=Headers({"Cookie": "; ".join(k+"="+v for k,v in cookies.items())}))
+        w=SimpleNamespace(method="POST",cookies=cookies,headers=Headers({"Cookie": "; ".join(k+"="+v for k,v in cookies.items()),"X-CSRF-Token":response.json()["csrf_token"]}))
         service=TransactionalFlash(auth.sessions);service.put_many(w,{"a":None,"b":2})
         yield service,r,w
     db.engine.dispose()
@@ -69,6 +70,6 @@ def test_copy(flash):
     assert s.peek_many(r,["b","c"])=={"b":2,"c":2}
 def test_csrf(flash):
     s,r,w=flash
-    bad=SimpleNamespace(method="POST",cookies=w.cookies,headers={})
+    bad=SimpleNamespace(method="POST",cookies=w.cookies,headers=Headers({"Cookie": "; ".join(k+"="+v for k,v in w.cookies.items())}))
     with pytest.raises(HTTPException) as e:s.delete_if_equal(bad,"a",None)
     assert e.value.status_code==403
