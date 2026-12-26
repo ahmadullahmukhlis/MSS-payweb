@@ -79,3 +79,37 @@ def reservoir_items(items, count, *, rng=None, max_items=1000000):
             if slot < count:
                 reservoir[slot] = (index, item)
     return tuple(item for _, item in sorted(reservoir, key=lambda pair: pair[0]))
+
+
+def stratified_reservoir_items(items, count, *, group, rng=None, max_items=1000000,
+                               max_groups=1000, max_selected=100000):
+    """Uniform reservoir per group, returning sampled items in source order."""
+    from .orm_tools import sync_call
+    _limits(count,max_items)
+    if not callable(group) or (rng is not None and not isinstance(rng,Random)):
+        raise TypeError("Expected group callback and optional Random")
+    if type(max_groups) is not int or not 1<=max_groups<=10000:
+        raise ValueError("Invalid group budget")
+    if type(max_selected) is not int or not 0<=max_selected<=1000000:
+        raise ValueError("Invalid selection budget")
+    if count*max_groups>max_selected:
+        raise ValueError("Potential selection exceeds budget")
+    rng=Random() if rng is None else rng
+    reservoirs={}
+    seen={}
+    for index,item in enumerate(islice(items,max_items+1)):
+        if index>=max_items:raise ValueError("Selection input budget exceeded")
+        key=sync_call(group,item)
+        if key not in reservoirs:
+            if len(reservoirs)>=max_groups:raise ValueError("Group budget exceeded")
+            reservoirs[key]=[]
+            seen[key]=0
+        sample=reservoirs[key]
+        seen[key]+=1
+        if len(sample)<count:
+            sample.append((index,item))
+        elif count:
+            slot=rng.randrange(seen[key])
+            if slot<count:sample[slot]=(index,item)
+    return {key:tuple(item for _,item in sorted(sample,key=lambda row:row[0]))
+            for key,sample in reservoirs.items()}
