@@ -1347,3 +1347,23 @@ class EloquentModel(Model):
     def optimistic_require_version(cls, identity, expected_version, *, session=None, **options):
         from .orm_optimistic_update import optimistic_require_version
         return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
+
+    @classmethod
+    def search_model_filter(cls, fields, term, *, session=None, **options):
+        from .orm_query_literal_search import search_model_filter
+        return search_model_filter(cls.query(session), fields, term, **options)
+
+    @classmethod
+    def search_model_clauses(cls, clauses, *, session=None, **options):
+        from .orm_query_literal_search import search_model_clauses
+        return search_model_clauses(cls.query(session), clauses, **options)
+
+    @classmethod
+    def search_clause_authorized(cls, clauses, *, actor, authorize, session=None, **options):
+        from .orm_query_literal_search import search_clause_authorized
+        return search_clause_authorized(cls.query(session), clauses, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def null_model_filters(cls, filters, *, session=None):
+        from .orm_query_null_policy import null_model_filters
+        return null_model_filters(cls.query(session), filters)
