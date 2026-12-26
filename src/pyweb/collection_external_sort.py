@@ -101,3 +101,22 @@ def external_sort(items, *, key=None, descending=False, chunk_size=1000,
                 yield output
             finally:
                 output.close()
+
+
+def external_sorted_page(items,*,page=1,per_page=50,**options):
+    """Return one stable sorted page and exact count using scratch-backed sorting.
+
+    Only one page is retained in memory; all records are counted.
+    """
+    if type(page) is not int or not 1<=page<=10000000 or type(per_page) is not int or not 1<=per_page<=1000:
+        raise ValueError("Invalid page")
+    start=(page-1)*per_page
+    rows=[]
+    count=0
+    with external_sort(items,**options) as ordered:
+        for index,value in enumerate(ordered):
+            count=index+1
+            if start<=index<start+per_page:rows.append(value)
+    last=(count+per_page-1)//per_page
+    return {"items":rows,"total":count,"page":page,"per_page":per_page,
+            "last_page":last,"has_next":page<last,"has_previous":page>1 and count>0}
