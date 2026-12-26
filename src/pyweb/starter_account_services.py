@@ -15,8 +15,9 @@ class AccountServices:
     browser_sessions:bool=False
     direct_permissions:bool=False
     notification_inbox:bool=False
+    notification_content:bool=False
     def __post_init__(self):
-        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions,self.direct_permissions,self.notification_inbox)):
+        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions,self.direct_permissions,self.notification_inbox,self.notification_content)):
             raise ValueError("Invalid account service flags")
     @classmethod
     def from_env(cls,environ=None):
@@ -26,7 +27,7 @@ class AccountServices:
             if not isinstance(value,str) or value.lower() not in ("true","false"):
                 raise ValueError("Invalid "+name+" setting")
             return value.lower()=="true"
-        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"),flag("PYWEB_DIRECT_PERMISSIONS"),flag("PYWEB_NOTIFICATION_INBOX"))
+        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"),flag("PYWEB_DIRECT_PERMISSIONS"),flag("PYWEB_NOTIFICATION_INBOX"),flag("PYWEB_NOTIFICATION_CONTENT"))
 
 def installed_capabilities(app):
     state=app.state
@@ -43,6 +44,7 @@ def installed_capabilities(app):
         "passkeys":getattr(state,"mss_passkeys",None) is not None,
         "passkey_management":bool(getattr(state,"mss_passkey_management_installed",False)),
         "notification_inbox":getattr(state,"mss_notification_inbox",None) is not None,
+        "notification_content":getattr(state,"mss_notification_content",None) is not None,
         "invitation_retention":bool(getattr(state,"mss_jetstream_retention",False)),
     }
 
@@ -59,6 +61,11 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
         from .notification_inbox_install import InboxSettings
         inbox=InboxSettings.from_env(enabled=True)
         inbox.resolve()
+    content=None
+    if settings.notification_content:
+        from .notification_content_install import ContentSettings
+        content=ContentSettings.from_env(enabled=True)
+        content.resolve()
     if settings.browser_sessions:
         from .browser_session_install import install_browser_sessions_from_env
         install_browser_sessions_from_env(app,auth,enabled=True,prefix=prefix)
@@ -72,6 +79,9 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
     if inbox is not None:
         from .notification_inbox_install import install_configured_inbox
         install_configured_inbox(app,auth,inbox,prefix=prefix)
+    if content is not None:
+        from .notification_content_install import install_configured_content
+        install_configured_content(app,auth,content,prefix=prefix)
     if settings.discovery and not getattr(app.state,"mss_account_discovery_installed",False):
         router=APIRouter(prefix="/account",route_class=AccountRoute)
         @router.get("/capabilities")
