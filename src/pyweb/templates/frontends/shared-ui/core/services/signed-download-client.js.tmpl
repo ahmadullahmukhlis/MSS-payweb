@@ -6,17 +6,20 @@ function path(value){
  return value;
 }
 function entry(value){
- if(!value||typeof value.object!=='string'||!value.object||value.object.length>1024||/[\x00-\x1f\x7f\\]/.test(value.object)||value.object.startsWith('/')||value.object.split('/').some(v=>!v||v==='.'||v==='..'))throw Error('Invalid download object');
- if(value.filename!=null&&(typeof value.filename!=='string'||!value.filename||value.filename.length>255||/[\x00-\x1f\x7f/\\]/.test(value.filename)||['.','..'].includes(value.filename)))throw Error('Invalid filename');
+ if(!value||typeof value.object!=='string'||!value.object||value.object.length>1024||/[\x00-\x1f\x7f\\]/.test(value.object)||value.object.split('/').some(v=>!(/^[A-Za-z0-9_.-]+$/).test(v)||v==='.'||v==='..'))throw Error('Invalid download object');
+ if(value.filename!=null&&(typeof value.filename!=='string'||!value.filename||new TextEncoder().encode(value.filename).length>255||/[\x00-\x1f\x7f/\\]/.test(value.filename)||['.','..'].includes(value.filename)))throw Error('Invalid filename');
  return {object:value.object,...(value.filename==null?{}:{filename:value.filename})};
 }
 export function validateDownloadLink(url,expectedPath,object){
  if(typeof url!=='string'||url.length>18000||!url.startsWith(path(expectedPath)+'?')||/[\x00-\x20\x7f\\#]/.test(url))throw Error('Invalid download link');
- const query=new URLSearchParams(url.slice(expectedPath.length+1));
+ const rawQuery=url.slice(expectedPath.length+1);
+ if(/%(?![0-9A-Fa-f]{2})/.test(rawQuery))throw Error('Invalid signed query');
+ try{decodeURIComponent(rawQuery.replace(/\+/g,' '));}catch{throw Error('Invalid signed query');}
+ const query=new URLSearchParams(rawQuery);
  const keys=['object','subject','sha256','size','filename','signature'];
  if([...query.keys()].length!==keys.length||keys.some(k=>query.getAll(k).length!==1)||query.get('object')!==object||!(/^[a-f0-9]{64}$/).test(query.get('sha256'))||!(/^[a-f0-9]{64}$/).test(query.get('subject'))||!(/^(?:0|[1-9][0-9]{0,7})$/).test(query.get('size'))||!query.get('signature'))throw Error('Invalid signed download parameters');
  const bytes=Number(query.get('size')),filename=query.get('filename');
- if(bytes>16777216||!filename||filename.length>255||/[\x00-\x1f\x7f/\\]/.test(filename)||['.','..'].includes(filename))throw Error('Invalid signed download metadata');
+ if(bytes>16777216||!filename||new TextEncoder().encode(filename).length>255||/[\x00-\x1f\x7f/\\]/.test(filename)||['.','..'].includes(filename))throw Error('Invalid signed download metadata');
  return {url,object,bytes,filename,sha256:query.get('sha256')};
 }
 export function signedDownloadClient(getToken,{downloadPath='/downloads/temporary',issuePath=downloadPath+'/issue'}={}){
@@ -55,6 +58,7 @@ export function signedDownloadClient(getToken,{downloadPath='/downloads/temporar
   }),
   fetch:(link)=>run(async(token,signal,guard)=>{
    const value=validateDownloadLink(link?.url,downloadPath,link?.object);
+   if(link.bytes!==value.bytes||link.sha256!==value.sha256||link.filename!==value.filename)throw Error('Download metadata changed');
    if(!Number.isSafeInteger(link.expires)||Date.now()>=link.expires)throw Error('Download link expired');
    const response=await fetch(value.url,{headers:requestHeaders(undefined,token),credentials:'same-origin',cache:'no-store',redirect:'error',signal,referrerPolicy:'no-referrer'});
    if(!response.ok||!response.body||response.headers.get('Content-Type')!=='application/octet-stream')throw Error('Download unavailable');

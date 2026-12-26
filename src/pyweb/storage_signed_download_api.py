@@ -1,7 +1,7 @@
 """Explicit application-owned signed download issuance and redemption routes."""
 from fastapi import APIRouter,Depends,HTTPException,Response
 from pydantic import BaseModel,ConfigDict,Field
-from .fortify import AccountRoute
+from .strict_account_json_route import strict_account_json_route
 from .storage_signed_download import TemporaryDownloads
 from .signed_urls import _path
 from .orm_tools import sync_call
@@ -28,7 +28,7 @@ def signed_download_router(service,current_user,subject_for,authorize,*,issue_pa
         raise TypeError("Expected signed download service and application policies")
     issue_path=_path(service.path.rstrip("/")+"/issue" if issue_path is None else issue_path)
     if issue_path==service.path:raise ValueError("Separate issuance path required")
-    router=APIRouter(route_class=AccountRoute)
+    router=APIRouter(route_class=strict_account_json_route(max_bytes=131072,max_depth=6,max_nodes=500))
     @router.post(issue_path,status_code=201)
     def issue(data:DownloadRequest,response:Response,actor=Depends(current_user)):
         response.headers["Cache-Control"]="private, no-store"
