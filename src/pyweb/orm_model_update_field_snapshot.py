@@ -78,3 +78,14 @@ def audit_snapshot_action(instance,fields,callback):
     before=audit_field_values(instance,fields)
     result=sync_call(callback,instance)
     return {"result":result,"changes":audit_field_delta(before,audit_field_values(instance,fields))}
+
+
+async def audit_async_snapshot_action(instance,fields,callback):
+    """Capture loaded field changes around an awaitable model action."""
+    from inspect import isawaitable
+    if not callable(callback):raise TypeError("Expected callback")
+    fields=audit_field_policy(instance,fields)
+    before=audit_field_values(instance,fields)
+    result=callback(instance)
+    if isawaitable(result):result=await result
+    return {"result":result,"changes":audit_field_delta(before,audit_field_values(instance,fields))}
