@@ -214,3 +214,12 @@ def session_capacity_fleet(inventories,maximum):
 def session_capacity_response(inventory,maximum):
     from starlette.responses import JSONResponse
     return JSONResponse(session_capacity_report(inventory,maximum),headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})
+
+
+def session_capacity_admission(inventory,maximum,*,requested=1):
+    """Estimate capacity for a batch; actual creation needs atomic admission."""
+    if type(requested) is not int or not 1<=requested<=1000:
+        raise ValueError("Invalid requested sessions")
+    row=session_capacity_report(inventory,maximum)
+    return {**row,"requested":requested,"admitted":requested<=row["available"],
+            "deficit":max(0,requested-row["available"])}
