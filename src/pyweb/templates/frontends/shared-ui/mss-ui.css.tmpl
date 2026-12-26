@@ -240,3 +240,14 @@ mss-breadcrumb ol{display:flex;align-items:center;flex-wrap:wrap;gap:5px;list-st
 mss-breadcrumb li{display:flex;align-items:center;gap:5px}mss-breadcrumb li+li::before{content:'/';color:var(--muted,#64748b)}
 mss-dialog .mss-dialog-header::before,mss-dialog .mss-dialog-header::after{content:none!important;display:none!important}
 @media(max-width:600px){.mss-upload-actions button{min-height:36px}.mss-upload-list li{flex-wrap:wrap}}
+
+/* Dedicated account and team pages retain the shared compact form system. */
+.mss-settings-page,.mss-account-settings,.mss-team-page,.mss-team-page>div{display:grid;gap:12px;min-width:0}
+.mss-account-settings>section,.mss-settings-card{border:1px solid var(--line,#dce4ee);border-radius:8px;padding:14px;background:var(--surface,#fff);min-width:0}
+.mss-account-settings>section>h3,.mss-settings-card>h2{margin:0 0 10px;font-size:14px;font-weight:600}
+.mss-settings-page .mss-form,.mss-settings-card .mss-form{max-width:760px}
+.mss-team-page .table-wrap{overflow:auto;max-width:100%}
+.mss-team-page td button{margin-inline-end:5px}
+.mss-team-page mss-dialog dialog{width:min(520px,calc(100vw - 32px))}
+.mss-dark .mss-account-settings>section,.mss-dark .mss-settings-card{background:var(--surface,#182435)}
+@media(max-width:600px){.mss-settings-card,.mss-account-settings>section{padding:10px}.mss-team-page .mss-actions{flex-wrap:wrap}}
