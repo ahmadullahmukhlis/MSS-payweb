@@ -206,6 +206,7 @@ def resolve_async_authorized(key,authorize,*,expected_type=None):
     return dependency
 
 def resolve_async_authorized_contracts(contracts,authorize):
+    if not callable(authorize):raise TypeError("Expected policy")
     rows=service_contracts(contracts);resolve=resolve_async_contracts(rows)
     async def dependency(request:Request):
         for key in rows:await async_service_permission(request,key,authorize)
@@ -214,6 +215,7 @@ def resolve_async_authorized_contracts(contracts,authorize):
 
 def resolve_async_pipeline(key,transforms):
     if not isinstance(transforms,(tuple,list)) or not 1<=len(transforms)<=32 or any(not callable(v) for v in transforms):raise ValueError("Invalid transforms")
+    transforms=tuple(transforms)
     resolve=resolve_async_service(key)
     async def dependency(request:Request):
         value=await resolve(request)
