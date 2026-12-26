@@ -1978,6 +1978,84 @@ class EloquentModel(Model):
         from .orm_keyset_batches import keyset_process
         return keyset_process(cls, _session(session), callback, **options)
 
+    def field_changes(self, *, allowed):
+        from .orm_model_update_field_snapshot import field_changes
+        return field_changes(self, allowed=allowed)
+
+    def audit_field_policy(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_policy
+        return audit_field_policy(self, fields)
+
+    def audit_field_values(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_values
+        return audit_field_values(self, fields)
+
+    def audit_change_fields(self, fields):
+        from .orm_model_update_field_snapshot import audit_change_fields
+        return audit_change_fields(self, fields)
+
+    def audit_change_document(self, fields, *, actor, authorize):
+        from .orm_model_update_field_snapshot import audit_change_document
+        return audit_change_document(self, fields, actor=actor, authorize=authorize)
+
+    def audit_snapshot_action(self, fields, callback):
+        from .orm_model_update_field_snapshot import audit_snapshot_action
+        return audit_snapshot_action(self, fields, callback)
+
+    @classmethod
+    def assignment_contract(cls, validators=None, *, required=(), guarded=()):
+        from .orm_mass_assignment_policy import AssignmentPolicy, assignment_validation_contract
+        return assignment_validation_contract(cls, AssignmentPolicy(cls._creation_fields(), guarded=guarded), validators or {}, required=required)
+
+    @classmethod
+    def create_authorized(cls, values, contract, *, actor, authorize, session=None):
+        from .orm_mass_assignment_policy import assignment_create_model
+        if not set(values) <= set(cls._creation_fields()):
+            raise ValueError("Unfillable model attributes")
+        result = assignment_create_model(_session(session), cls, values, contract, actor=actor, authorize=authorize)
+        _session(session).flush()
+        return result
+
+    @classmethod
+    def create_authorized_batch(cls, records, contract, *, actor, authorize, maximum=100, session=None):
+        from itertools import islice
+        from .orm_mass_assignment_policy import assignment_create_batch
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid batch budget")
+        rows = tuple(islice(records, maximum + 1))
+        if len(rows) > maximum or any(not set(row) <= set(cls._creation_fields()) for row in rows):
+            raise ValueError("Invalid batch attributes")
+        return assignment_create_batch(_session(session), cls, rows, contract, actor=actor, authorize=authorize, maximum=maximum)
+
+    def update_authorized(self, values, contract, *, actor, authorize, session=None):
+        from .orm_mass_assignment_policy import assignment_update_model
+        if not set(values) <= set(type(self)._creation_fields()):
+            raise ValueError("Unfillable model attributes")
+        result = assignment_update_model(_session(session), self, values, contract, actor=actor, authorize=authorize)
+        _session(session).flush()
+        return result
+
+    @classmethod
+    def prevent_lazy_loading(cls, *, allowed=(), max_lazy=100, max_relationship_loads=1000, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), allowed=allowed, max_lazy=max_lazy, max_relationship_loads=max_relationship_loads)
+
+    @classmethod
+    def monitor_lazy_loading(cls, *, max_lazy=100, max_relationship_loads=1000, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), prevent=False, max_lazy=max_lazy, max_relationship_loads=max_relationship_loads)
+
+    @classmethod
+    def prevent_column_refresh(cls, *, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), prevent=False, prevent_column_loads=True)
+
+    def relationship_loaded(self, name):
+        state = inspect(self)
+        if name not in state.mapper.relationships:
+            raise ValueError("Unknown relationship")
+        return name not in state.unloaded
+
     @classmethod
     def retry_transaction(cls, db, operation, *, attempts=3, delay=0.05):
         from .orm_transaction_retry import transact
