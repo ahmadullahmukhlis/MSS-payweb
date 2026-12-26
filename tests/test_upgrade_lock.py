@@ -30,3 +30,34 @@ def test_second_process_cannot_acquire(tmp_path):
         assert "Another upgrade or backup operation" in result.stderr
     result=subprocess.run([sys.executable,"-c",script,str(tmp_path)],capture_output=True,text=True,timeout=15)
     assert result.returncode==0,result.stderr
+
+
+def test_upgrade_lock_ignore_is_idempotent(tmp_path):
+    with upgrade_lock(tmp_path):pass
+    ignore=tmp_path/".mss"/".gitignore"
+    assert ignore.read_bytes()==b"/upgrade.lock\n"
+    with upgrade_lock(tmp_path):pass
+    assert ignore.read_bytes()==b"/upgrade.lock\n"
+
+def test_upgrade_lock_preserves_existing_ignore(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    ignore=directory/".gitignore"
+    original=b"# custom\n*.cache\n!/upgrade.lock"
+    ignore.write_bytes(original)
+    with upgrade_lock(tmp_path):pass
+    assert ignore.read_bytes()==original+b"\n/upgrade.lock\n"
+
+def test_upgrade_lock_refuses_symlink_ignore(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    target=tmp_path/"custom-ignore"
+    target.write_bytes(b"custom")
+    ignore=directory/".gitignore"
+    try:ignore.symlink_to(target)
+    except (OSError,NotImplementedError):pytest.skip("Symlink creation unavailable")
+    with pytest.raises(ValueError,match="symlinked upgrade ignore"):
+        with upgrade_lock(tmp_path):pass
+    assert target.read_bytes()==b"custom"
+    ignore.unlink()
+    with upgrade_lock(tmp_path):pass
