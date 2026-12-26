@@ -47,6 +47,24 @@ class AsyncCommitHooks:
         self._callbacks.update(rows)
         return tuple(keys)
 
+    async def register_authorized(self,entries,*,actor,authorize):
+        """Authorize every callback name before registering the frozen batch."""
+        self._check()
+        if actor is None or not callable(authorize):raise PermissionError("Hook registration denied")
+        rows=tuple(islice(entries,self.maximum+1))
+        if len(rows)+len(self._callbacks)>self.maximum:raise ValueError("Callback budget exceeded")
+        if any(not isinstance(row,(tuple,list)) or len(row)!=2 or not isinstance(row[0],str)
+               or not 1<=len(row[0])<=128 or not callable(row[1]) for row in rows):
+            raise ValueError("Invalid callback inventory")
+        rows=tuple((key,callback) for key,callback in rows)
+        keys=tuple(key for key,_ in rows)
+        if len(set(keys))!=len(keys) or any(key in self._callbacks for key in keys):raise ValueError("Duplicate callback")
+        for key in keys:
+            decision=authorize(actor,key)
+            if isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Hook registration denied")
+        return self.register_many(rows)
+
     def defer(self,key,callback):
         self.register_many([(key,callback)])
         return key
