@@ -147,3 +147,74 @@ class AsyncHealthChecks:
         result=AsyncHealthChecks(concurrency=self.concurrency)
         result._checks={n:self._checks[n] for n in rows}
         return result
+
+    def replace(self,name,callback,*,critical=True,timeout=3):
+        name=probe_name(name)
+        if name not in self._checks:raise KeyError(name)
+        if not callable(callback) or type(critical) is not bool:raise ValueError("Invalid probe")
+        self._checks[name]=(callback,critical,probe_timeout(timeout))
+        return self
+
+    def configure_many(self,changes):
+        """Atomically replace existing probe criticality and timeouts."""
+        if not isinstance(changes,dict) or not 1<=len(changes)<=100:
+            raise ValueError("Invalid probe configuration")
+        names=self.require_names(tuple(changes))
+        prepared={}
+        for name in names:
+            row=changes[name]
+            if not isinstance(row,dict) or set(row)!={"critical","timeout"} or type(row["critical"]) is not bool:
+                raise ValueError("Invalid probe configuration")
+            prepared[name]=(self._checks[name][0],row["critical"],probe_timeout(row["timeout"]))
+        self._checks.update(prepared)
+        return self
+
+    async def authorized_report(self,names,*,actor,authorize,authorization_timeout=5,deadline=10):
+        """Pin configuration and authorize all probes before executing any.
+
+        Authorization may be asynchronous; synchronous policies must not
+        block the event loop. Deadlines are cooperative, not hard interrupts.
+        """
+        names=self.require_names(names)
+        if not names:raise ValueError("Empty probe selection")
+        deadline=probe_timeout(deadline)
+        authorization_timeout=probe_timeout(authorization_timeout)
+        if actor is None or not callable(authorize):raise PermissionError("Health report denied")
+        selected=self.subset(names)
+        timer=asyncio.timeout(authorization_timeout)
+        async with timer:
+            for name in names:
+                decision=authorize(actor,name)
+                if inspect.isawaitable(decision):decision=await decision
+                if timer.expired():raise TimeoutError("Health authorization expired")
+                if decision is not True:raise PermissionError("Health report denied")
+        if timer.expired():raise TimeoutError("Health authorization expired")
+        report=await selected.run(deadline=deadline)
+        return {"ready":all(v["ok"] for v in report.values() if v["critical"]),
+                "total":len(report),"passed":sum(v["ok"] for v in report.values()),
+                "failed":tuple(n for n,v in report.items() if not v["ok"]),
+                "checks":report}
+
+    def protected_router(self,current_user,authorize,*,prefix="/health",authorization_timeout=5,deadline=10):
+        from fastapi import APIRouter,Depends,HTTPException,Query
+        if not callable(current_user) or not callable(authorize) or not isinstance(prefix,str) or not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+",prefix):
+            raise ValueError("Invalid protected health route")
+        authorization_timeout=probe_timeout(authorization_timeout)
+        deadline=probe_timeout(deadline)
+        router=APIRouter(prefix=prefix)
+        headers={"Cache-Control":"private, no-store"}
+        @router.get("/report",include_in_schema=False)
+        async def report(name:list[str]=Query(...,min_length=1,max_length=100),actor=Depends(current_user)):
+            if actor is None:raise HTTPException(401,"Authentication required",headers=headers)
+            try:
+                result=await self.authorized_report(name,actor=actor,authorize=authorize,
+                    authorization_timeout=authorization_timeout,deadline=deadline)
+            except PermissionError:raise HTTPException(403,"Health report denied",headers=headers) from None
+            except TimeoutError:raise HTTPException(503,"Health report unavailable",headers=headers) from None
+            except ValueError:raise HTTPException(422,"Invalid probe selection",headers=headers) from None
+            except Exception:raise HTTPException(503,"Health report unavailable",headers=headers) from None
+            return JSONResponse(result,status_code=200 if result["ready"] else 503,headers=headers)
+        return router
+
+    def clone(self):
+        return self.subset(self.names())
