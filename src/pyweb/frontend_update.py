@@ -3,7 +3,7 @@ import base64
 import json
 from .shared_ui import angular_public_assets
 from pathlib import Path
-from tempfile import mkdtemp
+from .upgrade_backups import create_backup, complete_backup
 from shutil import copy2
 from .template_loader import template_files
 
@@ -90,7 +90,7 @@ def update_frontend(root, *, apply=False, missing_only=False):
     result = {"changed": list(changed), "backup": None}
     if not apply or not changed:
         return result
-    backup = Path(mkdtemp(prefix="frontend-backup-", dir=root))
+    backup = create_backup(root,"frontend")
     result["backup"] = str(backup)
     written = []
     try:
@@ -105,6 +105,7 @@ def update_frontend(root, *, apply=False, missing_only=False):
             destination.parent.mkdir(parents=True, exist_ok=True)
             written.append(name)
             destination.write_bytes(content)
+        complete_backup(backup)
     except BaseException:
         for name in reversed(written):
             destination = destinations[name]
