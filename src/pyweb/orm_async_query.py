@@ -27,20 +27,31 @@ class AsyncQuery:
         if type(descending) is not bool:raise TypeError("Expected boolean")
         key=column(self.model,name)
         return self._new(self.statement.order_by(key.desc() if descending else key.asc()))
+    @staticmethod
+    def _cap(stmt,maximum):
+        from .database_async_session import _bounded_select
+        return _bounded_select(stmt,maximum)
+
+    @staticmethod
+    def _first_cap(stmt):
+        bounded=AsyncQuery._cap(stmt,1)
+        return bounded if bounded._limit_clause.value==0 else bounded.limit(1)
+
     async def all(self,*,maximum=1000):
         if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid row budget")
-        result=await self.session.scalars(self._scoped().limit(maximum+1))
+        result=await self.session.scalars(self._cap(self._scoped(),maximum))
         rows=result.unique().all()
         if len(rows)>maximum:raise ValueError("Row budget exceeded")
         return rows
     async def first(self):
-        return (await self.session.scalars(self._scoped().limit(1))).first()
+        return (await self.session.scalars(self._first_cap(self._scoped()))).first()
     async def find(self,identity):
         return await self.where_key(identity).first()
     async def count(self):
-        return await self.session.scalar(select(func.count()).select_from(self._scoped().order_by(None).subquery()))
+        return await self.session.scalar(select(func.count()).select_from(self._aggregate_source(self._scoped()).subquery()))
     async def page(self,number=1,size=20):
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:raise ValueError("Invalid page")
+        self._require_unwindowed()
         stmt=self._scoped().order_by(*inspect(self.model).primary_key).offset((number-1)*size).limit(size+1)
         rows=(await self.session.scalars(stmt)).unique().all()
         return {"items":rows[:size],"page":number,"has_more":len(rows)>size}
@@ -69,7 +80,7 @@ class AsyncQuery:
         return await self.first() is not None
 
     async def sole(self):
-        rows=(await self.session.scalars(self._scoped().limit(2))).unique().all()
+        rows=(await self.session.scalars(self._cap(self._scoped(),1))).unique().all()
         if len(rows)!=1:raise ValueError("Expected exactly one model")
         return rows[0]
 
@@ -91,7 +102,7 @@ class AsyncQuery:
         functions={"sum":func.sum,"min":func.min,"max":func.max,"avg":func.avg}
         if operation not in functions:raise ValueError("Invalid aggregate")
         key=column(self.model,name).label("value")
-        source=self._scoped().with_only_columns(key,maintain_column_froms=True).order_by(None).subquery()
+        source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
 
     def where_any(self,*conditions):
@@ -141,6 +152,93 @@ class AsyncQuery:
         stmt=self._scoped().with_only_columns(*keys,maintain_column_froms=True)
         async with aclosing(async_stream_rows(self.session,stmt,limit=maximum)) as rows:
             async for row in rows:yield row
+
+    @staticmethod
+    def _aggregate_source(stmt):
+        # ORDER BY can affect which rows are selected by LIMIT/OFFSET.
+        if stmt._limit_clause is not None or stmt._offset_clause is not None or stmt._fetch_clause is not None:return stmt
+        return stmt.order_by(None)
+
+    def _require_unwindowed(self):
+        if any(getattr(self.statement,n) is not None for n in ("_limit_clause","_offset_clause","_fetch_clause")):
+            raise ValueError("Query already has a row window")
+
+    def limit(self,number):
+        if type(number) is not int or not 0<=number<=10000:raise ValueError("Invalid limit")
+        return self._new(self.statement.limit(number))
+
+    def offset(self,number):
+        if type(number) is not int or not 0<=number<=1000000:raise ValueError("Invalid offset")
+        return self._new(self.statement.offset(number))
+
+    def without_window(self):
+        return self._new(self.statement.limit(None).offset(None).fetch(None))
+
+    async def distinct_values(self,name,*,maximum=1000):
+        from .database_async_session import async_pluck
+        self._require_unwindowed()
+        key=column(self.model,name)
+        stmt=self._scoped().with_only_columns(key,maintain_column_froms=True).order_by(None).distinct().order_by(key)
+        return await async_pluck(self.session,stmt,limit=maximum)
+
+    async def count_by(self,name,*,maximum=1000):
+        from .database_async_session import async_select_rows
+        key=column(self.model,name).label("value")
+        source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
+        stmt=select(source.c.value,func.count().label("count")).group_by(source.c.value).order_by(source.c.value)
+        return await async_select_rows(self.session,stmt,limit=maximum)
+
+    async def first_or_fail(self):
+        row=await self.first()
+        if row is None:raise LookupError("Model not found")
+        return row
+
+    async def find_or_fail(self,identity):
+        return await self.where_key(identity).first_or_fail()
+
+    async def chunks_by_id(self,*,size=100,maximum=10000):
+        """Bound keyset iteration by the initial highest scoped integer PK.
+
+        Caller owns session/transaction isolation. Concurrent changes can affect
+        membership; the high watermark alone does not guarantee a snapshot.
+        """
+        from .orm_tools import _integer_pk
+        if type(size) is not int or not 1<=size<=1000 or type(maximum) is not int or not 1<=maximum<=1000000:
+            raise ValueError("Invalid chunk budget")
+        self._require_unwindowed()
+        pk=_integer_pk(self.model)
+        stmt=self._scoped().order_by(None)
+        keys=stmt.with_only_columns(pk,maintain_column_froms=True).subquery()
+        high=await self.session.scalar(select(func.max(keys.c[0])))
+        if high is None:return
+        last=None;total=0
+        while True:
+            page=stmt.where(pk<=high)
+            if last is not None:page=page.where(pk>last)
+            limit=min(size,maximum-total+1)
+            rows=(await self.session.scalars(page.order_by(pk).limit(limit))).unique().all()
+            if not rows:return
+            total+=len(rows)
+            if total>maximum:raise ValueError("Row budget exceeded")
+            last=getattr(rows[-1],pk.key)
+            yield rows
+            if last>=high:return
+
+    async def lazy_by_id(self,**options):
+        from contextlib import aclosing
+        async with aclosing(self.chunks_by_id(**options)) as chunks:
+            async for rows in chunks:
+                for row in rows:yield row
+
+    async def authorized_fields(self,*names,actor,authorize,maximum=1000):
+        from inspect import isawaitable
+        if actor is None or not callable(authorize):raise PermissionError("Projection denied")
+        for name in names:
+            column(self.model,name)
+            allowed=authorize(actor,self.model,name)
+            if isawaitable(allowed):allowed=await allowed
+            if allowed is not True:raise PermissionError("Projection denied")
+        return await self.select_fields(*names,maximum=maximum)
 
 def async_query(model,session):
     return AsyncQuery(model,session)
