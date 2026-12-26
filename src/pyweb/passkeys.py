@@ -2,7 +2,7 @@
 The caller must require recent authentication for enrollment and rate-limit ceremonies.
 """
 import secrets, time, hashlib, re, hmac
-from sqlalchemy import String, Text, Integer, LargeBinary, ForeignKey, delete, update, select
+from sqlalchemy import String, Text, Integer, LargeBinary, ForeignKey, delete, update, select, func
 from sqlalchemy.orm import Mapped,mapped_column
 from sqlalchemy.dialects.mysql import VARCHAR
 from .database import Model
@@ -55,17 +55,43 @@ class Passkeys:
         return hashlib.sha256(value.encode()).digest()
 
     def _start(self,uid,purpose,*,version=None):
+        from .auth import User
         self._identity(uid);self._purpose(purpose)
         raw=secrets.token_urlsafe(32); challenge=secrets.token_bytes(32)
         with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+                raise ValueError("Unknown account")
+            now=int(time.time())
+            s.execute(delete(Ceremony).where(Ceremony.user_id==uid,Ceremony.expires<=now))
+            scope=(Ceremony.user_id==uid,Ceremony.purpose==purpose)
+            if s.scalar(select(func.count()).select_from(Ceremony).where(*scope))>=10:
+                raise ValueError("Too many pending ceremonies")
             if version is not None:
-                if not isinstance(version,bytes) or len(version)!=32 or not hmac.compare_digest(self._account_version(s,uid,lock=True),version):
+                if not isinstance(version,bytes) or len(version)!=32 or not hmac.compare_digest(self._account_version(s,uid),version):
                     raise ValueError("Account security changed")
                 # Keep the version server-side; return only the random challenge.
                 stored=challenge+version
             else:stored=challenge
-            s.add(Ceremony(digest=self.digest(raw),user_id=uid,purpose=purpose,challenge=stored,expires=int(time.time())+300))
+            s.add(Ceremony(digest=self.digest(raw),user_id=uid,purpose=purpose,challenge=stored,expires=now+300))
         return raw,challenge
+    def discard_ceremony(self,uid,purpose,raw):
+        self._identity(uid);self._purpose(purpose)
+        if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise ValueError("Invalid ceremony")
+        with self.db.transaction() as s:
+            return bool(s.execute(delete(Ceremony).where(Ceremony.digest==self.digest(raw),Ceremony.user_id==uid,Ceremony.purpose==purpose)).rowcount)
+
+    def _options_json(self,uid,purpose,raw,build):
+        # Compensate only the exact new ceremony if the options provider fails.
+        try:
+            options=self.backend.options_to_json(build())
+            import json
+            if not isinstance(options,str) or len(options.encode("utf-8"))>65536 or not isinstance(json.loads(options),dict):
+                raise ValueError("Invalid authenticator options")
+            return raw,options
+        except Exception:
+            self.discard_ceremony(uid,purpose,raw)
+            raise
+
     def _consume(self,uid,purpose,raw,*,bound=False):
         self._identity(uid);self._purpose(purpose)
         if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise ValueError("Invalid ceremony")
@@ -84,8 +110,7 @@ class Passkeys:
     def registration_options(self,uid,email,*,version=None):
         from webauthn.helpers.structs import AuthenticatorSelectionCriteria, UserVerificationRequirement, ResidentKeyRequirement
         raw,challenge=self._start(uid,'register',version=version)
-        opts=self.backend.generate_registration_options(rp_id=self.rp_id,rp_name=self.rp_name,user_id=str(uid).encode(),user_name=email,challenge=challenge,authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED,user_verification=UserVerificationRequirement.REQUIRED))
-        return raw,self.backend.options_to_json(opts)
+        return self._options_json(uid,'register',raw,lambda:self.backend.generate_registration_options(rp_id=self.rp_id,rp_name=self.rp_name,user_id=str(uid).encode(),user_name=email,challenge=challenge,authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED,user_verification=UserVerificationRequirement.REQUIRED)))
     def register(self,uid,raw,credential,*,bound=False):
         import base64
         consumed=self._consume(uid,'register',raw,bound=bound)
@@ -111,8 +136,7 @@ class Passkeys:
         with self.db.transaction() as s: rows=list(s.scalars(select(Passkey).where(Passkey.user_id==uid).order_by(Passkey.id).limit(101)))
         if not rows or len(rows)>100: raise ValueError('Passkey inventory unavailable')
         raw,challenge=self._start(uid,'login',version=version)
-        opts=self.backend.generate_authentication_options(rp_id=self.rp_id,challenge=challenge,user_verification=UserVerificationRequirement.REQUIRED,allow_credentials=[PublicKeyCredentialDescriptor(id=base64.urlsafe_b64decode(r.id+'='*(-len(r.id)%4))) for r in rows])
-        return raw,self.backend.options_to_json(opts)
+        return self._options_json(uid,'login',raw,lambda:self.backend.generate_authentication_options(rp_id=self.rp_id,challenge=challenge,user_verification=UserVerificationRequirement.REQUIRED,allow_credentials=[PublicKeyCredentialDescriptor(id=base64.urlsafe_b64decode(r.id+'='*(-len(r.id)%4))) for r in rows]))
     def authenticate(self,uid,raw,credential,*,bound=False,on_verified=None):
         if on_verified is not None and not callable(on_verified):raise TypeError('Invalid session callback')
         if not isinstance(credential,dict) or not isinstance(credential.get("id"),str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}",credential["id"]):
@@ -152,7 +176,9 @@ class Passkeys:
 
     def cancel_ceremonies(self,uid,purpose):
         self._identity(uid);self._purpose(purpose)
+        from .auth import User
         with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:return 0
             return s.execute(delete(Ceremony).where(Ceremony.user_id==uid,Ceremony.purpose==purpose)).rowcount
 
     def prune_ceremonies(self,*,limit=500):

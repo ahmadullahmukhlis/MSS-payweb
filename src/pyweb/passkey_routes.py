@@ -17,6 +17,7 @@ class Payload(BaseModel):
 class Enroll(Payload):
     password:str=Field(min_length=12,max_length=256)
     otp:str|None=Field(default=None,min_length=6,max_length=6,pattern=r"^[0-9]{6}$")
+    recovery_code:str|None=Field(default=None,min_length=1,max_length=32)
 class Finish(Payload):
     ceremony:str=Field(min_length=43,max_length=43,pattern=r"^[A-Za-z0-9_-]+$")
     credential:dict
@@ -60,10 +61,12 @@ def passkey_router(auth,service):
     def start(data:Enroll,response:Response,user=Depends(auth.current_user)):
         account("enroll-start",user["id"])
         with auth.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
+                raise HTTPException(401,'Reauthentication required')
             row=s.get(User,user['id'])
             try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
-            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
+            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp,data.recovery_code): raise HTTPException(401,'Reauthentication required')
             version=service._account_version(s,user['id'])
             email=row.email
         try:return options(service.registration_options(user['id'],email,version=version),response)
@@ -111,7 +114,7 @@ def passkey_router(auth,service):
             row=s.get(User,user['id'])
             try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
-            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
+            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp,data.recovery_code): raise HTTPException(401,'Reauthentication required')
             if s.execute(delete(Passkey).where(Passkey.id==key,Passkey.user_id==user['id'])).rowcount!=1: raise HTTPException(404,'Credential not found')
             s.execute(delete(Ceremony).where(Ceremony.user_id==user['id'],Ceremony.purpose=='login'))
     return router
