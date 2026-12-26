@@ -37,14 +37,18 @@ class SecurityHeaderPolicy:
     def apply(self,response,*,secure=False):
         if type(secure) is not bool: raise ValueError("Invalid secure flag")
         for k,v in self.headers(secure=secure).items(): response.headers[k]=v
-        if not secure and "Strict-Transport-Security" in response.headers: del response.headers["Strict-Transport-Security"]
+        if (not secure or not self.hsts_seconds) and "Strict-Transport-Security" in response.headers: del response.headers["Strict-Transport-Security"]
         return response
 
     def audit(self,headers,*,secure=False):
         if type(secure) is not bool: raise ValueError("Invalid secure flag")
-        actual={k.lower():v for k,v in headers.items()}
+        actual={}
+        for k,v in headers.items():actual.setdefault(k.lower(),[]).append(v)
         expected=self.headers(secure=secure)
-        return {"missing":tuple(k for k in expected if k.lower() not in actual),"mismatched":tuple(k for k,v in expected.items() if k.lower() in actual and actual[k.lower()]!=v)}
+        mismatched=[k for k,v in expected.items() if k.lower() in actual and actual[k.lower()]!=[v]]
+        if "Strict-Transport-Security" not in expected and "strict-transport-security" in actual:
+            mismatched.append("Strict-Transport-Security")
+        return {"missing":tuple(k for k in expected if k.lower() not in actual),"mismatched":tuple(mismatched)}
 
     def require(self,headers,*,secure=False):
         report=self.audit(headers,secure=secure)
