@@ -280,7 +280,9 @@ def list_backups(root,kind=None,*,report_errors=False):
             if _redirected(path):
                 if report_errors:records.append({"kind":category,"path":str(path),"completed":False,"modified":path.lstat().st_mtime_ns,"pinned":True,"snapshot_error":"Redirected snapshot directory"})
                 continue
-            if not path.is_dir():continue
+            if not path.is_dir():
+                if report_errors:records.append({"kind":category,"path":str(path),"completed":False,"modified":path.lstat().st_mtime_ns,"pinned":True,"snapshot_error":"Expected snapshot directory"})
+                continue
             marker=path/".mss-complete"
             completed=False
             completion_error=None
