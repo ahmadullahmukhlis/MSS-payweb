@@ -41,6 +41,7 @@ class TemporaryDownloads:
             raise PermissionError("Download denied")
 
     def issue(self, name, *, actor, subject, authorize, filename=None, ttl=300):
+        if type(ttl) is not int or not 1<=ttl<=self.signer.max_ttl:raise ValueError("Invalid download lifetime")
         name = object_key(name)
         identity = _subject(subject)
         self._authorize(actor,name,authorize)
@@ -81,9 +82,12 @@ class TemporaryDownloads:
             if actor is None:
                 raise HTTPException(404,"Not found",headers=_PRIVATE)
             try:
+                raw=request.scope.get("raw_path")
+                if not isinstance(raw,bytes) or raw.decode("ascii")!=self.path or request.scope.get("path")!=self.path:
+                    raise ValueError("Invalid download path")
                 subject = await run_in_threadpool(sync_call,subject_for,actor)
                 return await run_in_threadpool(
-                    self.redeem,request.url.path,request.scope["query_string"].decode("ascii"),
+                    self.redeem,self.path,request.scope["query_string"].decode("ascii"),
                     actor=actor,subject=subject,authorize=authorize,method=request.method)
             except (ValueError, PermissionError, FileNotFoundError, UnicodeError):
                 raise HTTPException(404,"Not found",headers=_PRIVATE) from None
