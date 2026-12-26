@@ -5,7 +5,7 @@ import base64, hashlib, hmac, re, secrets, time
 from dataclasses import dataclass, field
 from html import escape
 from binascii import Error as Base64Error
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import String, Integer, ForeignKey, delete, update
@@ -92,15 +92,9 @@ def invalid_client():
 
 
 async def form(request):
-    if request.headers.get('content-type','').split(';')[0].strip().lower()!='application/x-www-form-urlencoded':
-        raise ValueError('Expected form encoding')
-    raw=bytearray()
-    async for chunk in request.stream():
-        if len(raw)+len(chunk)>16384: raise ValueError('Form too large')
-        raw.extend(chunk)
-    fields=parse_qs(raw.decode('utf-8'),keep_blank_values=True,strict_parsing=True,max_num_fields=16)
-    if any(len(v)!=1 for v in fields.values()): raise ValueError('Duplicate field')
-    return {k:v[0] for k,v in fields.items()}
+    """Read a bounded UTF-8 OAuth form with strict request framing."""
+    from .oauth_form_intake import read_oauth_form
+    return await read_oauth_form(request)
 
 def error(kind,status=400): return JSONResponse({'error':kind},status_code=status,headers=SAFE)
 
