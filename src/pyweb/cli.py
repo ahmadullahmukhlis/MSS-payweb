@@ -129,6 +129,11 @@ def main(argv=None):
         p.add_argument('--json',action='store_true',help='Print generated file paths as JSON')
         p.add_argument('--dry-run',action='store_true',help='Preview generation without writing files')
         p.add_argument('--show-source',action='store_true',help='Include generated source in a dry run')
+        p.add_argument('--plan-out',help='Save a reviewable generator manifest without generating source files')
+    p=sub.add_parser('make:plan-review',help='Check a saved generation plan against the current project')
+    p.add_argument('manifest');p.add_argument('--digest');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('make:plan-apply',help='Apply an exactly approved generation plan')
+    p.add_argument('manifest');p.add_argument('--digest',required=True);p.add_argument('--json',action='store_true')
     for command in ['dev','serve']:
         p=sub.add_parser(command);p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8000)
         p.add_argument('--no-banner',action='store_true',help='Suppress the startup summary')
@@ -382,7 +387,34 @@ def main(argv=None):
             print('Backend route authorization and scope must be configured separately.')
         elif cmd=='frontend:list':
             for kind in FRONTENDS: print(kind, '- backend integration' if kind=='spring-boot' else '- built-in starter')
+        elif cmd=='make:plan-review':
+            from .cli_generator_manifest import load_generation_manifest, manifest_report
+            from .cli_generator_preview import show_generator_preview
+            result=manifest_report(load_generation_manifest(args.manifest),root=Path.cwd(),expected_digest=args.digest)
+            show_generator_preview(result,as_json=args.json)
+            if not args.json:print('Plan digest: '+result['digest'])
+            return 0 if result['ready'] else 1
+        elif cmd=='make:plan-apply':
+            from .cli_generator_manifest import load_generation_manifest, apply_generation_manifest
+            from .cli_generated_output import show_generated
+            created=apply_generation_manifest(load_generation_manifest(args.manifest),root=Path.cwd(),expected_digest=args.digest)
+            show_generated(created,as_json=args.json,color_mode=color_mode)
         elif cmd.startswith('make:'):
+            if args.plan_out:
+                if args.show_source and not args.dry_run:raise ValueError('--show-source requires --dry-run')
+                from .cli_generator_manifest import generation_manifest, save_generation_manifest, manifest_report
+                from .cli_generator_preview import generator_preview, show_generator_preview
+                report=generator_preview(cmd[5:],args,root=Path.cwd(),show_source=True)
+                value=generation_manifest({row['path']:row['source'] for row in report['files']},root=Path.cwd())
+                if not report['ready']:raise ValueError('Resolve generation conflicts before exporting a plan')
+                save_generation_manifest(value,args.plan_out)
+                result=manifest_report(value,root=Path.cwd())
+                result['manifest']=str(args.plan_out)
+                if args.show_source:
+                    for row,source in zip(result['files'],value['files']):row['source']=source['source']
+                show_generator_preview(result,as_json=args.json)
+                if not args.json:print('Plan digest: '+result['digest'])
+                return 0
             if args.show_source and not args.dry_run: raise ValueError('--show-source requires --dry-run')
             if args.dry_run:
                 from .cli_generator_preview import generator_preview, show_generator_preview
