@@ -73,3 +73,20 @@ def confirmation_private_response(user):
     from starlette.responses import JSONResponse
     confirmation_identity(user)
     return JSONResponse({"confirmed":True},headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})
+
+
+def confirmation_async_policy_dependency(auth,authorize,*,limiter=None,namespace="confirm-password"):
+    """Authorize first, then run existing synchronous verification off the event loop."""
+    from inspect import isawaitable
+    from starlette.concurrency import run_in_threadpool
+    if not callable(authorize):raise TypeError("Expected policy")
+    limiter=auth.limiter if limiter is None else limiter
+    if not callable(getattr(limiter,"allow",None)):raise TypeError("Password confirmation limiter required")
+    confirmation_rate_key(1,namespace)
+    async def dependency(data:Confirmation,user=Depends(auth.current_user)):
+        confirmation_identity(user)
+        decision=authorize(user)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise HTTPException(403,"Forbidden",headers={"Cache-Control":"no-store"})
+        return await run_in_threadpool(confirmation_execute,auth,user,data,limiter=limiter,namespace=namespace)
+    return dependency
