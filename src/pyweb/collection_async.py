@@ -489,6 +489,121 @@ class AsyncCollection:
         return AsyncCollection(generate())
 
 
+    def concat(self,other):
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:yield item
+            async with aclosing(_source(other)) as rows:
+                async for item in rows:yield item
+        return AsyncCollection(generate())
+
+    def zip(self,other,*,strict=False):
+        if type(strict) is not bool:raise ValueError("Invalid zip policy")
+        sentinel=object()
+        async def generate():
+            async with aclosing(aiter(self)) as left, aclosing(_source(other)) as right:
+                while True:
+                    a=await anext(left,sentinel)
+                    if a is sentinel and not strict:return
+                    b=await anext(right,sentinel)
+                    if a is sentinel or b is sentinel:
+                        if strict and a is not b:raise ValueError("Collection lengths differ")
+                        return
+                    yield a,b
+        return AsyncCollection(generate())
+
+    def zip_longest(self,other,*,fill=None):
+        sentinel=object()
+        async def generate():
+            async with aclosing(aiter(self)) as left, aclosing(_source(other)) as right:
+                while True:
+                    a=await anext(left,sentinel);b=await anext(right,sentinel)
+                    if a is sentinel and b is sentinel:return
+                    yield (fill if a is sentinel else a,fill if b is sentinel else b)
+        return AsyncCollection(generate())
+
+    def interleave(self,other):
+        sentinel=object()
+        async def generate():
+            async with aclosing(aiter(self)) as left, aclosing(_source(other)) as right:
+                while True:
+                    a=await anext(left,sentinel)
+                    if a is not sentinel:yield a
+                    b=await anext(right,sentinel)
+                    if b is not sentinel:yield b
+                    if a is sentinel and b is sentinel:return
+        return AsyncCollection(generate())
+
+    def chunk_while(self,predicate,*,maximum_chunk=10000):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        _limit(maximum_chunk,100000)
+        async def generate():
+            batch=[]
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    if batch and not await _predicate(lambda value:predicate(batch[-1],value),item):
+                        yield tuple(batch);batch=[]
+                    if len(batch)>=maximum_chunk:raise ValueError("Chunk budget exceeded")
+                    batch.append(item)
+                if batch:yield tuple(batch)
+        return AsyncCollection(generate())
+
+    def take_last(self,count,*,maximum=1000000):
+        from collections import deque
+        _limit(count,100000);_limit(maximum,1000000)
+        async def generate():
+            tail=deque(maxlen=count);seen=0
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    seen+=1
+                    if seen>maximum:raise ValueError("Collection exceeds budget")
+                    tail.append(item)
+            for item in tail:yield item
+        return AsyncCollection(generate())
+
+    def skip_last(self,count):
+        from collections import deque
+        if type(count) is not int or not 0<=count<=100000:raise ValueError("Invalid skip count")
+        async def generate():
+            pending=deque()
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    pending.append(item)
+                    if len(pending)>count:yield pending.popleft()
+        return AsyncCollection(generate())
+
+    def pad(self,count,value=None):
+        if type(count) is not int or not 0<=count<=1000000:raise ValueError("Invalid pad count")
+        async def generate():
+            seen=0
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    seen+=1;yield item
+            for _ in range(max(0,count-seen)):yield value
+        return AsyncCollection(generate())
+
+    async def combine(self,values,*,maximum=10000):
+        _limit(maximum,1000000)
+        result={}
+        async with aclosing(aiter(self.zip(values,strict=True))) as rows:
+            async for key,value in rows:
+                if len(result)>=maximum:raise ValueError("Collection exceeds budget")
+                if key in result:raise ValueError("Duplicate key")
+                result[key]=value
+        return result
+
+    async def join(self,separator=",",*,maximum=10000,max_bytes=1048576):
+        if not isinstance(separator,str) or len(separator.encode("utf-8"))>1024:raise ValueError("Invalid separator")
+        _limit(maximum,1000000);_limit(max_bytes,16777216)
+        total=0;parts=[];sep=len(separator.encode("utf-8"))
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                if len(parts)>=maximum or not isinstance(item,str):raise ValueError("Invalid join item or budget")
+                total+=len(item.encode("utf-8"))+(sep if parts else 0)
+                if total>max_bytes:raise ValueError("Join byte budget exceeded")
+                parts.append(item)
+        return separator.join(parts)
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
