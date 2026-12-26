@@ -114,3 +114,25 @@ def object_plan_digest(plan):
     if not isinstance(plan,Mapping):raise ValueError('Invalid move plan')
     object_key_inventory(plan);object_key_inventory(plan.values())
     return hashlib.sha256(json.dumps(dict(plan),sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+async def async_object_batch_execute(prefix,relatives,operation,*,actor,authorize,action):
+    """Authorize every scoped object before invoking any storage operation."""
+    from inspect import isawaitable
+    if action not in ("read","write","delete","list"):
+        raise ValueError("Invalid action")
+    if actor is None or not callable(authorize):
+        raise PermissionError("Object access denied")
+    if not callable(operation):
+        raise TypeError("Operation required")
+    object_key(prefix)
+    keys=tuple(object_namespace(prefix,key) for key in object_key_inventory(relatives))
+    for key in keys:
+        decision=authorize(actor,action,key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Object access denied")
+    result={}
+    for key in keys:
+        value=operation(key)
+        result[key]=await value if isawaitable(value) else value
+    return result
