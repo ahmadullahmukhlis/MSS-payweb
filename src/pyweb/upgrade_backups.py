@@ -1,5 +1,6 @@
 """Manage framework upgrade snapshots without touching live application files."""
 from pathlib import Path
+from .upgrade_lock import serialize_apply
 from tempfile import mkdtemp
 from shutil import rmtree
 import re
@@ -103,6 +104,7 @@ def list_backups(root,kind=None):
             records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns})
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
+@serialize_apply
 def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     if type(keep) is not int or keep<1 or type(apply) is not bool:raise ValueError("Keep at least one completed backup")
     protected={str(Path(path)) for path in protect}
@@ -122,6 +124,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     return removed
 
 
+@serialize_apply
 def migrate_legacy_backups(root,*,apply=False):
     """Relocate legacy snapshots without marking them eligible for pruning."""
     if type(apply) is not bool:raise ValueError("Invalid migration mode")
@@ -158,6 +161,7 @@ def migrate_legacy_backups(root,*,apply=False):
     return [{"source":str(source),"destination":str(destination)} for source,destination,_ in planned]
 
 
+@serialize_apply
 def configure_editor_exclusions(root,*,apply=False):
     """Merge exclusions into ordinary VS Code JSON; never rewrite JSONC blindly."""
     import json
@@ -194,6 +198,7 @@ def configure_editor_exclusions(root,*,apply=False):
     return changed
 
 
+@serialize_apply
 def restore_backup(root,kind,name,*,apply=False):
     """Restore saved files only, never remove files or reverse database migrations."""
     import ast
