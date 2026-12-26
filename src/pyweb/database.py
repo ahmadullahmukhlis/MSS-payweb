@@ -9,6 +9,48 @@ class Model(DeclarativeBase):
     @classmethod
     def query(cls,session): return Query(cls,session)
     @classmethod
+    def async_query(cls,session):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from .orm_async_query import AsyncQuery
+        if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+        return AsyncQuery(cls,session)
+
+    @classmethod
+    async def find_async(cls,session,identity):
+        return await cls.async_query(session).find(identity)
+
+    @classmethod
+    async def create_async(cls,session,**data):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        obj=cls(**data)
+        session.add(obj)
+        await session.flush()
+        return obj
+
+    async def save_async(self,session):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        session.add(self)
+        await session.flush()
+        return self
+
+    async def delete_async(self,session,*,force=False):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if type(force) is not bool:raise ValueError("Invalid force flag")
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        if inspect(self).session is not session.sync_session or not inspect(self).persistent:
+            raise ValueError("Expected attached persistent model")
+        if isinstance(self,SoftDeletes) and not force:
+            self.deleted_at=datetime.now(timezone.utc)
+        else:
+            await session.delete(self)
+        await session.flush()
+
+    @classmethod
     def find(cls,session,id): return cls.query(session).filter(*[c == v for c,v in zip(inspect(cls).primary_key, (id,) if not isinstance(id,tuple) else id, strict=True)]).first()
     @classmethod
     def create(cls,session,**data):
@@ -65,6 +107,12 @@ class Model(DeclarativeBase):
 class SoftDeletes:
     deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
     def restore(self,session): self.deleted_at=None; session.flush()
+    async def restore_async(self,session):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():raise RuntimeError("Active AsyncSession transaction required")
+        if inspect(self).session is not session.sync_session or not inspect(self).persistent:raise ValueError("Expected attached persistent model")
+        self.deleted_at=None
+        await session.flush()
 
 class Timestamps:
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
