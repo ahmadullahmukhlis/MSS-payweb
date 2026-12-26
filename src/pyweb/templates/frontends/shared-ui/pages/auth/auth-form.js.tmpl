@@ -2,7 +2,7 @@ import {uiConfig} from '../../mss-config.js';
 import {el} from '../../core/dom.js';
 import {translate as t} from '../../mss-locale.js';
 const email=()=>({key:'email',label:t('email'),type:'email',required:true,autocomplete:'email',placeholder:'name@example.com'});
-const password=(fresh=false)=>({key:'password',label:fresh?'New password':t('password'),type:'password',required:true,minLength:fresh?12:undefined,maxLength:256,reveal:true,autocomplete:fresh?'new-password':'current-password'});
+const password=(fresh=false)=>({key:'password',label:fresh?'New password':t('password'),type:'password',required:true,minLength:fresh?12:undefined,maxLength:256,codePointLength:true,reveal:true,autocomplete:fresh?'new-password':'current-password'});
 const confirm=()=>({...password(true),key:'password_confirmation',label:'Confirm password',matches:'password',omit:true});
 export function createAuthForm(mode){
  const form=el('mss-form');form.setAttribute('appearance','comfortable');form.setAttribute('hide-reset','');
