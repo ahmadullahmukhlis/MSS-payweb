@@ -269,7 +269,15 @@ def list_backups(root,kind=None):
 @serialize_apply
 def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     if type(keep) is not int or keep<1 or type(apply) is not bool:raise ValueError("Keep at least one completed backup")
-    protected={str(Path(path)) for path in protect}
+    root=Path(root).resolve(strict=True)
+    protected=set()
+    for item in protect:
+        path=Path(item)
+        if not path.is_absolute():path=root/path
+        path=path.resolve(strict=True)
+        if not any(path.parent==backup_directory(root,category) and re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name) for category in KINDS):
+            raise ValueError("Invalid protected backup path")
+        protected.add(path)
     counts={category:0 for category in KINDS}
     removed=[]
     for row in list_backups(root,kind):
@@ -281,7 +289,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
             if verify_snapshot(path)["status"]!="verified":continue
         except (ValueError,OSError):continue
         counts[category]+=1
-        if counts[category]<=keep or row['path'] in protected:continue
+        if counts[category]<=keep or path in protected:continue
         if apply:
             directory=backup_directory(root,category)
             marker=path/".mss-complete"
