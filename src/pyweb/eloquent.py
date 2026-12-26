@@ -1439,3 +1439,58 @@ class EloquentModel(Model):
     def identity_matches_mapping(self, expected, *, allow_detached=False):
         from .orm_model_persistent_identity import identity_matches_mapping
         return identity_matches_mapping(self, expected, allow_detached=allow_detached)
+
+    @classmethod
+    def model_column_contract(cls):
+        from .orm_model_column_validation import model_column_contract
+        return model_column_contract(cls)
+
+    @classmethod
+    def model_writable_fields(cls):
+        from .orm_model_column_validation import model_writable_fields
+        return model_writable_fields(cls)
+
+    @classmethod
+    def model_validate_writable(cls, values, *, required=()):
+        from .orm_model_column_validation import model_validate_writable
+        return model_validate_writable(cls, values, required=required)
+
+    @classmethod
+    def validate_attributes(cls, values, *, allowed, required=(), validators=None):
+        from .orm_model_column_validation import validate_attributes
+        return validate_attributes(cls, values, allowed=allowed, required=required, validators=validators)
+
+    @classmethod
+    def model_require_field_types(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_require_field_types
+        return model_require_field_types(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_errors(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_errors
+        return model_validation_errors(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_batch(cls, rows, *, allowed, required=(), maximum=100):
+        from .orm_model_column_validation import model_validate_batch
+        return model_validate_batch(cls, rows, allowed=allowed, required=required, maximum=maximum)
+
+    @classmethod
+    def model_validate_defaults(cls, values, defaults, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_defaults
+        return model_validate_defaults(cls, values, defaults, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_transform(cls, values, transforms, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_transform
+        return model_validate_transform(cls, values, transforms, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_authorized(cls, values, *, actor, authorize, allowed, required=()):
+        from .orm_model_column_validation import model_validate_authorized
+        return model_validate_authorized(cls, values, actor=actor, authorize=authorize, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_report(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_report
+        return model_validation_report(cls, values, allowed=allowed, required=required)
