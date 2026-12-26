@@ -18,3 +18,19 @@ def request_detail(db,actor,correlation,authorize,*,after=0,limit=100):
     # Reuse the established trace reader; the caller already passed the same correlation policy.
     trace=TraceReader(db,lambda user,identifier:user is actor and identifier==correlation).get(actor,correlation,limit=limit,after=after)
     return {"request":request,**trace}
+
+
+def request_detail_batch(db,actor,correlations,authorize,*,limit=100):
+    """Authorize the complete selection before accessing any diagnostic data."""
+    from .orm_tools import sync_call
+    if (not isinstance(correlations,(list,tuple)) or not 1<=len(correlations)<=20
+            or any(not isinstance(c,str) or not re.fullmatch(r"[a-f0-9]{32}",c) for c in correlations)
+            or len(set(correlations))!=len(correlations)):
+        raise ValueError("Invalid correlation selection")
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("Invalid trace limit")
+    rows=tuple(correlations)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,c) is not True for c in rows):
+        raise PermissionError("Request detail denied")
+    allowed=frozenset(rows)
+    return {c:request_detail(db,actor,c,lambda user,identifier:user is actor and identifier in allowed,limit=limit) for c in rows}

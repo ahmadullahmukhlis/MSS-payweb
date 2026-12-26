@@ -132,3 +132,19 @@ def retention_confirmed_apply(db,days,*,actor,authorize,now,expected,limit=500):
                 raise RuntimeError("Retention selection changed")
             result[name]={"deleted":count,"more":row["more"],"cutoff":row["cutoff"]}
     return result
+
+
+def retention_preview_readiness(preview):
+    """Summarize a reviewed deletion preview without approving deletion."""
+    import re
+    if not isinstance(preview,dict) or set(preview)!={"digest","tables"} or not isinstance(preview["digest"],str) or not re.fullmatch(r"[a-f0-9]{64}",preview["digest"]):
+        raise ValueError("Invalid preview")
+    rows=preview["tables"]
+    if not isinstance(rows,dict) or not rows or not rows.keys()<=retention_models().keys():
+        raise ValueError("Invalid table selection")
+    for row in rows.values():
+        if not isinstance(row,dict) or set(row)!={"eligible","more","cutoff"} or type(row["eligible"]) is not int or not 0<=row["eligible"]<=1000 or type(row["more"]) is not bool or type(row["cutoff"]) is not int:
+            raise ValueError("Invalid table preview")
+    incomplete=tuple(key for key,row in rows.items() if row["more"])
+    return {"digest":preview["digest"],"eligible":sum(row["eligible"] for row in rows.values()),
+            "incomplete_tables":incomplete,"complete":not incomplete}

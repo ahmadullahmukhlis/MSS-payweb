@@ -8,10 +8,11 @@ def forget_failed_jobs(queue,actor,identities,authorize):
     if actor is None:raise PermissionError("Removal denied")
     if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(type(i) is not int or not 1<=i<2**63 for i in identities) or len(set(identities))!=len(identities):
         raise ValueError("Invalid job selection")
+    identities=removal_selection(identities)
     condition=(Job.id.in_(identities),Job.state=="failed",Job.group_id.is_(None))
     with queue.db.transaction() as s:
         rows=s.execute(select(Job.id,Job.name).where(*condition).order_by(Job.id).with_for_update()).all()
-        if len(rows)!=len(identities) or any(authorize(actor,i,name) is not True for i,name in rows):
+        if len(rows)!=len(identities) or any(sync_call(authorize,actor,i,name) is not True for i,name in rows):
             raise PermissionError("Job selection unavailable")
         removed=s.execute(delete(Job).where(*condition)).rowcount
         if removed!=len(identities):raise RuntimeError("Concurrent job state change")

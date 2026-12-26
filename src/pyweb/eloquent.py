@@ -366,6 +366,48 @@ class EloquentModel(Model):
                 if state.attrs[attr.key].loaded_value is not NO_VALUE}
 
     @classmethod
+    def observe(cls, observer, *, registry, name):
+        """Register a trusted synchronous lifecycle observer at bootstrap."""
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        registry.register(name, cls, observer)
+        return observer
+
+    @classmethod
+    def forget_observer(cls, name, *, registry):
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        if name not in registry.names_for(cls):
+            return False
+        return registry.remove(name)
+
+    @classmethod
+    def observer_names(cls, *, registry):
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        return registry.names_for(cls)
+
+    def attach(self, name, *targets, session=None):
+        from .pivot import attach
+        return attach(_session(session), self, name, *targets)
+
+    def detach(self, name, *targets, session=None):
+        from .pivot import detach
+        return detach(_session(session), self, name, *targets)
+
+    def sync(self, name, targets, *, session=None):
+        from .pivot import sync
+        return sync(_session(session), self, name, targets)
+
+    def set_pivot_attributes(self, name, target, values, *, allowed, session=None):
+        from .pivot import set_attributes
+        return set_attributes(_session(session), self, name, target, values,
+                              allowed=allowed)
+
+    @classmethod
     def cast_attributes(cls, values):
         """Prepare mapped, fillable inputs using declared synchronous casts."""
         from .orm_attribute_cast_registry import CastRegistry
