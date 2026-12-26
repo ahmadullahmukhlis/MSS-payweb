@@ -10,8 +10,16 @@ def _active(model, session):
         raise ValueError("Expected persistent model in current session")
 
 
+def _allowed_fields(allowed):
+    from itertools import islice
+    if isinstance(allowed,(str,bytes)):raise ValueError("Invalid allowed fields")
+    fields=tuple(islice(allowed,101))
+    if len(fields)>100 or any(not isinstance(k,str) for k in fields):raise ValueError("Invalid allowed fields")
+    return frozenset(fields)
+
+
 def _fields(model, values, allowed):
-    if not isinstance(values, dict) or not set(values) <= set(allowed):
+    if not isinstance(values, dict) or not set(values) <= _allowed_fields(allowed):
         raise ValueError("Invalid fields")
     for name in values:
         column(model, name)
@@ -101,6 +109,7 @@ def _lookup(model, session, match, allowed):
 
 
 def first_or_new(model, session, match, defaults=None, *, allowed):
+    allowed=_allowed_fields(allowed)
     query = _lookup(model, session, match, allowed)
     defaults = _fields(model, defaults or {}, allowed)
     if set(match) & set(defaults):
@@ -118,6 +127,7 @@ def first_or_create(model, session, match, defaults=None, *, allowed):
 
 
 def update_or_create(model, session, match, values, *, allowed):
+    allowed=_allowed_fields(allowed)
     query = _lookup(model, session, match, allowed)
     _fields(model, values, allowed)
     if set(match) & set(values):
