@@ -121,3 +121,47 @@ class ScopedFeatures:
 
     def with_namespace(self, namespace):
         return ScopedFeatures(self.db, self.definitions, namespace=namespace)
+
+    def compare_many(self, changes, *, actor, authorize):
+        """All-or-nothing CAS across a bounded set of namespace assignments.
+
+        False means no change was committed. All authorization completes
+        before starting the transaction. Expected values are state, not revisions.
+        """
+        if not isinstance(changes,(tuple,list)) or not 1<=len(changes)<=100:
+            raise ValueError("Invalid assignment batch")
+        rows=[];seen=set()
+        for row in changes:
+            if not isinstance(row,dict) or set(row)!={"feature","subject","expected","replacement"}:
+                raise ValueError("Invalid assignment change")
+            feature,subject,expected,replacement=(row[k] for k in ("feature","subject","expected","replacement"))
+            self._names([feature])
+            Assignments.validate(feature,subject)
+            if (expected is not None and type(expected) is not bool
+                    or replacement is not None and type(replacement) is not bool
+                    or expected is None and replacement is None):
+                raise ValueError("Invalid assignment transition")
+            key=(feature,subject)
+            if key in seen:raise ValueError("Duplicate assignment change")
+            seen.add(key);rows.append((feature,subject,expected,replacement))
+        for feature,subject,_,replacement in rows:
+            self._policy(actor,authorize,"change",feature,subject,replacement)
+        # Stable order reduces deadlock risk across concurrent batches.
+        rows.sort(key=lambda row:row[:2])
+        t=ScopedFeatureAssignment
+        class Conflict(Exception):pass
+        try:
+            with self.db.transaction() as session:
+                for feature,subject,expected,replacement in rows:
+                    if expected is None:
+                        ok=insert_absent(session,t,{"namespace":self.namespace,"feature":feature,
+                            "subject":subject,"enabled":replacement})
+                    else:
+                        conditions=(*self._where(feature,subject),t.enabled==expected)
+                        statement=(delete(t).where(*conditions) if replacement is None else
+                                   update(t).where(*conditions).values(enabled=replacement))
+                        ok=session.execute(statement).rowcount==1
+                    if not ok:raise Conflict()
+        except Conflict:
+            return False
+        return True
