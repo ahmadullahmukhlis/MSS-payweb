@@ -1,7 +1,9 @@
 """Optional passkey API. Explicitly enable only after validating the real authenticator flow."""
 import json
+import hashlib
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
+from .fortify import AccountRoute
 from sqlalchemy import select, delete
 from sqlalchemy.exc import IntegrityError
 from argon2.exceptions import VerificationError, InvalidHashError
@@ -9,22 +11,40 @@ from .auth import User
 from .accounts import AccountState
 from .passkeys import Passkey
 
-class Enroll(BaseModel):
+class Payload(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
+class Enroll(Payload):
     password:str=Field(min_length=12,max_length=256)
-    otp:str|None=Field(default=None,max_length=6)
-class Finish(BaseModel):
-    ceremony:str=Field(min_length=1,max_length=128)
+    otp:str|None=Field(default=None,min_length=6,max_length=6,pattern=r"^[0-9]{6}$")
+class Finish(Payload):
+    ceremony:str=Field(min_length=43,max_length=43,pattern=r"^[A-Za-z0-9_-]+$")
     credential:dict
-class LoginStart(BaseModel):
-    email:str=Field(min_length=3,max_length=254)
+class LoginStart(Payload):
+    email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 class LoginFinish(Finish):
-    email:str=Field(min_length=3,max_length=254)
+    email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 def passkey_router(auth,service):
-    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'])
+    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=AccountRoute)
+    def admit(backend,key):
+        if backend.allow(key) is True:return
+        headers={}
+        retry=getattr(backend,"retry_after",None)
+        if callable(retry):
+            delay=retry(key)
+            if type(delay) is int and delay>0:headers["Retry-After"]=str(delay)
+        raise HTTPException(429,"Too many attempts",headers=headers)
     def limited(request:Request):
-        if not auth.limiter.allow('passkey:'+ (request.client.host if request.client else 'unknown')): raise HTTPException(429,'Too many attempts')
+        admit(auth.limiter,"passkey:"+ (request.client.host if request.client else "unknown"))
+    def account(action,identity):
+        key=hashlib.sha256(str(identity).encode()).hexdigest()
+        admit(auth.account_limiter,"passkey:"+action+":"+key)
     def failure(): return HTTPException(400,'Passkey ceremony failed')
+    def credential(data):
+        try:
+            if len(json.dumps(data,allow_nan=False).encode("utf-8"))>65536:raise ValueError()
+        except (ValueError,TypeError,UnicodeError,RecursionError):
+            raise failure() from None
     def eligible(email):
         with auth.db.transaction() as s:
             user=User.query(s).where('email',email.casefold()).first()
@@ -37,15 +57,17 @@ def passkey_router(auth,service):
         token,body=result;return {'ceremony':token,'options':json.loads(body)}
     @router.post('/enroll/start',dependencies=[Depends(limited)])
     def start(data:Enroll,response:Response,user=Depends(auth.current_user)):
+        account("enroll-start",user["id"])
         with auth.db.transaction() as s:
             row=s.get(User,user['id'])
-            try: valid=auth.hasher.verify(row.password_hash,data.password)
+            try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
-            if not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
+            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
         return options(service.registration_options(user['id'],user['email']),response)
     @router.post('/enroll/finish',dependencies=[Depends(limited)])
     def finish(data:Finish,response:Response,user=Depends(auth.current_user)):
-        if len(json.dumps(data.credential))>65536: raise failure()
+        account("enroll-finish",user["id"])
+        credential(data.credential)
         try: key=service.register(user['id'],data.ceremony,data.credential)
         except (ValueError,KeyError,TypeError,IntegrityError): raise failure() from None
         response.headers['Cache-Control']='no-store';return {'id':key}
@@ -54,11 +76,13 @@ def passkey_router(auth,service):
         with auth.db.transaction() as s: return [{'id':row.id} for row in s.scalars(select(Passkey).where(Passkey.user_id==user['id']))]
     @router.post('/login/start',dependencies=[Depends(limited)])
     def login_start(data:LoginStart,response:Response):
+        account("login",data.email.casefold())
         try:return options(service.authentication_options(eligible(data.email)),response)
         except ValueError:raise failure() from None
     @router.post('/login/finish',dependencies=[Depends(limited)])
     def login_finish(data:LoginFinish,request:Request,response:Response):
-        if len(json.dumps(data.credential))>65536: raise failure()
+        account("login",data.email.casefold())
+        credential(data.credential)
         uid=eligible(data.email)
         try: service.authenticate(uid,data.ceremony,data.credential)
         except (ValueError,KeyError,TypeError):raise failure() from None
@@ -69,10 +93,13 @@ def passkey_router(auth,service):
         return {'csrf_token':csrf}
     @router.delete('/{key}',status_code=204,dependencies=[Depends(limited)])
     def remove(key:str, data:Enroll,user=Depends(auth.current_user)):
+        import re
+        account("remove",user["id"])
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}",key):raise HTTPException(422,"Invalid passkey identity")
         with auth.db.transaction() as s:
             row=s.get(User,user['id'])
-            try: valid=auth.hasher.verify(row.password_hash,data.password)
+            try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
-            if not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
+            if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
             if s.execute(delete(Passkey).where(Passkey.id==key,Passkey.user_id==user['id'])).rowcount!=1: raise HTTPException(404,'Credential not found')
     return router
