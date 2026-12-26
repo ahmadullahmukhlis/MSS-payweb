@@ -42,7 +42,7 @@ def missing_security(status,*,email=True,mfa=False):
     return tuple(k for k,r in (("email_verified",email),("mfa_enabled",mfa)) if r and status[k] is not True)
 
 def require_security(status,**policy):
-    if missing_security(status,**policy):raise HTTPException(403,"Session security requirements not met")
+    if missing_security(status,**policy):raise HTTPException(403,"Session security requirements not met",headers={"Cache-Control":"no-store","Vary":"Cookie"})
     return status
 
 def security_report(status,**policy):
@@ -96,7 +96,8 @@ def session_policy_gaps(flags,configuration,*,max_ttl=3600,require_mfa=True,requ
     validate_session_policy(max_ttl,require_mfa,require_verified)
     gaps=[]
     if configuration.get("secure_cookie") is not True:gaps.append("secure_cookie")
-    if configuration["configured_ttl"]>max_ttl:gaps.append("configured_ttl")
+    ttl=configuration.get("configured_ttl")
+    if type(ttl) is not int or not 1<=ttl<=max_ttl:gaps.append("configured_ttl")
     if require_mfa and flags.get("mfa_enabled") is not True:gaps.append("mfa_enabled")
     if require_verified and flags.get("email_verified") is not True:gaps.append("email_verified")
     return tuple(gaps)
@@ -108,7 +109,7 @@ def session_posture(auth,uid,**policy):
 
 def require_session_posture(auth,uid,**policy):
     report=session_posture(auth,uid,**policy)
-    if not report["meets_policy"]:raise HTTPException(403,"Session security policy unmet")
+    if not report["meets_policy"]:raise HTTPException(403,"Session security policy unmet",headers={"Cache-Control":"no-store","Vary":"Cookie"})
     return report
 
 def session_posture_dependency(auth,*,max_ttl=3600,require_mfa=True,require_verified=True):
