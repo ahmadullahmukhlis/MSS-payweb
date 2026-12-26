@@ -365,6 +365,31 @@ class EloquentModel(Model):
                 for attr in state.mapper.column_attrs
                 if state.attrs[attr.key].loaded_value is not NO_VALUE}
 
+    @classmethod
+    def observe(cls, observer, *, registry, name):
+        """Register a trusted synchronous lifecycle observer at bootstrap."""
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        registry.register(name, cls, observer)
+        return observer
+
+    @classmethod
+    def forget_observer(cls, name, *, registry):
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        if name not in registry.names_for(cls):
+            return False
+        return registry.remove(name)
+
+    @classmethod
+    def observer_names(cls, *, registry):
+        from .observer_registry import ObserverRegistry
+        if not isinstance(registry, ObserverRegistry):
+            raise TypeError("Expected ObserverRegistry")
+        return registry.names_for(cls)
+
     def attach(self, name, *targets, session=None):
         from .pivot import attach
         return attach(_session(session), self, name, *targets)
