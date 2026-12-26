@@ -138,6 +138,22 @@ class EloquentModel(Model):
         return cls.query(session).page(page=page, per_page=per_page)
 
     @classmethod
+    def simple_paginate(cls, page=1, per_page=20, *, session=None):
+        """Return a bounded page without counting all matching records."""
+        query = cls.query(session)
+        for key in inspect(cls).primary_key:
+            query = query.order_by(inspect(cls).get_property_by_column(key).key)
+        return query.simple_page(page, per_page)
+
+    @classmethod
+    def paginate_with_total(cls, page=1, per_page=20, *, session=None):
+        """Return records and total with deterministic primary-key ordering."""
+        query = cls.query(session)
+        for key in inspect(cls).primary_key:
+            query = query.order_by(inspect(cls).get_property_by_column(key).key)
+        return query.page(page, per_page)
+
+    @classmethod
     def _query_column(cls, name):
         if not isinstance(name, str) or name not in inspect(cls).column_attrs:
             raise ValueError("Unknown mapped column")
