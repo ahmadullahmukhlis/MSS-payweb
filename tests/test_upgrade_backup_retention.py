@@ -19,7 +19,7 @@ def test_retention_protects_current_and_incomplete(tmp_path):
     for index in range(5):
         path=create_backup(tmp_path,"frontend")
         complete_backup(path)
-        os.utime(path,ns=(index+1,index+1))
+        os.utime(path,ns=((1700000000+index*4)*10**9,(1700000000+index*4)*10**9))
         paths.append(path)
     incomplete=create_backup(tmp_path,"frontend")
     backend=create_backup(tmp_path,"backend")
