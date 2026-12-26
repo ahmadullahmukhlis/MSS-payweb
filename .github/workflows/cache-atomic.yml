@@ -22,3 +22,5 @@ jobs:
       - run: pip install -e '.[redis,test]'
       - run: python -m pytest tests/test_cache_atomic.py -q
       - run: python scripts/cache_atomic_services.py
+      - name: Live Redis queue lifecycle and bulk transitions
+        run: python -m pytest tests/test_redis_job_queue.py tests/test_redis_queue_idempotent.py tests/test_redis_queue_bulk_transitions.py -q
