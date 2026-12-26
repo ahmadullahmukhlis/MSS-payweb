@@ -3,10 +3,11 @@ import hashlib,hmac
 def verified_read(storage,name,expected,*,max_bytes=1048576,expected_bytes=None):
     if not isinstance(expected,str) or len(expected)!=64 or any(c not in "0123456789abcdef" for c in expected):raise ValueError("Invalid SHA-256")
     if type(max_bytes) is not int or not 0<=max_bytes<=2**31-2 or (expected_bytes is not None and (type(expected_bytes) is not int or not 0<=expected_bytes<=max_bytes)):raise ValueError("Invalid limit")
+    budget=max_bytes if expected_bytes is None else expected_bytes
     digest=hashlib.sha256();data=bytearray()
     with storage.open_read(name) as stream:
         while True:
-            size=min(65536,max_bytes-len(data)+1)
+            size=min(65536,budget-len(data)+1)
             chunk=stream.read(size)
             if not isinstance(chunk,bytes) or len(chunk)>size:raise IOError("Invalid storage read")
             if not chunk:break
@@ -48,8 +49,10 @@ def require_snapshot(raw,expected,*,size=None):
     return raw
 
 def read_verified(storage,name,expected,*,size=None,max_bytes=1048576):
+    validate_snapshot_limit(max_bytes)
     validate_digest(expected)
-    return require_snapshot(read_snapshot(storage,name,max_bytes=max_bytes),expected,size=size)
+    if size is not None and (type(size) is not int or not 0<=size<=max_bytes):raise ValueError('Invalid expected size')
+    return require_snapshot(read_snapshot(storage,name,max_bytes=max_bytes if size is None else size),expected,size=size)
 
 def authorized_snapshot(storage,name,expected,*,actor,authorize,**limits):
     from .orm_tools import sync_call
@@ -109,20 +112,10 @@ def verified_text(storage,name,expected,*,max_bytes=1048576):
     return verified_read(storage,name,expected,max_bytes=max_bytes).decode("utf-8",errors="strict")
 
 def verified_json(storage,name,expected,*,max_bytes=1048576):
-    import json
-    def pairs(items):
-        result={}
-        for k,v in items:
-            if k in result:raise ValueError("Duplicate JSON key")
-            result[k]=v
-        return result
-    def reject(value):raise ValueError("Nonfinite JSON")
-    import math
-    def number(value):
-        parsed=float(value)
-        if not math.isfinite(parsed):raise ValueError("Nonfinite JSON")
-        return parsed
-    return json.loads(verified_text(storage,name,expected,max_bytes=max_bytes),object_pairs_hook=pairs,parse_constant=reject,parse_float=number)
+    from .http_json_body_strict import decode_strict_json
+    validate_snapshot_limit(max_bytes)
+    raw=verified_read(storage,name,expected,max_bytes=max_bytes)
+    return decode_strict_json(raw,max_bytes=max(1,max_bytes))
 
 def verified_slice(storage,name,expected,*,start,end,max_bytes=1048576):
     if type(start) is not int or type(end) is not int or not 0<=start<=end:raise ValueError("Invalid slice")
@@ -139,9 +132,7 @@ def compare_snapshots(left,right):
 
 def require_snapshot_size(storage,name,expected,*,size,max_bytes=1048576):
     if type(size) is not int or size<0:raise ValueError("Invalid expected size")
-    data=verified_read(storage,name,expected,max_bytes=max_bytes)
-    if len(data)!=size:raise ValueError("Object size mismatch")
-    return data
+    return verified_read(storage,name,expected,max_bytes=max_bytes,expected_bytes=size)
 
 
 def snapshot_entry(storage,name,*,max_bytes=1048576):
