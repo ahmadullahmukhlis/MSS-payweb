@@ -377,6 +377,118 @@ class AsyncCollection:
 
 
 
+    async def min(self, key=None, *, default=None, maximum=10000):
+        missing = object()
+        result = missing
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for value, _ in rows:
+                if result is missing or value < result:
+                    result = value
+        return default if result is missing else result
+
+    async def max(self, key=None, *, default=None, maximum=10000):
+        missing = object()
+        result = missing
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for value, _ in rows:
+                if result is missing or value > result:
+                    result = value
+        return default if result is missing else result
+
+    async def median(self, key=None, *, maximum=10000):
+        from statistics import median
+        values = []
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for value, _ in rows:
+                values.append(value)
+        return median(values) if values else None
+
+    async def mode(self, key=None, *, maximum=10000):
+        counts = await self.count_by(key, maximum=maximum)
+        best = max(counts.values(), default=0)
+        return Collection(value for value, count in counts.items() if count == best)
+
+    def duplicates(self, key=None, *, maximum=10000):
+        _limit(maximum, 1000000)
+        async def generate():
+            seen = set()
+            async with aclosing(self._selected(key, maximum)) as rows:
+                async for marker, item in rows:
+                    if marker in seen:
+                        yield item
+                    else:
+                        seen.add(marker)
+        return AsyncCollection(generate())
+
+    def sort_by(self, key=None, *, descending=False, maximum=10000):
+        _limit(maximum, 1000000)
+        if type(descending) is not bool:
+            raise ValueError("Invalid sort direction")
+        async def generate():
+            values = []
+            async with aclosing(self._selected(key, maximum)) as rows:
+                async for pair in rows:
+                    values.append(pair)
+            values.sort(key=lambda pair: pair[0], reverse=descending)
+            for _, item in values:
+                yield item
+        return AsyncCollection(generate())
+
+    def reverse(self, *, maximum=10000):
+        _limit(maximum, 1000000)
+        async def generate():
+            items = await self.collect(maximum=maximum)
+            for item in reversed(items.all()):
+                yield item
+        return AsyncCollection(generate())
+
+    def pairwise(self):
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                try:
+                    previous = await anext(rows)
+                except StopAsyncIteration:
+                    return
+                async for item in rows:
+                    yield previous, item
+                    previous = item
+        return AsyncCollection(generate())
+
+    def sliding(self, size, step=1):
+        from collections import deque
+        _limit(size, 10000)
+        _limit(step, 1000000)
+        async def generate():
+            window = deque(maxlen=size)
+            index = 0
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    window.append(item)
+                    index += 1
+                    if index >= size and (index-size) % step == 0:
+                        yield tuple(window)
+        return AsyncCollection(generate())
+
+    def flat_map(self, callback, *, maximum_per_item=10000):
+        if not callable(callback):
+            raise TypeError("Expected callback")
+        _limit(maximum_per_item, 1000000)
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    result = await _call(callback, item)
+                    if isinstance(result, (str, bytes, dict)):
+                        raise TypeError("Expected iterable records")
+                    async with aclosing(_source(result)) as children:
+                        index = 0
+                        async for child in children:
+                            index += 1
+                            if index > maximum_per_item:
+                                raise ValueError("Flat map output exceeds budget")
+                            yield child
+        return AsyncCollection(generate())
+
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
