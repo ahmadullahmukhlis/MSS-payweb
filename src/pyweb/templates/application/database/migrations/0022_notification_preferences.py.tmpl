@@ -1,0 +1,10 @@
+import sqlalchemy as sa
+
+def upgrade(op):
+    op.create_table("pyweb_notification_preferences",
+        sa.Column("recipient",sa.String(128),primary_key=True),
+        sa.Column("document",sa.Text(),nullable=False),
+        sa.Column("version",sa.String(64),nullable=False))
+
+def downgrade(op):
+    op.drop_table("pyweb_notification_preferences")

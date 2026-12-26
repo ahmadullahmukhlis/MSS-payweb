@@ -119,7 +119,7 @@ def main(argv=None):
     p.add_argument('--profile-photos',action='store_true',help='Install opt-in profile photo integration and migration')
     p.add_argument('--personal-tokens',action='store_true',help='Install opt-in personal token policy integration')
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
-    p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features','authorization','notification-inbox','notification-content'))
+    p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features','authorization','notification-inbox','notification-content','notification-preferences'))
     p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:migrate',help='Preview or relocate legacy project backups');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:editor-exclude',help='Preview or configure VS Code backup exclusions');p.add_argument('--apply',action='store_true')
