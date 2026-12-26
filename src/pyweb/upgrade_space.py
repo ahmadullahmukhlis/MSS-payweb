@@ -4,6 +4,14 @@ import re
 from pathlib import Path
 from shutil import disk_usage
 
+def _allocation_unit(path):
+    """Use the filesystem fragment size where available, with a portable fallback."""
+    statvfs=getattr(os,"statvfs",None)
+    if statvfs is None:return 4096
+    info=statvfs(path)
+    return max(4096,info.f_frsize or info.f_bsize)
+
+
 def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     from .upgrade_backups import backup_directory,_redirected
     root=Path(root).resolve(strict=True)
@@ -28,8 +36,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
             existing=existing.parent
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
-        entry=requirements.setdefault(device,{"path":existing,"bytes":0})
-        entry["bytes"]+=amount
+        entry=requirements.setdefault(device,{"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing)})
+        unit=entry["allocation_unit"]
+        entry["bytes"]+=((amount+unit-1)//unit)*unit
     backup=backup_directory(root,kind)
     saved=set()
     destinations=set()
@@ -61,5 +70,5 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         needed=entry["bytes"]+reserve
         if free<needed:
             raise ValueError(f"Insufficient free disk space: need {needed} bytes, available {free} bytes at {entry['path']}")
-        report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free})
+        report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"]})
     return report
