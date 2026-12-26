@@ -73,5 +73,27 @@ def test_allocation_rounding_rejects_insufficient_capacity(tmp_path,monkeypatch)
 def test_allocation_unit_portable_fallback(tmp_path,monkeypatch):
     import os
     from pyweb.upgrade_space import _allocation_unit
+    if os.name=="nt":pytest.skip("Windows uses native allocation discovery")
     monkeypatch.delattr(os,"statvfs",raising=False)
     assert _allocation_unit(tmp_path)==4096
+
+
+def test_native_windows_allocation(tmp_path):
+    import os
+    from pyweb.upgrade_space import _windows_allocation_unit
+    if os.name!="nt":pytest.skip("Requires native Windows volume API")
+    unit=_windows_allocation_unit(tmp_path)
+    assert isinstance(unit,int) and unit>=4096
+    assert unit&(unit-1)==0
+
+def test_allocation_discovery_cached_per_device(tmp_path,monkeypatch):
+    calls=[]
+    def allocation(path):
+        calls.append(path)
+        return 4096
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",allocation)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    live=tmp_path/"main.py"
+    live.write_bytes(b"old")
+    report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
+    assert len(calls)==len(report)==1
