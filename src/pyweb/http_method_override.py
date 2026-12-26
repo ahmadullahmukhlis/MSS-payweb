@@ -70,3 +70,31 @@ def override_middleware(app,authorize,*,enabled=False,allowed=('PUT','PATCH','DE
 def override_reject_scope(scope):
     if override_requested(scope): raise ValueError("Method override is not accepted")
     return scope
+
+
+def override_async_middleware(app,authorize,*,enabled=False,allowed=("PUT","PATCH","DELETE")):
+    """Resolve the effective method before routing, after explicit authorization."""
+    from inspect import isawaitable,iscoroutinefunction
+    from starlette.concurrency import run_in_threadpool
+    if not callable(app) or not callable(authorize) or type(enabled) is not bool:
+        raise TypeError("Invalid middleware")
+    allowed=tuple(override_allowed_methods(allowed))
+    async def middleware(scope,receive,send):
+        if scope.get("type")!="http":return await app(scope,receive,send)
+        try:
+            resolved=override_resolve_scope(scope,enabled=enabled,allowed=allowed)
+            if resolved.get("method")!=scope.get("method"):
+                if iscoroutinefunction(authorize):decision=await authorize(scope,resolved["method"])
+                else:
+                    decision=await run_in_threadpool(authorize,scope,resolved["method"])
+                    if isawaitable(decision):decision=await decision
+                if decision is not True:raise PermissionError("Override denied")
+            resolved=override_strip(resolved)
+        except (PermissionError,ValueError):
+            import sys
+            status=403 if isinstance(sys.exc_info()[1],PermissionError) else 400
+            await send({"type":"http.response.start","status":status,"headers":[(b"content-length",b"0"),(b"cache-control",b"no-store")]})
+            await send({"type":"http.response.body","body":b""})
+            return
+        return await app(resolved,receive,send)
+    return middleware
