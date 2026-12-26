@@ -252,3 +252,16 @@ def test_empty_upgrade_plan_requires_no_storage(tmp_path,monkeypatch):
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",unexpected)
     assert check_upgrade_space(tmp_path,"backend",{})==[]
     assert not (tmp_path/".mss").exists()
+
+
+def test_preflight_rejects_hardlinked_destination(tmp_path):
+    import os
+    original=tmp_path/"original.py"
+    original.write_bytes(b"old")
+    target=tmp_path/"main.py"
+    try:os.link(original,target)
+    except (OSError,NotImplementedError):pytest.skip("Hardlinks unavailable")
+    with pytest.raises(ValueError,match="hardlinked upgrade destination"):
+        check_upgrade_space(tmp_path,"backend",{target:b"new"})
+    assert original.read_bytes()==target.read_bytes()==b"old"
+    assert not (tmp_path/".mss").exists()
