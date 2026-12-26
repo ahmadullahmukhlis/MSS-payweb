@@ -70,3 +70,30 @@ def savepoint_transaction_batch(db,operations,*,maximum=100,recover=(),require_c
     with db.transaction() as session:
         results=savepoint_batch(session,operations,maximum=maximum,recover=recover)
         return savepoint_require_complete(results) if require_complete else results
+
+
+async def savepoint_async_batch(session,operations,*,maximum=100,recover=()):
+    """Run independent operations in savepoints inside an active transaction.
+
+    Recover only explicitly selected exceptions. The caller owns the outer
+    transaction and must roll it back on unrecoverable errors.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from inspect import isawaitable
+    savepoint_policy(maximum=maximum,recover=recover)
+    rows=tuple((key,fn) for key,fn in savepoint_operations(operations,maximum=maximum))
+    if not isinstance(session,AsyncSession) or not session.in_transaction():
+        raise RuntimeError("Active AsyncSession transaction required")
+    if session.new or session.dirty or session.deleted:
+        raise RuntimeError("Flush pending changes before isolated batch")
+    results={}
+    for key,operation in rows:
+        try:
+            async with session.begin_nested():
+                value=operation(session)
+                if isawaitable(value):value=await value
+                await session.flush()
+            results[key]={"ok":True,"result":value}
+        except recover as exc:
+            results[key]={"ok":False,"error":type(exc).__name__}
+    return results

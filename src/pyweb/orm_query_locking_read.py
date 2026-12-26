@@ -9,7 +9,9 @@ def lock_rows(query,*,nowait=False,skip_locked=False,shared=False,max_rows=None)
         if existing is not None and (type(value) is not int or value<0):raise ValueError("Unsupported query limit")
         statement=statement.limit(max_rows if existing is None else min(max_rows,value))
     statement=statement.with_for_update(nowait=nowait,skip_locked=skip_locked,read=shared,of=query.model)
-    return list(query.session.scalars(statement).unique())
+    result=query.session.scalars(statement)
+    try:return list(result.unique())
+    finally:result.close()
 
 def lock_mode(*,nowait=False,skip_locked=False,shared=False,max_rows=None):
     if any(type(v) is not bool for v in (nowait,skip_locked,shared)) or nowait and skip_locked or max_rows is not None and (type(max_rows) is not int or not 1<=max_rows<=10000): raise ValueError("Invalid lock mode")
@@ -52,7 +54,7 @@ def lock_require_one(query,*,nowait=False,shared=False):
 
 def lock_authorized(query,*,actor,authorize,**options):
     from .orm_tools import sync_call
-    if actor is None or not callable(authorize) or sync_call(authorize,actor,query.model) is not True: raise PermissionError("Lock denied")
     policy=lock_mode(**options)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,query.model) is not True: raise PermissionError("Lock denied")
     if policy["max_rows"] is None: policy["max_rows"]=1000
     return lock_rows(query,**policy)

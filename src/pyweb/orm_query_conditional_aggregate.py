@@ -1,22 +1,19 @@
-from sqlalchemy import select,func,case,inspect
+from sqlalchemy import select,func,case,inspect,tuple_
 
 def conditional_counts(query,conditions,*,include_total=False):
     if not isinstance(conditions,dict) or not 1<=len(conditions)<=32 or type(include_total) is not bool:raise ValueError("Invalid conditions")
-    keys=inspect(query.model).primary_key
-    if len(keys)!=1:raise ValueError("Single primary key required")
     if any(not isinstance(name,str) or not name.isidentifier() or len(name)>63 for name in conditions) or (include_total and "total" in conditions):raise ValueError("Invalid label")
-    key=keys[0]
-    scoped=query._select().with_only_columns(key,maintain_column_froms=True).subquery()
     fields=[func.count(case((predicate,1))).label(name) for name,predicate in conditions.items()]
     if include_total:fields.append(func.count().label("total"))
-    stmt=select(*fields).select_from(query.model).where(key.in_(select(list(scoped.c)[0])))
+    stmt=select(*fields).select_from(query.model).where(conditional_scope(query))
     return dict(query.session.execute(stmt).mappings().one())
 
 def conditional_scope(query):
     keys=inspect(query.model).primary_key
-    if len(keys)!=1: raise ValueError("Single primary key required")
-    key=keys[0];scoped=query._select().with_only_columns(key,maintain_column_froms=True).subquery()
-    return key.in_(select(list(scoped.c)[0]))
+    if not keys:raise ValueError("Primary key required")
+    scoped=query._select().with_only_columns(*keys,maintain_column_froms=True).subquery()
+    identity=keys[0] if len(keys)==1 else tuple_(*keys)
+    return identity.in_(select(*scoped.c))
 
 def conditional_metric_statement(query,metrics):
     from .orm_tools import predicate as checked_predicate

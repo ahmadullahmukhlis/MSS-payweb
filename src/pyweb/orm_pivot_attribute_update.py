@@ -75,3 +75,23 @@ def pivot_attribute_patch(connection,table,parent_column,related_column,parent_i
 def pivot_attribute_summary(table,parent_column,related_column,entries,*,allowed,maximum=100):
     rows=pivot_attribute_plan(table,parent_column,related_column,entries,allowed=allowed,maximum=maximum)
     return {"rows":len(rows),"fields":tuple(sorted({k for _,v in rows for k in v}))}
+
+
+async def pivot_attribute_async_batch(connection,table,parent_column,related_column,parent_id,entries,*,allowed,actor,authorize,maximum=100):
+    """Validate, authorize, and update exactly one pivot row per entry."""
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from inspect import isawaitable
+    from copy import deepcopy
+    if parent_id is None or not isinstance(connection,AsyncConnection) or not connection.in_transaction():
+        raise RuntimeError("Active transaction and parent required")
+    rows=deepcopy(pivot_attribute_plan(table,parent_column,related_column,entries,allowed=allowed,maximum=maximum))
+    if actor is None or not callable(authorize):raise PermissionError("Pivot update denied")
+    for key,values in rows:
+        decision=authorize(actor,parent_id,key,deepcopy(values))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Pivot update denied")
+    async with connection.begin_nested():
+        for key,values in rows:
+            result=await connection.execute(update(table).where(table.c[parent_column]==parent_id,table.c[related_column]==key).values(**values))
+            if result.rowcount!=1:raise LookupError("Expected exactly one pivot row")
+    return len(rows)

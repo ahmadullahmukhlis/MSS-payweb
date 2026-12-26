@@ -41,15 +41,21 @@ def window_base(query,fields,order_by,partition_by):
     if stmt._limit_clause is None and stmt._offset_clause is None:stmt=stmt.order_by(None)
     return stmt.subquery()
 
-def window_statement(query,*,fields,order_by,partition_by=(),kind="row_number",descending=False,value_field=None):
+def window_statement(query,*,fields,order_by,partition_by=(),kind="row_number",descending=False,value_field=None,preceding=None):
     if type(descending) is not bool:raise ValueError("Invalid direction")
     fields,order_by,partition_by=window_fields(query,fields,order_by,partition_by)
-    if kind not in ("row_number","rank","dense_rank","running_sum","running_count","lag","lead"):raise ValueError("Unsupported window function")
-    if kind in ("running_sum","lag","lead") and value_field not in fields:raise ValueError("Value field must be selected")
+    if kind not in ("row_number","rank","dense_rank","running_sum","running_count","lag","lead","moving_avg","moving_sum"):raise ValueError("Unsupported window function")
+    if kind in ("running_sum","lag","lead","moving_avg","moving_sum") and value_field not in fields:raise ValueError("Value field must be selected")
+    if kind in ("moving_avg","moving_sum"):
+        if type(preceding) is not int or not 0<=preceding<=1000:raise ValueError("Invalid moving window")
+    elif preceding is not None:raise ValueError("Unexpected moving window")
     base=window_base(query,fields,order_by,partition_by)
     ordering=[base.c[k].desc() if descending else base.c[k].asc() for k in order_by]
     options={"partition_by":[base.c[k] for k in partition_by] or None,"order_by":ordering}
     if kind=="running_sum":expr=func.sum(base.c[value_field]).over(**options,rows=(None,0))
+    elif kind in ("moving_avg","moving_sum"):
+        operation=func.avg if kind=="moving_avg" else func.sum
+        expr=operation(base.c[value_field]).over(**options,rows=(-preceding,0))
     elif kind=="running_count":expr=func.count().over(**options,rows=(None,0))
     elif kind=="lag":expr=func.lag(base.c[value_field]).over(**options)
     elif kind=="lead":expr=func.lead(base.c[value_field]).over(**options)
