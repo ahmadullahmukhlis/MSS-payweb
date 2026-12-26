@@ -114,9 +114,10 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         return recent.status(request,user)
     @router.post("/password/forgot",status_code=202,dependencies=[Depends(limited)])
     def forgot(data:Email,response:Response):
+        from .password_recovery import account_mail_available
         no_cache(response)
         accepted={"message":"If eligible, instructions will be sent"}
-        if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
+        if not account_mail_available(deliver,"reset-password"):raise HTTPException(503,"Mail delivery is not configured")
         if not allowed_reset(data.email): return accepted
         issued=auth.accounts.issue_reset_for_email(data.email)
         if issued:
@@ -141,8 +142,9 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
             return {"verified":bool(state and state.verified),"mfa_enabled":bool(state and state.mfa_secret),"recovery_codes":RecoveryCodes.count(session,user["id"])}
     @router.post("/email/send",status_code=202,dependencies=[Depends(limited)])
     def send_verification(response:Response,user=Depends(auth.current_user)):
+        from .password_recovery import account_mail_available
         no_cache(response)
-        if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
+        if not account_mail_available(deliver,"verify-email"):raise HTTPException(503,"Mail delivery is not configured")
         if account_limiter.allow("account:verify-email:"+str(user["id"])) is not True:
             return {"message":"If eligible, instructions will be sent"}
         issued=auth.accounts.issue_verification_for_user(user["id"],expected_email=user.get("email"))
