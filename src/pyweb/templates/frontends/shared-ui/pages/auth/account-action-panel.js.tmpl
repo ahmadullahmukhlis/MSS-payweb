@@ -19,6 +19,10 @@ export function expectedActionCounts(counts,selected){
  if(!Array.isArray(selected)||selected.length<1||selected.length>3||new Set(selected).size!==selected.length||selected.some(key=>!Object.hasOwn(purposes,key)))throw Error('Invalid action selection');
  return Object.fromEntries(selected.map(key=>[key,counts[key].pending]));
 }
+export function validateExactActionReview(value,keys){
+ if(!value||typeof value.review!=='string'||value.review.length>4096||!(/^[A-Za-z0-9_=-]+\.[0-9a-f]{64}$/).test(value.review)||!Number.isInteger(value.expires_in)||value.expires_in<1||value.expires_in>120||!Number.isSafeInteger(value.total)||value.total<0||value.total>500||!value.counts||Object.keys(value.counts).length!==keys.length||keys.some(key=>!Object.hasOwn(value.counts,key)||!Number.isSafeInteger(value.counts[key])||value.counts[key]<0)||keys.reduce((total,key)=>total+value.counts[key],0)!==value.total)throw Error('Invalid cancellation review');
+ return value;
+}
 export function accountActionPanel(getToken){
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const body=el('div'),status=el('p');status.setAttribute('role','status');
@@ -52,10 +56,28 @@ export function accountActionPanel(getToken){
  function render(credentials){
   const table=el('table');const header=table.createTHead().insertRow();for(const label of ['Action','Pending','Expired','Cancel']){const th=el('th',label);th.scope='col';header.append(th);}
   const rows=table.createTBody(),selected=new Set();
-  const cancel=action('Cancel selected pending actions',()=>{
-   if(!selected.size||!window.confirm('Cancel all pending actions of the selected types?'))return;
-   const keys=[...selected],expected=expectedActionCounts(overview.actions,keys);
-   prompt(()=>scoped?call('/actions/cancel-conditional',{purposes:keys,expected,confirmed:true}):call('/actions/cancel',{purposes:keys,confirmed:true}));
+  const cancel=action('Cancel selected pending actions',async()=>{
+   if(!selected.size||busy)return;
+   const keys=[...selected],expected=expectedActionCounts(overview.actions,keys),epoch=generation,token=getToken();
+   setBusy(true);
+   let review=null,deadline=0;
+   try{
+    const started=Date.now();
+    review=validateExactActionReview(await call('/actions/review',{purposes:keys}),keys);
+    deadline=started+review.expires_in*1000;
+   }catch(error){
+    if(error.status!==404){if(epoch===generation&&host.isConnected)status.textContent=error.message;return;}
+   }finally{if(epoch===generation)setBusy(false);}
+   if(epoch!==generation||!host.isConnected||getToken()!==token)return;
+   if(review){
+    if(review.total===0){await load();status.textContent='No pending actions remain.';return;}
+    if(keys.some(key=>review.counts[key]!==expected[key])){await load();status.textContent='Action counts changed. Review the current selection.';return;}
+    const summary=keys.map(key=>purposes[key]+': '+review.counts[key]).join(', ');
+    if(!window.confirm('Cancel '+review.total+' reviewed actions? '+summary))return;
+    prompt(()=>{if(Date.now()>=deadline)throw Error('Cancellation review expired. Cancel and review again.');return call('/actions/cancel-reviewed',{review:review.review,confirmed:true});},'Cancel '+review.total+' reviewed actions. Review expires in '+review.expires_in+' seconds.');
+   }else if(window.confirm('Cancel all pending actions of the selected types?')){
+    prompt(()=>scoped?call('/actions/cancel-conditional',{purposes:keys,expected,confirmed:true}):call('/actions/cancel',{purposes:keys,confirmed:true}));
+   }
   });cancel.disabled=true;
   for(const [purpose,label] of Object.entries(purposes)){
    const row=rows.insertRow(),counts=overview.actions[purpose];row.insertCell().textContent=label;row.insertCell().textContent=String(counts.pending);row.insertCell().textContent=String(counts.expired);
@@ -97,7 +119,7 @@ export function accountActionPanel(getToken){
   });
   body.replaceChildren(el('p',overview.email_verified?'Email verified':'Email not verified'),el('p',overview.mfa_enabled?'Two-factor authentication enabled; recovery codes remaining: '+overview.recovery_codes_remaining:'Two-factor authentication disabled'),...credentials.map(value=>el('p',value)),table,cancel,...(scoped?[el('h4','Expired action cleanup'),cleanupPurpose,cleanupLimit,preview,cleanup]:[prune]),action('Refresh',load),el('h4','Action details'),purposeSelect,stateSelect,inspect,detail);
  }
- function prompt(operation){
+ function prompt(operation,message='Confirm your identity before changing pending account actions.'){
   if(busy||!host.isConnected)return;confirmation.clear();
   const form=el('mss-form');form.schema=[{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(overview.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
   form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
@@ -108,7 +130,7 @@ export function accountActionPanel(getToken){
    catch(error){confirmation.clear();form.values={};if(host.isConnected&&getToken()===token){if(error.status===409){await load();status.textContent='Action inventory changed. Review the current counts before trying again.';}else status.textContent=error.message;}}
    finally{form.submitting=false;setBusy(false);}
   });
-  body.replaceChildren(el('p','Confirm your identity before changing pending account actions.'),form,action('Cancel',()=>{if(!busy){confirmation.clear();load();}}));
+  body.replaceChildren(el('p',message),form,action('Cancel',()=>{if(!busy){confirmation.clear();load();}}));
  }
  const observer=new MutationObserver(()=>{if(!host.isConnected){generation++;controller?.abort();confirmation.clear();body.replaceChildren();observer.disconnect();}});
  queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
