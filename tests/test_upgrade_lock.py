@@ -171,3 +171,39 @@ def test_ignore_rejects_append_beyond_limit(tmp_path):
     with pytest.raises(ValueError,match="size limit"):
         with upgrade_lock(tmp_path):pass
     assert ignore.read_bytes()==content
+
+
+@pytest.mark.parametrize("name",["upgrade.lock",".gitignore"])
+def test_redirected_metadata_file_rejected(tmp_path,monkeypatch,name):
+    from pathlib import Path
+    from types import SimpleNamespace
+    import stat
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    target=directory/name
+    target.write_bytes(b"original")
+    original=Path.lstat
+    def inspect(path,*args,**kwargs):
+        if path==target:
+            return SimpleNamespace(st_mode=stat.S_IFREG,st_file_attributes=0x400)
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"lstat",inspect)
+    with pytest.raises(ValueError,match="redirected upgrade metadata"):
+        with upgrade_lock(tmp_path):pytest.fail("Must not enter operation")
+    assert target.read_bytes()==b"original"
+
+def test_redirected_metadata_directory_rejected(tmp_path,monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    import stat
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    original=Path.lstat
+    def inspect(path,*args,**kwargs):
+        if path==directory:
+            return SimpleNamespace(st_mode=stat.S_IFDIR,st_file_attributes=0x400)
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"lstat",inspect)
+    with pytest.raises(ValueError,match="redirected upgrade metadata"):
+        with upgrade_lock(tmp_path):pytest.fail("Must not enter operation")
+    assert not (directory/"upgrade.lock").exists()
