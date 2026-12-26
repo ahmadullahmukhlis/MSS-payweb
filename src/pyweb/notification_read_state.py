@@ -110,12 +110,13 @@ def read_merge_inventory(left,right):
     a,b=read_inventory(left),read_inventory(right)
     return read_inventory({**a,**{k:a[k].merge(v) if k in a else v for k,v in b.items()}})
 
-from sqlalchemy import String,BigInteger,select,update,func,delete
+from sqlalchemy import String,BigInteger,select,update,func,delete,case,true,Index
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 
 class InboxReadRow(Model):
     __tablename__="pyweb_notification_read_states"
+    __table_args__=(Index("ix_pyweb_notification_read_states_recipient_read_at","recipient","read_at","notification_id"),)
     recipient:Mapped[str]=mapped_column(String(128),primary_key=True)
     notification_id:Mapped[str]=mapped_column(String(128),primary_key=True)
     created:Mapped[int]=mapped_column(BigInteger)
@@ -233,7 +234,7 @@ class InboxReadStore:
 
 
 def inbox_selection(store,recipient,ids):
-    if not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=500 or len(set(ids))!=len(ids):raise ValueError("Invalid selection")
+    if not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=500 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid selection")
     return tuple(store.identity(recipient,i)[1] for i in ids)
 
 def inbox_authorize(recipient,actor,authorize):
@@ -289,3 +290,26 @@ def inbox_delete_read(store,recipient,ids,*,actor,authorize,confirmed=False):
 def inbox_readiness(store,recipient,*,actor,authorize):
     inbox_authorize(recipient,actor,authorize)
     return inbox_counts(store,recipient)
+
+def inbox_snapshot(store,recipient,*,after="",limit=100,unread=None):
+    """Count and page in one SQL statement, including an empty result page."""
+    store.identity(recipient,"validation")
+    if not isinstance(after,str) or len(after)>128 or any(ord(c)<32 for c in after) or type(limit) is not int or not 1<=limit<=500 or (unread is not None and type(unread) is not bool):
+        raise ValueError("Invalid page")
+    scope=InboxReadRow.recipient==recipient
+    page=select(InboxReadRow.notification_id,InboxReadRow.created,InboxReadRow.read_at).where(scope,InboxReadRow.notification_id>after)
+    if unread is not None:page=page.where(InboxReadRow.read_at.is_(None) if unread else InboxReadRow.read_at.is_not(None))
+    page=page.order_by(InboxReadRow.notification_id).limit(limit+1).subquery()
+    totals=select(func.count().label("total"),func.coalesce(func.sum(case((InboxReadRow.read_at.is_(None),1),else_=0)),0).label("unread")).where(scope).subquery()
+    with store.db.transaction() as s:
+        rows=s.execute(select(totals.c.total,totals.c.unread,page.c.notification_id,page.c.created,page.c.read_at).select_from(totals.outerjoin(page,true())).order_by(page.c.notification_id)).all()
+    total,pending=rows[0][:2]
+    data=[{"notification_id":row[2],"created":row[3],"read_at":row[4]} for row in rows if row[2] is not None]
+    return {"counts":{"total":total,"unread":pending,"read":total-pending},"data":data[:limit],"next":data[limit-1]["notification_id"] if len(data)>limit else None}
+
+def inbox_mark_unread_exact(store,recipient,ids):
+    ids=store.validate_selection(recipient,ids)
+    with store.db.transaction() as s:
+        count=s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.read_at.is_not(None)).values(read_at=None)).rowcount
+        if count!=len(ids):raise LookupError("Read selection changed")
+        return count
