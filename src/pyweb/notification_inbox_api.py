@@ -1,4 +1,4 @@
-"""Authenticated notification read-state endpoints; no notification payloads are exposed."""
+"""Authenticated read-state endpoints; deleting read rows also cascades to optional database notification content."""
 from datetime import datetime,timezone
 from typing import Annotated,Literal
 from fastapi import APIRouter,Depends,HTTPException,Query

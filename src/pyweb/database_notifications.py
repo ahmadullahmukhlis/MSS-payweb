@@ -10,6 +10,7 @@ from .http_json_body_strict import decode_strict_json
 
 class NotificationContent(Model):
     __tablename__="pyweb_notification_content"
+    __hidden__=("payload",)
     __table_args__=(ForeignKeyConstraint(["recipient","notification_id"],
         ["pyweb_notification_read_states.recipient","pyweb_notification_read_states.notification_id"],ondelete="CASCADE"),)
     recipient:Mapped[str]=mapped_column(String(128),primary_key=True)
