@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 from .upgrade_lock import serialize_apply
 from .upgrade_space import check_upgrade_space
+from .upgrade_atomic import atomic_write
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 
@@ -154,6 +155,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     backup = create_backup(root,"backend")
     copy2(main, backup / "main.py")
     created = []
+    main_written = False
     try:
         record_upgrade_changes(backup,root,planned)
         for migration in migrations:
@@ -162,11 +164,14 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
                 created.append(migration[0])
                 stream.write(migration[1])
         if updated is not None:
-            main.write_text(updated, encoding="utf-8")
+            if main.read_bytes()!=(backup / "main.py").read_bytes():
+                raise ValueError("main.py changed during upgrade")
+            atomic_write(main,updated.encode("utf-8"))
+            main_written = True
         complete_backup(backup)
     except BaseException:
-        if updated is not None:
-            copy2(backup / "main.py", main)
+        if main_written:
+            atomic_write(main,(backup / "main.py").read_bytes())
         for path in created:
             path.unlink(missing_ok=True)
         raise
