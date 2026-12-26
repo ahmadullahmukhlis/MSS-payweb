@@ -1591,3 +1591,23 @@ class EloquentModel(Model):
     def export_stream_response(cls, fields, *, format='csv', actor, authorize, maximum=10485760, session=None, **options):
         from .orm_scoped_keyset_export import export_stream_response
         return export_stream_response(cls.query(session), fields, format=format, actor=actor, authorize=authorize, maximum=maximum, **options)
+
+    def patchable_columns(self):
+        from .orm_explicit_column_updates import patchable_columns
+        return patchable_columns(self)
+
+    def patch_contract(self, allowed, *, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import patch_contract
+        return patch_contract(self, allowed, nullable=nullable, immutable=immutable)
+
+    def prepare_patch(self, values, *, allowed, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import prepare_patch
+        return prepare_patch(self, values, allowed=allowed, nullable=nullable, immutable=immutable)
+
+    def patch_changes(self, values, **policy):
+        from .orm_explicit_column_updates import patch_changes
+        return patch_changes(self, values, **policy)
+
+    def patch_require_original(self, expected):
+        from .orm_explicit_column_updates import patch_require_original
+        return patch_require_original(self, expected)
