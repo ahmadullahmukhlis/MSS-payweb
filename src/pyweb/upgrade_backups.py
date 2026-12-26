@@ -222,7 +222,7 @@ def _pin_path(snapshot):
 
 def _is_pinned(snapshot):
     marker=_pin_path(snapshot)
-    if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+    if _redirected(marker) or (marker.exists() and not marker.is_file()):
         raise ValueError("Invalid backup pin marker")
     return marker.is_file()
 
@@ -233,7 +233,7 @@ def set_backup_pin(root,kind,name,*,pinned=True,apply=False):
     if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
         raise ValueError("Specify a managed backup name")
     snapshot=directory/name
-    if snapshot.is_symlink() or not snapshot.is_dir():
+    if _redirected(snapshot) or not snapshot.is_dir():
         raise ValueError("Backup not found")
     current=_is_pinned(snapshot)
     if apply and current!=pinned:
@@ -251,7 +251,7 @@ def list_backups(root,kind=None):
         directory=backup_directory(root,category)
         if not directory.exists():continue
         for path in directory.iterdir():
-            if path.is_symlink() or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
+            if _redirected(path) or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
             marker=path/".mss-complete"
             records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns,"pinned":_is_pinned(path)})
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
@@ -275,7 +275,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
         if apply:
             directory=backup_directory(root,category)
             marker=path/".mss-complete"
-            if path.parent!=directory or path.is_symlink() or not marker.is_file() or marker.is_symlink():raise ValueError("Backup changed during pruning")
+            if path.parent!=directory or _redirected(path) or not marker.is_file() or marker.is_symlink():raise ValueError("Backup changed during pruning")
             if _is_pinned(path):raise ValueError("Backup pinned during pruning")
             if verify_snapshot(path)["status"]!="verified":raise ValueError("Backup is no longer verified")
             rmtree(path)
