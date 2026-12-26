@@ -117,3 +117,49 @@ class EloquentModel(Model):
     @classmethod
     def paginate(cls, page=1, per_page=20, *, session=None):
         return cls.query(session).page(page=page, per_page=per_page)
+
+    @classmethod
+    def _query_column(cls, name):
+        if not isinstance(name, str) or name not in inspect(cls).column_attrs:
+            raise ValueError("Unknown mapped column")
+        return name
+
+    @classmethod
+    def where_in(cls, column, values, *, session=None):
+        return cls.query(session).where_in(cls._query_column(column), values)
+
+    @classmethod
+    def where_not_in(cls, column, values, *, session=None):
+        return cls.query(session).where_not_in(cls._query_column(column), values)
+
+    @classmethod
+    def where_null(cls, column, *, session=None):
+        return cls.query(session).where_null(cls._query_column(column))
+
+    @classmethod
+    def where_not_null(cls, column, *, session=None):
+        return cls.query(session).where_not_null(cls._query_column(column))
+
+    @classmethod
+    def where_between(cls, column, lower, upper, *, session=None):
+        return cls.query(session).where_between(cls._query_column(column), lower, upper)
+
+    @classmethod
+    def order_by(cls, column, descending=False, *, session=None):
+        return cls.query(session).order_by(cls._query_column(column), descending=descending)
+
+    @classmethod
+    def latest(cls, column="created_at", *, session=None):
+        return cls.query(session).latest(cls._query_column(column))
+
+    @classmethod
+    def oldest(cls, column="created_at", *, session=None):
+        return cls.query(session).oldest(cls._query_column(column))
+
+    @classmethod
+    def pluck(cls, column, *, session=None):
+        return cls.query(session).pluck(cls._query_column(column))
+
+    @classmethod
+    def sole(cls, *, session=None):
+        return cls.query(session).sole()
