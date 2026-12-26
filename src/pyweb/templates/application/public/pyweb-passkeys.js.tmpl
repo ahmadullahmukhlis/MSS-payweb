@@ -1,65 +1,66 @@
-// PyWeb's same-origin passkey browser client. Never persist access or CSRF tokens here.
-function support() {
-  if (!globalThis.isSecureContext || !globalThis.PublicKeyCredential ||
-      !navigator.credentials ||
-      typeof PublicKeyCredential.parseCreationOptionsFromJSON !== 'function' ||
-      typeof PublicKeyCredential.parseRequestOptionsFromJSON !== 'function') {
-    throw new Error('A secure context and a compatible WebAuthn browser are required');
-  }
+// Same-origin WebAuthn client. Credentials and recent-auth proofs stay in memory.
+export function passkeySupported(){
+ return !!(globalThis.isSecureContext && globalThis.PublicKeyCredential && globalThis.navigator?.credentials &&
+  typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function' &&
+  typeof PublicKeyCredential.parseRequestOptionsFromJSON==='function');
 }
-
-async function request(path, {method='GET', data, token, csrf}={}) {
-  const headers = {'Accept': 'application/json'};
-  if (data !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers.Authorization = 'Bearer ' + token;
-  if (csrf) headers['X-CSRF-Token'] = csrf;
-  const response = await fetch(path, {
-    method, headers, credentials:'same-origin', cache:'no-store',
-    redirect:'error', body:data === undefined ? undefined : JSON.stringify(data)
-  });
-  if (!response.ok) throw new Error('Account request failed (' + response.status + ')');
-  return response.status === 204 ? undefined : response.json();
+function support(){if(!passkeySupported())throw new Error('A secure context and a compatible WebAuthn browser are required');}
+function auth({token,csrf}={},unsafe=false){
+ if(token&&csrf)throw new Error('Choose bearer or browser session authentication');
+ if(token){if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw new Error('Invalid bearer credential');return {token};}
+ if(csrf){if(typeof csrf!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(csrf))throw new Error('Invalid CSRF credential');return {csrf};}
+ if(unsafe)throw new Error('Authentication required');
+ return {};
 }
-
-export async function enrollPasskey({token, password, otp}){
-  support();
-  if (!token) throw new Error('Authentication required');
-  const start = await request('/api/auth/passkeys/enroll/start', {method:'POST', token, data:{password, otp}});
-  const credential = await navigator.credentials.create({
-    publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(start.options)
-  });
-  if (!credential || typeof credential.toJSON !== 'function') throw new Error('No compatible credential returned');
-  return request('/api/auth/passkeys/enroll/finish', {method:'POST', token,
-    data:{ceremony:start.ceremony, credential:credential.toJSON()}});
+function id(value){if(typeof value!=='string'||!(/^[A-Za-z0-9_-]{1,1024}$/).test(value))throw new Error('Invalid credential ID');return value;}
+function proof(value){if(typeof value!=='string'||value.length<1||value.length>4096)throw new Error('Recent authentication required');return value;}
+async function request(path,{method='GET',data,token,csrf,recent,signal}={}){
+ const headers={'Accept':'application/json'};
+ if(data!==undefined)headers['Content-Type']='application/json';
+ if(token)headers.Authorization='Bearer '+token;
+ if(csrf)headers['X-CSRF-Token']=csrf;
+ if(recent)headers['X-Recent-Auth']=proof(recent);
+ const response=await fetch(path,{method,headers,credentials:'same-origin',cache:'no-store',redirect:'error',signal,body:data===undefined?undefined:JSON.stringify(data)});
+ if(!response.ok){const error=new Error('Account request failed ('+response.status+')');error.status=response.status;throw error;}
+ return response.status===204?undefined:response.json();
 }
-
-export async function signInWithPasskey(email){
-  support();
-  const start = await request('/api/auth/passkeys/login/start', {method:'POST', data:{email}});
-  const credential = await navigator.credentials.get({
-    publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(start.options)
-  });
-  if (!credential || typeof credential.toJSON !== 'function') throw new Error('No compatible credential returned');
-  return request('/api/auth/passkeys/login/finish', {method:'POST',
-    data:{email, ceremony:start.ceremony, credential:credential.toJSON()}});
+export async function enrollPasskey({token,csrf,password,otp,signal}){
+ support();const credentials=auth({token,csrf},true);
+ const start=await request('/api/auth/passkeys/enroll/start',{method:'POST',...credentials,signal,data:{password,otp}});
+ const credential=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(start.options),signal});
+ if(!credential||typeof credential.toJSON!=='function')throw new Error('No compatible credential returned');
+ return request('/api/auth/passkeys/enroll/finish',{method:'POST',...credentials,signal,data:{ceremony:start.ceremony,credential:credential.toJSON()}});
 }
-
-export async function listPasskeys(token){
-  if (!token) throw new Error('Authentication required');
-  return request('/api/auth/passkeys', {token});
+export async function signInWithPasskey(email,{signal}={}){
+ support();
+ const start=await request('/api/auth/passkeys/login/start',{method:'POST',signal,data:{email}});
+ const credential=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(start.options),signal});
+ if(!credential||typeof credential.toJSON!=='function')throw new Error('No compatible credential returned');
+ return request('/api/auth/passkeys/login/finish',{method:'POST',signal,data:{email,ceremony:start.ceremony,credential:credential.toJSON()}});
 }
-
-export async function removePasskey({id,token,password,otp}){
-  if (!token || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,1024}$/.test(id))
-    throw new Error('Authentication and a valid credential ID required');
-  return request('/api/auth/passkeys/'+encodeURIComponent(id), {method:'DELETE', token, data:{password,otp}});
+function credentials(value){return auth(typeof value==='string'?{token:value}:value);}
+export async function listPasskeys(value){return request('/api/auth/passkeys',credentials(value));}
+export async function removePasskey({id: key,token,csrf,password,otp,signal}){
+ return request('/api/auth/passkeys/'+encodeURIComponent(id(key)),{method:'DELETE',...auth({token,csrf},true),signal,data:{password,otp}});
 }
-
-export async function sessionUser(){
-  return request('/api/auth/session/me');
+export async function sessionUser(){return request('/api/auth/session/me');}
+export async function signOutSession(csrf){return request('/api/auth/session/logout',{method:'POST',...auth({csrf},true)});}
+const management='/api/account/passkeys';
+export async function passkeyPage({token,csrf,after='',limit=20,signal}={}){
+ if(after!=='')id(after);
+ if(!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid page size');
+ const query=new URLSearchParams({after,limit:String(limit)});
+ return request(management+'?'+query,{...auth({token,csrf}),signal});
 }
-
-export async function signOutSession(csrf){
-  if (!csrf) throw new Error('CSRF token required');
-  return request('/api/auth/session/logout', {method:'POST', csrf});
+export async function passkeyStatus(options={}){return request(management+'/status',{...auth(options),signal:options.signal});}
+export async function pendingPasskeyCeremonies(options={}){return request(management+'/ceremonies',{...auth(options),signal:options.signal});}
+export async function passkeyDetails(key,options={}){return request(management+'/keys/'+encodeURIComponent(id(key)),{...auth(options),signal:options.signal});}
+export async function revokePasskeys({keys,confirmed,token,csrf,recent,signal}){
+ if(confirmed!==true||!Array.isArray(keys)||keys.length<1||keys.length>100||new Set(keys).size!==keys.length)throw new Error('Confirm a unique passkey selection');
+ keys.forEach(id);
+ return request(management+'/revoke-selection',{method:'POST',...auth({token,csrf},true),recent:proof(recent),signal,data:{keys,confirmed:true}});
+}
+export async function cancelPasskeyCeremonies({purpose,confirmed,token,csrf,recent,signal}){
+ if(confirmed!==true||!['register','login'].includes(purpose))throw new Error('Confirm a valid ceremony purpose');
+ return request(management+'/ceremonies/'+purpose+'/cancel',{method:'POST',...auth({token,csrf},true),recent:proof(recent),signal,data:{confirmed:true}});
 }
