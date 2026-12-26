@@ -1,24 +1,55 @@
 import json
+from math import isfinite
 
 def encode_notification(payload, *, maximum=65536):
-    if not isinstance(payload,dict) or type(maximum) is not int or maximum<2:
+    if type(payload) is not dict or type(maximum) is not int or not 2<=maximum<=16777216:
         raise ValueError("Invalid notification configuration")
-    pending=[(payload,0)]
-    seen=0
-    while pending:
-        item,depth=pending.pop()
-        seen+=1
-        if depth>64 or seen>100000:raise ValueError("Notification structure exceeds budget")
-        if isinstance(item,dict):
-            if any(not isinstance(k,str) for k in item):raise ValueError("Expected string keys")
-            if len(item)+len(pending)+seen>100000:raise ValueError("Notification structure exceeds budget")
-            pending.extend((v,depth+1) for v in item.values())
-        elif isinstance(item,(list,tuple)):
-            if len(item)+len(pending)+seen>100000:raise ValueError("Notification structure exceeds budget")
-            pending.extend((v,depth+1) for v in item)
+    # Measure the compact UTF-8 representation before allocating the whole JSON
+    # document. Permit tuple arrays for compatibility with existing producers.
+    size=0;nodes=0;ancestors=set()
+    def add(count):
+        nonlocal size
+        size+=count
+        if size>maximum:raise ValueError("Notification exceeds budget")
+    def string(value):
+        if len(value)>maximum-size:raise ValueError("Notification exceeds budget")
+        try:add(len(json.dumps(value,ensure_ascii=False).encode("utf-8")))
+        except UnicodeError:raise ValueError("Invalid notification text") from None
+    def visit(value,depth):
+        nonlocal nodes
+        nodes+=1
+        if depth>64 or nodes>100000:raise ValueError("Notification structure exceeds budget")
+        kind=type(value)
+        if kind in (dict,list,tuple):
+            if id(value) in ancestors:raise ValueError("Cyclic notification payload")
+            if len(value)>100000-nodes:raise ValueError("Notification structure exceeds budget")
+            add(2+max(0,len(value)-1))
+            ancestors.add(id(value))
+            try:
+                if kind is dict:
+                    for key,child in value.items():
+                        if type(key) is not str:raise ValueError("Expected string keys")
+                        nodes+=1
+                        if nodes>100000:raise ValueError("Notification structure exceeds budget")
+                        string(key);add(1);visit(child,depth+1)
+                else:
+                    for child in value:visit(child,depth+1)
+            finally:ancestors.remove(id(value))
+        elif kind is str:string(value)
+        elif kind is bool:add(4 if value else 5)
+        elif value is None:add(4)
+        elif kind is int:
+            if value.bit_length()>14000 or value.bit_length()>4*(maximum-size+1):raise ValueError("Notification integer exceeds budget")
+            add(len(str(value)))
+        elif kind is float:
+            if not isfinite(value):raise ValueError("Invalid notification number")
+            add(len(json.dumps(value,allow_nan=False)))
+        else:raise ValueError("Expected JSON notification value")
+    visit(payload,0)
     data=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
-    if len(data)>maximum: raise ValueError("Notification exceeds budget")
+    if len(data)>maximum:raise ValueError("Notification exceeds budget")
     return data
+
 
 
 def decode_notification(raw,*,maximum=65536):
