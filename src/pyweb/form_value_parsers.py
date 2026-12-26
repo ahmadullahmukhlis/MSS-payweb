@@ -118,3 +118,87 @@ def network_address(*, version=None):
             raise ValueError("Invalid IP version")
         return result
     return parse
+
+
+def slug_value(value):
+    value=_text(value,128)
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*",value):
+        raise ValueError("Invalid slug")
+    return value
+
+
+def currency_code(value):
+    value=_text(value,3)
+    if not re.fullmatch(r"[A-Z]{3}",value):
+        raise ValueError("Invalid currency code syntax")
+    return value
+
+
+def country_code(value):
+    value=_text(value,2)
+    if not re.fullmatch(r"[A-Z]{2}",value):
+        raise ValueError("Invalid country code syntax")
+    return value
+
+
+def telephone_e164(value):
+    value=_text(value,16)
+    if not re.fullmatch(r"\+[1-9][0-9]{1,14}",value):
+        raise ValueError("Invalid E.164 number syntax")
+    return value
+
+
+def month_value(value):
+    value=_text(value,7)
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}",value):
+        raise ValueError("Invalid month")
+    return date.fromisoformat(value+"-01")
+
+
+def week_value(value):
+    value=_text(value,8)
+    if not re.fullmatch(r"[0-9]{4}-W[0-9]{2}",value):
+        raise ValueError("Invalid week")
+    return date.fromisocalendar(int(value[:4]),int(value[-2:]),1)
+
+
+def color_value(value):
+    value=_text(value,7)
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}",value):
+        raise ValueError("Invalid RGB color")
+    return value.lower()
+
+
+def timezone_value(value):
+    from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
+    value=_text(value,128)
+    if not re.fullmatch(r"[A-Za-z0-9_+.-]+(?:/[A-Za-z0-9_+.-]+)*",value) or any(p in (".","..") for p in value.split("/")):
+        raise ValueError("Invalid timezone")
+    try:return ZoneInfo(value)
+    except ZoneInfoNotFoundError:raise ValueError("Unknown timezone") from None
+
+
+def network_prefix(*,version=None):
+    from ipaddress import ip_network
+    if version is not None and (type(version) is not int or version not in (4,6)):
+        raise ValueError("Invalid IP version")
+    def parse(value):
+        value=_text(value,64)
+        if "%" in value or not re.search(r"/[0-9]{1,3}$",value):
+            raise ValueError("Expected CIDR prefix")
+        result=ip_network(value,strict=True)
+        if version is not None and result.version!=version:
+            raise ValueError("Invalid IP version")
+        return result
+    return parse
+
+
+def unsigned_hex(*,length):
+    if type(length) is not int or not 1<=length<=128:
+        raise ValueError("Invalid hexadecimal length")
+    def parse(value):
+        value=_text(value,length)
+        if len(value)!=length or not re.fullmatch(r"[0-9A-Fa-f]+",value):
+            raise ValueError("Invalid hexadecimal value")
+        return value.lower()
+    return parse
