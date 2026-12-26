@@ -128,6 +128,7 @@ def main(argv=None):
     p=sub.add_parser('backup:changes',help='Inspect upgrade changes and current file drift');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     for command in ('backup:pin','backup:unpin'):
         p=sub.add_parser(command,help='Preview or change backup retention protection');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -418,6 +419,18 @@ def main(argv=None):
             result=set_backup_pin(Path.cwd(),args.kind,args.name,pinned=cmd=='backup:pin',apply=args.apply)
             print(result['name'], 'pinned' if result['pinned'] else 'unpinned')
             if not args.apply and result['changed']: print('Preview only; repeat with --apply to change protection.')
+        elif cmd=='backup:report':
+            from .upgrade_backups import backup_report
+            result=backup_report(Path.cwd(),args.kind,verify=args.verify)
+            if args.json:
+                import json
+                print(json.dumps(result,indent=2))
+            else:
+                for row in result['backups']:
+                    print(row['name'],row['bytes'],'bytes',row['integrity'],'pinned' if row['pinned'] else 'unpinned')
+                    if row['error']: print('  Error:',row['error'])
+                for kind,summary in result['summary'].items(): print(kind,summary)
+                print('Known backup bytes:',result['known_bytes'],'Disk free bytes:',result['disk_free_bytes'])
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', 'pinned' if row['pinned'] else 'unpinned', row['path'])

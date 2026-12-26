@@ -1,0 +1,27 @@
+from pyweb.upgrade_backups import create_backup,complete_backup,backup_report,set_backup_pin
+
+def test_empty_report_read_only(tmp_path):
+    report=backup_report(tmp_path)
+    assert report["backups"]==[]
+    assert report["known_bytes"]==0
+    assert report["disk_free_bytes"]>=0
+    assert not (tmp_path/".mss").exists()
+
+def test_report_inventory_and_corruption(tmp_path):
+    snapshot=create_backup(tmp_path,"frontend")
+    (snapshot/"asset.js").write_bytes(b"original")
+    complete_backup(snapshot)
+    set_backup_pin(tmp_path,"frontend",snapshot.name,apply=True)
+    incomplete=create_backup(tmp_path,"backend")
+    report=backup_report(tmp_path,verify=True)
+    assert report["summary"]["frontend"]["pinned"]==1
+    assert report["summary"]["backend"]["incomplete"]==1
+    row=next(row for row in report["backups"] if row["name"]==snapshot.name)
+    assert row["integrity"]=="verified"
+    assert row["bytes"]>=8
+    (snapshot/"asset.js").write_bytes(b"changed")
+    report=backup_report(tmp_path,"frontend",verify=True)
+    assert len(report["backups"])==1
+    assert report["backups"][0]["integrity"]=="error"
+    assert report["summary"]["frontend"]["errors"]==1
+    assert incomplete.exists()

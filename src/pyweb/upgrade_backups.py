@@ -390,3 +390,34 @@ def apply_upgrade_retention(root,kind,backup,keep):
     except (OSError,ValueError) as error:
         # A cleanup failure must not turn an already successful upgrade into a rollback.
         return {"retention_warning":str(error)}
+
+
+def backup_report(root,kind=None,*,verify=False):
+    """Read-only storage and health inventory; byte counts are logical file sizes."""
+    import stat
+    from shutil import disk_usage
+    if type(verify) is not bool:raise ValueError("Invalid verification option")
+    root=Path(root).resolve(strict=True)
+    rows=[]
+    for record in list_backups(root,kind):
+        path=Path(record["path"])
+        row={**record,"name":path.name,"bytes":0,"files":0,"integrity":"not-checked","error":None}
+        try:
+            for file in path.rglob("*"):
+                if file.is_symlink():raise ValueError("Symlink in snapshot")
+                info=file.stat()
+                if stat.S_ISDIR(info.st_mode):continue
+                if not stat.S_ISREG(info.st_mode):raise ValueError("Non-regular snapshot file")
+                row["bytes"]+=info.st_size
+                row["files"]+=1
+            if not record["completed"]:row["integrity"]="incomplete"
+            elif verify:row["integrity"]=verify_snapshot(path)["status"]
+        except (OSError,ValueError) as error:
+            row.update(bytes=None,files=None,integrity="error",error=str(error))
+        rows.append(row)
+    summaries={}
+    for category in ((kind,) if kind else KINDS):
+        subset=[row for row in rows if row["kind"]==category]
+        summaries[category]={"count":len(subset),"pinned":sum(row["pinned"] for row in subset),"incomplete":sum(not row["completed"] for row in subset),"known_bytes":sum(row["bytes"] or 0 for row in subset),"errors":sum(row["error"] is not None for row in subset)}
+    disk=disk_usage(root)
+    return {"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
