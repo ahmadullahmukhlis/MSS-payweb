@@ -135,6 +135,10 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     # manifest and change inventory; metadata files cannot share allocation units.
     account(backup,4096,"metadata_bytes")
     account(backup,2,"metadata_bytes")
+    # Backup creation may also create or extend its shared ignore file.
+    ignore=checked(backup.parent/".gitignore")
+    if ignore.exists() and not ignore.is_file():raise ValueError("Invalid backup ignore file")
+    account(backup.parent,4096,"metadata_bytes")
     import json
     def path_bytes(path):
         return len(json.dumps(path.relative_to(root).as_posix(),ensure_ascii=True).encode("ascii"))

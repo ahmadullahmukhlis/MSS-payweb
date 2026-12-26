@@ -61,7 +61,7 @@ def test_allocation_unit_rounding(tmp_path,monkeypatch):
     live.write_bytes(b"original")
     report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
     assert report[0]["allocation_unit"]==65536
-    assert report[0]["required_bytes"]==11*65536
+    assert report[0]["required_bytes"]==12*65536
 
 def test_allocation_rounding_rejects_insufficient_capacity(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
@@ -107,7 +107,7 @@ def test_preflight_breakdown_matches_total(tmp_path,monkeypatch):
     live=tmp_path/"main.py"
     live.write_bytes(b"old")
     row=check_upgrade_space(tmp_path,"backend",{live:b"new"})[0]
-    assert row["breakdown"]=={"backup_bytes":8192,"replacement_bytes":8192,"metadata_bytes":28672,"reserve_bytes":1024}
+    assert row["breakdown"]=={"backup_bytes":8192,"replacement_bytes":8192,"metadata_bytes":32768,"reserve_bytes":1024}
     assert row["required_bytes"]==sum(row["breakdown"].values())
     assert row["headroom_bytes"]==100000-row["required_bytes"]
 
@@ -124,11 +124,11 @@ def test_preflight_error_includes_shortfall(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
     monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,99000,1000))
-    with pytest.raises(ValueError,match="shortfall=35864 bytes") as error:
+    with pytest.raises(ValueError,match="shortfall=39960 bytes") as error:
         check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"new"})
     assert "backup_bytes=0" in str(error.value)
     assert "replacement_bytes=8192" in str(error.value)
-    assert "metadata_bytes=28672" in str(error.value)
+    assert "metadata_bytes=32768" in str(error.value)
     assert not (tmp_path/".mss").exists()
 
 
@@ -138,7 +138,7 @@ def test_large_cluster_overhead_is_separate(tmp_path,monkeypatch):
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     row=check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"x"})[0]
     assert row["breakdown"]["replacement_bytes"]==2*65536
-    assert row["required_bytes"]==9*65536
+    assert row["required_bytes"]==10*65536
 
 
 def test_preflight_checks_redirected_parent_before_resolving_child(tmp_path,monkeypatch):
@@ -195,7 +195,7 @@ def test_missing_destination_directories_counted_once(tmp_path,monkeypatch):
     monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     row=check_upgrade_space(tmp_path,"backend",{"nested/sub/a":b"a","nested/sub/b":b"b"})[0]
-    assert row["breakdown"]["metadata_bytes"]==9*4096
+    assert row["breakdown"]["metadata_bytes"]==10*4096
     assert row["breakdown"]["replacement_bytes"]==4*4096
     assert not (tmp_path/"nested").exists()
 
@@ -205,7 +205,7 @@ def test_snapshot_metadata_files_have_separate_allocations(tmp_path,monkeypatch)
     monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536)
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     row=check_upgrade_space(tmp_path,"backend",{"main.py":b"x"})[0]
-    assert row["breakdown"]["metadata_bytes"]==7*65536
+    assert row["breakdown"]["metadata_bytes"]==8*65536
     assert row["required_bytes"]==9*65536
 
 
@@ -325,3 +325,12 @@ def test_structured_capacity_failure(tmp_path,monkeypatch):
     assert failure.shortfall_bytes==failure.required_bytes-1
     assert sum(failure.breakdown.values())==failure.required_bytes
     assert failure.path==str(tmp_path.resolve())
+
+
+def test_preflight_rejects_non_file_backup_ignore(tmp_path):
+    from pyweb.upgrade_backups import backup_directory
+    backup=backup_directory(tmp_path,"backend",create=True)
+    (backup.parent/".gitignore").mkdir()
+    with pytest.raises(ValueError,match="Invalid backup ignore file"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert (backup.parent/".gitignore").is_dir()
