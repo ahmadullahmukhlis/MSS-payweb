@@ -107,7 +107,12 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
                 raise ValueError("Invalid extra backup file")
             account(backup,path.stat().st_size,"backup_bytes",file_overhead=True)
             saved.add(path)
-    account(backup,4096+1024*(len(changes)+len(saved)),"metadata_bytes")
+    # Reserve separate allocations for the snapshot directory, completion marker,
+    # manifest and change inventory; metadata files cannot share allocation units.
+    account(backup,4096,"metadata_bytes")
+    account(backup,2,"metadata_bytes")
+    account(backup,1024+512*len(saved),"metadata_bytes")
+    account(backup,1024+512*len(changes),"metadata_bytes")
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
