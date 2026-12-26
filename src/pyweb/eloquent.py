@@ -406,3 +406,29 @@ class EloquentModel(Model):
         from .pivot import set_attributes
         return set_attributes(_session(session), self, name, target, values,
                               allowed=allowed)
+
+    @classmethod
+    def cast_attributes(cls, values):
+        """Prepare mapped, fillable inputs using declared synchronous casts."""
+        from .orm_attribute_cast_registry import CastRegistry
+        from collections.abc import Mapping
+        if not isinstance(values, Mapping) or not set(values) <= cls._creation_fields():
+            raise ValueError("Unfillable model attributes")
+        registry = CastRegistry(getattr(cls, "__casts__", {}))
+        if not set(registry.fields()) <= set(inspect(cls).column_attrs.keys()):
+            raise ValueError("Unknown cast column")
+        return registry.cast(values)
+
+    @classmethod
+    def create_casted(cls, *, session=None, **values):
+        return cls.create(_session(session), **cls.cast_attributes(values))
+
+    @classmethod
+    def make_casted(cls, **values):
+        return cls.make(**cls.cast_attributes(values))
+
+    def fill_casted(self, values):
+        return self.fill(type(self).cast_attributes(values))
+
+    def update_casted(self, values, *, session=None):
+        return self.update(type(self).cast_attributes(values), session=session)
