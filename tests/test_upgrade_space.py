@@ -50,3 +50,28 @@ def test_preflight_rejects_redirected_ancestor(tmp_path):
 def test_preflight_rejects_non_bytes(tmp_path):
     with pytest.raises(ValueError,match="must be bytes"):
         check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":"new"})
+
+
+def test_allocation_unit_rounding(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    live=tmp_path/"main.py"
+    live.write_bytes(b"original")
+    report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
+    assert report[0]["allocation_unit"]==65536
+    assert report[0]["required_bytes"]==3*65536
+
+def test_allocation_rounding_rejects_insufficient_capacity(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,100000))
+    with pytest.raises(ValueError,match="Insufficient free disk space"):
+        check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()
+
+def test_allocation_unit_portable_fallback(tmp_path,monkeypatch):
+    import os
+    from pyweb.upgrade_space import _allocation_unit
+    monkeypatch.delattr(os,"statvfs",raising=False)
+    assert _allocation_unit(tmp_path)==4096
