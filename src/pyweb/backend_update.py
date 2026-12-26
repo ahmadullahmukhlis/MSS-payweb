@@ -23,7 +23,7 @@ ACCOUNT_SERVICES = (
 TEAM_SERVICE = ("install_jetstream_from_env","from pyweb.jetstream_install import install_jetstream_from_env\ninstall_jetstream_from_env(app,auth)")
 
 def _top_level_call(tree,names):
-    return [node for node in tree.body if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call)
+    return [node for node in tree.body if isinstance(node,(ast.Expr,ast.Assign)) and isinstance(node.value,ast.Call)
             and isinstance(node.value.func,ast.Name) and node.value.func.id in names]
 
 def _append_service(candidate,name,block,*,aliases=()):
@@ -39,6 +39,27 @@ def _append_service(candidate,name,block,*,aliases=()):
     result="".join(lines)
     ast.parse(result)
     return result
+
+PHOTO_SERVICE=("install_profile_photos_from_env","from pyweb.profile_photos import install_profile_photos_from_env\ninstall_profile_photos_from_env(app,auth)")
+TOKEN_SERVICE=("install_personal_tokens_from_env","from pyweb.personal_token_install import install_personal_tokens_from_env\npersonal_tokens=install_personal_tokens_from_env(app,auth)\nif personal_tokens is not None:\n    from pyweb.personal_tokens import PersonalTokens\n    app.container.instance(PersonalTokens,personal_tokens)")
+
+def _profile_migration_plan(root):
+    from importlib.resources import files
+    directory=root/"database"/"migrations"
+    if (root/"database").is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Expected non-symlinked migration directory")
+    name="0017_profile_photos.py"
+    destination=directory/name
+    if destination.is_symlink():raise ValueError("Refusing symlinked profile migration")
+    content=files("pyweb").joinpath("templates","application","database","migrations",name+".tmpl").read_bytes()
+    ast.parse(content)
+    if destination.exists():
+        if not destination.is_file() or destination.read_bytes()!=content:
+            raise ValueError("Custom profile migration: review manually")
+        return None
+    if any(path.name.startswith("0017_") for path in directory.iterdir()):
+        raise ValueError("Migration 0017 already assigned: install profile migration manually")
+    return destination,content
 
 TEAM_MIGRATION = "0014a_team_schema.py"
 ECOSYSTEM_MIGRATION = "0015_ecosystem_services.py"
@@ -71,8 +92,8 @@ def _team_migration_plan(root):
     return destination,content
 
 
-def update_backend(root, *, apply=False, account_services=False, teams=False):
-    if any(type(value) is not bool for value in (apply,account_services,teams)):
+def update_backend(root, *, apply=False, account_services=False, teams=False, profile_photos=False, personal_tokens=False):
+    if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens)):
         raise ValueError("Invalid upgrade policy")
     root = Path(root).resolve(strict=True)
     main = root / "main.py"
@@ -100,32 +121,36 @@ def update_backend(root, *, apply=False, account_services=False, teams=False):
             candidate=_append_service(candidate,name,block)
     if teams:
         candidate=_append_service(candidate,*TEAM_SERVICE,aliases=("install_teams_from_env",))
+    if profile_photos:
+        candidate=_append_service(candidate,*PHOTO_SERVICE,aliases=('install_profile_photos',))
+    if personal_tokens:
+        candidate=_append_service(candidate,*TOKEN_SERVICE,aliases=('install_personal_tokens',))
     updated=None if candidate==original else candidate
-    migration = _team_migration_plan(root)
+    migrations = [item for item in (_team_migration_plan(root),_profile_migration_plan(root) if profile_photos else None) if item is not None]
     changed = []
     if updated is not None:
         changed.append("main.py")
-    if migration is not None:
+    for migration in migrations:
         changed.append(migration[0].relative_to(root).as_posix())
     result = {"changed": changed, "backup": None}
     if not apply or not changed:
         return result
     backup = Path(mkdtemp(prefix="backend-backup-", dir=root))
     copy2(main, backup / "main.py")
-    created = False
+    created = []
     try:
-        if migration is not None:
+        for migration in migrations:
             # Exclusive creation protects a concurrently added custom migration.
             with migration[0].open("xb") as stream:
-                created = True
+                created.append(migration[0])
                 stream.write(migration[1])
         if updated is not None:
             main.write_text(updated, encoding="utf-8")
     except BaseException:
         if updated is not None:
             copy2(backup / "main.py", main)
-        if created:
-            migration[0].unlink(missing_ok=True)
+        for path in created:
+            path.unlink(missing_ok=True)
         raise
     result["backup"] = str(backup)
     return result
