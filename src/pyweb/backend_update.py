@@ -16,6 +16,30 @@ FORTIFY_INSTALL = (
     "install_fortify(app,auth,deliver=delivery_from_env())"
 )
 
+ACCOUNT_SERVICES = (
+    ("install_authorization", "from pyweb.authorization_install import install_authorization\ninstall_authorization(app,auth)"),
+    ("install_account_security", "from pyweb.account_security_api import install_account_security\ninstall_account_security(app,auth)"),
+)
+TEAM_SERVICE = ("install_jetstream_from_env","from pyweb.jetstream_install import install_jetstream_from_env\ninstall_jetstream_from_env(app,auth)")
+
+def _top_level_call(tree,names):
+    return [node for node in tree.body if isinstance(node,ast.Expr) and isinstance(node.value,ast.Call)
+            and isinstance(node.value.func,ast.Name) and node.value.func.id in names]
+
+def _append_service(candidate,name,block,*,aliases=()):
+    tree=ast.parse(candidate)
+    if _top_level_call(tree,{name,*aliases}):return candidate
+    anchors=_top_level_call(tree,{"install_fortify","install_shared_admission"})
+    if len(anchors)!=1:
+        raise ValueError("Custom application entrypoint: mount "+name+" manually after Fortify")
+    lines=candidate.splitlines(keepends=True)
+    index=anchors[0].end_lineno
+    if not lines[index-1].endswith("\n"):lines[index-1]+="\n"
+    lines[index:index]=[block+"\n"]
+    result="".join(lines)
+    ast.parse(result)
+    return result
+
 TEAM_MIGRATION = "0014a_team_schema.py"
 ECOSYSTEM_MIGRATION = "0015_ecosystem_services.py"
 
@@ -47,8 +71,8 @@ def _team_migration_plan(root):
     return destination,content
 
 
-def update_backend(root, *, apply=False):
-    if type(apply) is not bool:
+def update_backend(root, *, apply=False, account_services=False, teams=False):
+    if any(type(value) is not bool for value in (apply,account_services,teams)):
         raise ValueError("Invalid upgrade policy")
     root = Path(root).resolve(strict=True)
     main = root / "main.py"
@@ -65,11 +89,18 @@ def update_backend(root, *, apply=False):
         ast.parse(updated)
     candidate = original if updated is None else updated
     if not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-               and node.func.id == "install_fortify" for node in ast.walk(ast.parse(candidate))):
+               and node.func.id in {"install_fortify","install_shared_admission"} for node in ast.walk(ast.parse(candidate))):
         if candidate.count(ANCHOR) != 1 or ANCHOR not in candidate.splitlines():
             raise ValueError("Custom application entrypoint: mount install_fortify manually")
         updated = candidate.replace(ANCHOR, ANCHOR + "\n" + FORTIFY_INSTALL, 1)
         ast.parse(updated)
+    candidate = original if updated is None else updated
+    if account_services:
+        for name,block in ACCOUNT_SERVICES:
+            candidate=_append_service(candidate,name,block)
+    if teams:
+        candidate=_append_service(candidate,*TEAM_SERVICE,aliases=("install_teams_from_env",))
+    updated=None if candidate==original else candidate
     migration = _team_migration_plan(root)
     changed = []
     if updated is not None:

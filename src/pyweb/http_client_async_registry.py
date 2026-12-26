@@ -200,3 +200,120 @@ class AsyncHttpClients:
                     return True
         finally:
             if marked:self._draining.discard(name)
+
+    @staticmethod
+    def _selection(names):
+        if not isinstance(names, (tuple, list)) or not 1 <= len(names) <= 100:
+            raise ValueError("Invalid service selection")
+        result = tuple(_name(name) for name in names)
+        if len(set(result)) != len(result):
+            raise ValueError("Duplicate service")
+        return result
+
+    async def register_if_missing(self, name, factory):
+        self._check()
+        name = _name(name)
+        if not callable(factory):
+            raise TypeError("Expected factory")
+        async with self._lock:
+            self._check()
+            if name in self._factories:
+                return False
+            if len(self._factories) >= 100:
+                raise ValueError("Service budget exceeded")
+            self._factories[name] = factory
+            return True
+
+    async def resolved_names(self):
+        self._check()
+        async with self._lock:
+            self._check()
+            return tuple(name for name in self._factories if name in self._clients)
+
+    async def unresolved_names(self):
+        self._check()
+        async with self._lock:
+            self._check()
+            return tuple(name for name in self._factories if name not in self._clients)
+
+    async def require_names(self, names):
+        self._check()
+        names = self._selection(names)
+        async with self._lock:
+            self._check()
+            if any(name not in self._factories for name in names):
+                raise KeyError("Unknown service")
+            return names
+
+    async def warm_all(self):
+        self._check()
+        async with self._lock:
+            self._check()
+            return {name: await self._resolve(name) for name in self._factories}
+
+    async def warm_unresolved(self):
+        self._check()
+        async with self._lock:
+            self._check()
+            return {name: await self._resolve(name) for name in self._factories
+                    if name not in self._clients}
+
+    def _require_idle(self, names):
+        if any(name not in self._factories for name in names):
+            raise KeyError("Unknown service")
+        if any(name in self._draining or self._borrowed.get(name, 0) for name in names):
+            raise RuntimeError("Service in use or draining")
+
+    async def _close_selected(self, names):
+        closed = {}
+        for name in names:
+            service = self._clients.get(name)
+            if service is None:
+                closed[name] = False
+            else:
+                await service.close()
+                del self._clients[name]
+                closed[name] = True
+        return closed
+
+    async def close_many(self, names):
+        """Preflight all names before closing; I/O failures may leave partial progress."""
+        self._check()
+        names = self._selection(names)
+        async with self._lock:
+            self._check()
+            self._require_idle(names)
+            return await self._close_selected(names)
+
+    async def unregister_many(self, names):
+        """Close selected clients before removing their registrations."""
+        self._check()
+        names = self._selection(names)
+        async with self._lock:
+            self._check()
+            self._require_idle(names)
+            await self._close_selected(names)
+            for name in names:
+                del self._factories[name]
+            return names
+
+    async def replace_factory(self, name, factory):
+        self._check()
+        name = _name(name)
+        if not callable(factory):
+            raise TypeError("Expected factory")
+        async with self._lock:
+            self._check()
+            self._require_idle((name,))
+            await self._close_selected((name,))
+            self._factories[name] = factory
+            return self
+
+    async def restart(self, name):
+        self._check()
+        name = _name(name)
+        async with self._lock:
+            self._check()
+            self._require_idle((name,))
+            await self._close_selected((name,))
+            return await self._resolve(name)

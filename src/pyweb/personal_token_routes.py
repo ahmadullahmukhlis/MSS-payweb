@@ -3,6 +3,7 @@ from fastapi import APIRouter,Depends,HTTPException,Query,Response,Path
 from pydantic import BaseModel,ConfigDict,Field
 from .personal_tokens import PersonalTokens
 from .fortify import AccountRoute
+from .orm_tools import sync_call
 
 class Issue(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
@@ -16,9 +17,9 @@ def personal_token_router(service,current_user,recent_user):
     @router.get("/abilities")
     def abilities(response:Response,user=Depends(current_user)):
         response.headers["Cache-Control"]="no-store"
-        if service.authorize(user,"list",frozenset()) is not True:
+        if sync_call(service.authorize,user,"list",frozenset()) is not True:
             raise HTTPException(403,"Token listing denied")
-        return {"abilities":sorted(a for a in service.allowed if service.authorize(user,"issue",frozenset([a])) is True)}
+        return {"abilities":sorted(a for a in service.allowed if sync_call(service.authorize,user,"issue",frozenset([a])) is True)}
     @router.post("",status_code=201)
     def issue(data:Issue,response:Response,user=Depends(recent_user)):
         response.headers["Cache-Control"]="no-store"

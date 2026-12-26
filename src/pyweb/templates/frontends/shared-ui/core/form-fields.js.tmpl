@@ -1,4 +1,5 @@
 import '../mss-rich.js';
+import {requestHeaders,unwrapResponse} from './interceptors/http-interceptors.js';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);return n;};
 const button=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
 const notify=input=>input.dispatchEvent(new Event('change',{bubbles:true}));
@@ -43,37 +44,115 @@ export function richField(input,field,initial){
 }
 export function repeaterField(input,field,initial){
  const root=el('div');root.className='dfb-repeater';input.classList.add('dfb-proxy');input.tabIndex=-1;
- const schema=Array.isArray(field.fields)?field.fields:[];const min=Math.max(0,Math.min(100,Number(field.minRows)||0));const max=Math.max(min,Math.min(100,Number(field.maxRows)||20));
- const defaults=()=>Object.fromEntries(schema.map(f=>[f.key??f.name,f.defaultValue??f.default??(f.type==='checkbox'?false:'')]));
- const seed=()=>Array.isArray(initial)?initial.slice(0,max).map(v=>({...defaults(),...v})):Array.from({length:min},defaults);
- let rows=seed(),disabled=false;const body=el('div');const add=button(field.addLabel||'Add row',()=>{if(rows.length<max){rows.push(defaults());draw();emit();}});
- function emit(){input.value=JSON.stringify(rows);const bad=rows.length<Math.max(min,field.required?1:0)||rows.some(r=>schema.some(f=>f.required&&(r[f.key??f.name]===''||r[f.key??f.name]==null||f.type==='checkbox'&&!r[f.key??f.name])))||Array.from(body.querySelectorAll('input,select')).some(c=>!c.disabled&&!c.validity.valid);input.setCustomValidity(bad?'Complete all required row fields.':'');notify(input);}
- function draw(){body.replaceChildren();rows.forEach((row,index)=>{const card=el('div');card.className='dfb-repeater-row';const title=el('div');title.className='dfb-repeater-heading';const remove=button('Remove row',()=>{rows.splice(index,1);draw();emit();});remove.disabled=disabled||rows.length<=min;title.append(el('strong','Record '+(index+1)),remove);card.append(title);const grid=el('div');grid.className='dfb-repeater-grid';
-  for(const f of schema){const key=f.key??f.name;if(!key)continue;const label=el('label',f.label||key);let control;
-   if(f.type==='select'){control=el('select');control.append(new Option('Select…',''));for(const o of f.options||[])control.append(new Option(String(o.label),String(o.value)));}else{control=el('input');control.type=['text','number','date','email','checkbox'].includes(f.type)?f.type:'text';}
-   if(control.type==='checkbox')control.checked=!!row[key];else control.value=row[key]??'';control.disabled=disabled||!!f.disabled;control.required=!!f.required;for(const prop of ['min','max','minLength','maxLength'])if(f[prop]!=null)control[prop]=f[prop];control.oninput=()=>{row[key]=control.type==='checkbox'?control.checked:control.type==='number'&&control.value!==''?control.valueAsNumber:control.value;emit();};label.append(control);grid.append(label);}
-  card.append(grid);body.append(card);});add.disabled=disabled||rows.length>=max;}
- root.append(input,body,add);draw();input.value=JSON.stringify(rows);input.defaultValue=input.value;queueMicrotask(()=>{emit();input.form?.addEventListener('reset',()=>queueMicrotask(()=>{rows=seed();draw();emit();}));});
- return {root,read:()=>rows.map(r=>({...r})),sync:value=>{if(disabled!==value){disabled=value;draw();}}};
+ const schema=Array.isArray(field.fields)?field.fields.map(f=>({...f,key:f.key??f.name})):[];
+ if(schema.length>100||schema.some(f=>typeof f.key!=='string'||!/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(f.key)||['__proto__','constructor','prototype'].includes(f.key))||new Set(schema.map(f=>f.key)).size!==schema.length)throw Error('Invalid repeater schema');
+ const bound=(v,fallback)=>v==null?fallback:Number.isSafeInteger(v)&&v>=0&&v<=100?v:(()=>{throw Error('Invalid row limit');})();
+ const min=Math.max(field.required?1:0,bound(field.minRows,0)),max=bound(field.maxRows,20);
+ if(max<min||max===0)throw Error('Invalid row limits');
+ const copy=v=>structuredClone(v);
+ const defaults=()=>Object.fromEntries(schema.map(f=>[f.key,copy(f.defaultValue??f.default??(f.type==='checkbox'?false:''))]));
+ const seed=()=>{const source=Array.isArray(initial)?initial:[];if(source.length>max)throw Error('Too many initial rows');const rows=source.map(v=>{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Invalid repeater record');const row=defaults();for(const f of schema)if(Object.hasOwn(v,f.key))row[f.key]=copy(v[f.key]);return row;});while(rows.length<min)rows.push(defaults());return rows;};
+ let rows=seed(),disabled=false;const body=el('div');const status=el('small');status.setAttribute('role','status');
+ const add=button(field.addLabel||'Add row',()=>{if(!disabled&&rows.length<max){rows.push(defaults());draw();emit();}});
+ const unique=field.uniqueBy;if(unique!=null&&!schema.some(f=>f.key===unique))throw Error('Unknown unique field');
+ function validate(){
+  const controls=Array.from(body.querySelectorAll('input,select,textarea'));
+  for(const control of controls)control.setCustomValidity('');
+  let duplicate=false;
+  if(unique){const seen=new Map();for(const control of controls.filter(c=>c.dataset.repeaterKey===unique&&!c.disabled)){const value=control.type==='checkbox'?control.checked:control.value;if(value==='')continue;if(seen.has(value)){duplicate=true;control.setCustomValidity('Duplicate record value.');seen.get(value).setCustomValidity('Duplicate record value.');}else seen.set(value,control);}}
+  const bad=rows.length<min||rows.length>max||controls.some(c=>!c.disabled&&!c.validity.valid);
+  input.setCustomValidity(duplicate?'Duplicate record value.':bad?'Complete all required row fields.':'');
+  status.textContent=rows.length+' / '+max+' records'+(duplicate?' · Duplicate record value':'');
+ }
+ function emit(){input.value=JSON.stringify(rows);validate();notify(input);}
+ function changeOrder(index,target){if(disabled||target<0||target>=rows.length)return;[rows[index],rows[target]]=[rows[target],rows[index]];draw();emit();}
+ function draw(){
+  body.replaceChildren();
+  rows.forEach((row,index)=>{
+   const card=el('div');card.className='dfb-repeater-row';const title=el('div');title.className='dfb-repeater-heading';
+   const remove=button('Remove row',()=>{if(!disabled&&rows.length>min){rows.splice(index,1);draw();emit();}});remove.disabled=disabled||rows.length<=min;
+   title.append(el('strong','Record '+(index+1)),remove);
+   if(field.reorderable){const up=button('Move up',()=>changeOrder(index,index-1)),down=button('Move down',()=>changeOrder(index,index+1));up.disabled=disabled||index===0;down.disabled=disabled||index===rows.length-1;title.append(up,down);}
+   if(field.duplicatable){const duplicate=button('Duplicate row',()=>{if(!disabled&&rows.length<max){rows.splice(index+1,0,copy(row));draw();emit();}});duplicate.disabled=disabled||rows.length>=max;title.append(duplicate);}
+   card.append(title);const grid=el('div');grid.className='dfb-repeater-grid';
+   for(const f of schema){
+    const key=f.key,label=el('label',f.label||key);let control;
+    if(f.type==='select'){control=el('select');control.append(new Option('Select…',''));for(const o of f.options||[]){const option=new Option(String(o.label),String(o.value));option.disabled=o.disabled===true;control.append(option);}}
+    else if(f.type==='textarea'){control=el('textarea');}
+    else{control=el('input');control.type=['text','number','date','email','checkbox','tel','url','time','datetime-local','color'].includes(f.type)?f.type:'text';}
+    control.dataset.repeaterKey=key;
+    if(control.type==='checkbox')control.checked=row[key]===true;else control.value=row[key]??'';
+    control.disabled=disabled||!!f.disabled;control.required=!!f.required;
+    for(const prop of ['min','max','step','minLength','maxLength','pattern','placeholder','autocomplete','inputMode'])if(f[prop]!=null&&prop in control)control[prop]=f[prop];
+    control.oninput=()=>{row[key]=control.type==='checkbox'?control.checked:control.type==='number'&&control.value!==''?control.valueAsNumber:control.value;emit();};
+    label.append(control);grid.append(label);
+   }
+   card.append(grid);body.append(card);
+  });
+  add.disabled=disabled||rows.length>=max;validate();
+ }
+ root.append(input,body,add,status);draw();input.value=JSON.stringify(rows);input.defaultValue=input.value;
+ queueMicrotask(()=>{emit();input.form?.addEventListener('reset',()=>queueMicrotask(()=>{rows=seed();draw();emit();}));});
+ return {root,read:()=>copy(rows),sync:value=>{if(disabled!==value){disabled=value;draw();}}};
+}
+export function remoteSelectSource(path,{token,fetcher=globalThis.fetch}={}){
+ if(typeof path!=='string'||!/^\/api\/[A-Za-z0-9_/-]+$/.test(path)||path.endsWith('/')||path.includes('//'))throw Error('Invalid option endpoint');
+ if(typeof fetcher!=='function'||(token!==undefined&&typeof token!=='function'))throw Error('Invalid option client');
+ const validId=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(id);
+ const normalize=items=>{
+  if(!Array.isArray(items)||items.length>200)throw Error('Invalid options response');
+  const seen=new Set();
+  return items.map(item=>{
+   if(!item||!validId(item.id)||seen.has(item.id)||typeof item.label!=='string'||!item.label.trim()||item.label.length>256||typeof item.disabled!=='boolean')throw Error('Invalid option');
+   seen.add(item.id);return {value:item.id,label:item.label,disabled:item.disabled};
+  });
+ };
+ return async ({search='',page=1,page_size=25,selected_ids=''},signal)=>{
+  if(typeof search!=='string'||search.length>128||!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(page_size)||page_size<1||page_size>200||typeof selected_ids!=='string')throw Error('Invalid option query');
+  const offset=(page-1)*page_size;if(!Number.isSafeInteger(offset)||offset>100000)throw Error('Invalid option offset');
+  const ids=selected_ids?selected_ids.split(','):[];
+  if(ids.length>200||ids.some(id=>!validId(id))||new Set(ids).size!==ids.length)throw Error('Invalid selected options');
+  const auth=token?await token():undefined;
+  if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+  const load=async (url)=>{
+   const response=await fetcher(url,{method:'GET',headers:requestHeaders(undefined,auth),signal,cache:'no-store',redirect:'error',credentials:'same-origin'});
+   return unwrapResponse(response);
+  };
+  const searchUrl=new URL(path,location.origin);searchUrl.search=new URLSearchParams({q:search,offset:String(offset),limit:String(page_size)}).toString();
+  const selectedUrl=new URL(path+'/selected',location.origin);for(const id of ids)selectedUrl.searchParams.append('id',id);
+  const [result,hydrated]=await Promise.all([load(searchUrl),ids.length?load(selectedUrl):Promise.resolve({items:[]})]);
+  const data=normalize(result?.items),selected_items=normalize(hydrated?.items);
+  if(data.length>page_size||selected_items.some(item=>!ids.includes(item.value)))throw Error('Invalid option inventory');
+  if(result.next_offset!==null&&(result.next_offset!==offset+page_size||result.next_offset>100000||data.length!==page_size))throw Error('Invalid option cursor');
+  return {data,selected_items,has_more:result.next_offset!==null};
+ };
 }
 export function multiSelectField(select,field,initial){
- const root=el('div');root.className='dfb-multi-select';const search=el('input');search.type='search';search.placeholder='Search '+(field.label||'options');search.setAttribute('aria-label',search.placeholder);const status=el('small');status.setAttribute('role','status');const more=button('More',()=>load(false));let controller,epoch=0,page=0,timer,disabled=false;
+ const root=el('div');root.className='dfb-multi-select';const search=el('input');search.type='search';search.maxLength=128;search.placeholder='Search '+(field.label||'options');search.setAttribute('aria-label',search.placeholder);const status=el('small');status.setAttribute('role','status');const more=button('More',()=>load(false));let controller,epoch=0,page=0,timer,disabled=false,missing=false,checking=false,hasMore=false,failed=false;
  const remote=typeof field.lookupSource==='function';more.hidden=!remote;root.append(search,select,more,status);
- const ids=Array.isArray(initial)?initial.map(String):[];for(const id of ids)if(!Array.from(select.options).some(o=>o.value===id)){const o=new Option('Selected record ('+id+')',id,true,true);select.append(o);}let selected=new Set(ids);
+ const ids=Array.isArray(initial)?[...new Set(initial.map(String))]:[];let selected=new Set(ids);
+ const max=Number.isSafeInteger(field.maxItems)&&field.maxItems>0&&field.maxItems<=200?field.maxItems:100;
+ function validate(){select.setCustomValidity(selected.size>max?'Select at most '+max+' records.':checking&&selected.size?'Checking selected records…':missing?'One or more selected records are unavailable.':failed&&selected.size?'Selected records could not be checked.':'');}
+ function restore(){for(const id of selected)if(!Array.from(select.options).some(o=>o.value===id)){const o=new Option('Selected record ('+id+')',id,false,true);select.append(o);}for(const o of select.options)o.selected=selected.has(o.value);}
+ restore();
+ function state(){more.disabled=disabled||checking||!hasMore;search.disabled=disabled;root.setAttribute('aria-busy',String(checking));validate();}
  async function load(reset){
   if(disabled||!root.isConnected)return;
   if(!remote){const query=search.value.toLowerCase();for(const o of select.options)o.hidden=!o.selected&&!o.text.toLowerCase().includes(query);return;}
-  controller?.abort();controller=new AbortController();const seq=++epoch;more.disabled=true;status.textContent='Loading…';const next=reset?1:page+1;
+  controller?.abort();controller=new AbortController();const seq=++epoch;checking=true;failed=false;if(reset)hasMore=false;state();status.textContent='Loading…';const next=reset?1:page+1;
   try{const result=await field.lookupSource({search:search.value,page:next,page_size:25,selected_ids:[...selected].join(',')},controller.signal);if(seq!==epoch||!root.isConnected)return;
-   if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Invalid options response');
-   if(Array.isArray(result.selected_items)){const verified=new Set(result.selected_items.map(item=>String(item.value)));for(const item of result.selected_items){const option=Array.from(select.options).find(o=>o.value===String(item.value));if(option)option.text=String(item.label);}select.setCustomValidity([...selected].some(id=>!verified.has(id))?'One or more selected records are unavailable.':'');}
+   const totalKnown=Number.isSafeInteger(result?.total)&&result.total>=0;
+   if(!Array.isArray(result?.data)||(!totalKnown&&typeof result?.has_more!=='boolean'))throw Error('Invalid options response');
+   const verified=Array.isArray(result.selected_items)?new Map(result.selected_items.map(item=>[String(item.value),item])):null;if(verified)missing=[...selected].some(id=>!verified.has(id)||verified.get(id).disabled===true);
    if(reset)for(const option of Array.from(select.options))if(!selected.has(option.value))option.remove();
-   for(const item of result.data){const id=String(item.value);let option=Array.from(select.options).find(o=>o.value===id);if(!option){option=new Option(String(item.label),id);select.append(option);}option.text=String(item.label);option.selected=selected.has(id);}
-   page=next;status.textContent=result.total+' results';more.disabled=page*25>=result.total;
-  }catch(e){if(seq===epoch&&root.isConnected&&e.name!=='AbortError'){status.textContent=e.message;more.disabled=false;}}
+   for(const item of result.data){const id=String(item.value);let option=Array.from(select.options).find(o=>o.value===id);if(!option){option=new Option(String(item.label),id);select.append(option);}option.text=String(item.label);option.selected=selected.has(id);option.disabled=item.disabled===true&&!option.selected;}
+   if(verified)for(const [id,item] of verified){const option=Array.from(select.options).find(o=>o.value===id);if(option&&selected.has(id)){option.text=String(item.label);option.disabled=false;}}
+   page=next;hasMore=typeof result.has_more==='boolean'?result.has_more:page*25<result.total;status.textContent=totalKnown?result.total+' results':Array.from(select.options).length+' options loaded';if(missing)status.textContent+=' · Unavailable selection';
+  }catch(e){if(seq===epoch&&root.isConnected&&e.name!=='AbortError'){failed=true;hasMore=false;status.textContent='Unable to load options.';}}
+  finally{if(seq===epoch){checking=false;state();}}
  }
- select.addEventListener('change',()=>{selected=new Set(Array.from(select.selectedOptions,o=>o.value));const max=Number(field.maxItems)||100;select.setCustomValidity(selected.size>max?'Select at most '+max+' records.':'');if(remote)load(true);});
- search.oninput=()=>{clearTimeout(timer);controller?.abort();epoch++;timer=setTimeout(()=>load(true),250);};
- queueMicrotask(()=>{if(root.isConnected){load(true);select.form?.addEventListener('reset',()=>queueMicrotask(()=>{selected=new Set(ids);search.value='';for(const o of select.options)o.selected=selected.has(o.value);load(true);}));}});
- return {root,sync:value=>{const was=disabled;disabled=value;search.disabled=value;if(value){controller?.abort();epoch++;more.disabled=true;}else if(was)load(true);}};
+ select.addEventListener('change',()=>{selected=new Set(Array.from(select.selectedOptions,o=>o.value));missing=false;failed=false;validate();if(remote)load(true);});
+ search.oninput=()=>{clearTimeout(timer);controller?.abort();epoch++;checking=remote;state();timer=setTimeout(()=>load(true),250);};
+ queueMicrotask(()=>{if(root.isConnected){load(true);select.form?.addEventListener('reset',()=>queueMicrotask(()=>{clearTimeout(timer);selected=new Set(ids);missing=false;failed=false;search.value='';restore();validate();load(true);}));}});
+ return {root,sync:value=>{const was=disabled;disabled=value;if(value){clearTimeout(timer);controller?.abort();epoch++;checking=false;}state();if(!value&&was)load(true);}};
 }
