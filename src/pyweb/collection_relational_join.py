@@ -189,3 +189,21 @@ def relational_join(left,right,*,left_keys,right_keys=None,how="inner",
     if how in ("right","full"):
         output.extend((None,row) for row,key in b if key not in ai)
     return output
+
+
+def relational_reconciliation(left,right,*,left_keys,right_keys=None,nulls_match=False,
+                              cardinality="many_to_many",max_inputs=10000,max_output=100000):
+    """Report matched pairs and unmatched records with the existing join policy."""
+    pairs=relational_join(left,right,left_keys=left_keys,right_keys=right_keys,
+                          how="full",nulls_match=nulls_match,cardinality=cardinality,
+                          max_inputs=max_inputs,max_output=max_output)
+    matched=[]
+    left_only=[]
+    right_only=[]
+    for a,b in pairs:
+        if a is None:right_only.append(b)
+        elif b is None:left_only.append(a)
+        else:matched.append((a,b))
+    return {"matched":matched,"left_only":left_only,"right_only":right_only,
+            "matched_count":len(matched),"left_only_count":len(left_only),
+            "right_only_count":len(right_only),"complete":not left_only and not right_only}
