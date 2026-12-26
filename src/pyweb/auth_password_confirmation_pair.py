@@ -133,6 +133,10 @@ def password_reset_token(data,*,field="token",maximum=2048):
 
 def password_reset_checked(data,consume,hasher,*,token_field="token",**options):
     from .orm_tools import sync_call
+    field=options.get("field","password")
+    confirmation=options.get("confirmation_field","password_confirmation")
+    names=(token_field,field,confirmation)
+    if any(not isinstance(name,str) or not name for name in names) or len(set(names))!=3:raise ValueError("Credential fields must be distinct")
     token=password_reset_token(data,field=token_field)
     encoded=password_pair_hash(data,hasher,**options)
     if sync_call(consume,token,encoded) is not True:raise PermissionError("Reset rejected")
