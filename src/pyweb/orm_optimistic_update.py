@@ -4,8 +4,7 @@ class ConcurrentUpdateError(RuntimeError):
     pass
 
 def optimistic_update(session, model, identity, expected_version, values, *, version_field="version"):
-    if type(expected_version) is not int or expected_version<0 or not identity or not values:
-        raise ValueError("Invalid update")
+    values=validate_versioned_write(model,identity,expected_version,values,version_field=version_field)
     if version_field in values or set(identity)&set(values):
         raise ValueError("Identity and version cannot be assigned")
     if version_field in identity:
@@ -70,7 +69,8 @@ def optimistic_authorized_update(session,model,identity,expected_version,values,
     from .orm_tools import sync_call
     from copy import deepcopy
     if actor is None or not callable(authorize):raise PermissionError("Versioned write denied")
-    values=validate_versioned_write(model,identity,expected_version,values,**options)
+    identity=deepcopy(identity)
+    values=deepcopy(validate_versioned_write(model,identity,expected_version,values,**options))
     if sync_call(authorize,actor,deepcopy(identity),deepcopy(values)) is not True:raise PermissionError("Versioned write denied")
     return optimistic_update_checked(session,model,identity,expected_version,values,**options)
 
