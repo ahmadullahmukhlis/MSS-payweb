@@ -104,28 +104,37 @@ class Passkeys:
                 raise ValueError("Passkey inventory limit")
             s.add(Passkey(id=key,user_id=uid,public_key=verified.credential_public_key,sign_count=verified.sign_count))
         return key
-    def authentication_options(self,uid):
+    def authentication_options(self,uid,*,version=None):
         from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerificationRequirement
         import base64
         self._identity(uid)
         with self.db.transaction() as s: rows=list(s.scalars(select(Passkey).where(Passkey.user_id==uid).order_by(Passkey.id).limit(101)))
         if not rows or len(rows)>100: raise ValueError('Passkey inventory unavailable')
-        raw,challenge=self._start(uid,'login')
+        raw,challenge=self._start(uid,'login',version=version)
         opts=self.backend.generate_authentication_options(rp_id=self.rp_id,challenge=challenge,user_verification=UserVerificationRequirement.REQUIRED,allow_credentials=[PublicKeyCredentialDescriptor(id=base64.urlsafe_b64decode(r.id+'='*(-len(r.id)%4))) for r in rows])
         return raw,self.backend.options_to_json(opts)
-    def authenticate(self,uid,raw,credential):
+    def authenticate(self,uid,raw,credential,*,bound=False,on_verified=None):
+        if on_verified is not None and not callable(on_verified):raise TypeError('Invalid session callback')
         if not isinstance(credential,dict) or not isinstance(credential.get("id"),str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}",credential["id"]):
             raise ValueError("Invalid credential identity")
-        challenge=self._consume(uid,'login',raw)
+        consumed=self._consume(uid,'login',raw,bound=bound)
+        challenge,version=consumed if bound else (consumed,None)
         with self.db.transaction() as s:
+            if bound and not hmac.compare_digest(self._account_version(s,uid,lock=True),version):
+                raise ValueError("Account security changed")
             row=s.get(Passkey,credential['id'],with_for_update=True)
             if not row or row.user_id!=uid: raise ValueError('Unknown credential')
             from webauthn.helpers.exceptions import WebAuthnException
             try: result=self.backend.verify_authentication_response(credential=credential,expected_challenge=challenge,expected_rp_id=self.rp_id,expected_origin=self.origin,credential_public_key=row.public_key,credential_current_sign_count=row.sign_count,require_user_verification=True)
             except WebAuthnException: raise ValueError('Invalid credential') from None
             old=row.sign_count
-            if s.execute(update(Passkey).where(Passkey.id==row.id,Passkey.sign_count==old).values(sign_count=result.new_sign_count)).rowcount!=1: raise ValueError('Credential changed')
-            return uid
+            counter=result.new_sign_count
+            if type(counter) is not int or not 0<=counter<2**31 or (old!=0 and counter<=old):
+                raise ValueError("Invalid credential counter")
+            if s.execute(update(Passkey).where(Passkey.id==row.id,Passkey.user_id==uid,Passkey.sign_count==old).values(sign_count=counter)).rowcount!=1: raise ValueError('Credential changed')
+            if on_verified is None:return uid
+            from .orm_tools import sync_call
+            return sync_call(on_verified,s,uid)
 
     def inventory(self,uid,*,after="",limit=20):
         self._identity(uid)
