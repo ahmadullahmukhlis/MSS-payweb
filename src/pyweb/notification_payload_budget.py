@@ -184,3 +184,32 @@ def notification_dispatch_checked(payload,schema,send,*,maximum=65536):
     from .orm_tools import sync_call
     if not callable(send): raise TypeError("Expected sender")
     return sync_call(send,notification_validate_schema(payload,schema,maximum=maximum))
+
+
+def notification_typed_contract(schema,types,*,defaults=None,nullable=()):
+    """Compile an exact JSON type policy with opt-in nullable fields."""
+    schema=notification_schema(**schema)
+    allowed=set((*schema["required"],*schema["optional"]))
+    kinds=(str,int,float,bool,dict,list)
+    if not isinstance(types,dict) or not types.keys()<=allowed or any(t not in kinds for t in types.values()):
+        raise ValueError("Invalid field types")
+    if not isinstance(nullable,(tuple,list)) or any(not isinstance(k,str) for k in nullable) or len(set(nullable))!=len(nullable) or not set(nullable)<=types.keys():
+        raise ValueError("Invalid nullable fields")
+    defaults={} if defaults is None else defaults
+    if not isinstance(defaults,dict) or not defaults.keys()<=set(schema["optional"]):
+        raise ValueError("Invalid default fields")
+    defaults=decode_notification(encode_notification(defaults))
+    for key,value in defaults.items():
+        if key in types and type(value) is not types[key] and not (value is None and key in nullable):
+            raise ValueError("Invalid typed default")
+    return {"schema":schema,"types":dict(types),"defaults":defaults,"nullable":tuple(nullable)}
+
+
+def notification_typed_validate(payload,contract,*,maximum=65536):
+    contract=notification_typed_contract(**contract)
+    row=notification_validate_schema(payload,contract["schema"],maximum=maximum)
+    result=notification_validate_schema({**contract["defaults"],**row},contract["schema"],maximum=maximum)
+    for key,kind in contract["types"].items():
+        if key in result and type(result[key]) is not kind and not (result[key] is None and key in contract["nullable"]):
+            raise ValueError("Invalid notification type: "+key)
+    return result
