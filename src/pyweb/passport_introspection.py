@@ -8,13 +8,9 @@ from .oauth import form,error,invalid_client,SAFE
 from .passport_machine import MachineGrant,MachineCredentials
 from .security import digest
 def introspect(service,client,raw):
-    if client not in service.clients or not isinstance(raw,str) or not re.fullmatch(r"m2m_[A-Za-z0-9_-]{43}",raw):return {"active":False}
-    with service.db.transaction() as s:
-        row=s.get(MachineGrant,digest(raw))
-        if row is None or row.client_id!=client or row.expires<=time.time():return {"active":False}
-        scopes=set(row.scopes.split())&service.clients[client].scopes
-        if not scopes:return {"active":False}
-        return {"active":True,"client_id":client,"scope":" ".join(sorted(scopes)),"exp":row.expires,"token_type":"Bearer"}
+    """Apply the same expiration and scope policy as batch introspection."""
+    return introspect_many(service,client,[raw],maximum=1)[0]
+
 def revoke_client(service,client):
     if client not in service.clients:raise ValueError("Unknown client")
     with service.db.transaction() as s:return s.execute(delete(MachineGrant).where(MachineGrant.client_id==client)).rowcount
