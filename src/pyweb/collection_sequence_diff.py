@@ -94,3 +94,24 @@ def sequence_apply_verified(before,patch,digest):
     import hmac
     if not isinstance(digest,str) or not hmac.compare_digest(sequence_patch_digest(before,patch),digest): raise ValueError("Patch digest mismatch")
     return apply_sequence_patch(before,patch)
+
+
+def sequence_bound_patch_digest(before,patch):
+    """Hash the base sequence and validated patch, including untouched values."""
+    import hashlib,json
+    validate_sequence_patch(before,patch)
+    data=json.dumps({"version":1,"before":before,"patch":patch},sort_keys=True,
+                    separators=(",",":"),allow_nan=False).encode("utf-8")
+    if len(data)>4*1024*1024:
+        raise ValueError("Patch document budget exceeded")
+    return hashlib.sha256(data).hexdigest()
+
+
+def sequence_apply_bound_patch(before,patch,digest):
+    """Reject a patch whose full base snapshot or operations have changed."""
+    import hmac,re
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+        raise ValueError("Invalid patch digest")
+    if not hmac.compare_digest(sequence_bound_patch_digest(before,patch),digest):
+        raise ValueError("Base snapshot or patch mismatch")
+    return apply_sequence_patch(before,patch)
