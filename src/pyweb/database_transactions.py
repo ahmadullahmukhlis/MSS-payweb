@@ -53,10 +53,14 @@ def execute_row_batches(session,statement,batch_size=100,parameters=None):
     finally: result.close()
 
 def run_transaction(db,callback):
-    with db.transaction() as session: return callback(session)
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected transaction callback")
+    with db.transaction() as session:return sync_call(callback,session)
 
 def run_nested(session,callback):
-    with session.begin_nested(): return callback(session)
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected transaction callback")
+    with savepoint(session):return sync_call(callback,session)
 
 def require_transaction(session):
     if not session.in_transaction() or not session.is_active: raise RuntimeError('Active transaction required')
