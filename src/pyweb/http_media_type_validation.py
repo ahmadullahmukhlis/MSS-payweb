@@ -241,3 +241,73 @@ def media_representation_decode_text(value,body,rules,*,maximum=1048576):
     media_representation_validate(value,rules);require_utf8(value)
     if not is_text(value) or not isinstance(body,bytes) or type(maximum) is not int or not 0<=maximum<=16777216 or len(body)>maximum:raise ValueError('Invalid text representation')
     return body.decode('utf-8')
+
+
+def strict_media_parameters(value, *, maximum_parameters=32):
+    """Parse an ASCII Content-Type with strict parameter grammar.
+
+    Quoted strings support escaped characters. Duplicate names, trailing
+    separators, malformed quotes and bare whitespace are rejected.
+    """
+    if type(maximum_parameters) is not int or not 0 <= maximum_parameters <= 100:
+        raise ValueError("Invalid parameter budget")
+    if not isinstance(value, str) or not value.isascii() or len(value) > 1024:
+        raise ValueError("Invalid media type")
+    if any(ord(c) < 32 and c != "\t" or ord(c) == 127 for c in value):
+        raise ValueError("Invalid media character")
+    token = re.compile(TOKEN)
+    head, sep, tail = value.partition(";")
+    kind = head.strip(" \t")
+    if not re.fullmatch(TOKEN + "/" + TOKEN, kind) or "*" in kind:
+        raise ValueError("Invalid media type")
+    parameters = {}
+    if not sep:
+        return parameters
+    pos = 0
+    def skip_space(index):
+        while index < len(tail) and tail[index] in " \t":
+            index += 1
+        return index
+    while True:
+        pos = skip_space(pos)
+        name = token.match(tail, pos)
+        if name is None:
+            raise ValueError("Expected media parameter name")
+        key = name.group().lower()
+        pos = skip_space(name.end())
+        if pos >= len(tail) or tail[pos] != "=":
+            raise ValueError("Expected parameter assignment")
+        pos = skip_space(pos + 1)
+        if pos < len(tail) and tail[pos] == '"':
+            pos += 1
+            chars = []
+            while pos < len(tail):
+                char = tail[pos]
+                pos += 1
+                if char == '"':
+                    break
+                if char == "\\":
+                    if pos == len(tail):
+                        raise ValueError("Invalid quoted escape")
+                    char = tail[pos]
+                    pos += 1
+                chars.append(char)
+            else:
+                raise ValueError("Unterminated quoted parameter")
+            parameter = "".join(chars)
+        else:
+            match = token.match(tail, pos)
+            if match is None:
+                raise ValueError("Expected media parameter value")
+            parameter, pos = match.group(), match.end()
+        if key in parameters:
+            raise ValueError("Duplicate media parameter")
+        if len(parameters) >= maximum_parameters:
+            raise ValueError("Parameter budget exceeded")
+        parameters[key] = parameter
+        pos = skip_space(pos)
+        if pos == len(tail):
+            return parameters
+        if tail[pos] != ";":
+            raise ValueError("Expected parameter separator")
+        pos += 1
