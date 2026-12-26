@@ -104,3 +104,19 @@ def scope_inventory_batch_report(service,actor,client_ids,authorize,**options):
     rows=scope_inventory_batch(service,actor,client_ids,authorize,**options)
     return {"clients":{k:scope_inventory_report(v) for k,v in rows.items()},
             "active_tokens":sum(v["active_tokens"] for v in rows.values())}
+
+
+def scope_retirement_report(rows,names):
+    """Report clients with active grants for the proposed retired scopes."""
+    if not isinstance(rows,dict) or len(rows)>100:
+        raise ValueError("Invalid client inventory")
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or any(not isinstance(n,str) or not n for n in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid scope selection")
+    clients={}
+    for key,value in rows.items():
+        row=validate_scope_inventory(value)
+        if key!=row["client_id"]:raise ValueError("Client identity mismatch")
+        clients[key]={name:row["scopes"][name] for name in names if name in row["scopes"] and row["scopes"][name]}
+    blocked=tuple(key for key,value in clients.items() if value)
+    return {"ready":not blocked,"blocked_clients":blocked,"active_scope_grants":clients,
+            "scope_totals":{name:sum(value.get(name,0) for value in clients.values()) for name in names}}
