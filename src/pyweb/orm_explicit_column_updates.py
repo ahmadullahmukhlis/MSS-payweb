@@ -78,3 +78,17 @@ def patch_validate_batch(entries,**policy):
     rows=tuple(islice(entries,101))
     if len(rows)>100: raise ValueError("Batch budget exceeded")
     return tuple((instance,prepare_patch(instance,values,**policy)) for instance,values in rows)
+
+
+async def patch_async_authorized(instance,values,*,actor,authorize,**policy):
+    """Preflight all field permissions before changing the mapped instance."""
+    from copy import deepcopy
+    from inspect import isawaitable
+    rows=prepare_patch(instance,values,**policy)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Patch denied")
+    for key,value in rows.items():
+        decision=authorize(actor,key,deepcopy(value))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Patch denied")
+    return apply_patch(instance,rows,**policy)
