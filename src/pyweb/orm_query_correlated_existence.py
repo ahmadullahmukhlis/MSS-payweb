@@ -41,8 +41,11 @@ def existence_named(statement,queries,selection):
 
 def existence_authorized(statement,queries,selection,*,actor,authorize):
     from .orm_tools import sync_call
+    rows=existence_registry(queries)
+    if not isinstance(selection,dict) or not 1<=len(selection)<=20 or not selection.keys()<=rows.keys() or any(type(v) is not bool for v in selection.values()):raise ValueError("Invalid selection")
+    selection=dict(selection)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in selection):raise PermissionError("Relation denied")
-    return existence_named(statement,queries,selection)
+    return existence_named(statement,rows,selection)
 
 def existence_projection(statement,queries):
     rows=existence_registry(queries)

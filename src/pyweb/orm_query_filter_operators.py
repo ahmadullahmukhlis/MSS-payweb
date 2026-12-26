@@ -118,5 +118,8 @@ def filter_require_fields(columns,filters,required):
     return rows
 
 def filter_compile(columns,filters,policy):
+    from copy import deepcopy
+    columns=dict(columns)
     rows=filter_allowed_operators(columns,filters,filter_policy(columns,policy))
+    rows=tuple((field,op,deepcopy(value)) for field,op,value in rows)
     return lambda statement:apply_filters(statement,columns,rows)
