@@ -8,7 +8,8 @@ class NegativeLookup:
             cached=self.cache.get(key)
             if isinstance(cached,dict) and set(cached)=={"kind","value"} and cached.get("kind")=="negative-lookup-v1":
                 if cached["value"] is not None or cache_misses:return cached["value"]
-        value=loader()
+        from .orm_tools import sync_call
+        value=sync_call(loader)
         if value is None and not cache_misses:self.cache.forget(key)
         else:self.cache.put(key,{"kind":"negative-lookup-v1","value":value},self.miss_ttl if value is None else self.hit_ttl)
         return value
@@ -16,7 +17,7 @@ class NegativeLookup:
 
     def cached_state(self,key):
         row=self.cache.get(key)
-        if not isinstance(row,dict) or row.get("kind")!="negative-lookup-v1" or "value" not in row:return {"state":"absent"}
+        if not isinstance(row,dict) or set(row)!={"kind","value"} or row.get("kind")!="negative-lookup-v1":return {"state":"absent"}
         return {"state":"negative" if row["value"] is None else "positive","value":row["value"]}
 
     def is_negative(self,key):
@@ -31,7 +32,8 @@ class NegativeLookup:
 
     def refresh(self,key,loader):
         if not callable(loader):raise TypeError("Loader required")
-        return self.remember(key,loader())
+        from .orm_tools import sync_call
+        return self.remember(key,sync_call(loader))
 
     def require_positive(self,key):
         state=self.cached_state(key)
