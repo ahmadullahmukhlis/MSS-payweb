@@ -98,8 +98,10 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if destination.is_symlink():raise ValueError("Refusing symlinked upgrade destination")
         if destination.exists():
             if not destination.is_file():raise ValueError("Invalid upgrade destination")
+            info=destination.stat()
+            if info.st_nlink!=1:raise ValueError("Refusing hardlinked upgrade destination")
             saved.add(destination)
-            account(backup,destination.stat().st_size,"backup_bytes",file_overhead=True)
+            account(backup,info.st_size,"backup_bytes",file_overhead=True)
         # Allow for a full replacement even when the existing file is smaller.
         account(destination.parent,len(content),"replacement_bytes",file_overhead=True)
     for path in extra_backups:
