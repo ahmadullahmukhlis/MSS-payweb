@@ -46,11 +46,12 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     def checked(path):
         path=Path(path)
         if not path.is_absolute():path=root/path
-        if not path.is_relative_to(root) or ".." in path.relative_to(root).parts or not path.resolve().is_relative_to(root):
+        if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
             raise ValueError("Upgrade destination escapes project")
-        for part in (path,*path.parents):
-            if part==root:break
+        for part in reversed((path,*path.parents)):
+            if part==root or not part.is_relative_to(root):continue
             if _redirected(part):raise ValueError("Refusing symlinked or redirected upgrade storage")
+        if not path.resolve().is_relative_to(root):raise ValueError("Upgrade destination escapes project")
         return path
     def account(path,amount,category,*,file_overhead=False):
         existing=checked(path)
