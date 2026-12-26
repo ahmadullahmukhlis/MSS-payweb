@@ -43,7 +43,7 @@ class RedisOutbox:
         name=_label(name)
         if name not in self.queue.handlers:raise ValueError("Unknown job")
         delay=_integer(delay,0,365*86400)
-        raw=_payload(payload,min(self.queue.max_bytes,65536))
+        raw=_payload(payload,min(self.queue.max_bytes,65535))
         identity=secrets.token_hex(16)
         session.add(RedisOutboxEntry(id=identity,queue_key=self.key,name=name,payload=raw,
             delay=delay,max_attempts=self.queue.max_attempts,delivered=False))
@@ -71,8 +71,8 @@ class RedisOutbox:
             if attempts!=self.queue.max_attempts or name not in self.queue.handlers:
                 raise ValueError("Pending queue configuration changed")
             _integer(delay,0,365*86400)
-            value=decode_strict_json(raw.encode("utf-8"),max_bytes=min(self.queue.max_bytes,65536))
-            _payload(value,min(self.queue.max_bytes,65536))
+            value=decode_strict_json(raw.encode("utf-8"),max_bytes=min(self.queue.max_bytes,65535))
+            _payload(value,min(self.queue.max_bytes,65535))
             prepared.append((i,name,raw,delay,attempts,value))
         outcomes=[]
         for i,name,raw,delay,attempts,value in prepared:
