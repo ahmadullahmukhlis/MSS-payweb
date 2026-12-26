@@ -398,11 +398,11 @@ def apply_upgrade_retention(root,kind,backup,keep):
         return {"retention_warning":str(error)}
 
 
-def backup_report(root,kind=None,*,verify=False):
+def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False):
     """Read-only storage and health inventory; byte counts are logical file sizes."""
     import stat
     from shutil import disk_usage
-    if type(verify) is not bool:raise ValueError("Invalid verification option")
+    if type(verify) is not bool or type(inspect_incomplete) is not bool:raise ValueError("Invalid verification option")
     root=Path(root).resolve(strict=True)
     rows=[]
     for record in list_backups(root,kind):
@@ -420,13 +420,17 @@ def backup_report(root,kind=None,*,verify=False):
             elif verify:row["integrity"]=verify_snapshot(path)["status"]
         except (OSError,ValueError) as error:
             row.update(bytes=None,files=None,integrity="error",error=str(error))
+        if inspect_incomplete and not row["completed"]:
+            try:row["recovery"]=inspect_interrupted_upgrade(root,row["kind"],row["name"])
+            except (OSError,ValueError) as error:row["recovery"]={"status":"error","trusted":False,"error":str(error)}
         rows.append(row)
     summaries={}
     for category in ((kind,) if kind else KINDS):
         subset=[row for row in rows if row["kind"]==category]
         summaries[category]={"count":len(subset),"pinned":sum(row["pinned"] for row in subset),"incomplete":sum(not row["completed"] for row in subset),"known_bytes":sum(row["bytes"] or 0 for row in subset),"errors":sum(row["error"] is not None for row in subset)}
     disk=disk_usage(root)
-    return {"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
+    issues=[{"kind":row["kind"],"name":row["name"],"reason":row["integrity"]} for row in rows if row["integrity"] in ("error","incomplete","unverified")]
+    return {"healthy":not issues if verify else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
 
 
 def inspect_interrupted_upgrade(root,kind,name):
