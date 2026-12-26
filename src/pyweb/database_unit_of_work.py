@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import get_ident
-from .orm_tools import sync_call
+from .orm_tools import sync_call,savepoint
 
 _active=ContextVar("pyweb_unit_of_work",default=None)
 
@@ -29,8 +29,13 @@ class UnitOfWork:
         return model.query(self.session)
     @contextmanager
     def savepoint(self):
-        with self.session.begin_nested():
-            yield self
+        previous=self._rollback
+        try:
+            with savepoint(self.session):
+                yield self
+        except BaseException:
+            self._rollback=previous
+            raise
     @contextmanager
     def scope(self):
         if self._session is not None or _active.get() is not None:raise RuntimeError("Nested unit of work requires savepoint")
@@ -40,6 +45,7 @@ class UnitOfWork:
         self._rollback=False
         token=_active.set(self)
         try:
+            session.begin()
             yield self
             if self._rollback:session.rollback()
             else:session.commit()
