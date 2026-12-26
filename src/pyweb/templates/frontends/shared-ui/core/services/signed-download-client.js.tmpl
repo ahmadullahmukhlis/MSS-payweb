@@ -1,0 +1,71 @@
+import {requestHeaders,unwrapResponse} from '../interceptors/http-interceptors.js';
+const relativePath=/^\/[A-Za-z0-9_./~-]{1,1023}$/;
+const credential=/^(?:csrf:)?[A-Za-z0-9_-]{43}$/;
+function path(value){
+ if(typeof value!=='string'||!relativePath.test(value)||value.includes('//')||value.split('/').some(v=>v==='.'||v==='..'))throw Error('Invalid download endpoint');
+ return value;
+}
+function entry(value){
+ if(!value||typeof value.object!=='string'||!value.object||value.object.length>1024||/[\x00-\x1f\x7f\\]/.test(value.object)||value.object.startsWith('/')||value.object.split('/').some(v=>!v||v==='.'||v==='..'))throw Error('Invalid download object');
+ if(value.filename!=null&&(typeof value.filename!=='string'||!value.filename||value.filename.length>255||/[\x00-\x1f\x7f/\\]/.test(value.filename)||['.','..'].includes(value.filename)))throw Error('Invalid filename');
+ return {object:value.object,...(value.filename==null?{}:{filename:value.filename})};
+}
+export function validateDownloadLink(url,expectedPath,object){
+ if(typeof url!=='string'||url.length>18000||!url.startsWith(path(expectedPath)+'?')||/[\x00-\x20\x7f\\#]/.test(url))throw Error('Invalid download link');
+ const query=new URLSearchParams(url.slice(expectedPath.length+1));
+ const keys=['object','subject','sha256','size','filename','signature'];
+ if([...query.keys()].length!==keys.length||keys.some(k=>query.getAll(k).length!==1)||query.get('object')!==object||!(/^[a-f0-9]{64}$/).test(query.get('sha256'))||!(/^[a-f0-9]{64}$/).test(query.get('subject'))||!(/^(?:0|[1-9][0-9]{0,7})$/).test(query.get('size'))||!query.get('signature'))throw Error('Invalid signed download parameters');
+ const bytes=Number(query.get('size')),filename=query.get('filename');
+ if(bytes>16777216||!filename||filename.length>255||/[\x00-\x1f\x7f/\\]/.test(filename)||['.','..'].includes(filename))throw Error('Invalid signed download metadata');
+ return {url,object,bytes,filename,sha256:query.get('sha256')};
+}
+export function signedDownloadClient(getToken,{downloadPath='/downloads/temporary',issuePath=downloadPath+'/issue'}={}){
+ if(typeof getToken!=='function')throw Error('Credential resolver required');
+ path(downloadPath);path(issuePath);
+ let active=null,generation=0;
+ const clear=()=>{generation++;active?.abort();active=null;};
+ const run=async operation=>{
+  const token=getToken(),epoch=generation;
+  if(typeof token!=='string'||!credential.test(token))throw Error('Authentication required');
+  if(active)throw Error('Download operation pending');
+  const controller=new AbortController();active=controller;
+  const guard=()=>{if(controller.signal.aborted||generation!==epoch||getToken()!==token)throw Error('Download cancelled or account changed');};
+  try{const result=await operation(token,controller.signal,guard);guard();return result;}
+  finally{if(active===controller)active=null;}
+ };
+ const call=async(endpoint,data,token,signal)=>unwrapResponse(await fetch(endpoint,{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal,referrerPolicy:'no-referrer'}));
+ const ttlValue=ttl=>{if(!Number.isSafeInteger(ttl)||ttl<1||ttl>604800)throw Error('Invalid download lifetime');return ttl;};
+ function expiration(result,ttl,started){
+  if(!Number.isSafeInteger(result?.expires_in)||result.expires_in<1||result.expires_in>ttl)throw Error('Invalid download lifetime');
+  const expires=started+result.expires_in*1000;if(Date.now()>=expires)throw Error('Download link expired');return expires;
+ }
+ return Object.freeze({
+  issue:(value,ttl=300)=>run(async(token,signal)=>{
+   const row=entry(value),started=Date.now(),result=await call(issuePath,{...row,ttl:ttlValue(ttl)},token,signal);
+   return Object.freeze({...validateDownloadLink(result?.url,downloadPath,row.object),expires:expiration(result,ttl,started)});
+  }),
+  issueMany:(values,ttl=300)=>run(async(token,signal)=>{
+   if(!Array.isArray(values)||!values.length||values.length>50)throw Error('Invalid download batch');
+   const entries=values.map(entry);if(new Set(entries.map(v=>v.object)).size!==entries.length)throw Error('Duplicate download object');
+   const started=Date.now(),result=await call(issuePath+'/batch',{entries,ttl:ttlValue(ttl)},token,signal),expires=expiration(result,ttl,started);
+   if(!Array.isArray(result.data)||result.data.length!==entries.length)throw Error('Invalid download batch response');
+   const rows=result.data.map((row,i)=>{const value=validateDownloadLink(row?.url,downloadPath,entries[i].object);if(row.object!==value.object||row.bytes!==value.bytes)throw Error('Invalid download batch entry');return Object.freeze({...value,expires});});
+   const total=rows.reduce((sum,row)=>sum+row.bytes,0);if(total!==result.total_bytes||total>16777216)throw Error('Invalid download batch size');
+   return Object.freeze(rows);
+  }),
+  fetch:(link)=>run(async(token,signal,guard)=>{
+   const value=validateDownloadLink(link?.url,downloadPath,link?.object);
+   if(!Number.isSafeInteger(link.expires)||Date.now()>=link.expires)throw Error('Download link expired');
+   const response=await fetch(value.url,{headers:requestHeaders(undefined,token),credentials:'same-origin',cache:'no-store',redirect:'error',signal,referrerPolicy:'no-referrer'});
+   if(!response.ok||!response.body||response.headers.get('Content-Type')!=='application/octet-stream')throw Error('Download unavailable');
+   const reader=response.body.getReader(),data=new Uint8Array(value.bytes);let offset=0;
+   try{while(true){const {done,value:chunk}=await reader.read();guard();if(done)break;if(offset+chunk.length>data.length)throw Error('Download exceeds signed size');data.set(chunk,offset);offset+=chunk.length;}}
+   catch(error){await reader.cancel().catch(()=>{});throw error;}finally{reader.releaseLock();}
+   if(offset!==data.length)throw Error('Download size mismatch');
+   if(!globalThis.crypto?.subtle)throw Error('Secure browser context required');
+   const digest=Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
+   if(digest!==value.sha256)throw Error('Download integrity mismatch');
+   return {blob:new Blob([data],{type:'application/octet-stream'}),filename:value.filename,bytes:value.bytes};
+  }),clear
+ });
+}
