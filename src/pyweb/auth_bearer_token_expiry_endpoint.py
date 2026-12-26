@@ -3,17 +3,8 @@ from fastapi import APIRouter,Depends,HTTPException,Response
 from fastapi.security import HTTPAuthorizationCredentials
 from .auth import Token
 def lifetime_router(auth):
-    router=APIRouter(prefix="/auth",tags=["auth"])
-    @router.get("/token/lifetime")
-    def lifetime(response:Response,credentials:HTTPAuthorizationCredentials=Depends(auth.bearer),user=Depends(auth.current_user)):
-        now=int(time.time())
-        with auth.db.transaction() as s:
-            row=s.get(Token,auth.digest(credentials.credentials))
-            if row is None or row.user_id!=user["id"] or row.expires<=now:raise HTTPException(401,"Invalid token")
-            expiry=row.expires
-        response.headers["Cache-Control"]="no-store"
-        return {"expires_at":expiry,"expires_in":expiry-now}
-    return router
+    """Route through the validated bearer lifetime dependency."""
+    return strict_lifetime_router(auth,clock=time.time)
 
 def token_expiry_timestamp(value):
     if type(value) is not int or not 0<=value<2**63: raise ValueError("Invalid token timestamp")
@@ -48,7 +39,7 @@ def token_lookup_lifetime(session,auth,credentials,user,*,now):
 def token_lifetime_response(report):
     from starlette.responses import JSONResponse
     if not isinstance(report,dict) or set(report)!={"expires_at","expires_in"} or type(report["expires_in"]) is not int or not 1<=report["expires_in"]<=token_expiry_timestamp(report["expires_at"]): raise ValueError("Invalid lifetime")
-    return JSONResponse(report,headers={"Cache-Control":"no-store","Pragma":"no-cache"})
+    return JSONResponse(report,headers={"Cache-Control":"no-store","Pragma":"no-cache","Vary":"Authorization, Cookie"})
 
 def token_lifetime_dependency(auth,*,minimum=1,clock=time.time):
     if type(minimum) is not int or minimum<1 or not callable(clock): raise ValueError("Invalid lifetime policy")
