@@ -7,13 +7,12 @@ def identities_router(auth,*,include_count=False):
     router=APIRouter(prefix="/auth/social",tags=["auth"])
     @router.get("/identities")
     def identities(response:Response,user=Depends(auth.current_user)):
-        with auth.db.transaction() as s:
-            providers=list(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==user["id"]).distinct().order_by(SocialIdentity.provider)))
+        providers=list(linked_providers(auth,user["id"]))
         result={"providers":providers}
         if include_count:result["count"]=len(providers)
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
-        response.headers["Vary"]="Authorization"
+        response.headers["Vary"]="Authorization, Cookie"
         return result
     return router
 
@@ -33,7 +32,7 @@ def authorized_providers(auth,user_id,*,actor,authorize):
     if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user")
     if actor is None or not callable(authorize) or authorize(actor,user_id) is not True:raise PermissionError("Identity inventory denied")
     with auth.db.transaction() as s:
-        return normalize_providers(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==user_id).order_by(SocialIdentity.provider).limit(101)))
+        return normalize_providers(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==user_id).distinct().order_by(SocialIdentity.provider).limit(101)))
 
 def missing_providers(linked,required):
     return tuple(sorted(set(normalize_providers(required))-set(normalize_providers(linked))))
@@ -88,6 +87,6 @@ def provider_readiness_router(auth,configured):
     def readiness(response:Response,user=Depends(auth.current_user)):
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
-        response.headers["Vary"]="Authorization"
+        response.headers["Vary"]="Authorization, Cookie"
         return provider_readiness(linked_providers(auth,user["id"]),configured)
     return router
