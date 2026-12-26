@@ -260,7 +260,10 @@ def list_backups(root,kind=None):
         for path in directory.iterdir():
             if _redirected(path) or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
             marker=path/".mss-complete"
-            records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns,"pinned":_is_pinned(path)})
+            completed=False
+            if not _redirected(marker) and marker.is_file():
+                with marker.open("rb") as stream:completed=stream.read(4) in (b"1\n",b"1\r\n")
+            records.append({"kind":category,"path":str(path),"completed":completed,"modified":path.stat().st_mtime_ns,"pinned":_is_pinned(path)})
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
 @serialize_apply
@@ -282,7 +285,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
         if apply:
             directory=backup_directory(root,category)
             marker=path/".mss-complete"
-            if path.parent!=directory or _redirected(path) or not marker.is_file() or marker.is_symlink():raise ValueError("Backup changed during pruning")
+            if path.parent!=directory or _redirected(path) or _redirected(marker) or not marker.is_file():raise ValueError("Backup changed during pruning")
             if _is_pinned(path):raise ValueError("Backup pinned during pruning")
             if verify_snapshot(path)["status"]!="verified":raise ValueError("Backup is no longer verified")
             rmtree(path)
