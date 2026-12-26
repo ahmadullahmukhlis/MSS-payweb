@@ -183,3 +183,29 @@ def insert_returning_require_count(rows,expected):
     rows=tuple(rows)
     if type(expected) is not int or expected<0 or len(rows)!=expected:raise ValueError("Insert count mismatch")
     return rows
+
+
+async def insertion_async_chunks(session,model,rows,policy,*,actor,authorize,chunk_size=100):
+    """Validate and authorize all rows, then insert in one rollback-safe savepoint."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from .database_async_session import async_savepoint_scope
+    from inspect import isawaitable
+    from copy import deepcopy
+    if not isinstance(session,AsyncSession) or not session.in_transaction():raise RuntimeError("Active AsyncSession transaction required")
+    if type(chunk_size) is not int or not 1<=chunk_size<=1000:raise ValueError("Invalid chunk size")
+    if actor is None or not callable(authorize):raise PermissionError("Insert denied")
+    policy=insertion_policy(model,**policy)
+    prepared=deepcopy(insertion_validate(model,rows,policy))
+    for row in prepared:
+        decision=authorize(actor,deepcopy(row))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Insert denied")
+    if session.new or session.dirty or session.deleted:raise RuntimeError("Flush pending changes first")
+    records=[]
+    async with async_savepoint_scope(session):
+        for start in range(0,len(prepared),chunk_size):
+            batch=[model(**row) for row in prepared[start:start+chunk_size]]
+            session.add_all(batch)
+            await session.flush()
+            records.extend(batch)
+    return tuple(records)
