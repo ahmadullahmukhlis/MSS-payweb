@@ -32,6 +32,8 @@ class CompositeForm(NestedForm):
             groups[repeater.name] = repeater
         if not self.normal and not groups:
             raise ValueError("Empty composite schema")
+        if sum(group.minimum_rows for group in groups.values())>maximum_rows:
+            raise ValueError("Minimum repeater rows exceed composite budget")
         self.repeaters = MappingProxyType(groups)
         self.rules = tuple(rules)
         self.maximum_rows = maximum_rows
