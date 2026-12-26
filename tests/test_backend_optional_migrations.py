@@ -21,8 +21,8 @@ def test_preview_no_writes(setup):
 
 def test_apply_exact_templates(setup):
     root,folder,templates=setup
-    result=install_optional_migrations(root,["experiments","redis-outbox"],apply=True)
-    assert len(result["changed"])==2
+    result=install_optional_migrations(root,["experiments","redis-outbox","profile-photos"],apply=True)
+    assert len(result["changed"])==3
     for filename in MIGRATIONS.values():
         assert (folder/filename).read_bytes()==templates.joinpath(filename+".tmpl").read_bytes()
 
@@ -78,3 +78,38 @@ def test_cli_preview_and_apply(setup,monkeypatch):
     assert not (folder/MIGRATIONS["experiments"]).exists()
     main(["backend:install-migrations","experiments","--apply"])
     assert (folder/MIGRATIONS["experiments"]).is_file()
+
+@pytest.mark.parametrize("first,second",[("profile-photos","redis-outbox"),("redis-outbox","profile-photos")])
+def test_known_same_number_migrations_coexist(setup,first,second):
+    root,folder,templates=setup
+    install_optional_migrations(root,[first],apply=True)
+    preview=install_optional_migrations(root,[second])
+    assert len(preview["changed"])==1
+    assert not (folder/MIGRATIONS[second]).exists()
+    install_optional_migrations(root,[second],apply=True)
+    for feature in (first,second):
+        name=MIGRATIONS[feature]
+        assert (folder/name).read_bytes()==templates.joinpath(name+".tmpl").read_bytes()
+    assert len(install_optional_migrations(root,[first,second])["unchanged"])==2
+
+def test_modified_known_sibling_refused(setup):
+    root,folder,_=setup
+    path=folder/MIGRATIONS["profile-photos"]
+    path.write_text("# custom")
+    with pytest.raises(ValueError,match="collision"):
+        install_optional_migrations(root,["redis-outbox"],apply=True)
+    assert path.read_text()=="# custom"
+    assert not (folder/MIGRATIONS["redis-outbox"]).exists()
+
+def test_symlinked_known_sibling_refused(setup):
+    root,folder,_=setup
+    (folder/MIGRATIONS["profile-photos"]).symlink_to(root/"missing")
+    with pytest.raises(ValueError,match="collision"):
+        install_optional_migrations(root,["redis-outbox"])
+
+def test_profile_photo_cli(setup,monkeypatch):
+    from pyweb.cli import main
+    root,folder,_=setup;monkeypatch.chdir(root)
+    main(["backend:install-migrations","profile-photos","redis-outbox","--apply"])
+    assert (folder/MIGRATIONS["profile-photos"]).is_file()
+    assert (folder/MIGRATIONS["redis-outbox"]).is_file()
