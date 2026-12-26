@@ -133,3 +133,25 @@ class DetailedJsonCompositeForm(JsonCompositeForm):
                 raise HTTPException(422,{"message":"Validation failed","errors":result["errors"]},headers=_PRIVATE)
             return result["data"]
         return resolve
+
+
+    def async_policy_dependency(self,current_user,authorize,**intake):
+        """Authorize before intake and preserve detailed validation errors."""
+        from inspect import isawaitable,iscoroutinefunction
+        if not callable(current_user) or not callable(authorize):
+            raise TypeError("Explicit form policy required")
+        read=strict_json_dependency(**intake)
+        async def resolve(request:Request,user=Depends(current_user)):
+            if user is None:raise HTTPException(403,"Forbidden",headers=_PRIVATE)
+            if iscoroutinefunction(authorize):
+                allowed=await authorize(user,request)
+            else:
+                allowed=await run_in_threadpool(authorize,user,request)
+                if isawaitable(allowed):allowed=await allowed
+            if allowed is not True:raise HTTPException(403,"Forbidden",headers=_PRIVATE)
+            data=await read(request)
+            result=await run_in_threadpool(self.result,data)
+            if not result["valid"]:
+                raise HTTPException(422,{"message":"Validation failed","errors":result["errors"]},headers=_PRIVATE)
+            return result["data"]
+        return resolve
