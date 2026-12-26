@@ -59,3 +59,33 @@ def test_invalid_manifest_schema(tmp_path,manifest):
     (backup/".mss-manifest.json").write_text(manifest)
     with pytest.raises(ValueError,match="manifest"):
         verify_backup(tmp_path,"backend",backup.name)
+
+
+def test_redirected_backup_directory_rejected(tmp_path,monkeypatch):
+    import pyweb.upgrade_backups as backups
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==directory or original(path))
+    with pytest.raises(ValueError,match="redirected backup directory"):
+        create_backup(tmp_path,"backend")
+    assert not (directory/"backups").exists()
+
+def test_redirected_nested_snapshot_rejected(tmp_path,monkeypatch):
+    import pyweb.upgrade_backups as backups
+    snapshot=create_backup(tmp_path,"backend")
+    nested=snapshot/"nested"
+    nested.mkdir()
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==nested or original(path))
+    with pytest.raises(ValueError,match="reparse point"):
+        complete_backup(snapshot)
+    assert not (snapshot/".mss-complete").exists()
+
+def test_reparse_attribute_detection(monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from pathlib import Path
+    import stat
+    import pyweb.upgrade_backups as backups
+    monkeypatch.setattr(Path,"lstat",lambda self:SimpleNamespace(st_mode=stat.S_IFDIR,st_file_attributes=0x400))
+    assert backups._redirected(tmp_path)
