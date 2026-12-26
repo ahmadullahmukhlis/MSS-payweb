@@ -4,8 +4,31 @@ import re
 from pathlib import Path
 from shutil import disk_usage
 
+def _windows_allocation_unit(path):
+    """Query the actual volume containing an existing directory."""
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    volume=ctypes.create_unicode_buffer(32768)
+    volume_path=kernel.GetVolumePathNameW
+    volume_path.argtypes=[wintypes.LPCWSTR,wintypes.LPWSTR,wintypes.DWORD]
+    volume_path.restype=wintypes.BOOL
+    if not volume_path(str(path),volume,len(volume)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    disk_free=kernel.GetDiskFreeSpaceW
+    disk_free.argtypes=[wintypes.LPCWSTR]+[ctypes.POINTER(wintypes.DWORD)]*4
+    disk_free.restype=wintypes.BOOL
+    sectors,sector_bytes,free,total=(wintypes.DWORD() for _ in range(4))
+    if not disk_free(volume.value,ctypes.byref(sectors),ctypes.byref(sector_bytes),ctypes.byref(free),ctypes.byref(total)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    unit=sectors.value*sector_bytes.value
+    if unit<=0:raise OSError("Invalid Windows allocation unit")
+    return max(4096,unit)
+
+
 def _allocation_unit(path):
     """Use the filesystem fragment size where available, with a portable fallback."""
+    if os.name=="nt":return _windows_allocation_unit(path)
     statvfs=getattr(os,"statvfs",None)
     if statvfs is None:return 4096
     info=statvfs(path)
@@ -36,7 +59,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
             existing=existing.parent
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
-        entry=requirements.setdefault(device,{"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing)})
+        if device not in requirements:
+            requirements[device]={"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing)}
+        entry=requirements[device]
         unit=entry["allocation_unit"]
         entry["bytes"]+=((amount+unit-1)//unit)*unit
     backup=backup_directory(root,kind)
