@@ -165,3 +165,58 @@ class ScopedFeatures:
         except Conflict:
             return False
         return True
+
+    def _matrix(self,subjects,names):
+        names=self._names(names)
+        if not isinstance(subjects,(tuple,list)) or not 1<=len(subjects)<=500 or len(subjects)*len(names)>5000:
+            raise ValueError("Invalid subject matrix")
+        for subject in subjects:Assignments.validate("validation",subject)
+        if len(set(subjects))!=len(subjects):raise ValueError("Duplicate subject")
+        return tuple(subjects),names
+
+    def _matrix_assignments(self,subjects,names):
+        if not names:return {}
+        t=ScopedFeatureAssignment
+        with self.db.transaction() as session:
+            return {(s,f):v for s,f,v in session.execute(select(t.subject,t.feature,t.enabled).where(
+                t.namespace==self.namespace,t.subject.in_(subjects),t.feature.in_(names))).all()}
+
+    def subject_inventory(self,subjects,*,names=None,actor,authorize):
+        """Read explicit assignments only, with complete authorization preflight."""
+        subjects,names=self._matrix(subjects,names)
+        if actor is None or not callable(authorize):raise PermissionError("Assignment access denied")
+        for subject in subjects:
+            for name in names:self._policy(actor,authorize,"read",name,subject,None)
+        rows=self._matrix_assignments(subjects,names)
+        return {s:{n:rows.get((s,n)) for n in names} for s in subjects}
+
+    def subject_decisions(self,subjects,*,names=None):
+        """Evaluate trusted subject/principal pairs against one assignment snapshot."""
+        if not isinstance(subjects,(tuple,list)) or not 1<=len(subjects)<=500 or any(not isinstance(v,(tuple,list)) or len(v)!=2 for v in subjects):
+            raise ValueError("Expected subject/principal pairs")
+        keys,names=self._matrix([v[0] for v in subjects],names)
+        principals=dict(subjects)
+        stored=self._matrix_assignments(keys,names)
+        result={}
+        for subject in keys:
+            decisions={}
+            for name in names:
+                definition=self.definitions[name]
+                if sync_call(definition.eligible,principals[subject]) is not True:
+                    decisions[name]={"enabled":False,"reason":"ineligible"}
+                elif (subject,name) in stored:
+                    decisions[name]={"enabled":stored[subject,name],"reason":"assignment"}
+                else:
+                    decisions[name]={"enabled":self.rollout.bucket(name,subject)<definition.basis_points,"reason":"rollout"}
+            result[subject]=decisions
+        return result
+
+    def subject_snapshots(self,subjects,*,names=None):
+        return {s:{n:v["enabled"] for n,v in rows.items()} for s,rows in self.subject_decisions(subjects,names=names).items()}
+
+    def assignment_summary(self,subjects,*,names=None,actor,authorize):
+        rows=self.subject_inventory(subjects,names=names,actor=actor,authorize=authorize)
+        return {n:{"enabled":sum(v[n] is True for v in rows.values()),
+                   "disabled":sum(v[n] is False for v in rows.values()),
+                   "unassigned":sum(v[n] is None for v in rows.values())}
+                for n in next(iter(rows.values()),{})}

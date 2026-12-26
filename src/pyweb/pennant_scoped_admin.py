@@ -79,6 +79,20 @@ def scoped_admin_router(features,current_user,authorize,*,prefix="/features/scop
         if changed is not True:raise _error(409,"Assignment batch conflicted")
         return _reply({"changed":len(changes),"namespace":features.namespace})
 
+    @router.post("/subject-inventory")
+    async def subject_inventory(request:Request,actor=Depends(current_user)):
+        policy=principal(actor)
+        data=await _body(request,("subjects","names"))
+        rows=await invoke(features.subject_inventory,data["subjects"],names=_fields(data["names"]),**policy)
+        return _reply({"namespace":features.namespace,"assignments":rows})
+
+    @router.post("/assignment-summary")
+    async def assignment_summary(request:Request,actor=Depends(current_user)):
+        policy=principal(actor)
+        data=await _body(request,("subjects","names"))
+        rows=await invoke(features.assignment_summary,data["subjects"],names=_fields(data["names"]),**policy)
+        return _reply({"namespace":features.namespace,"summary":rows})
+
     @router.post("/reset")
     async def reset(request:Request,actor=Depends(current_user)):
         policy=principal(actor)
