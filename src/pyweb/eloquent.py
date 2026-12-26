@@ -1067,3 +1067,108 @@ class EloquentModel(Model):
     def lock_identity_order(cls, *, session=None):
         from .query_locking import lock_identity_order
         return lock_identity_order(cls.query(session))
+
+    @classmethod
+    def stream(cls, *, batch_size=100, max_rows=None, cancelled=None, session=None):
+        from .orm_query_streaming import stream
+        return stream(cls.query(session), batch_size=batch_size, max_rows=max_rows, cancelled=cancelled)
+
+    @classmethod
+    def stream_batches(cls, *, batch_size=100, session=None, **options):
+        from .orm_query_streaming import stream_batches
+        return stream_batches(cls.query(session), batch_size=batch_size, **options)
+
+    @classmethod
+    def stream_map(cls, transform, *, session=None, **options):
+        from .orm_query_streaming import stream_map
+        return stream_map(cls.query(session), transform, **options)
+
+    @classmethod
+    def stream_filter(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_filter
+        return stream_filter(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_reduce(cls, reducer, initial, *, session=None, **options):
+        from .orm_query_streaming import stream_reduce
+        return stream_reduce(cls.query(session), reducer, initial, **options)
+
+    @classmethod
+    def stream_take_while(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_take_while
+        return stream_take_while(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_first_match(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_first_match
+        return stream_first_match(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_every(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_every
+        return stream_every(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_count(cls, *, session=None, **options):
+        from .orm_query_streaming import stream_count
+        return stream_count(cls.query(session), **options)
+
+    @classmethod
+    def stream_process_batches(cls, callback, *, batch_size=100, session=None, **options):
+        from .orm_query_streaming import stream_process_batches
+        return stream_process_batches(cls.query(session), callback, batch_size=batch_size, **options)
+
+    @classmethod
+    def stream_authorized(cls, *, actor, authorize, session=None, **options):
+        from .orm_query_streaming import stream_authorized
+        return stream_authorized(cls.query(session), actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def compose(cls, *transforms, observe=None, session=None):
+        from .orm_query_tap import compose
+        return compose(cls.query(session), *transforms, observe=observe)
+
+    @classmethod
+    def query_predicates(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_predicates
+        return query_predicates(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry
+        return query_where_registry(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_any(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_any
+        return query_where_registry_any(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_none(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_none
+        return query_where_registry_none(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_authorized(cls, registry, selection, *, actor, authorize, session=None):
+        from .orm_query_tap import query_where_registry_authorized
+        return query_where_registry_authorized(cls.query(session), registry, selection, actor=actor, authorize=authorize)
+
+    @classmethod
+    def query_where_registry_optional(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_optional
+        return query_where_registry_optional(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_registry_compose(cls, registry, groups, *, session=None):
+        from .orm_query_tap import query_registry_compose
+        return query_registry_compose(cls.query(session), registry, groups)
+
+    @classmethod
+    def query_registry_report(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_registry_report
+        return query_registry_report(cls.query(session), registry, selection)
+
+    @classmethod
+    def explain(cls, *, max_rows=1000, details_only=False, session=None):
+        from .orm_query_explain_sqlite import explain
+        return explain(cls.query(session), max_rows=max_rows, details_only=details_only)
