@@ -100,11 +100,22 @@ def retry_status_eligible(status):
     return status in (408,425,429,502,503,504)
 
 def retry_response_decision(method,status,**options):
+    eligible=retry_status_eligible(status)
     result=retry_budget_decision(method,**options)
-    return result if not result.allowed or retry_status_eligible(status) else RetryDecision(False,"status-not-retryable")
+    return result if not result.allowed or eligible else RetryDecision(False,"status-not-retryable")
 
 def retry_contract_execute(method,status,operation,**options):
     if not callable(operation):raise TypeError("Expected operation")
     decision=retry_response_decision(method,status,**options)
     if not decision.allowed:raise PermissionError(decision.reason)
     return operation()
+
+
+async def retry_contract_execute_async(method,status,operation,**options):
+    """Execute an admitted replay operation and await its result."""
+    from inspect import isawaitable
+    if not callable(operation):raise TypeError("Expected operation")
+    decision=retry_response_decision(method,status,**options)
+    if not decision.allowed:raise PermissionError(decision.reason)
+    value=operation()
+    return await value if isawaitable(value) else value
