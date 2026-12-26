@@ -81,6 +81,7 @@ export function repeaterField(input,field,initial){
     else if(f.type==='textarea'){control=el('textarea');}
     else{control=el('input');control.type=['text','number','date','email','checkbox','tel','url','time','datetime-local','color'].includes(f.type)?f.type:'text';}
     control.dataset.repeaterKey=key;
+    control.dataset.errorPath=String(field.key??field.name??input.name)+'.'+index+'.'+key;
     if(control.type==='checkbox')control.checked=row[key]===true;else control.value=row[key]??'';
     control.disabled=disabled||!!f.disabled;control.required=!!f.required;
     for(const prop of ['min','max','step','minLength','maxLength','pattern','placeholder','autocomplete','inputMode'])if(f[prop]!=null&&prop in control)control[prop]=f[prop];
