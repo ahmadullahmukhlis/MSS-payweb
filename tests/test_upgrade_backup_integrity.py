@@ -177,3 +177,14 @@ def test_manifest_rejects_invalid_file_path(tmp_path,name):
     (backup/".mss-manifest.json").write_text(json.dumps({"version":1,"files":{name:{"size":0,"sha256":"0"*64}}}))
     with pytest.raises(ValueError,match="Invalid manifest file path"):
         verify_backup(tmp_path,"backend",backup.name)
+
+
+def test_snapshot_writer_rejects_nonportable_path(tmp_path):
+    import os
+    if os.name=="nt":pytest.skip("Windows prohibits colon in filenames")
+    backup=create_backup(tmp_path,"backend")
+    (backup/"invalid:name").write_bytes(b"data")
+    with pytest.raises(ValueError,match="Invalid manifest file path"):
+        complete_backup(backup)
+    assert not (backup/".mss-complete").exists()
+    assert not (backup/".mss-manifest.json").exists()
