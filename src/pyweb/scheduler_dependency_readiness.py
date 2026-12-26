@@ -255,3 +255,34 @@ def async_guarded_quorum_task(task,checks,minimum,*,required=(),on_skip=None,**o
             return None
         return await result if inspect.isawaitable(result) else result
     return run
+
+
+def dependency_stability_report(history,*,consecutive=3,required=None):
+    """Evaluate a fixed inventory of recent boolean readiness snapshots."""
+    from itertools import islice
+    if type(consecutive) is not int or not 1<=consecutive<=100:
+        raise ValueError("Invalid stability threshold")
+    rows=tuple(islice(history,101))
+    if len(rows)>100:raise ValueError("History budget exceeded")
+    rows=tuple(dependency_outcome_document(row) for row in rows)
+    inventory=tuple(rows[0]) if rows else ()
+    if any(row.keys()!=set(inventory) for row in rows):
+        raise ValueError("Dependency inventory changed")
+    if required is None:
+        selected=inventory
+    else:
+        if not isinstance(required,(list,tuple)) or any(not isinstance(k,str) or not k for k in required) or len(set(required))!=len(required) or len(required)>100:
+            raise ValueError("Invalid required dependencies")
+        if rows and not set(required)<=set(inventory):
+            raise ValueError("Unknown required dependency")
+        selected=tuple(required)
+    streaks={}
+    for key in selected:
+        streak=0
+        for row in reversed(rows):
+            if not row[key]:break
+            streak+=1
+        streaks[key]=streak
+    blocked=tuple(key for key in selected if streaks[key]<consecutive)
+    return {"ready":len(rows)>=consecutive and not blocked,"samples":len(rows),
+            "consecutive":consecutive,"streaks":streaks,"blocked":blocked}
