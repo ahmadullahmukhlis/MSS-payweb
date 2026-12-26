@@ -64,6 +64,13 @@ def account_security_router(auth):
     @router.get("/actions/counts")
     def action_counts(user=Depends(current)):
         with auth.db.transaction() as s:return counts(s,uid(user),int(time.time()))
+    @router.get("/actions/prune-preview")
+    def prune_preview(purpose:Purpose,limit:int=Query(100,ge=1,le=500),user=Depends(current)):
+        identity=uid(user);now=int(time.time())
+        with auth.db.transaction() as s:
+            total=s.scalar(select(func.count()).select_from(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose==purpose,AccountAction.expires<=now))
+            return {"purpose":purpose,"total":total,"selected":min(total,limit),"more":total>limit}
+
     @router.get("/actions/{purpose}")
     def actions(purpose:Purpose,limit:int=Query(50,ge=1,le=100),state:Literal["pending","expired"]="pending",user=Depends(current)):
         identity=uid(user);now=int(time.time())
@@ -102,13 +109,6 @@ def account_security_router(auth):
                 raise HTTPException(409,"Action inventory changed")
             removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose.in_(data.purposes),AccountAction.expires>now)).rowcount
             return {"cancelled":removed}
-
-    @router.get("/actions/prune-preview")
-    def prune_preview(purpose:Purpose,limit:int=Query(100,ge=1,le=500),user=Depends(current)):
-        identity=uid(user);now=int(time.time())
-        with auth.db.transaction() as s:
-            total=s.scalar(select(func.count()).select_from(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose==purpose,AccountAction.expires<=now))
-            return {"purpose":purpose,"total":total,"selected":min(total,limit),"more":total>limit}
 
     @router.post("/actions/prune-scoped")
     def prune_scoped(data:ScopedPrune,user=Depends(recent)):
