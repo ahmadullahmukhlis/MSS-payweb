@@ -4,7 +4,7 @@ import sys
 from pyweb.upgrade_backups import create_backup,complete_backup
 
 def invoke(root,*args):
-    return subprocess.run([sys.executable,"-c","from pyweb.cli import main; main()",*args],cwd=root,capture_output=True,text=True,timeout=45)
+    return subprocess.run([sys.executable,"-c","from pyweb.cli import main; raise SystemExit(main())",*args],cwd=root,capture_output=True,text=True,timeout=45)
 
 def test_backup_cli_round_trip(tmp_path):
     live=tmp_path/"main.py"
@@ -102,6 +102,7 @@ def test_report_prints_future_completion_timestamp(tmp_path):
     future=time.time()+3600
     os.utime(backup/".mss-complete",(future,future))
     result=invoke(tmp_path,"backup:report","--kind","backend","--max-age-hours","24")
+    assert result.returncode==1,result.stderr
     assert "Future completion timestamp:" in result.stdout
     assert backup.name in result.stdout
     assert backup.exists()
@@ -119,7 +120,5 @@ def test_report_cli_displays_storage_query_error(tmp_path,monkeypatch,capsys):
         return original(path)
     monkeypatch.setattr(shutil,"disk_usage",query)
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(SystemExit) as error:
-        main(["backup:report","--kind","backend","--min-free-bytes","1"])
-    assert error.value.code==1
+    assert main(["backup:report","--kind","backend","--min-free-bytes","1"])==1
     assert "Storage capacity unavailable: backend capacity unavailable" in capsys.readouterr().out
