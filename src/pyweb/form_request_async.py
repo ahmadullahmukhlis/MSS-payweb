@@ -1,4 +1,6 @@
 """Async form request lifecycle using shared checked JSON admission."""
+import asyncio
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from inspect import isawaitable,iscoroutinefunction
@@ -19,7 +21,10 @@ async def _invoke(fn,*args):
 class AsyncFormRequest(FormRequest):
     """Use async methods for async callbacks; inherited sync API stays strict."""
     def __init__(self,schema,*,authorize,prepare=None,rules=None,max_bytes=65536,
-                 max_messages=10000,timeout=10,max_depth=64,max_nodes=100000):
+                 max_messages=10000,timeout=10,max_depth=64,max_nodes=100000,callback_timeout=30):
+        if type(callback_timeout) not in (int,float) or not math.isfinite(callback_timeout) or not 0<callback_timeout<=300:
+            raise ValueError('Invalid callback timeout')
+        self.callback_timeout=callback_timeout
         super().__init__(schema,authorize=authorize,prepare=prepare,max_bytes=max_bytes)
         self.rules=MappingProxyType({} if rules is None else form_rule_registry(rules))
         options=dict(max_bytes=max_bytes,max_messages=max_messages,timeout=timeout,
@@ -27,9 +32,15 @@ class AsyncFormRequest(FormRequest):
         strict_json_dependency(**options)
         self.intake_options=MappingProxyType(options)
 
+    async def _bounded(self,fn,*args):
+        timer=asyncio.timeout(self.callback_timeout)
+        async with timer:result=await _invoke(fn,*args)
+        if timer.expired():raise TimeoutError('Form callback expired')
+        return result
+
     async def authorize_async(self,user,request):
         try:
-            allowed=await _invoke(self.authorizer,user,request)
+            allowed=await self._bounded(self.authorizer,user,request)
         except HTTPException:
             raise
         except Exception:
@@ -42,17 +53,17 @@ class AsyncFormRequest(FormRequest):
             raise ValidationError({"_payload":["Must be an object."]})
         snapshot=deepcopy(dict(data))
         if self.preparer is not None:
-            snapshot=await _invoke(self.preparer,snapshot)
+            snapshot=await self._bounded(self.preparer,snapshot)
         if not isinstance(snapshot,Mapping):
             raise TypeError("Preparation must return a mapping")
         return deepcopy(dict(snapshot))
 
     async def validate_async(self,data):
         prepared=await self.prepare_async(data)
-        values=await run_in_threadpool(self.validator.validate,prepared)
+        values=await self._bounded(self.validator.validate,prepared)
         errors={}
         for name,rule in self.rules.items():
-            message=await _invoke(rule,deepcopy(dict(values)))
+            message=await self._bounded(rule,deepcopy(dict(values)))
             if message is None:continue
             if not isinstance(message,str) or not 1<=len(message)<=500:
                 raise TypeError("Rule must return a message or None")
@@ -76,14 +87,16 @@ class AsyncFormRequest(FormRequest):
 
     async def resolve(self,user,request):
         await self.authorize_async(user,request)
-        return await self.validate_http_async(await self.read(request))
+        data=await self.read(request)
+        try:return await self.validate_http_async(data)
+        except TimeoutError:raise HTTPException(503,'Validation unavailable',headers=PRIVATE) from None
 
     def action_dependency(self,current_user,action):
         if not callable(action):raise TypeError("Expected action")
         resolve=self.dependency(current_user)
         async def dependency(request:Request,user=Depends(current_user)):
             values=await resolve(request,user)
-            return await _invoke(action,user,values)
+            return await self._bounded(action,user,values)
         return dependency
 
     async def batch_results_async(self,rows,*,maximum=100):
@@ -125,7 +138,7 @@ class AsyncFormRequest(FormRequest):
 
     async def validate_with_async(self,data,callback):
         if not callable(callback):raise TypeError("Expected callback")
-        return await _invoke(callback,await self.validate_async(data))
+        return await self._bounded(callback,await self.validate_async(data))
 
     async def validate_transform_async(self,data,transforms):
         if not isinstance(transforms,Mapping) or len(transforms)>100 or any(
@@ -134,7 +147,7 @@ class AsyncFormRequest(FormRequest):
         transforms=dict(transforms)
         values=await self.validate_async(data)
         if not transforms.keys()<=values.keys():raise KeyError("Unknown validated field")
-        return {k:await _invoke(transforms[k],deepcopy(v)) if k in transforms else v
+        return {k:await self._bounded(transforms[k],deepcopy(v)) if k in transforms else v
                 for k,v in values.items()}
 
     async def authorized_validation_async(self,user,request,data):
@@ -150,3 +163,32 @@ class AsyncFormRequest(FormRequest):
         if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(list,tuple)) or len(rows)>maximum:
             raise ValueError("Invalid validation batch")
         return tuple([await self.validate_async(row) for row in rows])
+
+    async def batch_report_async(self,rows,*,maximum=100,concurrency=4,deadline=60,settled=False):
+        """Bound concurrent independent validation; never dispatch write actions.
+
+        Callbacks must be concurrency-safe. In settled mode ordinary provider
+        failures become private error types; cancellation still propagates.
+        """
+        if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(tuple,list)) or len(rows)>maximum:
+            raise ValueError("Invalid validation batch")
+        if type(concurrency) is not int or not 1<=concurrency<=32 or type(deadline) not in (int,float) or not math.isfinite(deadline) or not 0<deadline<=300 or type(settled) is not bool:
+            raise ValueError("Invalid batch policy")
+        snapshots=deepcopy(tuple(rows))
+        semaphore=asyncio.Semaphore(concurrency)
+        async def validate(row):
+            async with semaphore:
+                try:return await self.validation_result_async(row)
+                except Exception as exc:
+                    if not settled:raise
+                    return {"valid":False,"data":None,"errors":{},"error_type":type(exc).__name__}
+        timer=asyncio.timeout(deadline)
+        async with timer:
+            async with asyncio.TaskGroup() as group:
+                tasks=[group.create_task(validate(row)) for row in snapshots]
+        if timer.expired():raise TimeoutError("Validation batch expired")
+        return tuple(task.result() for task in tasks)
+
+    async def authorized_batch_report_async(self,user,request,rows,**options):
+        await self.authorize_async(user,request)
+        return await self.batch_report_async(rows,**options)
