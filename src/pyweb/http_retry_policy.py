@@ -189,3 +189,35 @@ class RetryPolicy:
                 await response.aclose()
                 await pause(delay)
                 spent += delay
+
+
+    def execute_strict(self,method,send,*,max_wait=30,wait=sleep,now=None):
+        """Return the final open response; never shorten a server Retry-After."""
+        from datetime import datetime,timezone
+        from .http_retry_after import _retry_after_uncapped
+        if not isinstance(method,str) or not callable(send) or not callable(wait) or type(max_wait) not in (int,float) or not isfinite(max_wait) or max_wait<0:
+            raise ValueError("Invalid retry operation")
+        spent=0.0
+        for attempt in range(1,self.attempts+1):
+            response=send()
+            try:
+                if not self.retryable(method,response.status_code) or attempt==self.attempts:return response
+                delay=min(self.maximum_delay,self.delay*2**(attempt-1))
+                if self.respect_retry_after:
+                    headers=getattr(response,"headers",{})
+                    if hasattr(headers,"get_list"):values=headers.get_list("Retry-After")
+                    elif hasattr(headers,"getlist"):values=headers.getlist("Retry-After")
+                    else:
+                        value=headers.get("Retry-After")
+                        values=[] if value is None else [value]
+                    if len(values)>1:return response
+                    if values:
+                        try:delay=max(delay,_retry_after_uncapped(values[0],now=now or datetime.now(timezone.utc)))
+                        except (ValueError,TypeError,OverflowError):return response
+                if delay>self.maximum_delay or spent+delay>max_wait:return response
+            except BaseException:
+                response.close()
+                raise
+            response.close()
+            wait(delay)
+            spent+=delay
