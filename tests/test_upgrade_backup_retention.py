@@ -57,3 +57,31 @@ def test_invalid_protected_path_prevents_pruning(tmp_path):
     with pytest.raises(ValueError,match="Invalid protected backup path"):
         prune_backups(tmp_path,kind="backend",keep=1,apply=True,protect=(tmp_path,))
     assert first.exists() and second.exists()
+
+
+def test_retention_rejects_replaced_snapshot(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups as backups
+    old=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(old)
+    new=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(new)
+    os.utime(old,(1700000000,1700000000))
+    os.utime(new,(1700000004,1700000004))
+    original=backups.verify_snapshot
+    calls=0
+    moved=tmp_path/"preserved"
+    def replace(path):
+        nonlocal calls
+        result=original(path)
+        if path==old:
+            calls+=1
+            if calls==2:
+                old.rename(moved)
+                old.mkdir()
+                (old/"external").write_bytes(b"keep")
+        return result
+    monkeypatch.setattr(backups,"verify_snapshot",replace)
+    with pytest.raises(ValueError,match="identity changed"):
+        backups.prune_backups(tmp_path,kind="backend",keep=1,apply=True)
+    assert (old/"external").read_bytes()==b"keep"
+    assert moved.exists() and new.exists()

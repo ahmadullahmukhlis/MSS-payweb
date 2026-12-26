@@ -283,6 +283,7 @@ def list_backups(root,kind=None):
 @serialize_apply
 def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     if type(keep) is not int or keep<1 or type(apply) is not bool:raise ValueError("Keep at least one completed backup")
+    import os
     root=Path(root).resolve(strict=True)
     protected=set()
     for item in protect:
@@ -300,7 +301,9 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
         path=Path(row["path"])
         # Do not count unverified or damaged snapshots as usable recovery points.
         try:
+            identity=path.lstat()
             if verify_snapshot(path)["status"]!="verified":continue
+            if not os.path.samestat(identity,path.lstat()):continue
         except (ValueError,OSError):continue
         counts[category]+=1
         if counts[category]<=keep or path in protected:continue
@@ -310,6 +313,8 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
             if path.parent!=directory or _redirected(path) or _redirected(marker) or not marker.is_file():raise ValueError("Backup changed during pruning")
             if _is_pinned(path):raise ValueError("Backup pinned during pruning")
             if verify_snapshot(path)["status"]!="verified":raise ValueError("Backup is no longer verified")
+            if not os.path.samestat(identity,path.lstat()):raise ValueError("Backup identity changed during pruning")
+            if _is_pinned(path):raise ValueError("Backup pinned during pruning")
             rmtree(path)
         removed.append(str(path))
     return removed
