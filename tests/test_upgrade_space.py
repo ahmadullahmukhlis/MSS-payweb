@@ -166,3 +166,14 @@ def test_preflight_rejects_file_as_destination_ancestor(tmp_path):
         check_upgrade_space(tmp_path,"frontend",{parent/"nested"/"asset.js":b"new"})
     assert parent.read_bytes()==b"existing file"
     assert not (tmp_path/".mss").exists()
+
+
+@pytest.mark.parametrize("reverse",[False,True])
+def test_preflight_rejects_conflicting_planned_paths(tmp_path,reverse):
+    parent=tmp_path/"frontend"
+    changes=[(parent,b"file"),(parent/"asset.js",b"asset")]
+    if reverse:changes.reverse()
+    with pytest.raises(ValueError,match="Conflicting upgrade destination paths"):
+        check_upgrade_space(tmp_path,"frontend",dict(changes))
+    assert not parent.exists()
+    assert not (tmp_path/".mss").exists()
