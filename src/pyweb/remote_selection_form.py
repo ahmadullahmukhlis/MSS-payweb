@@ -1,11 +1,10 @@
 """Explicit multi-field remote selection contracts for form submissions."""
-import asyncio
 import math
 import re
 from dataclasses import dataclass
 from types import MappingProxyType
 from fastapi import Depends,HTTPException,Request
-from .remote_select_options import RemoteSelect,_id,_PRIVATE
+from .remote_select_options import RemoteSelect,_id,_PRIVATE,_budget,_check_deadline
 from .http_json_body_strict import strict_json_fields,validate_json_limit
 
 @dataclass(frozen=True)
@@ -62,8 +61,7 @@ class RemoteSelectionForm:
 
     async def validate(self,principal,payload):
         values=self._snapshot(payload)
-        timer=asyncio.timeout(self.timeout)
-        async with timer:
+        async with _budget(self.timeout):
             await self._allow_all(principal)
             result={}
             for name,ids in values.items():
@@ -71,7 +69,6 @@ class RemoteSelectionForm:
                 selected=await field.service.validate_selection(principal,ids,minimum=field.minimum,
                     maximum=field.maximum,allow_disabled=field.allow_disabled)
                 result[name]=list(selected)
-        if timer.expired():raise TimeoutError("Selection validation expired")
         return result
 
     async def changes(self,principal,previous,current):
@@ -99,11 +96,11 @@ class RemoteSelectionForm:
         async def resolve(request:Request,user=Depends(current_user)):
             if user is None:raise HTTPException(401,"Authentication required",headers=_PRIVATE)
             try:
-                timer=asyncio.timeout(self.timeout)
-                async with timer:await self._allow_all(user)
-                if timer.expired():raise TimeoutError("Authorization expired")
-                payload=await strict_json_fields(request,required=required,allowed=allowed,max_bytes=max_bytes)
-                return await self.validate(user,payload)
+                async with _budget(self.timeout):
+                    await self._allow_all(user)
+                    payload=await strict_json_fields(request,required=required,allowed=allowed,max_bytes=max_bytes)
+                    _check_deadline()
+                    return await self.validate(user,payload)
             except PermissionError:raise HTTPException(403,"Option access denied",headers=_PRIVATE) from None
             except TimeoutError:raise HTTPException(503,"Options unavailable",headers=_PRIVATE) from None
             except (ValueError,TypeError):raise HTTPException(422,"Invalid or unavailable selection",headers=_PRIVATE) from None
