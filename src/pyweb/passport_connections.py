@@ -5,7 +5,7 @@ from fastapi import APIRouter,Depends,HTTPException,Response
 from .oauth import OAuthGrant,SAFE
 from .security import BrowserSession
 from .orm_tools import sync_call
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,field_validator
 from fastapi import Query
 
 def _owner(uid):
@@ -19,6 +19,13 @@ def _client(client_id):
 class DisconnectInput(BaseModel):
     model_config=ConfigDict(extra='forbid',strict=True)
     clients:list[str]=Field(min_length=1,max_length=100)
+
+    @field_validator("clients")
+    @classmethod
+    def validate_clients(cls,values):
+        values=[_client(v) for v in values]
+        if len(set(values))!=len(values):raise ValueError("Duplicate client")
+        return values
 
 class Connections:
     def __init__(self,server):self.server=server;self.db=server.db
@@ -72,7 +79,7 @@ class Connections:
         return {"revoked":removed,"clients":list(keys)}
 
 def connections_router(server,current_user,authorize):
-    if not callable(authorize):raise TypeError("Policy required")
+    if not callable(current_user) or not callable(authorize):raise TypeError("Policy required")
     service=Connections(server);router=APIRouter(prefix="/account/oauth-connections")
     @router.get("")
     def listing(response:Response,user=Depends(current_user)):
