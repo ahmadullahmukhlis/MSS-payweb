@@ -68,6 +68,17 @@ def scoped_admin_router(features,current_user,authorize,*,prefix="/features/scop
         if changed is not True:raise _error(409,"Assignment state changed")
         return _reply({"changed":True,"namespace":features.namespace})
 
+    @router.post("/compare-batch")
+    async def compare_batch(request:Request,actor=Depends(current_user)):
+        policy=principal(actor)
+        data=await _body(request,("changes",))
+        changes=data["changes"]
+        if not isinstance(changes,list) or not 1<=len(changes)<=100:
+            raise _error(422,"Invalid assignment batch")
+        changed=await invoke(features.compare_many,changes,**policy)
+        if changed is not True:raise _error(409,"Assignment batch conflicted")
+        return _reply({"changed":len(changes),"namespace":features.namespace})
+
     @router.post("/reset")
     async def reset(request:Request,actor=Depends(current_user)):
         policy=principal(actor)
