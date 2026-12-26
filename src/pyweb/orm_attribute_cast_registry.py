@@ -109,3 +109,15 @@ class AttributeCasts:
 
     def encode(self,attributes,*,required=()):
         return self._convert(self.outbound,attributes,required=required)
+
+
+    def require_roundtrip(self,attributes,*,required=()):
+        """Decode and encode a snapshot, rejecting lossy external conversions."""
+        from copy import deepcopy
+        if not isinstance(attributes,Mapping):raise ValueError("Invalid attribute inventory")
+        original=deepcopy(dict(attributes))
+        decoded=self.decode(deepcopy(original),required=required)
+        encoded=self.encode(deepcopy(decoded),required=required)
+        if original.keys()!=encoded.keys() or any(type(original[k]) is not type(encoded[k]) or original[k]!=encoded[k] for k in original):
+            raise ValueError("Attribute cast round trip mismatch")
+        return decoded
