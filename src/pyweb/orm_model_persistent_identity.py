@@ -55,6 +55,24 @@ def identity_matches_mapping(instance,expected,*,allow_detached=False):
     return isinstance(expected,dict) and identity_mapping(instance,allow_detached=allow_detached)==expected
 
 def identity_session_report(instances,session):
-    rows=tuple(instances)
+    from itertools import islice
+    rows=tuple(islice(instances,1001))
     if len(rows)>1000: raise ValueError("Too many instances")
     return {"count":len(rows),"attached":sum(inspect(v).persistent and inspect(v).session is session for v in rows),"detached":sum(inspect(v).detached for v in rows)}
+
+
+def identity_state_counts(instances,session,*,maximum=1000):
+    """Distinguish persistent, detached, pending, deleted and transient instances."""
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=10000:
+        raise ValueError("Invalid inventory budget")
+    rows=tuple(islice(instances,maximum+1))
+    if len(rows)>maximum:raise ValueError("Identity inventory exceeded")
+    counts=dict.fromkeys(("attached","other_session","detached","pending","deleted","transient"),0)
+    for instance in rows:
+        state=inspect(instance)
+        kind=("attached" if state.session is session else "other_session") if state.persistent else (
+            "detached" if state.detached else "pending" if state.pending else
+            "deleted" if state.deleted else "transient")
+        counts[kind]+=1
+    return counts
