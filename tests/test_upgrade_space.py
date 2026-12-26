@@ -233,3 +233,14 @@ def test_preflight_rejects_invalid_available_capacity(tmp_path,monkeypatch,free)
     with pytest.raises(ValueError,match="Invalid filesystem available capacity"):
         check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
     assert not (tmp_path/".mss").exists()
+
+
+@pytest.mark.parametrize("fragment,block",[(0,0),(-1,4096),(0,-1)])
+def test_posix_geometry_rejects_invalid_sizes(tmp_path,monkeypatch,fragment,block):
+    import os
+    from types import SimpleNamespace
+    from pyweb.upgrade_space import _allocation_unit
+    if os.name=="nt":pytest.skip("POSIX geometry")
+    monkeypatch.setattr(os,"statvfs",lambda path:SimpleNamespace(f_frsize=fragment,f_bsize=block),raising=False)
+    with pytest.raises(ValueError,match="Invalid filesystem allocation unit"):
+        _allocation_unit(tmp_path)
