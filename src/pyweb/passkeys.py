@@ -23,10 +23,8 @@ class Ceremony(Model):
 
 class Passkeys:
     def __init__(self,db,rp_id,origin,rp_name='PyWeb',backend=None):
-        from urllib.parse import urlsplit
-        url=urlsplit(origin)
-        if not url.hostname or url.username or url.password or url.path or url.query or url.fragment or not (url.scheme=='https' or (url.scheme=='http' and url.hostname=='localhost')) or not (url.hostname==rp_id or url.hostname.endswith('.'+rp_id)):
-            raise ValueError('Valid secure origin and RP ID required')
+        from .passkey_origin import validate_relying_party
+        validate_relying_party(rp_id,origin)
         if backend is None:
             import webauthn as backend
         self.db,self.rp_id,self.origin,self.rp_name,self.backend=db,rp_id,origin,rp_name,backend

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import os
 import re
 from .passkeys import Passkeys
+from .passkey_origin import validate_relying_party
 from .passkey_routes import passkey_router
 from .passkey_management import install_passkey_management
 
@@ -13,9 +14,7 @@ class PasskeySettings:
     name:str="PyWeb"
     management:bool=False
     def __post_init__(self):
-        if not isinstance(self.rp_id,str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?",self.rp_id) or ".." in self.rp_id:
-            raise ValueError("Invalid passkey RP ID")
-        if not isinstance(self.origin,str) or not self.origin:raise ValueError("Invalid passkey origin")
+        validate_relying_party(self.rp_id,self.origin)
         if not isinstance(self.name,str) or not 1<=len(self.name)<=120 or not self.name.strip() or any(ord(c)<32 for c in self.name):
             raise ValueError("Invalid passkey RP name")
         if type(self.management) is not bool:raise ValueError("Invalid passkey management setting")
@@ -24,7 +23,9 @@ class PasskeySettings:
         env=os.environ if environ is None else environ
         rp=env.get("PYWEB_PASSKEY_RP_ID","")
         origin=env.get("PYWEB_PASSKEY_ORIGIN","")
-        management=env.get("PYWEB_PASSKEY_MANAGEMENT","false").lower()
+        management=env.get("PYWEB_PASSKEY_MANAGEMENT","false")
+        if not isinstance(management,str):raise ValueError("Invalid PYWEB_PASSKEY_MANAGEMENT")
+        management=management.lower()
         if management not in ("true","false"):raise ValueError("Invalid PYWEB_PASSKEY_MANAGEMENT")
         if not rp and not origin and management=="false":return None
         if not rp or not origin:raise ValueError("Configure passkey RP ID and origin together")
