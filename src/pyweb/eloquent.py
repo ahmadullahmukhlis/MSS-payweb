@@ -1837,6 +1837,147 @@ class EloquentModel(Model):
         from .orm_scoped_grouped_aggregation import grouped_authorized_statistics
         return grouped_authorized_statistics(cls.query(session), groups, amount, actor=actor, authorize=authorize, **options)
 
+    @classmethod
+    def identity_for_model(cls):
+        from .orm_composite_identity import identity_for_model
+        return identity_for_model(cls)
+
+    @classmethod
+    def identity_model_columns(cls):
+        from .orm_composite_identity import identity_model_columns
+        return identity_model_columns(cls)
+
+    def identity_model_key(self):
+        from .orm_composite_identity import identity_model_key
+        return identity_model_key(self)
+
+    @classmethod
+    def identity_select_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first()
+
+    @classmethod
+    def identity_require_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
+
+    @classmethod
+    def conditional_counts(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_counts
+        return conditional_counts(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_metrics(cls, metrics, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_metrics
+        return conditional_metrics(cls.query(session), metrics)
+
+    @classmethod
+    def conditional_sums(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_sums
+        return conditional_sums(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_averages(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_averages
+        return conditional_averages(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_non_null_counts(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_non_null_counts
+        return conditional_non_null_counts(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_ranges(cls, field, condition, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_ranges
+        return conditional_ranges(cls.query(session), field, condition)
+
+    @classmethod
+    def conditional_percentages(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_percentages
+        return conditional_percentages(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_count_gate(cls, conditions, minimums, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_count_gate
+        return conditional_count_gate(cls.query(session), conditions, minimums)
+
+    @classmethod
+    def projection_contract_records(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_records
+        return projection_contract_records(cls.query(session), contract)
+
+    @classmethod
+    def projection_named(cls, contracts, name, *, session=None):
+        from .orm_query_projection_records import projection_named
+        return projection_named(cls.query(session), contracts, name)
+
+    @classmethod
+    def projection_contract_report(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_report
+        return projection_contract_report(cls.query(session), contract)
+
+    @classmethod
+    def union_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import union_records
+        return union_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def intersect_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import intersect_records
+        return intersect_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def except_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import except_records
+        return except_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def set_query_overlap(cls, right, *fields, session=None):
+        from .orm_query_union_records import set_query_overlap
+        return set_query_overlap(cls.query(session), right, *fields)
+
+    @classmethod
+    def keyset_attribute(cls):
+        from .orm_keyset_batches import keyset_attribute
+        return keyset_attribute(cls)
+
+    @classmethod
+    def keyset_identity(cls, row):
+        from .orm_keyset_batches import keyset_identity
+        return keyset_identity(cls, row)
+
+    @classmethod
+    def keyset_page(cls, *, size=100, after=None, predicates=(), descending=False, session=None):
+        from .orm_keyset_batches import keyset_page
+        return keyset_page(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending)
+
+    @classmethod
+    def keyset_pages(cls, *, size=100, after=None, predicates=(), descending=False, max_batches=10, session=None):
+        from .orm_keyset_batches import keyset_pages
+        return keyset_pages(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending, max_batches=max_batches)
+
+    @classmethod
+    def keyset_checkpoint(cls, page, *, descending=False):
+        from .orm_keyset_batches import keyset_checkpoint
+        return keyset_checkpoint(cls, page, descending=descending)
+
+    @classmethod
+    def keyset_resume(cls, checkpoint, *, size=100, predicates=(), session=None):
+        from .orm_keyset_batches import keyset_resume
+        return keyset_resume(cls, _session(session), checkpoint, size=size, predicates=predicates)
+
+    @classmethod
+    def keyset_collect(cls, *, maximum=1000, session=None, **options):
+        from .orm_keyset_batches import keyset_collect
+        return keyset_collect(cls, _session(session), maximum=maximum, **options)
+
+    @classmethod
+    def keyset_process(cls, callback, *, session=None, **options):
+        from .orm_keyset_batches import keyset_process
+        return keyset_process(cls, _session(session), callback, **options)
+
     def field_changes(self, *, allowed):
         from .orm_model_update_field_snapshot import field_changes
         return field_changes(self, allowed=allowed)
