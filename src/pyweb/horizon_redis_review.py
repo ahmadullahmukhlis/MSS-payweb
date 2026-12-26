@@ -6,7 +6,8 @@ Review digests bind inputs, not historical revisions or operator identity.
 """
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,field_validator
+from typing import Annotated
 from .horizon_redis_reports import _registry,HEADERS
 from .redis_queue_inventory import queue_inventory
 from .redis_queue_schedule import ScheduleChange,pending_schedule,review_schedule,apply_schedule
@@ -19,7 +20,13 @@ class Strict(BaseModel):
 
 
 class Selection(Strict):
-    identities:list[str]=Field(min_length=1,max_length=100)
+    identities:list[Annotated[str,Field(pattern=r"^[a-f0-9]{32}$")]]=Field(min_length=1,max_length=100)
+
+    @field_validator("identities")
+    @classmethod
+    def unique_ids(cls,values):
+        if len(values)!=len(set(values)):raise ValueError("Duplicate identities")
+        return values
 
 
 class ScheduleRow(Strict):
@@ -30,6 +37,12 @@ class ScheduleRow(Strict):
 
 class SchedulePlan(Strict):
     changes:list[ScheduleRow]=Field(min_length=1,max_length=100)
+
+    @field_validator("changes")
+    @classmethod
+    def unique_changes(cls,values):
+        if len(values)!=len({row.id for row in values}):raise ValueError("Duplicate identities")
+        return values
 
 
 class ScheduleApply(SchedulePlan):
@@ -46,6 +59,12 @@ class TransitionRow(Strict):
 
 class TransitionPlan(Strict):
     changes:list[TransitionRow]=Field(min_length=1,max_length=100)
+
+    @field_validator("changes")
+    @classmethod
+    def unique_changes(cls,values):
+        if len(values)!=len({row.id for row in values}):raise ValueError("Duplicate identities")
+        return values
 
 
 class TransitionApply(TransitionPlan):
