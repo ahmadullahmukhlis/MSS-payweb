@@ -229,3 +229,22 @@ async def async_authorized_rows(session,statement,*,actor,authorize,limit=1000):
     if inspect.isawaitable(decision):decision=await decision
     if decision is not True:raise PermissionError("Query denied")
     return await async_select_rows(session,statement,limit=limit)
+
+
+async def async_index_composite_rows(session,statement,fields,*,limit=1000):
+    """Index projected rows by a complete composite identity."""
+    from contextlib import aclosing
+    if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=16 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields):
+        raise ValueError("Invalid identity fields")
+    fields=tuple(fields)
+    _bounded_select(statement,limit)
+    if not set(fields)<=set(statement.selected_columns.keys()):raise ValueError("Missing identity columns")
+    output={}
+    async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
+        async for row in rows:
+            key=tuple(row[k] for k in fields)
+            try:valid=all(v is not None for v in key) and key not in output
+            except TypeError:valid=False
+            if not valid:raise ValueError("Duplicate or invalid composite identity")
+            output[key]=row
+    return output
