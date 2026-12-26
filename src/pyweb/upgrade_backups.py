@@ -83,9 +83,12 @@ def backup_changes(root,kind,name):
             if key in result:raise ValueError("Duplicate inventory key")
             result[key]=value
         return result
-    try:data=json.loads(inventory.read_text(encoding="utf-8"),object_pairs_hook=unique_pairs)
+    try:
+        with inventory.open("rb") as stream:payload=stream.read(16*1024*1024+1)
+        if len(payload)>16*1024*1024:raise ValueError("Change inventory exceeds size limit")
+        data=json.loads(payload.decode("utf-8"),object_pairs_hook=unique_pairs)
     except (ValueError,UnicodeError,RecursionError):raise ValueError("Invalid change inventory") from None
-    if not isinstance(data,dict) or type(data.get("version")) is not int or data.get("version")!=1 or not isinstance(data.get("changes"),list):raise ValueError("Invalid change inventory")
+    if not isinstance(data,dict) or set(data)!={"version","changes"} or type(data.get("version")) is not int or data.get("version")!=1 or not isinstance(data.get("changes"),list):raise ValueError("Invalid change inventory")
     root=Path(root).resolve(strict=True)
     result=[]
     seen=set()
