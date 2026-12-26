@@ -1836,3 +1836,29 @@ class EloquentModel(Model):
     def grouped_authorized_statistics(cls, groups, amount, *, actor, authorize, session=None, **options):
         from .orm_scoped_grouped_aggregation import grouped_authorized_statistics
         return grouped_authorized_statistics(cls.query(session), groups, amount, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def identity_for_model(cls):
+        from .orm_composite_identity import identity_for_model
+        return identity_for_model(cls)
+
+    @classmethod
+    def identity_model_columns(cls):
+        from .orm_composite_identity import identity_model_columns
+        return identity_model_columns(cls)
+
+    def identity_model_key(self):
+        from .orm_composite_identity import identity_model_key
+        return identity_model_key(self)
+
+    @classmethod
+    def identity_select_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first()
+
+    @classmethod
+    def identity_require_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
