@@ -249,3 +249,20 @@ def expiry_due_handler(expiry,clock,handler,*,estimate=timedelta(0)):
         if not expiry.can_deliver(sync_call(clock),estimate):return {"sent":False}
         return {"sent":True,"result":sync_call(handler,*args,**kwargs)}
     return execute
+
+
+def async_expiry_due_handler(expiry,clock,handler,*,estimate=timedelta(0)):
+    """Build an awaitable delivery callback that rechecks expiry at execution."""
+    from inspect import isawaitable
+    if not isinstance(expiry,NotificationExpiry) or not callable(clock) or not callable(handler):
+        raise TypeError("Expected expiry and callbacks")
+    if not isinstance(estimate,timedelta) or estimate<timedelta(0):
+        raise ValueError("Invalid delivery estimate")
+    async def execute(*args,**kwargs):
+        now=clock()
+        if isawaitable(now):now=await now
+        if not expiry.can_deliver(now,estimate):return {"sent":False}
+        result=handler(*args,**kwargs)
+        if isawaitable(result):result=await result
+        return {"sent":True,"result":result}
+    return execute
