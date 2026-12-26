@@ -20,11 +20,12 @@ export function profilePhoto(getToken){
  }
  async function mutate(fn){
   if(busy||!host.isConnected)return;busy=true;remove.disabled=true;status.textContent='Saving…';
-  try{await fn();await load();}catch(error){status.textContent=error.message;remove.disabled=preview.hidden;}finally{busy=false;}
+  try{await fn();if(host.isConnected){await load();host.dispatchEvent(new CustomEvent('mss-profile-photo-changed',{bubbles:true}));}}catch(error){status.textContent=error.message;remove.disabled=preview.hidden;}finally{busy=false;}
  }
  const remove=action('Remove photo',()=>{if(window.confirm('Remove your profile photo?'))mutate(async()=>{await unwrapResponse(await call('DELETE'));});});remove.disabled=true;
  cropper.addEventListener('mss-image',event=>{const blob=event.detail;if(!(blob instanceof Blob))return;mutate(async()=>{await unwrapResponse(await call('PUT','',blob));});});
  host.append(title,preview,cropper,remove,status);
+ host.addEventListener('mss-photo-refresh',load);
  const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;clear();observer.disconnect();}});
  queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
  return host;
