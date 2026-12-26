@@ -11,6 +11,13 @@ export function validateInvitePage(page,after=''){
  if(!page||!Array.isArray(page.invitations)||page.invitations.length>100||page.invitations.some(row=>!row||typeof row.email!=='string'||row.email.length>254||row.email<=after||!['member','admin'].includes(row.role)||!Number.isSafeInteger(row.expires)||row.expires<0)||new Set(page.invitations.map(row=>row.email)).size!==page.invitations.length||(page.next_after!==null&&page.next_after!==page.invitations.at(-1)?.email))throw Error('Invalid invitation page');
  return page;
 }
+export function validateActiveTeam(result,conditional){
+ if(!result||typeof result!=='object'||(result.team!==null&&(!id(result.team?.id)||typeof result.team.name!=='string'||!roleNames.includes(result.team.role))))throw Error('Invalid active team');
+ if(conditional){
+  if((result.selected_id!==null&&!id(result.selected_id))||typeof result.stale!=='boolean'||(result.team!==null&&(result.selected_id!==result.team.id||result.stale))||(result.team===null&&result.stale!==(result.selected_id!==null)))throw Error('Invalid selection status');
+ }
+ return result;
+}
 export function teamContextPanel(getToken,team,user){
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const status=el('p');status.setAttribute('role','status');
@@ -18,6 +25,8 @@ export function teamContextPanel(getToken,team,user){
  host.append(el('h2','Team context and roster'),status,context,members,invites);
  let epoch=0,controller=null,busy=false,role='all',memberAfter=0,inviteAfter='';
  const root='/account/team-roster/'+team.id;
+ let conditional=false;
+ const activeBase='/account/active-team';
  async function call(path,method='GET',data,signal){
   const token=getToken();if(!token)throw Error('Authentication required');
   const headers=requestHeaders(data,token);
@@ -25,15 +34,19 @@ export function teamContextPanel(getToken,team,user){
   return unwrapResponse(await fetch('/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
  }
  function lock(value){busy=value;host.setAttribute('aria-busy',String(value));context.inert=value;members.inert=value;invites.inert=value;}
+ async function activeStatus(signal){
+  try{const data=validateActiveTeam(await call(activeBase+'/status','GET',undefined,signal),true);conditional=true;return data;}
+  catch(error){if(error.status!==404)throw error;conditional=false;return validateActiveTeam(await call(activeBase,'GET',undefined,signal),false);}
+ }
  async function refresh(){
   const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
   lock(true);
   try{
    const memberPath=root+'/members'+(role==='all'?'':'/by-role')+'?'+new URLSearchParams({after:String(memberAfter),limit:'20',...(role==='all'?{}:{role})});
-   const [active,report,page]=await Promise.all([call('/account/active-team','GET',undefined,signal),call(root+'/members/report','GET',undefined,signal),call(memberPath,'GET',undefined,signal)]);
+   const [active,report,page]=await Promise.all([activeStatus(signal),call(root+'/members/report','GET',undefined,signal),call(memberPath,'GET',undefined,signal)]);
    validateRoster(page,memberAfter);
    if(!report.counts||roleNames.some(key=>!Number.isSafeInteger(report.counts[key])||report.counts[key]<0)||report.total!==roleNames.reduce((n,key)=>n+report.counts[key],0))throw Error('Invalid roster counts');
-   if(active.team!==null&&(!id(active.team?.id)||typeof active.team.name!=='string'||!roleNames.includes(active.team.role)))throw Error('Invalid active team');
+
    let invitationPage=null,counts=null;
    if(team.owner_id===user.id){
     [invitationPage,counts]=await Promise.all([call(root+'/invitations?'+new URLSearchParams({limit:'20',...(inviteAfter?{after:inviteAfter}:{})}),'GET',undefined,signal),call(root+'/invitations/counts','GET',undefined,signal)]);
@@ -48,12 +61,17 @@ export function teamContextPanel(getToken,team,user){
  async function mutate(path,method,data){
   if(busy||!host.isConnected)return;lock(true);const generation=epoch;
   try{await call(path,method,data);if(generation===epoch&&host.isConnected)await refresh();}
-  catch(error){if(generation===epoch&&host.isConnected)status.textContent=error.message;}
+  catch(error){if(generation===epoch&&host.isConnected){
+   if(error.status===409){await refresh();status.textContent='The active team changed in another request. Review the current selection before trying again.';}
+   else status.textContent=error.message;
+  }}
   finally{if(generation===epoch)lock(false);}
  }
  function render(active,report,page,invitationPage,counts){
   const current=active.team?.id===team.id;
-  context.replaceChildren(el('p',active.team?'Active team: '+active.team.name+' ('+active.team.role+')':'No active team selected'),current?action('Clear active team',()=>mutate('/account/active-team','DELETE')):action('Make this team active',()=>mutate('/account/active-team','PUT',{team_id:team.id})),action('Refresh',refresh));
+  const clearSelection=()=>conditional?mutate(activeBase+'/conditional-clear','POST',{expected:active.selected_id}):mutate(activeBase,'DELETE');
+  const selectTeam=()=>conditional?mutate(activeBase+'/conditional','PUT',{team_id:team.id,expected:active.selected_id}):mutate(activeBase,'PUT',{team_id:team.id});
+  context.replaceChildren(el('p',active.team?'Active team: '+active.team.name+' ('+active.team.role+')':active.stale?'Your previous team is no longer available.':'No active team selected'),current?action('Clear active team',clearSelection):action('Make this team active',selectTeam),...(active.stale?[action('Clear stale selection',clearSelection)]:[]),action('Refresh',refresh));
   const filter=el('select');filter.setAttribute('aria-label','Roster role');
   for(const value of ['all',...roleNames]){const option=el('option',value);option.value=value;filter.append(option);}
   filter.value=role;filter.onchange=()=>{role=filter.value;memberAfter=0;refresh();};
