@@ -110,19 +110,22 @@ def _mutation_predicate(query):
     mapper = inspect(query.model)
     if mapper.persist_selectable is not mapper.local_table:
         raise ValueError("Expected single-table model")
-    if query.statement._limit_clause is not None or query.statement._offset_clause is not None:
+    if query.statement._limit_clause is not None or query.statement._offset_clause is not None or query.statement._fetch_clause is not None:
         raise ValueError("Bulk operations do not support pagination")
     keys = mapper.primary_key
-    if len(keys) != 1:
-        raise ValueError("Expected single primary key")
-    key = keys[0]
-    # Materialize selection before mutation, including global and soft-delete scopes.
+    from sqlalchemy import tuple_, false
+    if not keys:raise ValueError("Expected mapped primary key")
+    # Select unique complete identities, preserving tenant and deletion scopes.
     query.session.flush()
-    ids = list(query.session.scalars(query._select().order_by(None)
-                                    .with_only_columns(key).limit(501)))
-    if len(ids) > 500:
-        raise ValueError("Bulk operation exceeds 500 rows")
-    return key.in_(ids)
+    scoped=query._select()
+    if scoped._limit_clause is not None or scoped._offset_clause is not None or scoped._fetch_clause is not None:
+        raise ValueError("Bulk operations do not support pagination")
+    result=query.session.execute(scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().limit(501))
+    try:ids=[tuple(row) for row in result]
+    finally:result.close()
+    if len(ids)>500:raise ValueError("Bulk operation exceeds 500 rows")
+    if not ids:return false()
+    return keys[0].in_([row[0] for row in ids]) if len(keys)==1 else tuple_(*keys).in_(ids)
 
 
 def bulk_update(query, values, *, allowed):
