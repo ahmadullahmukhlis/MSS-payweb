@@ -755,6 +755,76 @@ class AsyncCollection:
                 if not proceed:break
         return result
 
+    def map_indexed(self,callback,**options):
+        """Map with (index, value) arguments and ordered concurrency."""
+        if not callable(callback):raise TypeError("Expected callback")
+        async def apply(pair):return await _call(callback,*pair)
+        return self.enumerate().map(apply,**options)
+
+    def filter_indexed(self,predicate,**options):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def check(pair):
+            result=await _call(predicate,*pair)
+            if type(result) is not bool:raise TypeError("Expected boolean predicate result")
+            return result
+        return self.enumerate().filter(check,**options).map(lambda pair:pair[1])
+
+    def nth(self,step,offset=0):
+        _limit(step,1000000)
+        if type(offset) is not int or not 0<=offset<=1000000:raise ValueError("Invalid offset")
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                index=0
+                async for item in rows:
+                    if index>=offset and (index-offset)%step==0:yield item
+                    index+=1
+        return AsyncCollection(generate())
+
+    def intersperse(self,separator):
+        async def generate():
+            first=True
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    if not first:yield separator
+                    first=False
+                    yield item
+        return AsyncCollection(generate())
+
+    def take_until(self,predicate):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def inverse(item):return not await _predicate(predicate,item)
+        return self.take_while(inverse)
+
+    def skip_until(self,predicate):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def inverse(item):return not await _predicate(predicate,item)
+        return self.skip_while(inverse)
+
+    async def contains_strict(self,value,*,maximum=10000):
+        return await self.any(lambda item:type(item) is type(value) and item==value,maximum=maximum)
+
+    async def count_where(self,predicate,*,maximum=10000):
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def count(total,item):return total+int(await _predicate(predicate,item))
+        return await self.reduce(count,0,maximum=maximum)
+
+    async def search(self,predicate,*,default=None,maximum=10000):
+        """Return the zero-based index of the first matching value."""
+        if not callable(predicate):raise TypeError("Expected predicate")
+        async def check(pair):return await _predicate(predicate,pair[1])
+        found=await self.enumerate().first(check,maximum=maximum)
+        return default if found is None else found[0]
+
+    def ensure(self,*types):
+        """Lazily require every consumed value to match one expected type."""
+        if not types or any(not isinstance(t,type) for t in types):raise TypeError("Expected types")
+        async def generate():
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    if not isinstance(item,types):raise TypeError("Unexpected collection item type")
+                    yield item
+        return AsyncCollection(generate())
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
