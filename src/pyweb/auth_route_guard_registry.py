@@ -242,3 +242,25 @@ def route_guard_summary(profiles,routes):
 def route_guard_policy_digest(profiles,routes):
     import hashlib,json
     return hashlib.sha256(json.dumps(route_guard_inventory(profiles,routes),sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def guard_route_resolved_manifest(profiles,policies):
+    """Include actual guard ordering as well as profile name and mode."""
+    rows=guard_route_policy(profiles,policies)
+    return {key:{**row,"guards":tuple(profiles.guards(row["profile"]))}
+            for key,row in rows.items()}
+
+
+def guard_route_resolved_digest(profiles,policies):
+    import hashlib,json
+    raw=json.dumps(guard_route_resolved_manifest(profiles,policies),sort_keys=True,separators=(",",":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def guard_route_resolved_confirm(profiles,policies,expected):
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):
+        raise ValueError("Invalid policy digest")
+    if not hmac.compare_digest(expected,guard_route_resolved_digest(profiles,policies)):
+        raise ValueError("Resolved route policy changed")
+    return guard_route_resolved_manifest(profiles,policies)
