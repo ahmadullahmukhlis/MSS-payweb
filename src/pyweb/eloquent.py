@@ -1591,3 +1591,18 @@ class EloquentModel(Model):
     def export_stream_response(cls, fields, *, format='csv', actor, authorize, maximum=10485760, session=None, **options):
         from .orm_scoped_keyset_export import export_stream_response
         return export_stream_response(cls.query(session), fields, format=format, actor=actor, authorize=authorize, maximum=maximum, **options)
+
+    @classmethod
+    def projection_contract_records(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_records
+        return projection_contract_records(cls.query(session), contract)
+
+    @classmethod
+    def projection_named(cls, contracts, name, *, session=None):
+        from .orm_query_projection_records import projection_named
+        return projection_named(cls.query(session), contracts, name)
+
+    @classmethod
+    def projection_contract_report(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_report
+        return projection_contract_report(cls.query(session), contract)
