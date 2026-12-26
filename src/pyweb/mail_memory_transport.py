@@ -288,3 +288,47 @@ def fake_assert_no_duplicate_recipient(transport):
     for m in transport.messages():
         values=[a.addr_spec for h in ("To","Cc","Bcc") for v in m.get_all(h,[]) for a in v.addresses]
         if len(values)!=len(set(values)):raise AssertionError("Duplicate recipient")
+
+
+def fake_matching_messages(transport,predicate):
+    """Select captured mail using an explicit synchronous boolean predicate."""
+    from .orm_tools import sync_call
+    if not isinstance(transport,MemoryTransport) or not callable(predicate):
+        raise TypeError("Expected memory transport and predicate")
+    result=[]
+    for message in transport.messages():
+        decision=sync_call(predicate,message)
+        if type(decision) is not bool:raise TypeError("Expected boolean predicate")
+        if decision:result.append(message)
+    return tuple(result)
+
+
+def fake_assert_matching_count(transport,predicate,count):
+    if type(count) is not int or count<0:
+        raise ValueError("Invalid count")
+    rows=fake_matching_messages(transport,predicate)
+    if len(rows)!=count:raise AssertionError("Unexpected matching mail count")
+    return rows
+
+
+def fake_assert_any_matching(transport,predicate):
+    rows=fake_matching_messages(transport,predicate)
+    if not rows:raise AssertionError("Matching mail absent")
+    return rows
+
+
+def fake_assert_none_matching(transport,predicate):
+    return fake_assert_matching_count(transport,predicate,0)
+
+
+def fake_assert_all_matching(transport,predicate):
+    from .orm_tools import sync_call
+    if not isinstance(transport,MemoryTransport) or not callable(predicate):
+        raise TypeError("Expected memory transport and predicate")
+    rows=transport.messages()
+    if not rows:raise AssertionError("No captured mail")
+    for message in rows:
+        decision=sync_call(predicate,message)
+        if type(decision) is not bool:raise TypeError("Expected boolean predicate")
+        if not decision:raise AssertionError("Nonmatching mail found")
+    return rows
