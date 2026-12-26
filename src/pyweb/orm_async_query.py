@@ -84,9 +84,14 @@ class AsyncQuery:
         if len(rows)!=1:raise ValueError("Expected exactly one model")
         return rows[0]
 
+    def _visible_column(self,name):
+        if not isinstance(name,str) or name in set(getattr(self.model,"__hidden__",()))|{"password_hash","digest","secret"}:
+            raise ValueError("Hidden or invalid projection field")
+        return column(self.model,name)
+
     async def pluck(self,name,*,maximum=1000):
         from .database_async_session import async_pluck
-        key=column(self.model,name)
+        key=self._visible_column(name)
         stmt=self._scoped().with_only_columns(key,maintain_column_froms=True)
         return await async_pluck(self.session,stmt,limit=maximum)
 
@@ -101,7 +106,7 @@ class AsyncQuery:
     async def aggregate(self,name,operation):
         functions={"sum":func.sum,"min":func.min,"max":func.max,"avg":func.avg}
         if operation not in functions:raise ValueError("Invalid aggregate")
-        key=column(self.model,name).label("value")
+        key=self._visible_column(name).label("value")
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
 
@@ -183,7 +188,7 @@ class AsyncQuery:
 
     async def count_by(self,name,*,maximum=1000):
         from .database_async_session import async_select_rows
-        key=column(self.model,name).label("value")
+        key=self._visible_column(name).label("value")
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         stmt=select(source.c.value,func.count().label("count")).group_by(source.c.value).order_by(source.c.value)
         return await async_select_rows(self.session,stmt,limit=maximum)
@@ -232,9 +237,10 @@ class AsyncQuery:
 
     async def authorized_fields(self,*names,actor,authorize,maximum=1000):
         from inspect import isawaitable
+        if not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
+        for name in names:self._visible_column(name)
         if actor is None or not callable(authorize):raise PermissionError("Projection denied")
         for name in names:
-            column(self.model,name)
             allowed=authorize(actor,self.model,name)
             if isawaitable(allowed):allowed=await allowed
             if allowed is not True:raise PermissionError("Projection denied")
