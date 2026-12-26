@@ -154,7 +154,8 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     account(backup,2,"metadata_bytes")
     # Backup creation may also create or extend its shared ignore file.
     ignore=checked(backup.parent/".gitignore")
-    if ignore.exists() and not ignore.is_file():raise ValueError("Invalid backup ignore file")
+    if ignore.exists():
+        if not ignore.is_file() or ignore.stat().st_nlink!=1:raise ValueError("Invalid backup ignore file")
     account(backup.parent,4096,"metadata_bytes")
     import json
     def path_bytes(path):
