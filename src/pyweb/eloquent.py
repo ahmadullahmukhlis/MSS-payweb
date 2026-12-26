@@ -84,6 +84,20 @@ class EloquentModel(Model):
 
 
     @classmethod
+    def update_matching(cls, *criteria, values, session=None):
+        """Update explicitly selected rows using the model's writable fields."""
+        if not criteria:
+            raise ValueError("Explicit selection required")
+        return cls.query(session).filter(*criteria).bulk_update(values, allowed=cls._creation_fields())
+
+    @classmethod
+    def delete_matching(cls, *criteria, session=None):
+        """Delete selected rows using the query's soft-delete policy."""
+        if not criteria:
+            raise ValueError("Explicit selection required")
+        return cls.query(session).filter(*criteria).bulk_delete()
+
+    @classmethod
     def find_or_fail(cls, identity, *, session=None):
         return cls.query(session).where_key(identity).first_or_fail()
 
