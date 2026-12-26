@@ -102,7 +102,8 @@ class AsyncFormRequest(FormRequest):
     async def batch_results_async(self,rows,*,maximum=100):
         if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,(list,tuple)) or len(rows)>maximum:
             raise ValueError("Invalid validation batch")
-        return tuple([await self.validation_result_async(row) for row in rows])
+        snapshots=deepcopy(tuple(rows))
+        return tuple([await self.validation_result_async(row) for row in snapshots])
 
     @staticmethod
     def _keys(keys):
