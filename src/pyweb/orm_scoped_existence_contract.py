@@ -68,6 +68,10 @@ def scope_contains_any(query,identities,*,limit=500):
     return bool(scope_lookup_many(query,identities,limit=limit))
 
 def scope_project_many(query,identities,fields,*,limit=500):
-    if isinstance(fields,str): raise ValueError('Expected field list')
-    fields=tuple(fields)
+    from itertools import islice
+    if isinstance(fields,(str,bytes)): raise ValueError('Expected field list')
+    fields=tuple(islice(fields,65))
+    hidden=set(getattr(query.model,'__hidden__',()))|{'password_hash','digest','secret'}
+    mapped=set(inspect(query.model).column_attrs.keys())-hidden
+    if not 1<=len(fields)<=64 or any(not isinstance(k,str) or k not in mapped for k in fields) or len(set(fields))!=len(fields):raise ValueError('Invalid projection fields')
     return [r.to_dict(include=fields) for r in scope_require_many(query,identities,limit=limit)]
