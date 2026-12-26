@@ -164,7 +164,9 @@ def retry_budget_deadline(value,delays,policy,*,now,deadline):
     from datetime import timedelta
     if now.utcoffset() is None or deadline.utcoffset() is None:raise ValueError('Aware clock required')
     delay=retry_budget_admit(value,delays,policy,now=now)
-    return now+timedelta(seconds=delay) if delay is not None and now+timedelta(seconds=delay)<=deadline else None
+    if delay is None:return None
+    target=now.astimezone(timezone.utc)+timedelta(seconds=delay)
+    return target.astimezone(now.tzinfo) if target<=deadline.astimezone(timezone.utc) else None
 
 def retry_budget_response(response,method,delays,policy,*,now):
     from .http_status_classification import status_retry_method
