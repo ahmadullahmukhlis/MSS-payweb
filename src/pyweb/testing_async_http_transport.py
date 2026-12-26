@@ -2,6 +2,34 @@ from collections import defaultdict,deque
 from copy import deepcopy
 from urllib.parse import urlsplit
 import httpx
+import asyncio
+import math
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class StreamScript:
+    chunks: tuple
+    status: int
+    headers: tuple
+    delay: float
+    fail_after: int | None
+
+class ScriptedAsyncStream(httpx.AsyncByteStream):
+    def __init__(self,script):
+        self.script=script
+        self.yielded=0
+        self.closed=False
+        self.started=False
+    async def __aiter__(self):
+        if self.started or self.closed:raise RuntimeError('Stream unavailable')
+        self.started=True
+        for index,chunk in enumerate(self.script.chunks):
+            if index==self.script.fail_after:raise httpx.ReadError('Scripted stream failure')
+            if self.script.delay:await asyncio.sleep(self.script.delay)
+            self.yielded+=1
+            yield chunk
+        if self.script.fail_after==len(self.script.chunks):raise httpx.ReadError('Scripted stream failure')
+    async def aclose(self):self.closed=True
 
 class AsyncHttpFake:
     def __init__(self,base_url="https://example.test"):
@@ -10,6 +38,7 @@ class AsyncHttpFake:
         self.base_url=base_url.rstrip("/")
         self.routes=defaultdict(deque)
         self.requests=[]
+        self.streams=[]
         self.client=httpx.AsyncClient(base_url=self.base_url,transport=httpx.MockTransport(self._handle),follow_redirects=False)
     def respond(self,method,path,*,status=200,json=None,content=None,headers=None):
         if method.upper() not in ("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS") or not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or type(status) is not int or not 200<=status<=599 or json is not None and content is not None:raise ValueError("Invalid response script")
@@ -27,6 +56,10 @@ class AsyncHttpFake:
         if not self.routes.get(key):raise AssertionError("Unexpected HTTP request")
         value=self.routes[key].popleft()
         if isinstance(value,Exception):raise value
+        if isinstance(value,StreamScript):
+            stream=ScriptedAsyncStream(value)
+            self.streams.append(stream)
+            return httpx.Response(value.status,headers=list(value.headers),stream=stream)
         status,json,content,headers=value
         if json is not None:return httpx.Response(status,json=json,headers=headers)
         return httpx.Response(status,content=content,headers=headers)
@@ -100,3 +133,28 @@ class AsyncHttpFake:
     def reset_requests(self):
         """Clear request history without discarding unconsumed scripts."""
         self.requests.clear()
+
+    def respond_stream(self,method,path,chunks,*,status=200,headers=None,delay=0,fail_after=None):
+        """Queue an immutable stream script with a per-response byte budget."""
+        from itertools import islice
+        if not isinstance(method,str) or method.upper() not in ("GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS") or not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or type(status) is not int or not 200<=status<=599:
+            raise ValueError("Invalid response script")
+        if type(delay) not in (int,float) or not math.isfinite(delay) or not 0<=delay<=10:
+            raise ValueError("Invalid stream delay")
+        if not isinstance(chunks,(list,tuple)) or len(chunks)>10000 or any(type(v) is not bytes for v in chunks) or sum(map(len,chunks))>16777216:
+            raise ValueError("Invalid stream payload")
+        if fail_after is not None and (type(fail_after) is not int or not 0<=fail_after<=len(chunks)):
+            raise ValueError("Invalid stream failure position")
+        h=tuple(httpx.Headers(headers or {}).multi_items())
+        self.routes[(method.upper(),self.base_url+path)].append(StreamScript(tuple(chunks),status,h,delay,fail_after))
+        return self
+
+    def stream_report(self):
+        return tuple({"started":s.started,"chunks":s.yielded,"closed":s.closed} for s in self.streams)
+
+    def assert_streams_closed(self):
+        if any(not s.closed for s in self.streams):raise AssertionError("Unclosed scripted HTTP stream")
+
+    def assert_stream_chunks(self,index,count):
+        if type(index) is not int or not 0<=index<len(self.streams) or type(count) is not int or count<0:raise ValueError("Invalid stream assertion")
+        if self.streams[index].yielded!=count:raise AssertionError("Unexpected streamed chunk count")
