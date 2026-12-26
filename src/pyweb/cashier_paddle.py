@@ -80,21 +80,17 @@ def verify_webhook(body, signature, secret, *, now=None, tolerance=5):
     if len(timestamps) != 1 or not re.fullmatch(r"[0-9]{1,12}", timestamps[0]) or not hashes or len(hashes) > 8:
         raise ValueError("Invalid signature")
     stamp = timestamps[0]
-    if abs((time.time() if now is None else now) - int(stamp)) > tolerance:
+    from math import isfinite
+    clock=time.time() if now is None else now
+    if type(clock) not in (int,float) or not isfinite(clock) or clock<0:
+        raise ValueError("Invalid webhook clock")
+    if abs(clock - int(stamp)) > tolerance:
         raise ValueError("Expired signature")
     expected = hmac.new(secret, stamp.encode("ascii") + b":" + body, hashlib.sha256).hexdigest()
     if not any(re.fullmatch(r"[0-9a-f]{64}", value) and hmac.compare_digest(expected, value) for value in hashes):
         raise ValueError("Invalid signature")
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Duplicate webhook key")
-            result[key] = value
-        return result
-    def invalid(_):
-        raise ValueError("Nonfinite webhook number")
-    event = json.loads(body, object_pairs_hook=unique, parse_constant=invalid)
+    from .http_json_body_strict import decode_strict_json
+    event=decode_strict_json(body,max_bytes=1048576)
     if not isinstance(event, dict) or not isinstance(event.get("event_type"), str) or not isinstance(event.get("data"), dict):
         raise ValueError("Invalid event")
     _id(event.get("event_id"), "evt")
