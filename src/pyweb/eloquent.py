@@ -962,3 +962,55 @@ class EloquentModel(Model):
     def project_map(cls, names, callback, *, maximum=1000, session=None):
         from .query_projections import project_map
         return project_map(cls.query(session), names, callback, maximum=maximum)
+
+    @classmethod
+    def where_doesnt_have(cls, name, *criteria, include_deleted=False, session=None):
+        return cls.query(session).where_doesnt_have(name, *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def with_scoped_related(cls, name, *criteria, include_deleted=False, session=None):
+        return cls.query(session).with_scoped_related(name, *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def where_related_count(cls, name, comparison, count, *, predicate=None, include_deleted=False, session=None):
+        return cls.query(session).where_related_count(name, comparison, count, predicate=predicate, include_deleted=include_deleted)
+
+    @classmethod
+    def relation_stats(cls, *, session=None, **stats):
+        return cls.query(session).relation_stats(**stats)
+
+    @classmethod
+    def limit(cls, n, *, session=None):
+        return cls.query(session).limit(n)
+
+    @classmethod
+    def offset(cls, amount, *, session=None):
+        return cls.query(session).offset(amount)
+
+    @classmethod
+    def reorder(cls, column, *, descending=False, session=None):
+        return cls.query(session).reorder(column, descending=descending)
+
+    @classmethod
+    def reorder_many(cls, ordering, *, session=None):
+        return cls.query(session).reorder_many(ordering)
+
+    @classmethod
+    def order_by_nulls(cls, name, *, descending=False, nulls_first=False, session=None):
+        return cls.query(session).order_by_nulls(name, descending=descending, nulls_first=nulls_first)
+
+    @classmethod
+    def chunks(cls, size=100, *, session=None):
+        return cls.query(session).chunks(size)
+
+    @classmethod
+    def lazy(cls, size=100, *, session=None):
+        return cls.query(session).lazy(size)
+
+    @classmethod
+    def scope(cls, name, *args, session=None, **kwargs):
+        return cls.query(session).scope(name, *args, **kwargs)
+
+    @classmethod
+    def filter(cls, *expressions, session=None):
+        return cls.query(session).filter(*expressions)
