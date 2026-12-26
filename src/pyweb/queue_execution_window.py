@@ -341,3 +341,14 @@ def parallel_window_report(plan,now):
 def parallel_window_compare(windows,estimates,now,counts):
     if not isinstance(counts,(tuple,list)) or not 1<=len(counts)<=20 or len(set(counts))!=len(counts):raise ValueError("Invalid worker selection")
     return {n:parallel_window_report(parallel_window_plan(windows,estimates,now,workers=n),now) for n in counts}
+
+
+async def window_dispatch_async(window,now,dispatch,defer,*,estimate=timedelta(0)):
+    """Return admission metadata and await only the admitted callback."""
+    from inspect import isawaitable
+    if not callable(dispatch) or not callable(defer):raise TypeError("Callbacks required")
+    row=window_admission(window,now,estimate=estimate)
+    if row["state"]=="rejected":return row
+    result=dispatch() if row["state"]=="ready" else defer(row["dispatch_at"])
+    if isawaitable(result):result=await result
+    return {**row,"result":result}
