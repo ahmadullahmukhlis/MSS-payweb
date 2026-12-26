@@ -34,3 +34,26 @@ def test_cleanup_failure_is_reported(tmp_path,monkeypatch):
     def fail(*args,**kwargs):raise OSError("cleanup unavailable")
     monkeypatch.setattr("pyweb.upgrade_backups.prune_backups",fail)
     assert apply_upgrade_retention(tmp_path,"backend",tmp_path/"backup",3)=={"retention_warning":"cleanup unavailable"}
+
+
+def test_retention_protects_relative_snapshot_path(tmp_path):
+    from pyweb.upgrade_backups import prune_backups
+    paths=[]
+    for index in range(3):
+        path=create_backup(tmp_path,"backend")
+        complete_backup(path)
+        os.utime(path,(1700000000+index*4,1700000000+index*4))
+        paths.append(path)
+    removed=prune_backups(tmp_path,kind="backend",keep=1,apply=True,protect=(paths[0].relative_to(tmp_path),))
+    assert removed==[str(paths[1])]
+    assert paths[0].exists() and paths[2].exists()
+
+def test_invalid_protected_path_prevents_pruning(tmp_path):
+    from pyweb.upgrade_backups import prune_backups
+    first=create_backup(tmp_path,"backend")
+    complete_backup(first)
+    second=create_backup(tmp_path,"backend")
+    complete_backup(second)
+    with pytest.raises(ValueError,match="Invalid protected backup path"):
+        prune_backups(tmp_path,kind="backend",keep=1,apply=True,protect=(tmp_path,))
+    assert first.exists() and second.exists()
