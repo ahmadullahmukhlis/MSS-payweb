@@ -522,3 +522,108 @@ class EloquentModel(Model):
     @classmethod
     def where_column(cls, left, comparison, right, *, session=None):
         return cls.query(session).where_column(cls._query_column(left), comparison, cls._query_column(right))
+
+    @classmethod
+    def project(cls, *names, session=None):
+        from .query_projections import project
+        return project(cls.query(session), *names)
+
+    @classmethod
+    def pairs(cls, key, value, *, session=None):
+        from .query_projections import pairs
+        return pairs(cls.query(session), key, value)
+
+    @classmethod
+    def keyed_values(cls, key, value, *, session=None):
+        from .query_projections import keyed_values
+        return keyed_values(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_count(cls, name, *, session=None):
+        from .query_projections import grouped_count
+        return grouped_count(cls.query(session), name)
+
+    @classmethod
+    def grouped_sum(cls, key, value, *, session=None):
+        from .query_projections import grouped_sum
+        return grouped_sum(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_avg(cls, key, value, *, session=None):
+        from .query_projections import grouped_avg
+        return grouped_avg(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_min(cls, key, value, *, session=None):
+        from .query_projections import grouped_min
+        return grouped_min(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_max(cls, key, value, *, session=None):
+        from .query_projections import grouped_max
+        return grouped_max(cls.query(session), key, value)
+
+    @classmethod
+    def distinct_count(cls, name, *, session=None):
+        from .query_projections import distinct_count
+        return distinct_count(cls.query(session), name)
+
+    @classmethod
+    def null_count(cls, name, *, session=None):
+        from .query_projections import null_count
+        return null_count(cls.query(session), name)
+
+    @classmethod
+    def nonnull_count(cls, name, *, session=None):
+        from .query_projections import nonnull_count
+        return nonnull_count(cls.query(session), name)
+
+    @classmethod
+    def column_range(cls, name, *, session=None):
+        from .query_projections import column_range
+        return column_range(cls.query(session), name)
+
+    @classmethod
+    def project_bounded(cls, *names, maximum=1000, session=None):
+        from .query_projections import project_bounded
+        return project_bounded(cls.query(session), *names, maximum=maximum)
+
+    @classmethod
+    def project_first(cls, *names, session=None):
+        from .query_projections import project_first
+        return project_first(cls.query(session), *names)
+
+    @classmethod
+    def project_sole(cls, *names, session=None):
+        from .query_projections import project_sole
+        return project_sole(cls.query(session), *names)
+
+    @classmethod
+    def project_index(cls, key, *names, maximum=1000, session=None):
+        from .query_projections import project_index
+        return project_index(cls.query(session), key, *names, maximum=maximum)
+
+    @classmethod
+    def project_column_values(cls, name, *, maximum=1000, session=None):
+        from .query_projections import project_column_values
+        return project_column_values(cls.query(session), name, maximum=maximum)
+
+    @classmethod
+    def project_unique_values(cls, name, *, maximum=1000, session=None):
+        from .query_projections import project_unique_values
+        return project_unique_values(cls.query(session), name, maximum=maximum)
+
+    @classmethod
+    def grouped_summary(cls, key, value, *, maximum=1000, session=None):
+        from .query_projections import grouped_summary
+        return grouped_summary(cls.query(session), key, value, maximum=maximum)
+
+    @classmethod
+    def projection_null_report(cls, *names, session=None):
+        from .query_projections import projection_null_report
+        return projection_null_report(cls.query(session), *names)
+
+    @classmethod
+    def project_map(cls, names, callback, *, maximum=1000, session=None):
+        from .query_projections import project_map
+        return project_map(cls.query(session), names, callback, maximum=maximum)
