@@ -68,9 +68,18 @@ def require_request_id():
 
 def run_correlated(callback,*args,correlation_id=None,**kwargs):
     if not callable(callback):raise TypeError("Callback required")
-    with correlation_scope(correlation_id):return callback(*args,**kwargs)
+    from inspect import isawaitable,iscoroutine
+    with correlation_scope(correlation_id):
+        result=callback(*args,**kwargs)
+        if isawaitable(result):
+            if iscoroutine(result):result.close()
+            raise TypeError("Use run_correlated_async for awaitable callbacks")
+        return result
 
 async def run_correlated_async(callback,*args,correlation_id=None,**kwargs):
     if not callable(callback):raise TypeError("Callback required")
-    with correlation_scope(correlation_id):return await callback(*args,**kwargs)
+    from inspect import isawaitable
+    with correlation_scope(correlation_id):
+        result=callback(*args,**kwargs)
+        return await result if isawaitable(result) else result
 
