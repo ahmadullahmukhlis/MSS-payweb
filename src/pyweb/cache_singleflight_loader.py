@@ -180,11 +180,13 @@ def singleflight_inventory(loaders,*,maximum=100):
     return dict(loaders)
 
 def singleflight_validate_report(report):
-    if not isinstance(report,dict) or set(report)!={'started','joined','failed','pending'} or any(type(v) is not int or v<0 for v in report.values()) or report['failed']>report['started'] or report['pending']>report['started']: raise ValueError('Invalid statistics')
+    if not isinstance(report,dict) or set(report) not in ({'started','joined','failed','pending'},{'started','joined','failed','pending','waiting'}) or any(type(v) is not int or v<0 for v in report.values()) or report['failed']>report['started'] or report['pending']>report['started'] or report.get('waiting',0)>report['joined']: raise ValueError('Invalid statistics')
     return dict(report)
 
 def singleflight_stats_delta(before,after):
-    a,b=map(singleflight_validate_report,(before,after));result={k:b[k]-a[k] for k in a}
+    a,b=map(singleflight_validate_report,(before,after))
+    if a.keys()!=b.keys():raise ValueError('Statistics formats differ')
+    result={k:b[k]-a[k] for k in a}
     if any(result[k]<0 for k in ('started','joined','failed')): raise ValueError('Counters moved backward')
     return result
 
