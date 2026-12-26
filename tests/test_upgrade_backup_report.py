@@ -25,3 +25,15 @@ def test_report_inventory_and_corruption(tmp_path):
     assert report["backups"][0]["integrity"]=="error"
     assert report["summary"]["frontend"]["errors"]==1
     assert incomplete.exists()
+
+
+def test_report_distinguishes_invalid_completion_from_interruption(tmp_path):
+    from pyweb.upgrade_backups import create_backup,complete_backup,backup_report
+    snapshot=create_backup(tmp_path,"backend")
+    complete_backup(snapshot)
+    (snapshot/".mss-complete").write_bytes(b"broken")
+    report=backup_report(tmp_path,"backend",verify=True)
+    assert report["backups"][0]["integrity"]=="error"
+    assert report["summary"]["backend"]["errors"]==1
+    assert report["healthy"] is False
+    assert snapshot.exists()
