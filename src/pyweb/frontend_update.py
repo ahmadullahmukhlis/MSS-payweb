@@ -14,7 +14,7 @@ from .template_loader import template_files
 
 @serialize_apply
 def update_frontend(root, *, apply=False, missing_only=False, estimate_space=False):
-    if type(missing_only) is not bool:
+    if any(type(value) is not bool for value in (apply,missing_only,estimate_space)):
         raise ValueError("Invalid repair policy")
     root = Path(root).resolve(strict=True)
     target = root / "frontend"
