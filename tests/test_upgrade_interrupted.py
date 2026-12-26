@@ -35,3 +35,14 @@ def test_interrupted_rejects_ambiguous_metadata(tmp_path,payload):
     (backup/".mss-changes.json").write_text(payload)
     with pytest.raises(ValueError,match="Invalid change inventory"):
         inspect_interrupted_upgrade(tmp_path,"backend",backup.name)
+
+
+def test_interrupted_created_file_missing_is_reported(tmp_path):
+    from pyweb.upgrade_backups import create_backup,record_upgrade_changes,inspect_interrupted_upgrade
+    backup=create_backup(tmp_path,"backend")
+    live=tmp_path/"main.py"
+    record_upgrade_changes(backup,tmp_path,{live:b"new"})
+    result=inspect_interrupted_upgrade(tmp_path,"backend",backup.name)
+    assert result["changes"][0]["state"]=="missing"
+    assert result["changes"][0]["original_copy_matches"] is None
+    assert not live.exists()
