@@ -26,7 +26,7 @@ export function createNavbar(shell,user,view='dashboard',brand,refresh){
  brand.addEventListener('mss-navigation-selected',()=>closeDrawer(false));
  shell.addEventListener('keydown',ev=>{if(!mobile()||!shell.classList.contains('mss-drawer-open'))return;if(ev.key==='Escape'){ev.preventDefault();closeDrawer();}else if(ev.key==='Tab'){const nodes=[...brand.querySelectorAll('button,a[href],input,select,[tabindex]')].filter(n=>!n.disabled&&n.tabIndex>=0&&n.getClientRects().length);const first=nodes[0],last=nodes.at(-1);if(ev.shiftKey&&document.activeElement===first){ev.preventDefault();last?.focus();}else if(!ev.shiftKey&&document.activeElement===last){ev.preventDefault();first?.focus();}}});
  const crumb=e('nav');crumb.setAttribute('aria-label','Breadcrumb');
- crumb.append(e('span','Home'),e('span',' / '),e('strong',view==='components'?'Components':view.startsWith('resource-')?(brand.querySelector('[aria-current=page]')?.getAttribute('aria-label')||'Resource'):'Dashboard'));
+ crumb.append(e('span','Home'),e('span',' / '),e('strong',view==='settings'?'Settings':view==='teams'?'Teams':view==='components'?'Components':view.startsWith('resource-')?(brand.querySelector('[aria-current=page]')?.getAttribute('aria-label')||'Resource'):'Dashboard'));
  left.append(toggle,crumb);
  const health=e('span','API not checked');health.className='mss-connection-status';health.setAttribute('role','status');
  const reload=btn('↻',async()=>{reload.disabled=true;health.textContent='Checking…';try{await refresh();health.textContent='API connected';health.dataset.connected='true';}catch{health.textContent='API unavailable';health.dataset.connected='false';}finally{reload.disabled=false;}});

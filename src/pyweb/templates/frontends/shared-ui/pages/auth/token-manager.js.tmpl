@@ -1,14 +1,14 @@
 import {el,action} from '../../core/dom.js';
 import {createResource} from '../../mss-api.js';
 export function tokenManager(getToken,report){
- const box=el('mss-dialog');box.setAttribute('title','API tokens');
+ const box=el('section');box.className='mss-settings-card';box.append(el('h2','API tokens'));
  const content=el('section');box.append(content);let generation=0,busy=false,cursor='';
  const api=createResource('/api/account/personal-tokens',{getToken});
  async function load(after=''){
   const epoch=++generation;content.replaceChildren(el('p','Loading API tokens…'));
   try{
    const [catalog,result]=await Promise.all([api.read('abilities'),api.list({after,limit:20})]);
-   if(epoch!==generation)return;
+   if(epoch!==generation||!box.isConnected)return;
    if(!Array.isArray(catalog?.abilities)||!Array.isArray(result?.data))throw Error('Invalid token response');
    cursor=after;const form=el('mss-form');form.schema=[{key:'name',label:'Token name',required:true,maxLength:80},{key:'abilities',label:'Abilities',type:'multi-select',required:true,options:catalog.abilities.map(a=>({label:a,value:a}))},{key:'ttl',label:'Lifetime (seconds)',type:'number',required:true,min:1,max:31536000,defaultValue:86400}];form.setAttribute('submit-label','Create token');
    const note=el('p','API tokens are scoped credentials. Creating or revoking a token may require recent authentication.');
@@ -18,5 +18,5 @@ export function tokenManager(getToken,report){
    const wrap=el('div');wrap.className='table-wrap';wrap.append(table);content.replaceChildren(note,form,status,wrap);if(after)content.append(action('First page',()=>load()));if(result.next_after)content.append(action('Next page',()=>load(result.next_after)));
   }catch(error){if(epoch===generation)content.replaceChildren(el('p',error.status===404?'API token management is not enabled for this application.':error.message),action('Retry',()=>load(after)));}
  }
- return {box,open(){box.show();load();}};
+ return {box,open(){load();}};
 }
