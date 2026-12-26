@@ -49,11 +49,14 @@ def range_intersection(left,right):
     try:return range_bounds(lower,upper,inclusive_lower=all(i for v,i in lo if v==lower),inclusive_upper=all(i for v,i in hi if v==upper))
     except ValueError:return None
 
-def range_overlap_filter(statement,start,end,lower,upper):
+def range_overlap_filter(statement,start,end,lower,upper,*,inclusive_lower=True,inclusive_upper=True):
     from sqlalchemy import or_
-    range_bounds(lower,upper)
-    if lower is not None:statement=statement.where(or_(end.is_(None),end>=lower))
-    if upper is not None:statement=statement.where(start<=upper)
+    bounds=range_bounds(lower,upper,inclusive_lower=inclusive_lower,inclusive_upper=inclusive_upper)
+    if lower is not None:
+        comparison=end>=lower if bounds["inclusive_lower"] else end>lower
+        statement=statement.where(or_(end.is_(None),comparison))
+    if upper is not None:
+        statement=statement.where(start<=upper if bounds["inclusive_upper"] else start<upper)
     return statement
 
 def range_filter_any(statement,column,ranges):
