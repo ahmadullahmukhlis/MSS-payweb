@@ -15,6 +15,7 @@ from .orm_tools import sync_call
 def configure_redis_queue(sub):
     commands={
         "work":"Run a bounded Redis worker",
+        "weighted-work":"Run weighted named queues",
         "once":"Process at most one Redis job",
         "dispatch":"Dispatch a Redis job",
         "stats":"Show Redis queue counts",
@@ -42,8 +43,14 @@ def configure_redis_queue(sub):
             p.add_argument("--max-due",type=int,default=1000)
             p.add_argument("--max-due-ms",type=int,default=60000)
         if name in ("dispatch","retry"):p.add_argument("--delay",type=int,default=0)
-        if name in ("once","work"):p.add_argument("--retry-delay",type=int,default=0)
-        if name=="work":
+        if name in ("once","work","weighted-work"):p.add_argument("--retry-delay",type=int,default=0)
+        if name in ("once","work","weighted-work"):
+            p.add_argument("--renew",action="store_true")
+            p.add_argument("--renew-interval",type=float)
+            p.add_argument("--max-renew-seconds",type=int,default=3600)
+        if name=="weighted-work":
+            p.add_argument("--weight",action="append",required=True,help="Queue name and weight, e.g. mail=3")
+        if name in ("work","weighted-work"):
             p.add_argument("--max-jobs",type=int,default=1000)
             p.add_argument("--max-seconds",type=int,default=3600)
             p.add_argument("--idle-seconds",type=float,default=1)
@@ -80,7 +87,7 @@ def stop_signals():
 
 
 def run_worker(queue,stop,*,max_jobs=1000,max_seconds=3600,idle_seconds=1,
-               retry_delay=0,stop_when_idle=False,clock=monotonic):
+               retry_delay=0,stop_when_idle=False,clock=monotonic,processor=None):
     import math
     if (type(max_jobs) is not int or not 1<=max_jobs<=1000000
             or type(max_seconds) is not int or not 1<=max_seconds<=86400
@@ -88,6 +95,7 @@ def run_worker(queue,stop,*,max_jobs=1000,max_seconds=3600,idle_seconds=1,
             or not 0<idle_seconds<=60 or type(retry_delay) is not int
             or not 0<=retry_delay<=365*86400 or type(stop_when_idle) is not bool):
         raise ValueError("Invalid Redis worker bounds")
+    if processor is not None and not callable(processor):raise TypeError("Expected processor")
     start=clock()
     if type(start) not in (int,float) or not math.isfinite(start):raise ValueError("Invalid clock")
     deadline=start+max_seconds
@@ -101,7 +109,7 @@ def run_worker(queue,stop,*,max_jobs=1000,max_seconds=3600,idle_seconds=1,
             raise ValueError("Invalid clock")
         previous=now
         if now>=deadline:reason="deadline";break
-        result=sync_call(queue.work_once,retry_delay=retry_delay)
+        result=sync_call(queue.work_once if processor is None else processor,retry_delay=retry_delay)
         if result is None:
             if stop_when_idle:reason="idle";break
             stop.wait(min(idle_seconds,max(0,deadline-clock())))
@@ -140,13 +148,21 @@ def read_dispatch_payload(args):
 
 
 def run_redis_queue(app,args):
-    queue=select_redis_queue(app,args.queue)
     action=args.command.removeprefix("queue:redis-")
+    if action=="weighted-work":
+        from .cli_redis_workers import weighted_command
+        with stop_signals() as stop:result=weighted_command(app,args,stop)
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    queue=select_redis_queue(app,args.queue)
+    if action in ("work","once"):
+        from .cli_redis_workers import worker_processor
+        processor=worker_processor(queue,args)
     if action=="work":
         with stop_signals() as stop:
             result=run_worker(queue,stop,max_jobs=args.max_jobs,max_seconds=args.max_seconds,
-                idle_seconds=args.idle_seconds,retry_delay=args.retry_delay,stop_when_idle=args.stop_when_idle)
-    elif action=="once":result=queue.work_once(retry_delay=args.retry_delay)
+                idle_seconds=args.idle_seconds,retry_delay=args.retry_delay,stop_when_idle=args.stop_when_idle,processor=processor)
+    elif action=="once":result=processor(retry_delay=args.retry_delay)
     elif action=="dispatch":
         payload=read_dispatch_payload(args)
         if args.idempotency_key is None:
