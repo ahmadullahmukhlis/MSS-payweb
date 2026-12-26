@@ -218,6 +218,16 @@ class EloquentModel(Model):
     def fresh(self, session=None):
         return super().fresh(_session(session))
 
+    def refresh_fields(self, names, *, session=None):
+        """Refresh explicitly selected mapped columns in the active session."""
+        from .model_lifecycle import refresh_fields
+        return refresh_fields(self, _session(session), names)
+
+    def expire_fields(self, names, *, session=None):
+        """Expire explicitly selected mapped columns in the active session."""
+        from .model_lifecycle import expire_fields
+        return expire_fields(self, _session(session), names)
+
     def replicate(self, *, allowed=None, overrides=None):
         mapper = inspect(type(self))
         protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key}
