@@ -1,11 +1,13 @@
 import re
 def resolve_byte_range(value, size):
-    if type(size) is not int or size<0 or not isinstance(value,str) or len(value)>100:
+    if type(size) is not int or not 0<=size<2**63 or not isinstance(value,str) or len(value)>100:
         raise ValueError("Invalid range")
     match=re.fullmatch(r"bytes=([0-9]*)-([0-9]*)",value)
     if not match or not any(match.groups()):
         raise ValueError("Expected single byte range")
     left,right=match.groups()
+    if any(part and (len(part)>19 or int(part)>=2**63) for part in (left,right)):
+        raise ValueError("Invalid byte offset")
     if size==0: return None
     if not left:
         length=int(right)
