@@ -325,9 +325,9 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
         changes[row["path"]]=row
     conflicts=[]
     plan=[]
-    for source in sorted(snapshot.rglob("*")):
-        if source.is_symlink():raise ValueError("Refusing symlinked snapshot content")
-        if source.is_dir():continue
+    expected_saved={}
+    expected_live={}
+    for source,_ in _snapshot_files(snapshot):
         name=source.relative_to(snapshot).as_posix()
         if name in (".mss-complete",MANIFEST,CHANGESET):continue
         if name not in allowed:raise ValueError("Unexpected snapshot file: "+name)
@@ -352,20 +352,33 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
                 conflicts.append(name)
         elif changes and live!=saved:
             conflicts.append(name)
-        if saved!=live:plan.append((name,source,destination))
+        if saved!=live:
+            plan.append((name,source,destination))
+            expected_saved[name]=hashlib.sha256(saved).hexdigest()
+            expected_live[name]=hashlib.sha256(live).hexdigest()
     result={"changed":[name for name,_,_ in plan],"backup":None,"integrity":integrity["status"],"conflicts":conflicts,"has_change_inventory":bool(changes)}
     if apply and conflicts and not allow_conflicts:
         raise ValueError("Restore conflicts with newer edits: "+", ".join(conflicts)+"; review preview before using --allow-conflicts")
     if not apply or not plan:return result
     from .upgrade_space import check_upgrade_space
-    check_upgrade_space(root,kind,{destination:source.read_bytes() for _,source,destination in plan})
+    planned={}
+    for name,source,destination in plan:
+        checked(source,snapshot)
+        content=source.read_bytes()
+        if hashlib.sha256(content).hexdigest()!=expected_saved[name]:raise ValueError("Snapshot changed during restore planning")
+        planned[destination]=content
+    verify_snapshot(snapshot)
+    check_upgrade_space(root,kind,planned)
     safety=create_backup(root,kind)
     result["backup"]=str(safety)
     for name,source,destination in plan:
         saved=safety/name
         saved.parent.mkdir(parents=True,exist_ok=True)
+        checked(destination,root)
+        if hashlib.sha256(destination.read_bytes()).hexdigest()!=expected_live[name]:raise ValueError("Live file changed during restore planning")
         copy2(destination,saved)
-    record_upgrade_changes(safety,root,{destination:source.read_bytes() for _,source,destination in plan})
+        if hashlib.sha256(saved.read_bytes()).hexdigest()!=expected_live[name]:raise ValueError("Safety snapshot differs from planned original")
+    record_upgrade_changes(safety,root,planned)
     complete_backup(safety)
     def replace(source,destination):
         checked(destination,root)
@@ -380,8 +393,11 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
     try:
         for name,source,destination in plan:
             checked(source,snapshot)
-            if destination.read_bytes()!=(safety/name).read_bytes():raise ValueError("Live file changed during restore")
-            replace(source,destination)
+            if hashlib.sha256(source.read_bytes()).hexdigest()!=expected_saved[name]:raise ValueError("Snapshot changed during restore")
+            checked(destination,root)
+            if hashlib.sha256(destination.read_bytes()).hexdigest()!=expected_live[name]:raise ValueError("Live file changed during restore")
+            from .upgrade_atomic import atomic_write
+            atomic_write(destination,planned[destination])
             written.append((name,destination))
     except BaseException:
         for name,destination in reversed(written):replace(safety/name,destination)
