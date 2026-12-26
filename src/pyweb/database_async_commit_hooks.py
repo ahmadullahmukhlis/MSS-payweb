@@ -9,7 +9,13 @@ from inspect import isawaitable
 from itertools import islice
 import asyncio
 
-from .database_async_session import async_transaction, async_call, async_savepoint_scope
+from .database_async_session import async_call, async_savepoint_scope
+
+
+class PostCommitCleanupError(RuntimeError):
+    """Commit succeeded, but session cleanup failed; do not replay the operation."""
+    committed = True
+    phase = "cleanup"
 
 
 class AsyncCommitHooks:
@@ -20,6 +26,8 @@ class AsyncCommitHooks:
         self.maximum=maximum
         self._callbacks={}
         self._state="open"
+        self._committed=False
+        self._outcomes={}
         self._owner=asyncio.current_task()
 
     def _check(self):
@@ -70,48 +78,83 @@ class AsyncCommitHooks:
             self._callbacks=previous
             raise
 
+    def status(self):
+        """Metadata-only outcome; available after the session is closed."""
+        return {"state":self._state,"committed":self._committed,
+                "callbacks":dict(self._outcomes)}
+
     def _seal(self):
         self._check()
         self._state="sealed"
         rows=tuple(self._callbacks.items())
+        self._outcomes={key:"pending" for key,_ in rows}
         self._callbacks.clear()
         return rows
 
     def _discard(self):
         self._callbacks.clear()
         self._state="discarded"
+        self._outcomes={k:"discarded" for k in self._outcomes}
+
+    def _skip(self,state):
+        self._state=state
+        self._outcomes={k:"skipped" if v=="pending" else v for k,v in self._outcomes.items()}
 
 
-async def _execute(rows):
+async def _execute(rows,*,outcomes=None):
     results={};failures=[]
     for key,callback in rows:
         try:
             value=callback()
             if not isawaitable(value):raise TypeError("Expected asynchronous commit callback")
             results[key]=await value
+            if outcomes is not None:outcomes[key]="completed"
         except Exception as exc:
+            if outcomes is not None:outcomes[key]="failed"
             failures.append(exc)
+        except BaseException:
+            if outcomes is not None:outcomes[key]="interrupted"
+            raise
     if failures:raise ExceptionGroup("Transaction committed; callback failure",failures)
     return results
 
 
 @asynccontextmanager
 async def async_commit_transaction(factory,*,maximum=100):
+    if not callable(factory):raise TypeError("Expected session factory")
     hooks=None
     try:
-        async with async_transaction(factory) as session:
-            transaction=session.get_transaction()
-            hooks=AsyncCommitHooks(session,maximum=maximum)
-            yield session,hooks
-            if not transaction.is_active or session.get_transaction() is not transaction:
-                raise RuntimeError("Callback ended its transaction")
-            rows=hooks._seal()
-    except BaseException:
-        if hooks is not None:hooks._discard()
+        async with factory() as session:
+            async with session.begin():
+                transaction=session.get_transaction()
+                hooks=AsyncCommitHooks(session,maximum=maximum)
+                yield session,hooks
+                if not transaction.is_active or session.get_transaction() is not transaction:
+                    hooks._committed=None
+                    raise RuntimeError("Callback ended its transaction")
+                rows=hooks._seal()
+                hooks._committed=None  # commit is about to be attempted
+            hooks._committed=True
+            hooks._state="committed"
+    except BaseException as exc:
+        if hooks is not None:
+            if hooks._committed is True:
+                hooks._skip("cleanup-failed")
+                if isinstance(exc,Exception):raise PostCommitCleanupError("Transaction committed; session cleanup failed") from exc
+            elif hooks._committed is None:
+                hooks._skip("commit-unknown")
+            else:
+                hooks._discard()
         raise
     else:
-        hooks._state="committed"
-        await _execute(rows)
+        try:
+            await _execute(rows,outcomes=hooks._outcomes)
+        except Exception:
+            hooks._skip("callback-failed")
+            raise
+        except BaseException:
+            hooks._skip("callback-interrupted")
+            raise
 
 
 async def run_async_commit_transaction(factory,operation,*,maximum=100):
