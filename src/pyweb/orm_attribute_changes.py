@@ -132,3 +132,16 @@ def attribute_commit_patch(changes,current,patch):
     if attribute_patch(AttributeChanges(expected),current):raise ValueError('Current state does not match patch')
     changes.sync(expected)
     return changes
+
+
+async def async_apply_authorized_patch(current,patch,*,actor,authorize):
+    """Authorize a validated snapshot of every patch entry before application."""
+    from inspect import isawaitable
+    rows=validate_attribute_patch(patch)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Attribute change denied")
+    for key,row in rows.items():
+        decision=authorize(actor,key,deepcopy(row))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Attribute change denied")
+    return apply_attribute_patch(current,rows)
