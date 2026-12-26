@@ -14,10 +14,16 @@ def form_redirect_query(values):
     if values is None:return ()
     if not isinstance(values,(tuple,list)) or len(values)>100:raise ValueError("Invalid query")
     result=[]
+    size=0
     for row in values:
         if not isinstance(row,(tuple,list)) or len(row)!=2:raise ValueError("Expected query pair")
         key,value=row
-        if not isinstance(key,str) or not 1<=len(key)<=128 or not isinstance(value,str) or len(value.encode("utf-8"))>2048 or any(ord(c)<32 or ord(c)==127 for c in key+value):raise ValueError("Invalid query pair")
+        if not isinstance(key,str) or not 1<=len(key)<=128 or not isinstance(value,str) or len(value)>2048 or any(ord(c)<32 or ord(c)==127 for c in key+value):raise ValueError("Invalid query pair")
+        try:
+            if len(value.encode("utf-8"))>2048:raise ValueError("Invalid query pair")
+            size+=len(urlencode([(key,value)]))+bool(result)
+        except UnicodeError:raise ValueError("Invalid query encoding") from None
+        if size>8192:raise ValueError("Query exceeds budget")
         result.append((key,value))
     return tuple(result)
 
