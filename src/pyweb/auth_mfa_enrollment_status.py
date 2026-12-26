@@ -15,7 +15,7 @@ def status_router(auth,*,include_recovery_ready=False):
         if include_recovery_ready:result["recovery_ready"]=enabled and remaining>0
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
-        response.headers["Vary"]="Authorization"
+        response.headers["Vary"]="Authorization, Cookie"
         return result
     return router
 
@@ -110,7 +110,7 @@ def mfa_action_dependency(auth,action,*,actions,verify,clock):
     if not callable(clock) or not callable(verify):raise TypeError("Trusted callbacks required")
     def dependency(user=Depends(auth.current_user)):
         try:mfa_require_fresh(auth,user["id"],action,actions=actions,verify=verify,now=clock())
-        except (PermissionError,ValueError,KeyError,TypeError):raise HTTPException(403,"Fresh MFA required") from None
+        except (PermissionError,ValueError,KeyError,TypeError):raise HTTPException(403,"Fresh MFA required",headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"}) from None
         return user
     return dependency
 
