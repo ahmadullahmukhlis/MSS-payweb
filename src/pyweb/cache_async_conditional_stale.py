@@ -84,3 +84,22 @@ class ConditionalStaleCache(AsyncStaleCache):
         if isawaitable(allowed):allowed=await allowed
         if allowed is not True:raise PermissionError("Refresh denied")
         return await self.conditional_refresh(key,loader,**options)
+
+
+    async def refresh_many_authorized(self,loaders,*,actor,authorize,concurrency=8,**options):
+        """Authorize the full selection before starting bounded CAS refreshes."""
+        if actor is None or not callable(authorize):raise PermissionError("Refresh denied")
+        if not isinstance(loaders,dict) or not 1<=len(loaders)<=100 or any(not callable(fn) for fn in loaders.values()):
+            raise ValueError("Invalid loader inventory")
+        if type(concurrency) is not int or not 1<=concurrency<=32:
+            raise ValueError("Invalid concurrency")
+        rows=dict(loaders)
+        self._selection(list(rows))
+        for key in rows:
+            if await _invoke(authorize,actor,key) is not True:raise PermissionError("Refresh denied")
+        limit=asyncio.Semaphore(concurrency)
+        async def refresh(key,loader):
+            async with limit:return await self.conditional_refresh(key,loader,**options)
+        async with asyncio.TaskGroup() as group:
+            tasks={key:group.create_task(refresh(key,loader)) for key,loader in rows.items()}
+        return {key:task.result() for key,task in tasks.items()}
