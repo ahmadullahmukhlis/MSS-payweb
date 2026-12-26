@@ -29,10 +29,10 @@ def composite_count_filter(statement,child,child_keys,parent_keys,*,operator="ge
     count=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate,distinct=distinct)
     return statement.where(composite_count_threshold(count,operator,value))
 
-def composite_count_between(statement,child,child_keys,parent_keys,minimum,maximum,*,predicate=None):
+def composite_count_between(statement,child,child_keys,parent_keys,minimum,maximum,*,predicate=None,distinct=None):
     if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<2**63:
         raise ValueError("Invalid count range")
-    count=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate)
+    count=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate,distinct=distinct)
     return statement.where(count.between(minimum,maximum))
 
 def composite_count_projection(statement,child,child_keys,parent_keys,*,label,predicate=None,distinct=None):
@@ -40,9 +40,9 @@ def composite_count_projection(statement,child,child_keys,parent_keys,*,label,pr
         raise ValueError("Invalid label")
     return statement.add_columns(composite_relationship_count(child,child_keys,parent_keys,predicate=predicate,distinct=distinct).label(label))
 
-def composite_count_order(statement,child,child_keys,parent_keys,*,descending=True,predicate=None):
+def composite_count_order(statement,child,child_keys,parent_keys,*,descending=True,predicate=None,distinct=None):
     if type(descending) is not bool: raise ValueError("Invalid direction")
-    expr=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate)
+    expr=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate,distinct=distinct)
     return statement.order_by(expr.desc() if descending else expr.asc())
 
 def composite_count_registry(specifications):
