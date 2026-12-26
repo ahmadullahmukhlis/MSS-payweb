@@ -207,3 +207,14 @@ def test_snapshot_metadata_files_have_separate_allocations(tmp_path,monkeypatch)
     row=check_upgrade_space(tmp_path,"backend",{"main.py":b"x"})[0]
     assert row["breakdown"]["metadata_bytes"]==7*65536
     assert row["required_bytes"]==9*65536
+
+
+def test_metadata_estimate_accounts_for_long_encoded_paths(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    short={f"file{i}.py":b"x" for i in range(5)}
+    long={("é"*120)+f"{i}.py":b"x" for i in range(5)}
+    a=check_upgrade_space(tmp_path,"backend",short)[0]
+    b=check_upgrade_space(tmp_path,"backend",long)[0]
+    assert b["breakdown"]["metadata_bytes"]>a["breakdown"]["metadata_bytes"]
