@@ -75,6 +75,12 @@ def patch_transform(instance,values,transforms,**policy):
     return prepare_patch(instance,{k:sync_call(transforms[k],v) if k in transforms else v for k,v in rows.items()},**policy)
 
 def patch_validate_batch(entries,**policy):
+    def freeze(items):
+        if isinstance(items,(str,bytes)):raise ValueError("Expected field inventory")
+        fields=tuple(islice(items,1001))
+        if len(fields)>1000:raise ValueError("Invalid field inventory")
+        return fields
+    policy={key:freeze(value) for key,value in policy.items()}
     rows=tuple(islice(entries,101))
     if len(rows)>100: raise ValueError("Batch budget exceeded")
     return tuple((instance,prepare_patch(instance,values,**policy)) for instance,values in rows)
