@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 from .upgrade_lock import serialize_apply
+from .upgrade_space import check_upgrade_space
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 
@@ -147,12 +148,13 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     if not apply or not changed:
         return result
     keep = retention_policy()
+    planned=dict(migrations)
+    if updated is not None:planned[main]=updated.encode("utf-8")
+    check_upgrade_space(root,"backend",planned,extra_backups=(main,))
     backup = create_backup(root,"backend")
     copy2(main, backup / "main.py")
     created = []
     try:
-        planned=dict(migrations)
-        if updated is not None:planned[main]=updated.encode('utf-8')
         record_upgrade_changes(backup,root,planned)
         for migration in migrations:
             # Exclusive creation protects a concurrently added custom migration.
