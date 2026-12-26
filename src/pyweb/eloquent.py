@@ -1977,3 +1977,24 @@ class EloquentModel(Model):
     def keyset_process(cls, callback, *, session=None, **options):
         from .orm_keyset_batches import keyset_process
         return keyset_process(cls, _session(session), callback, **options)
+
+    @classmethod
+    def prevent_lazy_loading(cls, *, allowed=(), max_lazy=100, max_relationship_loads=1000, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), allowed=allowed, max_lazy=max_lazy, max_relationship_loads=max_relationship_loads)
+
+    @classmethod
+    def monitor_lazy_loading(cls, *, max_lazy=100, max_relationship_loads=1000, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), prevent=False, max_lazy=max_lazy, max_relationship_loads=max_relationship_loads)
+
+    @classmethod
+    def prevent_column_refresh(cls, *, session=None):
+        from .orm_lazy_load_guard import guard_lazy_loads
+        return guard_lazy_loads(_session(session), prevent=False, prevent_column_loads=True)
+
+    def relationship_loaded(self, name):
+        state = inspect(self)
+        if name not in state.mapper.relationships:
+            raise ValueError("Unknown relationship")
+        return name not in state.unloaded
