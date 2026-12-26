@@ -1611,3 +1611,23 @@ class EloquentModel(Model):
     def patch_require_original(self, expected):
         from .orm_explicit_column_updates import patch_require_original
         return patch_require_original(self, expected)
+
+    @classmethod
+    def search_model_filter(cls, fields, term, *, session=None, **options):
+        from .orm_query_literal_search import search_model_filter
+        return search_model_filter(cls.query(session), fields, term, **options)
+
+    @classmethod
+    def search_model_clauses(cls, clauses, *, session=None, **options):
+        from .orm_query_literal_search import search_model_clauses
+        return search_model_clauses(cls.query(session), clauses, **options)
+
+    @classmethod
+    def search_clause_authorized(cls, clauses, *, actor, authorize, session=None, **options):
+        from .orm_query_literal_search import search_clause_authorized
+        return search_clause_authorized(cls.query(session), clauses, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def null_model_filters(cls, filters, *, session=None):
+        from .orm_query_null_policy import null_model_filters
+        return null_model_filters(cls.query(session), filters)
