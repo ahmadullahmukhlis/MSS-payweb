@@ -226,6 +226,26 @@ class EloquentModel(Model):
             raise ValueError("Unknown mapped column")
         return self.original_values().get(name, default)
 
+    def is_dirty(self, *names):
+        """Inspect unflushed mapped column changes."""
+        from .model_lifecycle import is_dirty
+        return is_dirty(self, *names)
+
+    def is_clean(self, *names):
+        return not self.is_dirty(*names)
+
+    def get_dirty(self):
+        """Return changed loaded attributes, omitting hidden fields."""
+        from .model_lifecycle import dirty_values
+        visible = self.attributes_to_dict()
+        return {key: value for key, value in dirty_values(self).items() if key in visible}
+
+    def get_original_attributes(self):
+        """Return known original values without issuing extra queries."""
+        from .model_lifecycle import original_values
+        visible = self.attributes_to_dict()
+        return {key: value for key, value in original_values(self).items() if key in visible}
+
     @classmethod
     def sum(cls, column, *, session=None):
         return cls.query(session).sum(cls._query_column(column))
