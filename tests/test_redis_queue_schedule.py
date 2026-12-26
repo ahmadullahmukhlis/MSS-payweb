@@ -64,7 +64,7 @@ def test_live_reschedule():
     try:
         a,b=[q.dispatch("mail",delay=60) for _ in range(2)]
         scores=pending_schedule(q,[a,b])
-        rows=[C(a,scores[a],0),C(b,scores[b],0)]
+        rows=[C(a,scores[a],scores[a]-120000),C(b,scores[b],scores[b]-120000)]
         digest=review_schedule(q,rows)["digest"]
         q.cancel(b)
         assert not apply_schedule(q,rows,digest=digest,confirmed=True)
