@@ -398,13 +398,14 @@ def apply_upgrade_retention(root,kind,backup,keep):
         return {"retention_warning":str(error)}
 
 
-def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_verified=0,max_age_hours=None):
+def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_verified=0,max_age_hours=None,min_free_bytes=None):
     """Read-only storage and health inventory; byte counts are logical file sizes."""
     import stat
     from shutil import disk_usage
     if type(verify) is not bool or type(inspect_incomplete) is not bool:raise ValueError("Invalid verification option")
     if type(min_verified) is not int or min_verified<0:raise ValueError("Minimum verified backups must be a non-negative integer")
     if max_age_hours is not None and (type(max_age_hours) is not int or max_age_hours<1):raise ValueError("Maximum backup age must be a positive integer")
+    if min_free_bytes is not None and (type(min_free_bytes) is not int or min_free_bytes<0):raise ValueError("Minimum free bytes must be a non-negative integer")
     import time
     now=time.time_ns()
     verify=verify or min_verified>0 or max_age_hours is not None
@@ -454,7 +455,16 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
             summary["maximum_age_hours"]=max_age_hours
             if newest is None or newest>max_age_hours:
                 issues.append({"kind":category,"name":None,"reason":"no-fresh-verified-backup","maximum_age_hours":max_age_hours,"newest_age_hours":newest})
-    return {"maximum_age_hours":max_age_hours,"minimum_verified":min_verified,"healthy":not issues if verify else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
+    storage=[]
+    if min_free_bytes is not None:
+        for category in summaries:
+            directory=backup_directory(root,category)
+            while not directory.exists():directory=directory.parent
+            capacity=disk_usage(directory)
+            storage.append({"kind":category,"path":str(directory),"free_bytes":capacity.free,"minimum_free_bytes":min_free_bytes})
+            if capacity.free<min_free_bytes:
+                issues.append({"kind":category,"name":None,"reason":"insufficient-free-space","required":min_free_bytes,"actual":capacity.free})
+    return {"storage_checks":storage,"minimum_free_bytes":min_free_bytes,"maximum_age_hours":max_age_hours,"minimum_verified":min_verified,"healthy":not issues if verify else None,"storage_policy_passed":not any(issue["reason"]=="insufficient-free-space" for issue in issues) if min_free_bytes is not None else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
 
 
 def inspect_interrupted_upgrade(root,kind,name):
