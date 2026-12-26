@@ -60,3 +60,30 @@ def test_restore_rejects_live_edit_after_planning(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="changed during restore planning"):
         restore_backup(tmp_path,"backend",snapshot.name,apply=True)
     assert main.read_bytes()==b"value=3"
+
+
+@pytest.mark.parametrize("external_edit",[False,True])
+def test_restore_rollback_preserves_external_edits(tmp_path,monkeypatch,external_edit):
+    from pyweb import upgrade_atomic
+    public=tmp_path/"frontend"/"public"
+    public.mkdir(parents=True)
+    (public.parent/"package.json").write_text("{}")
+    first=public/"mss-config.js"
+    second=public/"mss-workspace.js"
+    first.write_bytes(b"current config")
+    second.write_bytes(b"current workspace")
+    snapshot=create_backup(tmp_path,"frontend")
+    (snapshot/first.name).write_bytes(b"old config")
+    (snapshot/second.name).write_bytes(b"old workspace")
+    complete_backup(snapshot)
+    original=upgrade_atomic.atomic_write
+    def fail(destination,content):
+        if destination==second:
+            if external_edit:first.write_bytes(b"external edit")
+            raise OSError("injected failure")
+        return original(destination,content)
+    monkeypatch.setattr(upgrade_atomic,"atomic_write",fail)
+    with pytest.raises(ValueError if external_edit else OSError):
+        restore_backup(tmp_path,"frontend",snapshot.name,apply=True)
+    assert first.read_bytes()==(b"external edit" if external_edit else b"current config")
+    assert second.read_bytes()==b"current workspace"

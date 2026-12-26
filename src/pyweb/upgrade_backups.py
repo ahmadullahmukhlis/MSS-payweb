@@ -292,7 +292,7 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
     """Restore saved files only, never remove files or reverse database migrations."""
     import ast
     from shutil import copy2
-    from tempfile import NamedTemporaryFile
+    from .upgrade_atomic import atomic_write
     if type(apply) is not bool or type(allow_conflicts) is not bool:raise ValueError("Invalid restore mode")
     root=Path(root).resolve(strict=True)
     directory=backup_directory(root,kind)
@@ -380,15 +380,6 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
         if hashlib.sha256(saved.read_bytes()).hexdigest()!=expected_live[name]:raise ValueError("Safety snapshot differs from planned original")
     record_upgrade_changes(safety,root,planned)
     complete_backup(safety)
-    def replace(source,destination):
-        checked(destination,root)
-        temp=None
-        try:
-            with NamedTemporaryFile(dir=destination.parent,delete=False) as stream:temp=Path(stream.name)
-            copy2(source,temp)
-            temp.replace(destination)
-        finally:
-            if temp is not None:temp.unlink(missing_ok=True)
     written=[]
     try:
         for name,source,destination in plan:
@@ -396,11 +387,25 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
             if hashlib.sha256(source.read_bytes()).hexdigest()!=expected_saved[name]:raise ValueError("Snapshot changed during restore")
             checked(destination,root)
             if hashlib.sha256(destination.read_bytes()).hexdigest()!=expected_live[name]:raise ValueError("Live file changed during restore")
-            from .upgrade_atomic import atomic_write
             atomic_write(destination,planned[destination])
             written.append((name,destination))
-    except BaseException:
-        for name,destination in reversed(written):replace(safety/name,destination)
+    except BaseException as error:
+        failures=[]
+        for name,destination in reversed(written):
+            try:
+                checked(destination,root)
+                if not destination.is_file() or destination.read_bytes()!=planned[destination]:
+                    raise ValueError("Live file changed after restore write")
+                saved=safety/name
+                checked(saved,safety)
+                original=saved.read_bytes()
+                if hashlib.sha256(original).hexdigest()!=expected_live[name]:
+                    raise ValueError("Safety snapshot changed during rollback")
+                atomic_write(destination,original)
+            except (OSError,ValueError) as rollback_error:
+                failures.append(name+": "+str(rollback_error))
+        if failures:
+            raise ValueError("Restore rollback requires manual recovery; safety snapshot "+str(safety)+"; "+"; ".join(failures)) from error
         raise
     return result
 
