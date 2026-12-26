@@ -8,12 +8,14 @@ class VersionedPayloadCache:
     def get(self,key,default=None,*,migrate=None,ttl=60):
         if migrate is not None and not callable(migrate):raise ValueError("Invalid migration callback")
         value=self.cache.get(key)
-        if not isinstance(value,dict) or set(value)!={"schema","data"} or type(value["schema"]) is not int or value["schema"]<1:return default
+        if not isinstance(value,dict) or set(value)!={"schema","data"} or type(value["schema"]) is not int or not 1<=value["schema"]<=2**31-1:return default
         old=value["schema"]
         if old==self.version:return value["data"]
         if migrate is None or old>self.version:return default
         if type(ttl) is not int or not 1<=ttl<=2**31-1:raise ValueError("Invalid TTL")
-        result=migrate(old,value["data"])
+        from copy import deepcopy
+        from .orm_tools import sync_call
+        result=sync_call(migrate,old,deepcopy(value["data"]))
         self.put(key,result,ttl)
         return result
     def forget(self,key):return self.cache.forget(key)
@@ -23,7 +25,7 @@ class VersionedPayloadCache:
 
     def payload_version(self,key):
         raw=self.cache.get(key)
-        if not isinstance(raw,dict) or type(raw.get("schema")) is not int or raw["schema"]<1 or "data" not in raw:return None
+        if not isinstance(raw,dict) or set(raw)!={"schema","data"} or type(raw["schema"]) is not int or not 1<=raw["schema"]<=2**31-1:return None
         return raw["schema"]
 
     def contains(self,key):
