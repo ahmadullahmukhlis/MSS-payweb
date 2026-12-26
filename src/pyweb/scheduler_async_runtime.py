@@ -206,3 +206,78 @@ class AsyncScheduler:
         if name in self._paused or name in self._running:
             raise RuntimeError("Task is paused or running")
         self._due[name]=self.now()
+
+    def _selection(self,names):
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=1000 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid task selection")
+        if any(n not in self._tasks for n in names):raise KeyError("Unknown task")
+        return tuple(names)
+
+    def pause_many(self,names):
+        names=self._selection(names)
+        if any(n in self._running for n in names):raise RuntimeError("Task is running")
+        self._paused.update(names)
+        return names
+
+    def resume_many(self,names,*,restart=True):
+        names=self._selection(names)
+        if type(restart) is not bool:raise ValueError("Invalid restart policy")
+        selected=tuple(n for n in names if n in self._paused)
+        if restart:
+            now=self.now()
+            deadlines={n:now+self._tasks[n].interval for n in selected}
+            if any(not math.isfinite(v) or v<=now for v in deadlines.values()):raise ValueError("Invalid schedule deadline")
+            self._due.update(deadlines)
+        self._paused.difference_update(selected)
+        return selected
+
+    def unregister_many(self,names):
+        names=self._selection(names)
+        if any(n in self._running for n in names):raise RuntimeError("Task is running")
+        return {n:self.unregister(n) for n in names}
+
+    def schedule_many_now(self,names):
+        names=self._selection(names)
+        if any(n in self._running or n in self._paused for n in names):raise RuntimeError("Task unavailable")
+        now=self.now()
+        self._due.update({n:now for n in names})
+        return names
+
+    def replace_callback(self,name,callback):
+        self._selection([name])
+        if name in self._running:raise RuntimeError("Task is running")
+        old=self._tasks[name]
+        task=periodic_task(name,old.interval,callback,timeout=old.timeout)
+        self._tasks[name]=task
+        return task
+
+    def clear_results(self,names):
+        names=self._selection(names)
+        if any(n in self._running for n in names):raise RuntimeError("Task is running")
+        return {n:self._results.pop(n,None) for n in names}
+
+    def next_wakeup(self):
+        deadlines=[due for n,due in self._due.items() if n not in self._paused and n not in self._running]
+        return min(deadlines,default=None)
+
+    def time_until_due(self,name):
+        self._selection([name])
+        if name in self._paused or name in self._running:return None
+        return max(0,self._due[name]-self.now())
+
+    async def cancel_many(self,names):
+        self._bind()
+        names=self._selection(names)
+        tasks={n:self._running[n] for n in names if n in self._running}
+        if asyncio.current_task() in tasks.values():raise RuntimeError("Task cannot cancel itself")
+        for task in tasks.values():task.cancel()
+        await asyncio.gather(*tasks.values(),return_exceptions=True)
+        return tuple(tasks)
+
+    async def drain_many(self,names):
+        self._bind()
+        names=self._selection(names)
+        tasks=tuple(self._running[n] for n in names if n in self._running)
+        if asyncio.current_task() in tasks:raise RuntimeError("Task cannot drain itself")
+        await asyncio.gather(*(asyncio.shield(t) for t in tasks),return_exceptions=True)
+        return {n:self._results.get(n) for n in names}
