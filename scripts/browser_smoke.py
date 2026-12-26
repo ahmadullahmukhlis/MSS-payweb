@@ -35,6 +35,7 @@ def main():
                 metrics=page.locator('#metrics')
                 def queue_response(response):
                     return response.url.startswith(url+'/api/operations/queues?') and response.request.method=='GET'
+                storage_before=page.evaluate('JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])')
                 token_input.fill('invalid')
                 with page.expect_response(queue_response) as denied:
                     page.locator('#load').click()
@@ -57,7 +58,7 @@ def main():
                 expect(notice).to_have_text('Session cleared.')
                 expect(counts).to_be_empty()
                 expect(metrics).to_be_empty()
-                assert page.evaluate('localStorage.length === 0 && sessionStorage.length === 0')
+                assert page.evaluate('JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])')==storage_before
                 browser.close()
             print('PASS: Chromium welcome page, docs navigation, operator authorization and dashboard rendering')
         finally:
