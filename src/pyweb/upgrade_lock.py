@@ -34,6 +34,10 @@ def _check_identity(path,fd):
 
 def _ignore_lock(directory):
     """Preserve project ignore rules and append a narrowly scoped runtime rule."""
+    _ensure_ignore_rules(directory,(b"/upgrade.lock",))
+
+
+def _ensure_ignore_rules(directory,rules):
     ignore=directory/".gitignore"
     if ignore.is_symlink():raise ValueError("Refusing symlinked upgrade ignore file")
     if ignore.exists() and not ignore.is_file():raise ValueError("Invalid upgrade ignore file")
@@ -47,8 +51,8 @@ def _ignore_lock(directory):
         stream.seek(0)
         existing=stream.read(limit+1)
         if len(existing)>limit:raise ValueError("Upgrade ignore file exceeds size limit")
-        if existing.splitlines() and existing.splitlines()[-1]==b"/upgrade.lock":return
-        suffix=(b"\n" if existing and not existing.endswith(b"\n") else b"")+b"/upgrade.lock\n"
+        if tuple(existing.splitlines()[-len(rules):])==rules:return
+        suffix=(b"\n" if existing and not existing.endswith(b"\n") else b"")+b"\n".join(rules)+b"\n"
         if len(existing)+len(suffix)>limit:raise ValueError("Upgrade ignore file exceeds size limit")
         _check_identity(ignore,stream.fileno())
         stream.write(suffix)
