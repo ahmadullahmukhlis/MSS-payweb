@@ -224,7 +224,10 @@ def _is_pinned(snapshot):
     marker=_pin_path(snapshot)
     if _redirected(marker) or (marker.exists() and not marker.is_file()):
         raise ValueError("Invalid backup pin marker")
-    return marker.is_file()
+    if not marker.exists():return False
+    with marker.open("rb") as stream:
+        if stream.read(4) not in (b"1\n",b"1\r\n"):raise ValueError("Invalid backup pin marker")
+    return True
 
 @serialize_apply
 def set_backup_pin(root,kind,name,*,pinned=True,apply=False):
@@ -239,7 +242,11 @@ def set_backup_pin(root,kind,name,*,pinned=True,apply=False):
     if apply and current!=pinned:
         marker=_pin_path(snapshot)
         if pinned:
-            with marker.open("x",encoding="utf-8") as stream:stream.write("1\n")
+            import os
+            with marker.open("xb") as stream:
+                stream.write(b"1\n")
+                stream.flush()
+                os.fsync(stream.fileno())
         else:
             marker.unlink()
     return {"name":name,"pinned":pinned if apply else current,"changed":current!=pinned}
