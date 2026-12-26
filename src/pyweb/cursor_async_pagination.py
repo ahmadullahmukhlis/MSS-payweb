@@ -1,5 +1,6 @@
 """Signed async ORM keyset pagination using scoped queries."""
 import hashlib
+import hmac
 import json
 from inspect import isawaitable
 from sqlalchemy import inspect, select
@@ -21,6 +22,40 @@ class AsyncCursorPaginator:
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid lifetime")
         self.ttl=ttl
 
+    @staticmethod
+    def _hidden(model):
+        return set(getattr(model,"__hidden__",()))|{"password_hash","digest","secret"}
+
+    def sort_fields(self,model,order):
+        """Validate public keyset fields and return the effective sort order."""
+        if not isinstance(model,type) or not issubclass(model,Model):raise TypeError("Expected model")
+        mapper=inspect(model)
+        if len(mapper.primary_key)!=1:raise ValueError("Single integer primary key required")
+        pk=mapper.get_property_by_column(mapper.primary_key[0]).key
+        if not isinstance(order,(tuple,list)) or not 1<=len(order)<=8:raise ValueError("Invalid order")
+        names=[];directions=[]
+        def add(name,direction):
+            if not isinstance(name,str) or name in names or name not in mapper.column_attrs or name in self._hidden(model) or direction not in ("asc","desc"):
+                raise ValueError("Invalid or hidden sort field")
+            prop=mapper.column_attrs[name]
+            if len(prop.columns)!=1 or prop.columns[0].nullable or prop.columns[0].type.python_type is not int:
+                raise ValueError("Non-null integer sort field required")
+            names.append(name);directions.append(direction)
+        for row in order:
+            if not isinstance(row,(tuple,list)) or len(row)!=2:raise ValueError("Invalid order entry")
+            add(*row)
+        if pk not in names:add(pk,directions[-1])
+        elif names[-1]!=pk:raise ValueError("Primary key must be last")
+        return tuple(zip(names,directions))
+
+    def projection_fields(self,model,fields):
+        if not isinstance(model,type) or not issubclass(model,Model):raise TypeError("Expected model")
+        mapper=inspect(model)
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(v,str) or v not in mapper.column_attrs for v in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid projection")
+        if set(fields)&self._hidden(model):raise ValueError("Hidden projection field")
+        return tuple(fields)
+
     async def page(self,model,session,*filters,scope,order,per_page=20,cursor=None,project=None):
         if not isinstance(model,type) or not issubclass(model,Model):
             raise TypeError("Expected model")
@@ -31,25 +66,12 @@ class AsyncCursorPaginator:
         if project is not None and not callable(project):raise TypeError("Expected projection")
         filters=tuple(predicate(f) for f in filters)
         mapper=inspect(model)
-        if len(mapper.primary_key)!=1:raise ValueError("Single integer primary key required")
-        pk=mapper.get_property_by_column(mapper.primary_key[0]).key
-        if not isinstance(order,(tuple,list)) or not 1<=len(order)<=8:raise ValueError("Invalid order")
-        names=[]; directions=[]; columns=[]
-        def add(name,direction):
-            if not isinstance(name,str) or name in names or name not in mapper.column_attrs or direction not in ("asc","desc"):
-                raise ValueError("Invalid sort field")
-            prop=mapper.column_attrs[name]
-            if len(prop.columns)!=1 or prop.columns[0].nullable or prop.columns[0].type.python_type is not int:
-                raise ValueError("Non-null integer sort field required")
-            names.append(name);directions.append(direction);columns.append(prop.columns[0])
-        for row in order:
-            if not isinstance(row,(tuple,list)) or len(row)!=2:raise ValueError("Invalid order entry")
-            add(*row)
-        if pk not in names:add(pk,directions[-1])
-        elif names[-1]!=pk:raise ValueError("Primary key must be last")
-        binding=hashlib.sha256(json.dumps([model.__module__,model.__qualname__,
+        sort=self.sort_fields(model,order)
+        names,directions=map(list,zip(*sort))
+        columns=[mapper.column_attrs[name].columns[0] for name in names]
+        binding=hmac.new(self.signer.key,json.dumps([model.__module__,model.__qualname__,
             mapper.local_table.fullname,scope,list(zip(names,directions)),per_page],
-            separators=(",",":")).encode()).hexdigest()
+            separators=(",",":")).encode(),hashlib.sha256).hexdigest()
         def checked(values):
             if not isinstance(values,list) or len(values)!=len(names) or any(type(v) is not int or not -(2**63)<=v<2**63 for v in values):
                 raise ValueError("Invalid cursor position")
@@ -57,7 +79,7 @@ class AsyncCursorPaginator:
         backward=False;position=None
         if cursor is not None:
             if not isinstance(cursor,str) or not 1<=len(cursor)<=4096:raise ValueError("Invalid cursor")
-            value=self.signer.verify_for("async-sorted-cursor-v1",cursor)
+            value=self.signer.verify_for("async-sorted-cursor-v2",cursor)
             if not isinstance(value,list) or len(value)!=3 or value[0]!=binding or type(value[1]) is not bool:
                 raise ValueError("Cursor scope mismatch")
             backward=value[1];position=checked(value[2])
@@ -68,7 +90,7 @@ class AsyncCursorPaginator:
         more=len(rows)>per_page;rows=rows[:per_page]
         if backward:rows.reverse()
         def token(row,reverse):
-            return self.signer.sign_for("async-sorted-cursor-v1",
+            return self.signer.sign_for("async-sorted-cursor-v2",
                 [binding,reverse,checked([getattr(row,n) for n in names])],ttl=self.ttl)
         next_cursor=token(rows[-1],False) if rows and (more if not backward else cursor is not None) else None
         previous_cursor=token(rows[0],True) if rows and (more if backward else cursor is not None) else None
@@ -80,7 +102,7 @@ class AsyncCursorPaginator:
 
     def _position(self,cursor,backward):
         if not isinstance(cursor,str) or not 1<=len(cursor)<=4096:raise ValueError("Invalid cursor")
-        payload=self.signer.verify_for("async-sorted-cursor-v1",cursor)
+        payload=self.signer.verify_for("async-sorted-cursor-v2",cursor)
         if not isinstance(payload,list) or len(payload)!=3 or payload[1] is not backward:
             raise ValueError("Cursor direction mismatch")
         position=payload[2]
@@ -131,12 +153,7 @@ class AsyncCursorPaginator:
         return await self.page(model,session,*filters,project=lambda row:getattr(row,name),**options)
 
     async def project_fields(self,model,session,*filters,fields,**options):
-        mapper=inspect(model)
-        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(v,str) or v not in mapper.column_attrs for v in fields) or len(set(fields))!=len(fields):
-            raise ValueError("Invalid projection")
-        fields=tuple(fields)
-        if set(fields)&(set(getattr(model,"__hidden__",()))|{"password_hash","digest","secret"}):
-            raise ValueError("Hidden projection field")
+        fields=self.projection_fields(model,fields)
         return await self.page(model,session,*filters,project=lambda row:{k:getattr(row,k) for k in fields},**options)
 
     async def first_item(self,model,session,*filters,scope,order,project=None):
@@ -152,3 +169,52 @@ class AsyncCursorPaginator:
         if isawaitable(allowed):allowed=await allowed
         if allowed is not True:raise PermissionError("Cursor query denied")
         return await self.page(model,session,*filters,scope=scope,**options)
+
+    async def _authorize_projection(self,model,actor,authorize,scope,order,fields):
+        if actor is None or not callable(authorize):raise PermissionError("Cursor projection denied")
+        fields=self.projection_fields(model,fields)
+        sort=self.sort_fields(model,order)
+        for action,names in (("sort",tuple(n for n,_ in sort)),("read",fields)):
+            for name in names:
+                allowed=authorize(actor,scope,model,action,name)
+                if isawaitable(allowed):allowed=await allowed
+                if allowed is not True:raise PermissionError("Cursor projection denied")
+        return sort,fields
+
+    async def authorized_projection(self,model,session,*filters,actor,authorize,scope,order,fields,**options):
+        self.sort_fields(model,order)
+        order=tuple(tuple(row) for row in order)
+        _,fields=await self._authorize_projection(model,actor,authorize,scope,order,fields)
+        return await self.project_fields(model,session,*filters,scope=scope,order=order,fields=fields,**options)
+
+    async def projected_pages(self,model,session,*filters,fields,**options):
+        from contextlib import aclosing
+        fields=self.projection_fields(model,fields)
+        async with aclosing(self.pages(model,session,*filters,project=lambda row:{k:getattr(row,k) for k in fields},**options)) as pages:
+            async for page in pages:yield page
+
+    async def projected_collect(self,model,session,*filters,fields,**options):
+        fields=self.projection_fields(model,fields)
+        return await self.collect(model,session,*filters,project=lambda row:{k:getattr(row,k) for k in fields},**options)
+
+    async def authorized_projected_pages(self,model,session,*filters,actor,authorize,scope,order,fields,per_page=20,cursor=None,maximum_pages=100,backward=False):
+        if type(backward) is not bool or type(maximum_pages) is not int or not 1<=maximum_pages<=1000:
+            raise ValueError("Invalid page budget")
+        if backward and cursor is None:raise ValueError("Backward traversal requires a previous cursor")
+        order=tuple(tuple(row) for row in order) if isinstance(order,(list,tuple)) else order
+        self.sort_fields(model,order);fields=self.projection_fields(model,fields)
+        seen=set()
+        if cursor is not None:seen.add(self._position(cursor,backward))
+        key="previous_cursor" if backward else "next_cursor"
+        for _ in range(maximum_pages):
+            # Recheck policy on every page, not just the initial admission.
+            page=await self.authorized_projection(model,session,*filters,actor=actor,authorize=authorize,scope=scope,order=order,fields=fields,per_page=per_page,cursor=cursor)
+            following=page[key]
+            if following is not None:
+                position=self._position(following,backward)
+                if position in seen:raise RuntimeError("Cursor did not progress")
+                seen.add(position)
+            yield page
+            if following is None:return
+            cursor=following
+        raise ValueError("Page budget exceeded")
