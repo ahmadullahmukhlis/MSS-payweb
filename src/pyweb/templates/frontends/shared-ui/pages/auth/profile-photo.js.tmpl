@@ -5,28 +5,49 @@ export function profilePhoto(getToken){
  const host=el('section');host.className='mss-profile-photo-settings';
  const title=el('h3','Profile photo'),preview=el('img'),status=el('p');status.setAttribute('role','status');
  preview.alt='Current profile photo';preview.width=96;preview.height=96;preview.hidden=true;
- const cropper=el('mss-profile-image');let url=null,epoch=0,busy=false;
- const call=(method,path='',blob)=>{const token=getToken();const headers=requestHeaders(undefined,token);if(method!=='GET'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));if(blob)headers.set('Content-Type',blob.type);return fetch('/api/account/photo'+path,{method,headers,body:blob,cache:'no-store',redirect:'error'});};
+ const cropper=el('mss-profile-image');let url=null,epoch=0,busy=false,ready=false,etag=null,maxBytes=0,controller=null;
+ const validTag=value=>typeof value==='string'&&/^"[0-9a-f]{64}"$/.test(value);
+ const call=(method,path='',blob,conditional={},signal)=>{const token=getToken();const headers=requestHeaders(undefined,token);if(method!=='GET'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));if(blob)headers.set('Content-Type',blob.type);for(const [name,value] of Object.entries(conditional))headers.set(name,value);return fetch('/api/account/photo'+path,{method,headers,body:blob,signal,credentials:'same-origin',cache:'no-store',redirect:'error'});};
  function clear(){if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;}
+ function controls(){remove.disabled=busy||!ready||!etag;refresh.disabled=busy;cropper.inert=busy||!ready;host.setAttribute('aria-busy',String(busy));}
  async function load(){
-  const generation=++epoch;
+  const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  ready=false;controls();
   try{
-   const result=await unwrapResponse(await call('GET','/status'));
+   const response=await call('GET','/status',undefined,{},signal);
+   const result=await unwrapResponse(response);
    if(generation!==epoch||!host.isConnected)return;
-   clear();remove.disabled=!result.present;
-   if(result.present){const response=await call('GET');if(!response.ok)throw Error('Unable to retrieve profile photo');const blob=await response.blob();if(generation!==epoch||!host.isConnected)return;url=URL.createObjectURL(blob);preview.src=url;preview.hidden=false;}
-   status.textContent=result.present?'Profile photo saved':'No profile photo';
-  }catch(error){if(generation===epoch){status.textContent=error.status===404?'Profile photos are not enabled':error.message;remove.disabled=true;}}
+   const tag=response.headers.get('ETag');
+   if(typeof result.present!=='boolean'||(result.present&&!validTag(tag))||!Number.isSafeInteger(result.max_bytes)||result.max_bytes<1)throw Error('Invalid profile photo status');
+   let blob=null;
+   if(result.present){
+    const image=await call('GET','',undefined,{'If-Match':tag},signal);
+    if(!image.ok)await unwrapResponse(image);
+    if(image.headers.get('ETag')!==tag||image.headers.get('Content-Type')?.split(';')[0]!=='image/png')throw Error('Profile photo changed; refresh to retry');
+    blob=await image.blob();
+   }
+   if(generation!==epoch||!host.isConnected)return;
+   clear();etag=result.present?tag:null;maxBytes=result.max_bytes;
+   if(blob){url=URL.createObjectURL(blob);preview.src=url;preview.hidden=false;}
+   ready=true;status.textContent=result.present?'Profile photo saved':'No profile photo';
+  }catch(error){if(generation===epoch&&host.isConnected&&error.name!=='AbortError'){status.textContent=error.status===404?'Profile photos are not enabled':error.message;}}
+  finally{if(generation===epoch)controls();}
  }
  async function mutate(fn){
-  if(busy||!host.isConnected)return;busy=true;remove.disabled=true;status.textContent='Saving…';
-  try{await fn();if(host.isConnected){await load();host.dispatchEvent(new CustomEvent('mss-profile-photo-changed',{bubbles:true}));}}catch(error){status.textContent=error.message;remove.disabled=preview.hidden;}finally{busy=false;}
+  if(busy||!ready||!host.isConnected)return;busy=true;controls();status.textContent='Saving…';
+  try{await fn();if(host.isConnected){await load();host.dispatchEvent(new CustomEvent('mss-profile-photo-changed',{bubbles:true}));}}
+  catch(error){if(host.isConnected){if(error.status===412){await load();status.textContent='Photo changed in another session. Review the current photo and retry.';}else status.textContent=error.message;}}
+  finally{busy=false;controls();}
  }
- const remove=action('Remove photo',()=>{if(window.confirm('Remove your profile photo?'))mutate(async()=>{await unwrapResponse(await call('DELETE'));});});remove.disabled=true;
- cropper.addEventListener('mss-image',event=>{const blob=event.detail;if(!(blob instanceof Blob))return;mutate(async()=>{await unwrapResponse(await call('PUT','',blob));});});
- host.append(title,preview,cropper,remove,status);
- host.addEventListener('mss-photo-refresh',load);
- const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;clear();observer.disconnect();}});
+ const remove=action('Remove photo',()=>{if(etag&&window.confirm('Remove your profile photo?'))mutate(async()=>{await unwrapResponse(await call('DELETE','',undefined,{'If-Match':etag}));});});
+ const refresh=action('Refresh photo',()=>{if(!busy)load();});
+ cropper.addEventListener('mss-image',event=>{const blob=event.detail;if(!(blob instanceof Blob)||!ready||busy)return;
+  if(blob.size===0||blob.size>maxBytes||!['image/png','image/jpeg','image/webp'].includes(blob.type)){status.textContent='Invalid image type or size';return;}
+  mutate(async()=>{await unwrapResponse(await call('PUT','',blob,etag?{'If-Match':etag}:{'If-None-Match':'*'}));});
+ });
+ host.append(title,preview,cropper,remove,refresh,status);controls();
+ host.addEventListener('mss-photo-refresh',()=>{if(!busy)load();});
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();clear();observer.disconnect();}});
  queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
  return host;
 }
