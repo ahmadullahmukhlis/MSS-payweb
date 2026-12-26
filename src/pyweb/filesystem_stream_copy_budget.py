@@ -207,3 +207,31 @@ def resume_authorized_publish(prefix,suffix,target,contract,*,prefix_digest,acto
     from .orm_tools import sync_call
     if actor is None or not callable(authorize) or sync_call(authorize,actor,target) is not True:raise PermissionError("Resume denied")
     return resume_publish(prefix,suffix,target,contract,prefix_digest=prefix_digest,exclusive=exclusive)
+
+
+async def copy_async_stream(source,destination,*,maximum=10485760,chunk_size=65536,max_chunks=100000):
+    """Copy awaitable binary streams, supporting short writes and bounded reads.
+
+    The caller owns stream lifetimes and must discard partial output on failure.
+    """
+    import hashlib
+    if type(maximum) is not int or maximum<0 or type(chunk_size) is not int or not 1<=chunk_size<=1048576 or type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+        raise ValueError("Invalid limits")
+    digest=hashlib.sha256()
+    total=chunks=0
+    while True:
+        requested=min(chunk_size,maximum-total+1)
+        data=await source.read(requested)
+        if not isinstance(data,bytes):raise TypeError("Expected binary stream")
+        if not data:return {"bytes_written":total,"chunks":chunks,"sha256":digest.hexdigest()}
+        if len(data)>requested or total+len(data)>maximum or chunks>=max_chunks:
+            raise ValueError("Copy exceeds limit")
+        offset=0
+        while offset<len(data):
+            written=await destination.write(data[offset:])
+            if type(written) is not int or not 1<=written<=len(data)-offset:
+                raise OSError("Incomplete write")
+            digest.update(data[offset:offset+written])
+            offset+=written
+        total+=offset
+        chunks+=1
