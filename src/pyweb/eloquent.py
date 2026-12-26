@@ -1302,3 +1302,48 @@ class EloquentModel(Model):
     def scalar_require_one(cls, field, *, session=None):
         from .orm_query_scalar_subquery import scalar_require_one
         return scalar_require_one(cls.query(session), field)
+
+    @classmethod
+    def savepoint(cls, *, session=None):
+        from .orm_query_savepoint import savepoint
+        return savepoint(_session(session))
+
+    @classmethod
+    def savepoint_checked(cls, operation, *, session=None):
+        from .orm_query_savepoint import savepoint_checked
+        return savepoint_checked(_session(session), operation)
+
+    @classmethod
+    def savepoint_attempt(cls, operation, *, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_attempt
+        return savepoint_attempt(_session(session), operation, recover=recover)
+
+    @classmethod
+    def savepoint_batch(cls, operations, *, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_batch
+        return savepoint_batch(_session(session), operations, maximum=maximum, recover=recover)
+
+    @classmethod
+    def savepoint_retry_failed(cls, operations, results, *, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_retry_failed
+        return savepoint_retry_failed(_session(session), operations, results, maximum=maximum, recover=recover)
+
+    @classmethod
+    def savepoint_authorized_batch(cls, operations, *, actor, authorize, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_authorized_batch
+        return savepoint_authorized_batch(_session(session), operations, actor=actor, authorize=authorize, maximum=maximum, recover=recover)
+
+    @classmethod
+    def optimistic_version(cls, identity, *, version_field='version', session=None):
+        from .orm_optimistic_update import optimistic_version
+        return optimistic_version(_session(session), cls, identity, version_field=version_field)
+
+    @classmethod
+    def optimistic_matches(cls, identity, expected_version, *, session=None, **options):
+        from .orm_optimistic_update import optimistic_matches
+        return optimistic_matches(_session(session), cls, identity, expected_version, **options)
+
+    @classmethod
+    def optimistic_require_version(cls, identity, expected_version, *, session=None, **options):
+        from .orm_optimistic_update import optimistic_require_version
+        return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
