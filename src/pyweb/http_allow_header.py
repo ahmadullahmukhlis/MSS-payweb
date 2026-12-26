@@ -146,12 +146,12 @@ def allow_inventory_policy(expected):
     if not isinstance(expected,dict) or len(expected)>1000 or any(not isinstance(k,str) or not k.startswith('/') for k in expected):raise ValueError('Invalid routes')
     return {k:allow_header(v) for k,v in expected.items()}
 
-def allow_inventory_diff(routes,expected):
-    a=allow_inventory_policy(expected);b=allow_route_inventory(routes)
+def allow_inventory_diff(routes,expected,*,include_mounts=False):
+    a=allow_inventory_policy(expected);b=allow_route_inventory(routes,include_mounts=include_mounts)
     return {'missing':tuple(sorted(a.keys()-b.keys())),'unexpected':tuple(sorted(b.keys()-a.keys())),'changed':{k:allow_difference(a[k],b[k]) for k in a.keys()&b.keys() if a[k]!=b[k]}}
 
-def allow_inventory_require(routes,expected):
-    row=allow_inventory_diff(routes,expected)
+def allow_inventory_require(routes,expected,*,include_mounts=False):
+    row=allow_inventory_diff(routes,expected,include_mounts=include_mounts)
     if any(row.values()):raise RuntimeError('Route method contract mismatch')
     return True
 
@@ -181,6 +181,6 @@ def allow_route_forbid_methods(routes,path,methods):
     if allow_intersection(rows[path],allow_header(methods)):raise ValueError('Forbidden method')
     return True
 
-def allow_route_release_report(routes,expected):
-    row=allow_inventory_diff(routes,expected)
+def allow_route_release_report(routes,expected,*,include_mounts=False):
+    row=allow_inventory_diff(routes,expected,include_mounts=include_mounts)
     return {'ready':not any(row.values()),**row}
