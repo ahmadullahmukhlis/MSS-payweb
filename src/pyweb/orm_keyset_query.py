@@ -1,9 +1,10 @@
 from sqlalchemy import and_,or_
 
 def apply_keyset(statement, columns, position, *, descending=False, limit=50):
-    columns=tuple(columns)
-    position=tuple(position)
-    if not columns or len(columns)!=len(position) or any(v is None for v in position) or type(descending) is not bool or type(limit) is not int or not 1<=limit<=1000:
+    from itertools import islice
+    columns=tuple(islice(columns,17))
+    position=tuple(islice(position,17))
+    if not 1<=len(columns)<=16 or len(columns)!=len(position) or any(v is None for v in position) or type(descending) is not bool or type(limit) is not int or not 1<=limit<=1000:
         raise ValueError("Invalid keyset")
     terms=[]
     for i,column in enumerate(columns):
@@ -12,13 +13,15 @@ def apply_keyset(statement, columns, position, *, descending=False, limit=50):
     return statement.where(or_(*terms)).order_by(None).order_by(*(c.desc() if descending else c.asc() for c in columns)).limit(limit)
 
 def keyset_order(columns,directions):
-    columns=tuple(columns);directions=tuple(directions)
+    from itertools import islice
+    columns=tuple(islice(columns,17));directions=tuple(islice(directions,17))
     if not 1<=len(columns)<=16 or len(columns)!=len(directions) or any(v not in ("asc","desc") for v in directions):raise ValueError("Invalid order")
     if len({c.key for c in columns})!=len(columns):raise ValueError("Duplicate sort column")
     return tuple(zip(columns,directions))
 
 def keyset_position(order,position):
-    position=tuple(position)
+    from itertools import islice
+    position=tuple(islice(position,17))
     if len(position)!=len(order) or any(v is None for v in position):raise ValueError("Invalid cursor position")
     return position
 
@@ -51,7 +54,7 @@ def keyset_row_position(record,order):
 
 def keyset_read_page(session,statement,columns,directions,*,position=None,limit=50,backward=False):
     order=keyset_order(columns,directions)
-    rows=[dict(r) for r in session.execute(keyset_statement(statement,columns,directions,position=position,limit=limit,backward=backward)).mappings()]
+    rows=[dict(r) for r in session.execute(keyset_statement(statement,tuple(c for c,d in order),tuple(d for c,d in order),position=position,limit=limit,backward=backward)).mappings()]
     more=len(rows)>limit;rows=rows[:limit]
     if backward:rows.reverse()
     return {"data":rows,"has_more":more,"first":keyset_row_position(rows[0],order) if rows else None,"last":keyset_row_position(rows[-1],order) if rows else None}
