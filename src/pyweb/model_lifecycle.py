@@ -79,13 +79,18 @@ def fresh(instance, session):
 def replicate(instance, *, allowed, overrides=None):
     mapper = inspect(type(instance))
     protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key} | {"deleted_at", "created_at", "updated_at"}
-    names = set(allowed)
+    from copy import deepcopy
+    from itertools import islice
+    if isinstance(allowed,(str,bytes)):raise ValueError("Invalid replication fields")
+    names=tuple(islice(allowed,101))
+    if len(names)>100 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid replication fields")
+    names=set(names)
     if names & protected:
         raise ValueError("Cannot copy identity or lifecycle fields")
     values = {name: getattr(instance, name) for name in names if column(type(instance), name) is not None}
     _fields(type(instance), overrides or {}, names)
     values.update(overrides or {})
-    return type(instance)(**values)
+    return type(instance)(**deepcopy(values))
 
 
 def _lookup(model, session, match, allowed):
