@@ -1862,3 +1862,43 @@ class EloquentModel(Model):
         from .orm_composite_identity import identity_for_model
         key = identity_for_model(cls).key(attributes)
         return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
+
+    @classmethod
+    def conditional_counts(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_counts
+        return conditional_counts(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_metrics(cls, metrics, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_metrics
+        return conditional_metrics(cls.query(session), metrics)
+
+    @classmethod
+    def conditional_sums(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_sums
+        return conditional_sums(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_averages(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_averages
+        return conditional_averages(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_non_null_counts(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_non_null_counts
+        return conditional_non_null_counts(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_ranges(cls, field, condition, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_ranges
+        return conditional_ranges(cls.query(session), field, condition)
+
+    @classmethod
+    def conditional_percentages(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_percentages
+        return conditional_percentages(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_count_gate(cls, conditions, minimums, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_count_gate
+        return conditional_count_gate(cls.query(session), conditions, minimums)
