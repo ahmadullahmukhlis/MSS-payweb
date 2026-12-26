@@ -153,3 +153,18 @@ def public_projection_authorized(query,names,*,actor,authorize,required=(),limit
     fields=public_column_selection(query,names,required=required)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in fields):raise PermissionError("Column denied")
     return projection_rows(query,fields,limit=limit)
+
+
+async def public_projection_async_authorized(query,names,*,actor,authorize,required=(),limit=1000):
+    """Authorize all public projected fields before issuing asynchronous SQL."""
+    from inspect import isawaitable
+    from .orm_async_query import AsyncQuery
+    if not isinstance(query,AsyncQuery):raise TypeError("Expected AsyncQuery")
+    if type(limit) is not int or not 1<=limit<=10000:raise ValueError("Invalid row limit")
+    fields=public_column_selection(query,names,required=required)
+    if actor is None or not callable(authorize):raise PermissionError("Column denied")
+    for key in fields:
+        decision=authorize(actor,key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Column denied")
+    return await query.select_fields(*fields,maximum=limit)
