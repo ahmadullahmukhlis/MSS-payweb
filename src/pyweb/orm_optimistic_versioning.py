@@ -41,12 +41,13 @@ def versioned_require(session,model,identity,version,contract):
     return version
 
 def versioned_batch_inventory(rows,contract):
+    from copy import deepcopy
     rows=tuple(islice(rows,1001));seen=set()
     if len(rows)>1000:raise ValueError("Batch exceeds budget")
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={"identity","version","changes"} or row["identity"] in seen or type(row["version"]) is not int or not isinstance(row["changes"],dict) or not row["changes"] or not row["changes"].keys()<=set(contract["allowed"]):raise ValueError("Invalid update row")
+        if not isinstance(row,dict) or set(row)!={"identity","version","changes"} or row["identity"] is None or row["identity"] in seen or type(row["version"]) is not int or not 0<=row["version"]<2**31-1 or not isinstance(row["changes"],dict) or not row["changes"] or not row["changes"].keys()<=set(contract["allowed"]):raise ValueError("Invalid update row")
         seen.add(row["identity"])
-    return rows
+    return deepcopy(rows)
 
 def versioned_batch_apply(session,model,rows,contract):
     contract=versioned_update_contract(model,**contract);rows=versioned_batch_inventory(rows,contract)
@@ -64,8 +65,10 @@ def versioned_batch_transaction(db,model,rows,contract):
 
 def versioned_batch_authorized(session,model,rows,contract,*,actor,authorize):
     from .orm_tools import sync_call
+    from copy import deepcopy
+    contract=versioned_update_contract(model,**contract)
     rows=versioned_batch_inventory(rows,contract)
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["identity"],dict(r["changes"])) is not True for r in rows):raise PermissionError("Update denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,r["identity"],deepcopy(r["changes"])) is not True for r in rows):raise PermissionError("Update denied")
     return versioned_batch_apply(session,model,rows,contract)
 
 def versioned_batch_report(session,model,rows,contract):
