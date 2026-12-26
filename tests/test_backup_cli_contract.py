@@ -25,3 +25,11 @@ def test_backup_cli_round_trip(tmp_path):
     assert restored.returncode==0,restored.stderr
     assert "Safety backup:" in restored.stdout
     assert live.read_text()=="value=1\n"
+
+
+def test_upgrade_space_option_help(tmp_path):
+    for command in ("frontend:update","backend:update"):
+        result=invoke(tmp_path,command,"--help")
+        assert result.returncode==0,result.stderr
+        assert "--estimate-space" in result.stdout
+        assert not (tmp_path/".mss").exists()

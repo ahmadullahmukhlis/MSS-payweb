@@ -113,7 +113,7 @@ def main(argv=None):
     output.add_argument('--table',action='store_true',help='Display a formatted readiness report')
     output.add_argument('--json',action='store_true',help='Print structured readiness findings')
     p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
-    p=sub.add_parser('backend:update',help='Preview or install account backend integrations');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backend:update',help='Preview or install account backend integrations');p.add_argument('--apply',action='store_true');p.add_argument('--estimate-space',action='store_true',help='Show estimated disk requirements before applying')
     p.add_argument('--account-services',action='store_true',help='Install authenticated access and account security APIs')
     p.add_argument('--teams',action='store_true',help='Install opt-in team environment integration')
     p.add_argument('--profile-photos',action='store_true',help='Install opt-in profile photo integration and migration')
@@ -132,7 +132,7 @@ def main(argv=None):
     p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true');p.add_argument('--strict',action='store_true');p.add_argument('--inspect-incomplete',action='store_true');p.add_argument('--min-verified',type=int,default=0,help='Require this many checksum-verified backups per selected kind');p.add_argument('--max-age-hours',type=int,help='Require a verified backup no older than this many hours per selected kind');p.add_argument('--min-free-bytes',type=int,help='Require minimum available bytes on selected backup filesystems');p.add_argument('--max-backup-bytes',type=int,help='Limit total logical bytes across selected snapshots')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
-    p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true');p.add_argument('--estimate-space',action='store_true',help='Show estimated disk requirements before applying')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     p=sub.add_parser('frontend:register',help='Register a generated resource in frontend navigation');p.add_argument('slug');p.add_argument('--label')
     for kind in [*GENERATORS,'migration','test']:
@@ -381,9 +381,15 @@ def main(argv=None):
             print('Review the database schema separately before running migrate.')
         elif cmd=='backend:update':
             from .backend_update import update_backend
-            result=update_backend(Path.cwd(),apply=args.apply,account_services=args.account_services,teams=args.teams,profile_photos=args.profile_photos,personal_tokens=args.personal_tokens)
+            result=update_backend(Path.cwd(),apply=args.apply,account_services=args.account_services,teams=args.teams,profile_photos=args.profile_photos,personal_tokens=args.personal_tokens,estimate_space=args.estimate_space)
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed files")
+            if args.estimate_space:
+                for row in result.get('disk_space',[]):
+                    print('Disk capacity:',row['path'])
+                    print('Required bytes:',row['required_bytes'],'Free bytes:',row['free_bytes'],'Headroom bytes:',row['headroom_bytes'])
+                    print('Breakdown:',', '.join(f'{key}={value}' for key,value in row['breakdown'].items()))
+                if not result.get('disk_space'): print('No upgrade storage required.')
             if result['backup']: print('Backup:',result['backup'])
             if result.get('pruned'): print('Old backups removed:',len(result['pruned']))
             if result.get('retention_warning'): print('Backup cleanup warning:',result['retention_warning'])
@@ -464,9 +470,15 @@ def main(argv=None):
             print(f'{len(paths)} backups '+('removed' if args.apply else 'eligible for removal; repeat with --apply'))
         elif cmd=='frontend:update':
             from .frontend_update import update_frontend
-            result=update_frontend(Path.cwd(),apply=args.apply)
+            result=update_frontend(Path.cwd(),apply=args.apply,estimate_space=args.estimate_space)
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed assets")
+            if args.estimate_space:
+                for row in result.get('disk_space',[]):
+                    print('Disk capacity:',row['path'])
+                    print('Required bytes:',row['required_bytes'],'Free bytes:',row['free_bytes'],'Headroom bytes:',row['headroom_bytes'])
+                    print('Breakdown:',', '.join(f'{key}={value}' for key,value in row['breakdown'].items()))
+                if not result.get('disk_space'): print('No upgrade storage required.')
             if result['backup']: print('Backup:',result['backup'])
             if result.get('pruned'): print('Old backups removed:',len(result['pruned']))
             if result.get('retention_warning'): print('Backup cleanup warning:',result['retention_warning'])

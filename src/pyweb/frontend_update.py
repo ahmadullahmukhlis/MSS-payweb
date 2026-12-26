@@ -13,7 +13,7 @@ from .template_loader import template_files
 
 
 @serialize_apply
-def update_frontend(root, *, apply=False, missing_only=False):
+def update_frontend(root, *, apply=False, missing_only=False, estimate_space=False):
     if type(missing_only) is not bool:
         raise ValueError("Invalid repair policy")
     root = Path(root).resolve(strict=True)
@@ -93,11 +93,11 @@ def update_frontend(root, *, apply=False, missing_only=False):
         changed[name] = content
         destinations[name] = destination
     result = {"changed": list(changed), "backup": None}
-    if not apply or not changed:
-        return result
-    keep = None if missing_only else retention_policy()
+    if not changed:return result
     planned={destinations[name]:content for name,content in changed.items()}
-    check_upgrade_space(root,"frontend",planned)
+    if apply or estimate_space:result["disk_space"]=check_upgrade_space(root,"frontend",planned)
+    if not apply:return result
+    keep = None if missing_only else retention_policy()
     backup = create_backup(root,"frontend")
     result["backup"] = str(backup)
     written = []
