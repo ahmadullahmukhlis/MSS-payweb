@@ -40,9 +40,9 @@ def record_upgrade_changes(backup,root,changes):
     import json,hashlib,os
     root=Path(root).resolve(strict=True)
     backup=Path(backup)
-    if backup.is_symlink() or not backup.is_dir():raise ValueError("Invalid snapshot directory")
+    if _redirected(backup) or not backup.is_dir():raise ValueError("Invalid snapshot directory")
     if not any(backup.parent==backup_directory(root,kind) and re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",backup.name) for kind in KINDS):raise ValueError("Invalid managed snapshot location")
-    if (backup/".mss-complete").exists() or (backup/".mss-complete").is_symlink():raise ValueError("Snapshot already completed")
+    if _redirected(backup/".mss-complete") or (backup/".mss-complete").exists():raise ValueError("Snapshot already completed")
     records=[]
     seen=set()
     for destination,content in sorted(changes.items(),key=lambda item:str(item[0])):
@@ -51,12 +51,14 @@ def record_upgrade_changes(backup,root,changes):
         if not relative or "\\" in relative or ":" in relative or "\x00" in relative or any(part in ("",".","..") for part in relative.split("/")):raise ValueError("Invalid change path")
         if relative in seen:raise ValueError("Duplicate change path")
         seen.add(relative)
+        if any(_redirected(part) for part in reversed((destination,*destination.parents)) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path or redirected ancestor")
         if not destination.resolve().is_relative_to(root):raise ValueError("Upgrade destination escapes project")
-        if any(part.is_symlink() for part in (destination,*destination.parents) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path")
         if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
         if destination.is_symlink() or (destination.exists() and not destination.is_file()):raise ValueError("Invalid upgrade destination")
-        previous=destination.read_bytes() if destination.exists() else None
-        records.append({"path":relative,"operation":"replace" if previous is not None else "create","before_sha256":hashlib.sha256(previous).hexdigest() if previous is not None else None,"after_sha256":hashlib.sha256(content).hexdigest()})
+        previous=None
+        if destination.exists():
+            with destination.open("rb") as stream:previous=hashlib.file_digest(stream,"sha256").hexdigest()
+        records.append({"path":relative,"operation":"replace" if previous is not None else "create","before_sha256":previous,"after_sha256":hashlib.sha256(content).hexdigest()})
     payload=json.dumps({"version":1,"changes":records},sort_keys=True).encode("utf-8")
     if len(payload)>16*1024*1024:raise ValueError("Change inventory exceeds size limit")
     with (backup/CHANGESET).open("xb") as stream:
@@ -71,9 +73,10 @@ def backup_changes(root,kind,name):
     if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):raise ValueError("Specify a managed backup name")
     snapshot=directory/name
     if verify_snapshot(snapshot)["status"]!="verified":raise ValueError("Backup is not verified")
-    if not (snapshot/CHANGESET).is_file():return []
     inventory=snapshot/CHANGESET
-    if inventory.is_symlink() or inventory.stat().st_size>16*1024*1024:raise ValueError("Invalid change inventory")
+    if _redirected(inventory):raise ValueError("Invalid change inventory")
+    if not inventory.is_file():return []
+    if inventory.stat().st_size>16*1024*1024:raise ValueError("Invalid change inventory")
     def unique_pairs(pairs):
         result={}
         for key,value in pairs:
@@ -98,8 +101,8 @@ def backup_changes(root,kind,name):
         if operation not in ("create","replace") or not isinstance(after,str) or not re.fullmatch("[0-9a-f]{64}",after):raise ValueError("Invalid change checksum")
         if operation=="create" and before is not None or operation=="replace" and (not isinstance(before,str) or not re.fullmatch("[0-9a-f]{64}",before)):raise ValueError("Invalid original checksum")
         path=root/relative
+        if any(_redirected(part) for part in reversed((path,*path.parents)) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path or redirected ancestor")
         if not path.resolve().is_relative_to(root):raise ValueError("Invalid change path")
-        if any(part.is_symlink() for part in (path,*path.parents) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path")
         if path.exists() and not path.is_file():raise ValueError("Non-regular change path")
         digest=None
         if path.is_file():

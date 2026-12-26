@@ -76,3 +76,38 @@ def test_writer_rejects_symlinked_parent(tmp_path):
     except (OSError,NotImplementedError):pytest.skip("Symlink creation unavailable")
     with pytest.raises(ValueError,match="Symlinked change path"):
         record_upgrade_changes(backup,tmp_path,{link/"main.py":b"new"})
+
+
+@pytest.mark.parametrize("operation",["read","write"])
+def test_inventory_rejects_redirected_ancestor(tmp_path,monkeypatch,operation):
+    from pyweb import upgrade_backups
+    directory=tmp_path/"frontend"
+    directory.mkdir()
+    live=directory/"asset.js"
+    live.write_bytes(b"old")
+    backup=create_backup(tmp_path,"frontend")
+    if operation=="read":
+        record_upgrade_changes(backup,tmp_path,{live:b"new"})
+        complete_backup(backup)
+    original=upgrade_backups._redirected
+    monkeypatch.setattr(upgrade_backups,"_redirected",lambda path:path==directory or original(path))
+    with pytest.raises(ValueError,match="redirected ancestor"):
+        if operation=="read":backup_changes(tmp_path,"frontend",backup.name)
+        else:record_upgrade_changes(backup,tmp_path,{live:b"new"})
+    assert live.read_bytes()==b"old"
+    if operation=="write":assert not (backup/".mss-changes.json").exists()
+
+def test_inventory_writer_streams_original_checksum(tmp_path,monkeypatch):
+    import hashlib
+    from pathlib import Path
+    live=tmp_path/"main.py"
+    payload=b"x"*(2*1024*1024)
+    live.write_bytes(payload)
+    backup=create_backup(tmp_path,"backend")
+    original=Path.read_bytes
+    def reject(path):
+        if path==live:raise AssertionError("Original must be streamed")
+        return original(path)
+    monkeypatch.setattr(Path,"read_bytes",reject)
+    rows=record_upgrade_changes(backup,tmp_path,{live:b"new"})
+    assert rows[0]["before_sha256"]==hashlib.sha256(payload).hexdigest()
