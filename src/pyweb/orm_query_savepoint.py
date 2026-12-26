@@ -79,6 +79,7 @@ async def savepoint_async_batch(session,operations,*,maximum=100,recover=()):
     transaction and must roll it back on unrecoverable errors.
     """
     from sqlalchemy.ext.asyncio import AsyncSession
+    from .database_async_session import async_savepoint_scope
     from inspect import isawaitable
     savepoint_policy(maximum=maximum,recover=recover)
     rows=tuple((key,fn) for key,fn in savepoint_operations(operations,maximum=maximum))
@@ -89,7 +90,7 @@ async def savepoint_async_batch(session,operations,*,maximum=100,recover=()):
     results={}
     for key,operation in rows:
         try:
-            async with session.begin_nested():
+            async with async_savepoint_scope(session):
                 value=operation(session)
                 if isawaitable(value):value=await value
                 await session.flush()
