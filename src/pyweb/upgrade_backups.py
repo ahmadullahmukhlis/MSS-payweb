@@ -755,4 +755,7 @@ def inspect_interrupted_upgrade(root,kind,name):
         state="missing" if live is None else "matches-original" if live==before else "matches-upgrade" if live==after else "modified"
         result["changes"].append({"path":relative,"operation":operation,"state":state,"original_copy_matches":archived==before if operation=="replace" else None})
     result["status"]="review-required"
+    counts={state:0 for state in ("matches-original","matches-upgrade","missing","modified")}
+    for change in result["changes"]:counts[change["state"]]+=1
+    result["summary"]={"total":len(result["changes"]),"states":counts,"missing_or_invalid_original_copies":sum(change["original_copy_matches"] is False for change in result["changes"])}
     return result

@@ -46,3 +46,15 @@ def test_interrupted_created_file_missing_is_reported(tmp_path):
     assert result["changes"][0]["state"]=="missing"
     assert result["changes"][0]["original_copy_matches"] is None
     assert not live.exists()
+
+
+def test_interrupted_summary_counts_states_and_invalid_originals(tmp_path):
+    live=tmp_path/"main.py"
+    live.write_bytes(b"value=1")
+    backup=create_backup(tmp_path,"backend")
+    record_upgrade_changes(backup,tmp_path,{live:b"value=2"})
+    live.write_bytes(b"value=2")
+    result=inspect_interrupted_upgrade(tmp_path,"backend",backup.name)
+    assert result["summary"]=={"total":1,"states":{"matches-original":0,"matches-upgrade":1,"missing":0,"modified":0},"missing_or_invalid_original_copies":1}
+    assert result["trusted"] is False
+    assert live.read_bytes()==b"value=2"
