@@ -16,9 +16,21 @@ def _owner():
     except RuntimeError:task=None
     return os.getpid(),threading.current_thread(),task
 
+def _reparse(info):
+    return bool(getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400))
+
+
+def _check_directory(directory):
+    info=directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or _reparse(info):
+        raise ValueError("Invalid or redirected upgrade metadata directory")
+    return info
+
+
 def _regular_path(path):
     try:info=path.lstat()
     except FileNotFoundError:return
+    if _reparse(info):raise ValueError("Refusing redirected upgrade metadata file")
     if not stat.S_ISREG(info.st_mode):raise ValueError("Invalid upgrade lock file type")
     if info.st_nlink!=1:raise ValueError("Refusing hard-linked upgrade lock")
 
@@ -26,6 +38,7 @@ def _regular_path(path):
 def _check_identity(path,fd):
     info=os.fstat(fd)
     current=path.lstat()
+    if _reparse(current) or _reparse(info):raise ValueError("Refusing redirected upgrade metadata file")
     if not stat.S_ISREG(current.st_mode) or not stat.S_ISREG(info.st_mode):
         raise ValueError("Invalid upgrade lock file type")
     if info.st_nlink!=1 or current.st_nlink!=1 or not os.path.samestat(info,current):
@@ -38,6 +51,7 @@ def _ignore_lock(directory):
 
 
 def _ensure_ignore_rules(directory,rules):
+    _check_directory(directory)
     ignore=directory/".gitignore"
     if ignore.is_symlink():raise ValueError("Refusing symlinked upgrade ignore file")
     if ignore.exists() and not ignore.is_file():raise ValueError("Invalid upgrade ignore file")
@@ -70,6 +84,7 @@ def upgrade_lock(root):
     directory=root/".mss"
     if directory.is_symlink():raise ValueError("Refusing symlinked upgrade lock directory")
     directory.mkdir(mode=0o700,exist_ok=True)
+    directory_info=_check_directory(directory)
     path=directory/"upgrade.lock"
     if path.is_symlink():raise ValueError("Refusing symlinked upgrade lock")
     _regular_path(path)
@@ -91,8 +106,10 @@ def upgrade_lock(root):
         except OSError as error:
             raise ValueError("Another upgrade or backup operation is active; retry when finished") from error
         acquired=True
+        if not os.path.samestat(directory_info,_check_directory(directory)):raise ValueError("Upgrade metadata directory identity changed")
         _check_identity(path,fd)
         _ignore_lock(directory)
+        if not os.path.samestat(directory_info,_check_directory(directory)):raise ValueError("Upgrade metadata directory identity changed")
         _check_identity(path,fd)
         active[0]=True
         token=_held.set((*_held.get(),(root,owner,active)))
