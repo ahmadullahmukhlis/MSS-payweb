@@ -15,7 +15,7 @@ class NegativeEntry:
         return cls(reason,now.astimezone(timezone.utc)+ttl)
     def active(self,now):
         if now.utcoffset() is None: raise ValueError("Timezone required")
-        return now<self.expires_at
+        return now.astimezone(timezone.utc)<self.expires_at.astimezone(timezone.utc)
     def remaining(self,now):
         self.active(now)
         return max(timedelta(0),self.expires_at.astimezone(timezone.utc)-now.astimezone(timezone.utc))
