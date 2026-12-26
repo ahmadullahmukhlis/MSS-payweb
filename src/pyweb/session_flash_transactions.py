@@ -38,6 +38,8 @@ class TransactionalFlash(SessionFlash):
                 row=s.get(FlashEntry,self._key(sid,name))
                 if row is None or not json_equal(self._decode_value(row.value),expected):return False
                 selected.append((row,replacement))
+            if any(replacement is not None for _,replacement in selected):
+                self._capacity(s,sid,{row.key:replacement for row,replacement in selected})
             for row,replacement in selected:
                 if replacement is None:s.delete(row)
                 else:row.value=replacement
@@ -63,6 +65,7 @@ class TransactionalFlash(SessionFlash):
             sid=self._session(s,request,write=True)
             keys={name:self._key(sid,name) for name in names}
             if any(s.get(FlashEntry,key) is not None for key in keys.values()):return False
+            self._capacity(s,sid,{keys[name]:encoded[name] for name in names})
             s.add_all([FlashEntry(key=keys[name],session_id=sid,value=encoded[name]) for name in names])
             return True
 
@@ -100,6 +103,7 @@ class TransactionalFlash(SessionFlash):
             a,b=self._key(sid,source),self._key(sid,destination)
             row=s.get(FlashEntry,a)
             if row is None or s.get(FlashEntry,b) is not None:return False
+            self._capacity(s,sid,{a:None,b:row.value})
             s.add(FlashEntry(key=b,session_id=sid,value=row.value));s.delete(row)
             return True
 
@@ -110,6 +114,7 @@ class TransactionalFlash(SessionFlash):
             a,b=self._key(sid,source),self._key(sid,destination)
             row=s.get(FlashEntry,a)
             if row is None or s.get(FlashEntry,b) is not None:return False
+            self._capacity(s,sid,{b:row.value})
             s.add(FlashEntry(key=b,session_id=sid,value=row.value))
             return True
 
@@ -174,6 +179,8 @@ class ConditionalFlash(TransactionalFlash):
             sid=self._session(session,request,write=True)
             rows=self._state_rows(session,sid,plan)
             if not all(r[3] for r in rows):return False
+            if any(replacement is not None for _,_,_,_,replacement in rows):
+                self._capacity(session,sid,{key:replacement for _,key,_,_,replacement in rows})
             for name,key,row,matches,replacement in rows:
                 if row is None:
                     session.add(FlashEntry(key=key,session_id=sid,value=replacement))

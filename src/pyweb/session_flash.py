@@ -21,8 +21,39 @@ class FlashEntry(Model):
 
 
 class SessionFlash:
-    def __init__(self,sessions):
+    def __init__(self,sessions,*,max_entries=256,max_bytes=1048576):
+        if type(max_entries) is not int or not 1<=max_entries<=1024 or type(max_bytes) is not int or not 1<=max_bytes<=8388608:
+            raise ValueError("Invalid flash storage quota")
         self.sessions=sessions
+        self.max_entries=max_entries
+        self.max_bytes=max_bytes
+
+    def _quota_rows(self,s,sid):
+        rows=s.execute(select(FlashEntry.key,FlashEntry.value).where(FlashEntry.session_id==sid)
+            .order_by(FlashEntry.key).limit(self.max_entries+1)).all()
+        return rows
+
+    def _capacity(self,s,sid,replacements):
+        # Called only while holding the browser session write lock. Replacements
+        # use encoded values; None represents deletion, not encoded JSON null.
+        rows=self._quota_rows(s,sid)
+        if len(rows)>self.max_entries:
+            raise HTTPException(409,"Flash entry quota exceeded; remove existing entries",headers={"Cache-Control":"private, no-store"})
+        projected={key:len(value.encode("utf-8")) for key,value in rows}
+        for key,value in replacements.items():
+            if value is None:projected.pop(key,None)
+            else:projected[key]=len(value.encode("utf-8"))
+        if len(projected)>self.max_entries or sum(projected.values())>self.max_bytes:
+            raise HTTPException(409,"Flash storage quota exceeded",headers={"Cache-Control":"private, no-store"})
+
+    def quota_status(self,request):
+        with self.sessions.db.transaction() as s:
+            sid=self._session(s,request)
+            rows=self._quota_rows(s,sid)
+            count=len(rows);size=sum(len(value.encode("utf-8")) for _,value in rows)
+            truncated=count>self.max_entries
+            return {"entries":count,"bytes":size,"max_entries":self.max_entries,"max_bytes":self.max_bytes,
+                    "truncated":truncated,"over_quota":truncated or size>self.max_bytes}
 
     def _session(self,s,request,*,write=False):
         if request.headers.getlist('authorization'):
@@ -61,6 +92,7 @@ class SessionFlash:
         with self.sessions.db.transaction() as s:
             sid=self._session(s,request,write=True)
             key=self._key(sid,name)
+            self._capacity(s,sid,{key:data})
             row=s.get(FlashEntry,key)
             if row:row.value=data
             else:s.add(FlashEntry(key=key,session_id=sid,value=data))
@@ -119,6 +151,7 @@ class SessionFlash:
             encoded[name] = data
         with self.sessions.db.transaction() as s:
             sid = self._session(s, request, write=True)
+            self._capacity(s,sid,{self._key(sid,name):data for name,data in encoded.items()})
             for name, data in encoded.items():
                 key = self._key(sid, name)
                 row = s.get(FlashEntry, key)
@@ -228,6 +261,7 @@ class SessionFlash:
             sid=self._session(s,request,write=True)
             key=self._key(sid,name)
             if s.get(FlashEntry,key) is not None: return False
+            self._capacity(s,sid,{key:data})
             s.add(FlashEntry(key=key,session_id=sid,value=data))
             return True
 
@@ -239,6 +273,7 @@ class SessionFlash:
             sid=self._session(s,request,write=True)
             row=s.get(FlashEntry,self._key(sid,name))
             if row is None or not json_equal(self._decode_value(row.value),expected): return False
+            self._capacity(s,sid,{row.key:data})
             row.value=data
             return True
 
