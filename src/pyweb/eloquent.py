@@ -482,3 +482,43 @@ class EloquentModel(Model):
     def where_modulo(cls, column, divisor, remainder=0, *, session=None):
         """Delegate to the scoped query builder."""
         return cls.query(session).where_modulo(cls._query_column(column), divisor, remainder)
+
+    @classmethod
+    def where_date(cls, column, day, *, session=None):
+        return cls.query(session).where_date(cls._query_column(column), day)
+
+    @classmethod
+    def where_year(cls, column, year, *, session=None):
+        return cls.query(session).where_year(cls._query_column(column), year)
+
+    @classmethod
+    def where_month(cls, column, month, *, session=None):
+        return cls.query(session).where_month(cls._query_column(column), month)
+
+    @classmethod
+    def where_day(cls, column, day, *, session=None):
+        return cls.query(session).where_day(cls._query_column(column), day)
+
+    @classmethod
+    def where_time(cls, column, value, *, session=None):
+        return cls.query(session).where_time(cls._query_column(column), value)
+
+    @classmethod
+    def where_any(cls, *expressions, session=None):
+        return cls.query(session).where_any(*expressions)
+
+    @classmethod
+    def where_all(cls, *expressions, session=None):
+        return cls.query(session).where_all(*expressions)
+
+    @classmethod
+    def where_none(cls, *expressions, session=None):
+        return cls.query(session).where_none(*expressions)
+
+    @classmethod
+    def when(cls, condition, callback, otherwise=None, *, session=None):
+        return cls.query(session).when(condition, callback, otherwise)
+
+    @classmethod
+    def unless(cls, condition, callback, otherwise=None, *, session=None):
+        return cls.query(session).unless(condition, callback, otherwise)
