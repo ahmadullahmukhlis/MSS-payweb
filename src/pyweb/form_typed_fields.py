@@ -89,3 +89,33 @@ def form_typed_dependency(current_user,authorize,fields,**limits):
     async def resolve(request:Request,user=Depends(current_user)):
         return await form_typed_resolve(request,user,fields,authorize,**policy)
     return resolve
+
+
+async def form_typed_resolve_async_policy(request,user,fields,authorize,**limits):
+    """Check awaitable or synchronous policy before reading the request body."""
+    import inspect
+    headers={"Cache-Control":"no-store"}
+    if user is None:
+        raise HTTPException(403,"Forbidden",headers=headers)
+    if not callable(authorize):
+        raise TypeError("Expected authorization policy")
+    if inspect.iscoroutinefunction(authorize) or inspect.iscoroutinefunction(getattr(authorize,"__call__",None)):
+        decision=await authorize(user,request)
+    else:
+        decision=await run_in_threadpool(authorize,user,request)
+        if inspect.isawaitable(decision):decision=await decision
+    if decision is not True:
+        raise HTTPException(403,"Forbidden",headers=headers)
+    form=await form_typed_read(request,**limits)
+    try:return await run_in_threadpool(form_typed_result,form,fields)
+    except (ValueError,OverflowError):raise HTTPException(422,"Form validation failed",headers=headers) from None
+
+
+def form_typed_async_policy_dependency(current_user,authorize,fields,**limits):
+    if not callable(current_user) or not callable(authorize):
+        raise TypeError("Authentication and policy required")
+    fields=form_schema(fields)
+    policy=form_typed_limits(**limits)
+    async def resolve(request:Request,user=Depends(current_user)):
+        return await form_typed_resolve_async_policy(request,user,fields,authorize,**policy)
+    return resolve
