@@ -43,6 +43,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         raise ValueError("PYWEB_BACKUP_FREE_RESERVE_BYTES must be a non-negative integer")
     reserve=int(reserve)
     requirements={}
+    missing_directories=set()
     def checked(path):
         path=Path(path)
         if not path.is_absolute():path=root/path
@@ -56,8 +57,10 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         return path
     def account(path,amount,category,*,file_overhead=False):
         existing=checked(path)
+        pending=[]
         while not existing.exists():
-            if existing.is_symlink():raise ValueError("Refusing symlinked upgrade storage")
+            if _redirected(existing):raise ValueError("Refusing symlinked upgrade storage")
+            pending.append(existing)
             existing=existing.parent
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
@@ -69,6 +72,11 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if file_overhead:rounded+=unit
         entry["bytes"]+=rounded
         entry["breakdown"][category]+=rounded
+        for directory in pending:
+            if directory not in missing_directories:
+                missing_directories.add(directory)
+                entry["bytes"]+=unit
+                entry["breakdown"]["metadata_bytes"]+=unit
     backup=backup_directory(root,kind)
     saved=set()
     destinations=set()
