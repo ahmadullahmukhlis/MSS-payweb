@@ -61,6 +61,13 @@ def model_validation_errors(model,values,*,allowed,required=()):
 
 def model_validate_batch(model,rows,*,allowed,required=(),maximum=100):
     if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError("Invalid budget")
+    def freeze(items):
+        if isinstance(items,(str,bytes)):raise ValueError("Invalid field policy")
+        fields=tuple(islice(items,1001))
+        if len(fields)>1000 or any(not isinstance(k,str) or not k for k in fields):raise ValueError("Invalid field policy")
+        return fields
+    allowed,required=freeze(allowed),freeze(required)
+    if not set(required)<=set(allowed) or not set(allowed)<=set(inspect(model).column_attrs.keys()):raise ValueError("Invalid field policy")
     rows=tuple(islice(rows,maximum+1))
     if len(rows)>maximum: raise ValueError("Batch too large")
     return tuple(model_require_field_types(model,v,allowed=allowed,required=required) for v in rows)
