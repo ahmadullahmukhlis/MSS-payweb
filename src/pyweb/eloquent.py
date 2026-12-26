@@ -962,3 +962,108 @@ class EloquentModel(Model):
     def project_map(cls, names, callback, *, maximum=1000, session=None):
         from .query_projections import project_map
         return project_map(cls.query(session), names, callback, maximum=maximum)
+
+    @classmethod
+    def for_update(cls, *, session=None):
+        from .query_locking import for_update
+        return for_update(cls.query(session))
+
+    @classmethod
+    def nowait(cls, *, session=None):
+        from .query_locking import nowait
+        return nowait(cls.query(session))
+
+    @classmethod
+    def skip_locked(cls, *, session=None):
+        from .query_locking import skip_locked
+        return skip_locked(cls.query(session))
+
+    @classmethod
+    def shared_lock(cls, *, session=None):
+        from .query_locking import shared_lock
+        return shared_lock(cls.query(session))
+
+    @classmethod
+    def shared_nowait(cls, *, session=None):
+        from .query_locking import shared_nowait
+        return shared_nowait(cls.query(session))
+
+    @classmethod
+    def shared_skip_locked(cls, *, session=None):
+        from .query_locking import shared_skip_locked
+        return shared_skip_locked(cls.query(session))
+
+    @classmethod
+    def key_share(cls, *, session=None):
+        from .query_locking import key_share
+        return key_share(cls.query(session))
+
+    @classmethod
+    def no_key_update(cls, *, session=None):
+        from .query_locking import no_key_update
+        return no_key_update(cls.query(session))
+
+    @classmethod
+    def lock_model(cls, *, session=None):
+        from .query_locking import lock_model
+        return lock_model(cls.query(session))
+
+    @classmethod
+    def lock_model_nowait(cls, *, session=None):
+        from .query_locking import lock_model_nowait
+        return lock_model_nowait(cls.query(session))
+
+    @classmethod
+    def lock_first(cls, *, session=None):
+        from .query_locking import lock_first
+        return lock_first(cls.query(session))
+
+    @classmethod
+    def lock_many(cls, *, limit=100, session=None):
+        from .query_locking import lock_many
+        return lock_many(cls.query(session), limit=limit)
+
+    @classmethod
+    def lock_dialect(cls, *, session=None):
+        from .query_locking import lock_dialect
+        return lock_dialect(cls.query(session))
+
+    @classmethod
+    def lock_require_transaction(cls, *, session=None):
+        from .query_locking import lock_require_transaction
+        return lock_require_transaction(cls.query(session))
+
+    @classmethod
+    def lock_with_policy(cls, *, session=None, **options):
+        from .query_locking import lock_with_policy
+        return lock_with_policy(cls.query(session), **options)
+
+    @classmethod
+    def lock_selected_keys(cls, identities, *, session=None, **options):
+        from .query_locking import lock_selected_keys
+        return lock_selected_keys(cls.query(session), identities, **options)
+
+    @classmethod
+    def lock_first_checked(cls, *, session=None, **options):
+        from .query_locking import lock_first_checked
+        return lock_first_checked(cls.query(session), **options)
+
+    @classmethod
+    def lock_bounded_rows(cls, *, limit=100, session=None, **options):
+        from .query_locking import lock_bounded_rows
+        return lock_bounded_rows(cls.query(session), limit=limit, **options)
+
+    @classmethod
+    def lock_exact_count(cls, expected, *, session=None, **options):
+        from .query_locking import lock_exact_count
+        return lock_exact_count(cls.query(session), expected, **options)
+
+    @classmethod
+    def lock_apply(cls, callback, *, limit=100, session=None, **options):
+        from .query_locking import lock_apply
+        return lock_apply(cls.query(session), callback, limit=limit, **options)
+
+    @classmethod
+    def lock_identity_order(cls, *, session=None):
+        from .query_locking import lock_identity_order
+        return lock_identity_order(cls.query(session))
