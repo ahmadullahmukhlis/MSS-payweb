@@ -106,7 +106,7 @@ def _team_migration_plan(root):
 
 @serialize_apply
 def update_backend(root, *, apply=False, account_services=False, teams=False, profile_photos=False, personal_tokens=False, estimate_space=False):
-    if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens)):
+    if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens,estimate_space)):
         raise ValueError("Invalid upgrade policy")
     root = Path(root).resolve(strict=True)
     main = root / "main.py"
