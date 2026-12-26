@@ -4,9 +4,10 @@ def aggregate_columns(statement, fields):
     if not fields or len(fields)>50: raise ValueError("Invalid aggregate fields")
     expressions=[]
     for alias,(field,operation) in fields.items():
-        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or operation not in ("sum","avg","min","max","count"):
+        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or operation not in ("sum","avg","min","max","count","count_distinct"):
             raise ValueError("Invalid aggregate")
-        expressions.append(getattr(func,operation)(source.c[field]).label(alias))
+        expression=func.count(source.c[field].distinct()) if operation=="count_distinct" else getattr(func,operation)(source.c[field])
+        expressions.append(expression.label(alias))
     return select(*expressions)
 
 def aggregate_distinct_count(statement,field):
@@ -22,8 +23,9 @@ def aggregate_grouped(statement,groups,fields):
     if not isinstance(groups,(list,tuple)) or not 1<=len(groups)<=20 or len(set(groups))!=len(groups) or any(g not in source.c for g in groups) or not isinstance(fields,dict) or not 1<=len(fields)<=50 or set(groups)&fields.keys(): raise ValueError("Invalid group contract")
     expressions=[]
     for alias,(field,op) in fields.items():
-        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or op not in ("sum","avg","min","max","count"): raise ValueError("Invalid aggregate")
-        expressions.append(getattr(func,op)(source.c[field]).label(alias))
+        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or op not in ("sum","avg","min","max","count","count_distinct"): raise ValueError("Invalid aggregate")
+        expression=func.count(source.c[field].distinct()) if op=="count_distinct" else getattr(func,op)(source.c[field])
+        expressions.append(expression.label(alias))
     return select(*(source.c[g] for g in groups),*expressions).group_by(*(source.c[g] for g in groups))
 
 def aggregate_grouped_rows(session,statement,groups,fields,*,maximum=1000):

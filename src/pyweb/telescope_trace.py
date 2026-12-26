@@ -112,3 +112,20 @@ def trace_query_page(reader,principal,correlation,*,limit=100,after=0,kinds=None
             "status","count","recorded")} for row in rows[:limit]]
     return {"correlation":correlation,"events":events,
             "next_after":events[-1]["id"] if len(rows)>limit else None}
+
+
+def trace_query_export(reader,principal,correlation,*,size=100,max_pages=10,after=0,**filters):
+    """Stream selected metadata only; signal incomplete export on budget exhaustion."""
+    import json
+    trace_page_options(size,max_pages)
+    if type(after) is not int or not 0<=after<2**63:raise ValueError("Invalid cursor")
+    for _ in range(max_pages):
+        page=trace_query_page(reader,principal,correlation,limit=size,after=after,**filters)
+        for event in page["events"]:
+            if event["id"]<=after:raise RuntimeError("Nonadvancing trace event")
+            after=event["id"]
+            yield json.dumps({"correlation":correlation,**event},separators=(",",":"),allow_nan=False)+"\n"
+        cursor=page["next_after"]
+        if cursor is None:return
+        if not page["events"] or cursor!=after:raise RuntimeError("Nonadvancing trace page")
+    raise RuntimeError("Trace export page budget exhausted")
