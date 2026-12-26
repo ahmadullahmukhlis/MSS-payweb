@@ -42,7 +42,7 @@ def cache_private_reason(scope,headers,*,names=("authorization","cookie","proxy-
 
 def cache_guard_headers(headers):
     rows=cache_headers_inventory(headers)
-    remove={b"cache-control",b"age",b"expires",b"pragma",b"etag",b"last-modified",b"surrogate-control",b"cdn-cache-control",b"cloudflare-cdn-cache-control"}
+    remove={b"cache-control",b"age",b"expires",b"pragma",b"etag",b"last-modified",b"surrogate-control",b"cdn-cache-control",b"cloudflare-cdn-cache-control",b"x-accel-expires",b"edge-cache-tag",b"surrogate-key"}
     return [(k,v) for k,v in rows if k.lower() not in remove]+[(b"cache-control",b"private, no-store"),(b"pragma",b"no-cache")]
 
 def cache_guard_message(scope,message,*,names=("authorization","cookie","proxy-authorization"),protect_cookie=True):
@@ -53,7 +53,7 @@ def cache_guard_message(scope,message,*,names=("authorization","cookie","proxy-a
 def cache_guard_report(headers):
     rows=cache_headers_inventory(headers)
     cache=[v.lower().strip() for k,v in rows if k.lower()==b"cache-control"]
-    forbidden={b"age",b"expires",b"etag",b"last-modified",b"surrogate-control",b"cdn-cache-control",b"cloudflare-cdn-cache-control"}
+    forbidden={b"age",b"expires",b"etag",b"last-modified",b"surrogate-control",b"cdn-cache-control",b"cloudflare-cdn-cache-control",b"x-accel-expires",b"edge-cache-tag",b"surrogate-key"}
     present=tuple(sorted({k.lower().decode("ascii") for k,v in rows if k.lower() in forbidden}))
     return {"protected":cache==[b"private, no-store"] and not present,"conflicting_headers":present}
 
