@@ -55,8 +55,8 @@ def retry_require_budget(policy,maximum):
     if type(maximum) not in (int,float) or not isfinite(maximum) or maximum<0 or retry_budget_seconds(policy)>maximum:raise ValueError("Retry budget exceeded")
     return retry_policy(**policy)
 
-def retry_service(db,policy,*,observe=lambda row:None,sleep=time.sleep):
-    policy=retry_policy(**policy)
+def retry_service(db,policy,*,observe=lambda row:None,sleep=time.sleep,max_wait=None):
+    policy=retry_policy(**policy) if max_wait is None else retry_require_budget(policy,max_wait)
     return lambda operation:transact_observed(db,operation,policy,observe=observe,sleep=sleep)
 
 def retry_outcome_counts(reports):
@@ -64,12 +64,12 @@ def retry_outcome_counts(reports):
     return dict(Counter("retry" if r["retry"] else "terminal" for r in reports))
 
 
-async def transact_async_observed(session_factory,operation,policy,*,observe=None,sleep=None):
+async def transact_async_observed(session_factory,operation,policy,*,observe=None,sleep=None,max_wait=None):
     """Retry a fresh async transaction only for classified database conflicts."""
     import asyncio
     from inspect import isawaitable
     from sqlalchemy.ext.asyncio import AsyncSession
-    policy=retry_policy(**policy)
+    policy=retry_policy(**policy) if max_wait is None else retry_require_budget(policy,max_wait)
     observe=(lambda row:None) if observe is None else observe
     sleep=asyncio.sleep if sleep is None else sleep
     if not all(callable(fn) for fn in (session_factory,operation,observe,sleep)):
