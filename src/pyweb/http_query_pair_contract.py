@@ -116,3 +116,59 @@ def query_require_unchanged(before,after,fields,protected):
     changes=query_typed_changes(before,after,schema)
     if set(protected)&set().union(*changes.values()):raise ValueError('Protected query changed')
     return changes
+
+
+def query_constrained(query, fields, *, required=(), defaults=None, constraints=None):
+    """Validate typed query fields, defaults, length limits and numeric bounds.
+
+    Constraints accept minimum/maximum for integers, min_length/max_length
+    for text and lists, and choices for scalar or individual list values.
+    """
+    schema = query_schema(fields)
+    defaults = {} if defaults is None else defaults
+    constraints = {} if constraints is None else constraints
+    if not isinstance(defaults, dict) or not isinstance(constraints, dict):
+        raise ValueError("Invalid query contract")
+    if not defaults.keys() <= schema.keys() or not constraints.keys() <= schema.keys():
+        raise ValueError("Unknown query contract field")
+    if not isinstance(required, (tuple, list, set, frozenset)) or not set(required) <= schema.keys():
+        raise ValueError("Invalid required fields")
+    if set(required) & defaults.keys():
+        raise ValueError("Required fields cannot have defaults")
+    # Validate default types and encoding against the same wire format.
+    default_values = query_typed(query_encode_typed(defaults, schema), schema)
+    allowed = {"integer": {"minimum", "maximum", "choices"},
+               "boolean": {"choices"}, "text": {"min_length", "max_length", "choices"},
+               "list": {"min_length", "max_length", "choices"}}
+    for name, rule in constraints.items():
+        if not isinstance(rule, dict) or not rule.keys() <= allowed[schema[name]]:
+            raise ValueError("Invalid field constraints")
+        for option in ("minimum", "maximum", "min_length", "max_length"):
+            if option in rule and (type(rule[option]) is not int or
+                                  (option.endswith("length") and not 0 <= rule[option] <= 65536)):
+                raise ValueError("Invalid query bound")
+        for lo, hi in (("minimum", "maximum"), ("min_length", "max_length")):
+            if lo in rule and hi in rule and rule[lo] > rule[hi]:
+                raise ValueError("Inverted query bounds")
+        if "choices" in rule:
+            values = rule["choices"]
+            expected = {"integer": int, "boolean": bool, "text": str, "list": str}[schema[name]]
+            if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 100 or any(type(v) is not expected for v in values):
+                raise ValueError("Invalid query choices")
+    def check(name, value):
+        rule = constraints.get(name, {})
+        if "minimum" in rule and value < rule["minimum"] or "maximum" in rule and value > rule["maximum"]:
+            raise ValueError("Query value outside bounds: " + name)
+        if "min_length" in rule and len(value) < rule["min_length"] or "max_length" in rule and len(value) > rule["max_length"]:
+            raise ValueError("Query length outside bounds: " + name)
+        if "choices" in rule:
+            items = value if schema[name] == "list" else [value]
+            if any(item not in rule["choices"] for item in items):
+                raise ValueError("Unexpected query choice: " + name)
+    for name, value in default_values.items():
+        check(name, value)
+    parsed = query_typed(query, schema, required=required)
+    result = {**default_values, **parsed}
+    for name, value in result.items():
+        check(name, value)
+    return result
