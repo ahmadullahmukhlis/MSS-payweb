@@ -16,7 +16,7 @@ def aggregate_metric_specs(model,groups,metrics):
     if not isinstance(groups,(list,tuple)) or not 1<=len(groups)<=20 or len(set(groups))!=len(groups) or not set(groups)<=mapped:raise ValueError("Invalid groups")
     if not isinstance(metrics,dict) or not 1<=len(metrics)<=20 or set(groups)&metrics.keys():raise ValueError("Invalid metrics")
     for name,(op,field) in metrics.items():
-        if not isinstance(name,str) or not name.isidentifier() or op not in ("count","sum","avg","min","max") or field not in mapped and not(op=="count" and field is None):raise ValueError("Invalid metric")
+        if not isinstance(name,str) or not name.isidentifier() or op not in ("count","sum","avg","min","max","count_distinct") or field not in mapped and not(op=="count" and field is None):raise ValueError("Invalid metric")
     return tuple(groups),dict(metrics)
 
 def aggregate_metric_statement(query,groups,metrics):
@@ -26,7 +26,7 @@ def aggregate_metric_statement(query,groups,metrics):
     if stmt._limit_clause is None and stmt._offset_clause is None:stmt=stmt.order_by(None)
     sub=stmt.subquery();expressions=[]
     for name,(op,field) in metrics.items():
-        expression=func.count() if field is None else getattr(func,op)(sub.c[field])
+        expression=func.count() if field is None else (func.count(func.distinct(sub.c[field])) if op=="count_distinct" else getattr(func,op)(sub.c[field]))
         expressions.append(expression.label(name))
     return select(*(sub.c[k] for k in groups),*expressions).group_by(*(sub.c[k] for k in groups))
 

@@ -1,6 +1,7 @@
 from sqlalchemy import or_
 def literal_search(statement,columns,term,*,case_sensitive=False):
-    columns=tuple(columns)
+    from itertools import islice
+    columns=tuple(islice(columns,21))
     if not columns or len(columns)>20 or not isinstance(term,str) or not term or len(term)>256 or type(case_sensitive) is not bool:
         raise ValueError("Invalid search")
     escaped=term.replace("!","!!").replace("%","!%").replace("_","!_")
@@ -46,13 +47,15 @@ def search_terms(value,*,maximum=10):
 
 
 def search_all_terms(statement,columns,value,**options):
-    rows=tuple(columns)
+    from itertools import islice
+    rows=tuple(islice(columns,21))
     for term in search_terms(value): statement=statement.where(search_expression(rows,term,**options))
     return statement
 
 
 def search_any_terms(statement,columns,value,**options):
-    rows=tuple(columns)
+    from itertools import islice
+    rows=tuple(islice(columns,21))
     return statement.where(or_(*(search_expression(rows,term,**options) for term in search_terms(value))))
 
 
@@ -109,6 +112,8 @@ def search_model_clauses(query,clauses,**options):
 
 def search_clause_authorized(query,clauses,*,actor,authorize,**options):
     from .orm_tools import sync_call
+    from copy import deepcopy
+    clauses=deepcopy(clauses)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in search_clause_fields(clauses)):raise PermissionError("Search field denied")
     return search_model_clauses(query,clauses,**options)
 
