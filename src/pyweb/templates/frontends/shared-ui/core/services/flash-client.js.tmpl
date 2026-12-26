@@ -12,17 +12,29 @@ export function validateFlashData(response,names){
 }
 export function flashClient(getToken){
  if(typeof getToken!=='function')throw Error('Session credential resolver required');
- let epoch=0,active=null;
- const clear=()=>{epoch++;active?.abort();active=null;};
- async function call(operation,names,confirmed){
+ let epoch=0,active=null,reviews=new WeakMap();
+ const clear=()=>{epoch++;active?.abort();active=null;reviews=new WeakMap();};
+ async function call(operation,names,confirmed,review){
   const keys=selection(names),token=getToken();
   if(typeof token!=='string'||!csrfPattern.test(token))throw Error('Browser session required');
   if(active)throw Error('Flash operation already pending');
+  if(operation==='consume-reviewed'&&(!review||reviews.get(review)!==token))throw Error('Review expired or belongs to another session');
   const controller=new AbortController(),generation=epoch;active=controller;
-  const data={names:keys,...(confirmed===undefined?{}:{confirmed})};
+  const data={names:keys,...(confirmed===undefined?{}:{confirmed}),...(review?{version:review.version}:{})};
   try{
    const result=await unwrapResponse(await fetch('/api/account/flash/'+operation,{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}));
    if(generation!==epoch||controller.signal.aborted||getToken()!==token)throw Error('Flash request cancelled or account changed');
+   if(operation==='review'){
+    const values=validateFlashData(result,keys),missing=result?.missing;
+    if(typeof result.version!=='string'||!/^[a-f0-9]{64}$/.test(result.version)||!Array.isArray(missing)||new Set(missing).size!==missing.length||missing.some(k=>!keys.includes(k)||Object.hasOwn(values,k))||Object.keys(values).length+missing.length!==keys.length)throw Error('Invalid flash review');
+    const snapshot=Object.freeze({names:Object.freeze([...keys]),data:values,missing:Object.freeze([...missing]),version:result.version});
+    reviews.set(snapshot,token);return snapshot;
+   }
+   if(operation==='consume-reviewed'){
+    const values=validateFlashData(result,keys);
+    if(!Number.isSafeInteger(result.removed)||result.removed!==Object.keys(values).length||result.removed!==Object.keys(review.data).length)throw Error('Invalid reviewed removal');
+    reviews.delete(review);return {data:values,removed:result.removed};
+   }
    if(operation==='forget'){
     if(!Number.isSafeInteger(result?.removed)||result.removed<0||result.removed>keys.length)throw Error('Invalid flash removal result');
     return result.removed;
@@ -35,5 +47,5 @@ export function flashClient(getToken){
    return validateFlashData(result,keys);
   }finally{if(active===controller)active=null;}
  }
- return Object.freeze({peek:names=>call('peek',names),consume:names=>call('consume',names),presence:names=>call('presence',names),forget:(names,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');return call('forget',names,true);},clear});
+ return Object.freeze({review:names=>call('review',names),consumeReviewed:(review,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');if(!review||!reviews.has(review))throw Error('Review required');return call('consume-reviewed',review.names,true,review);},peek:names=>call('peek',names),consume:names=>call('consume',names),presence:names=>call('presence',names),forget:(names,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');return call('forget',names,true);},clear});
 }

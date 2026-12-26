@@ -4,7 +4,7 @@ import pytest
 
 def test_notice_normalization(tmp_path):
     root=files("pyweb").joinpath("templates","frontends","shared-ui")
-    assert "flashNoticePanel(getToken,uiConfig.flashNoticeKeys)" in root.joinpath("mss-workspace.js.tmpl").read_text()
+    assert "flashNoticePanel(getToken,uiConfig.flashNoticeKeys," in root.joinpath("mss-workspace.js.tmpl").read_text()
     node=shutil.which("node")
     if node is None:pytest.skip("Node unavailable")
     (tmp_path/"package.json").write_text('{"type":"module"}')

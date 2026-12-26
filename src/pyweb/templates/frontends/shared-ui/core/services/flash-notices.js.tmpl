@@ -14,7 +14,7 @@ export function normalizeFlashNotices(data,keys){
  return notices;
 }
 
-export function flashNoticePanel(getToken,keys){
+export function flashNoticePanel(getToken,keys,{reviewed=false}={}){
  const host=el('section'),status=el('p'),body=el('div');
  host.setAttribute('aria-label','Application notices');status.setAttribute('role','status');host.append(status,body);
  const client=flashClient(getToken),selection=[...keys];
@@ -34,7 +34,22 @@ export function flashNoticePanel(getToken,keys){
      if(live(epoch)){line.remove();status.textContent='Notice hidden locally. Refresh to review server notices.';}
     }catch(error){if(live(epoch))status.textContent=error.message;}
     finally{if(live(epoch))lock(false);}
-   }));body.append(line);
+   }));
+   if(reviewed===true)line.append(action('Dismiss from server',async()=>{
+    if(busy)return;
+    const epoch=generation;lock(true);
+    try{
+     const snapshot=await client.review([notice.key]);
+     if(!live(epoch))return;
+     const current=normalizeFlashNotices(snapshot.data,[notice.key])[0];
+     if(!current||current.text!==notice.text||current.level!==notice.level){status.textContent='Notice changed. Refresh to review.';return;}
+     if(!window.confirm('Permanently dismiss this notice?'))return;
+     await client.consumeReviewed(snapshot,true);
+     if(live(epoch)){line.remove();status.textContent='Notice dismissed.';}
+    }catch(error){if(live(epoch))status.textContent=error.status===409?'Notice changed. Refresh to review.':error.message;}
+    finally{if(live(epoch))lock(false);}
+   }));
+   body.append(line);
   }
   if(!notices.length)status.textContent='No application notices.';
   body.append(action('Refresh notices',load));
