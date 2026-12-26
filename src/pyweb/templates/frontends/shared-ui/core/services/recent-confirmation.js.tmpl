@@ -5,9 +5,9 @@ function validCredential(value){return typeof value==='string'&&credentialPatter
 function validProof(value){return typeof value==='string'&&value.length>=1&&value.length<=4096&&!/[^!-~]/.test(value);}
 export function recentConfirmation(getToken){
  if(typeof getToken!=='function')throw Error('Authentication resolver required');
- let proof='',credential='',expires=0,generation=0,pending=null;
- function clear(){generation++;pending?.abort();pending=null;proof='';credential='';expires=0;}
- function remaining(){if(!proof||credential!==getToken()||Date.now()>=expires){clear();return 0;}return Math.ceil((expires-Date.now())/1000);}
+ let proof='',credential='',expires=0,generation=0,pending=null,statusPending=null;
+ function clear(){generation++;pending?.abort();statusPending?.abort();pending=null;statusPending=null;proof='';credential='';expires=0;}
+ function remaining(){if(!proof)return 0;if(credential!==getToken()||Date.now()>=expires){clear();return 0;}return Math.ceil((expires-Date.now())/1000);}
  function headers(body,token=getToken()){
   const result=requestHeaders(body,token);
   // Do not invalidate an in-flight confirmation merely because a read needs headers.
@@ -21,26 +21,32 @@ export function recentConfirmation(getToken){
   if(!validCredential(token))throw Error('Authentication required');
   if(!values||typeof values.password!=='string'||!values.password||values.password.length>1024)throw Error('Current password required');
   if(values.otp&&values.recovery_code)throw Error('Choose an authenticator or recovery code');
+  if(values.otp&&(typeof values.otp!=='string'||!(/^[0-9]{6}$/).test(values.otp)))throw Error('Enter a valid authenticator code');
+  if(values.recovery_code&&(typeof values.recovery_code!=='string'||!(/^[a-f0-9]{32}$/).test(values.recovery_code)))throw Error('Enter a valid recovery code');
   const data=Object.fromEntries(Object.entries(values).filter(([key,value])=>key==='password'||(['otp','recovery_code'].includes(key)&&value)));
-  const controller=new AbortController();pending=controller;
+  const controller=new AbortController();pending=controller;const started=Date.now();
   try{
    const result=await unwrapResponse(await fetch('/api/account/password/confirm',{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}));
    if(epoch!==generation||getToken()!==token||controller.signal.aborted)throw Error('Confirmation cancelled or account changed');
    if(!validProof(result?.confirmation_token)||!Number.isInteger(result.expires_in)||result.expires_in<=0||result.expires_in>900)throw Error('Invalid confirmation response');
-   proof=result.confirmation_token;credential=token;expires=Date.now()+result.expires_in*1000;
+   const deadline=started+result.expires_in*1000;
+   if(Date.now()>=deadline)throw Error('Confirmation expired');
+   proof=result.confirmation_token;credential=token;expires=deadline;
   }catch(error){if(epoch===generation)clear();throw error;}
   finally{if(pending===controller)pending=null;}
  }
  async function status(){
   if(!remaining())return {confirmed:false,expires_in:0};
-  const token=getToken(),epoch=generation;
+  const token=getToken(),epoch=generation,started=Date.now();
+  statusPending?.abort();const controller=new AbortController();statusPending=controller;
   try{
-   const result=await unwrapResponse(await fetch('/api/account/password/confirmation',{headers:headers(undefined,token),credentials:'same-origin',cache:'no-store',redirect:'error'}));
-   if(epoch!==generation||getToken()!==token)return {confirmed:false,expires_in:0};
+   const result=await unwrapResponse(await fetch('/api/account/password/confirmation',{headers:headers(undefined,token),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}));
+   if(epoch!==generation||getToken()!==token||controller.signal.aborted)return {confirmed:false,expires_in:0};
    if(result?.confirmed!==true||!Number.isInteger(result.expires_in)||result.expires_in<=0||result.expires_in>900){clear();return {confirmed:false,expires_in:0};}
-   expires=Math.min(expires,Date.now()+result.expires_in*1000);
+   expires=Math.min(expires,started+result.expires_in*1000);
    const seconds=remaining();return {confirmed:seconds>0,expires_in:seconds};
-  }catch(error){if(epoch===generation)clear();throw error;}
+  }catch(error){if(epoch===generation&&!controller.signal.aborted)clear();throw error;}
+  finally{if(statusPending===controller)statusPending=null;}
  }
  return {confirm,clear,headers,status,remaining};
 }
