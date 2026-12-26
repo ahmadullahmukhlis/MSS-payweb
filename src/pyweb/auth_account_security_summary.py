@@ -8,14 +8,11 @@ def security_summary_router(auth,*,include_provider_count=False):
     router=APIRouter(prefix="/auth",tags=["auth"])
     @router.get("/security/summary")
     def summary(response:Response,user=Depends(auth.current_user)):
-        with auth.db.transaction() as s:
-            state=s.get(AccountState,user["id"])
-            providers=list(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==user["id"]).distinct().order_by(SocialIdentity.provider)))
-            result={"email_verified":bool(state and state.verified),"mfa_enabled":bool(state and state.mfa_secret),"social_providers":providers}
-        if include_provider_count:result["social_provider_count"]=len(providers)
+        result=load_security_summary(auth,validate_account_id(user["id"]))
+        if include_provider_count:result["social_provider_count"]=len(result["social_providers"])
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
-        response.headers["Vary"]="Authorization"
+        response.headers["Vary"]="Authorization, Cookie"
         return result
     return router
 
@@ -113,6 +110,6 @@ def posture_router(auth,**requirements):
     def posture(response:Response,user=Depends(auth.current_user)):
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
-        response.headers["Vary"]="Authorization"
+        response.headers["Vary"]="Authorization, Cookie"
         return posture_report(load_security_summary(auth,user["id"]),**requirements)
     return router
