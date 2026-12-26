@@ -32,6 +32,26 @@ class DeferredQueue:
             if name in self._callbacks or len(self._callbacks)>=self.maximum:raise ValueError("Duplicate callback or capacity exceeded")
             self._callbacks[name]=(callback,timeout)
         return name
+
+    def add_many(self,callbacks):
+        """Register a bounded mapping of names to (async callback, timeout)."""
+        if not isinstance(callbacks,dict) or not 1<=len(callbacks)<=self.maximum:
+            raise ValueError("Invalid callback inventory")
+        prepared={}
+        for name,row in callbacks.items():
+            if not isinstance(row,(tuple,list)) or len(row)!=2:
+                raise ValueError("Expected callback and timeout")
+            callback,timeout=row
+            if not isinstance(name,str) or not name or len(name)>100 or not inspect.iscoroutinefunction(callback):
+                raise ValueError("Expected named async callback")
+            prepared[name]=(callback,deferred_timeout(timeout))
+        with self._lock:
+            if self._closed:raise RuntimeError("Deferred queue closed")
+            if self._callbacks.keys()&prepared.keys() or len(self._callbacks)+len(prepared)>self.maximum:
+                raise ValueError("Duplicate callback or capacity exceeded")
+            self._callbacks.update(prepared)
+        return tuple(prepared)
+
     def cancel(self,name):
         with self._lock:
             if self._closed:raise RuntimeError("Deferred queue closed")
