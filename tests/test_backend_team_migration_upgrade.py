@@ -1,12 +1,12 @@
 from pathlib import Path
 from importlib.resources import files
 import pytest
-from pyweb.backend_update import update_backend,ANCHOR,INSTALL,TEAM_MIGRATION,ECOSYSTEM_MIGRATION
+from pyweb.backend_update import update_backend,ANCHOR,INSTALL,TEAM_MIGRATION,ECOSYSTEM_MIGRATION,FORTIFY_INSTALL
 
 @pytest.fixture
 def project(tmp_path):
     main=tmp_path/"main.py"
-    main.write_text(ANCHOR+"\n"+INSTALL+"\n# custom code\n")
+    main.write_text(ANCHOR+"\n"+INSTALL+"\n"+FORTIFY_INSTALL+"\n# custom code\n")
     migrations=tmp_path/"database/migrations"
     migrations.mkdir(parents=True)
     template=files("pyweb").joinpath("templates","application","database","migrations",ECOSYSTEM_MIGRATION+".tmpl")

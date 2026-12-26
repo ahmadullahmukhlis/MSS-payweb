@@ -29,6 +29,14 @@ def _top_level_call(tree,names):
 def _append_service(candidate,name,block,*,aliases=()):
     tree=ast.parse(candidate)
     if _top_level_call(tree,{name,*aliases}):return candidate
+    if name=="install_profile_photos_from_env":
+        # Recognize the shipped conditional profile-photo installation.
+        for node in tree.body:
+            if isinstance(node,ast.If) and ast.unparse(node.test)=="os.getenv('PYWEB_PROFILE_PHOTOS', 'false').lower() == 'true'":
+                if any(isinstance(stmt,ast.Expr) and isinstance(stmt.value,ast.Call)
+                       and isinstance(stmt.value.func,ast.Name) and stmt.value.func.id=="install_profile_photos"
+                       for stmt in node.body):
+                    return candidate
     anchors=_top_level_call(tree,{"install_fortify","install_shared_admission"})
     if len(anchors)!=1:
         raise ValueError("Custom application entrypoint: mount "+name+" manually after Fortify")
@@ -51,14 +59,15 @@ def _profile_migration_plan(root):
     name="0017_profile_photos.py"
     destination=directory/name
     if destination.is_symlink():raise ValueError("Refusing symlinked profile migration")
-    content=files("pyweb").joinpath("templates","application","database","migrations",name+".tmpl").read_bytes()
+    from .backend_optional_migrations import validate_migration_siblings
+    templates=files("pyweb").joinpath("templates","application","database","migrations")
+    validate_migration_siblings(directory,name,templates)
+    content=templates.joinpath(name+".tmpl").read_bytes()
     ast.parse(content)
     if destination.exists():
         if not destination.is_file() or destination.read_bytes()!=content:
             raise ValueError("Custom profile migration: review manually")
         return None
-    if any(path.name.startswith("0017_") for path in directory.iterdir()):
-        raise ValueError("Migration 0017 already assigned: install profile migration manually")
     return destination,content
 
 TEAM_MIGRATION = "0014a_team_schema.py"
@@ -124,7 +133,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     if profile_photos:
         candidate=_append_service(candidate,*PHOTO_SERVICE,aliases=('install_profile_photos',))
     if personal_tokens:
-        candidate=_append_service(candidate,*TOKEN_SERVICE,aliases=('install_personal_tokens',))
+        candidate=_append_service(candidate,*TOKEN_SERVICE,aliases=('install_personal_tokens','install_personal_access',))
     updated=None if candidate==original else candidate
     migrations = [item for item in (_team_migration_plan(root),_profile_migration_plan(root) if profile_photos else None) if item is not None]
     changed = []
