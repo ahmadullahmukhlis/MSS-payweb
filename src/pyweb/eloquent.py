@@ -662,3 +662,133 @@ class EloquentModel(Model):
     @classmethod
     def unless(cls, condition, callback, otherwise=None, *, session=None):
         return cls.query(session).unless(condition, callback, otherwise)
+
+    @classmethod
+    def ranked_records(cls, *, fields, order_by, partition_by=(), descending=False, max_rows=1000, dense=False, session=None):
+        from .orm_query_window_ranking import ranked_records
+        return ranked_records(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, descending=descending, max_rows=max_rows, dense=dense)
+
+    @classmethod
+    def window_fields(cls, fields, order_by, partition_by, *, session=None):
+        from .orm_query_window_ranking import window_fields
+        return window_fields(cls.query(session), fields, order_by, partition_by)
+
+    @classmethod
+    def window_base(cls, fields, order_by, partition_by, *, session=None):
+        from .orm_query_window_ranking import window_base
+        return window_base(cls.query(session), fields, order_by, partition_by)
+
+    @classmethod
+    def window_statement(cls, *, fields, order_by, partition_by=(), kind='row_number', descending=False, value_field=None, session=None):
+        from .orm_query_window_ranking import window_statement
+        return window_statement(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, kind=kind, descending=descending, value_field=value_field)
+
+    @classmethod
+    def window_records(cls, *, max_rows=1000, session=None, **options):
+        from .orm_query_window_ranking import window_records
+        return window_records(cls.query(session), max_rows=max_rows, **options)
+
+    @classmethod
+    def window_row_numbers(cls, *, session=None, **options):
+        from .orm_query_window_ranking import window_row_numbers
+        return window_row_numbers(cls.query(session), **options)
+
+    @classmethod
+    def window_running_totals(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_running_totals
+        return window_running_totals(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_running_counts(cls, *, session=None, **options):
+        from .orm_query_window_ranking import window_running_counts
+        return window_running_counts(cls.query(session), **options)
+
+    @classmethod
+    def window_lag(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_lag
+        return window_lag(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_lead(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_lead
+        return window_lead(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_top_n(cls, *, n, max_rows=1000, session=None, **options):
+        from .orm_query_window_ranking import window_top_n
+        return window_top_n(cls.query(session), n=n, max_rows=max_rows, **options)
+
+    @classmethod
+    def ranking_statement(cls, fields, order, partitions=(), *, descending=False, kind='row_number', session=None):
+        from .orm_query_window_ranking import ranking_statement
+        return ranking_statement(cls.query(session), fields, order, partitions, descending=descending, kind=kind)
+
+    @classmethod
+    def ranking_top_statement(cls, fields, order, partitions=(), *, top=1, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_statement
+        return ranking_top_statement(cls.query(session), fields, order, partitions, top=top, **options)
+
+    @classmethod
+    def ranking_top_records(cls, fields, order, partitions=(), *, top=1, maximum=1000, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_records
+        return ranking_top_records(cls.query(session), fields, order, partitions, top=top, maximum=maximum, **options)
+
+    @classmethod
+    def ranking_authorized(cls, fields, order, partitions=(), *, actor, authorize, session=None, **options):
+        from .orm_query_window_ranking import ranking_authorized
+        return ranking_authorized(cls.query(session), fields, order, partitions, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def ranking_top_report(cls, fields, order, partitions=(), *, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_report
+        return ranking_top_report(cls.query(session), fields, order, partitions, **options)
+
+    @classmethod
+    def scalar_subquery(cls, field, *, single_row=False, correlate=None, session=None):
+        from .orm_query_scalar_subquery import scalar_subquery
+        return scalar_subquery(cls.query(session), field, single_row=single_row, correlate=correlate)
+
+    @classmethod
+    def scalar_visible_fields(cls, *, session=None):
+        from .orm_query_scalar_subquery import scalar_visible_fields
+        return scalar_visible_fields(cls.query(session))
+
+    @classmethod
+    def scalar_checked(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_checked
+        return scalar_checked(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_value(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_value
+        return scalar_value(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_default(cls, field, default, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_default
+        return scalar_default(cls.query(session), field, default, **options)
+
+    @classmethod
+    def scalar_compare(cls, field, operator, value, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_compare
+        return scalar_compare(cls.query(session), field, operator, value, **options)
+
+    @classmethod
+    def scalar_is_null(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_is_null
+        return scalar_is_null(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_authorized(cls, field, *, actor, authorize, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_authorized
+        return scalar_authorized(cls.query(session), field, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def scalar_aggregate(cls, field, operation, *, session=None):
+        from .orm_query_scalar_subquery import scalar_aggregate
+        return scalar_aggregate(cls.query(session), field, operation)
+
+    @classmethod
+    def scalar_require_one(cls, field, *, session=None):
+        from .orm_query_scalar_subquery import scalar_require_one
+        return scalar_require_one(cls.query(session), field)
