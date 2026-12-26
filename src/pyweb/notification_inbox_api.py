@@ -4,7 +4,7 @@ from typing import Annotated,Literal
 from fastapi import APIRouter,Depends,HTTPException,Query
 from pydantic import BaseModel,ConfigDict,Field
 from .fortify import AccountRoute
-from .notification_read_state import InboxReadStore,inbox_page,inbox_mark_exact,inbox_delete_read
+from .notification_read_state import InboxReadStore,inbox_page,inbox_mark_exact,inbox_delete_read,inbox_snapshot,inbox_mark_unread_exact
 from .orm_tools import sync_call
 
 Identifier=Annotated[str,Field(min_length=1,max_length=128)]
@@ -32,6 +32,12 @@ def notification_inbox_router(auth,*,recipient_for,authorize):
     def page(state:Literal["all","read","unread"]="all",after:str=Query("",max_length=128),limit:int=Query(20,ge=1,le=100),user=Depends(auth.current_user)):
         recipient=permit(user,"list")
         return inbox_page(store,recipient,after=after,limit=limit,unread=None if state=="all" else state=="unread")
+    @router.get("/snapshot")
+    def snapshot(state:Literal["all","read","unread"]="all",after:str=Query("",max_length=128),limit:int=Query(20,ge=1,le=100),user=Depends(auth.current_user)):
+        recipient=permit(user,"list")
+        if sync_call(authorize,user,recipient,"counts") is not True:raise HTTPException(403,"Inbox denied")
+        try:return inbox_snapshot(store,recipient,after=after,limit=limit,unread=None if state=="all" else state=="unread")
+        except ValueError:raise HTTPException(422,"Invalid cursor") from None
     @router.get("/counts")
     def counts(user=Depends(auth.current_user)):
         return store.inbox_counts(permit(user,"counts"))
@@ -43,7 +49,8 @@ def notification_inbox_router(auth,*,recipient_for,authorize):
     @router.post("/unread")
     def unread(data:Selection,user=Depends(auth.current_user)):
         recipient=permit(user,"unread");ids=selection(recipient,data.ids)
-        return {"changed":store.mark_unread_many(recipient,ids)}
+        try:return {"changed":inbox_mark_unread_exact(store,recipient,ids)}
+        except LookupError:raise HTTPException(409,"Read selection changed") from None
     @router.post("/delete-read")
     def remove(data:ConfirmedSelection,user=Depends(auth.current_user)):
         recipient=permit(user,"delete");ids=selection(recipient,data.ids)
