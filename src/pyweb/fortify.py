@@ -128,6 +128,8 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     def reset(data:Reset,response:Response):
         no_cache(response)
         if data.password!=data.password_confirmation:raise HTTPException(422,"Passwords do not match")
+        try:auth.accounts.validate_new_password(data.password)
+        except ValueError:raise HTTPException(422,"Password does not meet requirements") from None
         try:auth.accounts.reset_password(data.token,data.password)
         except ValueError:raise HTTPException(400,"Invalid or expired action") from None
         return {"reauthenticate":True}
@@ -185,6 +187,8 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         no_cache(response)
         account_admission(user,"password-change")
         if data.new_password!=data.password_confirmation:raise HTTPException(422,"Passwords do not match")
+        try:auth.accounts.validate_new_password(data.new_password)
+        except ValueError:raise HTTPException(422,"Password does not meet requirements") from None
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             account.password_hash=auth.hasher.hash(data.new_password)

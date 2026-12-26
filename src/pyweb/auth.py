@@ -45,7 +45,7 @@ class EnrollmentFinish(RecoveryRotation):
     enrollment_token:str=Field(max_length=2048)
 
 class Auth:
-    def __init__(self,db,*,secure_cookies=True,encryption=None,spa_sessions=False):
+    def __init__(self,db,*,secure_cookies=True,encryption=None,spa_sessions=False,password_policy=None,password_blocklist=None):
         if type(spa_sessions) is not bool:raise ValueError('Invalid SPA session setting')
         from .fortify import AccountRoute
         self.db=db; self.hasher=PasswordHasher(); self.bearer=HTTPBearer(auto_error=False)
@@ -60,7 +60,7 @@ class Auth:
         self.router=APIRouter(prefix='/auth',tags=['auth'],route_class=AuthRoute)
         self.dummy=self.hasher.hash(secrets.token_hex(32)); self.limiter=RateLimiter(10,60)
         self.account_limiter=RateLimiter(10,60)
-        self.sessions=Sessions(db,secure=secure_cookies); self.accounts=Accounts(db,encryption)
+        self.sessions=Sessions(db,secure=secure_cookies); self.accounts=Accounts(db,encryption,password_policy=password_policy,password_blocklist=password_blocklist)
         def admit(limiter,key):
             if limiter.allow(key) is True:return
             headers={}
@@ -79,8 +79,17 @@ class Auth:
                 raise HTTPException(415,"JSON required")
         def issue(session,user):
             raw=secrets.token_urlsafe(32); session.add(Token(digest=self.digest(raw),user_id=user.id,expires=int(time.time())+86400)); return {'access_token':raw,'token_type':'bearer','expires_in':86400}
+        def validate_new_password(password):
+            try:self.accounts.validate_new_password(password)
+            except ValueError:raise HTTPException(422,"Password does not meet requirements") from None
+        @self.router.get('/password/requirements')
+        def password_requirements():
+            policy=self.accounts.password_policy
+            return {"minimum_characters":max(12,policy.min_length),
+                    "maximum_characters":256,"maximum_utf8_bytes":policy.max_bytes}
         @self.router.post('/register',status_code=201,dependencies=[Depends(limited)])
         def register(data:Credentials):
+            validate_new_password(data.password)
             try:
                 with db.transaction() as session:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password)); return issue(session,user)
@@ -109,6 +118,7 @@ class Auth:
         def session_register(data:SessionCredentials,request:Request,response:Response):
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
             require_json(request)
+            validate_new_password(data.password)
             try:
                 with db.transaction() as session:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password))
