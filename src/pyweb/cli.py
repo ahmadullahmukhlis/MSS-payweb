@@ -129,7 +129,7 @@ def main(argv=None):
     for command in ('backup:pin','backup:unpin'):
         p=sub.add_parser(command,help='Preview or change backup retention protection');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:inspect-incomplete',help='Inspect interrupted upgrades without changing files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--json',action='store_true')
-    p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true')
+    p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true');p.add_argument('--strict',action='store_true');p.add_argument('--inspect-incomplete',action='store_true')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -431,7 +431,7 @@ def main(argv=None):
                 for row in result['changes']: print(row['state'],row['path'],'original copy matches:',row['original_copy_matches'])
         elif cmd=='backup:report':
             from .upgrade_backups import backup_report
-            result=backup_report(Path.cwd(),args.kind,verify=args.verify)
+            result=backup_report(Path.cwd(),args.kind,verify=args.verify or args.strict,inspect_incomplete=args.inspect_incomplete)
             if args.json:
                 import json
                 print(json.dumps(result,indent=2))
@@ -439,8 +439,11 @@ def main(argv=None):
                 for row in result['backups']:
                     print(row['name'],row['bytes'],'bytes',row['integrity'],'pinned' if row['pinned'] else 'unpinned')
                     if row['error']: print('  Error:',row['error'])
+                    if row.get('recovery'): print('  Recovery:',row['recovery']['status'])
                 for kind,summary in result['summary'].items(): print(kind,summary)
                 print('Known backup bytes:',result['known_bytes'],'Disk free bytes:',result['disk_free_bytes'])
+                if result['healthy'] is not None: print('Health:', 'healthy' if result['healthy'] else 'review required')
+            if args.strict and not result['healthy']: return 1
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', 'pinned' if row['pinned'] else 'unpinned', row['path'])
