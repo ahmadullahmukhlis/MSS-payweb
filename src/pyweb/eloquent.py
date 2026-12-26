@@ -315,3 +315,43 @@ class EloquentModel(Model):
     @classmethod
     def lazy(cls, size=100, *, session=None):
         return cls.query(session).lazy(size)
+
+    @classmethod
+    def where_date(cls, column, day, *, session=None):
+        return cls.query(session).where_date(cls._query_column(column), day)
+
+    @classmethod
+    def where_year(cls, column, year, *, session=None):
+        return cls.query(session).where_year(cls._query_column(column), year)
+
+    @classmethod
+    def where_month(cls, column, month, *, session=None):
+        return cls.query(session).where_month(cls._query_column(column), month)
+
+    @classmethod
+    def where_day(cls, column, day, *, session=None):
+        return cls.query(session).where_day(cls._query_column(column), day)
+
+    @classmethod
+    def where_time(cls, column, value, *, session=None):
+        return cls.query(session).where_time(cls._query_column(column), value)
+
+    @classmethod
+    def where_greater_than(cls, column, value, *, session=None):
+        return cls.query(session).where_greater_than(cls._query_column(column), value)
+
+    @classmethod
+    def where_greater_or_equal(cls, column, value, *, session=None):
+        return cls.query(session).where_greater_or_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_less_than(cls, column, value, *, session=None):
+        return cls.query(session).where_less_than(cls._query_column(column), value)
+
+    @classmethod
+    def where_less_or_equal(cls, column, value, *, session=None):
+        return cls.query(session).where_less_or_equal(cls._query_column(column), value)
+
+    @classmethod
+    def where_not_equal(cls, column, value, *, session=None):
+        return cls.query(session).where_not_equal(cls._query_column(column), value)
