@@ -68,3 +68,23 @@ def distinct_inventory_diff(previous,current,fields):
 def distinct_scoped_report(query,fields,**options):
     rows=distinct_scoped_records(query,fields,**options)
     return {"records":rows,"count":len(rows),"null_rows":sum(any(v is None for v in r.values()) for r in rows)}
+
+
+def distinct_scoped_page(query,fields,*,page=1,per_page=50,nulls_first=False):
+    """Page distinct combinations without widening the original query scope."""
+    from sqlalchemy import select,func,case
+    if type(page) is not int or page<1 or type(per_page) is not int or not 1<=per_page<=1000 or type(nulls_first) is not bool:
+        raise ValueError("Invalid distinct page")
+    offset=(page-1)*per_page
+    if offset>1000000:raise ValueError("Page offset exceeds budget")
+    source=distinct_scoped_statement(query,fields).subquery()
+    order=[]
+    for field in fields:
+        column=source.c[field]
+        order.extend((case((column.is_(None),0 if nulls_first else 1),else_=1 if nulls_first else 0),column.asc()))
+    total=query.session.scalar(select(func.count()).select_from(source))
+    result=query.session.execute(select(source).order_by(*order).offset(offset).limit(per_page))
+    try:rows=tuple(dict(row) for row in result.mappings())
+    finally:result.close()
+    return {"data":rows,"total":total,"page":page,"per_page":per_page,
+            "last_page":max(1,(total+per_page-1)//per_page),"has_next":offset+per_page<total}

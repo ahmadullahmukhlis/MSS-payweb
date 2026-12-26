@@ -62,3 +62,30 @@ def retry_service(db,policy,*,observe=lambda row:None,sleep=time.sleep):
 def retry_outcome_counts(reports):
     from collections import Counter
     return dict(Counter("retry" if r["retry"] else "terminal" for r in reports))
+
+
+async def transact_async_observed(session_factory,operation,policy,*,observe=None,sleep=None):
+    """Retry a fresh async transaction only for classified database conflicts."""
+    import asyncio
+    from inspect import isawaitable
+    from sqlalchemy.ext.asyncio import AsyncSession
+    policy=retry_policy(**policy)
+    observe=(lambda row:None) if observe is None else observe
+    sleep=asyncio.sleep if sleep is None else sleep
+    if not all(callable(fn) for fn in (session_factory,operation,observe,sleep)):
+        raise TypeError("Expected transaction callbacks")
+    async def invoke(fn,*args):
+        result=fn(*args)
+        return await result if isawaitable(result) else result
+    for attempt in range(1,policy["attempts"]+1):
+        try:
+            async with session_factory() as session:
+                if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+                async with session.begin():
+                    result=await invoke(operation,session)
+                return result
+        except DBAPIError as exc:
+            row=retry_report(exc,attempt,policy)
+            await invoke(observe,dict(row))
+            if not row["retry"]:raise
+            await invoke(sleep,row["delay"])
