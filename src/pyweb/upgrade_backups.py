@@ -279,8 +279,13 @@ def list_backups(root,kind=None,*,report_errors=False):
             if _redirected(path) or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
             marker=path/".mss-complete"
             completed=False
-            if not _redirected(marker) and marker.is_file():
-                with marker.open("rb") as stream:completed=stream.read(4) in (b"1\n",b"1\r\n")
+            completion_error=None
+            try:
+                if not _redirected(marker) and marker.is_file():
+                    with marker.open("rb") as stream:completed=stream.read(4) in (b"1\n",b"1\r\n")
+            except (OSError,ValueError) as error:
+                if not report_errors:raise
+                completion_error=str(error)
             try:
                 pinned=_is_pinned(path)
                 pin_error=None
@@ -290,6 +295,7 @@ def list_backups(root,kind=None,*,report_errors=False):
                 pin_error=str(error)
             record={"kind":category,"path":str(path),"completed":completed,"modified":path.stat().st_mtime_ns,"pinned":pinned}
             if pin_error is not None:record["pin_error"]=pin_error
+            if completion_error is not None:record["completion_error"]=completion_error
             records.append(record)
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
@@ -631,6 +637,8 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
                 row["age_hours"]=(now-completed_ns)/3_600_000_000_000
         except (OSError,ValueError) as error:
             row.update(integrity="error",error=str(error))
+        if row.get("completion_error"):
+            row.update(integrity="error",error=row["completion_error"])
         if row.get("pin_error"):
             row.update(integrity="error",error=row["pin_error"])
         if inspect_incomplete and not row["completed"]:
