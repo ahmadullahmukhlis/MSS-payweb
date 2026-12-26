@@ -53,3 +53,23 @@ def test_redirected_pin_marker_blocks_retention(tmp_path,monkeypatch):
         backups.prune_backups(tmp_path,kind="backend",apply=True)
     assert snapshot.is_dir()
     assert marker.read_bytes()==b"1\n"
+
+
+def test_malformed_pin_marker_blocks_pruning(tmp_path):
+    import pytest
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    marker=backups._pin_path(snapshot)
+    marker.write_bytes(b"invalid")
+    with pytest.raises(ValueError,match="Invalid backup pin marker"):
+        backups.prune_backups(tmp_path,kind="backend",apply=True)
+    assert snapshot.exists()
+    assert marker.read_bytes()==b"invalid"
+
+def test_legacy_crlf_pin_marker_is_supported(tmp_path):
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    backups._pin_path(snapshot).write_bytes(b"1\r\n")
+    assert backups.list_backups(tmp_path,"backend")[0]["pinned"] is True
