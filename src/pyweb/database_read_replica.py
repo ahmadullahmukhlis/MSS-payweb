@@ -43,8 +43,9 @@ class ReplicaRouter:
 
     def write(self,callback):
         if self._state.get() is None:raise RuntimeError('Replica scope required')
-        with self.primary.transaction() as session:value=sync_call(callback,session)
+        if not callable(callback):raise TypeError('Expected write callback')
         self.pin_primary()
+        with self.primary.transaction() as session:value=sync_call(callback,session)
         return value
 
     def read_rows(self,statement,parameters=None,*,limit=1000,consistent=False):
