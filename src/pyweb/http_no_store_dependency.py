@@ -5,7 +5,7 @@ def apply_no_store(response,*,clear_validators=True):
     response.headers["Cache-Control"]="private, no-store"
     response.headers["Pragma"]="no-cache"
     response.headers["Expires"]="Thu, 01 Jan 1970 00:00:00 GMT"
-    for name in ("Age","Surrogate-Control","CDN-Cache-Control"):
+    for name in ("Age","Surrogate-Control","CDN-Cache-Control","Cloudflare-CDN-Cache-Control","X-Accel-Expires"):
         if name in response.headers:del response.headers[name]
     if clear_validators:
         for name in ("ETag","Last-Modified"):
@@ -49,7 +49,7 @@ def no_store_redirect(url,*,status_code=303):
     return private_response(RedirectResponse(url,status_code=status_code))
 
 def rewrite_headers(headers):
-    remove={b"cache-control",b"pragma",b"expires",b"etag",b"last-modified",b"age",b"surrogate-control",b"cdn-cache-control"}
+    remove={b"cache-control",b"pragma",b"expires",b"etag",b"last-modified",b"age",b"surrogate-control",b"cdn-cache-control",b"cloudflare-cdn-cache-control",b"x-accel-expires"}
     return [(k,v) for k,v in headers if k.lower() not in remove]+[(k.lower().encode("ascii"),v.encode("ascii")) for k,v in no_store_headers().items()]
 
 class NoStoreMiddleware:
@@ -66,9 +66,11 @@ class NoStoreMiddleware:
 def no_store_audit(headers):
     from collections.abc import Mapping
     if not isinstance(headers,Mapping): raise TypeError("Expected headers")
-    normalized={k.lower():v for k,v in headers.items()}
-    directives={v.strip().lower() for v in normalized.get("cache-control","").split(",")}
-    conflicting=tuple(k for k in ("age","etag","last-modified","surrogate-control","cdn-cache-control") if k in normalized)
+    normalized={}
+    for key,value in headers.items():
+        normalized.setdefault(key.lower(),[]).append(value)
+    directives={v.strip().lower() for line in normalized.get("cache-control",()) for v in line.split(",")}
+    conflicting=tuple(k for k in ("age","etag","last-modified","surrogate-control","cdn-cache-control","cloudflare-cdn-cache-control","x-accel-expires") if k in normalized)
     return {"no_store":"no-store" in directives,"private":"private" in directives,"conflicting":conflicting,"public":"public" in directives}
 
 def no_store_compliant(headers):
