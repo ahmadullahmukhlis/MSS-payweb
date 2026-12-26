@@ -145,3 +145,20 @@ class AsyncLeaseStore:
         finally:
             # Release independently: expiry of one key cannot strand others.
             for key,row in owned:await self.release(key,row.token)
+
+    async def inspect_many(self,keys):
+        """Atomic metadata snapshot for selected keys; never returns tokens."""
+        keys=self._keys(keys)
+        async with self._lock:
+            now=self._now();self._prune(now)
+            return {k:{"held":k in self._rows,"remaining":self._rows[k].expires_at-now if k in self._rows else 0} for k in keys}
+
+    async def release_owned_many(self,tokens):
+        """Release matching live leases independently, leaving others intact."""
+        tokens=self._tokens(tokens)
+        async with self._lock:
+            self._prune(self._now())
+            removed=tuple(k for k,t in tokens.items() if k in self._rows and compare_digest(self._rows[k].token,t))
+            for k in removed:del self._rows[k]
+            if removed:self._changed.notify_all()
+            return removed
