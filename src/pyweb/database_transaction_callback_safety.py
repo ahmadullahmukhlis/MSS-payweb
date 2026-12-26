@@ -1,12 +1,13 @@
 from sqlalchemy import text
 
 def verify_rollback(db,operation=None):
+    from .orm_tools import sync_call
     if operation is not None and not callable(operation):raise TypeError("Expected rollback probe callback")
     with db.engine.connect() as conn:
         tx=conn.begin()
         try:
             if operation is None:conn.execute(text("SELECT 1"))
-            else:operation(conn)
+            else:sync_call(operation,conn)
             if not tx.is_active:raise RuntimeError("Probe ended its transaction")
         finally:
             if tx.is_active:tx.rollback()
@@ -45,6 +46,7 @@ def transaction_probe_rows(db,statement,parameters=None,*,maximum=1000):
 def transaction_probe_batch(db,callbacks,*,maximum=100):
     from .orm_tools import sync_call
     if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=maximum or any(not callable(v) for v in callbacks): raise ValueError("Invalid callbacks")
+    callbacks=tuple(callbacks)
     def run(c):
         tx=c.get_transaction();rows=[]
         for cb in callbacks:
