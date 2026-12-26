@@ -195,3 +195,25 @@ def namespace_checked_dependency(cache,validators,key,authorize,current_user):
         try:return namespace_authorized_get(cache,rules,key,actor=user,authorize=authorize)
         except PermissionError:raise HTTPException(403,"Cache denied") from None
     return dependency
+
+
+def namespace_authorized_many(cache,validators,keys,*,actor,authorize):
+    """Return cached values and missing keys after authorizing the full inventory."""
+    from itertools import islice
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError("Cache denied")
+    rules=namespace_contract(cache,validators)
+    if isinstance(keys,(str,bytes)):raise ValueError("Expected keys")
+    rows=tuple(islice(keys,501))
+    if len(rows)>500 or any(not isinstance(key,str) or key not in rules for key in rows) or len(set(rows))!=len(rows):
+        raise ValueError("Invalid keys")
+    for key in rows:
+        if sync_call(authorize,actor,key) is not True:raise PermissionError("Cache denied")
+    marker=object()
+    found={}
+    missing=[]
+    for key in rows:
+        value=namespace_checked_get(cache,rules,key,marker)
+        if value is marker:missing.append(key)
+        else:found[key]=value
+    return {"values":found,"missing":tuple(missing)}
