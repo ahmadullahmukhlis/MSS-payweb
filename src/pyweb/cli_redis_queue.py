@@ -18,6 +18,11 @@ def configure_redis_queue(sub):
         "weighted-work":"Run weighted named queues",
         "once":"Process at most one Redis job",
         "dispatch":"Dispatch a Redis job",
+        "batch-dispatch":"Preview or submit a JSON batch",
+        "inventory":"List private queue job metadata",
+        "schedule-status":"Read pending job schedules",
+        "schedule-plan":"Review or apply a reschedule plan",
+        "transition-plan":"Review or apply a state transition plan",
         "stats":"Show Redis queue counts",
         "metrics":"Show server-clock backlog metrics",
         "health":"Check Redis queue health thresholds",
@@ -38,6 +43,19 @@ def configure_redis_queue(sub):
             payload.add_argument("--payload",default="null")
             payload.add_argument("--payload-file")
             p.add_argument("--idempotency-key")
+        if name=="batch-dispatch":
+            p.add_argument("--payload-file",required=True)
+            p.add_argument("--yes",action="store_true",help="Submit instead of preview")
+        if name=="inventory":
+            p.add_argument("--state",choices=("pending","running","terminal"),default="pending")
+            p.add_argument("--offset",type=int,default=0)
+            p.add_argument("--limit",type=int,default=50)
+        if name=="schedule-status":
+            p.add_argument("identities",nargs="+")
+        if name in ("schedule-plan","transition-plan"):
+            p.add_argument("--payload-file",required=True)
+            p.add_argument("--digest")
+            p.add_argument("--yes",action="store_true")
         if name=="health":
             p.add_argument("--max-expired",type=int,default=0)
             p.add_argument("--max-due",type=int,default=1000)
@@ -155,6 +173,11 @@ def run_redis_queue(app,args):
         print(json.dumps(result,sort_keys=True))
         return 0
     queue=select_redis_queue(app,args.queue)
+    if action in ("batch-dispatch","inventory","schedule-status","schedule-plan","transition-plan"):
+        from .cli_redis_plans import run_plan_command
+        result,code=run_plan_command(queue,args,action)
+        print(json.dumps(result,sort_keys=True))
+        return code
     if action in ("work","once"):
         from .cli_redis_workers import worker_processor
         processor=worker_processor(queue,args)
