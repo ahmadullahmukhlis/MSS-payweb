@@ -1,0 +1,78 @@
+"""Eloquent-style model facade with explicit, owner-local transaction scope."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from threading import get_ident
+from asyncio import current_task
+from sqlalchemy import inspect
+from .database import Model, Database
+
+_scope=ContextVar("pyweb_eloquent_scope",default=None)
+_MISSING=object()
+
+def _owner():
+    try: task=current_task()
+    except RuntimeError: task=None
+    return get_ident(),task
+
+def _session(session=None):
+    if session is not None:return session
+    scope=_scope.get()
+    if scope is None or not scope["active"] or scope["owner"]!=_owner():
+        raise RuntimeError("Use Eloquent.transaction(db) or provide a session")
+    return scope["session"]
+
+class Eloquent:
+    @staticmethod
+    @contextmanager
+    def transaction(db):
+        if not isinstance(db,Database):raise TypeError("Expected PyWeb Database")
+        existing=_scope.get()
+        if existing is not None and existing["active"] and existing["owner"]==_owner():
+            raise RuntimeError("Nested Eloquent transactions are not supported")
+        with db.transaction() as session:
+            scope={"session":session,"owner":_owner(),"active":True}
+            token=_scope.set(scope)
+            try:yield session
+            finally:
+                scope["active"]=False
+                _scope.reset(token)
+
+class EloquentModel(Model):
+    """Opt-in mapped base; preserves explicit-session query and CRUD calls."""
+    __abstract__=True
+    __fillable__=()
+
+    @classmethod
+    def query(cls,session=None):
+        return super().query(_session(session))
+
+    @classmethod
+    def all(cls,session=None):
+        return cls.query(session).get()
+
+    @classmethod
+    def where(cls,column,value,*,session=None):
+        if column not in inspect(cls).column_attrs:raise ValueError("Unknown mapped column")
+        return cls.query(session).where(column,value)
+
+    @classmethod
+    def find(cls,session_or_id=_MISSING,id=_MISSING,*,session=None):
+        if id is not _MISSING and session_or_id is not _MISSING:
+            if session is not None:raise TypeError("Duplicate session")
+            return cls.query(session_or_id).where_key(id).first()
+        key=id if id is not _MISSING else session_or_id
+        if key is _MISSING:raise TypeError("Missing primary key")
+        return cls.query(session).where_key(key).first()
+
+    @classmethod
+    def create(cls,session=None,**data):
+        allowed=set(cls.__fillable__)
+        if set(data)-allowed or set(data)-set(inspect(cls).column_attrs.keys()):
+            raise ValueError("Unfillable model attributes")
+        return super().create(_session(session),**data)
+
+    def save(self,session=None):
+        return super().save(_session(session))
+
+    def delete(self,session=None,*,force=False):
+        return super().delete(_session(session),force=force)
