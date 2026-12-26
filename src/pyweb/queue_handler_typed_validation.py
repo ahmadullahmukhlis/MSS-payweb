@@ -102,3 +102,32 @@ def register_exact_handlers(queue,schemas,handlers):
     callbacks={k:exact_handler(schema,handlers[k]) for k,schema in schemas.items()}
     for k,callback in callbacks.items(): queue.register(k,callback)
     return callbacks
+
+
+def async_exact_handler(schema,handler,*,with_context=False):
+    """Preserve strict payload validation for asynchronous worker callbacks."""
+    from inspect import isawaitable
+    validate_schema(schema)
+    if not callable(handler) or type(with_context) is not bool:
+        raise ValueError("Invalid handler configuration")
+    async def invoke(payload,*args):
+        parsed=parse_job_exact(schema,payload)
+        value=handler(parsed,*args)
+        return await value if isawaitable(value) else value
+    if with_context:
+        async def run(payload,context):return await invoke(payload,context)
+    else:
+        async def run(payload):return await invoke(payload)
+    return run
+
+
+def register_async_exact_handlers(queue,schemas,handlers,*,context_jobs=()):
+    schemas=schema_registry(schemas)
+    if not isinstance(handlers,dict) or handlers.keys()!=schemas.keys() or any(not callable(v) for v in handlers.values()):
+        raise ValueError("Invalid handler registry")
+    if not isinstance(context_jobs,(tuple,list)) or len(context_jobs)>100 or len(set(context_jobs))!=len(context_jobs) or not set(context_jobs)<=schemas.keys():
+        raise ValueError("Invalid context jobs")
+    callbacks={key:async_exact_handler(schema,handlers[key],with_context=key in context_jobs) for key,schema in schemas.items()}
+    for key,callback in callbacks.items():
+        queue.register(key,callback,**({"with_context":True} if key in context_jobs else {}))
+    return callbacks
