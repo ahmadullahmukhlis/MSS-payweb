@@ -19,6 +19,7 @@ def validate_decoded_json(value,*,max_depth=64,max_nodes=100000):
     """Check decoded values using depth-limited traversal, without recursion."""
     validate_json_complexity(max_depth,max_nodes)
     from itertools import chain
+    from math import isfinite
     stack=[(iter((value,)),0)]
     count=0
     while stack:
@@ -33,10 +34,15 @@ def validate_decoded_json(value,*,max_depth=64,max_nodes=100000):
         if isinstance(item,str):
             item.encode("utf-8",errors="strict")
         elif isinstance(item,dict):
+            if any(not isinstance(key,str) for key in item):raise ValueError("Expected string JSON keys")
             # Count keys as well as values, and reject unpaired surrogates in keys.
             stack.append((chain.from_iterable(item.items()),depth+1))
         elif isinstance(item,list):
             stack.append((iter(item),depth+1))
+        elif type(item) is float:
+            if not isfinite(item):raise ValueError("Nonfinite JSON number")
+        elif item is not None and type(item) not in (int,bool):
+            raise ValueError("Expected JSON value")
     return value
 
 
