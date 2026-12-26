@@ -38,12 +38,15 @@ def _header(request, name, pattern, *, required=True):
 
 
 class ResumableUploadAPI:
-    def __init__(self, manager, disk, *, owner, authorize, max_size=104857600,
-                 ttl=3600, intake_timeout=30):
+    def __init__(self, manager, disk, *, owner, authorize, max_size=None,
+                 ttl=3600, intake_timeout=30, replay_chunks=False):
         if not isinstance(manager, ResumableUploads) or not callable(getattr(disk, "put_stream", None)):
             raise TypeError("Upload manager and streaming disk required")
         if not callable(owner) or not callable(authorize):
             raise TypeError("Explicit upload policies required")
+        if max_size is None:max_size=min(104857600,manager.max_total)
+        if type(replay_chunks) is not bool:raise ValueError('Invalid replay policy')
+        self.replay_chunks=replay_chunks
         if type(max_size) is not int or not 1 <= max_size <= manager.max_total:
             raise ValueError("Invalid upload limit")
         if type(ttl) is not int or not 1 <= ttl <= 86400:
@@ -121,9 +124,11 @@ class ResumableUploadAPI:
             _header(request, "content-type", r"application/octet-stream")
             _header(request, "content-encoding", r"identity", required=False)
             try:
-                async with asyncio.timeout(self.timeout):
+                timer=asyncio.timeout(self.timeout)
+                async with timer:
                     raw = await read_checked_body(request.scope, request.receive,
                                                   max_bytes=self.manager.max_chunk)
+                if timer.expired():raise TimeoutError('Upload intake timed out')
             except TimeoutError:
                 raise _error(408, "Upload intake timed out") from None
             except OverflowError:
@@ -132,6 +137,8 @@ class ResumableUploadAPI:
                 raise _error(400, "Invalid chunk framing") from None
             if not raw:
                 raise _error(400, "Expected chunk bytes")
+            if self.replay_chunks:
+                return _response(await self._operation(self.manager.append_replay,scope,identity,offset,raw,sha256=digest))
             offset = await self._operation(self.manager.append, scope, identity, offset, raw, sha256=digest)
             return _response({"offset": offset})
 
