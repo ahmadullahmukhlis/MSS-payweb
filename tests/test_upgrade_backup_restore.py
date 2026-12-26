@@ -102,3 +102,29 @@ def test_restore_estimate_is_read_only(tmp_path):
     assert result["backup"] is None
     assert list_backups(tmp_path)==before
     assert live.read_bytes()==b"value=2"
+
+
+def test_restore_rejects_redirected_live_file(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups
+    live=tmp_path/"main.py"
+    live.write_bytes(b"value=2")
+    snapshot=create_backup(tmp_path,"backend")
+    (snapshot/"main.py").write_bytes(b"value=1")
+    complete_backup(snapshot)
+    original=upgrade_backups._redirected
+    monkeypatch.setattr(upgrade_backups,"_redirected",lambda path: path==live or original(path))
+    with pytest.raises(ValueError,match="redirected restore path"):
+        restore_backup(tmp_path,"backend",snapshot.name)
+    assert live.read_bytes()==b"value=2"
+
+def test_restore_rejects_redirected_frontend(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups
+    frontend=tmp_path/"frontend"
+    frontend.mkdir()
+    (frontend/"package.json").write_text("{}")
+    snapshot=create_backup(tmp_path,"frontend")
+    complete_backup(snapshot)
+    original=upgrade_backups._redirected
+    monkeypatch.setattr(upgrade_backups,"_redirected",lambda path: path==frontend or original(path))
+    with pytest.raises(ValueError,match="Expected generated frontend"):
+        restore_backup(tmp_path,"frontend",snapshot.name)

@@ -400,7 +400,7 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False,estimate_s
         raise ValueError("Specify a managed backup name")
     snapshot=directory/name
     marker=snapshot/".mss-complete"
-    if snapshot.is_symlink() or not snapshot.is_dir() or marker.is_symlink() or not marker.is_file():
+    if _redirected(snapshot) or not snapshot.is_dir() or _redirected(marker) or not marker.is_file():
         raise ValueError("Only completed managed backups can be restored")
     integrity=verify_snapshot(snapshot)
     if integrity["status"]!="verified":raise ValueError("Snapshot has no integrity manifest; review older backups manually")
@@ -409,13 +409,13 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False,estimate_s
         allowed=set(template_files("frontends","shared-ui"))-{"mss-reference-logo.b64"}
         allowed.add("mss-logo.png")
         allowed.update(("angular.json","src/app.ts","src/index.html"))
-        if not (root/"frontend"/"package.json").is_file():raise ValueError("Expected generated frontend")
+        if _redirected(root/"frontend") or _redirected(root/"frontend"/"package.json") or not (root/"frontend"/"package.json").is_file():raise ValueError("Expected generated frontend")
     else:
         allowed={"main.py"}
     def checked(path,base):
         for part in (path,*path.parents):
+            if _redirected(part):raise ValueError("Refusing symlinked or redirected restore path")
             if part==base:break
-            if part.is_symlink():raise ValueError("Refusing symlinked restore path")
         if not path.resolve().is_relative_to(base.resolve()):raise ValueError("Restore path escapes project")
         if path.exists() and not path.is_file():raise ValueError("Expected regular restore file")
     import hashlib
@@ -433,7 +433,6 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False,estimate_s
         if name not in allowed:raise ValueError("Unexpected snapshot file: "+name)
         if kind=="backend":
             destination=root/name
-            ast.parse(source.read_bytes())
         elif name in ("angular.json","src/app.ts","src/index.html"):
             destination=root/"frontend"/name
         else:
@@ -443,6 +442,7 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False,estimate_s
         # Restore is deliberately non-destructive; missing targets need manual review.
         if not destination.is_file():raise ValueError("Missing live file: "+name)
         saved=source.read_bytes()
+        if kind=="backend":ast.parse(saved)
         live=destination.read_bytes()
         row=changes.get(destination.relative_to(root).as_posix())
         if row is not None:
