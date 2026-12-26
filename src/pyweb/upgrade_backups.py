@@ -180,14 +180,20 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     removed=[]
     for row in list_backups(root,kind):
         if not row["completed"] or row["pinned"]:continue
-        category=row["kind"];counts[category]+=1
-        if counts[category]<=keep or row['path'] in protected:continue
+        category=row["kind"]
         path=Path(row["path"])
+        # Do not count unverified or damaged snapshots as usable recovery points.
+        try:
+            if verify_snapshot(path)["status"]!="verified":continue
+        except (ValueError,OSError):continue
+        counts[category]+=1
+        if counts[category]<=keep or row['path'] in protected:continue
         if apply:
             directory=backup_directory(root,category)
             marker=path/".mss-complete"
             if path.parent!=directory or path.is_symlink() or not marker.is_file() or marker.is_symlink():raise ValueError("Backup changed during pruning")
             if _is_pinned(path):raise ValueError("Backup pinned during pruning")
+            if verify_snapshot(path)["status"]!="verified":raise ValueError("Backup is no longer verified")
             rmtree(path)
         removed.append(str(path))
     return removed
@@ -217,16 +223,14 @@ def migrate_legacy_backups(root,*,apply=False):
             if ignore.is_symlink():raise ValueError("Refusing symlinked backup ignore file")
             if not ignore.exists():
                 try:
-                    with ignore.open("x",encoding="utf-8") as stream:stream.write("*\\n!.gitignore\\n".replace("\\n","\n"))
+                    with ignore.open("x",encoding="utf-8") as stream:stream.write("*\n!.gitignore\n")
                 except FileExistsError:pass
             if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
-            # Reserve the destination exclusively; do not overwrite any snapshot.
-            destination.mkdir(mode=0o700)
-            try:
-                source.rename(destination)
-            except BaseException:
-                destination.rmdir()
-                raise
+            # Windows cannot rename a directory over an existing empty directory.
+            # The project lock excludes other cooperating migration operations.
+            if destination.exists() or destination.is_symlink():
+                raise ValueError("Backup destination already exists: "+source.name)
+            source.rename(destination)
     return [{"source":str(source),"destination":str(destination)} for source,destination,_ in planned]
 
 
