@@ -456,7 +456,9 @@ def main(argv=None):
                 for row in result['backups']:
                     print(row['name'],row['bytes'],'bytes',row['integrity'],'pinned' if row['pinned'] else 'unpinned')
                     if row['error']: print('  Error:',row['error'])
-                    if row.get('recovery'): print('  Recovery:',row['recovery']['status'])
+                    if row.get('recovery'):
+                        print('  Recovery:',row['recovery']['status'])
+                        if row['recovery'].get('error'): print('  Recovery error:',row['recovery']['error'])
                 for kind,summary in result['summary'].items(): print(kind,summary)
                 print('Known backup bytes:',result['known_bytes'],'Disk free bytes:',result['disk_free_bytes'])
                 if result['healthy'] is not None: print('Health:', 'healthy' if result['healthy'] else 'review required')
