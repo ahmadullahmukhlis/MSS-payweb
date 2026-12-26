@@ -139,3 +139,21 @@ def test_large_cluster_overhead_is_separate(tmp_path,monkeypatch):
     row=check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"x"})[0]
     assert row["breakdown"]["replacement_bytes"]==2*65536
     assert row["required_bytes"]==3*65536
+
+
+def test_preflight_checks_redirected_parent_before_resolving_child(tmp_path,monkeypatch):
+    from pathlib import Path
+    from pyweb import upgrade_backups
+    parent=tmp_path/"frontend"
+    parent.mkdir()
+    target=parent/"main.py"
+    redirected=upgrade_backups._redirected
+    monkeypatch.setattr(upgrade_backups,"_redirected",lambda path:path==parent or redirected(path))
+    resolve=Path.resolve
+    def guarded(path,*args,**kwargs):
+        if path==target:raise AssertionError("Redirected child must not be resolved")
+        return resolve(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"resolve",guarded)
+    with pytest.raises(ValueError,match="redirected upgrade storage"):
+        check_upgrade_space(tmp_path,"frontend",{target:b"new"})
+    assert not target.exists()
