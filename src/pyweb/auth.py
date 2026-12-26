@@ -124,6 +124,12 @@ class Auth:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password))
                     return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
             except IntegrityError:raise HTTPException(409,'Account already exists')
+        @self.router.get('/session/restore')
+        def session_restore(request:Request,response:Response):
+            if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
+            response.headers['Cache-Control']='no-store'
+            response.headers.add_vary_header('Cookie')
+            return self.sessions.restore(request)
         @self.router.get('/session/csrf')
         def session_csrf(request:Request,response:Response,uid=Depends(self.sessions.current)):
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')

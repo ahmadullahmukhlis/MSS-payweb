@@ -1,5 +1,6 @@
 import {uiConfig} from '../../mss-config.js';
 import { request } from '../services/http.js';
+import {restoreCookieSession} from '../services/session.js';
 
 export async function authenticate(mode,credentials){
  if(!['login','register'].includes(mode))throw Error('Invalid authentication mode');
@@ -8,10 +9,7 @@ export async function authenticate(mode,credentials){
  if(uiConfig.authMode==='cookie'){
   const result=await request('/auth/session/'+mode,payload);
   if(typeof result?.csrf_token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(result.csrf_token))throw Error('Invalid CSRF response');
-  const token='csrf:'+result.csrf_token;
-  const user=await request('/auth/session/me');
-  if(!user||user.id==null)throw Error('Invalid account response');
-  return {token,user};
+  return restoreCookieSession(result.csrf_token);
  }
  delete payload.remember;
  const result=await request('/auth/'+mode,payload);

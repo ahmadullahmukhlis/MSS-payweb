@@ -340,6 +340,24 @@ class Sessions:
                 if not isinstance(csrf,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',csrf) or not hmac.compare_digest(row.csrf,digest(csrf)):
                     raise HTTPException(403,'Invalid CSRF token')
             return row.user_id
+    def restore(self,request):
+        """Read the live principal and CSRF value from one credential snapshot."""
+        from .auth import User
+        if request.headers.getlist("authorization"):
+            raise HTTPException(401,"Browser session required")
+        raw=request.cookies.get(self.cookie,"")
+        if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
+            raise HTTPException(401,"Invalid session")
+        csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
+        with self.db.transaction() as s:
+            result=s.execute(select(User.id,User.email,BrowserSession.csrf,BrowserSession.expires)
+                .join(BrowserSession,BrowserSession.user_id==User.id)
+                .where(BrowserSession.digest==digest(raw),BrowserSession.expires>int(time.time()))).first()
+            if result is None:raise HTTPException(401,"Invalid session")
+            uid,email,stored,expiry=result
+            if not hmac.compare_digest(stored,digest(csrf)):
+                raise HTTPException(409,"Session must be renewed")
+            return {"user":{"id":uid,"email":email},"csrf_token":csrf,"expires":expiry}
     def csrf_token(self,request,user_id):
         raw=request.cookies.get(self.cookie,'')
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):raise HTTPException(401,'Invalid session')
