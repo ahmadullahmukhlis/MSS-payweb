@@ -1836,3 +1836,27 @@ class EloquentModel(Model):
     def grouped_authorized_statistics(cls, groups, amount, *, actor, authorize, session=None, **options):
         from .orm_scoped_grouped_aggregation import grouped_authorized_statistics
         return grouped_authorized_statistics(cls.query(session), groups, amount, actor=actor, authorize=authorize, **options)
+
+    def field_changes(self, *, allowed):
+        from .orm_model_update_field_snapshot import field_changes
+        return field_changes(self, allowed=allowed)
+
+    def audit_field_policy(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_policy
+        return audit_field_policy(self, fields)
+
+    def audit_field_values(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_values
+        return audit_field_values(self, fields)
+
+    def audit_change_fields(self, fields):
+        from .orm_model_update_field_snapshot import audit_change_fields
+        return audit_change_fields(self, fields)
+
+    def audit_change_document(self, fields, *, actor, authorize):
+        from .orm_model_update_field_snapshot import audit_change_document
+        return audit_change_document(self, fields, actor=actor, authorize=authorize)
+
+    def audit_snapshot_action(self, fields, callback):
+        from .orm_model_update_field_snapshot import audit_snapshot_action
+        return audit_snapshot_action(self, fields, callback)
