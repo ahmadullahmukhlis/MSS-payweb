@@ -12,6 +12,8 @@ class PopulationResult:
 def selective_population(cache,keys,loader,ttl_for,*,maximum=500):
     if type(maximum) is not int or not 1<=maximum<=1000 or not callable(loader) or not callable(ttl_for):
         raise ValueError("Invalid population policy")
+    from .orm_tools import sync_call
+    if isinstance(keys,(str,bytes)):raise ValueError("Expected key inventory")
     raw=list(islice(keys,maximum+1))
     if len(raw)>maximum or any(not isinstance(k,str) or not 1<=len(k)<=250 for k in raw):
         raise ValueError("Invalid cache keys")
@@ -22,12 +24,13 @@ def selective_population(cache,keys,loader,ttl_for,*,maximum=500):
     missing=tuple(k for k in names if values[k] is sentinel)
     if not missing:
         return PopulationResult(values,hits,(),())
-    loaded=loader(missing)
+    loaded=sync_call(loader,missing)
     if not isinstance(loaded,dict) or set(loaded)!=set(missing):
         raise ValueError("Loader must return exactly missing keys")
+    loaded=dict(loaded)
     decisions={}
     for key in missing:
-        ttl=ttl_for(key,loaded[key])
+        ttl=sync_call(ttl_for,key,loaded[key])
         if ttl is not None and (type(ttl) is not int or not 1<=ttl<=2592000):
             raise ValueError("Invalid cache TTL")
         decisions[key]=ttl
