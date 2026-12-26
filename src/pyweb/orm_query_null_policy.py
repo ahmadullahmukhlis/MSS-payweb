@@ -50,3 +50,19 @@ def null_model_filters(query,filters):
     mapped=set(inspect(query.model).column_attrs.keys())-set(getattr(query.model,"__hidden__",()))-{"password_hash","digest","secret"}
     if not isinstance(filters,(list,tuple)) or len(filters)>50 or any(k not in mapped for k,_ in filters):raise ValueError("Invalid mapped filter")
     return apply_null_filters(query._select(),{k:getattr(query.model,k) for k in mapped},filters)
+
+
+def null_pattern_counts(session,statement,columns,fields):
+    """Count complete, partial and entirely null rows of a scoped projection."""
+    from sqlalchemy import select,func,case,and_,or_
+    null_field_selection(columns,fields)
+    source=statement.with_only_columns(*(columns[key].label(key) for key in fields),maintain_column_froms=True).subquery()
+    selected=[source.c[key] for key in fields]
+    complete=and_(*(column.is_not(None) for column in selected))
+    empty=and_(*(column.is_(None) for column in selected))
+    partial=and_(or_(*(column.is_(None) for column in selected)),or_(*(column.is_not(None) for column in selected)))
+    stmt=select(func.count().label("total"),func.count(case((complete,1))).label("complete"),
+                func.count(case((partial,1))).label("partial"),func.count(case((empty,1))).label("empty")).select_from(source)
+    result=session.execute(stmt)
+    try:return dict(result.mappings().one())
+    finally:result.close()
