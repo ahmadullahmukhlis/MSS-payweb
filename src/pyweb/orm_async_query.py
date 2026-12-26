@@ -82,7 +82,7 @@ class AsyncQuery:
     async def select_fields(self,*names,maximum=1000):
         from .database_async_session import async_select_rows
         if not 1<=len(names)<=64 or len(set(names))!=len(names):raise ValueError("Invalid projection")
-        hidden=set(getattr(self.model,"__hidden__",()))
+        hidden=set(getattr(self.model,"__hidden__",())) | {"password_hash","digest","secret"}
         if hidden.intersection(names):raise ValueError("Hidden projection field")
         keys=[column(self.model,name).label(name) for name in names]
         return await async_select_rows(self.session,self._scoped().with_only_columns(*keys,maintain_column_froms=True),limit=maximum)
@@ -93,6 +93,54 @@ class AsyncQuery:
         key=column(self.model,name).label("value")
         source=self._scoped().with_only_columns(key,maintain_column_froms=True).order_by(None).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
+
+    def where_any(self,*conditions):
+        from sqlalchemy import or_
+        if not 1<=len(conditions)<=100:raise ValueError("Invalid OR predicates")
+        return self.where(or_(*(predicate(c) for c in conditions)))
+
+    def where_not_equal(self,name,value):
+        if value is None:return self.where_not_null(name)
+        return self.where(column(self.model,name)!=value)
+
+    def where_not_between(self,name,lower,upper):
+        if lower is None or upper is None:raise ValueError("Invalid range")
+        return self.where(~column(self.model,name).between(lower,upper))
+
+    def where_contains(self,name,value,*,insensitive=False):
+        if not isinstance(value,str) or not 1<=len(value)<=1024 or type(insensitive) is not bool:raise ValueError("Invalid text filter")
+        key=column(self.model,name)
+        return self.where(key.icontains(value,autoescape=True) if insensitive else key.contains(value,autoescape=True))
+
+    def where_starts_with(self,name,value):
+        if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
+        return self.where(column(self.model,name).startswith(value,autoescape=True))
+
+    def where_ends_with(self,name,value):
+        if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
+        return self.where(column(self.model,name).endswith(value,autoescape=True))
+
+    def where_null_all(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid column selection")
+        return self.where(*(column(self.model,n).is_(None) for n in names))
+
+    def where_null_any(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid column selection")
+        return self.where_any(*(column(self.model,n).is_(None) for n in names))
+
+    def reorder(self,name,*,descending=False):
+        return self._new(self.statement.order_by(None)).order(name,descending=descending)
+
+    async def stream_fields(self,*names,maximum=1000):
+        from contextlib import aclosing
+        from .database_async_session import async_stream_rows
+        if not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
+        hidden=set(getattr(self.model,"__hidden__",())) | {"password_hash","digest","secret"}
+        if hidden.intersection(names):raise ValueError("Hidden projection field")
+        keys=[column(self.model,name).label(name) for name in names]
+        stmt=self._scoped().with_only_columns(*keys,maintain_column_froms=True)
+        async with aclosing(async_stream_rows(self.session,stmt,limit=maximum)) as rows:
+            async for row in rows:yield row
 
 def async_query(model,session):
     return AsyncQuery(model,session)
