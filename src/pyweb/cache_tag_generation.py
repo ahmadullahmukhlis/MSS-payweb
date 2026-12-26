@@ -32,6 +32,8 @@ class TaggedCache:
         if value is None:
             value=secrets.token_hex(16)
             self.cache.put(key,value,self.ttl)
+        elif not isinstance(value,str) or len(value)!=32 or any(c not in "0123456789abcdef" for c in value):
+            raise ValueError("Invalid cache generation")
         return value
     def _tags(self,tags):
         if isinstance(tags,(str,bytes)):raise ValueError("Invalid tags")
