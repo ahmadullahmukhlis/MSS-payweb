@@ -45,7 +45,8 @@ class EnrollmentFinish(RecoveryRotation):
     enrollment_token:str=Field(max_length=2048)
 
 class Auth:
-    def __init__(self,db,*,secure_cookies=True,encryption=None):
+    def __init__(self,db,*,secure_cookies=True,encryption=None,spa_sessions=False):
+        if type(spa_sessions) is not bool:raise ValueError('Invalid SPA session setting')
         self.db=db; self.hasher=PasswordHasher(); self.bearer=HTTPBearer(auto_error=False); self.router=APIRouter(prefix='/auth',tags=['auth']); self.dummy=self.hasher.hash(secrets.token_hex(32)); self.limiter=RateLimiter(10,60)
         self.sessions=Sessions(db,secure=secure_cookies); self.accounts=Accounts(db,encryption)
         def limited(request:Request):
@@ -76,6 +77,20 @@ class Auth:
             with db.transaction() as session:
                 user=authenticate(session,data)
                 return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
+        @self.router.post('/session/register',status_code=201,dependencies=[Depends(limited)])
+        def session_register(data:SessionCredentials,request:Request,response:Response):
+            if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
+            if not request.headers.get('content-type','').lower().startswith('application/json'):raise HTTPException(415,'JSON required')
+            try:
+                with db.transaction() as session:
+                    user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password))
+                    return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
+            except IntegrityError:raise HTTPException(409,'Account already exists')
+        @self.router.get('/session/csrf')
+        def session_csrf(request:Request,response:Response,uid=Depends(self.sessions.current)):
+            if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
+            response.headers['Cache-Control']='no-store'
+            return {'csrf_token':self.sessions.csrf_token(request,uid)}
         @self.router.get('/session/me')
         def session_me(uid=Depends(self.sessions.current)):
             with db.transaction() as session:
@@ -86,7 +101,13 @@ class Auth:
         def session_logout(request:Request,response:Response,uid=Depends(self.sessions.current)):
             self.sessions.revoke(request,response)
 
-        def current(credentials:HTTPAuthorizationCredentials|None=Depends(self.bearer)):
+        def current(request:Request,credentials:HTTPAuthorizationCredentials|None=Depends(self.bearer)):
+            if spa_sessions and not request.headers.getlist('authorization') and self.sessions.cookie in request.cookies:
+                uid=self.sessions.current(request)
+                with db.transaction() as session:
+                    user=session.get(User,uid)
+                    if not user:raise HTTPException(401,'Invalid session')
+                    return {'id':user.id,'email':user.email}
             if credentials is None: raise HTTPException(401,'Authentication required',headers={'WWW-Authenticate':'Bearer'})
             with db.transaction() as session:
                 token=session.get(Token,self.digest(credentials.credentials))
@@ -146,7 +167,10 @@ class Auth:
         @self.router.get('/me')
         def me(user=Depends(current)): return user
         @self.router.post('/logout',status_code=204)
-        def logout(credentials:HTTPAuthorizationCredentials=Depends(self.bearer),user=Depends(current)):
+        def logout(request:Request,response:Response,credentials:HTTPAuthorizationCredentials|None=Depends(self.bearer),user=Depends(current)):
+            if credentials is None:
+                self.sessions.revoke(request,response)
+                return
             with db.transaction() as session: session.execute(delete(Token).where(Token.digest==self.digest(credentials.credentials)))
     @staticmethod
     def digest(value): return hashlib.sha256(value.encode()).hexdigest()

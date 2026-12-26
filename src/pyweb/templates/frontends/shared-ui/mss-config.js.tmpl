@@ -9,5 +9,6 @@ export const uiConfig = Object.freeze({
   resources: Object.freeze([]), // e.g. {slug:'products',label:'Products'}
   componentGallery: false,
   passwordRecovery: true,
+  authMode: 'bearer', // Set to 'cookie' only with PYWEB_SPA_SESSIONS=true on backend
   personalTokens: false // Enable only after mounting authorized personal token routes
 });

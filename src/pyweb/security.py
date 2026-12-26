@@ -322,7 +322,7 @@ class Sessions:
             raise ValueError("Invalid user identity")
         if isinstance(previous,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',previous):
             session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
-        raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
+        raw=secrets.token_urlsafe(32); csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
         session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+lifetime))
         response.set_cookie(self.cookie,raw,max_age=lifetime if remember else None,httponly=True,secure=self.secure,samesite='strict',path='/')
         response.headers['Cache-Control']='no-store'
@@ -340,6 +340,15 @@ class Sessions:
                 if not isinstance(csrf,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',csrf) or not hmac.compare_digest(row.csrf,digest(csrf)):
                     raise HTTPException(403,'Invalid CSRF token')
             return row.user_id
+    def csrf_token(self,request,user_id):
+        raw=request.cookies.get(self.cookie,'')
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):raise HTTPException(401,'Invalid session')
+        csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
+        with self.db.transaction() as s:
+            row=s.get(BrowserSession,digest(raw))
+            if not row or row.user_id!=user_id or row.expires<=time.time():raise HTTPException(401,'Invalid session')
+            if not hmac.compare_digest(row.csrf,digest(csrf)):raise HTTPException(409,'Session must be renewed')
+        return csrf
     def revoke(self,request,response):
         raw=request.cookies.get(self.cookie)
         if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):

@@ -16,7 +16,7 @@ db=Database(settings.database_url)
 key=os.getenv("APP_KEY")
 if settings.environment=="production" and (not key or settings.debug):
     raise RuntimeError("Production requires APP_KEY and APP_DEBUG=false")
-auth=Auth(db,secure_cookies=settings.environment != "local",encryption=Encryption([key]) if key else None)
+auth=Auth(db,secure_cookies=settings.environment != "local",encryption=Encryption([key]) if key else None,spa_sessions=os.getenv("PYWEB_SPA_SESSIONS","false").lower()=="true")
 flags=Flags(db)
 metrics=Metrics()
 queue=Queue(db,history=os.getenv('PYWEB_QUEUE_HISTORY','false').lower()=='true',supervision=os.getenv('PYWEB_QUEUE_SUPERVISION','false').lower()=='true')
