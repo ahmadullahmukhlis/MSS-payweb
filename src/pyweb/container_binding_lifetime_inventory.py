@@ -126,3 +126,38 @@ def binding_require_startup(container,dependencies,checks):
     results=binding_startup_checks(container,dependencies,checks)
     if not all(results.values()):raise RuntimeError("Binding readiness failed")
     return results
+
+
+def binding_startup_waves(container,dependencies):
+    """Return independent startup groups without resolving any factories."""
+    from graphlib import TopologicalSorter
+    graph=binding_dependency_graph(container,dependencies)
+    sorter=TopologicalSorter(graph)
+    sorter.prepare()
+    waves=[]
+    while sorter.is_active():
+        ready=sorter.get_ready()
+        waves.append(ready)
+        sorter.done(*ready)
+    return tuple(waves)
+
+
+def binding_impact_plan(container,dependencies,changed):
+    """Find the transitive dependents of changed bindings in startup order."""
+    from itertools import islice
+    graph=binding_dependency_graph(container,dependencies)
+    order=binding_startup_order(container,graph)
+    if isinstance(changed,(str,bytes)):
+        raise ValueError("Expected changed key inventory")
+    rows=tuple(islice(changed,1001))
+    if len(rows)>1000 or len(set(rows))!=len(rows):
+        raise ValueError("Invalid changed key inventory")
+    if any(not container.bound(key) for key in rows):
+        raise LookupError("Unknown binding")
+    affected=set(rows)
+    for key in order:
+        if affected.intersection(graph.get(key,())):
+            affected.add(key)
+    selected=tuple(key for key in order if key in affected)
+    selected+=tuple(key for key in rows if key not in order)
+    return {"changed":rows,"startup":selected,"shutdown":tuple(reversed(selected))}
