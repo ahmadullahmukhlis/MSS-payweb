@@ -222,8 +222,8 @@ def auth_cookie_rotation_digest(policy):
     return hashlib.sha256(json.dumps(auth_cookie_rotation_policy(**policy),sort_keys=True).encode()).hexdigest()
 
 def auth_cookie_require_policy(policy,digest):
-    import hmac
-    if not isinstance(digest,str) or not hmac.compare_digest(auth_cookie_rotation_digest(policy),digest):raise ValueError('Policy mismatch')
+    import hmac,re
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest) or not hmac.compare_digest(auth_cookie_rotation_digest(policy),digest):raise ValueError('Policy mismatch')
     return auth_cookie_rotation_policy(**policy)
 
 def auth_cookie_rotation_changes(before,after):
