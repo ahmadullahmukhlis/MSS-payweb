@@ -26,3 +26,30 @@ def test_pinned_backup_survives_retention(tmp_path):
 
 def test_pin_rejects_invalid_name(tmp_path):
     with pytest.raises(ValueError):set_backup_pin(tmp_path,"backend","../outside",apply=True)
+
+
+def test_redirected_snapshot_not_listed_or_pinned(tmp_path,monkeypatch):
+    import pytest
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==snapshot or original(path))
+    assert backups.list_backups(tmp_path,"backend")==[]
+    with pytest.raises(ValueError,match="Backup not found"):
+        backups.set_backup_pin(tmp_path,"backend",snapshot.name,apply=True)
+    assert snapshot.is_dir()
+
+def test_redirected_pin_marker_blocks_retention(tmp_path,monkeypatch):
+    import pytest
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    marker=backups._pin_path(snapshot)
+    marker.write_bytes(b"1\n")
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==marker or original(path))
+    with pytest.raises(ValueError,match="Invalid backup pin marker"):
+        backups.prune_backups(tmp_path,kind="backend",apply=True)
+    assert snapshot.is_dir()
+    assert marker.read_bytes()==b"1\n"
