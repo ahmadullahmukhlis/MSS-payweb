@@ -37,3 +37,15 @@ def test_report_distinguishes_invalid_completion_from_interruption(tmp_path):
     assert report["summary"]["backend"]["errors"]==1
     assert report["healthy"] is False
     assert snapshot.exists()
+
+
+def test_report_aggregates_recovery_diagnostics(tmp_path):
+    from pyweb.upgrade_backups import record_upgrade_changes
+    live=tmp_path/"main.py"
+    live.write_bytes(b"value=1")
+    backup=create_backup(tmp_path,"backend")
+    record_upgrade_changes(backup,tmp_path,{live:b"value=2"})
+    create_backup(tmp_path,"backend")
+    report=backup_report(tmp_path,"backend",inspect_incomplete=True)
+    assert report["summary"]["backend"]["recovery"]=={"inspected":2,"errors":0,"without_inventory":1,"files":1,"missing_or_invalid_original_copies":1}
+    assert live.read_bytes()==b"value=1"
