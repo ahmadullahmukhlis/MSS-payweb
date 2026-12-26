@@ -1,5 +1,6 @@
 import {findResource} from '../core/resource-registry.js';
 import { uiConfig } from '../mss-config.js';
-export function routeHash(name){if(findResource(name))return '#/'+name;if(!Object.hasOwn(uiConfig.routes,name))throw Error('Unknown route');const segment=uiConfig.routes[name];if(typeof segment!=='string'||!/^[-a-zA-Z0-9_/]+$/.test(segment)||segment.startsWith('/'))throw Error('Invalid route segment');return '#/'+segment;}
-export function resolveRoute(hash){const key=String(hash).slice(2);if(hash==='#/'+key&&findResource(key))return key;return Object.keys(uiConfig.routes).find(name=>routeHash(name)===hash);}
+const builtIn={settings:'settings',teams:'teams'};
+export function routeHash(name){if(Object.hasOwn(builtIn,name)&&!Object.hasOwn(uiConfig.routes,name))return '#/'+builtIn[name];if(findResource(name))return '#/'+name;if(!Object.hasOwn(uiConfig.routes,name))throw Error('Unknown route');const segment=uiConfig.routes[name];if(typeof segment!=='string'||!/^[-a-zA-Z0-9_/]+$/.test(segment)||segment.startsWith('/'))throw Error('Invalid route segment');return '#/'+segment;}
+export function resolveRoute(hash){const key=String(hash).slice(2);if(hash==='#/'+key&&findResource(key))return key;return [...new Set([...Object.keys(uiConfig.routes),...Object.keys(builtIn)])].find(name=>routeHash(name)===hash);}
 export function navigate(name,replace=false){const hash=routeHash(name);if(location.hash!==hash)history[replace?'replaceState':'pushState'](null,'',hash);}
