@@ -117,3 +117,22 @@ def bucket_threshold_fraction(snapshot,threshold):
 def bucket_snapshot_report(snapshot):
     row=bucket_snapshot(**snapshot)
     return {'total':sum(row['counts']),'nonempty':sum(v>0 for v in row['counts']),'distribution':bucket_snapshot_distribution(row),'median_interval':bucket_quantile_interval(row,.5)}
+
+
+def bucket_snapshot_compare(baseline, current):
+    """Compare two independent histograms with identical bucket boundaries."""
+    a, b = bucket_snapshot(**baseline), bucket_snapshot(**current)
+    if a["edges"] != b["edges"]:
+        raise ValueError("Incompatible edges")
+    n, m = sum(a["counts"]), sum(b["counts"])
+    pa = bucket_snapshot_distribution(a)
+    pb = bucket_snapshot_distribution(b)
+    rows = []
+    for label, x, y, p, q in zip(bucket_labels(a["edges"]), a["counts"], b["counts"], pa, pb):
+        rows.append({"interval": label, "baseline": x, "current": y,
+                     "count_change": y - x, "baseline_share": p,
+                     "current_share": q, "share_change": q - p if n and m else None})
+    return {"baseline_total": n, "current_total": m, "total_change": m - n,
+            "relative_total_change": (m - n) / n if n else None,
+            "distribution_distance": sum(abs(x-y) for x,y in zip(pa,pb))/2 if n and m else None,
+            "buckets": rows}
