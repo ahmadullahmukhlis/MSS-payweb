@@ -159,3 +159,28 @@ def weighted_range(values,weights):
 def weighted_summary(values,weights):
     v,w=map(tuple,(values,weights)); p=_pairs(v,w)
     return {"weight":fsum(w),"mean":weighted_mean(v,w),"variance":weighted_variance(v,w),"min":weighted_min(v,w),"max":weighted_max(v,w),"effective_size":weighted_effective_size(v,w)}
+
+
+def weighted_distribution_distance(left, left_weights, right, right_weights, *, maximum=100000):
+    """Calculate weighted 1-Wasserstein and Kolmogorov-Smirnov distances."""
+    a,ac,at=_weighted_distribution(left,left_weights,maximum)
+    b,bc,bt=_weighted_distribution(right,right_weights,maximum)
+    i=j=0
+    pa=pb=area=ks=0.0
+    previous=None
+    while i<len(a) or j<len(b):
+        value=min(a[i][0] if i<len(a) else float("inf"),
+                  b[j][0] if j<len(b) else float("inf"))
+        if previous is not None:
+            area+=(value-previous)*abs(pa-pb)
+        while i<len(a) and a[i][0]==value:
+            pa=ac[i]/at
+            i+=1
+        while j<len(b) and b[j][0]==value:
+            pb=bc[j]/bt
+            j+=1
+        ks=max(ks,abs(pa-pb))
+        previous=value
+    if not isfinite(area):
+        raise ValueError("Distribution distance exceeds numeric range")
+    return {"wasserstein":area,"ks":ks}
