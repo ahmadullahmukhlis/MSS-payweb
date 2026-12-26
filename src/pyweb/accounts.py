@@ -80,8 +80,10 @@ class Accounts:
         if not self.encryption: raise RuntimeError('Configure encryption first')
         step=self.matching_step(secret,code)
         if step is None: raise ValueError('Invalid TOTP')
-        from .auth import Token
+        from .auth import Token,User
         with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
+                raise ValueError('Unknown account')
             row=self.state(s,user_id)
             if row.mfa_secret: raise ValueError('MFA already enabled')
             if s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.mfa_secret.is_(None)).values(mfa_secret=self.encryption.encrypt(secret.encode()),last_step=step)).rowcount!=1: raise ValueError('MFA already enabled')

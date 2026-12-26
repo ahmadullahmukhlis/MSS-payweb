@@ -52,7 +52,7 @@ def passkey_router(auth,service):
             state=s.get(AccountState,user.id) if user else None
             # A passkey is not an alternative to existing password+TOTP policy in this preview.
             if not user or (state and state.mfa_secret): raise failure()
-            return user.id
+            return user.id,service._account_version(s,user.id)
     def options(result,response):
         response.headers['Cache-Control']='no-store'
         token,body=result;return {'ceremony':token,'options':json.loads(body)}
@@ -81,19 +81,24 @@ def passkey_router(auth,service):
     @router.post('/login/start',dependencies=[Depends(limited)])
     def login_start(data:LoginStart,response:Response):
         account("login",data.email.casefold())
-        try:return options(service.authentication_options(eligible(data.email)),response)
+        try:
+            uid,version=eligible(data.email)
+            return options(service.authentication_options(uid,version=version),response)
         except ValueError:raise failure() from None
     @router.post('/login/finish',dependencies=[Depends(limited)])
     def login_finish(data:LoginFinish,request:Request,response:Response):
         account("login",data.email.casefold())
         credential(data.credential)
-        uid=eligible(data.email)
-        try: service.authenticate(uid,data.ceremony,data.credential)
-        except (ValueError,KeyError,TypeError):raise failure() from None
-        with auth.db.transaction() as s:
-            state=s.get(AccountState,uid)
-            if not s.get(User,uid) or (state and state.mfa_secret): raise failure()
-            csrf=auth.sessions.create(s,uid,response,request.cookies.get(auth.sessions.cookie))
+        uid,_=eligible(data.email)
+        def create_session(s,identity):
+            state=s.get(AccountState,identity)
+            user=s.get(User,identity)
+            if not user or user.email.casefold()!=data.email.casefold() or (state and state.mfa_secret):
+                raise failure()
+            return auth.sessions.create(s,identity,response,request.cookies.get(auth.sessions.cookie))
+        try:
+            csrf=service.authenticate(uid,data.ceremony,data.credential,bound=True,on_verified=create_session)
+        except (ValueError,KeyError,TypeError,IntegrityError):raise failure() from None
         return {'csrf_token':csrf}
     @router.delete('/{key}',status_code=204,dependencies=[Depends(limited)])
     def remove(key:str, data:Enroll,user=Depends(auth.current_user)):
@@ -101,12 +106,12 @@ def passkey_router(auth,service):
         account("remove",user["id"])
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}",key):raise HTTPException(422,"Invalid passkey identity")
         with auth.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
+                raise HTTPException(401,'Reauthentication required')
             row=s.get(User,user['id'])
             try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
             if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
-            if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
-                raise HTTPException(401,'Reauthentication required')
             if s.execute(delete(Passkey).where(Passkey.id==key,Passkey.user_id==user['id'])).rowcount!=1: raise HTTPException(404,'Credential not found')
             s.execute(delete(Ceremony).where(Ceremony.user_id==user['id'],Ceremony.purpose=='login'))
     return router
