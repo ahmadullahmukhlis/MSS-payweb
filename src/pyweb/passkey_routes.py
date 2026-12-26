@@ -42,6 +42,15 @@ def passkey_router(auth,service):
         key=hashlib.sha256(str(identity).encode()).hexdigest()
         admit(auth.account_limiter,"passkey:"+action+":"+key)
     def failure(): return HTTPException(400,'Passkey ceremony failed')
+    def require_login(request):
+        if getattr(auth,"spa_sessions",True) is not True:raise HTTPException(404,"SPA authentication disabled")
+        content=request.headers.getlist("content-type")
+        if len(content)!=1 or content[0].split(";",1)[0].strip().lower()!="application/json":
+            raise HTTPException(415,"JSON required")
+        if request.headers.getlist("authorization"):raise HTTPException(400,"Cookie sign-in required")
+    @router.get('/capabilities')
+    def capabilities():
+        return {"enrollment":True,"browser_login":getattr(auth,"spa_sessions",True) is True,"separate_mfa_supported":False}
     def credential(data):
         try:
             if len(json.dumps(data,allow_nan=False).encode("utf-8"))>65536:raise ValueError()
@@ -80,9 +89,13 @@ def passkey_router(auth,service):
         response.headers['Cache-Control']='no-store';return {'id':key}
     @router.get('')
     def list_keys(user=Depends(auth.current_user)):
-        with auth.db.transaction() as s: return [{'id':row.id} for row in s.scalars(select(Passkey).where(Passkey.user_id==user['id']))]
+        with auth.db.transaction() as s:
+            rows=list(s.scalars(select(Passkey.id).where(Passkey.user_id==user['id']).order_by(Passkey.id).limit(101)))
+            if len(rows)>100:raise HTTPException(409,'Passkey inventory unavailable')
+            return [{'id':key} for key in rows]
     @router.post('/login/start',dependencies=[Depends(limited)])
-    def login_start(data:LoginStart,response:Response):
+    def login_start(data:LoginStart,response:Response,request:Request):
+        require_login(request)
         account("login",data.email.casefold())
         try:
             uid,version=eligible(data.email)
@@ -90,6 +103,7 @@ def passkey_router(auth,service):
         except ValueError:raise failure() from None
     @router.post('/login/finish',dependencies=[Depends(limited)])
     def login_finish(data:LoginFinish,request:Request,response:Response):
+        require_login(request)
         account("login",data.email.casefold())
         credential(data.credential)
         uid,_=eligible(data.email)
