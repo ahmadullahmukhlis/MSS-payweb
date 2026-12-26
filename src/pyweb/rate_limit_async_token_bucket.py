@@ -63,19 +63,63 @@ class AsyncTokenBucket:
             now=self._now()
             return self._decision(self._balance(key,now),cost)
 
-    async def acquire_many(self,costs):
+    def _cost_selection(self,costs):
         if not isinstance(costs,dict) or not 1<=len(costs)<=min(1000,self.maximum_keys):
             raise ValueError("Invalid permit selection")
-        costs={self._key(k):self._cost(v) for k,v in costs.items()}
+        return {self._key(k):self._cost(v) for k,v in costs.items()}
+
+    async def inspect_many(self,costs):
+        costs=self._cost_selection(costs)
+        async with self._lock:
+            now=self._now()
+            return {key:self._decision(self._balance(key,now),cost) for key,cost in costs.items()}
+
+    async def acquire_report(self,costs):
+        """Atomic admission with post-operation balances and no raw key export.
+
+        The keys in the returned decisions are the caller's supplied keys.
+        Capacity denial is distinguished from token exhaustion.
+        """
+        costs=self._cost_selection(costs)
         async with self._lock:
             now=self._now();self._prune(now)
             balances={k:self._balance(k,now) for k in costs}
-            if any(balances[k]<v for k,v in costs.items()):
-                return False
-            if len(self._rows)+sum(k not in self._rows for k in costs)>self.maximum_keys:
-                return False
-            for key,cost in costs.items():self._rows[key]=(balances[key]-cost,now)
-            return True
+            blocked=tuple(k for k,cost in costs.items() if balances[k]<cost)
+            capacity=len(self._rows)+sum(k not in self._rows for k in costs)>self.maximum_keys
+            allowed=not blocked and not capacity
+            if allowed:
+                for k,cost in costs.items():
+                    balances[k]-=cost
+                    self._rows[k]=(balances[k],now)
+            return {"allowed":allowed,"reason":"allowed" if allowed else "tokens" if blocked else "capacity",
+                    "blocked":blocked,"remaining":balances,
+                    "retry_after":max((self._decision(balances[k],costs[k]).retry_after for k in blocked),default=0)
+                    if blocked else None if capacity else 0}
+
+    async def reset_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=1000:
+            raise ValueError("Invalid reset selection")
+        keys=tuple(self._key(key) for key in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate reset key")
+        async with self._lock:
+            self._now()
+            return tuple(key for key in keys if self._rows.pop(key,None) is not None)
+
+    async def reset_authorized(self,keys,*,actor,authorize):
+        from inspect import isawaitable
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=1000:
+            raise ValueError("Invalid reset selection")
+        keys=tuple(self._key(key) for key in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate reset key")
+        if actor is None or not callable(authorize):raise PermissionError("Reset denied")
+        for key in keys:
+            result=authorize(actor,key)
+            if isawaitable(result):result=await result
+            if result is not True:raise PermissionError("Reset denied")
+        return await self.reset_many(keys)
+
+    async def acquire_many(self,costs):
+        return (await self.acquire_report(costs))["allowed"]
 
     async def allow(self,key):
         return await self.acquire_many({self._key(key):1})
