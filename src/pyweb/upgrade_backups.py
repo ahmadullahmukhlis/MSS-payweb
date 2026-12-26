@@ -634,30 +634,39 @@ def inspect_interrupted_upgrade(root,kind,name):
     if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
         raise ValueError("Specify a managed backup name")
     snapshot=directory/name
-    if snapshot.is_symlink() or not snapshot.is_dir():
+    if _redirected(snapshot) or not snapshot.is_dir():
         raise ValueError("Backup not found")
     marker=snapshot/".mss-complete"
-    if marker.exists() or marker.is_symlink():
+    if _redirected(marker) or marker.exists():
         raise ValueError("Use backup:verify for completed snapshots")
     inventory=snapshot/CHANGESET
     result={"name":name,"trusted":False,"status":"no-inventory","changes":[]}
-    if inventory.is_symlink():raise ValueError("Symlinked change inventory")
+    if _redirected(inventory):raise ValueError("Symlinked change inventory")
     if not inventory.exists():return result
     if not inventory.is_file() or inventory.stat().st_size>16*1024*1024:
         raise ValueError("Invalid change inventory")
-    try:data=json.loads(inventory.read_text(encoding="utf-8"))
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate inventory key")
+            result[key]=value
+        return result
+    try:
+        with inventory.open("rb") as stream:payload=stream.read(16*1024*1024+1)
+        if len(payload)>16*1024*1024:raise ValueError("Change inventory exceeds size limit")
+        data=json.loads(payload.decode("utf-8"),object_pairs_hook=unique_pairs)
     except (ValueError,UnicodeError,RecursionError):
         raise ValueError("Invalid change inventory") from None
-    if not isinstance(data,dict) or data.get("version")!=1 or not isinstance(data.get("changes"),list):
+    if not isinstance(data,dict) or set(data)!={"version","changes"} or type(data.get("version")) is not int or data.get("version")!=1 or not isinstance(data.get("changes"),list):
         raise ValueError("Invalid change inventory")
     seen=set()
     for row in data["changes"]:
-        if not isinstance(row,dict):raise ValueError("Invalid change record")
+        if not isinstance(row,dict) or set(row)!={"path","operation","before_sha256","after_sha256"}:raise ValueError("Invalid change record")
         relative=row.get("path")
         before=row.get("before_sha256")
         after=row.get("after_sha256")
         operation=row.get("operation")
-        if not isinstance(relative,str) or not relative or "\\" in relative or ":" in relative:
+        if not isinstance(relative,str) or not relative or "\\" in relative or ":" in relative or "\x00" in relative:
             raise ValueError("Invalid change path")
         parts=relative.split("/")
         if any(part in ("",".","..") for part in parts) or relative in seen:
@@ -684,8 +693,8 @@ def inspect_interrupted_upgrade(root,kind,name):
             else:raise ValueError("Unmanaged frontend change path")
         def digest(path,base):
             for part in (path,*path.parents):
+                if _redirected(part):raise ValueError("Symlinked or redirected recovery path")
                 if part==base:break
-                if part.is_symlink():raise ValueError("Symlinked recovery path")
             if not path.resolve().is_relative_to(base):raise ValueError("Recovery path escapes project")
             if not path.exists():return None
             if not stat.S_ISREG(path.stat().st_mode):raise ValueError("Non-regular recovery file")

@@ -26,3 +26,12 @@ def test_unmanaged_inventory_path_rejected(tmp_path):
     (backup/".mss-changes.json").write_text(json.dumps({"version":1,"changes":[{"path":"../outside","operation":"create","before_sha256":None,"after_sha256":"0"*64}]}))
     with pytest.raises(ValueError,match="path"):
         inspect_interrupted_upgrade(tmp_path,"backend",backup.name)
+
+
+@pytest.mark.parametrize("payload",['{"version":true,"changes":[]}','{"version":1,"version":1,"changes":[]}','{"version":1,"changes":[],"unknown":0}'])
+def test_interrupted_rejects_ambiguous_metadata(tmp_path,payload):
+    from pyweb.upgrade_backups import create_backup,inspect_interrupted_upgrade
+    backup=create_backup(tmp_path,"backend")
+    (backup/".mss-changes.json").write_text(payload)
+    with pytest.raises(ValueError,match="Invalid change inventory"):
+        inspect_interrupted_upgrade(tmp_path,"backend",backup.name)
