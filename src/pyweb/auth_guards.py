@@ -248,3 +248,23 @@ def principal_optional_project(manager,fields,*names):
 def principal_private_response(principal,fields):
     from starlette.responses import JSONResponse
     return JSONResponse(principal_project(principal,fields),headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})
+
+
+def principal_async_policy_dependency(manager,fields,authorize,*names):
+    """Resolve a principal off the event loop and await authorization."""
+    from inspect import isawaitable,iscoroutinefunction
+    from starlette.concurrency import run_in_threadpool
+    if not callable(authorize):raise TypeError("Expected policy")
+    resolve=manager.require_principal(*names)
+    fields=principal_field_policy(fields)
+    async def dependency(request:Request):
+        principal=await run_in_threadpool(resolve,request)
+        if iscoroutinefunction(authorize):
+            decision=await authorize(principal,request)
+        else:
+            decision=await run_in_threadpool(authorize,principal,request)
+            if isawaitable(decision):decision=await decision
+        if decision is not True:
+            raise HTTPException(403,"Forbidden",headers={"Cache-Control":"no-store"})
+        return principal_project(principal,fields)
+    return dependency
