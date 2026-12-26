@@ -105,3 +105,18 @@ class Hierarchy:
             seen.add(current.id)
             result.append(current)
         return tuple(result if include_root else result[1:])
+
+
+    def descendant_levels(self,identity,*,include_root=False):
+        """Group already authorized descendants by traversal depth."""
+        rows=self.descendants(identity,include_root=include_root)
+        levels={}
+        for node in rows:
+            levels.setdefault(node.depth,[]).append(node)
+        return {depth:tuple(nodes) for depth,nodes in levels.items()}
+
+    def descendant_report(self,identity,*,include_root=False):
+        levels=self.descendant_levels(identity,include_root=include_root)
+        return {"count":sum(len(nodes) for nodes in levels.values()),
+                "maximum_depth":max(levels,default=0),
+                "level_counts":{depth:len(nodes) for depth,nodes in levels.items()}}
