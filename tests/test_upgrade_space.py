@@ -23,3 +23,30 @@ def test_sufficient_storage_and_reserve_validation(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","-1")
     with pytest.raises(ValueError,match="non-negative"):
         check_upgrade_space(tmp_path,"backend",{live:b"new"})
+
+
+def test_duplicate_extra_backups_counted_once(tmp_path):
+    live=tmp_path/"main.py"
+    live.write_bytes(b"original")
+    first=check_upgrade_space(tmp_path,"backend",{},extra_backups=[live])
+    second=check_upgrade_space(tmp_path,"backend",{},extra_backups=[live,live])
+    assert first==second
+
+def test_duplicate_destination_alias_rejected(tmp_path):
+    live=tmp_path/"main.py"
+    with pytest.raises(ValueError,match="Duplicate upgrade destination"):
+        check_upgrade_space(tmp_path,"backend",{live:b"a",str(live):b"b"})
+
+def test_preflight_rejects_redirected_ancestor(tmp_path):
+    actual=tmp_path/"actual"
+    actual.mkdir()
+    alias=tmp_path/"alias"
+    try:alias.symlink_to(actual,target_is_directory=True)
+    except (OSError,NotImplementedError):pytest.skip("Symlinks unavailable")
+    with pytest.raises(ValueError,match="redirected upgrade storage"):
+        check_upgrade_space(tmp_path,"backend",{alias/"nested"/"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()
+
+def test_preflight_rejects_non_bytes(tmp_path):
+    with pytest.raises(ValueError,match="must be bytes"):
+        check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":"new"})
