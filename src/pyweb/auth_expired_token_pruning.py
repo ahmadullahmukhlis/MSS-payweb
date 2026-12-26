@@ -75,3 +75,11 @@ def expired_token_cleanup_report(db,*,limit=500,clock=time.time,user_id=None):
     cutoff=cleanup_cutoff(clock)
     plan=expired_token_plan(db,limit=limit,clock=lambda:cutoff,user_id=user_id)
     return {**plan,"oldest_expiry":expired_token_oldest(db,clock=lambda:cutoff,user_id=user_id)}
+
+
+def prune_tokens_progress(db,*,limit=500,rounds=10,clock=time.time,user_id=None):
+    """Use one cutoff for cleanup and subsequent backlog observation."""
+    cutoff=cleanup_cutoff(clock)
+    report=prune_token_rounds(db,limit=limit,rounds=rounds,clock=lambda:cutoff,user_id=user_id)
+    remaining=expired_token_count(db,clock=lambda:cutoff,user_id=user_id)
+    return {**report,"remaining":remaining,"complete":remaining==0}
