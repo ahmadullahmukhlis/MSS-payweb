@@ -125,7 +125,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
         updated = candidate.replace(ANCHOR, ANCHOR + "\n" + FORTIFY_INSTALL, 1)
         ast.parse(updated)
     candidate = original if updated is None else updated
-    if account_services:
+    if account_services and not _top_level_call(ast.parse(candidate),{'install_starter_account_services'}):
         for name,block in ACCOUNT_SERVICES:
             candidate=_append_service(candidate,name,block)
     if teams:
