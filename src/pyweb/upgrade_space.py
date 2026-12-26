@@ -32,7 +32,9 @@ def _allocation_unit(path):
     statvfs=getattr(os,"statvfs",None)
     if statvfs is None:return 4096
     info=statvfs(path)
-    return max(4096,info.f_frsize or info.f_bsize)
+    unit=info.f_frsize or info.f_bsize
+    if type(unit) is not int or unit<=0:raise ValueError("Invalid filesystem allocation unit")
+    return max(4096,unit)
 
 
 def check_upgrade_space(root,kind,changes,*,extra_backups=()):
