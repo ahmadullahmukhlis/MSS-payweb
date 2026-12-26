@@ -45,5 +45,54 @@ class AsyncQuery:
         rows=(await self.session.scalars(stmt)).unique().all()
         return {"items":rows[:size],"page":number,"has_more":len(rows)>size}
 
+    def where_in(self,name,values):
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
+            raise ValueError("Invalid membership values")
+        return self.where(column(self.model,name).in_(values))
+
+    def where_not_in(self,name,values):
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
+            raise ValueError("Invalid membership values")
+        return self.where(column(self.model,name).not_in(values))
+
+    def where_null(self,name):
+        return self.where(column(self.model,name).is_(None))
+
+    def where_not_null(self,name):
+        return self.where(column(self.model,name).is_not(None))
+
+    def where_between(self,name,lower,upper):
+        if lower is None or upper is None:raise ValueError("Invalid range")
+        return self.where(column(self.model,name).between(lower,upper))
+
+    async def exists(self):
+        return await self.first() is not None
+
+    async def sole(self):
+        rows=(await self.session.scalars(self._scoped().limit(2))).unique().all()
+        if len(rows)!=1:raise ValueError("Expected exactly one model")
+        return rows[0]
+
+    async def pluck(self,name,*,maximum=1000):
+        from .database_async_session import async_pluck
+        key=column(self.model,name)
+        stmt=self._scoped().with_only_columns(key,maintain_column_froms=True)
+        return await async_pluck(self.session,stmt,limit=maximum)
+
+    async def select_fields(self,*names,maximum=1000):
+        from .database_async_session import async_select_rows
+        if not 1<=len(names)<=64 or len(set(names))!=len(names):raise ValueError("Invalid projection")
+        hidden=set(getattr(self.model,"__hidden__",()))
+        if hidden.intersection(names):raise ValueError("Hidden projection field")
+        keys=[column(self.model,name).label(name) for name in names]
+        return await async_select_rows(self.session,self._scoped().with_only_columns(*keys,maintain_column_froms=True),limit=maximum)
+
+    async def aggregate(self,name,operation):
+        functions={"sum":func.sum,"min":func.min,"max":func.max,"avg":func.avg}
+        if operation not in functions:raise ValueError("Invalid aggregate")
+        key=column(self.model,name).label("value")
+        source=self._scoped().with_only_columns(key,maintain_column_froms=True).order_by(None).subquery()
+        return await self.session.scalar(select(functions[operation](source.c.value)))
+
 def async_query(model,session):
     return AsyncQuery(model,session)
