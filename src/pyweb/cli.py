@@ -125,6 +125,7 @@ def main(argv=None):
     p=sub.add_parser('backup:editor-exclude',help='Preview or configure VS Code backup exclusions');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:restore',help='Preview or restore saved upgrade files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:verify',help='Verify a completed backup against its checksum manifest');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
+    p=sub.add_parser('backup:changes',help='Inspect upgrade changes and current file drift');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -403,6 +404,11 @@ def main(argv=None):
             result=verify_backup(Path.cwd(),args.kind,args.name)
             print('Integrity:',result['status'],'Files:',result['files'])
             if result['status']!='verified': raise ValueError('Snapshot has no integrity manifest')
+        elif cmd=='backup:changes':
+            from .upgrade_backups import backup_changes
+            rows=backup_changes(Path.cwd(),args.kind,args.name)
+            for row in rows: print(row['operation'],row['state'],row['path'])
+            if not rows: print('No recorded upgrade changes')
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', row['path'])
