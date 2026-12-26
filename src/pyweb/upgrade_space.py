@@ -76,6 +76,8 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         destination=checked(destination)
         if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
         if destination in destinations:raise ValueError("Duplicate upgrade destination")
+        if any(parent in destinations for parent in destination.parents) or any(destination in other.parents for other in destinations):
+            raise ValueError("Conflicting upgrade destination paths")
         destinations.add(destination)
         if not destination.resolve().is_relative_to(root):
             raise ValueError("Upgrade destination escapes project")
