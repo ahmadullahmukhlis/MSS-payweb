@@ -250,3 +250,18 @@ def composite_projection_changes(previous,current,keys):
 def composite_query_reconcile(query,columns,keys,expected,*,maximum=1000):
     keys=composite_projection_fields(columns,keys)
     return composite_projection_reconcile(checked_projection(query,columns,maximum=maximum),keys,expected)
+
+
+def projection_composite_index(query,columns,*,keys,maximum=1000):
+    """Index a projection by complete, unique composite identities."""
+    if not isinstance(columns,(tuple,list)) or not isinstance(keys,(tuple,list)) or not 1<=len(keys)<=16 or any(not isinstance(k,str) for k in keys) or len(set(keys))!=len(keys) or set(keys)&set(columns):
+        raise ValueError("Invalid composite projection")
+    keys=tuple(keys)
+    result={}
+    for row in checked_projection(query,[*keys,*columns],maximum=maximum):
+        identity=tuple(row[key] for key in keys)
+        try:valid=all(value is not None for value in identity) and identity not in result
+        except TypeError:valid=False
+        if not valid:raise CardinalityError("Missing or duplicate composite key")
+        result[identity]={k:v for k,v in row.items() if k not in keys}
+    return result
