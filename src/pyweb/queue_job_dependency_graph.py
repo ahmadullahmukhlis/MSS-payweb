@@ -452,3 +452,21 @@ def recovery_save(run,allowed,capacity,save):
     plan=recovery_compare_exchange(run,digest,allowed,capacity)
     if sync_call(save,digest,plan["checkpoint"]) is not True:raise RuntimeError("Checkpoint conflict")
     return plan
+
+
+def dependency_impact_report(graph,changed):
+    """Identify downstream affected jobs in dependency and reverse order."""
+    from itertools import islice
+    graph=normalized_graph(graph)
+    order=dependency_order(graph)
+    if isinstance(changed,(str,bytes)):raise ValueError("Expected job inventory")
+    changed=tuple(islice(changed,1001))
+    if len(changed)>1000 or any(not isinstance(k,str) or k not in graph for k in changed) or len(set(changed))!=len(changed):
+        raise ValueError("Invalid changed jobs")
+    affected=set(changed)
+    for name in order:
+        if affected.intersection(graph[name]):
+            affected.add(name)
+    selected=tuple(name for name in order if name in affected)
+    return {"changed":changed,"affected":selected,"downstream":tuple(k for k in selected if k not in changed),
+            "reverse":tuple(reversed(selected))}
