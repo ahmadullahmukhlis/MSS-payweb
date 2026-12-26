@@ -10,12 +10,21 @@ export function validateActionCounts(value){
  }
  return value;
 }
+export function validatePrunePreview(value,purpose,limit){
+ if(!value||value.purpose!==purpose||!Number.isSafeInteger(value.total)||value.total<0||value.selected!==Math.min(value.total,limit)||value.more!==(value.total>limit))throw Error('Invalid cleanup preview');
+ return value;
+}
+export function expectedActionCounts(counts,selected){
+ validateActionCounts(counts);
+ if(!Array.isArray(selected)||selected.length<1||selected.length>3||new Set(selected).size!==selected.length||selected.some(key=>!Object.hasOwn(purposes,key)))throw Error('Invalid action selection');
+ return Object.fromEntries(selected.map(key=>[key,counts[key].pending]));
+}
 export function accountActionPanel(getToken){
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const body=el('div'),status=el('p');status.setAttribute('role','status');
  host.append(el('h3','Account security activity'),status,body);
  const confirmation=recentConfirmation(getToken);
- let generation=0,controller=null,busy=false,overview=null,selectedPurpose='reset-password',selectedState='pending';
+ let generation=0,controller=null,busy=false,overview=null,selectedPurpose='reset-password',selectedState='pending',scoped=false;
  const call=async(path,data,signal)=>{
   const token=getToken();if(!token)throw Error('Authentication required');
   const headers=confirmation.headers(data,token);
@@ -27,6 +36,11 @@ export function accountActionPanel(getToken){
   const epoch=++generation;controller?.abort();controller=new AbortController();const signal=controller.signal;setBusy(true);
   try{
    const result=await call('/overview',undefined,signal);
+   let available=false;
+   try{validatePrunePreview(await call('/actions/prune-preview?purpose=verify-email&limit=1',undefined,signal),'verify-email',1);available=true;}
+   catch(error){if(![404,422].includes(error.status))throw error;}
+   if(epoch!==generation||!host.isConnected)return;
+   scoped=available;
    validateActionCounts(result.actions);
    if(typeof result.email_verified!=='boolean'||typeof result.mfa_enabled!=='boolean'||!Number.isSafeInteger(result.recovery_codes_remaining)||result.recovery_codes_remaining<0)throw Error('Invalid security overview');
    const credentials=[countText('Bearer tokens',result.bearer_tokens),countText('Browser sessions',result.browser_sessions)];
@@ -38,13 +52,33 @@ export function accountActionPanel(getToken){
  function render(credentials){
   const table=el('table');const header=table.createTHead().insertRow();for(const label of ['Action','Pending','Expired','Cancel']){const th=el('th',label);th.scope='col';header.append(th);}
   const rows=table.createTBody(),selected=new Set();
-  const cancel=action('Cancel selected pending actions',()=>{if(selected.size&&window.confirm('Cancel all pending actions of the selected types?'))prompt(()=>call('/actions/cancel',{purposes:[...selected],confirmed:true}));});cancel.disabled=true;
+  const cancel=action('Cancel selected pending actions',()=>{
+   if(!selected.size||!window.confirm('Cancel all pending actions of the selected types?'))return;
+   const keys=[...selected],expected=expectedActionCounts(overview.actions,keys);
+   prompt(()=>scoped?call('/actions/cancel-conditional',{purposes:keys,expected,confirmed:true}):call('/actions/cancel',{purposes:keys,confirmed:true}));
+  });cancel.disabled=true;
   for(const [purpose,label] of Object.entries(purposes)){
    const row=rows.insertRow(),counts=overview.actions[purpose];row.insertCell().textContent=label;row.insertCell().textContent=String(counts.pending);row.insertCell().textContent=String(counts.expired);
    const checkbox=el('input');checkbox.type='checkbox';checkbox.disabled=counts.pending===0;checkbox.setAttribute('aria-label','Cancel '+label);
    checkbox.onchange=()=>{if(checkbox.checked)selected.add(purpose);else selected.delete(purpose);cancel.disabled=!selected.size;};row.insertCell().append(checkbox);
   }
   const prune=action('Remove expired actions',()=>{if(window.confirm('Remove up to 100 expired account actions?'))prompt(()=>call('/actions/prune',{limit:100}));});prune.disabled=!Object.values(overview.actions).some(row=>row.expired);
+  const cleanup=el('div'),cleanupPurpose=el('select'),cleanupLimit=el('select');
+  cleanupPurpose.setAttribute('aria-label','Cleanup action type');cleanupLimit.setAttribute('aria-label','Cleanup batch size');
+  for(const [key,label] of Object.entries(purposes)){const option=el('option',label);option.value=key;cleanupPurpose.append(option);}
+  for(const limit of [25,50,100,250,500]){const option=el('option',String(limit));option.value=String(limit);cleanupLimit.append(option);}cleanupLimit.value='100';
+  const preview=action('Preview expired action cleanup',async()=>{
+   if(busy)return;const epoch=generation,token=getToken(),purpose=cleanupPurpose.value,limit=Number(cleanupLimit.value);setBusy(true);cleanup.textContent='Loading preview…';
+   try{
+    const result=validatePrunePreview(await call('/actions/prune-preview?'+new URLSearchParams({purpose,limit:String(limit)})),purpose,limit);
+    if(epoch!==generation||!host.isConnected||getToken()!==token)return;
+    const remove=action('Confirm scoped cleanup',()=>{if(window.confirm('Remove expired '+purposes[purpose]+' actions only?'))prompt(()=>call('/actions/prune-scoped',{purposes:[purpose],limit,confirmed:true}));});
+    remove.disabled=result.selected===0;
+    cleanup.replaceChildren(el('p',result.selected+' of '+result.total+' expired actions selected.'+(result.more?' More remain.':'')),remove);
+   }catch(error){if(epoch===generation&&host.isConnected)cleanup.textContent=error.message;}
+   finally{if(epoch===generation)setBusy(false);}
+  });
+  cleanupPurpose.onchange=cleanupLimit.onchange=()=>cleanup.replaceChildren();
   const detail=el('div'),purposeSelect=el('select'),stateSelect=el('select');purposeSelect.setAttribute('aria-label','Action type');stateSelect.setAttribute('aria-label','Action status');
   for(const [value,label] of Object.entries(purposes)){const option=el('option',label);option.value=value;purposeSelect.append(option);}
   for(const value of ['pending','expired']){const option=el('option',value);option.value=value;stateSelect.append(option);}
@@ -61,7 +95,7 @@ export function accountActionPanel(getToken){
    }catch(error){if(epoch===generation&&host.isConnected)detail.textContent=error.message;}
    finally{if(epoch===generation)setBusy(false);}
   });
-  body.replaceChildren(el('p',overview.email_verified?'Email verified':'Email not verified'),el('p',overview.mfa_enabled?'Two-factor authentication enabled; recovery codes remaining: '+overview.recovery_codes_remaining:'Two-factor authentication disabled'),...credentials.map(value=>el('p',value)),table,cancel,prune,action('Refresh',load),el('h4','Action details'),purposeSelect,stateSelect,inspect,detail);
+  body.replaceChildren(el('p',overview.email_verified?'Email verified':'Email not verified'),el('p',overview.mfa_enabled?'Two-factor authentication enabled; recovery codes remaining: '+overview.recovery_codes_remaining:'Two-factor authentication disabled'),...credentials.map(value=>el('p',value)),table,cancel,...(scoped?[el('h4','Expired action cleanup'),cleanupPurpose,cleanupLimit,preview,cleanup]:[prune]),action('Refresh',load),el('h4','Action details'),purposeSelect,stateSelect,inspect,detail);
  }
  function prompt(operation){
   if(busy||!host.isConnected)return;confirmation.clear();
@@ -69,8 +103,9 @@ export function accountActionPanel(getToken){
   form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
   form.addEventListener('mss-submit',async event=>{
    if(busy||!host.isConnected)return;setBusy(true);form.submitting=true;
-   try{await confirmation.confirm(event.detail);form.values={};if(!host.isConnected)return;const result=await operation();confirmation.clear();if(host.isConnected){await load();status.textContent='Updated '+(result.cancelled??result.removed??0)+' actions.'+(result.more?' More expired actions remain.':'');}}
-   catch(error){confirmation.clear();form.values={};if(host.isConnected)status.textContent=error.message;}
+   const epoch=generation,token=getToken();
+   try{await confirmation.confirm(event.detail);form.values={};if(!host.isConnected||epoch!==generation||getToken()!==token)return;const result=await operation();confirmation.clear();if(host.isConnected){await load();status.textContent='Updated '+(result.cancelled??result.removed??0)+' actions.'+(result.more?' More expired actions remain.':'');}}
+   catch(error){confirmation.clear();form.values={};if(host.isConnected&&getToken()===token){if(error.status===409){await load();status.textContent='Action inventory changed. Review the current counts before trying again.';}else status.textContent=error.message;}}
    finally{form.submitting=false;setBusy(false);}
   });
   body.replaceChildren(el('p','Confirm your identity before changing pending account actions.'),form,action('Cancel',()=>{if(!busy){confirmation.clear();load();}}));
