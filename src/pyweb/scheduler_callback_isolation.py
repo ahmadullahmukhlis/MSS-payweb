@@ -229,3 +229,23 @@ async def run_async_bounded(callbacks,*,concurrency=4,deadline=60,callback_timeo
     return {"outcomes":tuple(results.get(name,Outcome(name,False,
                 "BatchDeadlineOutcomeUnknown" if name in started else "BatchDeadlineNotStarted"))
                 for name,_ in entries),"hook_failures":()}
+
+
+async def callback_retry_async_authorized(callbacks,result,*,actor,authorize,maximum=1000):
+    """Authorize every failed callback before retrying any of them."""
+    from inspect import isawaitable
+    if actor is None or not callable(authorize):
+        raise PermissionError("Retry denied")
+    if type(maximum) is not int or not 1<=maximum<=1000:
+        raise ValueError("Invalid retry budget")
+    names=failed_names(result)
+    if len(names)>maximum:
+        raise ValueError("Retry budget exceeded")
+    if not names:
+        return {"outcomes":(),"hook_failures":()}
+    selected=select_callbacks(callbacks,names)
+    for name in names:
+        decision=authorize(actor,name)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Retry denied")
+    return await run_async_isolated(selected)
