@@ -1,0 +1,26 @@
+import {el,action} from '../../core/dom.js';
+import {request} from '../../core/services/http.js';
+export function parseAccountActionFragment(hash){
+ const value=typeof hash==='string'?hash:'';
+ if(!value.startsWith('#')||value.startsWith('#/'))return {present:false};
+ const params=new URLSearchParams(value.slice(1));
+ if(!params.has('token')&&!params.has('action'))return {present:false};
+ const token=params.get('token'),kind=params.get('action')||'reset-password';
+ if(params.getAll('token').length!==1||params.getAll('action').length>1||[...params.keys()].some(key=>!['token','action'].includes(key))||typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token)||!['verify-email','reset-password'].includes(kind))return {present:true};
+ return {present:true,kind,token};
+}
+export function verificationView(token,onVerified,onCancel){
+ const host=el('section');host.className='mss-settings-card mss-email-verification-link';
+ const status=el('p');status.setAttribute('role','status');
+ let busy=false;
+ const cancel=action('Cancel',()=>{if(!busy)onCancel();});
+ const verify=action('Verify email',async()=>{
+  if(busy||!host.isConnected)return;
+  busy=true;verify.disabled=true;cancel.disabled=true;host.setAttribute('aria-busy','true');status.textContent='Verifying…';
+  try{const result=await request('/account/email/verify',{token});if(!host.isConnected)return;if(result?.verified!==true)throw Error('Invalid verification response');token='';onVerified();}
+  catch(error){if(host.isConnected)status.textContent=error.status===400?'This verification link is invalid or expired. Request another email.':error.message;}
+  finally{busy=false;verify.disabled=false;cancel.disabled=false;host.setAttribute('aria-busy','false');}
+ });
+ host.append(el('h1','Verify your email'),el('p','Confirm that you want to verify the email address associated with this link.'),verify,cancel,status);
+ return host;
+}
