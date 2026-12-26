@@ -55,7 +55,7 @@ class ResumableUploadAPI:
         self.max_size, self.ttl = max_size, ttl
         self.timeout = validate_intake_timeout(intake_timeout)
 
-    async def _scope(self, actor, action, key):
+    async def _scopes(self, actor, action, key):
         if actor is None:
             raise _error(401, "Authentication required")
         try:
@@ -68,9 +68,14 @@ class ResumableUploadAPI:
             # Bind session ownership to the intended destination as well as
             # authenticated principal, with unambiguous length framing.
             raw = identity.encode()
-            return sha256(len(raw).to_bytes(4, "big") + raw + key.encode()).hexdigest()
+            return (sha256(len(raw).to_bytes(4, "big") + raw + key.encode()).hexdigest(),
+                    sha256(b"pyweb-upload-quota-v1:" + raw).hexdigest())
         except (ValueError, UnicodeError):
             raise _error(400, "Invalid upload scope") from None
+
+    async def _scope(self,actor,action,key):
+        scope,_=await self._scopes(actor,action,key)
+        return scope
 
     async def _operation(self, fn, *args, **kwargs):
         try:
@@ -97,16 +102,32 @@ class ResumableUploadAPI:
 
         @router.post("")
         async def start(request: Request, key: str, user=Depends(current_user)):
-            scope = await self._scope(user, "start", key)
+            scope,quota = await self._scopes(user, "start", key)
             body = await strict_json_fields(request, required=("size", "sha256"),
-                                            allowed=("size", "sha256"), max_bytes=1024)
+                                            allowed=("size", "sha256"), max_bytes=1024,timeout=min(120,self.timeout))
             size, digest = body["size"], body["sha256"]
             if type(size) is not int or not 0 <= size <= self.max_size:
                 raise _error(413, "Upload size exceeds limit")
             if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
                 raise _error(400, "Invalid digest")
-            identity = await self._operation(self.manager.start, scope, size, digest, ttl=self.ttl)
+            identity = await self._operation(self.manager.start, scope, size, digest, ttl=self.ttl,quota_owner=quota)
             return _response({"id": identity, "size": size, "offset": 0, "ttl": self.ttl}, 201)
+
+        @router.get("/capacity")
+        async def capacity(key: str,user=Depends(current_user)):
+            _,quota=await self._scopes(user,"capacity",key)
+            return _response(await self._operation(self.manager.quota_usage,quota))
+
+        @router.get("/sessions")
+        async def sessions(key: str,user=Depends(current_user)):
+            scope=await self._scope(user,"inventory",key)
+            return _response({"items":await self._operation(self.manager.scoped_inventory,scope)})
+
+        @router.get("/{identity}/progress")
+        async def progress(identity: str,key: str,user=Depends(current_user)):
+            scope=await self._scope(user,"status",key)
+            row=await self._operation(self.manager.progress,scope,self._identity(identity))
+            return _response({k:v for k,v in row.items() if k!="expires"})
 
         @router.get("/{identity}")
         async def status(identity: str, key: str, user=Depends(current_user)):

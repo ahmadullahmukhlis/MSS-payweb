@@ -35,21 +35,22 @@ class ResumableUploads:
         if row is None or row['owner']!=owner or row['expires']<=self._now():raise LookupError('Upload unavailable')
         return row
 
-    def start(self,owner,size,expected,*,ttl=3600):
+    def start(self,owner,size,expected,*,ttl=3600,quota_owner=None):
         _owner(owner);_digest(expected)
+        quota_owner=owner if quota_owner is None else _owner(quota_owner)
         if type(size) is not int or not 0<=size<=self.max_total or type(ttl) is not int or not 1<=ttl<=86400:raise ValueError('Invalid upload size or TTL')
         with self._lock:
             if self._closed:raise RuntimeError('Upload manager closed')
             self.prune()
             if len(self._rows)>=self.max_sessions or sum(v['size'] for v in self._rows.values())+size>self.max_total:raise OverflowError('Upload capacity exhausted')
-            owned=[v for v in self._rows.values() if v["owner"]==owner]
+            owned=[v for v in self._rows.values() if v["quota_owner"]==quota_owner]
             if len(owned)>=self.max_owner_sessions or sum(v["size"] for v in owned)+size>self.max_owner_bytes:
                 raise OverflowError("Owner upload capacity exhausted")
             expires=self._now()+ttl
             if not math.isfinite(expires) or expires<=self._last:raise ValueError("Invalid expiry")
             identity=secrets.token_hex(16);path=self._root/identity
             with path.open('xb'):pass
-            self._rows[identity]={'owner':owner,'size':size,'offset':0,'expected':expected,'expires':expires,'path':path}
+            self._rows[identity]={'owner':owner,'quota_owner':quota_owner,'size':size,'offset':0,'expected':expected,'expires':expires,'path':path}
             return identity
 
     def append(self,owner,identity,offset,data,*,sha256=None):
@@ -93,7 +94,7 @@ class ResumableUploads:
         _owner(owner)
         with self._lock:
             self.prune()
-            rows=[v for v in self._rows.values() if v["owner"]==owner]
+            rows=[v for v in self._rows.values() if v["quota_owner"]==owner]
             return {"sessions_remaining":self.max_owner_sessions-len(rows),
                     "bytes_remaining":self.max_owner_bytes-sum(v["size"] for v in rows)}
 
@@ -148,3 +149,26 @@ class ResumableUploads:
     def close(self):
         with self._lock:
             if not self._closed:self._temp.cleanup();self._rows.clear();self._closed=True
+
+    def quota_usage(self,quota_owner):
+        """Aggregate reservations for a trusted quota identity, never session IDs."""
+        _owner(quota_owner)
+        with self._lock:
+            self.prune()
+            rows=[v for v in self._rows.values() if v["quota_owner"]==quota_owner]
+            reserved=sum(v["size"] for v in rows)
+            return {"sessions":len(rows),"reserved_bytes":reserved,
+                    "uploaded_bytes":sum(v["offset"] for v in rows),
+                    "completed_sessions":sum(v["offset"]==v["size"] for v in rows),
+                    "sessions_remaining":self.max_owner_sessions-len(rows),
+                    "bytes_remaining":self.max_owner_bytes-reserved}
+
+    def scoped_inventory(self,owner):
+        """Metadata for a single session-access scope, not a quota principal."""
+        _owner(owner)
+        with self._lock:
+            self.prune()
+            return tuple({"id":identity,"size":row["size"],"offset":row["offset"],
+                          "remaining":row["size"]-row["offset"],
+                          "complete":row["offset"]==row["size"]}
+                         for identity,row in self._rows.items() if row["owner"]==owner)
