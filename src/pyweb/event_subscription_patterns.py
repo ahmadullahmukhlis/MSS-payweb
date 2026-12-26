@@ -236,3 +236,32 @@ def subscription_delivery_safe_document(report):
 def subscription_delivery_digest(report):
     import hashlib,json
     return hashlib.sha256(json.dumps(subscription_delivery_safe_document(report),sort_keys=True).encode()).hexdigest()
+
+
+async def async_subscription_dispatch_isolated(registry,event,payload,*,actor,authorize):
+    """Authorize every matching route before invoking isolated async handlers."""
+    from copy import deepcopy
+    from inspect import isawaitable
+    rows=subscription_route(registry,event)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Delivery denied")
+    for pattern,_ in rows:
+        allowed=authorize(actor,event,pattern)
+        if isawaitable(allowed):allowed=await allowed
+        if allowed is not True:raise PermissionError("Delivery denied")
+    report=[]
+    for pattern,handler in rows:
+        try:
+            result=handler(deepcopy(payload))
+            if isawaitable(result):result=await result
+        except Exception as exc:
+            report.append({"pattern":pattern,"ok":False,"error_type":type(exc).__name__})
+        else:
+            report.append({"pattern":pattern,"ok":True,"result":result})
+    return tuple(report)
+
+
+async def async_subscription_retry_failed(registry,event,payload,report,*,actor,authorize,maximum=256):
+    plan=subscription_retry_plan(registry,event,report,maximum=maximum)
+    retried=await async_subscription_dispatch_isolated(plan,event,payload,actor=actor,authorize=authorize)
+    return subscription_delivery_merge(report,retried)
