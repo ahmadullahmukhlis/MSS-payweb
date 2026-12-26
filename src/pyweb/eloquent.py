@@ -364,3 +364,20 @@ class EloquentModel(Model):
         return {attr.key: state.attrs[attr.key].loaded_value
                 for attr in state.mapper.column_attrs
                 if state.attrs[attr.key].loaded_value is not NO_VALUE}
+
+    def attach(self, name, *targets, session=None):
+        from .pivot import attach
+        return attach(_session(session), self, name, *targets)
+
+    def detach(self, name, *targets, session=None):
+        from .pivot import detach
+        return detach(_session(session), self, name, *targets)
+
+    def sync(self, name, targets, *, session=None):
+        from .pivot import sync
+        return sync(_session(session), self, name, targets)
+
+    def set_pivot_attributes(self, name, target, values, *, allowed, session=None):
+        from .pivot import set_attributes
+        return set_attributes(_session(session), self, name, target, values,
+                              allowed=allowed)
