@@ -10,6 +10,15 @@ class Issue(BaseModel):
     abilities:list[str]=Field(min_length=1,max_length=100)
     ttl:int=Field(default=3600,ge=1,le=86400)
 
+class TokenSelection(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    identities:list[str]=Field(min_length=1,max_length=100)
+
+
+class RevokeSelection(TokenSelection):
+    confirmed:bool
+
+
 def token_router(auth,service,authorize):
     if not isinstance(service,ScopedTokens) or not callable(authorize):raise TypeError("Explicit token service and policy required")
     router=APIRouter(prefix="/account/tokens")
@@ -47,6 +56,27 @@ def token_router(auth,service,authorize):
         except ValueError:raise HTTPException(422,"Invalid token options",headers=safe) from None
         response.headers.update(safe)
         return result
+
+    @router.post("/batch/status")
+    def batch_status(data:TokenSelection,response:Response,user=Depends(auth.current_user)):
+        safe={"Cache-Control":"private, no-store"}
+        check(user,"batch-status")
+        try:result=service.token_status(user["id"],data.identities)
+        except ValueError:raise HTTPException(422,"Invalid token selection",headers=safe) from None
+        response.headers.update(safe)
+        return {"data":[result[i] for i in data.identities if i in result],
+                "unavailable":sum(i not in result for i in data.identities)}
+
+    @router.post("/batch/revoke",status_code=204)
+    def batch_revoke(data:RevokeSelection,user=Depends(auth.current_user)):
+        safe={"Cache-Control":"private, no-store"}
+        check(user,"batch-revoke")
+        if data.confirmed is not True:
+            raise HTTPException(403,"Revocation confirmation required",headers=safe)
+        try:changed=service.revoke_many(user["id"],data.identities,confirmed=True)
+        except ValueError:raise HTTPException(422,"Invalid token selection",headers=safe) from None
+        if not changed:raise HTTPException(404,"Token selection unavailable",headers=safe)
+        return Response(status_code=204,headers=safe)
 
     @router.delete("/{identity}",status_code=204)
     def revoke(identity:str=Path(pattern=r"^[a-f0-9]{32}$"),user=Depends(auth.current_user)):
