@@ -30,7 +30,7 @@ class Hierarchy:
                 or not any(fk.column is key for fk in prop.columns[0].foreign_keys)):
             raise ValueError("Expected mapped self-referential foreign key")
         stmt=query._select()
-        if (stmt._limit_clause is not None or stmt._offset_clause is not None
+        if (stmt._limit_clause is not None or stmt._offset_clause is not None or stmt._fetch_clause is not None
                 or len(stmt._group_by_clauses) or len(stmt._having_criteria)):
             raise ValueError("Hierarchy requires an unpaginated row scope")
         self.base=stmt.with_only_columns(key.label("node_id"),parent.label("parent_id"),
