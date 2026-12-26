@@ -117,7 +117,7 @@ async def collect_asgi_body(receive,*,maximum=10485760,max_chunks=100000):
 
 async def collect_framed_body(scope,receive,*,maximum=10485760,max_chunks=100000):
     framing=framing_from_scope(scope,maximum=maximum)
-    body=await collect_asgi_body(receive,maximum=maximum,max_chunks=max_chunks)
+    body=await collect_asgi_body(receive,maximum=framing["length"] if framing["length"] is not None else maximum,max_chunks=max_chunks)
     if framing["length"] is not None and len(body)!=framing["length"]: raise ValueError("Body length mismatch")
     return body
 
