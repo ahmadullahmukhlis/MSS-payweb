@@ -194,8 +194,8 @@ class RedisQueue:
         _label(name)
         if name not in self.handlers:raise ValueError("Unknown job")
         delay=_integer(delay,0,365*86400)*1000
-        raw=json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(",",":"))
-        if len(raw.encode("utf-8"))>self.max_bytes:raise ValueError("Job payload too large")
+        from .redis_queue_idempotent import _payload
+        raw=_payload(payload,self.max_bytes)
         identity=secrets.token_hex(16)
         if self._run("dispatch",identity,name,raw,delay,self.max_attempts)!=1:
             raise RuntimeError("Job identity collision")
@@ -208,10 +208,34 @@ class RedisQueue:
         token=secrets.token_hex(32)
         result=self._run("claim","",token,self.lease_ms,_integer(recovery_limit,1,1000))
         if result is None or result is False:return None
+        if not isinstance(result,(tuple,list)) or len(result)!=2:
+            raise RuntimeError("Invalid reservation response")
         identity,raw=result
-        if isinstance(identity,bytes):identity=identity.decode("ascii")
-        row=json.loads(raw)
-        return RedisJob(_identity(identity),_label(row["name"]),json.loads(row["payload"]),row["attempts"],token)
+        try:
+            if isinstance(identity,bytes):identity=identity.decode("ascii")
+            from .redis_broadcast import _unique_pairs,_invalid_constant,_finite_float
+            from .redis_queue_idempotent import _payload
+            def decode(value,maximum):
+                if not isinstance(value,(str,bytes)) or len(value)>maximum:
+                    raise ValueError("Invalid reservation body")
+                if isinstance(value,bytes):value=value.decode("utf-8")
+                if len(value.encode("utf-8"))>maximum:raise ValueError("Reservation exceeds budget")
+                return json.loads(value,object_pairs_hook=_unique_pairs,
+                                  parse_constant=_invalid_constant,parse_float=_finite_float)
+            # The JSON envelope includes the escaped payload string.
+            row=decode(raw,6*1048576+4096)
+            if not isinstance(row,dict) or row.get("state")!="running" or row.get("token")!=token:
+                raise ValueError("Invalid reservation ownership")
+            maximum=_integer(row["maximum"],1,100)
+            attempt=_integer(row["attempts"],1,maximum)
+            _integer(row["until_ms"],1,2**53-1)
+            payload=decode(row["payload"],self.max_bytes)
+            _payload(payload,self.max_bytes)
+            return RedisJob(_identity(identity),_label(row["name"]),payload,attempt,token)
+        except (ValueError,TypeError,KeyError,UnicodeError,RecursionError):
+            # Do not expose payload or credential bytes in exceptions. The
+            # reservation remains leased and will be recovered by the server.
+            raise RuntimeError("Invalid reserved job") from None
 
     def _owned(self,op,job,*args):
         if not isinstance(job,RedisJob):raise TypeError("Expected claimed job")
