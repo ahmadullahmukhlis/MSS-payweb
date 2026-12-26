@@ -11,7 +11,7 @@ class RetentionPolicy:
         return created.astimezone(timezone.utc)+self.lifetime
     def eligible(self,created,now,*,protected=False):
         if now.utcoffset() is None: raise ValueError("Timezone required")
-        return not protected and now>=self.deadline(created)
+        return not protected and now.astimezone(timezone.utc)>=self.deadline(created)
     def plan(self,records,now):
         return tuple(key for key,created,protected in records if self.eligible(created,now,protected=protected))
 
