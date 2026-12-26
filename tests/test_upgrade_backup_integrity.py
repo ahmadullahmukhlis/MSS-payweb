@@ -32,3 +32,30 @@ def test_old_snapshot_unverified(tmp_path):
     assert verify_backup(tmp_path,"backend",backup.name)["status"]=="unverified"
     with pytest.raises(ValueError,match="no integrity manifest"):
         restore_backup(tmp_path,"backend",backup.name)
+
+
+@pytest.mark.parametrize("marker",[b"",b"1",b"invalid",b"1\nextra"])
+def test_invalid_completion_marker(tmp_path,marker):
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    (backup/".mss-complete").write_bytes(marker)
+    with pytest.raises(ValueError,match="completion marker"):
+        verify_backup(tmp_path,"backend",backup.name)
+
+def test_legacy_windows_marker(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    (backup/".mss-complete").write_bytes(b"1\r\n")
+    assert verify_backup(tmp_path,"backend",backup.name)["status"]=="verified"
+
+@pytest.mark.parametrize("manifest",[
+    '{"version":1,"version":1,"files":{}}',
+    '{"version":true,"files":{}}',
+    '{"version":1,"files":{"a":{"sha256":"bad","size":1}}}',
+])
+def test_invalid_manifest_schema(tmp_path,manifest):
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    (backup/".mss-manifest.json").write_text(manifest)
+    with pytest.raises(ValueError,match="manifest"):
+        verify_backup(tmp_path,"backend",backup.name)
