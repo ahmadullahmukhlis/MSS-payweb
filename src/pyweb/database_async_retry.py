@@ -5,7 +5,8 @@ from inspect import isawaitable
 from math import isfinite
 from random import random
 from sqlalchemy.exc import DBAPIError
-from .database_async_session import async_transaction,async_call
+from .database_async_session import async_call
+from .database_async_commit_hooks import AsyncCommitHooks, _execute
 from .database_transaction_retry_classification import retry_schedule,retry_decision_for_dialect
 
 
@@ -22,7 +23,8 @@ class AsyncTransactionRetry:
         if type(self.maximum_wait) not in (int,float) or not isfinite(self.maximum_wait) or not 0<=self.maximum_wait<=3600 or type(self.retry_lock_unavailable) is not bool:
             raise ValueError("Invalid retry budget")
 
-    async def run(self,factory,callback,*,dialect,replay_safe=False,observe=None,jitter=random,pause=asyncio.sleep):
+    async def run(self,factory,callback,*,dialect,replay_safe=False,observe=None,jitter=random,pause=asyncio.sleep,
+                  with_hooks=False,maximum_hooks=100,deadline=None):
         """Each retry opens a fresh transaction. No retry of disconnects.
 
         The callback must be replay-safe and must not commit or roll back.
@@ -32,19 +34,46 @@ class AsyncTransactionRetry:
         if dialect not in ("postgresql","mysql","mariadb","sqlite"):raise ValueError("Invalid dialect")
         if not all(callable(fn) for fn in (factory,callback,jitter,pause)) or observe is not None and not callable(observe):
             raise TypeError("Invalid retry callbacks")
+        if type(with_hooks) is not bool or type(maximum_hooks) is not int or not 1<=maximum_hooks<=1000:
+            raise ValueError("Invalid commit hook policy")
+        if deadline is not None and (type(deadline) not in (int,float) or not isfinite(deadline) or not 0<deadline<=3600):
+            raise ValueError("Invalid operation deadline")
+        timer=asyncio.timeout(deadline)
+        async with timer:
+            return await self._attempts(factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks)
+
+    async def _attempts(self,factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks):
         schedule=retry_schedule(self.attempts,base=self.base,cap=self.cap)
         spent=0.0
         for attempt in range(1,self.attempts+1):
+            committed=False
+            hooks=None
+            rows=()
+            entered=False
             try:
-                async with async_transaction(factory) as session:
-                    transaction=session.get_transaction()
-                    if session.get_bind().dialect.name!=dialect:
-                        raise ValueError("Database dialect mismatch")
-                    result=await async_call(callback,session)
-                    if not transaction.is_active or session.get_transaction() is not transaction:
-                        raise RuntimeError("Callback ended its transaction")
-                return result
-            except DBAPIError as error:
+                async with factory() as session:
+                    async with session.begin():
+                        entered=True
+                        transaction=session.get_transaction()
+                        if session.get_bind().dialect.name!=dialect:
+                            raise ValueError("Database dialect mismatch")
+                        if with_hooks:
+                            hooks=AsyncCommitHooks(session,maximum=maximum_hooks)
+                            result=await async_call(callback,session,hooks)
+                        else:
+                            result=await async_call(callback,session)
+                        if not transaction.is_active or session.get_transaction() is not transaction:
+                            raise RuntimeError("Callback ended its transaction")
+                        if hooks is not None:rows=hooks._seal()
+                    committed=True
+            except BaseException as error:
+                if hooks is not None:
+                    if committed:hooks._state="committed"
+                    else:hooks._discard()
+                # Never replay after a successful transaction exit, including
+                # errors from session cleanup. Hooks are not durable.
+                if committed or not entered or not isinstance(error,DBAPIError):raise
+
                 decision=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=self.attempts,
                                                    retry_lock_unavailable=self.retry_lock_unavailable)
                 if not decision["retry"]:raise
@@ -58,6 +87,11 @@ class AsyncTransactionRetry:
                     if isawaitable(event):await event
                 await async_call(pause,delay)
                 spent+=delay
+                continue
+            if hooks is not None:
+                hooks._state="committed"
+                await _execute(rows)
+            return result
 
     async def authorized(self,factory,callback,*,actor,authorize,**options):
         if actor is None or not callable(authorize):raise PermissionError("Transaction denied")
