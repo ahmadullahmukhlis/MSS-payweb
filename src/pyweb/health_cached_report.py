@@ -24,8 +24,8 @@ class CachedHealthReport:
             if type(value) not in (float,int) or not math.isfinite(value) or not 0<value<=60:
                 raise ValueError("Invalid freshness policy")
         if failure_ttl>ttl or not callable(clock):raise ValueError("Invalid cache policy")
-        self.checks=checks.subset(checks.names() if names is None else names)
-        if not self.checks.names():raise ValueError("Empty probe inventory")
+        self._checks=checks.subset(checks.names() if names is None else names)
+        if not self._checks.names():raise ValueError("Empty probe inventory")
         self.ttl,self.failure_ttl=ttl,failure_ttl
         self.deadline=probe_timeout(deadline)
         self.clock=clock
@@ -34,6 +34,23 @@ class CachedHealthReport:
         self._last=None
         self._snapshot=None
         self._expires=None
+        self._created=None
+        self._generation=0
+        self._hits=0
+        self._refreshes=0
+        self._failures=0
+        self._invalidations=0
+
+    @property
+    def checks(self):
+        """Return an independent registry, not the live probe inventory."""
+        return self._checks.subset(self._checks.names())
+
+    def names(self):
+        return self._checks.names()
+
+    def catalog(self):
+        return self._checks.catalog()
 
     def _bind(self):
         loop=asyncio.get_running_loop()
@@ -55,29 +72,58 @@ class CachedHealthReport:
         if type(force) is not bool:raise ValueError("Invalid refresh policy")
         async with self._lock:
             if not force and self._fresh(self._now()):
+                self._hits+=1
                 return deepcopy(self._snapshot)
             self._snapshot=None
             self._expires=None
+            self._created=None
+            self._refreshes+=1
             # No detached task: cancellation aborts refresh and leaves no
             # apparently valid stale report.
-            rows=await self.checks.run(deadline=self.deadline)
+            try:
+                rows=await self._checks.run(deadline=self.deadline)
+            except BaseException:
+                self._failures+=1
+                raise
             ready=all(row["ok"] for row in rows.values() if row["critical"])
             value={"ready":ready,"checks":rows}
-            until=self._now()+(self.ttl if all(row["ok"] for row in rows.values()) else self.failure_ttl)
+            created=self._now()
+            until=created+(self.ttl if all(row["ok"] for row in rows.values()) else self.failure_ttl)
             if not math.isfinite(until) or until<=self._last:raise ValueError("Invalid expiry")
-            self._snapshot=value;self._expires=until
+            self._snapshot=value;self._expires=until;self._created=created
+            self._generation+=1
             return deepcopy(value)
 
     async def invalidate(self):
         self._bind()
         async with self._lock:
-            self._snapshot=None;self._expires=None
+            self._snapshot=None;self._expires=None;self._created=None
+            self._invalidations+=1
 
     async def freshness(self):
         self._bind()
         async with self._lock:
             now=self._now()
             return {"fresh":self._fresh(now),"remaining":max(0,self._expires-now) if self._expires is not None else 0}
+
+    async def snapshot_status(self):
+        """Metadata only; never returns an expired probe result."""
+        self._bind()
+        async with self._lock:
+            now=self._now()
+            return {"generation":self._generation,"fresh":self._fresh(now),
+                    "age":None if self._created is None else now-self._created,
+                    "remaining":0 if self._expires is None else max(0,self._expires-now),
+                    "hits":self._hits,"refreshes":self._refreshes,
+                    "refresh_errors":self._failures,"invalidations":self._invalidations}
+
+    async def summary(self,*,force=False):
+        row=await self.report(force=force)
+        checks=row["checks"]
+        return {"ready":row["ready"],"total":len(checks),
+                "passed":sum(v["ok"] for v in checks.values()),
+                "failed":tuple(n for n,v in checks.items() if not v["ok"]),
+                "critical_failed":tuple(n for n,v in checks.items() if v["critical"] and not v["ok"])}
 
     async def ready(self):
         return (await self.report())["ready"]
@@ -89,10 +135,12 @@ class CachedHealthReport:
         if detailed:result["checks"]=row["checks"]
         return JSONResponse(result,status_code=200 if row["ready"] else 503,headers={"Cache-Control":"no-store"})
 
-    def router(self, *, prefix="/health", current_user=None, authorize=None):
+    def router(self, *, prefix="/health", current_user=None, authorize=None, authorize_admin=None):
         if not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+",prefix):raise ValueError("Invalid prefix")
         if (current_user is None)!=(authorize is None) or current_user is not None and not all(callable(f) for f in (current_user,authorize)):
             raise ValueError("Detailed route requires explicit policy")
+        if authorize_admin is not None and (current_user is None or not callable(authorize_admin)):
+            raise ValueError("Administrative routes require explicit policy")
         router=APIRouter(prefix=prefix)
         @router.get("/ready",include_in_schema=False)
         async def ready():return await self.response()
@@ -104,4 +152,23 @@ class CachedHealthReport:
                 if actor is None or await run_in_threadpool(sync_call,authorize,actor) is not True:
                     raise HTTPException(403,"Denied",headers={"Cache-Control":"no-store"})
                 return await self.response(detailed=True)
+        if authorize_admin is not None:
+            async def require(actor,action):
+                if actor is None or await run_in_threadpool(sync_call,authorize_admin,actor,action) is not True:
+                    raise HTTPException(403,"Denied",headers={"Cache-Control":"no-store"})
+            @router.get("/cache-status",include_in_schema=False)
+            async def cache_status(actor=Depends(current_user)):
+                await require(actor,"status")
+                return JSONResponse(await self.snapshot_status(),headers={"Cache-Control":"no-store"})
+            @router.post("/refresh",include_in_schema=False)
+            async def refresh(actor=Depends(current_user)):
+                await require(actor,"refresh")
+                row=await self.report(force=True)
+                return JSONResponse({"status":"ok" if row["ready"] else "unavailable"},
+                    status_code=200 if row["ready"] else 503,headers={"Cache-Control":"no-store"})
+            @router.post("/invalidate",include_in_schema=False)
+            async def invalidate(actor=Depends(current_user)):
+                await require(actor,"invalidate")
+                await self.invalidate()
+                return JSONResponse({"invalidated":True},headers={"Cache-Control":"no-store"})
         return router
