@@ -78,3 +78,106 @@ class FileTransport:
         with self._lock:
             rows=[self.metadata(i) for i in self.identities()]
             return {'count':len(rows),'bytes':sum(r['bytes'] for r in rows),'capacity':self.capacity}
+
+
+    def messages(self, *, maximum_bytes=67108864):
+        """Return parsed messages in stable identity order with an aggregate byte limit."""
+        if type(maximum_bytes) is not int or not 1 <= maximum_bytes <= 67108864:
+            raise ValueError("Invalid mailbox read budget")
+        with self._lock:
+            total = 0
+            rows = []
+            for identity in self.identities():
+                raw = self.read(identity)
+                total += len(raw)
+                if total > maximum_bytes:
+                    raise ValueError("Mailbox read budget exceeded")
+                rows.append((identity, BytesParser(policy=policy.default).parsebytes(raw)))
+            return tuple(rows)
+
+    def page(self, *, after=None, limit=50, maximum_bytes=10485760):
+        """Page by stable message ID, not delivery time; concurrent inserts may be missed."""
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("Invalid page size")
+        if type(maximum_bytes) is not int or not 1 <= maximum_bytes <= 67108864:
+            raise ValueError("Invalid mailbox read budget")
+        if after is not None:
+            self.path(after)
+        with self._lock:
+            ids = [identity for identity in self.identities()
+                   if after is None or identity > after]
+            rows = []
+            total = 0
+            for identity in ids[:limit]:
+                row = self.metadata(identity)
+                total += row["bytes"]
+                if total > maximum_bytes:
+                    raise ValueError("Mailbox read budget exceeded")
+                rows.append(row)
+            return {"items": tuple(rows),
+                    "next": ids[limit - 1] if len(ids) > limit else None}
+
+    def subjects(self, **options):
+        return tuple(str(message.get("Subject", "")) for _, message in self.messages(**options))
+
+    def matching_subject(self, subject, **options):
+        if not isinstance(subject, str):
+            raise TypeError("Expected subject")
+        return tuple(identity for identity, message in self.messages(**options)
+                     if str(message.get("Subject", "")) == subject)
+
+    @staticmethod
+    def _addresses(message, fields):
+        from email.utils import getaddresses
+        return tuple(address.casefold() for _, address in getaddresses(
+            [str(value) for field in fields for value in message.get_all(field, [])]) if address)
+
+    @staticmethod
+    def _address_key(address):
+        if not isinstance(address, str) or not address or any(c.isspace() for c in address):
+            raise ValueError("Expected mailbox address")
+        return address.casefold()
+
+    def matching_recipient(self, address, **options):
+        """Match visible To and Cc recipients; Bcc is deliberately not stored."""
+        key = self._address_key(address)
+        return tuple(identity for identity, message in self.messages(**options)
+                     if key in self._addresses(message, ("To", "Cc")))
+
+    def matching_sender(self, address, **options):
+        key = self._address_key(address)
+        return tuple(identity for identity, message in self.messages(**options)
+                     if key in self._addresses(message, ("From",)))
+
+    def matching_message_id(self, identifier, **options):
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError("Expected message identifier")
+        return tuple(identity for identity, message in self.messages(**options)
+                     if str(message.get("Message-ID", "")) == identifier)
+
+    def attachment_inventory(self, **options):
+        """Expose attachment metadata, without extracting files or returning payloads."""
+        rows = []
+        for identity, message in self.messages(**options):
+            for part in message.walk():
+                if part.is_multipart() or part.get_content_disposition() != "attachment":
+                    continue
+                raw = part.get_payload(decode=True)
+                if raw is None:
+                    raw = b""
+                rows.append({"id": identity, "filename": part.get_filename(),
+                             "content_type": part.get_content_type(), "bytes": len(raw),
+                             "sha256": hashlib.sha256(raw).hexdigest()})
+        return tuple(rows)
+
+    def verify_digest(self, identity, expected):
+        """Verify the persisted wire representation against a trusted SHA-256."""
+        import hmac
+        if not isinstance(expected, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+            raise ValueError("Invalid expected digest")
+        return hmac.compare_digest(self.metadata(identity)["sha256"], expected.lower())
+
+    def assert_sent_to(self, address, **options):
+        """Fail a mail integration test when no persisted message matches."""
+        if not self.matching_recipient(address, **options):
+            raise AssertionError("Expected a message for recipient")
