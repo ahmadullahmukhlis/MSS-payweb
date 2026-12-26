@@ -56,7 +56,7 @@ class Workspace extends HTMLElement{
    if(epoch!==this.#epoch)return;this.#pending=null;saveSession(token);this.#token=token;this.#user=user;this.#view='dashboard';this.route('dashboard');this.render();
   }catch(err){if(epoch===this.#epoch){
    if(mode==='login'&&err.status===401&&err.code==='mfa_required'){
-    this.#pending={email:e.detail.email,password:e.detail.password,expires:Date.now()+300000};this.#mode='verify';this.route('verify');this.render();
+    this.#pending={email:e.detail.email,password:e.detail.password,remember:e.detail.remember===true,expires:Date.now()+300000};this.#mode='verify';this.route('verify');this.render();
    }else{form.values=mode==='login'||mode==='register'||mode==='forgot'?{email:e.detail.email}:mode==='reset'?{token:this.#resetToken||e.detail.token}:{};status.classList.add('mss-auth-error');report(err.message);}
   }}finally{if(epoch===this.#epoch){this.#busy=false;buttons.forEach(b=>b.disabled=false);}}
  });
