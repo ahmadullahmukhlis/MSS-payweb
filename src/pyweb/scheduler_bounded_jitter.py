@@ -146,7 +146,13 @@ def jitter_capacity_report_plan(plan):
     return {'scheduled':len(plan['scheduled']),'rejected':len(plan['rejected']),'peak':jitter_capacity_peak(plan)}
 
 def jitter_capacity_offsets(plan,instant):
-    return {k:int((v-instant).total_seconds()) for k,v in plan['scheduled'].items()}
+    if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError('Timezone required')
+    start=instant.astimezone(timezone.utc)
+    result={}
+    for key,value in plan['scheduled'].items():
+        if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError('Timezone required')
+        result[key]=int((value.astimezone(timezone.utc)-start).total_seconds())
+    return result
 
 def jitter_capacity_admit(names,instant,maximum_seconds,*,capacity):
     plan=jitter_capacity_plan(names,instant,maximum_seconds,capacity=capacity)
