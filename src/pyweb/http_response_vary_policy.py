@@ -244,7 +244,7 @@ def vary_response_has_set_cookie(response):
 def vary_response_reusable(response,*,shared=False):
     if type(shared) is not bool: raise ValueError("Invalid cache type")
     directives={v.strip().lower().split("=",1)[0] for line in response.headers.getlist("Cache-Control") for v in line.split(",")}
-    return vary_is_reusable(response) and "no-store" not in directives and (not shared or ("private" not in directives and not vary_response_has_set_cookie(response) and not varies_on(response,"Authorization") and not varies_on(response,"Cookie")))
+    return vary_is_reusable(response) and "no-store" not in directives and (not shared or ("private" not in directives and not vary_response_has_set_cookie(response) and not varies_on(response,"Authorization") and not varies_on(response,"Cookie") and not varies_on(response,"Proxy-Authorization")))
 
 def vary_policy_apply(response,fields,*,shared=False):
     if not isinstance(fields,(list,tuple)) or len(fields)>100: raise ValueError("Invalid fields")
@@ -293,7 +293,7 @@ def vary_require_shared_safe(response,fields=()):
 
 def vary_sensitive_dimensions(response):
     fields=vary_fields(response)
-    return ('*',) if fields==('*',) else tuple(k for k in fields if k in ('authorization','cookie'))
+    return ('*',) if fields==('*',) else tuple(k for k in fields if k in ('authorization','cookie','proxy-authorization'))
 
 def vary_reuse_report(response,*,shared=False):
     return {'fields':vary_fields(response),'reusable':vary_response_reusable(response,shared=shared),'sensitive_dimensions':vary_sensitive_dimensions(response),'sets_cookie':vary_response_has_set_cookie(response)}
@@ -301,7 +301,7 @@ def vary_reuse_report(response,*,shared=False):
 def vary_cache_contract(fields,*,shared=False):
     if not isinstance(fields,(tuple,list)) or len(fields)>100 or type(shared) is not bool:raise ValueError('Invalid contract')
     rows=tuple(sorted(set(validate_field(v) for v in fields)))
-    if shared and set(rows)&{'cookie','authorization'}:raise ValueError('Sensitive shared cache dimensions')
+    if shared and set(rows)&{'cookie','authorization','proxy-authorization'}:raise ValueError('Sensitive shared cache dimensions')
     return {'fields':rows,'shared':shared}
 
 def vary_cache_contract_report(response,policy):
