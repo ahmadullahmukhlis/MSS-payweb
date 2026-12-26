@@ -1,0 +1,61 @@
+"""Serialize cooperating framework upgrade processes on POSIX and Windows."""
+import os
+import stat
+from contextlib import contextmanager
+from functools import wraps
+from pathlib import Path
+from contextvars import ContextVar
+
+_held=ContextVar("pyweb_upgrade_locks",default=frozenset())
+
+@contextmanager
+def upgrade_lock(root):
+    root=Path(root).resolve(strict=True)
+    if root in _held.get():
+        yield
+        return
+    directory=root/".mss"
+    if directory.is_symlink():raise ValueError("Refusing symlinked upgrade lock directory")
+    directory.mkdir(mode=0o700,exist_ok=True)
+    path=directory/"upgrade.lock"
+    if path.is_symlink():raise ValueError("Refusing symlinked upgrade lock")
+    fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,"O_NOFOLLOW",0),0o600)
+    acquired=False
+    token=None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError("Invalid upgrade lock")
+        try:
+            if os.name=="nt":
+                import msvcrt
+                if os.fstat(fd).st_size==0:os.write(fd,b"0")
+                os.lseek(fd,0,os.SEEK_SET)
+                msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as error:
+            raise ValueError("Another upgrade or backup operation is active; retry when finished") from error
+        acquired=True
+        token=_held.set(_held.get()|{root})
+        yield
+    finally:
+        if token is not None:_held.reset(token)
+        try:
+            if acquired:
+                if os.name=="nt":
+                    import msvcrt
+                    os.lseek(fd,0,os.SEEK_SET)
+                    msvcrt.locking(fd,msvcrt.LK_UNLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd,fcntl.LOCK_UN)
+        finally:os.close(fd)
+
+def serialize_apply(function):
+    """Preview operations remain read-only; mutations acquire a project lock."""
+    @wraps(function)
+    def wrapped(root,*args,**kwargs):
+        if not kwargs.get("apply",False):return function(root,*args,**kwargs)
+        with upgrade_lock(root):
+            return function(root,*args,**kwargs)
+    return wrapped

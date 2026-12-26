@@ -3,11 +3,13 @@ import base64
 import json
 from .shared_ui import angular_public_assets
 from pathlib import Path
+from .upgrade_lock import serialize_apply
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
 from shutil import copy2
 from .template_loader import template_files
 
 
+@serialize_apply
 def update_frontend(root, *, apply=False, missing_only=False):
     if type(missing_only) is not bool:
         raise ValueError("Invalid repair policy")
