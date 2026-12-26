@@ -1,10 +1,11 @@
 import time
 from types import SimpleNamespace
+from starlette.datastructures import Headers
 import pytest
 from fastapi import HTTPException
 from pyweb import Database
 from pyweb.auth import User
-from pyweb.security import BrowserSession,digest
+from pyweb.security import BrowserSession,digest,Sessions
 from pyweb.session_flash import FlashEntry
 from pyweb.session_flash_transactions import ConditionalFlash,FlashStateChange as Change
 
@@ -14,10 +15,10 @@ def flash():
     for model in (User,BrowserSession,FlashEntry):model.__table__.create(db.engine)
     with db.transaction() as s:
         s.add(User(id=1,email="user@example.org",password_hash="x"));s.flush()
-        s.add(BrowserSession(digest=digest("current"),user_id=1,csrf=digest("csrf"),expires=int(time.time())+120))
-    service=ConditionalFlash(SimpleNamespace(db=db,cookie="session"))
-    read=SimpleNamespace(method="GET",cookies={"session":"current"},headers={})
-    write=SimpleNamespace(method="POST",cookies=read.cookies,headers={"X-CSRF-Token":"csrf"})
+        s.add(BrowserSession(digest=digest("a"*43),user_id=1,csrf=digest("b"*43),expires=int(time.time())+120))
+    service=ConditionalFlash(Sessions(db,cookie="session"))
+    read=SimpleNamespace(method="GET",cookies={"session":"a"*43},headers=Headers({"Cookie":"session="+"a"*43}))
+    write=SimpleNamespace(method="POST",cookies=read.cookies,headers=Headers({"Cookie":"session="+"a"*43,"X-CSRF-Token":"b"*43}))
     service.put_many(write,{"a":None,"b":2})
     yield service,read,write
     db.engine.dispose()
@@ -70,6 +71,6 @@ def test_snapshot_budget_preserves_values(flash):
 
 def test_csrf_required(flash):
     s,r,w=flash
-    bad=SimpleNamespace(method="POST",cookies=w.cookies,headers={})
+    bad=SimpleNamespace(method="POST",cookies=w.cookies,headers=Headers({"Cookie":"session="+"a"*43}))
     with pytest.raises(HTTPException) as error:s.compare_states(bad,[Change("c",False,value=1)])
     assert error.value.status_code==403 and not s.has(r,"c")
