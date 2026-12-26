@@ -1,9 +1,19 @@
+import {uiConfig} from '../../mss-config.js';
 import { request } from '../services/http.js';
 
 export async function authenticate(mode,credentials){
  if(!['login','register'].includes(mode))throw Error('Invalid authentication mode');
  if(!credentials||typeof credentials!=='object'||Array.isArray(credentials))throw Error('Invalid credentials');
  const payload=Object.fromEntries(Object.entries(credentials).filter(([k,v])=>!['otp','recovery_code'].includes(k)||v));
+ if(uiConfig.authMode==='cookie'){
+  const result=await request('/auth/session/'+mode,payload);
+  if(typeof result?.csrf_token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(result.csrf_token))throw Error('Invalid CSRF response');
+  const token='csrf:'+result.csrf_token;
+  const user=await request('/auth/session/me');
+  if(!user||user.id==null)throw Error('Invalid account response');
+  return {token,user};
+ }
+ delete payload.remember;
  const result=await request('/auth/'+mode,payload);
  const token=result?.access_token;
  if(typeof token!=='string'||!token.trim()||/\s/.test(token))throw Error('Authentication response did not contain a valid access token');
@@ -12,4 +22,4 @@ export async function authenticate(mode,credentials){
  return {token,user};
 }
 
-export function signOut(token){return request('/auth/logout',{},token);}
+export function signOut(token){return request(uiConfig.authMode==='cookie'?'/auth/session/logout':'/auth/logout',{},token);}
