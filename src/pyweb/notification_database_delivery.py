@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from .database_notifications import DatabaseNotifications
 from .notification_preference_policy import NotificationPreferences
 from .orm_tools import sync_call
+from .http_json_body_strict import decode_strict_json
 
 class PreferredDatabaseDelivery:
     def __init__(self,service,*,preferences_for,policy_for,authorize):
@@ -26,7 +27,8 @@ class PreferredDatabaseDelivery:
             if identity in seen:raise ValueError("Duplicate delivery identity")
             seen.add(identity);total+=len(row[3].encode())
             if total>262144:raise ValueError("Delivery batch exceeds budget")
-            rows.append(tuple(item))
+            # Keep an independent validated snapshot across application policy callbacks.
+            rows.append((row[0],row[1],row[2],decode_strict_json(row[3].encode(),max_bytes=16384,max_depth=16,max_nodes=4096)))
         # Authorize every request before resolving any preferences or sending.
         for recipient,notification_id,topic,payload in rows:
             if sync_call(self.authorize,actor,recipient,topic) is not True:raise PermissionError("Delivery denied")
