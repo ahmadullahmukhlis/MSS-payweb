@@ -137,5 +137,17 @@ class AsyncStaleCache:
             tasks={k:group.create_task(load(k,fn)) for k,fn in rows.items()}
         return {k:task.result() for k,task in tasks.items()}
 
+
+    async def authorized_read_many(self,keys,*,actor,authorize,allow_stale=False):
+        """Authorize every key before any read, then apply the stale policy."""
+        if actor is None or not callable(authorize):
+            raise PermissionError("Cache access denied")
+        if type(allow_stale) is not bool:raise ValueError("Invalid stale policy")
+        keys=self._selection(keys)
+        for key in keys:
+            if await _invoke(authorize,actor,key) is not True:
+                raise PermissionError("Cache access denied")
+        return await self.get_many(keys,allow_stale=allow_stale)
+
     async def close(self,*,timeout=None):
         await self.scope.close(timeout=timeout)
