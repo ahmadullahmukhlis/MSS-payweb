@@ -100,11 +100,11 @@ if os.getenv('PYWEB_OAUTH_CLIENTS'):
     if not key: raise RuntimeError('APP_KEY is required for OAuth delegation')
     clients={k:(ConfidentialClient(**v) if 'secret_digest' in v else PublicClient(**v)) for k,v in json.loads(os.environ['PYWEB_OAUTH_CLIENTS']).items()}
     app.include_router(OAuthServer(auth,clients,base64.urlsafe_b64decode(key)).router)
-if os.getenv('PYWEB_PASSKEY_RP_ID'):
+from pyweb.passkey_install import install_passkeys_from_env
+passkeys=install_passkeys_from_env(app,auth)
+if passkeys is not None:
     from pyweb.passkeys import Passkeys
-    from pyweb.passkey_routes import passkey_router
-    passkeys=Passkeys(db,os.environ['PYWEB_PASSKEY_RP_ID'],os.environ['PYWEB_PASSKEY_ORIGIN'])
-    app.include_router(passkey_router(auth,passkeys),prefix='/api')
+    app.container.instance(Passkeys,passkeys)
 
 # Only explicitly configured generated resources are mounted; no public CRUD by default.
 from routes.generated_config import configurations as generated_configurations

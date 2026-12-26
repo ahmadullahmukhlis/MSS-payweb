@@ -1,0 +1,14 @@
+"""Namespace-isolated boolean feature overrides for Pennant."""
+import sqlalchemy as sa
+
+
+def upgrade(op):
+    op.create_table("pyweb_scoped_feature_assignments",
+        sa.Column("namespace", sa.String(128), primary_key=True),
+        sa.Column("feature", sa.String(100), primary_key=True),
+        sa.Column("subject", sa.String(160), primary_key=True),
+        sa.Column("enabled", sa.Boolean(), nullable=False))
+
+
+def downgrade(op):
+    op.drop_table("pyweb_scoped_feature_assignments")
