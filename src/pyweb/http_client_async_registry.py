@@ -317,3 +317,77 @@ class AsyncHttpClients:
             self._require_idle((name,))
             await self._close_selected((name,))
             return await self._resolve(name)
+
+    @staticmethod
+    def _drain_timeout(timeout):
+        if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=3600:
+            raise ValueError("Invalid drain timeout")
+        return timeout
+
+    @asynccontextmanager
+    async def _drain_selection(self,names,timeout):
+        self._check()
+        names=self._selection(names)
+        timeout=self._drain_timeout(timeout)
+        marked=False
+        timer=asyncio.timeout(timeout)
+        try:
+            async with timer:
+                async with self._lock:
+                    self._check()
+                    if any(n not in self._factories for n in names):raise KeyError("Unknown service")
+                    if self._draining.intersection(names):raise RuntimeError("Service draining")
+                    self._draining.update(names);marked=True
+                while any(self._borrowed.get(n,0) for n in names):
+                    self._idle.clear()
+                    await self._idle.wait()
+                if timer.expired():raise TimeoutError("Service drain expired")
+                yield names,timer
+            if timer.expired():raise TimeoutError("Service drain expired")
+        finally:
+            if marked:self._draining.difference_update(names)
+
+    async def close_many_when_idle(self,names,*,timeout=30):
+        """Block new acquisitions for all selected services before draining.
+
+        Close failures can leave partial progress. Registrations remain.
+        Legacy client() references are not tracked.
+        """
+        async with self._drain_selection(names,timeout) as (selected,timer):
+            async with self._lock:
+                self._check()
+                result={}
+                for name in selected:
+                    if timer.expired():raise TimeoutError("Service drain expired")
+                    result.update(await self._close_selected((name,)))
+                return result
+
+    async def unregister_many_when_idle(self,names,*,timeout=30):
+        async with self._drain_selection(names,timeout) as (selected,timer):
+            async with self._lock:
+                self._check()
+                for name in selected:
+                    if timer.expired():raise TimeoutError("Service drain expired")
+                    await self._close_selected((name,))
+                if timer.expired():raise TimeoutError("Service drain expired")
+                for name in selected:del self._factories[name]
+                return selected
+
+    async def replace_many_when_idle(self,factories,*,timeout=30):
+        if not isinstance(factories,dict) or not 1<=len(factories)<=100 or any(not callable(fn) for fn in factories.values()):
+            raise ValueError("Invalid service factories")
+        factories=dict(factories)
+        async with self._drain_selection(tuple(factories),timeout) as (selected,timer):
+            async with self._lock:
+                self._check()
+                for name in selected:
+                    if timer.expired():raise TimeoutError("Service drain expired")
+                    await self._close_selected((name,))
+                if timer.expired():raise TimeoutError("Service drain expired")
+                self._factories.update(factories)
+                return selected
+
+    async def retry_request(self,name,method,path,**options):
+        """Keep the managed borrow alive throughout all retry attempts."""
+        async with self.borrow(name) as service:
+            return await service.retry_request(method,path,**options)
