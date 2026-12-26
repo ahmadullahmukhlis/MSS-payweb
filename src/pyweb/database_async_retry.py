@@ -103,7 +103,12 @@ class AsyncTransactionRetry:
                     state.update(phase='cleanup',committed=True)
             except BaseException as error:
                 if hooks is not None:
-                    if committed:hooks._state="committed"
+                    if committed:
+                        hooks._committed=True
+                        hooks._skip("cleanup-failed")
+                    elif state["committed"] is None:
+                        hooks._committed=None
+                        hooks._skip("commit-unknown")
                     else:hooks._discard()
                 # Never replay after a successful transaction exit, including
                 # errors from session cleanup. Hooks are not durable.
@@ -127,7 +132,9 @@ class AsyncTransactionRetry:
                 _check_deadline(timer,**state)
                 spent+=delay
                 continue
-            if hooks is not None:hooks._state="committed"
+            if hooks is not None:
+                hooks._committed=True
+                hooks._state="committed"
             _check_deadline(timer,**state)
             if hooks is not None:
                 state.update(phase="after_commit")
@@ -137,9 +144,13 @@ class AsyncTransactionRetry:
                     _check_deadline(timer,**state)
                     return result
                 from functools import partial
-                try:await _execute(tuple((key,partial(guarded,cb)) for key,cb in rows))
-                except ExceptionGroup:
+                try:await _execute(tuple((key,partial(guarded,cb)) for key,cb in rows),outcomes=hooks._outcomes)
+                except Exception:
+                    hooks._skip("callback-failed")
                     _check_deadline(timer,**state)
+                    raise
+                except BaseException:
+                    hooks._skip("callback-interrupted")
                     raise
             _check_deadline(timer,**state)
             return result
