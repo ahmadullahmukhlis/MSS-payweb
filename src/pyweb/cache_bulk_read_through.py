@@ -362,3 +362,25 @@ class AsyncBulkCache:
             raise ValueError("Invalid timeout")
         async with asyncio.timeout(seconds):
             return await self.get_many(keys,loader,**options)
+
+
+    async def inspect(self,keys,*,validate,actor=None,authorize=None):
+        """Classify a bounded inventory without loading or modifying entries."""
+        keys=self.keys(keys)
+        if not callable(validate):raise TypeError("Expected validator")
+        if authorize is not None:
+            if actor is None or not callable(authorize):raise PermissionError("Cache denied")
+            for key in keys:
+                if await async_bulk_call(lambda k:authorize(actor,k),key) is not True:
+                    raise PermissionError("Cache denied")
+        hits=await self.lookup(keys)
+        valid={}
+        invalid=[]
+        for key,value in hits.items():
+            decision=await async_bulk_call(lambda pair:validate(*pair),(key,value))
+            if type(decision) is not bool:raise TypeError("Expected boolean validation")
+            if decision:valid[key]=value
+            else:invalid.append(key)
+        return {"hits":valid,"invalid":tuple(invalid),
+                "missing":tuple(key for key in keys if key not in hits),
+                "complete":len(valid)==len(keys)}
