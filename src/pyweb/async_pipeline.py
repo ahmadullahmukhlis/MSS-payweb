@@ -1,4 +1,5 @@
 """Bounded, immutable async middleware pipeline with single-use continuations."""
+import asyncio
 from inspect import isawaitable
 from itertools import islice
 from dataclasses import dataclass
@@ -46,13 +47,16 @@ class AsyncPipeline:
         if not callable(destination): raise TypeError('Expected destination')
         async def invoke(index,current):
             if index==len(self.steps): return await _invoke(destination,current)
-            used=False
+            used=False;active=True;owner=asyncio.current_task()
             async def proceed(updated):
                 nonlocal used
+                if not active:raise RuntimeError('Continuation expired')
+                if asyncio.current_task() is not owner:raise RuntimeError('Continuation belongs to another task')
                 if used: raise RuntimeError('Continuation already used')
                 used=True
                 return await invoke(index+1,updated)
-            return await _invoke(self.steps[index],current,proceed)
+            try:return await _invoke(self.steps[index],current,proceed)
+            finally:active=False
         return await invoke(0,value)
 
     async def then_return(self,value):
@@ -108,7 +112,10 @@ class AsyncPipeline:
         import asyncio,math
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300: raise ValueError('Invalid timeout')
         async def step(value,proceed):
-            async with asyncio.timeout(seconds): return await proceed(value)
+            timer=asyncio.timeout(seconds)
+            async with timer:result=await proceed(value)
+            if timer.expired():raise TimeoutError('Pipeline deadline exceeded')
+            return result
         return self.append(step)
 
     async def run_many(self,values,destination,*,maximum=100):
@@ -292,3 +299,67 @@ class AsyncPipeline:
         """Return an async context manager for bounded isolated pipeline jobs."""
         from .async_pipeline_scoped_stream import scoped_stream
         return scoped_stream(self, values, destination, **options)
+
+    async def run_required(self,value,destination):
+        """Reject short circuits or recovered destination failures."""
+        if not callable(destination):raise TypeError("Expected destination")
+        completed=False
+        async def terminal(item):
+            nonlocal completed
+            result=await _invoke(destination,item)
+            completed=True
+            return result
+        result=await self.run(value,terminal)
+        if not completed:raise RuntimeError("Pipeline destination did not complete")
+        return result
+
+    async def run_deadline(self,value,destination,*,seconds=30):
+        import math
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:
+            raise ValueError("Invalid deadline")
+        timer=asyncio.timeout(seconds)
+        async with timer:result=await self.run(value,destination)
+        if timer.expired():raise TimeoutError("Pipeline deadline exceeded")
+        return result
+
+    async def run_authorized(self,value,destination,*,actor,authorize):
+        if actor is None or not callable(authorize) or await _invoke(authorize,actor,value) is not True:
+            raise PermissionError("Pipeline denied")
+        return await self.run(value,destination)
+
+    def finally_result(self,callback):
+        """Observe success or failure without replacing the destination result.
+
+        Callback receives a boolean and either the result or the exception.
+        Cancellation is not converted into an ordinary failure.
+        """
+        if not callable(callback):raise TypeError("Expected callback")
+        async def step(value,proceed):
+            try:result=await proceed(value)
+            except Exception as exc:
+                await _invoke(callback,False,exc)
+                raise
+            await _invoke(callback,True,result)
+            return result
+        return self.append(step)
+
+    async def run_concurrent_settled(self,values,destination,*,maximum=100,concurrency=4,seconds=30):
+        """Independent ordinary failures are reported; cancellation propagates."""
+        import math
+        if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=64:
+            raise ValueError("Invalid batch budget")
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:raise ValueError("Invalid deadline")
+        if not callable(destination):raise TypeError("Expected destination")
+        rows=tuple(islice(values,maximum+1))
+        if len(rows)>maximum:raise ValueError("Pipeline batch exceeds budget")
+        semaphore=asyncio.Semaphore(concurrency)
+        async def work(item):
+            async with semaphore:
+                try:return {"ok":True,"value":await self.run_deadline(item,destination,seconds=seconds),"error_type":None}
+                except Exception as exc:return {"ok":False,"value":None,"error_type":type(exc).__name__}
+        tasks=[asyncio.create_task(work(item)) for item in rows]
+        try:return tuple(await asyncio.gather(*tasks))
+        finally:
+            for task in tasks:
+                if not task.done():task.cancel()
+            if tasks:await asyncio.gather(*tasks,return_exceptions=True)
