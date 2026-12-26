@@ -105,3 +105,21 @@ def test_report_prints_future_completion_timestamp(tmp_path):
     assert "Future completion timestamp:" in result.stdout
     assert backup.name in result.stdout
     assert backup.exists()
+
+
+def test_report_cli_displays_storage_query_error(tmp_path,monkeypatch,capsys):
+    import shutil
+    import pytest
+    from pyweb.cli import main
+    from pyweb.upgrade_backups import backup_directory
+    directory=backup_directory(tmp_path,"backend",create=True)
+    original=shutil.disk_usage
+    def query(path):
+        if path==directory:raise OSError("capacity unavailable")
+        return original(path)
+    monkeypatch.setattr(shutil,"disk_usage",query)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        main(["backup:report","--kind","backend","--min-free-bytes","1"])
+    assert error.value.code==1
+    assert "Storage capacity unavailable: backend capacity unavailable" in capsys.readouterr().out

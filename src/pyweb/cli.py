@@ -467,6 +467,7 @@ def main(argv=None):
                     if issue['reason']=='no-fresh-verified-backup': print('Freshness not met:',issue['kind'],'maximum hours:',issue['maximum_age_hours'],'newest:',issue['newest_age_hours'])
                     if issue['reason']=='future-completion-timestamp': print('Future completion timestamp:',issue['kind'],issue['name'])
                     if issue['reason']=='insufficient-free-space': print('Storage minimum not met:',issue['kind'],issue['actual'],'of',issue['required'],'bytes')
+                    if issue['reason']=='storage-capacity-unavailable': print('Storage capacity unavailable:',issue['kind'],issue['error'])
                 if result['storage_policy_passed'] is not None: print('Storage policy:', 'passed' if result['storage_policy_passed'] else 'failed')
                 if result['backup_budget'] is not None:
                     budget=result['backup_budget']
