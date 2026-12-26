@@ -199,6 +199,56 @@ class EloquentModel(Model):
     def sole(cls, *, session=None):
         return cls.query(session).sole()
 
+    @classmethod
+    def fillable_fields(cls):
+        from .model_tools import fillable_fields
+        return fillable_fields(cls)
+
+    @classmethod
+    def is_fillable(cls, key):
+        from .model_tools import is_fillable
+        return is_fillable(cls, key)
+
+    @classmethod
+    def unfillable_fields(cls, values):
+        from .model_tools import unfillable_fields
+        return unfillable_fields(cls, values)
+
+    @classmethod
+    def fillable_values(cls, values):
+        from .model_tools import fillable_values
+        return fillable_values(cls, values)
+
+    @classmethod
+    def has_fillable_fields(cls, *keys):
+        from .model_tools import has_fillable_fields
+        return has_fillable_fields(cls, *keys)
+
+    @classmethod
+    def missing_fillable_fields(cls, values):
+        from .model_tools import missing_fillable_fields
+        return missing_fillable_fields(cls, values)
+
+    @classmethod
+    def fillable_cast_names(cls):
+        from .model_tools import fillable_cast_names
+        return fillable_cast_names(cls)
+
+    @classmethod
+    def fillable_column_metadata(cls):
+        from .model_tools import fillable_column_metadata
+        return fillable_column_metadata(cls)
+
+    @classmethod
+    def fillable_required(cls):
+        from .model_tools import fillable_required
+        return fillable_required(cls)
+
+    @classmethod
+    def fillable_select_casts(cls, keys):
+        from .model_tools import fillable_select_casts
+        return fillable_select_casts(cls, keys)
+
     def fill(self, values, *, allowed=None):
         fields = set(self.__fillable__)
         if allowed is not None:
