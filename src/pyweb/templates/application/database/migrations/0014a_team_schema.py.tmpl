@@ -1,0 +1,27 @@
+"""Team schema must precede the active-team foreign key in 0015."""
+import sqlalchemy as sa
+
+
+def upgrade(op):
+    op.create_table("pyweb_teams",
+        sa.Column("id",sa.Integer(),primary_key=True),
+        sa.Column("owner_id",sa.Integer(),sa.ForeignKey("users.id",ondelete="CASCADE"),nullable=False),
+        sa.Column("name",sa.String(120),nullable=False))
+    op.create_index("ix_pyweb_teams_owner_id","pyweb_teams",["owner_id"])
+    op.create_table("pyweb_team_members",
+        sa.Column("team_id",sa.Integer(),sa.ForeignKey("pyweb_teams.id",ondelete="CASCADE"),primary_key=True),
+        sa.Column("user_id",sa.Integer(),sa.ForeignKey("users.id",ondelete="CASCADE"),primary_key=True),
+        sa.Column("role",sa.String(20),nullable=False))
+    op.create_table("pyweb_team_invites",
+        sa.Column("digest",sa.String(64),primary_key=True),
+        sa.Column("team_id",sa.Integer(),sa.ForeignKey("pyweb_teams.id",ondelete="CASCADE"),nullable=False),
+        sa.Column("email",sa.String(254),nullable=False),
+        sa.Column("role",sa.String(20),nullable=False),
+        sa.Column("expires",sa.Integer(),nullable=False))
+    op.create_index("ix_pyweb_team_invites_team_id","pyweb_team_invites",["team_id"])
+
+
+def downgrade(op):
+    op.drop_table("pyweb_team_invites")
+    op.drop_table("pyweb_team_members")
+    op.drop_table("pyweb_teams")
