@@ -21,10 +21,21 @@ class ResetPassword(BaseModel):
     password: str = Field(min_length=12, max_length=256)
 
 
-def smtp_delivery_from_env():
+def smtp_delivery_from_env(*, purpose="reset-password"):
+    if purpose=="account":
+        reset=smtp_delivery_from_env()
+        verify=smtp_delivery_from_env(purpose="verify-email")
+        if not reset and not verify:return None
+        def account_delivery(email,action,token):
+            sender={"reset-password":reset,"verify-email":verify}.get(action)
+            if sender is None:raise ValueError("Mail purpose not configured")
+            sender(email,token)
+        return account_delivery
+    if purpose not in ("reset-password","verify-email"):raise ValueError("Invalid mail purpose")
     host = os.getenv("MAIL_HOST")
     sender = os.getenv("MAIL_FROM_ADDRESS")
-    url = os.getenv("PASSWORD_RESET_URL")
+    url = os.getenv("PASSWORD_RESET_URL" if purpose=="reset-password" else "EMAIL_VERIFICATION_URL")
+    if purpose=="verify-email" and not url:return None
     if not any((host, sender, url)):
         return None
     if not all((host, sender, url)):
@@ -48,8 +59,8 @@ def smtp_delivery_from_env():
         message = EmailMessage()
         message["From"] = sender
         message["To"] = email
-        message["Subject"] = "Reset your password"
-        message.set_content("A password reset was requested for your account.\n\n" + link + "\n\nThis link expires in 15 minutes. Ignore this email if you did not request it.")
+        message["Subject"] = "Reset your password" if purpose=="reset-password" else "Verify your email address"
+        message.set_content(("A password reset was requested for your account." if purpose=="reset-password" else "Verify your email address.") + "\n\n" + link + "\n\nThis link expires in 15 minutes. Ignore this email if you did not request it.")
         context = ssl.create_default_context()
         connection = smtplib.SMTP_SSL(host, port, timeout=10, context=context) if mode == "ssl" else smtplib.SMTP(host, port, timeout=10)
         with connection as smtp:

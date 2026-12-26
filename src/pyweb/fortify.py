@@ -22,6 +22,8 @@ class Confirm(Payload):
     password:str=Field(min_length=12,max_length=256)
     otp:str|None=Field(default=None,max_length=6)
     recovery_code:str|None=Field(default=None,max_length=32)
+class ProfileEmail(Confirm):
+    email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 class Change(Confirm):
     new_password:str=Field(min_length=12,max_length=256)
     password_confirmation:str=Field(min_length=12,max_length=256)
@@ -55,6 +57,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
     def forgot(data:Email,response:Response):
         no_cache(response)
         accepted={"message":"If eligible, instructions will be sent"}
+        if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
         if not allowed_reset(data.email): return accepted
         with db.transaction() as session:
             user=session.scalar(select(User).where(User.email==data.email.casefold()))
@@ -80,6 +83,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
     @router.post("/email/send",status_code=202,dependencies=[Depends(limited)])
     def send_verification(response:Response,user=Depends(auth.current_user)):
         no_cache(response)
+        if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
         if account_limiter.allow("account:verify-email:"+str(user["id"])) is not True:
             return {"message":"If eligible, instructions will be sent"}
         with db.transaction() as session:
@@ -96,6 +100,28 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
         try:auth.accounts.verify_email(data.token)
         except ValueError:raise HTTPException(400,"Invalid or expired action") from None
         return {"verified":True}
+    @router.post("/profile/email",dependencies=[Depends(limited)])
+    def profile_email(data:ProfileEmail,response:Response,user=Depends(auth.current_user)):
+        from sqlalchemy.exc import IntegrityError
+        no_cache(response)
+        try:
+            with db.transaction() as session:
+                account=confirm(session,user["id"],data)
+                email=data.email.casefold()
+                if account.email==email:return {"email":email,"reauthenticate":False}
+                account.email=email
+                auth.accounts.state(session,account.id).verified=0
+                session.execute(delete(AccountAction).where(AccountAction.user_id==account.id))
+                revoke(session,account.id)
+                session.flush()
+        except IntegrityError:
+            raise HTTPException(409,"Email unavailable") from None
+        return {"email":email,"reauthenticate":True}
+    @router.get("/sessions")
+    def sessions(response:Response,user=Depends(auth.current_user)):
+        no_cache(response)
+        return {"active":auth.sessions.active_count(user["id"]),
+                "expirations":auth.sessions.active_expirations(user["id"])}
     @router.post("/password/change",dependencies=[Depends(limited)])
     def change(data:Change,response:Response,user=Depends(auth.current_user)):
         no_cache(response)

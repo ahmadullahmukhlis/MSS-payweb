@@ -42,3 +42,26 @@ def test_account_workflows():
     assert client.post("/account/password/reset",json=reset).status_code==400
     assert client.post("/auth/login",json={"email":email,"password":reset["password"]}).status_code==200
     db.engine.dispose()
+
+
+def test_installed_fortify_email_change():
+    from pyweb.fortify_install import install_fortify
+    db=Database("sqlite://")
+    for model in (User,Token,AccountState,AccountAction,BrowserSession,RecoveryCode):
+        model.__table__.create(db.engine)
+    auth=Auth(db,secure_cookies=False)
+    app=FastAPI()
+    app.include_router(auth.router)
+    assert install_fortify(app,auth,limiter=Limiter(),account_limiter=Limiter())
+    assert not install_fortify(app,auth)
+    client=TestClient(app)
+    password="original-password-123"
+    token=client.post("/auth/register",json={"email":"first@example.org","password":password}).json()["access_token"]
+    headers={"Authorization":"Bearer "+token}
+    assert client.get("/api/account/sessions",headers=headers).json()["active"]==0
+    assert client.post("/api/account/email/send",headers=headers).status_code==503
+    assert client.post("/api/account/profile/email",headers=headers,json={"email":"second@example.org","password":"wrong-password-123"}).status_code==401
+    assert client.post("/api/account/profile/email",headers=headers,json={"email":"second@example.org","password":password}).json()["reauthenticate"]
+    assert client.get("/auth/me",headers=headers).status_code==401
+    assert client.post("/auth/login",json={"email":"second@example.org","password":password}).status_code==200
+    db.engine.dispose()

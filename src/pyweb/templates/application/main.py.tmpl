@@ -58,6 +58,8 @@ app.include_router(api,prefix='/api')
 app.include_router(auth.router,prefix='/api')
 from pyweb.password_recovery import password_recovery_router, smtp_delivery_from_env
 app.include_router(password_recovery_router(auth, smtp_delivery_from_env()), prefix='/api')
+from pyweb.fortify_install import install_fortify, delivery_from_env
+install_fortify(app,auth,deliver=delivery_from_env())
 providers={}
 for name in ('google','github'):
     prefix=name.upper()+'_OAUTH_'
