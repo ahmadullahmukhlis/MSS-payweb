@@ -120,3 +120,20 @@ def timed_state_verify(rows,digest):
     rows=timed_state_history(rows)
     if not isinstance(digest,str) or not hmac.compare_digest(timed_state_digest(rows),digest):raise ValueError('History mismatch')
     return rows
+
+
+def timed_attempt_report(rows,now):
+    """Return each running interval separately, including an in-progress attempt."""
+    rows=timed_state_history(rows)
+    if type(now) is not int or now<rows[-1]["at"]:raise ValueError("Invalid clock")
+    attempts=[]
+    for index,row in enumerate(rows):
+        if row["state"]!="running":continue
+        next_row=rows[index+1] if index+1<len(rows) else None
+        end=next_row["at"] if next_row else now
+        attempts.append({"attempt":len(attempts)+1,"started":row["at"],
+                         "ended":end if next_row else None,"seconds":end-row["at"],
+                         "outcome":next_row["state"] if next_row else "running"})
+    return {"attempts":tuple(attempts),"running_seconds":sum(v["seconds"] for v in attempts),
+            "pending_seconds":timed_state_durations(rows,now).get("pending",0),
+            "current_state":rows[-1]["state"]}
