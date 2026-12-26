@@ -144,3 +144,26 @@ def identity_require_many(session,model,attributes,*,maximum=100,predicates=()):
     rows=identity_select_many(session,model,expected.values(),maximum=maximum,predicates=predicates)
     if rows.keys()!=expected.keys():raise LookupError("Record inventory incomplete")
     return rows
+
+
+def identity_authorized_batch(session,model,entries,*,actor,authorize,allowed,maximum=100,predicates=()):
+    """Authorize every bounded write before applying the transactional batch."""
+    from itertools import islice
+    from copy import deepcopy
+    from .orm_tools import sync_call
+    if actor is None or not callable(authorize):raise PermissionError("Update denied")
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid limit")
+    identity,_,_=identity_model_columns(model)
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch limit exceeded")
+    prepared=[]
+    seen=set()
+    for attrs,values in rows:
+        key=identity.key(attrs)
+        if key in seen:raise ValueError("Duplicate identity")
+        seen.add(key)
+        prepared.append((identity.filters(attrs),identity_update_values(model,values,allowed=allowed)))
+    for attrs,values in prepared:
+        if sync_call(authorize,actor,deepcopy(attrs),deepcopy(values)) is not True:
+            raise PermissionError("Update denied")
+    return identity_update_batch(session,model,prepared,allowed=allowed,maximum=maximum,predicates=predicates)
