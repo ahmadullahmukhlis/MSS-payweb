@@ -61,3 +61,75 @@ def prune_backups(root,*,keep=3,kind=None,apply=False):
             rmtree(path)
         removed.append(str(path))
     return removed
+
+
+def migrate_legacy_backups(root,*,apply=False):
+    """Relocate legacy snapshots without marking them eligible for pruning."""
+    if type(apply) is not bool:raise ValueError("Invalid migration mode")
+    root=Path(root).resolve(strict=True)
+    planned=[]
+    for source in sorted(root.iterdir()):
+        match=re.fullmatch(r"(frontend|backend)-backup-[a-zA-Z0-9_-]+",source.name)
+        if not match or source.is_symlink() or not source.is_dir():continue
+        kind=match.group(1)
+        directory=backup_directory(root,kind)
+        destination=directory/source.name
+        if destination.exists() or destination.is_symlink():
+            raise ValueError("Backup destination already exists: "+source.name)
+        if (source/".mss-complete").exists() or (source/".mss-complete").is_symlink():
+            raise ValueError("Legacy snapshot contains a reserved completion marker")
+        planned.append((source,destination,kind))
+    if apply:
+        for source,destination,kind in planned:
+            directory=backup_directory(root,kind,create=True)
+            ignore=directory.parent/".gitignore"
+            if ignore.is_symlink():raise ValueError("Refusing symlinked backup ignore file")
+            if not ignore.exists():
+                try:
+                    with ignore.open("x",encoding="utf-8") as stream:stream.write("*\\n!.gitignore\\n".replace("\\n","\n"))
+                except FileExistsError:pass
+            if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
+            # Reserve the destination exclusively; do not overwrite any snapshot.
+            destination.mkdir(mode=0o700)
+            try:
+                source.rename(destination)
+            except BaseException:
+                destination.rmdir()
+                raise
+    return [{"source":str(source),"destination":str(destination)} for source,destination,_ in planned]
+
+
+def configure_editor_exclusions(root,*,apply=False):
+    """Merge exclusions into ordinary VS Code JSON; never rewrite JSONC blindly."""
+    import json
+    if type(apply) is not bool:raise ValueError("Invalid editor configuration mode")
+    root=Path(root).resolve(strict=True)
+    directory=root/".vscode"
+    path=directory/"settings.json"
+    if directory.is_symlink() or path.is_symlink():raise ValueError("Refusing symlinked editor settings")
+    if directory.exists() and not directory.is_dir():raise ValueError("Invalid editor settings directory")
+    original=path.read_text(encoding="utf-8") if path.exists() else "{}"
+    try:data=json.loads(original)
+    except ValueError:raise ValueError("Editor settings contain JSONC or invalid JSON; merge exclusions manually") from None
+    if not isinstance(data,dict):raise ValueError("Expected an editor settings object")
+    changed=False
+    for key in ("files.watcherExclude","search.exclude","files.exclude"):
+        mapping=data.setdefault(key,{})
+        if not isinstance(mapping,dict):raise ValueError("Invalid editor exclusion settings: "+key)
+        for pattern in ("**/.mss/backups/**","**/frontend-backup-*/**","**/backend-backup-*/**"):
+            if pattern not in mapping:
+                mapping[pattern]=True;changed=True
+    if apply and changed:
+        directory.mkdir(exist_ok=True)
+        from tempfile import NamedTemporaryFile
+        temp=None
+        try:
+            with NamedTemporaryFile(mode="w",encoding="utf-8",dir=directory,delete=False) as stream:
+                temp=Path(stream.name)
+                stream.write(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
+            if path.is_symlink() or (path.read_text(encoding="utf-8") if path.exists() else "{}")!=original:
+                raise ValueError("Editor settings changed during update")
+            temp.replace(path)
+        finally:
+            if temp is not None:temp.unlink(missing_ok=True)
+    return changed

@@ -121,6 +121,8 @@ def main(argv=None):
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
     p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features','authorization'))
     p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:migrate',help='Preview or relocate legacy project backups');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:editor-exclude',help='Preview or configure VS Code backup exclusions');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -377,6 +379,14 @@ def main(argv=None):
             print(f"{len(result['changed'])} changed files")
             if result['backup']: print('Backup:',result['backup'])
             if not args.apply: print('Preview only. Run backend:update --apply to update.')
+        elif cmd=='backup:migrate':
+            from .upgrade_backups import migrate_legacy_backups
+            for row in migrate_legacy_backups(Path.cwd(),apply=args.apply): print(row['source'],'->',row['destination'])
+            if not args.apply: print('Preview only; repeat with --apply to move backups.')
+        elif cmd=='backup:editor-exclude':
+            from .upgrade_backups import configure_editor_exclusions
+            changed=configure_editor_exclusions(Path.cwd(),apply=args.apply)
+            print('Editor exclusions '+('updated' if args.apply else 'would change') if changed else 'Editor exclusions already configured')
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', row['path'])
