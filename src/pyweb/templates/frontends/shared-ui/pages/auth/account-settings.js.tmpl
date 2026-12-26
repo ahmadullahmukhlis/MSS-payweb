@@ -4,7 +4,7 @@ import {el,action} from '../../core/dom.js';
 import {request} from '../../core/services/http.js';
 
 export function accountSettings(getToken,onReauthenticate){
- const box=el('mss-dialog');box.setAttribute('title','Account settings');
+ const box=el('section');box.className='mss-settings-page';
  const body=el('div');body.className='mss-account-settings';box.append(body);
  let epoch=0,busy=false;
  const password={key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password',reveal:true};
@@ -12,7 +12,7 @@ export function accountSettings(getToken,onReauthenticate){
   const node=el('mss-form');node.schema=schema;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
   node.addEventListener('mss-submit',async event=>{
    if(busy)return;busy=true;const generation=epoch;const buttons=[...body.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
-   try{const result=await submit({...event.detail});if(generation!==epoch)return;node.values={};if(result?.reauthenticate){box.close();onReauthenticate();return;}status.textContent='Saved successfully';}
+   try{const result=await submit({...event.detail});if(generation!==epoch||!box.isConnected)return;node.values={};if(result?.reauthenticate){onReauthenticate();return;}status.textContent='Saved successfully';}
    catch(error){if(generation===epoch)status.textContent=error.message;}
    finally{busy=false;buttons.forEach(b=>b.disabled=false);}
   });return node;
@@ -40,5 +40,5 @@ export function accountSettings(getToken,onReauthenticate){
    body.replaceChildren(status,section('Profile',el('p',user.email),emailForm),...(uiConfig.profilePhotos===true?[profilePhoto(getToken)]:[]),section('Email verification',verified,verify,verifyForm),section('Password',change),mfa,section('Browser sessions',el('p','Active sessions: '+sessions.active),list,revoke));
   }catch(error){if(generation===epoch)body.replaceChildren(el('p',error.message),action('Retry',load));}
  }
- return {box,open(){box.show();load();}};
+ return {box,open(){load();}};
 }
