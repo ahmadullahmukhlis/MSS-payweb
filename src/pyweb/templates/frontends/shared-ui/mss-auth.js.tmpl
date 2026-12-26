@@ -5,23 +5,69 @@ const button=(text,fn)=>{const n=el('button',text);n.type='button';n.onclick=fn;
 const field=(key,label,type='text',options={})=>({key,label,type,required:true,...options});
 function form(schema,label,submit){const f=el('mss-form');f.schema=schema;f.setAttribute('submit-label',label);let busy=false;f.addEventListener('mss-submit',async e=>{if(busy)return;busy=true;f.querySelectorAll('button').forEach(b=>b.disabled=true);try{await submit(e.detail);}finally{busy=false;f.querySelectorAll('button').forEach(b=>b.disabled=false);}});return f;}
 export function recoveryView(request,report){const box=el('mss-dialog');box.append(el('h2','Password recovery'),el('p','Recovery requires an enabled email delivery service.'));box.append(form([field('email','Recovery email','email')],'Request reset',async data=>{try{await request('/auth/password/forgot',data);report('If eligible, the account will receive recovery instructions.');box.close();}catch(e){report(e.message);}}),form([field('token','Recovery token','text',{autocomplete:'off',minLength:32,maxLength:128}),field('password','New password','password',{minLength:15,maxLength:256,autocomplete:'new-password'})],'Reset password',async data=>{try{await request('/auth/password/reset',data);box.close();report('Password reset. Sign in with the new password.');}catch(e){report(e.message);}}));return box;}
-export function securityView(request,getToken,report,onReauthenticate){const box=el('section');box.className='mss-settings-card';const heading=el('h2','Two-factor authentication');const body=el('div');box.append(heading,body,accountActionPanel(getToken));const password=field('password','Current password','password',{autocomplete:'current-password',minLength:12,maxLength:256}),otp=field('otp','Verification code','text',{autocomplete:'one-time-code',minLength:6,maxLength:6});
-function codes(result){body.replaceChildren(el('p','Save these recovery codes securely. They will not be shown again.'),el('pre',result.recovery_codes.join('\n')),button('I saved my codes — sign in again',()=>{body.replaceChildren();onReauthenticate();}));}
-async function start(){
- body.replaceChildren(el('p','Loading authentication status…'));
- try{
-  const state=await request('/account/status',undefined,getToken());if(!box.isConnected)return;
-  const status=el('p',state.mfa_enabled?'Two-factor authentication is enabled.':'Two-factor authentication is not enabled.');
-  status.setAttribute('role','status');body.replaceChildren(status);
-  if(state.mfa_enabled){
-   body.append(el('p','Remaining recovery codes: '+state.recovery_codes),form([password,otp],'Rotate recovery codes',async data=>{try{const result=await request('/auth/mfa/recovery/rotate',data,getToken());if(box.isConnected)codes(result);}catch(error){report(error.message);}}));
-  }else{
-   body.append(form([password],'Start MFA enrollment',async data=>{try{
-    const result=await request('/auth/mfa/enroll/start',data,getToken());if(!box.isConnected)return;
-    body.replaceChildren(el('p','Enter this key in your authenticator application:'),el('code',result.secret),el('p','Confirm within five minutes.'),form([password,otp],'Confirm enrollment',async values=>{try{const confirmation=await request('/auth/mfa/enroll/confirm',{...values,enrollment_token:result.enrollment_token},getToken());if(box.isConnected)codes(confirmation);}catch(error){report(error.message);}}),button('Cancel enrollment',start));
-   }catch(error){report(error.message);}}));
-  }
- }catch(error){if(box.isConnected)body.replaceChildren(el('p',error.message),button('Retry',start));}
+export function validateEnrollment(result){
+ if(!result||typeof result.secret!=='string'||!/^[A-Z2-7]{32}$/.test(result.secret)||typeof result.enrollment_token!=='string'||result.enrollment_token.length<32||result.enrollment_token.length>4096||!Number.isInteger(result.expires_in)||result.expires_in<1||result.expires_in>300)throw Error('Invalid enrollment response');
+ const url=new URL(result.otpauth_uri);
+ if(url.protocol!=='otpauth:'||url.hostname!=='totp'||url.searchParams.getAll('secret').length!==1||url.searchParams.get('secret')!==result.secret)throw Error('Invalid authenticator URI');
+ return result;
 }
-return {box,open(){start();}};
+export function validateRecoveryCodes(result){
+ const codes=result?.recovery_codes;
+ if(result?.reauthenticate!==true||!Array.isArray(codes)||codes.length<1||codes.length>20||codes.some(code=>typeof code!=='string'||!/^[a-f0-9]{32}$/.test(code))||new Set(codes).size!==codes.length)throw Error('Invalid recovery code response');
+ return codes;
+}
+export function securityView(request,getToken,report,onReauthenticate){
+ const box=el('section');box.className='mss-settings-card';
+ const heading=el('h2','Two-factor authentication'),body=el('div'),status=el('p');status.setAttribute('role','status');
+ box.append(heading,status,body,accountActionPanel(getToken));
+ const password=field('password','Current password','password',{autocomplete:'current-password',minLength:12,maxLength:256}),otp=field('otp','Verification code','text',{autocomplete:'one-time-code',minLength:6,maxLength:6,pattern:'[0-9]{6}'});
+ let generation=0,timer=null,busy=false,secret=null;
+ function clear(){generation++;if(timer!==null){clearInterval(timer);timer=null;}secret=null;body.replaceChildren();}
+ function valid(epoch,token){return epoch===generation&&box.isConnected&&getToken()===token;}
+ function error(e){status.textContent=e.message;report(e.message);}
+ function lock(value){busy=value;body.inert=value;box.setAttribute('aria-busy',String(value));}
+ function secureForm(fields,label,submit){
+  const node=el('mss-form');node.schema=fields;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
+  node.addEventListener('mss-submit',async event=>{
+   if(busy||!box.isConnected)return;const epoch=generation,token=getToken();lock(true);node.submitting=true;status.textContent='';
+   try{await submit(event.detail,epoch,token);}
+   catch(e){if(valid(epoch,token)){node.values={};error(e);}}
+   finally{node.submitting=false;if(epoch===generation)lock(false);}
+  });return node;
+ }
+ function codes(result){
+  const values=validateRecoveryCodes(result);clear();lock(false);
+  const output=el('pre',values.join('\n'));output.tabIndex=0;output.setAttribute('aria-label','One-time recovery codes');
+  const acknowledge=el('input');acknowledge.type='checkbox';const label=el('label');label.append(acknowledge,el('span','I have saved my recovery codes securely'));
+  const done=button('Sign in again',()=>{if(acknowledge.checked){output.textContent='';clear();onReauthenticate();}});done.disabled=true;acknowledge.onchange=()=>done.disabled=!acknowledge.checked;
+  const copy=button('Copy recovery codes',async()=>{try{await navigator.clipboard.writeText(output.textContent);status.textContent='Recovery codes copied. Store them securely.';}catch{status.textContent='Select the displayed codes and copy them manually.';}});
+  body.append(el('p','Your previous sessions have been revoked. Save these one-time codes before leaving this page.'),output,copy,label,done);
+ }
+ function enrollment(result,epoch,token){
+  secret=validateEnrollment(result);const deadline=Date.now()+secret.expires_in*1000;
+  const key=el('code',secret.secret),time=el('p');time.setAttribute('role','status');
+  const copy=button('Copy setup key',async()=>{try{await navigator.clipboard.writeText(key.textContent);status.textContent='Setup key copied.';}catch{status.textContent='Copy the displayed key manually.';}});
+  const confirm=secureForm([password,otp],'Confirm enrollment',async(values,g,c)=>{
+   if(!secret||Date.now()>=deadline)throw Error('Enrollment expired. Start again.');
+   const result=await request('/auth/mfa/enroll/confirm',{...values,enrollment_token:secret.enrollment_token},c);
+   if(valid(g,c))codes(result);
+  });
+  body.replaceChildren(el('p','Enter this key in your authenticator application:'),key,copy,time,confirm,button('Cancel enrollment',()=>{if(!busy)start();}));
+  function tick(){if(!valid(epoch,token)){clear();return;}const seconds=Math.max(0,Math.ceil((deadline-Date.now())/1000));time.textContent='Enrollment expires in '+seconds+' seconds.';if(seconds===0){secret=null;key.textContent='';clearInterval(timer);timer=null;confirm.inert=true;copy.disabled=true;status.textContent='Enrollment expired. Cancel and start again.';}}
+  timer=setInterval(tick,1000);tick();
+ }
+ async function start(){
+  clear();const epoch=generation,token=getToken();lock(true);body.replaceChildren(el('p','Loading authentication status…'));
+  try{
+   const state=await request('/account/status',undefined,token);if(!valid(epoch,token))return;
+   if(typeof state.mfa_enabled!=='boolean'||!Number.isSafeInteger(state.recovery_codes)||state.recovery_codes<0)throw Error('Invalid authentication status');
+   body.replaceChildren(el('p',state.mfa_enabled?'Two-factor authentication is enabled.':'Two-factor authentication is not enabled.'));
+   if(state.mfa_enabled){
+    body.append(el('p','Remaining recovery codes: '+state.recovery_codes),secureForm([password,otp],'Rotate recovery codes',async(data,g,c)=>{if(!window.confirm('Replace all previous recovery codes and revoke current sessions?'))return;const result=await request('/auth/mfa/recovery/rotate',data,c);if(valid(g,c))codes(result);}));
+   }else body.append(secureForm([password],'Start MFA enrollment',async(data,g,c)=>{const result=await request('/auth/mfa/enroll/start',data,c);if(valid(g,c))enrollment(result,g,c);}));
+  }catch(e){if(valid(epoch,token)){error(e);body.replaceChildren(button('Retry',start));}}
+  finally{if(epoch===generation)lock(false);}
+ }
+ const observer=new MutationObserver(()=>{if(!box.isConnected){clear();observer.disconnect();}});
+ return {box,open(){if(box.isConnected){observer.observe(document.body,{childList:true,subtree:true});start();}}};
 }
