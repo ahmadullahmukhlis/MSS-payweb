@@ -53,8 +53,9 @@ def orphan_handler_names(queue,*,limit=100):
     return tuple(sorted(unregistered_jobs(queue,limit=limit)))
 
 def orphan_registry_report(queue,*,limit=100):
-    missing=unregistered_jobs(queue,limit=limit)
-    return {"registered_handlers":len(registered_names(queue)),"orphan_handlers":len(missing),"orphan_jobs":sum(missing.values()),"sample":missing,"limit":limit}
+    page=audit_page(queue,limit=limit)
+    missing=page["items"]
+    return {"registered_handlers":len(registered_names(queue)),"orphan_handlers":len(missing),"orphan_jobs":sum(missing.values()),"sample":missing,"limit":limit,"complete":page["next_cursor"] is None,"next_cursor":page["next_cursor"]}
 
 def registry_ready(queue,required=()):
     return not missing_handlers(queue,required) and not unregistered_jobs(queue,limit=1)
