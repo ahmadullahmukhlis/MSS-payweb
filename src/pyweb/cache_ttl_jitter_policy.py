@@ -77,8 +77,10 @@ def jitter_remaining_inventory(keys,ttl,spread,*,started,now,namespace=None):
     return {k:max(0,(v-now.astimezone(timezone.utc)).total_seconds()) for k,v in jitter_expirations(keys,ttl,spread,now=started,namespace=namespace).items()}
 
 def jitter_expiring_between(keys,ttl,spread,*,started,lower,upper,namespace=None):
-    from datetime import datetime
-    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (lower,upper)) or lower>=upper: raise ValueError('Invalid interval')
+    from datetime import datetime,timezone
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (lower,upper)):raise ValueError("Invalid interval")
+    lower,upper=(v.astimezone(timezone.utc) for v in (lower,upper))
+    if lower>=upper:raise ValueError("Invalid interval")
     return tuple(k for k,v in jitter_expirations(keys,ttl,spread,now=started,namespace=namespace).items() if lower<=v<upper)
 
 def jitter_policy_document(ttl,spread,*,namespace=None,maximum=31536000):
