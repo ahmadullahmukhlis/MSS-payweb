@@ -60,7 +60,7 @@ class Accounts:
         self.validate_new_password(password)
         with self.db.transaction() as s:
             uid=self.consume(s,raw,'reset-password'); s.get(User,uid).password_hash=PasswordHasher().hash(password)
-            s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='reset-password'))
+            s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose.in_(('reset-password','mfa-enroll')))
             s.execute(delete(Token).where(Token.user_id==uid)); s.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
             from .account_token_revocation import revoke_personal_tokens
             revoke_personal_tokens(s,uid)
@@ -76,7 +76,7 @@ class Accounts:
         for candidate in (step,step-1,step+1):
             if candidate>=0 and hmac.compare_digest(self.code(secret,candidate),code): return candidate
         return None
-    def enable_mfa(self,user_id,secret,code):
+    def enable_mfa(self,user_id,secret,code,*,confirm_pending=None):
         if not self.encryption: raise RuntimeError('Configure encryption first')
         step=self.matching_step(secret,code)
         if step is None: raise ValueError('Invalid TOTP')
@@ -86,6 +86,9 @@ class Accounts:
                 raise ValueError('Unknown account')
             row=self.state(s,user_id)
             if row.mfa_secret: raise ValueError('MFA already enabled')
+            if confirm_pending is not None:
+                from .orm_tools import sync_call
+                if sync_call(confirm_pending,s,user_id) is not True:raise ValueError('Invalid pending enrollment')
             if s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.mfa_secret.is_(None)).values(mfa_secret=self.encryption.encrypt(secret.encode()),last_step=step)).rowcount!=1: raise ValueError('MFA already enabled')
             codes=RecoveryCodes.replace(s,user_id)
             s.execute(delete(Token).where(Token.user_id==user_id)); s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id))

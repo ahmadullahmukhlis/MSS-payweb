@@ -1,14 +1,14 @@
 import hashlib,secrets,time,json,re
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
-from sqlalchemy import String,Integer,ForeignKey,select,delete
+from sqlalchemy import String,Integer,ForeignKey,select,delete,update
 from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from .database import Model
 from .security import Sessions
-from .accounts import Accounts, AccountState
+from .accounts import Accounts, AccountState, AccountAction
 from .recovery import RecoveryCodes
 from .security import BrowserSession
 from fastapi import Response
@@ -169,11 +169,17 @@ class Auth:
             account_limit("mfa-enroll-start",user["id"])
             if not self.accounts.encryption: raise HTTPException(503,'MFA encryption not configured')
             with db.transaction() as s:
+                if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
+                    raise HTTPException(401,'Invalid credentials')
                 account=s.get(User,user['id']); row=s.get(AccountState,user['id'])
                 if not password_ok(account,data.password): raise HTTPException(401,'Invalid credentials')
                 if row and row.mfa_secret: raise HTTPException(409,'MFA already enabled')
                 secret=self.accounts.new_secret()
-                token=self.accounts.encryption.encrypt(json.dumps({'purpose':'mfa-enrollment','uid':user['id'],'secret':secret}).encode())
+                action=secrets.token_urlsafe(32)
+                s.execute(delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose=='mfa-enroll'))
+                s.add(AccountAction(digest=self.digest(action),user_id=account.id,purpose='mfa-enroll',expires=int(time.time())+300))
+                version=self.digest(json.dumps([account.email,account.password_hash],separators=(',',':')))
+                token=self.accounts.encryption.encrypt(json.dumps({'purpose':'mfa-enrollment','uid':account.id,'secret':secret,'action':action,'version':version}).encode())
                 from urllib.parse import quote,urlencode
                 uri='otpauth://totp/'+quote('PyWeb:'+account.email,safe='')+'?'+urlencode({'secret':secret,'issuer':'PyWeb','digits':6,'period':30})
                 response.headers['Cache-Control']='no-store'
@@ -185,10 +191,24 @@ class Auth:
             from cryptography.fernet import InvalidToken
             try:
                 payload=json.loads(self.accounts.encryption.decrypt(data.enrollment_token,ttl=300))
-                if payload['purpose']!='mfa-enrollment' or payload['uid']!=user['id']: raise ValueError('Invalid enrollment')
-                with db.transaction() as s:
-                    if not password_ok(s.get(User,user['id']),data.password): raise HTTPException(401,'Invalid credentials')
-                codes=self.accounts.enable_mfa(user['id'],payload['secret'],data.otp)
+                if set(payload)!={'purpose','uid','secret','action','version'} or payload['purpose']!='mfa-enrollment' or type(payload['uid']) is not int or payload['uid']!=user['id']:
+                    raise ValueError('Invalid enrollment')
+                if not isinstance(payload['action'],str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',payload['action']):
+                    raise ValueError('Invalid enrollment')
+                if not isinstance(payload['secret'],str) or not re.fullmatch(r'[A-Z2-7]{32}',payload['secret']):
+                    raise ValueError('Invalid enrollment')
+                def confirm_pending(s,uid):
+                    import hmac
+                    account=s.get(User,uid)
+                    if not password_ok(account,data.password):raise HTTPException(401,'Invalid credentials')
+                    version=self.digest(json.dumps([account.email,account.password_hash],separators=(',',':')))
+                    if not isinstance(payload['version'],str) or not hmac.compare_digest(payload['version'],version):
+                        raise ValueError('Account changed')
+                    if self.accounts.consume(s,payload['action'],'mfa-enroll')!=uid:
+                        raise ValueError('Invalid enrollment owner')
+                    s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='mfa-enroll'))
+                    return True
+                codes=self.accounts.enable_mfa(user['id'],payload['secret'],data.otp,confirm_pending=confirm_pending)
             except (InvalidToken,ValueError,KeyError,TypeError,IntegrityError): raise HTTPException(400,'Invalid enrollment or verification code') from None
             response.headers['Cache-Control']='no-store'
             return {'recovery_codes':codes,'reauthenticate':True}
