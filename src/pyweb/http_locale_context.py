@@ -47,7 +47,14 @@ def locale_response_headers(headers,language):
     # Preserve an explicit application-selected representation language.
     if not existing:rows.append((b"content-language",language.encode("ascii")))
     vary=[v.decode("ascii") for k,v in rows if k.lower()==b"vary"]
-    fields=[part.strip() for v in vary for part in v.split(",") if part.strip()]
+    fields=[]
+    seen=set()
+    for v in vary:
+        for part in v.split(","):
+            field=part.strip()
+            if field and field.lower() not in seen:
+                fields.append(field)
+                seen.add(field.lower())
     if "*" in fields:value="*"
     else:
         if not any(f.lower()=="accept-language" for f in fields):fields.append("Accept-Language")
