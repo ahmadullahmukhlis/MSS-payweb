@@ -200,3 +200,24 @@ def calendar_policy_next_batch(guard,day,*,count=1,maximum=366):
     if type(count) is not int or not 1<=count<=1000 or type(maximum) is not int or not 1<=maximum<=3660:raise ValueError('Invalid search')
     from datetime import timedelta
     return guard.permitted_dates(day,day+timedelta(days=maximum))[:count]
+
+
+async def calendar_policy_run_async(guard,instant):
+    """Run a permitted calendar callback and await its result if needed."""
+    from inspect import isawaitable
+    if not isinstance(guard,CalendarGuard):raise TypeError("Expected calendar guard")
+    if not guard.permits(instant):raise RuntimeError("Calendar denied")
+    result=guard.callback()
+    return await result if isawaitable(result) else result
+
+
+def calendar_async_task(guard):
+    """Build a scheduled task that evaluates its clock once per invocation."""
+    from inspect import isawaitable
+    if not isinstance(guard,CalendarGuard):raise TypeError("Expected calendar guard")
+    async def run():
+        instant=guard.clock()
+        if isawaitable(instant):instant=await instant
+        if not guard.permits(instant):return None
+        return await calendar_policy_run_async(guard,instant)
+    return run
