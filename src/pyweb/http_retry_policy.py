@@ -80,7 +80,7 @@ class RetryPolicy:
 
     async def execute_async(self, method, send, *, max_wait=30.0,
                             deadline_seconds=60.0, wait=None, now=None,
-                            transport_errors=False, jitter=None):
+                            transport_errors=False, jitter=None, observe=None):
         """Retry replayable async requests; return the final open response.
 
         The caller supplies a fresh request on each invocation of send.
@@ -98,7 +98,8 @@ class RetryPolicy:
                 or not isfinite(deadline_seconds) or deadline_seconds <= 0
                 or (wait is not None and not callable(wait))
                 or type(transport_errors) is not bool
-                or (jitter is not None and not callable(jitter))):
+                or (jitter is not None and not callable(jitter))
+                or (observe is not None and not callable(observe))):
             raise ValueError("Invalid asynchronous retry budget")
         sleeper = asyncio.sleep if wait is None else wait
         def backoff(attempt):
@@ -113,7 +114,26 @@ class RetryPolicy:
         spent = 0.0
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(deadline_seconds) as timeout:
+            def check_deadline():
+                if timeout.expired() or loop.time() >= timeout.when():
+                    raise TimeoutError("HTTP retry deadline exceeded")
+
+            async def notify(attempt, outcome, *, status=None, delay=None):
+                if observe is not None:
+                    row={"attempt":attempt,"outcome":outcome,"status":status,"delay":delay}
+                    result=observe(row)
+                    if isawaitable(result):await result
+                check_deadline()
+
+            async def pause(delay):
+                check_deadline()
+                pending=sleeper(delay)
+                if not isawaitable(pending):raise TypeError("Expected asynchronous wait")
+                await pending
+                check_deadline()
+
             for attempt in range(1, self.attempts + 1):
+                check_deadline()
                 pending = send()
                 if not isawaitable(pending):
                     raise TypeError("Expected asynchronous send")
@@ -121,6 +141,7 @@ class RetryPolicy:
                     response = await pending
                 except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
                         httpx.ReadError, httpx.WriteTimeout, httpx.WriteError, httpx.PoolTimeout, TimeoutError):
+                    check_deadline()
                     # No implicit replay of a potentially committed mutation.
                     # Callers of this low-level API must provide replayable sends.
                     if not transport_errors or method.upper() not in self.methods or attempt == self.attempts:
@@ -128,11 +149,14 @@ class RetryPolicy:
                     delay = backoff(attempt)
                     if spent + delay > max_wait or delay >= timeout.when() - loop.time():
                         raise
-                    await sleeper(delay)
+                    await notify(attempt,"retry-transport",delay=delay)
+                    await pause(delay)
                     spent += delay
                     continue
                 try:
+                    check_deadline()
                     if not self.retryable(method, response.status_code) or attempt == self.attempts:
+                        await notify(attempt,"returned",status=response.status_code)
                         return response
                     delay = backoff(attempt)
                     if self.respect_retry_after:
@@ -145,19 +169,23 @@ class RetryPolicy:
                             value = headers.get("Retry-After")
                             values = [] if value is None else [value]
                         if len(values) > 1:
+                            await notify(attempt,"returned",status=response.status_code)
                             return response
                         if values:
                             try:
                                 requested = _retry_after_uncapped(values[0], now=now or datetime.now(timezone.utc))
                             except (ValueError, TypeError, OverflowError):
+                                await notify(attempt,"returned",status=response.status_code)
                                 return response
                             delay = max(delay, requested)
                     if (delay > self.maximum_delay or spent + delay > max_wait
                             or delay >= timeout.when() - loop.time()):
+                        await notify(attempt,"returned",status=response.status_code)
                         return response
+                    await notify(attempt,"retry-status",status=response.status_code,delay=delay)
                 except BaseException:
                     await response.aclose()
                     raise
                 await response.aclose()
-                await sleeper(delay)
+                await pause(delay)
                 spent += delay
