@@ -102,3 +102,33 @@ async def keyset_async_pages(model,session,*,size=100,after=None,predicates=(),d
         cursor=page["next_after"]
         if cursor is None or cursor==after:raise RuntimeError("Nonadvancing keyset cursor")
         after=cursor
+
+
+async def keyset_async_collect(model,session,*,maximum=1000,**options):
+    """Collect bounded model pages and retain the last resumable checkpoint."""
+    from contextlib import aclosing
+    if type(maximum) is not int or not 1<=maximum<=100000:raise ValueError("Invalid row budget")
+    rows=[]
+    checkpoint=None
+    async with aclosing(keyset_async_pages(model,session,**options)) as pages:
+        async for page in pages:
+            if len(rows)+len(page["rows"])>maximum:raise ValueError("Row budget exceeded")
+            rows.extend(page["rows"])
+            checkpoint=keyset_checkpoint(model,page,descending=options.get("descending",False))
+    return {"rows":rows,"checkpoint":checkpoint}
+
+
+async def keyset_async_process(model,session,callback,**options):
+    from inspect import isawaitable
+    from contextlib import aclosing
+    if not callable(callback):raise TypeError("Callback required")
+    count=0
+    checkpoint=None
+    async with aclosing(keyset_async_pages(model,session,**options)) as pages:
+        async for page in pages:
+            for row in page["rows"]:
+                result=callback(row)
+                if isawaitable(result):await result
+                count+=1
+            checkpoint=keyset_checkpoint(model,page,descending=options.get("descending",False))
+    return {"processed":count,"checkpoint":checkpoint}
