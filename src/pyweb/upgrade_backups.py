@@ -130,6 +130,36 @@ def verify_backup(root,kind,name):
     return verify_snapshot(directory/name)
 
 
+PIN=".mss-pinned"
+
+def _pin_path(snapshot):
+    # Keep mutable retention metadata outside the checksummed snapshot.
+    return snapshot.parent/("."+snapshot.name+PIN)
+
+def _is_pinned(snapshot):
+    marker=_pin_path(snapshot)
+    if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+        raise ValueError("Invalid backup pin marker")
+    return marker.is_file()
+
+@serialize_apply
+def set_backup_pin(root,kind,name,*,pinned=True,apply=False):
+    if type(pinned) is not bool or type(apply) is not bool:raise ValueError("Invalid pin policy")
+    directory=backup_directory(root,kind)
+    if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
+        raise ValueError("Specify a managed backup name")
+    snapshot=directory/name
+    if snapshot.is_symlink() or not snapshot.is_dir():
+        raise ValueError("Backup not found")
+    current=_is_pinned(snapshot)
+    if apply and current!=pinned:
+        marker=_pin_path(snapshot)
+        if pinned:
+            with marker.open("x",encoding="utf-8") as stream:stream.write("1\n")
+        else:
+            marker.unlink()
+    return {"name":name,"pinned":pinned if apply else current,"changed":current!=pinned}
+
 def list_backups(root,kind=None):
     if kind is not None and kind not in KINDS:raise ValueError("Invalid backup type")
     records=[]
@@ -139,7 +169,7 @@ def list_backups(root,kind=None):
         for path in directory.iterdir():
             if path.is_symlink() or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
             marker=path/".mss-complete"
-            records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns})
+            records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns,"pinned":_is_pinned(path)})
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
 @serialize_apply
@@ -149,7 +179,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     counts={category:0 for category in KINDS}
     removed=[]
     for row in list_backups(root,kind):
-        if not row["completed"]:continue
+        if not row["completed"] or row["pinned"]:continue
         category=row["kind"];counts[category]+=1
         if counts[category]<=keep or row['path'] in protected:continue
         path=Path(row["path"])
@@ -157,6 +187,7 @@ def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
             directory=backup_directory(root,category)
             marker=path/".mss-complete"
             if path.parent!=directory or path.is_symlink() or not marker.is_file() or marker.is_symlink():raise ValueError("Backup changed during pruning")
+            if _is_pinned(path):raise ValueError("Backup pinned during pruning")
             rmtree(path)
         removed.append(str(path))
     return removed
