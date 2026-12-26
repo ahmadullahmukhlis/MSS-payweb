@@ -111,8 +111,11 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     # manifest and change inventory; metadata files cannot share allocation units.
     account(backup,4096,"metadata_bytes")
     account(backup,2,"metadata_bytes")
-    account(backup,1024+512*len(saved),"metadata_bytes")
-    account(backup,1024+512*len(changes),"metadata_bytes")
+    import json
+    def path_bytes(path):
+        return len(json.dumps(path.relative_to(root).as_posix(),ensure_ascii=True).encode("ascii"))
+    account(backup,1024+sum(512+path_bytes(path) for path in saved),"metadata_bytes")
+    account(backup,1024+sum(512+path_bytes(path) for path in destinations),"metadata_bytes")
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
