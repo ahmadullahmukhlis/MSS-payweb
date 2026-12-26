@@ -209,3 +209,23 @@ class WeightedLRU:
             previous=self.statistics()
             self._hits=self._misses=self._evictions=0
             return previous
+
+
+    def compare_and_replace(self, key, expected, value, *, allow_eviction=False):
+        """Replace an existing value by object identity under the cache lock.
+
+        Using identity rather than equality avoids executing arbitrary equality
+        callbacks while holding the lock. Returns (changed, evicted).
+        """
+        if type(allow_eviction) is not bool:
+            raise ValueError("Invalid eviction policy")
+        key, value, weight = self._entry(key, value)
+        with self._lock:
+            entry = self._data.get(key)
+            if entry is None or entry[0] is not expected:
+                return False, ()
+            if weight > self._max_weight:
+                raise ValueError("Entry exceeds weight budget")
+            if not allow_eviction and self._weight - entry[1] + weight > self._max_weight:
+                return False, ()
+            return True, self._put(key, value, weight)
