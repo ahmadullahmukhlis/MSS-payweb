@@ -121,6 +121,8 @@ def main(argv=None):
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
     p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features'))
     p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
+    p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     p=sub.add_parser('frontend:register',help='Register a generated resource in frontend navigation');p.add_argument('slug');p.add_argument('--label')
@@ -375,6 +377,14 @@ def main(argv=None):
             print(f"{len(result['changed'])} changed files")
             if result['backup']: print('Backup:',result['backup'])
             if not args.apply: print('Preview only. Run backend:update --apply to update.')
+        elif cmd=='backup:list':
+            from .upgrade_backups import list_backups
+            for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', row['path'])
+        elif cmd=='backup:prune':
+            from .upgrade_backups import prune_backups
+            paths=prune_backups(Path.cwd(),keep=args.keep,kind=args.kind,apply=args.apply)
+            for path in paths: print(path)
+            print(f'{len(paths)} backups '+('removed' if args.apply else 'eligible for removal; repeat with --apply'))
         elif cmd=='frontend:update':
             from .frontend_update import update_frontend
             result=update_frontend(Path.cwd(),apply=args.apply)
