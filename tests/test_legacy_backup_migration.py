@@ -40,3 +40,44 @@ def test_jsonc_preserved(tmp_path):
     path.write_text(original)
     with pytest.raises(ValueError):configure_editor_exclusions(tmp_path,apply=True)
     assert path.read_text()==original
+
+
+@pytest.mark.parametrize("migration",[False,True])
+def test_backup_ignore_preserves_custom_rules(tmp_path,migration):
+    from pyweb.upgrade_backups import create_backup
+    directory=tmp_path/".mss"/"backups"
+    directory.mkdir(parents=True)
+    ignore=directory/".gitignore"
+    original=b"# custom\n!frontend/"
+    ignore.write_bytes(original)
+    if migration:
+        (tmp_path/"frontend-backup-old").mkdir()
+        migrate_legacy_backups(tmp_path,apply=True)
+    else:create_backup(tmp_path,"frontend")
+    assert ignore.read_bytes()==original+b"\n*\n!.gitignore\n"
+    create_backup(tmp_path,"backend")
+    assert ignore.read_bytes()==original+b"\n*\n!.gitignore\n"
+
+def test_backup_ignore_rejects_hardlink(tmp_path):
+    import os
+    from pyweb.upgrade_backups import create_backup
+    directory=tmp_path/".mss"/"backups"
+    directory.mkdir(parents=True)
+    target=tmp_path/"original"
+    target.write_bytes(b"custom")
+    try:os.link(target,directory/".gitignore")
+    except (OSError,NotImplementedError):pytest.skip("Hard links unavailable")
+    with pytest.raises(ValueError,match="hard-linked"):
+        create_backup(tmp_path,"frontend")
+    assert target.read_bytes()==b"custom"
+
+def test_backup_ignore_failure_preserves_legacy_source(tmp_path):
+    directory=tmp_path/".mss"/"backups"
+    directory.mkdir(parents=True)
+    (directory/".gitignore").write_bytes(b"x"*(1024*1024+1))
+    source=tmp_path/"backend-backup-old"
+    source.mkdir()
+    (source/"main.py").write_bytes(b"original")
+    with pytest.raises(ValueError,match="size limit"):
+        migrate_legacy_backups(tmp_path,apply=True)
+    assert (source/"main.py").read_bytes()==b"original"
