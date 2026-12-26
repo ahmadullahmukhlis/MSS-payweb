@@ -25,8 +25,11 @@ def run_quality(mode, *, root='.', paths=(), check=False, fix=False, timeout=Non
         raise ValueError('Install Ruff with: python -m pip install "mss-pyweb[quality]"')
     common = ['--force-exclude', '--no-cache']
     def run(command, options):
+        kwargs = dict(cwd=root, check=False)
+        if timeout is not None:
+            kwargs["timeout"] = timeout
         return subprocess.run([sys.executable, '-m', 'ruff', command, *options, *common, *targets],
-                              cwd=root, check=False, timeout=timeout).returncode
+                              **kwargs).returncode
     def lint(apply):
         return run('check', ['--fix' if apply else '--no-fix', '--no-fix-only', '--no-unsafe-fixes'])
     if mode == 'format':
