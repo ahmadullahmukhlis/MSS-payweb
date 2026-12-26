@@ -76,3 +76,44 @@ class EloquentModel(Model):
 
     def delete(self,session=None,*,force=False):
         return super().delete(_session(session),force=force)
+
+
+    @classmethod
+    def find_or_fail(cls, identity, *, session=None):
+        return cls.query(session).where_key(identity).first_or_fail()
+
+    @classmethod
+    def find_many(cls, identities, *, session=None):
+        return cls.query(session).where_keys(identities).get()
+
+    @classmethod
+    def first(cls, *, session=None):
+        return cls.query(session).first()
+
+    @classmethod
+    def count(cls, *, session=None):
+        return cls.query(session).count()
+
+    @classmethod
+    def exists(cls, *, session=None):
+        return cls.query(session).exists()
+
+    @classmethod
+    def with_related(cls, *names, session=None):
+        return cls.query(session).with_related(*names)
+
+    @classmethod
+    def where_has(cls, name, *criteria, session=None, include_deleted=False):
+        return cls.query(session).where_has(name, *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def with_trashed(cls, *, session=None):
+        return cls.query(session).with_trashed()
+
+    @classmethod
+    def only_trashed(cls, *, session=None):
+        return cls.query(session).only_trashed()
+
+    @classmethod
+    def paginate(cls, page=1, per_page=20, *, session=None):
+        return cls.query(session).page(page=page, per_page=per_page)
