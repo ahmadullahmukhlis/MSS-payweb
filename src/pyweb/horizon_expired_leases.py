@@ -1,5 +1,6 @@
 """Inspect expired running job leases without revealing payloads or lease tokens."""
 import time
+from .orm_tools import sync_call
 from sqlalchemy import select
 from .queue import Queue,Job
 
@@ -12,10 +13,11 @@ def expired_leases(queue,actor,names,authorize,*,after=0,limit=100,now=None):
         raise ValueError("Invalid job names")
     if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
         raise ValueError("Invalid pagination")
-    if actor is None or any(authorize(actor,n) is not True for n in names):
+    names=tuple(names)
+    if actor is None or any(sync_call(authorize,actor,n) is not True for n in names):
         raise PermissionError("Lease inventory denied")
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     stmt=select(Job.id,Job.name,Job.attempts,Job.lease_until).where(Job.id>after,
          Job.name.in_(names),Job.state=="running",Job.lease_until<=stamp).order_by(Job.id).limit(limit+1)
     with queue.db.transaction() as s:rows=s.execute(stmt).all()
