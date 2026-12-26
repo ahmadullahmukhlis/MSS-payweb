@@ -634,6 +634,10 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
         summary["verified"]=sum(row["integrity"]=="verified" for row in rows if row["kind"]==category) if verify else None
         summary["minimum_verified"]=min_verified
         summary["unknown_sizes"]=sum(row["bytes"] is None for row in rows if row["kind"]==category)
+    if inspect_incomplete:
+        for category,summary in summaries.items():
+            recoveries=[row["recovery"] for row in rows if row["kind"]==category and "recovery" in row]
+            summary["recovery"]={"inspected":len(recoveries),"errors":sum(item["status"]=="error" for item in recoveries),"without_inventory":sum(item["status"]=="no-inventory" for item in recoveries),"files":sum(item.get("summary",{}).get("total",0) for item in recoveries),"missing_or_invalid_original_copies":sum(item.get("summary",{}).get("missing_or_invalid_original_copies",0) for item in recoveries)}
     disk=disk_usage(root)
     issues=[{"kind":row["kind"],"name":row["name"],"reason":row["integrity"]} for row in rows if row["integrity"] in ("error","incomplete","unverified")]
     if min_verified:
