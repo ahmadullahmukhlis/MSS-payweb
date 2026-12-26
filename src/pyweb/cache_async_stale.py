@@ -49,23 +49,35 @@ class AsyncStaleCache:
                     "total":max(0,row["expires"]-now) if row else 0}
     async def forget(self,key):
         return await self.scope.forget(key)
-    async def remember(self,key,loader,*,fresh_seconds,stale_seconds,stale_on_error=False,force=False,timeout=30):
+    @staticmethod
+    def _fallback_errors(errors):
+        if errors is None:return (Exception,)
+        if not isinstance(errors,tuple) or not 1<=len(errors)<=32 or any(not isinstance(e,type) or not issubclass(e,Exception) for e in errors):
+            raise ValueError("Invalid fallback error selection")
+        return errors
+
+    async def remember(self,key,loader,**options):
+        return (await self.remember_report(key,loader,**options))["value"]
+
+    async def remember_report(self,key,loader,*,fresh_seconds,stale_seconds,stale_on_error=False,force=False,timeout=30,fallback_errors=None):
         validate_lifetimes(fresh_seconds,stale_seconds)
         if not callable(loader) or type(stale_on_error) is not bool or type(force) is not bool or type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300:
             raise ValueError("Invalid refresh policy")
+        errors=self._fallback_errors(fallback_errors)
         async with self.scope.key_scope(key):
             state,row,_=await self._read(key)
-            if state=="fresh" and not force:return row["value"]
+            if state=="fresh" and not force:return {"state":"fresh","value":row["value"],"error_type":None}
             try:
                 timer=asyncio.timeout(timeout)
                 async with timer:value=await _invoke(loader)
                 if timer.expired():raise TimeoutError("Refresh timed out")
-            except Exception:
+            except errors as exc:
                 if stale_on_error:
                     state,row,_=await self._read(key)
-                    if state=="stale":return row["value"]
+                    if state=="stale":return {"state":"stale","value":row["value"],"error_type":type(exc).__name__}
                 raise
-            return await self._put(key,value,fresh_seconds,stale_seconds)
+            value=await self._put(key,value,fresh_seconds,stale_seconds)
+            return {"state":"refreshed","value":value,"error_type":None}
     async def remember_many(self,loaders,*,concurrency=8,**options):
         if not isinstance(loaders,dict) or not 1<=len(loaders)<=100 or any(not callable(fn) for fn in loaders.values()) or type(concurrency) is not int or not 1<=concurrency<=32:
             raise ValueError("Invalid loader inventory")
@@ -77,5 +89,53 @@ class AsyncStaleCache:
         async with asyncio.TaskGroup() as group:
             tasks={key:group.create_task(load(key,fn)) for key,fn in rows.items()}
         return {key:task.result() for key,task in tasks.items()}
+    @staticmethod
+    def _selection(keys):
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100:
+            raise ValueError("Invalid cache selection")
+        keys=tuple(_key(k) for k in keys)
+        if len(set(keys))!=len(keys):raise ValueError("Duplicate cache key")
+        return keys
+
+    async def read_many(self,keys):
+        keys=self._selection(keys)
+        # Per-key consistency only; this is not a backend-wide snapshot.
+        return {key:await self.read(key) for key in keys}
+
+    async def freshness_report(self,keys):
+        rows=await self.read_many(keys)
+        return {state:tuple(k for k,(s,_) in rows.items() if s==state)
+                for state in ("fresh","stale","miss")}
+
+    async def get_many(self,keys,*,allow_stale=False):
+        if type(allow_stale) is not bool:raise ValueError("Invalid stale policy")
+        return {k:v for k,(state,v) in (await self.read_many(keys)).items()
+                if state=="fresh" or state=="stale" and allow_stale}
+
+    async def refresh_report(self,loaders,*,fresh_seconds,stale_seconds,
+                             concurrency=8,stale_on_error=False,force=False,
+                             timeout=30,fallback_errors=None,settled=False):
+        validate_lifetimes(fresh_seconds,stale_seconds)
+        if not isinstance(loaders,dict) or not 1<=len(loaders)<=100 or any(not callable(fn) for fn in loaders.values()) or type(concurrency) is not int or not 1<=concurrency<=32:
+            raise ValueError("Invalid loader inventory")
+        if any(type(v) is not bool for v in (settled,stale_on_error,force)) or type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=300:
+            raise ValueError("Invalid refresh policy")
+        self._fallback_errors(fallback_errors)
+        self._selection(list(loaders))
+        rows=dict(loaders)
+        sem=asyncio.Semaphore(concurrency)
+        async def load(key,fn):
+            async with sem:
+                try:
+                    return await self.remember_report(key,fn,fresh_seconds=fresh_seconds,
+                        stale_seconds=stale_seconds,stale_on_error=stale_on_error,force=force,
+                        timeout=timeout,fallback_errors=fallback_errors)
+                except Exception as exc:
+                    if not settled:raise
+                    return {"state":"failed","value":None,"error_type":type(exc).__name__}
+        async with asyncio.TaskGroup() as group:
+            tasks={k:group.create_task(load(k,fn)) for k,fn in rows.items()}
+        return {k:task.result() for k,task in tasks.items()}
+
     async def close(self,*,timeout=None):
         await self.scope.close(timeout=timeout)
