@@ -49,3 +49,19 @@ def test_report_aggregates_recovery_diagnostics(tmp_path):
     report=backup_report(tmp_path,"backend",inspect_incomplete=True)
     assert report["summary"]["backend"]["recovery"]=={"inspected":2,"errors":0,"without_inventory":1,"files":1,"missing_or_invalid_original_copies":1}
     assert live.read_bytes()==b"value=1"
+
+
+def test_report_isolates_invalid_pin_metadata(tmp_path):
+    from pyweb import upgrade_backups as backups
+    broken=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(broken)
+    backups._pin_path(broken).write_bytes(b"invalid")
+    good=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(good)
+    report=backups.backup_report(tmp_path,"backend",verify=True)
+    rows={row["name"]:row for row in report["backups"]}
+    assert rows[broken.name]["integrity"]=="error"
+    assert rows[broken.name]["pinned"] is True
+    assert rows[good.name]["integrity"]=="verified"
+    assert report["healthy"] is False
+    assert broken.exists() and good.exists()
