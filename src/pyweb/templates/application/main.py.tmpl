@@ -44,6 +44,8 @@ if os.getenv('PYWEB_S3_BUCKET'):
     disks.s3('s3',os.environ['PYWEB_S3_BUCKET'],prefix=os.getenv('PYWEB_S3_PREFIX',''),**options)
 app.container.instance(Disks,disks)
 app.container.instance(Translator,Translator("lang"))
+from pyweb.frontend_locale_install import install_frontend_locales_from_env
+install_frontend_locales_from_env(app)
 app.container.instance(Flags,flags)
 metrics.attach(app)
 diagnostics=None
