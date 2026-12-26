@@ -1,3 +1,4 @@
+import {notificationInboxPanel} from './pages/auth/notification-inbox-panel.js';
 import {teamManager} from './pages/auth/team-manager.js';
 import {parseInvitationFragment,invitationView} from './pages/auth/team-invitation-link.js';
 import {accountSettings} from './pages/auth/account-settings.js';
@@ -116,6 +117,7 @@ class Workspace extends HTMLElement{
   panel.append(el('h1','Settings'),el('p','Manage your profile, authentication and account security.'));
   const account=accountSettings(getToken,reauthenticate),security=securityView(request,getToken,report,reauthenticate);
   panel.append(account.box,security.box);
+  if(uiConfig.notificationInbox===true)panel.append(notificationInboxPanel(getToken));
   queueMicrotask(()=>{if(account.box.isConnected){account.open();security.open();}});
   if(uiConfig.personalTokens===true){const tokens=tokenManager(getToken,report);panel.append(tokens.box);queueMicrotask(()=>{if(tokens.box.isConnected)tokens.open();});}
  }else if(this.#view==='teams'&&uiConfig.teams===true){
