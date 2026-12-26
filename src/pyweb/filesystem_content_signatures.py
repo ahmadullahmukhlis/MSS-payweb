@@ -25,9 +25,14 @@ def signature_read(stream,*,maximum=16,preserve_position=True):
     if type(maximum) is not int or not 8<=maximum<=4096 or type(preserve_position) is not bool: raise ValueError("Invalid inspection policy")
     position=stream.tell() if preserve_position else None
     try:
-        prefix=stream.read(maximum)
-        if not isinstance(prefix,bytes) or len(prefix)>maximum: raise ValueError("Invalid binary prefix")
-        return prefix
+        prefix=bytearray()
+        while len(prefix)<maximum:
+            remaining=maximum-len(prefix)
+            chunk=stream.read(remaining)
+            if not isinstance(chunk,bytes) or len(chunk)>remaining:raise ValueError("Invalid binary prefix")
+            if not chunk:break
+            prefix.extend(chunk)
+        return bytes(prefix)
     finally:
         if preserve_position: stream.seek(position)
 
