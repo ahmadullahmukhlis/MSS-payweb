@@ -11,7 +11,8 @@ class MemoScope:
         if len(self.values)+len(self._loading)>=self.limit:raise RuntimeError("Memoization capacity exceeded")
         self._loading.add(key)
         try:
-            value=load()
+            from .orm_tools import sync_call
+            value=sync_call(load)
             self.values[key]=value
             return value
         finally:self._loading.remove(key)
