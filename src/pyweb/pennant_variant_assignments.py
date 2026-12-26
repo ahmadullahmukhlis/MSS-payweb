@@ -67,17 +67,9 @@ class PersistentExperiment(Experiment):
         criteria=(table.c.namespace==key[0],table.c.feature==key[1],table.c.subject==key[2])
         with self.features.db.transaction() as session:
             if expected is None:
-                dialect=session.get_bind(mapper=VariantAssignment).dialect.name
-                if dialect=="sqlite":
-                    from sqlalchemy.dialects.sqlite import insert
-                elif dialect=="postgresql":
-                    from sqlalchemy.dialects.postgresql import insert
-                else:
-                    raise ValueError("Unsupported conditional insert database")
-                stmt=insert(table).values(namespace=key[0],feature=key[1],subject=key[2],
-                      variant=replacement.variant,expires=replacement.expires
-                      ).on_conflict_do_nothing(index_elements=[table.c.namespace,table.c.feature,table.c.subject])
-                return session.execute(stmt).rowcount==1
+                from .pennant_conditional_insert import insert_absent
+                return insert_absent(session,VariantAssignment,dict(namespace=key[0],feature=key[1],
+                    subject=key[2],variant=replacement.variant,expires=replacement.expires))
             match=(*criteria,table.c.variant==expected.variant,
                    table.c.expires.is_(None) if expected.expires is None else table.c.expires==expected.expires)
             stmt=delete(table).where(*match) if replacement is None else update(table).where(*match).values(
@@ -197,20 +189,13 @@ class PersistentExperiment(Experiment):
             pass
         try:
             with self.features.db.transaction() as session:
-                insert=None
-                if any(expected is None for _,expected,_ in rows):
-                    dialect=session.get_bind(mapper=VariantAssignment).dialect.name
-                    if dialect=="sqlite":
-                        from sqlalchemy.dialects.sqlite import insert
-                    elif dialect=="postgresql":
-                        from sqlalchemy.dialects.postgresql import insert
-                    else:
-                        raise ValueError("Unsupported conditional insert database")
+                from .pennant_conditional_insert import insert_absent
                 for key,expected,replacement in rows:
                     if expected is None:
-                        stmt=insert(table).values(namespace=key[0],feature=key[1],subject=key[2],
-                            variant=replacement.variant,expires=replacement.expires).on_conflict_do_nothing(
-                            index_elements=[table.c.namespace,table.c.feature,table.c.subject])
+                        if not insert_absent(session,VariantAssignment,dict(namespace=key[0],feature=key[1],
+                            subject=key[2],variant=replacement.variant,expires=replacement.expires)):
+                            raise Conflict()
+                        continue
                     else:
                         match=(table.c.namespace==key[0],table.c.feature==key[1],table.c.subject==key[2],
                                table.c.variant==expected.variant,
