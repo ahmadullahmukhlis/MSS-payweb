@@ -255,6 +255,30 @@ class EloquentModel(Model):
             fields.intersection_update(allowed)
         return super().fill(values, allowed=fields)
 
+    def assignment_diff(self, values):
+        from .model_tools import assignment_diff
+        return assignment_diff(self, values)
+
+    def fillable_changed_fields(self, values):
+        from .model_tools import fillable_changed_fields
+        return fillable_changed_fields(self, values)
+
+    def fillable_has_changes(self, values):
+        from .model_tools import fillable_has_changes
+        return fillable_has_changes(self, values)
+
+    def fillable_patch(self, values):
+        from .model_tools import fillable_patch
+        return fillable_patch(self, values)
+
+    def fillable_compare(self, expected):
+        from .model_tools import fillable_compare
+        return fillable_compare(self, expected)
+
+    def fillable_assignment_report(self, values):
+        from .model_tools import fillable_assignment_report
+        return fillable_assignment_report(self, values)
+
     def update(self, values, *, session=None):
         from .model_lifecycle import _active
         active = _session(session)
