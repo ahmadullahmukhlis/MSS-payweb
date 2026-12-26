@@ -107,7 +107,7 @@ def run_identity_due_pending(documents,completed,now):
 
 def run_identity_due_plan(documents,completed,now,*,maximum=100):
     if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError('Invalid budget')
-    due=sorted(run_identity_due_pending(documents,completed,now),key=lambda v:(v['instant'],v['key']))
+    due=sorted(run_identity_due_pending(documents,completed,now),key=lambda v:(datetime.fromisoformat(v['instant']),v['key']))
     return {'dispatch':tuple(due[:maximum]),'remaining':len(due[maximum:])}
 
 def run_identity_require_namespace(documents,namespace):
