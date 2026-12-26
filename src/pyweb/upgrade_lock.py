@@ -16,6 +16,22 @@ def _owner():
     except RuntimeError:task=None
     return os.getpid(),threading.current_thread(),task
 
+def _regular_path(path):
+    try:info=path.lstat()
+    except FileNotFoundError:return
+    if not stat.S_ISREG(info.st_mode):raise ValueError("Invalid upgrade lock file type")
+    if info.st_nlink!=1:raise ValueError("Refusing hard-linked upgrade lock")
+
+
+def _check_identity(path,fd):
+    info=os.fstat(fd)
+    current=path.lstat()
+    if not stat.S_ISREG(current.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError("Invalid upgrade lock file type")
+    if info.st_nlink!=1 or current.st_nlink!=1 or not os.path.samestat(info,current):
+        raise ValueError("Upgrade lock file identity changed")
+
+
 def _ignore_lock(directory):
     """Preserve project ignore rules and append a narrowly scoped runtime rule."""
     ignore=directory/".gitignore"
@@ -44,12 +60,13 @@ def upgrade_lock(root):
     directory.mkdir(mode=0o700,exist_ok=True)
     path=directory/"upgrade.lock"
     if path.is_symlink():raise ValueError("Refusing symlinked upgrade lock")
-    fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,"O_NOFOLLOW",0),0o600)
+    _regular_path(path)
+    fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0),0o600)
     acquired=False
     token=None
     active=[False]
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError("Invalid upgrade lock")
+        _check_identity(path,fd)
         try:
             if os.name=="nt":
                 import msvcrt
@@ -62,7 +79,9 @@ def upgrade_lock(root):
         except OSError as error:
             raise ValueError("Another upgrade or backup operation is active; retry when finished") from error
         acquired=True
+        _check_identity(path,fd)
         _ignore_lock(directory)
+        _check_identity(path,fd)
         active[0]=True
         token=_held.set((*_held.get(),(root,owner,active)))
         yield
