@@ -137,3 +137,40 @@ def change_set_action_for(changes,identity):
     for action,rows in changes.items():
         if any((row['identity'] if action=='updated' else row)==identity for row in rows): return action
     return None
+
+
+def keyed_merge_conflicts(base, local, remote, *, identity, fields, maximum=1000):
+    """Report overlapping divergent edits without modifying records.
+
+    Concurrent identical edits are compatible; delete-versus-update and
+    divergent concurrent creations are conflicts.
+    """
+    if type(maximum) is not int or not 1 <= maximum <= 10000:
+        raise ValueError("Invalid record limit")
+    if isinstance(fields,(str,bytes)):
+        raise ValueError("Expected comparison fields")
+    fields=tuple(islice(fields,101))
+    sources=[list(islice(source,maximum+1)) for source in (base,local,remote)]
+    if any(len(rows)>maximum for rows in sources):
+        raise ValueError("Record limit exceeded")
+    for rows in sources:
+        keyed_changes([],rows,identity=identity,fields=fields,maximum=maximum)
+        if len({row[identity] for row in rows})!=len(rows):
+            raise ValueError("Duplicate record identity")
+    a,b,c=({row[identity]:row for row in rows} for rows in sources)
+    conflicts=[]
+    for key in dict.fromkeys((*a,*b,*c)):
+        before,left,right=a.get(key),b.get(key),c.get(key)
+        if before is None:
+            if left is not None and right is not None:
+                changed=tuple(f for f in fields if left[f]!=right[f])
+                if changed:conflicts.append({"identity":key,"kind":"create_create","fields":changed})
+        elif left is None or right is None:
+            survivor=right if left is None else left
+            if survivor is not None:
+                changed=tuple(f for f in fields if survivor[f]!=before[f])
+                if changed:conflicts.append({"identity":key,"kind":"delete_update","fields":changed})
+        else:
+            changed=tuple(f for f in fields if left[f]!=before[f] and right[f]!=before[f] and left[f]!=right[f])
+            if changed:conflicts.append({"identity":key,"kind":"update_update","fields":changed})
+    return {"conflicts":conflicts,"compatible":not conflicts}
