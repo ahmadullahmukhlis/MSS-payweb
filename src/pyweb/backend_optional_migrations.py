@@ -11,7 +11,8 @@ MIGRATIONS={"redis-outbox":"0017_redis_job_outbox.py",
             "experiments":"0018_variant_assignments.py",
             "profile-photos":"0017_profile_photos.py",
             "scoped-features":"0019_scoped_feature_assignments.py",
-            "authorization":"0019_authorization_schema.py"}
+            "authorization":"0019_authorization_schema.py",
+            "notification-inbox":"0020_notification_read_states.py"}
 ANCHOR="0015_ecosystem_services.py"
 
 def validate_migration_siblings(folder,filename,templates):
