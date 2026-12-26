@@ -9,7 +9,7 @@ from inspect import isawaitable
 from itertools import islice
 import asyncio
 
-from .database_async_session import async_transaction, async_call
+from .database_async_session import async_transaction, async_call, async_savepoint_scope
 
 
 class AsyncCommitHooks:
@@ -64,7 +64,7 @@ class AsyncCommitHooks:
         self._check()
         previous=dict(self._callbacks)
         try:
-            async with self.session.begin_nested():
+            async with async_savepoint_scope(self.session):
                 yield self
         except BaseException:
             self._callbacks=previous
