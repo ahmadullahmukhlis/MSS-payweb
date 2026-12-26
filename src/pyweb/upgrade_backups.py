@@ -398,13 +398,16 @@ def apply_upgrade_retention(root,kind,backup,keep):
         return {"retention_warning":str(error)}
 
 
-def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_verified=0):
+def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_verified=0,max_age_hours=None):
     """Read-only storage and health inventory; byte counts are logical file sizes."""
     import stat
     from shutil import disk_usage
     if type(verify) is not bool or type(inspect_incomplete) is not bool:raise ValueError("Invalid verification option")
     if type(min_verified) is not int or min_verified<0:raise ValueError("Minimum verified backups must be a non-negative integer")
-    verify=verify or min_verified>0
+    if max_age_hours is not None and (type(max_age_hours) is not int or max_age_hours<1):raise ValueError("Maximum backup age must be a positive integer")
+    import time
+    now=time.time_ns()
+    verify=verify or min_verified>0 or max_age_hours is not None
     root=Path(root).resolve(strict=True)
     rows=[]
     for record in list_backups(root,kind):
@@ -420,6 +423,10 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
                 row["files"]+=1
             if not record["completed"]:row["integrity"]="incomplete"
             elif verify:row["integrity"]=verify_snapshot(path)["status"]
+            if row["integrity"]=="verified":
+                completed_ns=(path/".mss-complete").stat().st_mtime_ns
+                row["completed_ns"]=completed_ns
+                row["age_hours"]=(now-completed_ns)/3_600_000_000_000
         except (OSError,ValueError) as error:
             row.update(bytes=None,files=None,integrity="error",error=str(error))
         if inspect_incomplete and not row["completed"]:
@@ -439,7 +446,15 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
         for category,summary in summaries.items():
             if summary["verified"]<min_verified:
                 issues.append({"kind":category,"name":None,"reason":"insufficient-verified-backups","required":min_verified,"actual":summary["verified"]})
-    return {"minimum_verified":min_verified,"healthy":not issues if verify else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
+    if max_age_hours is not None:
+        for category,summary in summaries.items():
+            ages=[row["age_hours"] for row in rows if row["kind"]==category and row["integrity"]=="verified" and 0<=row.get("age_hours",-1)]
+            newest=min(ages,default=None)
+            summary["newest_verified_age_hours"]=newest
+            summary["maximum_age_hours"]=max_age_hours
+            if newest is None or newest>max_age_hours:
+                issues.append({"kind":category,"name":None,"reason":"no-fresh-verified-backup","maximum_age_hours":max_age_hours,"newest_age_hours":newest})
+    return {"maximum_age_hours":max_age_hours,"minimum_verified":min_verified,"healthy":not issues if verify else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
 
 
 def inspect_interrupted_upgrade(root,kind,name):

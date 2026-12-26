@@ -129,7 +129,7 @@ def main(argv=None):
     for command in ('backup:pin','backup:unpin'):
         p=sub.add_parser(command,help='Preview or change backup retention protection');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:inspect-incomplete',help='Inspect interrupted upgrades without changing files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--json',action='store_true')
-    p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true');p.add_argument('--strict',action='store_true');p.add_argument('--inspect-incomplete',action='store_true');p.add_argument('--min-verified',type=int,default=0,help='Require this many checksum-verified backups per selected kind')
+    p=sub.add_parser('backup:report',help='Report managed backup storage and health');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--verify',action='store_true');p.add_argument('--json',action='store_true');p.add_argument('--strict',action='store_true');p.add_argument('--inspect-incomplete',action='store_true');p.add_argument('--min-verified',type=int,default=0,help='Require this many checksum-verified backups per selected kind');p.add_argument('--max-age-hours',type=int,help='Require a verified backup no older than this many hours per selected kind')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -431,7 +431,7 @@ def main(argv=None):
                 for row in result['changes']: print(row['state'],row['path'],'original copy matches:',row['original_copy_matches'])
         elif cmd=='backup:report':
             from .upgrade_backups import backup_report
-            result=backup_report(Path.cwd(),args.kind,verify=args.verify or args.strict,inspect_incomplete=args.inspect_incomplete,min_verified=args.min_verified)
+            result=backup_report(Path.cwd(),args.kind,verify=args.verify or args.strict,inspect_incomplete=args.inspect_incomplete,min_verified=args.min_verified,max_age_hours=args.max_age_hours)
             if args.json:
                 import json
                 print(json.dumps(result,indent=2))
@@ -445,7 +445,8 @@ def main(argv=None):
                 if result['healthy'] is not None: print('Health:', 'healthy' if result['healthy'] else 'review required')
                 for issue in result['issues']:
                     if issue['reason']=='insufficient-verified-backups': print('Minimum not met:',issue['kind'],issue['actual'],'of',issue['required'])
-            if (args.strict or args.min_verified>0) and not result['healthy']: return 1
+                    if issue['reason']=='no-fresh-verified-backup': print('Freshness not met:',issue['kind'],'maximum hours:',issue['maximum_age_hours'],'newest:',issue['newest_age_hours'])
+            if (args.strict or args.min_verified>0 or args.max_age_hours is not None) and not result['healthy']: return 1
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
             for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', 'pinned' if row['pinned'] else 'unpinned', row['path'])
