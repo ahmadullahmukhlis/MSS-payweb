@@ -28,7 +28,10 @@ def reset_router(auth,*,policy=None,blocklist=None,require_confirmation=False):
         "application/json":{"schema":schema}}}})
     async def reset(request:Request,response:Response):
         host=request.client.host if request.client else "unknown"
-        allowed=await run_in_threadpool(sync_call,auth.limiter.allow,"reset:"+host)
+        try:
+            allowed=await run_in_threadpool(sync_call,auth.limiter.allow,"reset:"+host)
+        except Exception:
+            raise HTTPException(503,"Recovery unavailable",headers=PRIVATE) from None
         if allowed is not True:
             raise HTTPException(429,"Too many attempts",headers=PRIVATE)
         data=await strict_json_fields(request,required=fields,allowed=fields,max_bytes=8192,
