@@ -34,12 +34,17 @@ def validate_budget(max_bytes,max_chunks):
 
 def bounded_download(chunks,*,max_bytes,max_chunks=100000):
     validate_budget(max_bytes,max_chunks);total=0
-    for i,chunk in enumerate(chunks):
-        if i>=max_chunks:raise ValueError("Chunk budget exceeded")
-        if not isinstance(chunk,bytes):raise TypeError("Expected bytes")
-        total+=len(chunk)
-        if total>max_bytes:raise ValueError("Byte budget exceeded")
-        yield chunk
+    iterator=iter(chunks)
+    try:
+        for i,chunk in enumerate(iterator):
+            if i>=max_chunks:raise ValueError("Chunk budget exceeded")
+            if not isinstance(chunk,bytes):raise TypeError("Expected bytes")
+            total+=len(chunk)
+            if total>max_bytes:raise ValueError("Byte budget exceeded")
+            yield chunk
+    finally:
+        close=getattr(iterator,"close",None)
+        if callable(close):close()
 
 def download_manifest(chunks,*,max_bytes=104857600,max_chunks=100000):
     digest=hashlib.sha256();total=count=0
