@@ -139,3 +139,68 @@ class TaskGraph:
             {name: errors[name] for name in self.tasks if name in errors},
             {name: skipped[name] for name in self.tasks if name in skipped},
         )
+
+    async def run_ready(self, *, targets=None, timeout=30):
+        """Schedule each task as soon as its direct dependencies complete.
+
+        Unlike run(), independent slow tasks do not hold up a ready chain.
+        All tasks are owned by this call and cancelled on exit. Result values
+        remain shared by reference and must be treated as immutable.
+        """
+        timeout=self._deadline(timeout)
+        chosen=set(self.tasks) if targets is None else self._closure(targets)
+        pending={name for name in self.tasks if name in chosen}
+        results,errors,skipped={},{},{}
+        active={}
+        async def invoke(name):
+            task=self.tasks[name]
+            values=MappingProxyType({dep:results[dep] for dep in task.requires})
+            timer=asyncio.timeout(task.timeout)
+            async with timer:value=await task.run(values)
+            if timer.expired():raise TimeoutError("Task deadline exceeded")
+            return value
+        def propagate():
+            changed=True
+            while changed:
+                changed=False
+                for name in self.tasks:
+                    if name not in pending:continue
+                    blocked=tuple(dep for dep in self.tasks[name].requires if dep in errors or dep in skipped)
+                    if blocked:
+                        skipped[name]=blocked;pending.remove(name);changed=True
+        def harvest(done):
+            for name in self.tasks:
+                task=active.get(name)
+                if task not in done:continue
+                del active[name]
+                try:results[name]=task.result()
+                except asyncio.CancelledError:errors[name]=asyncio.CancelledError("Task cancelled")
+                except Exception as exc:errors[name]=exc
+        timer=asyncio.timeout(timeout)
+        try:
+            async with timer:
+                while pending or active:
+                    propagate()
+                    for name in self.tasks:
+                        if len(active)>=self.workers:break
+                        if name in pending and all(dep in results for dep in self.tasks[name].requires):
+                            pending.remove(name)
+                            active[name]=asyncio.create_task(invoke(name),context=Context())
+                    if not active:
+                        if pending:raise RuntimeError("Unreachable task dependency")
+                        break
+                    done,_=await asyncio.wait(active.values(),return_when=asyncio.FIRST_COMPLETED)
+                    harvest(done)
+        except TimeoutError:
+            if not timer.expired():raise
+            harvest({task for task in active.values() if task.done()})
+            for name in active:errors[name]=TimeoutError("Graph deadline exceeded")
+            propagate()
+            for name in pending:errors[name]=TimeoutError("Task not started before graph deadline")
+        finally:
+            for task in active.values():task.cancel()
+            if active:await asyncio.gather(*active.values(),return_exceptions=True)
+        return TaskGraphResult(
+            {name:results[name] for name in self.tasks if name in results},
+            {name:errors[name] for name in self.tasks if name in errors},
+            {name:skipped[name] for name in self.tasks if name in skipped})
