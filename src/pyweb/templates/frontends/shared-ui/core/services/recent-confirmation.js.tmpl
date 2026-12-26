@@ -1,0 +1,26 @@
+import {requestHeaders,unwrapResponse} from '../interceptors/http-interceptors.js';
+
+export function recentConfirmation(getToken){
+ let proof='',credential='',expires=0;
+ function clear(){proof='';credential='';expires=0;}
+ function headers(body,token=getToken()){
+  const result=requestHeaders(body,token);
+  if(proof&&credential===token&&Date.now()<expires)result.set('X-Recent-Auth',proof);
+  else clear();
+  return result;
+ }
+ async function confirm(values){
+  clear();
+  const token=getToken();
+  const data=Object.fromEntries(Object.entries(values).filter(([key,value])=>key==='password'||(['otp','recovery_code'].includes(key)&&value)));
+  const result=await unwrapResponse(await fetch('/api/account/password/confirm',{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),cache:'no-store',redirect:'error'}));
+  if(getToken()!==token||typeof result?.confirmation_token!=='string'||!Number.isInteger(result.expires_in)||result.expires_in<=0||result.expires_in>900)throw Error('Invalid confirmation response');
+  proof=result.confirmation_token;credential=token;expires=Date.now()+result.expires_in*1000;
+ }
+ async function status(){
+  const result=await unwrapResponse(await fetch('/api/account/password/confirmation',{headers:headers(undefined),cache:'no-store',redirect:'error'}));
+  if(result.confirmed!==true)clear();
+  return result;
+ }
+ return {confirm,clear,headers,status};
+}

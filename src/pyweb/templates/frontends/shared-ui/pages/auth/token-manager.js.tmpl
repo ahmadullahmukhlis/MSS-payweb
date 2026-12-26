@@ -1,22 +1,56 @@
 import {el,action} from '../../core/dom.js';
-import {createResource} from '../../mss-api.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import {recentConfirmation} from '../../core/services/recent-confirmation.js';
+import {request} from '../../core/services/http.js';
+
 export function tokenManager(getToken,report){
  const box=el('section');box.className='mss-settings-card';box.append(el('h2','API tokens'));
- const content=el('section');box.append(content);let generation=0,busy=false,cursor='';
- const api=createResource('/api/account/personal-tokens',{getToken});
+ const content=el('section');box.append(content);
+ const confirmation=recentConfirmation(getToken);
+ let generation=0,busy=false,cursor='';
+ const call=async(method,path='',data)=>{
+  const token=getToken(),headers=confirmation.headers(data,token);
+  if(method==='DELETE'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));
+  return unwrapResponse(await fetch('/api/account/personal-tokens'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));
+ };
+ async function guarded(operation,onDone){
+  if(busy)return;busy=true;
+  try{await onDone(await operation());}
+  catch(error){
+   if(error.status===403&&error.code==='password_confirmation_required'&&box.isConnected){confirmation.clear();await prompt(operation,onDone);}
+   else if(box.isConnected)report(error.message);
+  }finally{busy=false;}
+ }
+ async function prompt(operation,onDone){
+  const state=await request('/account/status',undefined,getToken());if(!box.isConnected)return;
+  const form=el('mss-form');form.schema=[{key:'password',label:'Current password',type:'password',required:true,minLength:12,maxLength:256,autocomplete:'current-password'},...(state.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
+  const status=el('p');status.setAttribute('role','alert');
+  form.addEventListener('mss-submit',async event=>{if(busy)return;busy=true;form.submitting=true;try{await confirmation.confirm(event.detail);form.values={};if(box.isConnected)await onDone(await operation());}catch(error){confirmation.clear();form.values={};status.textContent=error.message;}finally{busy=false;form.submitting=false;}});
+  content.replaceChildren(el('h3','Confirm your identity'),status,form,action('Cancel',()=>{if(!busy){confirmation.clear();load(cursor);}}));
+ }
+ function reveal(result){
+  if(!box.isConnected)return;
+  if(typeof result?.token!=='string')throw Error('Invalid token response');
+  const secret=el('textarea');secret.readOnly=true;secret.value=result.token;secret.setAttribute('aria-label','New API token');
+  content.replaceChildren(el('h3','Copy your API token'),el('p','This secret will not be displayed again.'),secret,action('Copy token',async()=>{try{await navigator.clipboard.writeText(secret.value);}catch{secret.select();}}),action('Done',()=>{secret.value='';load();}));
+ }
  async function load(after=''){
   const epoch=++generation;content.replaceChildren(el('p','Loading API tokens…'));
   try{
-   const [catalog,result]=await Promise.all([api.read('abilities'),api.list({after,limit:20})]);
+   const [catalog,result]=await Promise.all([call('GET','/abilities'),call('GET','?'+new URLSearchParams({after,limit:'20'}))]);
    if(epoch!==generation||!box.isConnected)return;
    if(!Array.isArray(catalog?.abilities)||!Array.isArray(result?.data))throw Error('Invalid token response');
-   cursor=after;const form=el('mss-form');form.schema=[{key:'name',label:'Token name',required:true,maxLength:80},{key:'abilities',label:'Abilities',type:'multi-select',required:true,options:catalog.abilities.map(a=>({label:a,value:a}))},{key:'ttl',label:'Lifetime (seconds)',type:'number',required:true,min:1,max:31536000,defaultValue:86400}];form.setAttribute('submit-label','Create token');
-   const note=el('p','API tokens are scoped credentials. Creating or revoking a token may require recent authentication.');
-   const status=el('p');status.setAttribute('role','status');const table=el('table');const head=el('thead'),hr=el('tr');for(const label of ['Name','Abilities','Expires','Actions'])hr.append(el('th',label));head.append(hr);const body=el('tbody');
-   for(const row of result.data){const tr=el('tr');tr.append(el('td',row.name),el('td',(row.abilities||[]).join(', ')),el('td',new Date(row.expires*1000).toLocaleString()));const cell=el('td');cell.append(action('Revoke',async()=>{if(busy||!window.confirm('Revoke this API token?'))return;busy=true;try{await api.remove(row.id);await load(cursor);}catch(error){status.textContent=error.message;}finally{busy=false;}}));tr.append(cell);body.append(tr);}table.append(head,body);
-   form.addEventListener('mss-submit',async event=>{if(busy)return;busy=true;form.submitting=true;try{const result=await api.create({...event.detail,ttl:Number(event.detail.ttl)});if(typeof result?.token!=='string')throw Error('Invalid token response');const secret=el('textarea');secret.readOnly=true;secret.value=result.token;secret.setAttribute('aria-label','New API token');content.replaceChildren(el('h3','Copy your API token'),el('p','This secret will not be displayed again.'),secret,action('Done',()=>{secret.value='';load();}));}catch(error){status.textContent=error.message;}finally{busy=false;form.submitting=false;}});
-   const wrap=el('div');wrap.className='table-wrap';wrap.append(table);content.replaceChildren(note,form,status,wrap);if(after)content.append(action('First page',()=>load()));if(result.next_after)content.append(action('Next page',()=>load(result.next_after)));
-  }catch(error){if(epoch===generation)content.replaceChildren(el('p',error.status===404?'API token management is not enabled for this application.':error.message),action('Retry',()=>load(after)));}
+   cursor=after;
+   const form=el('mss-form');form.schema=[{key:'name',label:'Token name',required:true,maxLength:80},{key:'abilities',label:'Abilities',type:'multi-select',required:true,options:catalog.abilities.map(a=>({label:a,value:a}))},{key:'ttl',label:'Lifetime (seconds)',type:'number',required:true,min:1,max:31536000,defaultValue:86400}];form.setAttribute('submit-label','Create token');
+   form.addEventListener('mss-submit',event=>{const values={...event.detail,ttl:Number(event.detail.ttl)};guarded(()=>call('POST','',values),reveal);});
+   const table=el('mss-table');table.setAttribute('name','Personal API tokens');table.columns=[{key:'name',label:'Name'},{key:'scope',label:'Abilities'},{key:'expiry',label:'Expires'},{key:'used',label:'Last used'}];
+   table.rows=result.data.map(row=>({...row,scope:(row.abilities||[]).join(', '),expiry:new Date(row.expires*1000).toLocaleString(),used:row.last_used?new Date(row.last_used*1000).toLocaleString():'Never'}));
+   table.config={rowActions:[{label:'Revoke',danger:true,run:row=>{if(!/^[a-f0-9]{32}$/.test(row.id)||!window.confirm('Revoke this API token?'))return;return guarded(()=>call('DELETE','/'+row.id),()=>load(cursor));}}]};
+   content.replaceChildren(el('p','Manage scoped API credentials. Sensitive changes require recent authentication.'),form,table);
+   if(after)content.append(action('First server page',()=>load()));if(result.next_after)content.append(action('Next server page',()=>load(result.next_after)));
+  }catch(error){if(epoch===generation&&box.isConnected)content.replaceChildren(el('p',error.status===404?'API token management is not enabled for this application.':error.message),action('Retry',()=>load(after)));}
  }
+ const observer=new MutationObserver(()=>{if(!box.isConnected){generation++;confirmation.clear();content.replaceChildren();observer.disconnect();}});
+ queueMicrotask(()=>{if(box.isConnected)observer.observe(document.body,{childList:true,subtree:true});});
  return {box,open(){load();}};
 }
