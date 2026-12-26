@@ -75,10 +75,16 @@ def jitter_stable_put(cache,key,value,ttl,*,salt="default"):
     cache.cache.put(key,value,effective)
     return effective
 
-def jitter_stable_batch(cache,values,*,salt="default"):
+def _jitter_batch_rows(cache,values,salt):
     if not isinstance(values,dict) or len(values)>1000:raise ValueError("Invalid batch")
-    plan=jitter_stable_plan(cache,{k:v[1] for k,v in values.items()},salt=salt)
-    for k,ttl in plan.items():cache.cache.put(k,values[k][0],ttl)
+    if any(not isinstance(v,(list,tuple)) or len(v)!=2 for v in values.values()):raise ValueError("Expected value and TTL")
+    rows={k:tuple(v) for k,v in values.items()}
+    return rows,jitter_stable_plan(cache,{k:v[1] for k,v in rows.items()},salt=salt)
+
+
+def jitter_stable_batch(cache,values,*,salt="default"):
+    rows,plan=_jitter_batch_rows(cache,values,salt)
+    for k,ttl in plan.items():cache.cache.put(k,rows[k][0],ttl)
     return plan
 
 def jitter_plan_histogram(plan):
@@ -104,8 +110,11 @@ def jitter_refresh_candidates(plan,*,now,created,within=30):
 
 def jitter_authorized_batch(cache,values,*,actor,authorize,salt="default"):
     from .orm_tools import sync_call
-    if not isinstance(values,dict) or actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in values):raise PermissionError("Cache write denied")
-    return jitter_stable_batch(cache,values,salt=salt)
+    if actor is None or not callable(authorize):raise PermissionError("Cache write denied")
+    rows,plan=_jitter_batch_rows(cache,values,salt)
+    if any(sync_call(authorize,actor,k) is not True for k in rows):raise PermissionError("Cache write denied")
+    for k,ttl in plan.items():cache.cache.put(k,rows[k][0],ttl)
+    return plan
 
 
 class AsyncJitteredCache:
