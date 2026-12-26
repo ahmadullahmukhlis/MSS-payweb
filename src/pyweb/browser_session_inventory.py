@@ -1,17 +1,18 @@
 """Browser-session inventory with credential-bound review handles and atomic revocation."""
 import time
 import re
-from typing import Literal
+from typing import Literal,Annotated
 from fastapi import APIRouter,Depends,HTTPException,Request,Query
 from pydantic import BaseModel,ConfigDict,Field
-from sqlalchemy import select,delete,update,func,case
+from sqlalchemy import select,delete,update,func,case,true
+from .auth import User
 from .security import BrowserSession,Signer,digest
 from .fortify import AccountRoute
 from .orm_tools import sync_call
 
 class Selection(BaseModel):
     model_config=ConfigDict(strict=True,extra="forbid")
-    handles:list[str]=Field(min_length=1,max_length=100)
+    handles:list[Annotated[str,Field(min_length=1,max_length=2048)]]=Field(min_length=1,max_length=100)
     confirmed:bool
 
 class Confirm(BaseModel):
@@ -36,12 +37,17 @@ def browser_session_inventory_router(auth,*,signing_key,authorize,ttl=300):
 
     def permit(request,context,action,*,sensitive=False):
         user,key=context
+        uid=user.get("id") if isinstance(user,dict) else None
+        if type(uid) is not int or not 1<=uid<2**63:raise HTTPException(401,"Authentication required")
         if sync_call(authorize,user,action) is not True:raise HTTPException(403,"Session operation denied")
         if sensitive and not recent.status(request,user)["confirmed"]:
             raise HTTPException(403,"Recent password confirmation required")
         return user["id"],key
 
     def active(session,uid,key,now):
+        # Serialize same-owner operations before taking individual session locks.
+        if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+            raise HTTPException(401,"Browser session unavailable")
         changed=session.execute(update(BrowserSession).where(BrowserSession.user_id==uid,
             BrowserSession.digest==key,BrowserSession.expires>now).values(expires=BrowserSession.expires)).rowcount
         if changed!=1:raise HTTPException(401,"Browser session unavailable")
@@ -73,6 +79,26 @@ def browser_session_inventory_router(auth,*,signing_key,authorize,ttl=300):
             return {"data":[{"handle":handle(uid,key,row.digest,"session-inventory-target"),"expires":row.expires,
                             "current":row.digest==key,"active":row.expires>now} for row in rows[:limit]],
                     "next_after":handle(uid,key,rows[limit-1].digest,"session-inventory-cursor:"+state) if len(rows)>limit else None}
+
+    @router.get("/snapshot")
+    def snapshot(request:Request,state:Literal["active","expired","all"]="active",
+                 after:str=Query("",max_length=2048),limit:int=Query(20,ge=1,le=100),context=Depends(current)):
+        uid,key=permit(request,context,"list");now=int(time.time())
+        cursor=decode(after,uid,key,"session-inventory-cursor:"+state) if after else ""
+        owned=BrowserSession.user_id==uid
+        page=select(BrowserSession.digest.label("key"),BrowserSession.expires.label("expiry")).where(owned,BrowserSession.digest>cursor)
+        if state=="active":page=page.where(BrowserSession.expires>now)
+        elif state=="expired":page=page.where(BrowserSession.expires<=now)
+        page=page.order_by(BrowserSession.digest).limit(limit+1).subquery()
+        totals=select(func.count().label("total"),func.coalesce(func.sum(case((BrowserSession.expires>now,1),else_=0)),0).label("live")).where(owned).subquery()
+        with auth.db.transaction() as session:
+            active(session,uid,key,now)
+            rows=session.execute(select(totals.c.total,totals.c.live,page.c.key,page.c.expiry).select_from(totals.outerjoin(page,true())).order_by(page.c.key)).all()
+            total,live=rows[0][:2]
+            entries=[(row[2],row[3]) for row in rows if row[2] is not None]
+            return {"counts":{"total":total,"active":live,"expired":total-live,"other_active":max(0,live-1)},
+                    "data":[{"handle":handle(uid,key,target,"session-inventory-target"),"expires":expiry,"current":target==key,"active":expiry>now} for target,expiry in entries[:limit]],
+                    "next_after":handle(uid,key,entries[limit-1][0],"session-inventory-cursor:"+state) if len(entries)>limit else None}
 
     @router.get("/counts")
     def counts(request:Request,context=Depends(current)):
