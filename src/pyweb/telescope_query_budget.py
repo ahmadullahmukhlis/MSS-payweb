@@ -81,3 +81,23 @@ def budget_require_healthy(reports,**policy):
 def query_budget_audit(db,actor,budgets,authorize,*,minutes=60,now=None,maximum_rate=.05,minimum_requests=1):
     reports=query_budget_batch(db,actor,budgets,authorize,minutes=minutes,now=now)
     return {'routes':reports,'totals':budget_totals(reports),'rank':budget_rank(reports),'health':{r:budget_health(v,maximum_rate=maximum_rate,minimum_requests=minimum_requests) for r,v in reports.items()}}
+
+
+def budget_readiness(reports,*,maximum_rate=.05,minimum_requests=1):
+    """Separate violating routes from those lacking sufficient observations."""
+    if not isinstance(reports,dict) or not 1<=len(reports)<=500:
+        raise ValueError("Invalid route reports")
+    health={}
+    for route,report in reports.items():
+        if not isinstance(route,str) or not route.startswith("/") or len(route)>255:
+            raise ValueError("Invalid route")
+        health[route]=budget_health(report,maximum_rate=maximum_rate,minimum_requests=minimum_requests)
+    failed=tuple(k for k,v in health.items() if v is False)
+    insufficient=tuple(k for k,v in health.items() if v is None)
+    return {"ready":not failed and not insufficient,"failed":failed,"insufficient":insufficient,"health":health}
+
+
+def budget_require_ready(reports,**policy):
+    result=budget_readiness(reports,**policy)
+    if not result["ready"]:raise RuntimeError("Query budget readiness not established")
+    return result
