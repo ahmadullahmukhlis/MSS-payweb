@@ -114,12 +114,13 @@ def download_confirmed_response(path,filename,expected,*,actor,authorize,maximum
 
 def download_manifest(paths,*,maximum=10485760,max_items=100):
     from itertools import islice
-    if type(max_items) is not int or not 1<=max_items<=1000:raise ValueError("Invalid inventory")
+    if type(max_items) is not int or not 1<=max_items<=1000 or type(maximum) is not int or not 0<=maximum<=104857600:raise ValueError("Invalid inventory")
     rows=tuple(islice(paths,max_items+1))
     if len(rows)>max_items:raise ValueError("Too many files")
+    if any(not isinstance(row,(list,tuple)) or len(row)!=2 or not isinstance(row[0],str) or not row[0] for row in rows):raise ValueError("Invalid entry")
+    if len({row[0] for row in rows})!=len(rows):raise ValueError("Duplicate key")
     result={};remaining=maximum
     for key,path in rows:
-        if not isinstance(key,str) or not key or key in result:raise ValueError("Invalid key")
         metadata,_=download_read_snapshot(path,maximum=remaining);remaining-=metadata.size;result[key]=metadata
     return result
 
