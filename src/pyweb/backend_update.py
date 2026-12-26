@@ -28,7 +28,8 @@ def _top_level_call(tree,names):
 
 def _append_service(candidate,name,block,*,aliases=()):
     tree=ast.parse(candidate)
-    if _top_level_call(tree,{name,*aliases}):return candidate
+    if any(isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in {name,*aliases} for node in ast.walk(tree)):
+        return candidate
     anchors=_top_level_call(tree,{"install_fortify","install_shared_admission"})
     if len(anchors)!=1:
         raise ValueError("Custom application entrypoint: mount "+name+" manually after Fortify")
@@ -116,7 +117,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
         updated = candidate.replace(ANCHOR, ANCHOR + "\n" + FORTIFY_INSTALL, 1)
         ast.parse(updated)
     candidate = original if updated is None else updated
-    if account_services:
+    if account_services and not _top_level_call(ast.parse(candidate),{'install_starter_account_services'}):
         for name,block in ACCOUNT_SERVICES:
             candidate=_append_service(candidate,name,block)
     if teams:
