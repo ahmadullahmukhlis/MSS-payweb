@@ -112,10 +112,17 @@ def complete_backup(path):
     marker=path/".mss-complete"
     if marker.exists() or marker.is_symlink():raise ValueError("Snapshot already completed")
     inventory=_snapshot_inventory(path)
-    with (path/MANIFEST).open("x",encoding="utf-8") as stream:
-        json.dump({"version":1,"files":inventory},stream,sort_keys=True)
-    with marker.open("x",encoding="utf-8") as stream:
-        stream.write("1\n")
+    import os
+    payload=json.dumps({"version":1,"files":inventory},sort_keys=True).encode("utf-8")
+    if len(payload)>16*1024*1024:raise ValueError("Snapshot manifest exceeds size limit")
+    with (path/MANIFEST).open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    with marker.open("xb") as stream:
+        stream.write(b"1\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 def verify_snapshot(path):
     """Detect accidental corruption; manifests are checksums, not signatures."""
@@ -125,16 +132,29 @@ def verify_snapshot(path):
     manifest=path/MANIFEST
     if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
         raise ValueError("Incomplete or invalid snapshot")
+    with marker.open("rb") as stream:
+        if stream.read(4) not in (b"1\n",b"1\r\n"):raise ValueError("Invalid snapshot completion marker")
     if manifest.is_symlink():raise ValueError("Symlinked manifest")
     if not manifest.exists():return {"status":"unverified","files":0}
     if not manifest.is_file() or manifest.stat().st_size>16*1024*1024:
         raise ValueError("Invalid snapshot manifest")
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate manifest key")
+            result[key]=value
+        return result
     try:
-        expected=json.loads(manifest.read_text(encoding="utf-8"))
+        expected=json.loads(manifest.read_text(encoding="utf-8"),object_pairs_hook=unique_pairs)
     except (ValueError,UnicodeError,RecursionError):
         raise ValueError("Invalid snapshot manifest") from None
-    if not isinstance(expected,dict) or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
+    if not isinstance(expected,dict) or type(expected.get("version")) is not int or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
         raise ValueError("Unsupported snapshot manifest")
+    for name,record in expected["files"].items():
+        if not isinstance(record,dict) or set(record)!={"sha256","size"}:
+            raise ValueError("Invalid manifest file record")
+        if type(record["size"]) is not int or record["size"]<0 or not isinstance(record["sha256"],str) or not re.fullmatch("[0-9a-f]{64}",record["sha256"]):
+            raise ValueError("Invalid manifest file record")
     actual=_snapshot_inventory(path)
     if expected["files"]!=actual:raise ValueError("Snapshot integrity mismatch")
     return {"status":"verified","files":len(actual)}
