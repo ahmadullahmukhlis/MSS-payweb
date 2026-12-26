@@ -37,7 +37,7 @@ def _mapping(model):
 
 
 def upsert_rows(session, model, rows, *, conflict, allowed, update=(),
-                max_rows=100, max_bindings=900):
+                max_rows=100, max_bindings=900, actor=None, authorize=None):
     """Use a database-native conflict target; caller owns transaction and permissions.
 
     Empty update fields mean ON CONFLICT DO NOTHING. Returned identities are not
@@ -46,6 +46,8 @@ def upsert_rows(session, model, rows, *, conflict, allowed, update=(),
     if (type(max_rows) is not int or not 1 <= max_rows <= 1000
             or type(max_bindings) is not int or not 1 <= max_bindings <= 900):
         raise ValueError("Invalid upsert budget")
+    if (actor is not None or authorize is not None) and (actor is None or not callable(authorize)):
+        raise PermissionError("Upsert denied")
     mapper, table, fields = _mapping(model)
     primary = {mapper.get_property_by_column(c).key for c in mapper.primary_key}
     allowed = _fields(allowed, fields)
@@ -74,6 +76,7 @@ def upsert_rows(session, model, rows, *, conflict, allowed, update=(),
     else:
         raise ValueError("Unsupported upsert dialect")
     prepared = []
+    policy_rows = []
     seen = set()
     shape = None
     for row in islice(rows, max_rows + 1):
@@ -97,9 +100,19 @@ def upsert_rows(session, model, rows, *, conflict, allowed, update=(),
             seen.add(identity)
         except TypeError:
             raise ValueError("Unhashable conflict key") from None
+        if authorize is not None:
+            from copy import deepcopy
+            row=deepcopy(row)
+            policy_rows.append(deepcopy(row))
         prepared.append({fields[k].key: v for k, v in row.items()})
     if not prepared:
         return UpsertResult(0, 0, ())
+    if authorize is not None:
+        from .orm_tools import sync_call
+        for row in policy_rows:
+            if sync_call(authorize,actor,row) is not True:raise PermissionError("Upsert denied")
+        if not session.in_transaction() or session.new or session.dirty or session.deleted:
+            raise RuntimeError("Clean active transaction required after authorization")
     statement = insert(table).values(prepared)
     target = [fields[n] for n in conflict]
     if update:
