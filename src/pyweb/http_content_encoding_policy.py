@@ -323,3 +323,13 @@ def stream_body_dependency(*,maximum=1048576,max_input=1048576,chunk_limit=10000
     async def dependency(request:Request):
         return await stream_decode_request(request,maximum=maximum,max_input=max_input,chunk_limit=chunk_limit)
     return dependency
+
+
+def stream_decode_json_strict(chunks,encoding,*,maximum=1048576,max_input=1048576,
+                              chunk_limit=10000,max_depth=64,max_nodes=100000):
+    """Validate JSON structure after bounded content decoding."""
+    from .http_json_body_strict import decode_strict_json,validate_json_limit,validate_json_complexity
+    validate_json_limit(maximum)
+    validate_json_complexity(max_depth,max_nodes)
+    data=encoded_stream_body(chunks,encoding,maximum=maximum,max_input=max_input,chunk_limit=chunk_limit)
+    return decode_strict_json(data,max_bytes=maximum,max_depth=max_depth,max_nodes=max_nodes)
