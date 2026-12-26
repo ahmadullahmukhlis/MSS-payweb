@@ -1,0 +1,63 @@
+import {el,action} from '../../core/dom.js';
+import {unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import {recentConfirmation} from '../../core/services/recent-confirmation.js';
+
+const count=value=>Number.isSafeInteger(value)&&value>=0;
+export function validateRetentionPreview(result,limit){
+ if(!result||!count(result.selected)||result.selected>limit||!count(result.removed)||result.removed>result.selected||!count(result.cutoff)||typeof result.more!=='boolean'||!result.roles||!count(result.roles.admin)||!count(result.roles.member)||result.selected!==result.roles.admin+result.roles.member)throw Error('Invalid invitation retention response');
+ return result;
+}
+export function invitationRetentionPanel(getToken,teamId){
+ const host=el('section');host.hidden=true;host.className='mss-invitation-retention';
+ const status=el('p'),body=el('div');status.setAttribute('role','status');host.append(el('h3','Expired invitation cleanup'),status,body);
+ const recent=recentConfirmation(getToken),base='/api/account/team-retention/'+teamId+'/expired';
+ let generation=0,busy=false,controller=null,limit=100,preview=null;
+ async function call(path,method='GET',data,signal){
+  const token=getToken();if(!token)throw Error('Authentication required');
+  const headers=recent.headers(data,token);
+  if(method!=='GET'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));
+  return unwrapResponse(await fetch(path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ }
+ function lock(value){busy=value;body.inert=value;host.setAttribute('aria-busy',String(value));}
+ async function load(){
+  const epoch=++generation;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  lock(true);
+  try{
+   const [counts,result]=await Promise.all([call(base+'/counts','GET',undefined,signal),call(base+'?limit='+limit,'GET',undefined,signal)]);
+   if(epoch!==generation||!host.isConnected)return;
+   if(!counts||!count(counts.total)||!counts.roles||!count(counts.roles.member)||!count(counts.roles.admin)||counts.total!==counts.roles.member+counts.roles.admin)throw Error('Invalid expired invitation counts');
+   preview=validateRetentionPreview(result,limit);if(preview.removed!==0)throw Error('Invalid preview');
+   host.hidden=false;status.textContent='';render(counts);
+  }catch(error){if(epoch!==generation||signal.aborted||!host.isConnected)return;if(error.status===404){host.hidden=true;return;}host.hidden=false;status.textContent=error.message;body.replaceChildren(action('Retry',load));}
+  finally{if(epoch===generation)lock(false);}
+ }
+ function render(counts){
+  const select=el('select');select.setAttribute('aria-label','Cleanup batch size');
+  for(const value of [25,50,100,250,500]){const option=el('option',String(value));option.value=String(value);select.append(option);}
+  select.value=String(limit);select.onchange=()=>{limit=Number(select.value);load();};
+  const prune=action('Review cleanup',prompt);prune.disabled=preview.selected===0;
+  body.replaceChildren(el('p','Expired: '+counts.total+' · Administrators: '+counts.roles.admin+' · Members: '+counts.roles.member),select,el('p','Up to '+preview.selected+' expired invitations in the next batch.'+(preview.more?' More remain.':'')),prune,action('Refresh preview',load));
+ }
+ async function prompt(){
+  if(busy||!preview?.selected)return;lock(true);recent.clear();const epoch=generation;
+  try{
+   const security=await call('/api/account/status');
+   if(epoch!==generation||!host.isConnected)return;
+   const form=el('mss-form');form.schema=[{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
+   form.setAttribute('submit-label','Confirm cleanup');form.setAttribute('hide-reset','');
+   form.addEventListener('mss-submit',async event=>{
+    if(busy||epoch!==generation)return;lock(true);form.submitting=true;
+    try{await recent.confirm(event.detail);form.values={};if(epoch!==generation||!host.isConnected)return;
+     const result=validateRetentionPreview(await call(base+'/prune','POST',{limit,confirmed:true}),limit);
+     recent.clear();if(host.isConnected){await load();status.textContent='Removed '+result.removed+' expired invitations.'+(result.more?' More expired invitations remain.':'');}
+    }catch(error){recent.clear();form.values={};if(epoch===generation&&host.isConnected)status.textContent=error.message;}
+    finally{form.submitting=false;if(epoch===generation)lock(false);}
+   });
+   body.replaceChildren(el('p','This removes up to '+limit+' expired invitations only. The server checks eligibility again at confirmation.'),form,action('Cancel',()=>{if(!busy){recent.clear();load();}}));
+  }catch(error){if(epoch===generation&&host.isConnected)status.textContent=error.message;}
+  finally{if(epoch===generation)lock(false);}
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){generation++;controller?.abort();recent.clear();body.replaceChildren();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
