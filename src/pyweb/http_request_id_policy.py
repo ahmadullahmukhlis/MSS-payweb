@@ -274,3 +274,17 @@ def request_correlation_inventory(documents):
 def request_correlation_counts(documents):
     from collections import Counter
     return dict(Counter(v['source'] for v in request_correlation_inventory(documents)))
+
+
+def request_correlation_collision_report(documents):
+    """Identify repeated identifiers and distinguish their provenance."""
+    from collections import Counter
+    rows=request_correlation_inventory(documents)
+    grouped={}
+    for row in rows:
+        grouped.setdefault(row["request_id"],[]).append(row["source"])
+    duplicates={identifier:{"count":len(sources),"sources":dict(Counter(sources))}
+                for identifier,sources in grouped.items() if len(sources)>1}
+    return {"total":len(rows),"unique":len(grouped),"duplicates":duplicates,
+            "mixed_source_ids":tuple(identifier for identifier,value in duplicates.items()
+                                     if len(value["sources"])>1)}
