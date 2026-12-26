@@ -10,7 +10,7 @@ from hashlib import sha256
 from hmac import compare_digest
 import json
 import re
-from sqlalchemy import String, LargeBinary, Integer, select, update, func, exists
+from sqlalchemy import String, LargeBinary, Integer, select, update, func, exists, literal, case
 from sqlalchemy.orm import Mapped,mapped_column
 
 from .database import Model
@@ -133,10 +133,66 @@ class InboundMailQueue:
         # boundary treat the shorter representation as the same instant.
         if before.microsecond==0:cutoff=before.astimezone(timezone.utc).isoformat(timespec="seconds")
         t=InboundMailRecord
-        done=exists(select(Job.id).where(Job.id==t.job_id,Job.name==self.handler,Job.state=="done"))
+        done=self._matching_job(t,"done")
         conditions=(t.source==source,t.received<cutoff,func.length(t.raw)>0,done)
         with self.queue.db.transaction() as session:
             ids=tuple(session.scalars(select(t.identity).where(*conditions).order_by(t.identity).limit(limit)))
             if dry_run or not ids:return {"selected":len(ids),"retired":0}
             result=session.execute(update(t).where(t.identity.in_(ids),*conditions).values(raw=b""))
             return {"selected":len(ids),"retired":result.rowcount}
+
+    def _matching_job(self,t,state=None):
+        # Queue.dispatch uses default JSON separators and ensure_ascii=False.
+        # Identity is a lowercase hex digest. Match the exact canonical payload
+        # as well as the numeric ID: SQLite may reuse purged job IDs.
+        payload=literal('{"inbound_mail_id": "')+t.identity+literal('"}')
+        conditions=[Job.id==t.job_id,Job.name==self.handler,Job.payload==payload]
+        if state is not None:conditions.append(Job.state==state)
+        return exists(select(Job.id).where(*conditions))
+
+    def delivery_status(self,source,*,actor,authorize,after=None,limit=100):
+        """Provider-scoped metadata with verified job linkage; no MIME or payload."""
+        self._scope(source,actor,authorize,"inventory")
+        if type(limit) is not int or not 1<=limit<=500 or after is not None and (not isinstance(after,str) or not re.fullmatch(r"[a-f0-9]{64}",after)):
+            raise ValueError("Invalid inbox page")
+        t=InboundMailRecord
+        payload=literal('{"inbound_mail_id": "')+t.identity+literal('"}')
+        job_state=select(Job.state).where(Job.id==t.job_id,Job.name==self.handler,Job.payload==payload).correlate(t).scalar_subquery()
+        conditions=[t.source==source]
+        if after is not None:conditions.append(t.identity>after)
+        with self.queue.db.transaction() as session:
+            rows=session.execute(select(t.identity,t.received,func.length(t.raw),job_state).where(*conditions).order_by(t.identity).limit(limit+1)).all()
+        return {"items":[{"identity":i,"received":stamp,"bytes":size,"retired":size==0,
+                          "state":state or "unlinked"} for i,stamp,size,state in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None}
+
+    def delivery_summary(self,source,*,actor,authorize):
+        self._scope(source,actor,authorize,"inventory")
+        t=InboundMailRecord
+        payload=literal('{"inbound_mail_id": "')+t.identity+literal('"}')
+        state=func.coalesce(Job.state,"unlinked").label("state")
+        stmt=select(state,func.count(),func.coalesce(func.sum(func.length(t.raw)),0),
+                    func.sum(case((func.length(t.raw)==0,1),else_=0))).select_from(t).outerjoin(
+                    Job,(Job.id==t.job_id)&(Job.name==self.handler)&(Job.payload==payload)
+                    ).where(t.source==source).group_by(state)
+        with self.queue.db.transaction() as session:rows=session.execute(stmt).all()
+        return {"total":sum(n for _,n,_,_ in rows),"bytes":sum(size for _,_,size,_ in rows),
+                "retired":sum(n for _,_,_,n in rows),"states":{state:n for state,n,_,_ in rows}}
+
+    def retire_reviewed(self,source,identities,*,before,actor,authorize,dry_run=False):
+        """Retire only explicitly reviewed identities that still meet policy."""
+        self._scope(source,actor,authorize,"retire")
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=500 or any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{64}",i) for i in identities) or len(set(identities))!=len(identities):
+            raise ValueError("Invalid reviewed inventory")
+        if not isinstance(before,datetime) or before.utcoffset() is None or type(dry_run) is not bool:
+            raise ValueError("Invalid retirement policy")
+        cutoff=before.astimezone(timezone.utc).isoformat(timespec="microseconds" if before.microsecond else "seconds")
+        t=InboundMailRecord
+        conditions=(t.source==source,t.identity.in_(tuple(identities)),t.received<cutoff,
+                    func.length(t.raw)>0,self._matching_job(t,"done"))
+        with self.queue.db.transaction() as session:
+            if dry_run:
+                selected=session.scalar(select(func.count()).select_from(t).where(*conditions))
+                return {"requested":len(identities),"selected":selected,"retired":0}
+            result=session.execute(update(t).where(*conditions).values(raw=b""))
+            return {"requested":len(identities),"selected":result.rowcount,"retired":result.rowcount}
