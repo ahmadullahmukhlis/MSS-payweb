@@ -310,3 +310,52 @@ class EloquentModel(Model):
         if not set(values) <= cls._creation_fields():
             raise ValueError("Unfillable model attributes")
         return cls(**values)
+
+    def attributes_to_dict(self, *, include=None):
+        """Serialize mapped columns without triggering deferred database reads."""
+        from sqlalchemy.orm.attributes import NO_VALUE
+        from collections.abc import Sequence
+        state = inspect(self)
+        hidden = set(getattr(self, "__hidden__", ())) | {
+            "password", "password_hash", "digest", "secret"
+        }
+        visible = getattr(self, "__visible__", None)
+        names = tuple(state.mapper.column_attrs.keys())
+        if include is not None:
+            if isinstance(include, (str, bytes)) or not isinstance(include, Sequence):
+                raise ValueError("Expected a sequence of mapped field names")
+            if any(not isinstance(name, str) or name not in names for name in include):
+                raise ValueError("Unknown mapped column")
+        return {
+            name: state.attrs[name].loaded_value
+            for name in names
+            if name not in hidden
+            and (visible is None or name in visible)
+            and (include is None or name in include)
+            and state.attrs[name].loaded_value is not NO_VALUE
+        }
+
+    def to_json(self, *, include=None):
+        """Encode loaded public attributes using explicit JSON-compatible casts."""
+        import json
+        from datetime import date, datetime, time
+        from decimal import Decimal
+        from uuid import UUID
+
+        def encode(value):
+            if isinstance(value, (date, datetime, time)):
+                return value.isoformat()
+            if isinstance(value, (Decimal, UUID)):
+                return str(value)
+            raise TypeError(f"Unsupported JSON attribute type: {type(value).__name__}")
+
+        return json.dumps(self.attributes_to_dict(include=include),
+                          default=encode, allow_nan=False, ensure_ascii=False)
+
+    def get_attributes(self):
+        """Return loaded mapped attributes for internal model inspection."""
+        from sqlalchemy.orm.attributes import NO_VALUE
+        state = inspect(self)
+        return {attr.key: state.attrs[attr.key].loaded_value
+                for attr in state.mapper.column_attrs
+                if state.attrs[attr.key].loaded_value is not NO_VALUE}
