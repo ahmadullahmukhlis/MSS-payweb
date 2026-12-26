@@ -167,3 +167,21 @@ def slot_checkpoint_replay(document,now,handler,save,*,maximum=1000):
     for instant in slot_checkpoint_pending(document,now,maximum=maximum):
         sync_call(handler,instant);document=slot_checkpoint_advance(document,instant);sync_call(save,document)
     return document
+
+
+async def slot_checkpoint_replay_async(document,now,handler,save,*,maximum=1000):
+    """Replay ordered pending slots, advancing only after handler success.
+
+    A failed persistence callback leaves external delivery ambiguous; callers
+    must supply idempotent handlers and durable checkpoint storage.
+    """
+    from inspect import isawaitable
+    if not callable(handler) or not callable(save):raise TypeError("Expected callbacks")
+    for instant in slot_checkpoint_pending(document,now,maximum=maximum):
+        result=handler(instant)
+        if isawaitable(result):await result
+        updated=slot_checkpoint_advance(document,instant)
+        result=save(dict(updated))
+        if isawaitable(result):await result
+        document=updated
+    return document
