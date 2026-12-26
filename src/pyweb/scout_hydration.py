@@ -5,7 +5,7 @@ from .orm_tools import global_predicates,sync_call
 from sqlalchemy.sql.elements import ColumnElement
 from .scout import MeiliEngine
 from .scout_collection_engine import CollectionEngine
-def _search_models_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+def _search_models_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0,filters=(),sort=()):
     if not isinstance(engine,(MeiliEngine,CollectionEngine)) or not isinstance(model,type) or not issubclass(model,Model) or not callable(scope) or not callable(project):raise TypeError("Explicit model scope and projection required")
     if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000:raise ValueError('Invalid search page')
     keys=inspect(model).primary_key
@@ -13,7 +13,11 @@ def _search_models_page(db,engine,model,principal,term,*,scope,project,limit=20,
     pk=getattr(model,inspect(model).get_property_by_column(keys[0]).key)
     predicate=sync_call(scope,principal)
     if not isinstance(predicate,ColumnElement):raise PermissionError("Scope required")
-    hits=engine.search(term,limit=limit,offset=offset,fields=['id'])
+    options={}
+    if filters or sort:
+        if not isinstance(engine,MeiliEngine):raise ValueError("Structured query requires Meilisearch")
+        options={"filters":filters,"sort":sort}
+    hits=engine.search(term,limit=limit,offset=offset,fields=['id'],**options)
     if not isinstance(hits,list) or len(hits)>limit:raise ValueError('Invalid search hit inventory')
     ids=[];seen=set()
     for hit in hits:
@@ -53,9 +57,9 @@ def hydration_projection_order(identities,rows,project):
     if not isinstance(identities,(tuple,list)) or len(identities)>100 or len(set(identities))!=len(identities) or any(type(i) is not int or i<=0 for i in identities):raise ValueError('Invalid identities')
     return [sync_call(project,rows[i]) for i in identities if i in rows]
 
-def hydration_search_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0):
+def hydration_search_page(db,engine,model,principal,term,*,scope,project,limit=20,offset=0,filters=(),sort=()):
     options=hydration_page_policy(limit,offset)
-    rows,has_more=_search_models_page(db,engine,model,principal,term,scope=scope,project=project,**options)
+    rows,has_more=_search_models_page(db,engine,model,principal,term,scope=scope,project=project,filters=filters,sort=sort,**options)
     return {'data':rows,'offset':offset,'limit':limit,'returned':len(rows),'next_offset':offset+limit if has_more and offset+limit<=10000 else None}
 
 def hydration_search_pages(db,engine,model,principal,term,*,scope,project,limit=20,offset=0,max_pages=5):
