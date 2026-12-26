@@ -66,7 +66,7 @@ def install_personal_access(app,auth,*,allowed,authorize,guards=None,prefix="/ap
 import os
 from importlib import import_module
 
-def install_personal_tokens(app,auth,*,abilities,authorize,prefix="/api"):
+def install_personal_tokens(app,auth,*,abilities,authorize,prefix="/api",lifecycle=False,guards=None):
     if not callable(getattr(auth,"recent_user",None)):
         raise RuntimeError("Install Fortify recent authentication before personal tokens")
     if not callable(authorize):raise TypeError("Explicit authorization callback required")
@@ -74,13 +74,15 @@ def install_personal_tokens(app,auth,*,abilities,authorize,prefix="/api"):
         raise ValueError("Explicit ability catalog required")
     if not isinstance(prefix,str) or not re.fullmatch(r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix):
         raise ValueError("Invalid API prefix")
+    if type(lifecycle) is not bool:raise ValueError("Invalid lifecycle configuration")
     existing=getattr(app.state,"mss_personal_tokens",None)
     if existing is not None:
         if getattr(existing,"_installed_auth",None) is not auth:raise RuntimeError("Personal tokens already installed for a different authentication service")
         return existing
-    registry=install_personal_access(app,auth,allowed=abilities,authorize=authorize,prefix=prefix,lifecycle=False)
+    registry=install_personal_access(app,auth,allowed=abilities,authorize=authorize,prefix=prefix,lifecycle=lifecycle,guards=guards)
     service=registry.service
     service._installed_auth=auth
+    service._installed_lifecycle=lifecycle
     app.state.mss_personal_tokens=service
     return service
 
@@ -90,8 +92,14 @@ def install_personal_tokens_from_env(app,auth):
         raise ValueError("PYWEB_PERSONAL_TOKENS must be true or false")
     if value=="false":
         return None
-    if getattr(app.state,"mss_personal_tokens",None) is not None:
-        return app.state.mss_personal_tokens
+    lifecycle=os.getenv("PYWEB_PERSONAL_TOKEN_LIFECYCLE","false").lower()
+    if lifecycle not in ("true","false"):raise ValueError("Invalid personal token lifecycle setting")
+    existing=getattr(app.state,"mss_personal_tokens",None)
+    if existing is not None:
+        if getattr(existing,"_installed_auth",None) is not auth:raise RuntimeError("Personal tokens already installed for a different authentication service")
+        if getattr(existing,"_installed_lifecycle",False)!=(lifecycle=="true"):
+            raise ValueError("Personal token lifecycle cannot change after installation")
+        return existing
     abilities=[part.strip() for part in os.getenv("PYWEB_PERSONAL_TOKEN_ABILITIES","").split(",")]
     if not all(abilities) or len(abilities)!=len(set(abilities)):
         raise ValueError("Configure distinct personal token abilities")
@@ -100,4 +108,4 @@ def install_personal_tokens_from_env(app,auth):
         raise ValueError("Configure application policy as app.module:function")
     module,name=policy.split(":")
     authorize=getattr(import_module(module),name)
-    return install_personal_tokens(app,auth,abilities=abilities,authorize=authorize)
+    return install_personal_tokens(app,auth,abilities=abilities,authorize=authorize,lifecycle=lifecycle=="true")
