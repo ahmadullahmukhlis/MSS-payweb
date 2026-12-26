@@ -215,3 +215,16 @@ def attempt_budget_authorized(histories,now,policy,dispatch,*,actor,authorize,li
     from .orm_tools import sync_call
     if actor is None or not callable(authorize):raise PermissionError("Retry denied")
     return {k:attempt_budget_dispatch(histories[k],now,policy,lambda n:sync_call(dispatch,k,n)) for k in attempt_budget_due(histories,now,policy,limit=limit) if sync_call(authorize,actor,k) is True}
+
+
+async def async_attempt_budget_dispatch(attempts,now,policy,dispatch):
+    """Run an awaitable dispatch only for a currently admitted retry."""
+    from inspect import isawaitable
+    if not callable(dispatch):
+        raise TypeError("Expected dispatch callback")
+    row=attempt_budget_plan(attempts,now,policy)
+    if row["state"]!="ready":
+        return {**row,"dispatched":False}
+    result=dispatch(row["next_attempt"])
+    if isawaitable(result):result=await result
+    return {**row,"dispatched":True,"result":result}
