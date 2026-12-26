@@ -2019,6 +2019,51 @@ class EloquentModel(Model):
         return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
 
     @classmethod
+    def distinct_projection(cls, fields, *, session=None):
+        from .orm_query_distinct_values import distinct_projection
+        return distinct_projection(cls.query(session), fields)
+
+    @classmethod
+    def distinct_scoped_statement(cls, fields, *, session=None):
+        from .orm_query_distinct_values import distinct_scoped_statement
+        return distinct_scoped_statement(cls.query(session), fields)
+
+    @classmethod
+    def distinct_scoped_records(cls, fields, *, maximum=1000, session=None):
+        from .orm_query_distinct_values import distinct_scoped_records
+        return distinct_scoped_records(cls.query(session), fields, maximum=maximum)
+
+    @classmethod
+    def distinct_scoped_count(cls, fields, *, session=None):
+        from .orm_query_distinct_values import distinct_scoped_count
+        return distinct_scoped_count(cls.query(session), fields)
+
+    @classmethod
+    def distinct_nonnull_records(cls, fields, *, maximum=1000, session=None):
+        from .orm_query_distinct_values import distinct_nonnull_records
+        return distinct_nonnull_records(cls.query(session), fields, maximum=maximum)
+
+    @classmethod
+    def distinct_require_cardinality(cls, fields, maximum, *, session=None):
+        from .orm_query_distinct_values import distinct_require_cardinality
+        return distinct_require_cardinality(cls.query(session), fields, maximum)
+
+    @classmethod
+    def distinct_scoped_authorized(cls, fields, *, actor, authorize, session=None, **options):
+        from .orm_query_distinct_values import distinct_scoped_authorized
+        return distinct_scoped_authorized(cls.query(session), fields, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def distinct_scoped_report(cls, fields, *, session=None, **options):
+        from .orm_query_distinct_values import distinct_scoped_report
+        return distinct_scoped_report(cls.query(session), fields, **options)
+
+    @classmethod
+    def distinct_scoped_page(cls, fields, *, page=1, per_page=50, nulls_first=False, session=None):
+        from .orm_query_distinct_values import distinct_scoped_page
+        return distinct_scoped_page(cls.query(session), fields, page=page, per_page=per_page, nulls_first=nulls_first)
+
+    @classmethod
     def distinct_count_by(cls, fields, *, include_null=False, session=None):
         from .orm_query_distinct_count import distinct_count_by
         return distinct_count_by(cls.query(session), fields, include_null=include_null)
