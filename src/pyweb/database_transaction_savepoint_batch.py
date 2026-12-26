@@ -1,6 +1,8 @@
 from sqlalchemy.exc import IntegrityError
+from .orm_tools import savepoint,sync_call
 
 def process_batch(session,items,handler,*,limit=100):
+    if not callable(handler):raise TypeError('Expected handler')
     if not session.in_transaction():raise RuntimeError("Active transaction required")
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
     prepared=[]
@@ -11,8 +13,8 @@ def process_batch(session,items,handler,*,limit=100):
     results=[]
     for index,item in enumerate(prepared):
         try:
-            with session.begin_nested():
-                handler(session,item)
+            with savepoint(session):
+                sync_call(handler,session,item)
                 session.flush()
         except IntegrityError:results.append({"index":index,"accepted":False})
         else:results.append({"index":index,"accepted":True})
@@ -51,7 +53,7 @@ def process_strict_batch(session,items,handler,*,limit=100):
     if not session.in_transaction():raise RuntimeError("Active transaction required")
     if not callable(handler):raise TypeError("Handler required")
     session.flush()
-    with session.begin_nested():
+    with savepoint(session):
         return require_all_accepted(process_batch(session,items,handler,limit=limit))
 
 def retry_rejected_batch(session,items,results,handler,*,limit=100):
@@ -108,7 +110,7 @@ def process_ratio_batch(session,items,handler,minimum,*,limit=100):
     if not session.in_transaction(): raise RuntimeError("Active transaction required")
     if not callable(handler): raise TypeError("Expected handler")
     session.flush()
-    with session.begin_nested(): return batch_require_ratio(process_batch(session,items,handler,limit=limit),minimum)
+    with savepoint(session): return batch_require_ratio(process_batch(session,items,handler,limit=limit),minimum)
 
 def batch_result_documents(results):
     return tuple({"index":r["index"],"accepted":r["accepted"]} for r in validate_results(results))
@@ -130,7 +132,7 @@ def process_budgeted_batch(session,items,handler,*,maximum_rejections,limit=100)
     batch_validate_rejection_budget(maximum_rejections)
     if not session.in_transaction() or not callable(handler): raise ValueError('Active transaction and handler required')
     session.flush()
-    with session.begin_nested(): return batch_require_rejection_budget(process_batch(session,items,lambda s,v:sync_call(handler,s,v),limit=limit),maximum_rejections)
+    with savepoint(session): return batch_require_rejection_budget(process_batch(session,items,lambda s,v:sync_call(handler,s,v),limit=limit),maximum_rejections)
 
 def batch_result_transition(previous,current):
     a,b=map(validate_results,(previous,current))
