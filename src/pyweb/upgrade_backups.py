@@ -163,17 +163,22 @@ def _snapshot_inventory(path):
 def complete_backup(path):
     import json
     path=Path(path)
-    if path.is_symlink() or not path.is_dir():raise ValueError("Invalid snapshot directory")
+    if _redirected(path) or not path.is_dir():raise ValueError("Invalid snapshot directory")
     marker=path/".mss-complete"
-    if marker.exists() or marker.is_symlink():raise ValueError("Snapshot already completed")
-    inventory=_snapshot_inventory(path)
+    if _redirected(marker) or marker.exists():raise ValueError("Snapshot already completed")
+    manifest=path/MANIFEST
+    if _redirected(manifest) or manifest.exists():raise ValueError("Snapshot manifest already exists")
     import os
+    identity=path.lstat()
+    inventory=_snapshot_inventory(path)
+    if _redirected(path) or not os.path.samestat(identity,path.lstat()):raise ValueError("Snapshot directory identity changed")
     payload=json.dumps({"version":1,"files":inventory},sort_keys=True).encode("utf-8")
     if len(payload)>16*1024*1024:raise ValueError("Snapshot manifest exceeds size limit")
-    with (path/MANIFEST).open("xb") as stream:
+    with manifest.open("xb") as stream:
         stream.write(payload)
         stream.flush()
         os.fsync(stream.fileno())
+    if _redirected(path) or not os.path.samestat(identity,path.lstat()):raise ValueError("Snapshot directory identity changed")
     with marker.open("xb") as stream:
         stream.write(b"1\n")
         stream.flush()
