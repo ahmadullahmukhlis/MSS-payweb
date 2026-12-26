@@ -59,7 +59,9 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
 
     def deliver(email, token):
         # Fragment keeps the reset secret out of HTTP request URLs and access logs.
-        link = url + "#" + urlencode({"invitation" if purpose=="team-invitation" else "token": token})
+        fragment={"invitation":token} if purpose=="team-invitation" else {"token":token}
+        if purpose=="verify-email":fragment["action"]="verify-email"
+        link = url + "#" + urlencode(fragment)
         if purpose=="team-invitation":
             link += "\n\nInvitation token: " + token
         message = EmailMessage()

@@ -1,5 +1,14 @@
 "use strict";
 const form=document.querySelector("#account-form"), status=document.querySelector("#status");
+const fragment=new URLSearchParams(location.hash.slice(1));
+if(fragment.has('token')||fragment.has('action')){
+  const token=fragment.get('token'),kind=fragment.get('action');
+  const expected=form.dataset.kind==='verify'?'verify-email':form.dataset.kind==='reset'?'reset-password':null;
+  const field=form.elements.namedItem('token');
+  history.replaceState(null,'',location.pathname+location.search);
+  if(expected&&field&&fragment.getAll('token').length===1&&fragment.getAll('action').length<=1&&[...fragment.keys()].every(key=>['action','token'].includes(key))&&(!kind||kind===expected)&&typeof token==='string'&&/^[A-Za-z0-9_-]{43}$/.test(token))field.value=token;
+  else status.textContent='Invalid or incomplete account action link.';
+}
 form.addEventListener("submit",async event=>{
   event.preventDefault();
   const data=Object.fromEntries(new FormData(form));
