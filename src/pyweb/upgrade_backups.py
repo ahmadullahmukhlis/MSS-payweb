@@ -193,10 +193,12 @@ def verify_snapshot(path):
             result[key]=value
         return result
     try:
-        expected=json.loads(manifest.read_text(encoding="utf-8"),object_pairs_hook=unique_pairs)
+        with manifest.open("rb") as stream:payload=stream.read(16*1024*1024+1)
+        if len(payload)>16*1024*1024:raise ValueError("Snapshot manifest exceeds size limit")
+        expected=json.loads(payload.decode("utf-8"),object_pairs_hook=unique_pairs)
     except (ValueError,UnicodeError,RecursionError):
         raise ValueError("Invalid snapshot manifest") from None
-    if not isinstance(expected,dict) or type(expected.get("version")) is not int or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
+    if not isinstance(expected,dict) or set(expected)!={"version","files"} or type(expected.get("version")) is not int or expected.get("version")!=1 or not isinstance(expected.get("files"),dict):
         raise ValueError("Unsupported snapshot manifest")
     for name,record in expected["files"].items():
         if not isinstance(record,dict) or set(record)!={"sha256","size"}:
