@@ -118,3 +118,26 @@ def encoding_admit_response(header,representations,*,media_type='application/oct
 def encoding_cache_key(header,available):
     name=encoding_negotiate(header,available)
     return None if name is None else name.lower()
+
+
+def encoding_smallest_representation(header, representations, *, maximum_bytes=10485760, vary=""):
+    """Prefer highest client quality, then smallest encoded representation."""
+    if type(maximum_bytes) is not int or not 0 <= maximum_bytes <= 1073741824:
+        raise ValueError("Invalid representation budget")
+    if not isinstance(representations,dict):
+        raise ValueError("Expected binary representations")
+    names=encoding_available(representations.keys())
+    if any(not isinstance(value,bytes) for value in representations.values()):
+        raise ValueError("Expected binary representations")
+    if not isinstance(vary,str) or len(vary)>8192 or any(ord(c)<32 or ord(c)==127 for c in vary):
+        raise ValueError("Invalid Vary header")
+    ranked=[(name,q) for name,q in encoding_preferences(header,names)
+            if q>0 and len(representations[name])<=maximum_bytes]
+    if not ranked:
+        return None
+    name,q=min(ranked,key=lambda row:(-row[1],len(representations[row[0]])))
+    body=representations[name]
+    headers={"Vary":encoding_vary(vary),"Content-Length":str(len(body))}
+    if name.lower()!="identity":
+        headers["Content-Encoding"]=name.lower()
+    return {"encoding":name,"body":body,"headers":headers,"quality":q}
