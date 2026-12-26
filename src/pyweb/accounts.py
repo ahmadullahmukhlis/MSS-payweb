@@ -43,8 +43,13 @@ class Accounts:
         return row
     def issue(self,user_id,purpose,ttl=900):
         if purpose not in ('verify-email','reset-password','mfa-enroll'): raise ValueError('Invalid action')
-        raw=secrets.token_urlsafe(32)
-        with self.db.transaction() as s: s.add(AccountAction(digest=digest(raw),user_id=user_id,purpose=purpose,expires=int(time.time())+ttl))
+        from .auth import User
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid account")
+        if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
+                raise ValueError("Unknown account")
+            _,raw=self._issue_locked(s,s.get(User,user_id),purpose,ttl)
         return raw
     def _issue_locked(self,s,account,purpose,ttl):
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
@@ -79,6 +84,9 @@ class Accounts:
 
     def consume(self,s,raw,purpose):
         from .auth import User
+        import re
+        if purpose not in ('verify-email','reset-password','mfa-enroll') or not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
+            raise ValueError("Invalid or expired action")
         key=digest(raw)
         owner=select(AccountAction.user_id).where(AccountAction.digest==key,AccountAction.purpose==purpose,
                                                     AccountAction.expires>int(time.time())).scalar_subquery()
@@ -171,7 +179,20 @@ class Accounts:
         if type(user_id) is not int or not 1<=user_id<2**63 or purpose is not None and purpose not in ('verify-email','reset-password','mfa-enroll'): raise ValueError('Invalid action selection')
         stmt=delete(AccountAction).where(AccountAction.user_id==user_id)
         if purpose is not None: stmt=stmt.where(AccountAction.purpose==purpose)
-        with self.db.transaction() as s: return s.execute(stmt).rowcount
+        from .auth import User
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
+            return s.execute(stmt).rowcount
+
+    def revoke_action_token(self,user_id,purpose,raw):
+        """Revoke only the selected token, without exposing its digest."""
+        from .auth import User
+        import re
+        if type(user_id) is not int or not 1<=user_id<2**63 or purpose not in ('verify-email','reset-password','mfa-enroll') or not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
+            raise ValueError("Invalid action selection")
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return False
+            return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.digest==digest(raw))).rowcount==1
 
     def action_expirations(self,user_id,purpose,*,limit=100):
         from sqlalchemy import select
@@ -189,7 +210,9 @@ class Accounts:
 
     def prune_account_actions(self,user_id):
         if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
+        from .auth import User
         with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
             return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.expires<=int(time.time()))).rowcount
 
     def account_security_report(self,user_id):
