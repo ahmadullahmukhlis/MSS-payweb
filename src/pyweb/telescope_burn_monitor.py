@@ -108,3 +108,26 @@ class RouteBurnMonitor:
             except ValueError:raise HTTPException(422,"Invalid burn report selection",headers=private) from None
             return JSONResponse(result,headers=private)
         return router
+
+
+def burn_report_transitions(before,after):
+    """Classify state changes without treating insufficient data as recovery."""
+    def states(report):
+        if not isinstance(report,dict) or not isinstance(report.get("routes"),dict) or not 1<=len(report["routes"])<=100 or type(report.get("end")) is not int or report["end"]<0 or type(report.get("target_basis_points")) is not int or not 1<=report["target_basis_points"]<10000:
+            raise ValueError("Invalid burn report")
+        result={}
+        for route,policies in report["routes"].items():
+            if not isinstance(route,str) or not route.startswith("/") or not isinstance(policies,dict) or not 1<=len(policies)<=8:
+                raise ValueError("Invalid policy inventory")
+            for key,row in policies.items():
+                if not isinstance(key,str) or not isinstance(row,dict) or row.get("state") not in ("normal","breached","insufficient-data"):
+                    raise ValueError("Invalid burn state")
+                result[(route,key)]=row["state"]
+        return result
+    a,b=states(before),states(after)
+    if a.keys()!=b.keys() or before["target_basis_points"]!=after["target_basis_points"] or before["end"]>=after["end"]:
+        raise ValueError("Incompatible burn reports")
+    return {"new":tuple(k for k in b if b[k]=="breached" and a[k]!="breached"),
+            "resolved":tuple(k for k in b if b[k]=="normal" and a[k]=="breached"),
+            "continuing":tuple(k for k in b if b[k]==a[k]=="breached"),
+            "insufficient":tuple(k for k in b if b[k]=="insufficient-data")}
