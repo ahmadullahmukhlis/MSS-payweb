@@ -89,3 +89,23 @@ def test_reparse_attribute_detection(monkeypatch,tmp_path):
     import pyweb.upgrade_backups as backups
     monkeypatch.setattr(Path,"lstat",lambda self:SimpleNamespace(st_mode=stat.S_IFDIR,st_file_attributes=0x400))
     assert backups._redirected(tmp_path)
+
+
+def test_listing_does_not_mark_invalid_completion_as_complete(tmp_path):
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    (snapshot/".mss-complete").write_bytes(b"invalid")
+    assert backups.list_backups(tmp_path,"backend")[0]["completed"] is False
+    assert backups.prune_backups(tmp_path,kind="backend",apply=True)==[]
+    assert snapshot.exists()
+
+def test_listing_does_not_follow_redirected_completion_marker(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups as backups
+    snapshot=backups.create_backup(tmp_path,"backend")
+    backups.complete_backup(snapshot)
+    marker=snapshot/".mss-complete"
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==marker or original(path))
+    assert backups.list_backups(tmp_path,"backend")[0]["completed"] is False
+    assert backups.prune_backups(tmp_path,kind="backend",apply=True)==[]
