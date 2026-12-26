@@ -22,11 +22,15 @@ def resend_user_identity(user):
     return user["id"]
 
 def resend_rate_key(uid):
-    if type(uid) is not int or uid<1:raise ValueError("Invalid identity")
+    if type(uid) is not int or not 1<=uid<2**63:raise ValueError("Invalid identity")
     return "verification-resend:"+str(uid)
 
 def resend_rate_require(auth,uid):
-    if not auth.limiter.allow(resend_rate_key(uid)):raise HTTPException(429,"Too many attempts",headers={"Cache-Control":"no-store"})
+    from .orm_tools import sync_call
+    key=resend_rate_key(uid)
+    try:allowed=sync_call(auth.limiter.allow,key)
+    except Exception:raise HTTPException(503,"Verification unavailable",headers={"Cache-Control":"no-store"}) from None
+    if allowed is not True:raise HTTPException(429,"Too many attempts",headers={"Cache-Control":"no-store"})
     return uid
 
 def resend_account_status(auth,uid):
