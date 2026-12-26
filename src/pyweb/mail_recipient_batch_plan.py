@@ -222,3 +222,28 @@ async def recipient_async_dispatch_batches(recipients,*,authorize,dispatch,size=
         if on_checkpoint is not None:
             await invoke(on_checkpoint,dict(state))
     return {"results":tuple(results),"checkpoint":dict(state)}
+
+
+def recipient_dispatch_batches(recipients,*,authorize,dispatch,size=50,maximum=10000,
+                               checkpoint=None,on_checkpoint=None):
+    """Authorize all pending recipients and checkpoint successful batch callbacks.
+
+    Checkpoints track callback returns, not SMTP delivery guarantees.
+    """
+    from .orm_tools import sync_call
+    if not callable(authorize) or not callable(dispatch) or on_checkpoint is not None and not callable(on_checkpoint):
+        raise TypeError("Expected recipient dispatch policy")
+    rows=recipient_inventory(recipients,maximum=maximum)
+    state=recipient_checkpoint(rows,maximum=maximum) if checkpoint is None else recipient_validate_checkpoint(rows,checkpoint,maximum=maximum)
+    batches=recipient_batch_resume(rows,state["offset"],size=size,maximum=maximum)
+    for batch in batches:
+        for address in batch:
+            decision=sync_call(authorize,address)
+            if type(decision) is not bool:raise TypeError("Expected boolean authorization")
+            if not decision:raise PermissionError("Recipient denied")
+    results=[]
+    for batch in batches:
+        results.append(sync_call(dispatch,batch))
+        state=recipient_checkpoint_advance(rows,state,len(batch),maximum=maximum)
+        if on_checkpoint is not None:sync_call(on_checkpoint,dict(state))
+    return {"results":tuple(results),"checkpoint":dict(state)}
