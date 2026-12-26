@@ -2,7 +2,7 @@
 from typing import Annotated
 from fastapi import APIRouter,HTTPException,Request
 from pydantic import BaseModel,ConfigDict,Field
-from .fortify import AccountRoute
+from .strict_account_json_route import strict_account_json_route
 from .session_flash import SessionFlash
 
 Name=Annotated[str,Field(min_length=1,max_length=80,pattern=r"^[A-Za-z_][A-Za-z0-9_.-]*$")]
@@ -17,8 +17,9 @@ class FlashForget(FlashSelection):
 def public_flash_router(service,*,public_keys):
     if not isinstance(service,SessionFlash):raise TypeError("Expected session flash service")
     keys=service._selection(public_keys)
+    if any(key in ('__proto__','constructor','prototype') for key in keys):raise ValueError('Unsafe public flash key')
     allowed=frozenset(keys)
-    router=APIRouter(prefix="/account/flash",route_class=AccountRoute)
+    router=APIRouter(prefix="/account/flash",route_class=strict_account_json_route(max_bytes=8192,max_depth=4,max_nodes=100))
 
     def select(data):
         if len(set(data.names))!=len(data.names):raise HTTPException(422,"Duplicate flash selection")
