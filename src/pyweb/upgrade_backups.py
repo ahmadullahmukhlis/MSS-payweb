@@ -237,12 +237,12 @@ def configure_editor_exclusions(root,*,apply=False):
 
 
 @serialize_apply
-def restore_backup(root,kind,name,*,apply=False):
+def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
     """Restore saved files only, never remove files or reverse database migrations."""
     import ast
     from shutil import copy2
     from tempfile import NamedTemporaryFile
-    if type(apply) is not bool:raise ValueError("Invalid restore mode")
+    if type(apply) is not bool or type(allow_conflicts) is not bool:raise ValueError("Invalid restore mode")
     root=Path(root).resolve(strict=True)
     directory=backup_directory(root,kind)
     if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
@@ -267,6 +267,12 @@ def restore_backup(root,kind,name,*,apply=False):
             if part.is_symlink():raise ValueError("Refusing symlinked restore path")
         if not path.resolve().is_relative_to(base.resolve()):raise ValueError("Restore path escapes project")
         if path.exists() and not path.is_file():raise ValueError("Expected regular restore file")
+    import hashlib
+    changes={}
+    for row in backup_changes(root,kind,snapshot.name):
+        if row["path"] in changes:raise ValueError("Duplicate change path")
+        changes[row["path"]]=row
+    conflicts=[]
     plan=[]
     for source in sorted(snapshot.rglob("*")):
         if source.is_symlink():raise ValueError("Refusing symlinked snapshot content")
@@ -285,8 +291,20 @@ def restore_backup(root,kind,name,*,apply=False):
         checked(destination,root)
         # Restore is deliberately non-destructive; missing targets need manual review.
         if not destination.is_file():raise ValueError("Missing live file: "+name)
-        if source.read_bytes()!=destination.read_bytes():plan.append((name,source,destination))
-    result={"changed":[name for name,_,_ in plan],"backup":None,"integrity":integrity["status"]}
+        saved=source.read_bytes()
+        live=destination.read_bytes()
+        row=changes.get(destination.relative_to(root).as_posix())
+        if row is not None:
+            if row["operation"]!="replace" or hashlib.sha256(saved).hexdigest()!=row["before_sha256"]:
+                raise ValueError("Snapshot does not match change inventory: "+name)
+            if live!=saved and hashlib.sha256(live).hexdigest()!=row["after_sha256"]:
+                conflicts.append(name)
+        elif changes and live!=saved:
+            conflicts.append(name)
+        if saved!=live:plan.append((name,source,destination))
+    result={"changed":[name for name,_,_ in plan],"backup":None,"integrity":integrity["status"],"conflicts":conflicts,"has_change_inventory":bool(changes)}
+    if apply and conflicts and not allow_conflicts:
+        raise ValueError("Restore conflicts with newer edits: "+", ".join(conflicts)+"; review preview before using --allow-conflicts")
     if not apply or not plan:return result
     safety=create_backup(root,kind)
     result["backup"]=str(safety)
@@ -294,6 +312,7 @@ def restore_backup(root,kind,name,*,apply=False):
         saved=safety/name
         saved.parent.mkdir(parents=True,exist_ok=True)
         copy2(destination,saved)
+    record_upgrade_changes(safety,root,{destination:source.read_bytes() for _,source,destination in plan})
     complete_backup(safety)
     def replace(source,destination):
         checked(destination,root)
