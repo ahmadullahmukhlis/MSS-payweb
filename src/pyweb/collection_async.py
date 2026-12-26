@@ -825,6 +825,26 @@ class AsyncCollection:
                     yield item
         return AsyncCollection(generate())
 
+
+    async def reduce_by(self,key,callback,initial,*,maximum=10000,maximum_groups=1000):
+        """Reduce each group independently without retaining its input rows."""
+        from copy import deepcopy
+        if not callable(key) or not callable(callback):raise TypeError("Expected callbacks")
+        _limit(maximum,1000000)
+        _limit(maximum_groups,10000)
+        groups={}
+        async with aclosing(aiter(self)) as rows:
+            count=0
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection budget exceeded")
+                name=await _call(key,item)
+                if name not in groups:
+                    if len(groups)>=maximum_groups:raise ValueError("Group budget exceeded")
+                    groups[name]=deepcopy(initial)
+                groups[name]=await _call(callback,groups[name],item)
+        return groups
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
