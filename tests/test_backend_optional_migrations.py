@@ -21,8 +21,8 @@ def test_preview_no_writes(setup):
 
 def test_apply_exact_templates(setup):
     root,folder,templates=setup
-    result=install_optional_migrations(root,["experiments","redis-outbox","profile-photos"],apply=True)
-    assert len(result["changed"])==3
+    result=install_optional_migrations(root,list(MIGRATIONS),apply=True)
+    assert len(result["changed"])==len(MIGRATIONS)
     for filename in MIGRATIONS.values():
         assert (folder/filename).read_bytes()==templates.joinpath(filename+".tmpl").read_bytes()
 
@@ -113,3 +113,31 @@ def test_profile_photo_cli(setup,monkeypatch):
     main(["backend:install-migrations","profile-photos","redis-outbox","--apply"])
     assert (folder/MIGRATIONS["profile-photos"]).is_file()
     assert (folder/MIGRATIONS["redis-outbox"]).is_file()
+
+@pytest.mark.parametrize("first,second",[("authorization","scoped-features"),("scoped-features","authorization")])
+def test_authorization_schema_coexists(setup,first,second):
+    root,folder,templates=setup
+    install_optional_migrations(root,[first],apply=True)
+    result=install_optional_migrations(root,[second])
+    assert result["changed"]==["database/migrations/"+MIGRATIONS[second]]
+    assert not (folder/MIGRATIONS[second]).exists()
+    install_optional_migrations(root,[second],apply=True)
+    assert len(install_optional_migrations(root,[first,second])["unchanged"])==2
+    for feature in (first,second):
+        name=MIGRATIONS[feature]
+        assert (folder/name).read_bytes()==templates.joinpath(name+".tmpl").read_bytes()
+
+def test_authorization_custom_sibling_rejected(setup):
+    root,folder,_=setup
+    (folder/MIGRATIONS["scoped-features"]).write_text("# custom")
+    with pytest.raises(ValueError,match="collision"):
+        install_optional_migrations(root,["authorization"],apply=True)
+    assert not (folder/MIGRATIONS["authorization"]).exists()
+
+def test_authorization_cli(setup,monkeypatch):
+    from pyweb.cli import main
+    root,folder,_=setup;monkeypatch.chdir(root)
+    main(["backend:install-migrations","authorization"])
+    assert not (folder/MIGRATIONS["authorization"]).exists()
+    main(["backend:install-migrations","authorization","--apply"])
+    assert (folder/MIGRATIONS["authorization"]).is_file()

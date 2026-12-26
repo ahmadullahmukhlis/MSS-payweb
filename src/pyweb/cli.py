@@ -119,7 +119,7 @@ def main(argv=None):
     p.add_argument('--profile-photos',action='store_true',help='Install opt-in profile photo integration and migration')
     p.add_argument('--personal-tokens',action='store_true',help='Install opt-in personal token policy integration')
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
-    p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features'))
+    p.add_argument('features',nargs='+',choices=('redis-outbox','experiments','profile-photos','scoped-features','authorization'))
     p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
