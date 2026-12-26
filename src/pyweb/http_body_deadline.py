@@ -60,12 +60,15 @@ async def intake_admission(scope,receive,policy):
     except ValueError:return None,intake_response(400)
     return body,None
 
-def body_deadline_middleware(app,*,routes=None,default=None):
+def body_deadline_middleware(app,*,routes=None,default=None,ceiling=None):
     if not callable(app):raise TypeError('ASGI app required')
     policies=intake_routes({} if routes is None else routes)
     if default is not None and (not isinstance(default,dict) or not default.keys()<={"max_bytes","max_messages","seconds"}):
         raise ValueError("Invalid default intake policy")
     fallback=intake_policy(**({} if default is None else default))
+    if ceiling is not None:
+        fallback=intake_restrict(fallback,ceiling)
+        policies={key:intake_restrict(value,ceiling) for key,value in policies.items()}
     async def middleware(scope,receive,send):
         if scope['type']!='http':return await app(scope,receive,send)
         body,error=await intake_admission(scope,receive,select_intake_policy(scope,policies,fallback))
@@ -79,3 +82,12 @@ def install_body_deadline(app,**policy):
     # The wrapper is a Starlette-compatible middleware factory.
     app.add_middleware(body_deadline_middleware,**policy)
     return app
+
+
+def intake_restrict(policy,ceiling):
+    """Clamp all three intake dimensions to a validated global ceiling."""
+    for value in (policy,ceiling):
+        if not isinstance(value,dict) or set(value)!={"max_bytes","max_messages","seconds"}:
+            raise ValueError("Expected complete intake policy")
+    a,b=intake_policy(**policy),intake_policy(**ceiling)
+    return {key:min(a[key],b[key]) for key in a}
