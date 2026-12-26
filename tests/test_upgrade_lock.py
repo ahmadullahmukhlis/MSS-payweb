@@ -96,3 +96,43 @@ def test_stale_context_cannot_bypass_new_lock(tmp_path):
             assert result.returncode!=0
             assert "Another upgrade or backup operation" in result.stderr
     context.run(attempt)
+
+
+def test_lock_rejects_directory(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    (directory/"upgrade.lock").mkdir()
+    with pytest.raises(ValueError,match="file type"):
+        with upgrade_lock(tmp_path):pass
+
+def test_lock_rejects_hardlink(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    target=tmp_path/"original"
+    target.write_bytes(b"untouched")
+    try:os.link(target,directory/"upgrade.lock")
+    except (OSError,NotImplementedError):pytest.skip("Hard links unavailable")
+    with pytest.raises(ValueError,match="hard-linked"):
+        with upgrade_lock(tmp_path):pass
+    assert target.read_bytes()==b"untouched"
+
+@pytest.mark.skipif(not hasattr(os,"mkfifo"),reason="FIFO unavailable")
+def test_lock_rejects_fifo(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    os.mkfifo(directory/"upgrade.lock")
+    with pytest.raises(ValueError,match="file type"):
+        with upgrade_lock(tmp_path):pass
+
+@pytest.mark.skipif(os.name=="nt",reason="Windows may prevent renaming open files")
+def test_replaced_lock_identity_rejected(tmp_path,monkeypatch):
+    from pyweb import upgrade_lock as lock_module
+    original=lock_module._ignore_lock
+    def replace(directory):
+        path=directory/"upgrade.lock"
+        path.rename(directory/"old.lock")
+        path.write_bytes(b"replacement")
+        original(directory)
+    monkeypatch.setattr(lock_module,"_ignore_lock",replace)
+    with pytest.raises(ValueError,match="identity changed"):
+        with upgrade_lock(tmp_path):pytest.fail("Must not enter operation")
