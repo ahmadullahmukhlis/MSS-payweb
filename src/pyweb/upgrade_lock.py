@@ -5,8 +5,16 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from contextvars import ContextVar
+import asyncio
+import threading
 
-_held=ContextVar("pyweb_upgrade_locks",default=frozenset())
+_held=ContextVar("pyweb_upgrade_locks",default=())
+
+
+def _owner():
+    try:task=asyncio.current_task()
+    except RuntimeError:task=None
+    return os.getpid(),threading.current_thread(),task
 
 def _ignore_lock(directory):
     """Preserve project ignore rules and append a narrowly scoped runtime rule."""
@@ -27,7 +35,8 @@ def _ignore_lock(directory):
 @contextmanager
 def upgrade_lock(root):
     root=Path(root).resolve(strict=True)
-    if root in _held.get():
+    owner=_owner()
+    if any(entry[0]==root and entry[1]==owner and entry[2][0] for entry in _held.get()):
         yield
         return
     directory=root/".mss"
@@ -38,6 +47,7 @@ def upgrade_lock(root):
     fd=os.open(path,os.O_RDWR|os.O_CREAT|getattr(os,"O_NOFOLLOW",0),0o600)
     acquired=False
     token=None
+    active=[False]
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError("Invalid upgrade lock")
         try:
@@ -53,9 +63,11 @@ def upgrade_lock(root):
             raise ValueError("Another upgrade or backup operation is active; retry when finished") from error
         acquired=True
         _ignore_lock(directory)
-        token=_held.set(_held.get()|{root})
+        active[0]=True
+        token=_held.set((*_held.get(),(root,owner,active)))
         yield
     finally:
+        active[0]=False
         if token is not None:_held.reset(token)
         try:
             if acquired:
