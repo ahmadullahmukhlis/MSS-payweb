@@ -93,3 +93,15 @@ def test_report_prints_recovery_error(tmp_path):
     result=invoke(tmp_path,"backup:report","--kind","backend","--inspect-incomplete")
     assert result.returncode==0,result.stderr
     assert "Recovery error: Invalid change inventory" in result.stdout
+
+
+def test_report_prints_future_completion_timestamp(tmp_path):
+    import time
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    future=time.time()+3600
+    os.utime(backup/".mss-complete",(future,future))
+    result=invoke(tmp_path,"backup:report","--kind","backend","--max-age-hours","24")
+    assert "Future completion timestamp:" in result.stdout
+    assert backup.name in result.stdout
+    assert backup.exists()
