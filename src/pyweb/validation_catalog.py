@@ -191,9 +191,7 @@ RULES={
     'even_integer': (False, lambda v,d,p: type(v) is int and v % 2 == 0),
     'odd_integer': (False, lambda v,d,p: type(v) is int and v % 2 == 1),
     'http_status_code': (False, lambda v,d,p: type(v) is int and 100 <= v <= 599),
-    'http_media_type': (False, lambda v,d,p: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9!#RULES={
-^_.+-]{1,127}/[A-Za-z0-9!#RULES={
-^_.+-]{1,127}", v))),
+    'http_media_type': (False, lambda v,d,p: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]{1,127}/[A-Za-z0-9!#$&^_.+-]{1,127}", v))),
     'ipv4_cidr': (False, lambda v,d,p: _cidr(v) and ipaddress.ip_network(v, strict=True).version == 4),
     'ipv6_cidr': (False, lambda v,d,p: _cidr(v) and ipaddress.ip_network(v, strict=True).version == 6),
     'ascii_printable': (False, lambda v,d,p: isinstance(v,str) and bool(v) and all(32<=ord(c)<=126 for c in v)),
