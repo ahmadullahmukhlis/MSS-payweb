@@ -1,18 +1,39 @@
+const pathPart=/^(?:[A-Za-z_][A-Za-z0-9_-]{0,79}|0|[1-9][0-9]{0,2})$/;
+function checkedSelection(fields,indexed){
+  if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length)throw Error("Invalid fields");
+  const selected=[...fields], chosen=new Set(selected);
+  for(const field of selected){
+    if(typeof field!=="string"||field.length>512)throw Error("Invalid fields");
+    const parts=field.split(".");
+    if(!indexed&&!/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(field))throw Error("Invalid fields");
+    if(indexed&&(parts.length>13||!/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(parts[0])||parts.some(p=>!pathPart.test(p)||["__proto__","constructor","prototype"].includes(p))))throw Error("Invalid fields");
+    if(parts.some((_,i)=>i>0&&chosen.has(parts.slice(0,i).join("."))))throw Error("Overlapping fields");
+  }
+  if(selected.join(",").length>8192)throw Error("Selection too large");
+  return selected;
+}
+function relatedError(key,selected,indexed){
+  if(key==="_payload")return true;
+  return selected.some(f=>key===f||key.startsWith(f+".")||(indexed&&f.startsWith(key+".")));
+}
 // Same-origin validation previews. The final submission must validate again.
-export function liveValidator(endpoint, {tokenProvider, csrfProvider, debounceMs=250}={}) {
+export function liveValidator(endpoint, {tokenProvider, csrfProvider, debounceMs=250,indexed=false}={}) {
   const url=new URL(endpoint,location.origin);
   if(url.origin!==location.origin || url.username || url.password || url.hash || url.search)
     throw Error('Expected a same-origin validation endpoint');
   if(!Number.isInteger(debounceMs) || debounceMs<0 || debounceMs>2000)
     throw Error('Invalid validation debounce');
+  if(typeof indexed!=="boolean")throw Error("Invalid path mode");
   let current=null, generation=0;
   function cancel(){generation++;current?.abort();current=null;}
   async function validate(data,fields){
-    if(!Array.isArray(fields) || fields.length<1 || fields.length>100 || new Set(fields).size!==fields.length ||
-        fields.some(field=>typeof field!=='string' || !/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(field)))
-      throw Error('Invalid validation fields');
+    const selected=checkedSelection(fields,indexed);
     if(!data || typeof data!=='object' || Array.isArray(data)) throw Error('Expected form data');
-    const body=JSON.stringify(data);
+    const body=JSON.stringify(data,(_key,value)=>{
+      if(typeof value==="number"&&!Number.isFinite(value))throw Error("Invalid number");
+      return value;
+    });
+    if(typeof body!=="string"||new TextEncoder().encode(body).length>32768)throw Error("Invalid data");
     cancel();
     const id=generation, controller=new AbortController();
     current=controller;
@@ -23,7 +44,7 @@ export function liveValidator(endpoint, {tokenProvider, csrfProvider, debounceMs
       });
       if(id!==generation) return {stale:true};
       const headers={'Accept':'application/json','Content-Type':'application/json',
-        'Precognition':'true','Precognition-Validate-Only':fields.join(',')};
+        'Precognition':'true','Precognition-Validate-Only':selected.join(',')};
       if(tokenProvider){const token=await tokenProvider();if(!token)throw Error('Authentication required');headers.Authorization='Bearer '+token;}
       if(csrfProvider){const csrf=await csrfProvider();if(!csrf)throw Error('CSRF token required');headers['X-CSRF-Token']=csrf;}
       if(id!==generation) return {stale:true};
@@ -35,9 +56,11 @@ export function liveValidator(endpoint, {tokenProvider, csrfProvider, debounceMs
         if(id!==generation) return {stale:true};
         if(!result.errors || typeof result.errors!=='object' || Array.isArray(result.errors)) throw Error('Unexpected validation response');
         const errors=Object.create(null);
+        let count=0;
         for(const [field,messages] of Object.entries(result.errors)){
-          if(!fields.includes(field) && field!=='_payload')throw Error('Unexpected validation field');
-          if(!Array.isArray(messages) || !messages.every(message=>typeof message==='string'))throw Error('Unexpected validation response');
+          if(!(indexed?relatedError(field,selected,true):selected.includes(field)||field==='_payload'))throw Error('Unexpected validation field');
+          if(field.length>512||!Array.isArray(messages)||!messages.every(message=>typeof message==='string'&&message.length<=2048))throw Error('Unexpected validation response');
+          count+=messages.length;if(count>200)throw Error('Too many validation errors');
           errors[field]=messages;
         }
         return {valid:false,errors};

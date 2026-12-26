@@ -1,4 +1,22 @@
-const fieldName=/^[A-Za-z_][A-Za-z0-9_]{0,79}$/;
+const pathPart=/^(?:[A-Za-z_][A-Za-z0-9_-]{0,79}|0|[1-9][0-9]{0,2})$/;
+function checkedSelection(fields,indexed){
+  if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length)throw Error("Invalid fields");
+  const selected=[...fields], chosen=new Set(selected);
+  for(const field of selected){
+    if(typeof field!=="string"||field.length>512)throw Error("Invalid fields");
+    const parts=field.split(".");
+    if(!indexed&&!/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(field))throw Error("Invalid fields");
+    if(indexed&&(parts.length>13||!/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(parts[0])||parts.some(p=>!pathPart.test(p)||["__proto__","constructor","prototype"].includes(p))))throw Error("Invalid fields");
+    if(parts.some((_,i)=>i>0&&chosen.has(parts.slice(0,i).join("."))))throw Error("Overlapping fields");
+  }
+  if(selected.join(",").length>8192)throw Error("Selection too large");
+  return selected;
+}
+function relatedError(key,selected,indexed){
+  if(key==="_payload")return true;
+  return selected.some(f=>key===f||key.startsWith(f+".")||(indexed&&f.startsWith(key+".")));
+}
+
 const encoder=new TextEncoder();
 
 async function readErrors(response,limit){
@@ -29,21 +47,21 @@ async function readErrors(response,limit){
 }
 
 export class Preview {
-  constructor(path,{headers=()=>({}),request=globalThis.fetch,delay=250,maxResponseBytes=65536,maxErrors=200}={}) {
+  constructor(path,{headers=()=>({}),request=globalThis.fetch,delay=250,maxResponseBytes=65536,maxErrors=200,indexed=false}={}) {
     if(typeof path!=="string" || !/^\/[A-Za-z0-9/_-]+$/.test(path) || path.startsWith("//")) throw Error("Invalid path");
     if(!Number.isInteger(delay)||delay<0||delay>5000) throw Error("Invalid delay");
     if(typeof headers!=="function"||typeof request!=="function")throw Error("Invalid callbacks");
     if(!Number.isInteger(maxResponseBytes)||maxResponseBytes<1||maxResponseBytes>1048576)throw Error("Invalid response budget");
     if(!Number.isInteger(maxErrors)||maxErrors<1||maxErrors>1000)throw Error("Invalid error budget");
+    if(typeof indexed!=="boolean")throw Error("Invalid path mode");this.indexed=indexed;
     this.path=path;this.headers=headers;this.request=request;this.delay=delay;
     this.maxResponseBytes=maxResponseBytes;this.maxErrors=maxErrors;
     this.serial=0;this.controller=null;
   }
   cancel(){this.serial++;this.controller?.abort();this.controller=null;}
   async validate(data,fields){
-    if(!Array.isArray(fields)||fields.length<1||fields.length>100||new Set(fields).size!==fields.length||fields.some(k=>typeof k!=="string"||!fieldName.test(k)))throw Error("Invalid fields");
+    const selected=checkedSelection(fields,this.indexed);
     if(data===null||typeof data!=="object"||Array.isArray(data))throw Error("Invalid data");
-    const selected=[...fields];
     const body=JSON.stringify(data,(_key,value)=>{
       if(typeof value==="number"&&!Number.isFinite(value))throw Error("Invalid number");
       return value;
@@ -71,7 +89,7 @@ export class Preview {
       const errors=Object.create(null);
       let count=0;
       for(const [key,value] of Object.entries(result.errors)){
-        if(!selected.includes(key)&&!selected.some(f=>key.startsWith(f+".")))continue;
+        if(!relatedError(key,selected,this.indexed))continue;
         if(key.length>512||!Array.isArray(value)||value.some(v=>typeof v!=="string"||v.length>2048))throw Error("Invalid errors");
         count+=value.length;
         if(count>this.maxErrors)throw Error("Too many validation errors");
