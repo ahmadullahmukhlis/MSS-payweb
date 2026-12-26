@@ -13,11 +13,13 @@ def upgrade_hash(session,user_id,password,hasher,*,max_password_bytes=1024):
     old=row.password_hash
     if not isinstance(old,str) or not old:return False
     try:
-        if not hasher.verify(old,password):return False
+        if hasher.verify(old,password) is not True:return False
         needs_upgrade=hasher.check_needs_rehash(old)
+        if type(needs_upgrade) is not bool:return False
     except (VerificationError,InvalidHashError):return False
     if needs_upgrade:
         new=hasher.hash(password)
+        if not isinstance(new,str) or not new or new==old:return False
         return session.execute(update(User).where(User.id==user_id,User.password_hash==old).values(password_hash=new)).rowcount==1
     return True
 
@@ -61,7 +63,9 @@ def rehash_status(hasher,stored,password,*,max_password_bytes=1024):
     if not rehash_verify(hasher,stored,password,max_password_bytes=max_password_bytes):
         return "invalid"
     try:
-        return "upgrade" if hasher.check_needs_rehash(stored) else "current"
+        decision=hasher.check_needs_rehash(stored)
+        if type(decision) is not bool:return "invalid"
+        return "upgrade" if decision else "current"
     except (VerificationError,InvalidHashError):
         return "invalid"
 
