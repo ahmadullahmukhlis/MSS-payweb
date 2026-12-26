@@ -20,7 +20,7 @@ def validate_metrics(report):
         raise ValueError("Invalid Redis metrics")
     if sum(report[k] for k in COUNTS[:-1])!=report["total"]:
         raise ValueError("Inconsistent Redis metrics")
-    if report["due"]==0 and report["oldest_due_ms"]!=0:
+    if report["oldest_due_ms"]>report["timestamp_ms"] or report["due"]==0 and report["oldest_due_ms"]!=0:
         raise ValueError("Invalid due age")
     return dict(report)
 
@@ -50,6 +50,7 @@ def redis_fleet_report(queues,actor,authorize,names,**limits):
     if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100 or any(not isinstance(n,str) for n in names):
         raise ValueError("Invalid selection")
     if len(set(names))!=len(names):raise ValueError("Duplicate queue selection")
+    names=tuple(names)
     if actor is None or not callable(authorize) or any(
             name not in registry or sync_call(authorize,actor,"metrics",name,None) is not True for name in names):
         raise PermissionError("Redis report denied")
