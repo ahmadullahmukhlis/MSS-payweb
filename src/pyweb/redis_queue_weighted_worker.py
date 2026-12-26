@@ -28,11 +28,15 @@ def weighted_cycle(queues,weights):
 
 
 def run_weighted_worker(queues,weights,stop,*,max_jobs=1000,max_seconds=3600,
-                        idle_seconds=1,retry_delay=0,stop_when_idle=False,clock=monotonic):
+                        idle_seconds=1,retry_delay=0,stop_when_idle=False,clock=monotonic,processors=None):
     if not isinstance(queues,Mapping) or not isinstance(weights,Mapping):
         raise ValueError("Invalid worker registry")
     queues=dict(queues);weights=dict(weights)
     cycle=weighted_cycle(queues,weights)
+    if processors is None:processors={name:q.work_once for name,q in queues.items()}
+    elif not isinstance(processors,Mapping) or set(processors)!=set(queues) or any(not callable(p) for p in processors.values()):
+        raise ValueError("Invalid processor inventory")
+    processors=dict(processors)
     _integer(max_jobs,1,1000000);_integer(max_seconds,1,86400)
     _integer(retry_delay,0,365*86400)
     if type(idle_seconds) not in (int,float) or not math.isfinite(idle_seconds) or not 0<idle_seconds<=60 or type(stop_when_idle) is not bool:
@@ -56,7 +60,7 @@ def run_weighted_worker(queues,weights,stop,*,max_jobs=1000,max_seconds=3600,
         name=cycle[index];index=(index+1)%len(cycle)
         if name in idle:
             continue
-        result=sync_call(queues[name].work_once,retry_delay=retry_delay)
+        result=sync_call(processors[name],retry_delay=retry_delay)
         if result is None:
             idle.add(name)
             if len(idle)==len(queues):
