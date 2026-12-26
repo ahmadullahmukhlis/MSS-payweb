@@ -55,16 +55,41 @@ def backup_changes(root,kind,name):
     snapshot=directory/name
     if verify_snapshot(snapshot)["status"]!="verified":raise ValueError("Backup is not verified")
     if not (snapshot/CHANGESET).is_file():return []
-    data=json.loads((snapshot/CHANGESET).read_text(encoding="utf-8"))
-    if not isinstance(data,dict) or data.get("version")!=1 or not isinstance(data.get("changes"),list):raise ValueError("Invalid change inventory")
+    inventory=snapshot/CHANGESET
+    if inventory.is_symlink() or inventory.stat().st_size>16*1024*1024:raise ValueError("Invalid change inventory")
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate inventory key")
+            result[key]=value
+        return result
+    try:data=json.loads(inventory.read_text(encoding="utf-8"),object_pairs_hook=unique_pairs)
+    except (ValueError,UnicodeError,RecursionError):raise ValueError("Invalid change inventory") from None
+    if not isinstance(data,dict) or type(data.get("version")) is not int or data.get("version")!=1 or not isinstance(data.get("changes"),list):raise ValueError("Invalid change inventory")
     root=Path(root).resolve(strict=True)
     result=[]
+    seen=set()
     for row in data["changes"]:
+        if not isinstance(row,dict) or set(row)!={"path","operation","before_sha256","after_sha256"}:raise ValueError("Invalid change record")
         relative=row["path"]
+        if not isinstance(relative,str) or not relative or "\\" in relative or ":" in relative or "\x00" in relative or any(part in ("",".","..") for part in relative.split("/")):raise ValueError("Invalid change path")
+        if relative in seen:raise ValueError("Duplicate change path")
+        seen.add(relative)
+        before=row["before_sha256"]
+        after=row["after_sha256"]
+        operation=row["operation"]
+        if operation not in ("create","replace") or not isinstance(after,str) or not re.fullmatch("[0-9a-f]{64}",after):raise ValueError("Invalid change checksum")
+        if operation=="create" and before is not None or operation=="replace" and (not isinstance(before,str) or not re.fullmatch("[0-9a-f]{64}",before)):raise ValueError("Invalid original checksum")
         path=root/relative
-        if not isinstance(relative,str) or Path(relative).is_absolute() or ".." in Path(relative).parts or not path.resolve().is_relative_to(root):raise ValueError("Invalid change path")
+        if not path.resolve().is_relative_to(root):raise ValueError("Invalid change path")
         if any(part.is_symlink() for part in (path,*path.parents) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path")
-        digest=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        if path.exists() and not path.is_file():raise ValueError("Non-regular change path")
+        digest=None
+        if path.is_file():
+            checksum=hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda:stream.read(1024*1024),b""):checksum.update(chunk)
+            digest=checksum.hexdigest()
         state="matches-upgrade" if digest==row["after_sha256"] else "matches-original" if digest==row["before_sha256"] else "modified-or-missing"
         result.append({**row,"state":state})
     return result
