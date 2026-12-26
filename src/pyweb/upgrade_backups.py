@@ -1,6 +1,6 @@
 """Manage framework upgrade snapshots without touching live application files."""
 from pathlib import Path
-from .upgrade_lock import serialize_apply
+from .upgrade_lock import serialize_apply,_ensure_ignore_rules
 from tempfile import mkdtemp
 from shutil import rmtree
 import re
@@ -21,12 +21,7 @@ def backup_directory(root,kind,*,create=False):
 def create_backup(root,kind):
     directory=backup_directory(root,kind,create=True)
     # Ignore snapshots even for projects whose root gitignore predates this feature.
-    ignore=directory.parent/".gitignore"
-    if ignore.is_symlink():raise ValueError("Refusing symlinked backup ignore file")
-    if not ignore.exists():
-        try:
-            with ignore.open("x",encoding="utf-8") as stream:stream.write("*\n!.gitignore\n")
-        except FileExistsError:pass
+    _ensure_ignore_rules(directory.parent,(b"*",b"!.gitignore"))
     return Path(mkdtemp(prefix=kind+"-backup-",dir=directory))
 
 MANIFEST=".mss-manifest.json"
@@ -294,12 +289,7 @@ def migrate_legacy_backups(root,*,apply=False):
     if apply:
         for source,destination,kind in planned:
             directory=backup_directory(root,kind,create=True)
-            ignore=directory.parent/".gitignore"
-            if ignore.is_symlink():raise ValueError("Refusing symlinked backup ignore file")
-            if not ignore.exists():
-                try:
-                    with ignore.open("x",encoding="utf-8") as stream:stream.write("*\n!.gitignore\n")
-                except FileExistsError:pass
+            _ensure_ignore_rules(directory.parent,(b"*",b"!.gitignore"))
             if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
             # Windows cannot rename a directory over an existing empty directory.
             # The project lock excludes other cooperating migration operations.
