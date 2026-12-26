@@ -87,3 +87,18 @@ def test_restore_rollback_preserves_external_edits(tmp_path,monkeypatch,external
         restore_backup(tmp_path,"frontend",snapshot.name,apply=True)
     assert first.read_bytes()==(b"external edit" if external_edit else b"current config")
     assert second.read_bytes()==b"current workspace"
+
+
+def test_restore_estimate_is_read_only(tmp_path):
+    from pyweb.upgrade_backups import list_backups
+    live=tmp_path/"main.py"
+    live.write_bytes(b"value=2")
+    snapshot=create_backup(tmp_path,"backend")
+    (snapshot/"main.py").write_bytes(b"value=1")
+    complete_backup(snapshot)
+    before=list_backups(tmp_path)
+    result=restore_backup(tmp_path,"backend",snapshot.name,estimate_space=True)
+    assert result["disk_space"][0]["breakdown"]["backup_bytes"]>0
+    assert result["backup"] is None
+    assert list_backups(tmp_path)==before
+    assert live.read_bytes()==b"value=2"
