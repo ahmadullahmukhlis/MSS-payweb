@@ -111,3 +111,23 @@ def test_inventory_writer_streams_original_checksum(tmp_path,monkeypatch):
     monkeypatch.setattr(Path,"read_bytes",reject)
     rows=record_upgrade_changes(backup,tmp_path,{live:b"new"})
     assert rows[0]["before_sha256"]==hashlib.sha256(payload).hexdigest()
+
+
+def test_inventory_rejects_unknown_metadata_fields(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    (backup/".mss-changes.json").write_text(json.dumps({"version":1,"changes":[],"unexpected":True}))
+    complete_backup(backup)
+    with pytest.raises(ValueError,match="Invalid change inventory"):
+        backup_changes(tmp_path,"backend",backup.name)
+
+def test_inventory_reader_uses_bounded_binary_read(tmp_path,monkeypatch):
+    from pathlib import Path
+    backup=create_backup(tmp_path,"backend")
+    record_upgrade_changes(backup,tmp_path,{tmp_path/"main.py":b"new"})
+    complete_backup(backup)
+    original=Path.read_text
+    def reject(path,*args,**kwargs):
+        if path==backup/".mss-changes.json":raise AssertionError("Unbounded text read")
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"read_text",reject)
+    assert len(backup_changes(tmp_path,"backend",backup.name))==1
