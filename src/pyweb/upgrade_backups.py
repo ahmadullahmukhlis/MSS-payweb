@@ -286,16 +286,44 @@ def migrate_legacy_backups(root,*,apply=False):
         if (source/".mss-complete").exists() or (source/".mss-complete").is_symlink():
             raise ValueError("Legacy snapshot contains a reserved completion marker")
         planned.append((source,destination,kind))
-    if apply:
-        for source,destination,kind in planned:
+    if apply and planned:
+        import os
+        import stat
+        def check(source,destination,kind):
+            directory=backup_directory(root,kind)
+            if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
+            if getattr(source,"is_junction",lambda:False)():raise ValueError("Legacy backup is a junction")
+            if (source/".mss-complete").exists() or (source/".mss-complete").is_symlink():
+                raise ValueError("Legacy snapshot contains a reserved completion marker")
+            if destination.parent!=directory or destination.exists() or destination.is_symlink():
+                raise ValueError("Backup destination already exists: "+source.name)
+            info=source.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_dev!=directory.stat().st_dev:
+                raise ValueError("Legacy backup requires same-filesystem migration")
+            return info
+        for kind in sorted({kind for _,_,kind in planned}):
             directory=backup_directory(root,kind,create=True)
             _ensure_ignore_rules(directory.parent,(b"*",b"!.gitignore"))
-            if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
-            # Windows cannot rename a directory over an existing empty directory.
-            # The project lock excludes other cooperating migration operations.
-            if destination.exists() or destination.is_symlink():
-                raise ValueError("Backup destination already exists: "+source.name)
-            source.rename(destination)
+        identities={source:check(source,destination,kind) for source,destination,kind in planned}
+        moved=[]
+        try:
+            for source,destination,kind in planned:
+                if not os.path.samestat(identities[source],check(source,destination,kind)):
+                    raise ValueError("Legacy backup identity changed")
+                source.rename(destination)
+                moved.append((source,destination))
+        except (OSError,ValueError) as error:
+            failures=[]
+            for source,destination in reversed(moved):
+                try:
+                    if source.exists() or source.is_symlink() or destination.is_symlink() or not os.path.samestat(identities[source],destination.lstat()):
+                        raise ValueError("Migration paths changed")
+                    destination.rename(source)
+                except (OSError,ValueError) as rollback_error:
+                    failures.append(str(destination)+": "+str(rollback_error))
+            if failures:
+                raise ValueError("Legacy migration requires manual recovery: "+"; ".join(failures)) from error
+            raise
     return [{"source":str(source),"destination":str(destination)} for source,destination,_ in planned]
 
 
