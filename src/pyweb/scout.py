@@ -11,7 +11,7 @@ def _key(value):
     return value
 
 class MeiliEngine:
-    def __init__(self, base_url, token, index, *, fields, client=None):
+    def __init__(self, base_url, token, index, *, fields, client=None, filterable=(), sortable=()):
         self.index = _key(index)
         if not isinstance(fields,(list,tuple,set,frozenset)) or any(not isinstance(f,str) for f in fields):
             raise ValueError("Invalid search field catalog")
@@ -21,6 +21,9 @@ class MeiliEngine:
             raise ValueError("Explicit fields including id required")
         for field in self.fields:
             _key(field)
+        from .scout_query_options import field_catalog
+        self.filterable=field_catalog(self.fields,filterable)
+        self.sortable=field_catalog(self.fields,sortable)
         self.transport = ServiceHttp(base_url, client=client)
         self.http = self.transport.with_token(token)
 
@@ -88,13 +91,13 @@ class MeiliEngine:
             raise ValueError("Invalid task identifier")
         return task
 
-    def search(self, term, *, limit=20, offset=0, fields=None):
-        return self._search_page(term,limit=limit,offset=offset,fields=fields)["hits"]
+    def search(self, term, *, limit=20, offset=0, fields=None, filters=(), sort=()):
+        return self._search_page(term,limit=limit,offset=offset,fields=fields,filters=filters,sort=sort)["hits"]
 
-    def search_page(self,term,*,limit=20,offset=0,fields=None):
-        return self._search_page(term,limit=limit,offset=offset,fields=fields,metadata=True)
+    def search_page(self,term,*,limit=20,offset=0,fields=None,filters=(),sort=()):
+        return self._search_page(term,limit=limit,offset=offset,fields=fields,metadata=True,filters=filters,sort=sort)
 
-    def _search_page(self, term, *, limit=20, offset=0, fields=None, metadata=False):
+    def _search_page(self, term, *, limit=20, offset=0, fields=None, metadata=False, filters=(), sort=()):
         if not isinstance(term, str) or not term.strip() or len(term.encode()) > 1024:
             raise ValueError("Invalid search query")
         if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10000:
@@ -104,8 +107,10 @@ class MeiliEngine:
             if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(field,str) or field not in self.fields for field in fields) or len(set(fields))!=len(fields) or "id" not in fields:
                 raise ValueError("Invalid search field selection")
             selected=frozenset(fields)
+        from .scout_query_options import query_options
+        options=query_options(getattr(self,"filterable",()),getattr(self,"sortable",()),filters=filters,sort=sort)
         result = self._call("POST", f"/indexes/{self.index}/search", json={"q": term,
-            "limit": limit, "offset": offset, "attributesToRetrieve": sorted(selected)})
+            "limit": limit, "offset": offset, "attributesToRetrieve": sorted(selected),**options})
         hits = result.get("hits")
         if not isinstance(hits, list) or len(hits) > limit or any(not isinstance(row, dict) for row in hits):
             raise ValueError("Invalid search results")
