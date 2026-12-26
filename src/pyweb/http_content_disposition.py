@@ -163,3 +163,17 @@ def download_policy_manifest(data,filename,policy,*,maximum=10485760):
 def download_policy_changes(previous,current):
     a,b=map(download_type_policy,(previous,current))
     return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
+
+
+async def async_download_policy_authorized(data,filename,policy,*,actor,authorize,maximum=10485760):
+    """Validate the download policy, then await explicit authorization."""
+    from inspect import isawaitable
+    media=download_type_for(filename,policy)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Download denied")
+    decision=authorize(actor,filename,media)
+    if isawaitable(decision):
+        decision=await decision
+    if decision is not True:
+        raise PermissionError("Download denied")
+    return download_policy_response(data,filename,policy,maximum=maximum)
