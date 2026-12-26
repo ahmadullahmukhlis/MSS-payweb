@@ -209,7 +209,7 @@ def preview_assignment_states(features,actor,changes,authorize):
 
 
 def compare_assignment_states(features,actor,changes,*,authorize,confirmed=False,expected_digest=None):
-    """Atomic absent/present transitions on SQLite and PostgreSQL.
+    """Atomic absent/present transitions on SQLite, PostgreSQL and MySQL.
 
     A digest binds the reviewed plan, not the actor's authority. Conflicts
     roll back the entire transaction. Database errors propagate separately.
@@ -224,17 +224,12 @@ def compare_assignment_states(features,actor,changes,*,authorize,confirmed=False
     table=FeatureAssignment.__table__
     try:
         with features.db.transaction() as session:
-            dialect=session.get_bind(mapper=FeatureAssignment).dialect.name
-            if dialect=="sqlite":
-                from sqlalchemy.dialects.sqlite import insert
-            elif dialect=="postgresql":
-                from sqlalchemy.dialects.postgresql import insert
-            else:
-                raise NotImplementedError("Conditional insertion requires SQLite or PostgreSQL")
+            from .pennant_conditional_insert import insert_absent
             for name,subject,expected,replacement in rows:
                 if expected is None:
-                    stmt=insert(table).values(feature=name,subject=subject,enabled=replacement)
-                    stmt=stmt.on_conflict_do_nothing(index_elements=[table.c.feature,table.c.subject])
+                    if not insert_absent(session,FeatureAssignment,dict(feature=name,subject=subject,enabled=replacement)):
+                        raise AssignmentConflict("Assignment state changed")
+                    continue
                 else:
                     predicate=(table.c.feature==name,table.c.subject==subject,table.c.enabled==expected)
                     stmt=(delete(table).where(*predicate) if replacement is None
