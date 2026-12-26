@@ -87,6 +87,19 @@ class Teams:
             if s.execute(delete(TeamInvite).where(TeamInvite.digest==digest(raw),TeamInvite.expires>int(time.time()))).rowcount!=1:raise HTTPException(400,"Invalid invitation")
             if uid!=t.owner_id and not s.get(TeamMember,(tid,uid)):s.add(TeamMember(team_id=tid,user_id=uid,role=invite.role))
             return self._public(t)
+    def invitations(self,tid,uid,*,limit=50):
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid invitation limit")
+        with self.db.transaction() as s:
+            self._team(s,tid,uid,owner=True)
+            rows=s.scalars(select(TeamInvite).where(TeamInvite.team_id==tid,TeamInvite.expires>int(time.time())).order_by(TeamInvite.expires,TeamInvite.email).limit(limit))
+            return [{"email":row.email,"role":row.role,"expires":row.expires} for row in rows]
+    def revoke_token(self,tid,raw):
+        """Internal compensation for a failed delivery; does not revoke a newer invite."""
+        with self.db.transaction() as s:
+            return bool(s.execute(delete(TeamInvite).where(TeamInvite.team_id==tid,TeamInvite.digest==digest(raw))).rowcount)
+    def prune_invitations(self):
+        with self.db.transaction() as s:
+            return s.execute(delete(TeamInvite).where(TeamInvite.expires<=int(time.time()))).rowcount
     def revoke_invitation(self,tid,uid,email):
         with self.db.transaction() as s:
             self._team(s,tid,uid,owner=True,write=True)
