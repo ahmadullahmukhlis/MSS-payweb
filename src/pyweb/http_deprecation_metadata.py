@@ -36,12 +36,13 @@ def parse_sunset(value):
 def lifecycle_state(now,deprecated_at,sunset_at=None):
     deprecation_headers(deprecated_at=deprecated_at,sunset_at=sunset_at)
     if not isinstance(now,datetime) or now.utcoffset() is None:raise ValueError("Aware clock required")
-    if sunset_at is not None and now>=sunset_at:return "sunset"
-    return "deprecated" if now>=deprecated_at else "active"
+    instant=now.astimezone(timezone.utc)
+    if sunset_at is not None and instant>=sunset_at.astimezone(timezone.utc):return "sunset"
+    return "deprecated" if instant>=deprecated_at.astimezone(timezone.utc) else "active"
 
 def seconds_until_sunset(now,sunset_at):
     if any(not isinstance(x,datetime) or x.utcoffset() is None for x in (now,sunset_at)):raise ValueError("Aware clock required")
-    return max(0,(sunset_at-now).total_seconds())
+    return max(0,(sunset_at.astimezone(timezone.utc)-now.astimezone(timezone.utc)).total_seconds())
 
 def deprecation_link(url):
     from urllib.parse import urlsplit
@@ -132,7 +133,7 @@ def lifecycle_inventory_verify(rows,digest):
 def lifecycle_retirement_plan(rows,now,*,within):
     from datetime import timedelta
     if not isinstance(within,timedelta) or within<timedelta(0) or now.utcoffset() is None:raise ValueError('Invalid horizon')
-    return {k:v['sunset_at'] for k,v in lifecycle_inventory(rows).items() if v['sunset_at'] is not None and now<=v['sunset_at']<=now+within}
+    return {k:v['sunset_at'] for k,v in lifecycle_inventory(rows).items() if v['sunset_at'] is not None and now.astimezone(timezone.utc)<=v['sunset_at'].astimezone(timezone.utc)<=now.astimezone(timezone.utc)+within}
 
 def lifecycle_require_available(rows,names,now):
     states=lifecycle_states(rows,now)
