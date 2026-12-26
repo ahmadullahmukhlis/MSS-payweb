@@ -124,3 +124,33 @@ def running_zscore(values):
         count+=1; delta=v-mean; mean+=delta/count; m2+=delta*(v-mean); variance=max(0,m2/count)
         result.append((v-mean)/sqrt(variance) if variance else 0.0)
     return result
+
+
+def running_paired_statistics(left, right, *, maximum=100000, sample=False):
+    """Compute numerically stable prefix covariance and correlation in one pass."""
+    from math import isfinite, sqrt
+    if type(maximum) is not int or not 1 <= maximum <= 1000000 or type(sample) is not bool:
+        raise ValueError("Invalid statistics options")
+    mx = my = sx = sy = cross = 0.0
+    output = []
+    for n, (x, y) in enumerate(zip(left, right, strict=True), 1):
+        if n > maximum:
+            raise ValueError("Sample budget exceeded")
+        if type(x) not in (int, float) or type(y) not in (int, float) or not isfinite(x) or not isfinite(y):
+            raise ValueError("Invalid paired sample")
+        dx, dy = x - mx, y - my
+        mx += dx / n
+        my += dy / n
+        sx += dx * (x - mx)
+        sy += dy * (y - my)
+        cross += dx * (y - my)
+        if not all(isfinite(v) for v in (mx, my, sx, sy, cross)):
+            raise ValueError("Statistics overflow")
+        divisor = n - int(sample)
+        correlation = max(-1.0, min(1.0, cross / sqrt(sx) / sqrt(sy))) if sx > 0 and sy > 0 else None
+        output.append({"count": n, "mean_x": mx, "mean_y": my,
+                       "variance_x": max(0.0, sx) / divisor if divisor else None,
+                       "variance_y": max(0.0, sy) / divisor if divisor else None,
+                       "covariance": cross / divisor if divisor else None,
+                       "correlation": correlation})
+    return output
