@@ -1,6 +1,7 @@
+import {bindProfileAvatar} from '../core/profile-avatar.js';
 import { uiConfig } from '../mss-config.js';
 import { el as e, action as btn } from '../core/dom.js';
-export function createNavbar(shell,user,view='dashboard',brand,refresh){
+export function createNavbar(shell,user,view='dashboard',brand,refresh,getToken){
  const top=e('header');top.className='mss-topbar';
  const left=e('div');left.className='mss-topbar-left';
  const right=e('div');right.className='mss-topbar-right';
@@ -37,7 +38,7 @@ export function createNavbar(shell,user,view='dashboard',brand,refresh){
  if(uiConfig.multilingual){shell.dir=read('mss-direction')||shell.dir;right.append(btn('RTL / LTR',()=>{shell.dir=shell.dir==='rtl'?'ltr':'rtl';write('mss-direction',shell.dir);}));}
  const separator=e('span');separator.className='mss-header-divider';right.append(separator);
  const profile=e('details');profile.className='mss-profile';const summary=e('summary');summary.setAttribute('aria-label','Account menu');
- const email=String(user.email||'Account');const avatar=e('span',email.slice(0,2).toUpperCase());avatar.className='mss-avatar';
+ const email=String(user.email||'Account');const avatar=e('span',email.slice(0,2).toUpperCase());avatar.className='mss-avatar';avatar.setAttribute('aria-hidden','true');if(uiConfig.profilePhotos===true&&typeof getToken==='function')bindProfileAvatar(avatar,{getToken,refreshTarget:shell});
  const copy=e('span');copy.className='mss-profile-copy';copy.append(e('strong',email.split('@')[0]),e('small','Account'));
  const arrow=e('span','⌄');arrow.setAttribute('aria-hidden','true');summary.append(avatar,copy,arrow);
  const content=e('div');content.className='mss-profile-menu';content.append(e('strong',email),btn('Account settings',()=>{profile.open=false;shell.querySelector('[data-mss-account]')?.click();}),btn('Security settings',()=>{profile.open=false;shell.querySelector('[data-mss-security]')?.click();}),btn('Sign out',()=>{profile.open=false;shell.querySelector('[data-mss-logout]')?.click();}));if(uiConfig.personalTokens===true)content.insertBefore(btn('API tokens',()=>{profile.open=false;shell.querySelector('[data-mss-tokens]')?.click();}),content.lastElementChild);if(uiConfig.teams===true)content.insertBefore(btn('Teams',()=>{profile.open=false;shell.querySelector('[data-mss-teams]')?.click();}),content.lastElementChild);profile.append(summary,content);

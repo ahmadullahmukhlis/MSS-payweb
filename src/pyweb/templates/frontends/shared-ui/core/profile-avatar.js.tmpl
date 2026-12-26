@@ -1,0 +1,40 @@
+import {el} from './dom.js';
+import {requestHeaders} from './interceptors/http-interceptors.js';
+
+export function bindProfileAvatar(avatar,{getToken,refreshTarget}){
+ if(typeof getToken!=='function'||!refreshTarget)throw Error('Avatar requires authenticated workspace');
+ const fallback=avatar.textContent;
+ let url=null,controller=null,revision=0,disposed=false;
+ function reset(){
+  if(url)URL.revokeObjectURL(url);
+  url=null;avatar.replaceChildren(document.createTextNode(fallback));
+  avatar.classList.remove('mss-avatar-photo');
+ }
+ async function refresh(){
+  if(disposed)return;
+  const current=++revision;
+  controller?.abort();controller=new AbortController();
+  try{
+   const response=await fetch('/api/account/photo',{method:'GET',headers:requestHeaders(undefined,getToken()),signal:controller.signal,cache:'no-store',credentials:'same-origin',redirect:'error'});
+   if(disposed||current!==revision||!avatar.isConnected)return;
+   if(!response.ok){reset();return;}
+   if(response.headers.get('content-type')?.split(';')[0]!=='image/png'){reset();return;}
+   const blob=await response.blob();
+   if(disposed||current!==revision||!avatar.isConnected)return;
+   if(!blob.size||blob.size>1024*1024){reset();return;}
+   const next=URL.createObjectURL(blob);
+   const image=el('img');image.alt='';image.width=32;image.height=32;
+   image.onload=()=>{if(disposed||current!==revision||!avatar.isConnected){URL.revokeObjectURL(next);return;}reset();url=next;avatar.classList.add('mss-avatar-photo');avatar.replaceChildren(image);};
+   image.onerror=()=>{URL.revokeObjectURL(next);if(!disposed&&current===revision)reset();};
+   image.src=next;
+  }catch(error){if(!disposed&&current===revision&&error.name!=='AbortError')reset();}
+ }
+ const observer=new MutationObserver(()=>{if(!avatar.isConnected)dispose();});
+ function dispose(){
+  if(disposed)return;disposed=true;revision++;controller?.abort();observer.disconnect();
+  refreshTarget.removeEventListener('mss-profile-photo-changed',refresh);reset();
+ }
+ refreshTarget.addEventListener('mss-profile-photo-changed',refresh);
+ queueMicrotask(()=>{if(!avatar.isConnected){dispose();return;}observer.observe(document.body,{childList:true,subtree:true});refresh();});
+ return {refresh,dispose};
+}

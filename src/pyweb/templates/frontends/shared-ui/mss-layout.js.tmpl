@@ -5,8 +5,8 @@ import { uiConfig } from './mss-config.js';
 import './mss-ui.js';
 const e=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const btn=(text,fn)=>{const n=e('button',text);n.type='button';n.onclick=fn;return n;};
-export function enhanceLayout(shell,brand,panel,user,view='dashboard'){
- const top=createNavbar(shell,user,view,brand,()=>request('/health'));const content=e('main');content.className='mss-main';content.append(...panel.childNodes);panel.append(top,content);
+export function enhanceLayout(shell,brand,panel,user,view='dashboard',getToken){
+ const top=createNavbar(shell,user,view,brand,()=>request('/health'),getToken);const content=e('main');content.className='mss-main';content.append(...panel.childNodes);panel.append(top,content);
  const stats=e('div');stats.className='mss-stats';for(const [label,val] of [['Account ID',String(user.id)],['Session','Signed in'],['Workspace',uiConfig.brand]]){const card=e('mss-stat');card.setAttribute('label',label);card.setAttribute('value',val);stats.append(card);}if(view==='dashboard')content.prepend(stats);
  content.append(createFooter());
 }
