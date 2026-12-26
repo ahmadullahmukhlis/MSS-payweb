@@ -51,6 +51,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         for part in reversed((path,*path.parents)):
             if part==root or not part.is_relative_to(root):continue
             if _redirected(part):raise ValueError("Refusing symlinked or redirected upgrade storage")
+            if part!=path and part.exists() and not part.is_dir():raise ValueError("Invalid upgrade storage directory")
         if not path.resolve().is_relative_to(root):raise ValueError("Upgrade destination escapes project")
         return path
     def account(path,amount,category,*,file_overhead=False):
