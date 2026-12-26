@@ -797,8 +797,8 @@ class SharedRateLimiter:
         import hashlib
         return hashlib.sha256(json.dumps([self.namespace,self.seconds,slot,key],separators=(',',':')).encode()).hexdigest()
 
-    def retry_after(self):
-        """Seconds until the current fixed window ends."""
+    def retry_after(self,key=None):
+        """Seconds until the current fixed window ends; accepts the admission key."""
         import math
         now=time.time()
         return max(1,math.ceil((int(now)//self.seconds+1)*self.seconds-now))
