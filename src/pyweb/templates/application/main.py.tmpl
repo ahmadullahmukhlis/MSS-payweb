@@ -63,6 +63,11 @@ from pyweb.shared_admission import install_shared_admission
 install_shared_admission(app,auth,deliver=delivery_from_env())
 from pyweb.starter_account_services import install_starter_account_services
 install_starter_account_services(app,auth)
+from pyweb.personal_token_install import install_personal_tokens_from_env
+personal_tokens=install_personal_tokens_from_env(app,auth)
+if personal_tokens is not None:
+    from pyweb.personal_tokens import PersonalTokens
+    app.container.instance(PersonalTokens,personal_tokens)
 from pyweb.jetstream_install import install_jetstream_from_env
 install_jetstream_from_env(app,auth)
 if os.getenv('PYWEB_PROFILE_PHOTOS','false').lower()=='true':

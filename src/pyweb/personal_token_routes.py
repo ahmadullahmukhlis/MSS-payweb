@@ -13,7 +13,7 @@ class Issue(BaseModel):
 
 def personal_token_router(service,current_user,recent_user):
     if not isinstance(service,PersonalTokens) or not callable(current_user) or not callable(recent_user):raise TypeError("Token service, authentication and recent-authentication dependencies required")
-    router=APIRouter(prefix="/account/personal-tokens",route_class=AccountRoute)
+    router=APIRouter(prefix="/account/personal-tokens",tags=["personal-tokens"],route_class=AccountRoute)
     @router.get("/abilities")
     def abilities(response:Response,user=Depends(current_user)):
         response.headers["Cache-Control"]="no-store"
