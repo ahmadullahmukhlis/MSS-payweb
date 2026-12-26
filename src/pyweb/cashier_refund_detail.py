@@ -78,3 +78,16 @@ def refund_require_terminal(rows):
 def refund_reconcile_customer(billing,principal,customer,payment,refunds):
     records=refund_detail_batch(billing,principal,customer,payment,refunds);billing._permit(principal,customer,'refund_detail');owned=billing._owned('/payment_intents',payment,'pi',customer)
     return refund_payment_reconcile(payment,records,currency=owned.get('currency'),received_minor=owned.get('amount_received'))
+
+
+def refund_settlement_report(payment,rows,*,currency,received_minor):
+    """Separate settled refunds from pending requests in minor currency units."""
+    records=refund_checked_inventory(rows)
+    report=refund_payment_reconcile(payment,records.values(),currency=currency,received_minor=received_minor)
+    pending=sum(row["amount"] for row in records.values() if row["status"] in ("pending","requires_action"))
+    terminal=sum(row["status"] in ("succeeded","failed","canceled") for row in records.values())
+    return {**report,"pending_minor":pending,
+            "unallocated_minor":max(0,report["remaining_minor"]-pending),
+            "pending_exceeds_remaining":pending>report["remaining_minor"],
+            "refund_count":len(records),"terminal_count":terminal,
+            "settled":terminal==len(records)}
