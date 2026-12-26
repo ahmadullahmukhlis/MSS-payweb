@@ -1,0 +1,14 @@
+"""Persistent notification read-state inventory."""
+import sqlalchemy as sa
+
+def upgrade(op):
+    op.create_table("pyweb_notification_read_states",
+        sa.Column("recipient",sa.String(128),primary_key=True),
+        sa.Column("notification_id",sa.String(128),primary_key=True),
+        sa.Column("created",sa.BigInteger(),nullable=False),
+        sa.Column("read_at",sa.BigInteger(),nullable=True))
+    op.create_index("ix_pyweb_notification_read_states_recipient_read_at",
+        "pyweb_notification_read_states",["recipient","read_at","notification_id"])
+
+def downgrade(op):
+    op.drop_table("pyweb_notification_read_states")
