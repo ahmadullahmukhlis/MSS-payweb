@@ -1,0 +1,19 @@
+"""Durable SQL staging for Redis jobs."""
+import sqlalchemy as sa
+
+
+def upgrade(op):
+    op.create_table("pyweb_redis_job_outbox",
+        sa.Column("id",sa.String(32),primary_key=True),
+        sa.Column("queue_key",sa.String(64),nullable=False),
+        sa.Column("name",sa.String(100),nullable=False),
+        sa.Column("payload",sa.Text(),nullable=False),
+        sa.Column("delay",sa.Integer(),nullable=False),
+        sa.Column("max_attempts",sa.Integer(),nullable=False),
+        sa.Column("delivered",sa.Boolean(),nullable=False),
+        sa.Column("job_id",sa.String(32),nullable=True))
+    op.create_index("ix_pyweb_redis_job_outbox_queue_key","pyweb_redis_job_outbox",["queue_key"])
+
+
+def downgrade(op):
+    op.drop_table("pyweb_redis_job_outbox")
