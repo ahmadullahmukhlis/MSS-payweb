@@ -423,14 +423,20 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
                 if not stat.S_ISREG(info.st_mode):raise ValueError("Non-regular snapshot file")
                 row["bytes"]+=info.st_size
                 row["files"]+=1
-            if not record["completed"]:row["integrity"]="incomplete"
+        except (OSError,ValueError) as error:
+            row.update(bytes=None,files=None,integrity="error",error=str(error),size_error=str(error))
+        else:
+            row["size_error"]=None
+        try:
+            if row["size_error"] is not None:pass
+            elif not record["completed"]:row["integrity"]="incomplete"
             elif verify:row["integrity"]=verify_snapshot(path)["status"]
             if row["integrity"]=="verified":
                 completed_ns=(path/".mss-complete").stat().st_mtime_ns
                 row["completed_ns"]=completed_ns
                 row["age_hours"]=(now-completed_ns)/3_600_000_000_000
         except (OSError,ValueError) as error:
-            row.update(bytes=None,files=None,integrity="error",error=str(error))
+            row.update(integrity="error",error=str(error))
         if inspect_incomplete and not row["completed"]:
             try:row["recovery"]=inspect_interrupted_upgrade(root,row["kind"],row["name"])
             except (OSError,ValueError) as error:row["recovery"]={"status":"error","trusted":False,"error":str(error)}
@@ -442,6 +448,7 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
     for category,summary in summaries.items():
         summary["verified"]=sum(row["integrity"]=="verified" for row in rows if row["kind"]==category) if verify else None
         summary["minimum_verified"]=min_verified
+        summary["unknown_sizes"]=sum(row["bytes"] is None for row in rows if row["kind"]==category)
     disk=disk_usage(root)
     issues=[{"kind":row["kind"],"name":row["name"],"reason":row["integrity"]} for row in rows if row["integrity"] in ("error","incomplete","unverified")]
     if min_verified:
