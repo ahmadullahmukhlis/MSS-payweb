@@ -51,7 +51,7 @@ class Model(DeclarativeBase):
         await session.flush()
 
     @classmethod
-    def find(cls,session,id): return cls.query(session).filter(*[c == v for c,v in zip(inspect(cls).primary_key, (id,) if not isinstance(id,tuple) else id, strict=True)]).first()
+    def find(cls,session,id): return cls.query(session).where_key(id).first()
     @classmethod
     def create(cls,session,**data):
         obj=cls(**data); session.add(obj); session.flush(); return obj
@@ -171,9 +171,15 @@ class Query:
             raise ValueError("Invalid primary key identity")
         return self.filter(~and_(*(column==value for column,value in zip(columns,values,strict=True))))
 
-    def where(self,column,value): return self.filter(getattr(self.model,column)==value)
-    def where_in(self,column,values): return self.filter(getattr(self.model,column).in_(values))
-    def where_null(self,column): return self.filter(getattr(self.model,column).is_(None))
+    def where(self,column,value):
+        from .orm_tools import column as mapped_column
+        return self.filter(mapped_column(self.model,column)==value)
+    def where_in(self,column,values):
+        from .orm_tools import column as mapped_column
+        return self.filter(mapped_column(self.model,column).in_(values))
+    def where_null(self,column):
+        from .orm_tools import column as mapped_column
+        return self.filter(mapped_column(self.model,column).is_(None))
     def filter(self,*expressions): return self._new(self.statement.where(*expressions))
     def with_trashed(self): return self._new(self.statement,include_deleted=True)
     def only_trashed(self):
