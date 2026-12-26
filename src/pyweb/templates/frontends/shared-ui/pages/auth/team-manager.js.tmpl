@@ -1,0 +1,34 @@
+import {el,action} from '../../core/dom.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+export function teamManager(getToken,user){
+ const box=el('mss-dialog');box.setAttribute('title','Team management');const body=el('div');box.append(body);
+ let generation=0,busy=false,selected=null;
+ const call=async(method,path='',data)=>{const url='/api/teams'+path;const headers=requestHeaders(data,getToken());if(!['GET','HEAD'].includes(method)&&String(getToken()).startsWith('csrf:'))headers.set('X-CSRF-Token',getToken().slice(5));return unwrapResponse(await fetch(url,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));};
+ const name={key:'name',label:'Team name',required:true,maxLength:120},email={key:'email',label:'Email address',type:'email',required:true,maxLength:254},role={key:'role',label:'Role',type:'select',required:true,default:'member',options:[{label:'Member',value:'member'},{label:'Administrator',value:'admin'}]};
+ const status=el('p');status.setAttribute('role','status');
+ function run(fn){return async()=>{if(busy)return;busy=true;const epoch=generation;const buttons=[...body.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);try{await fn();if(epoch===generation)await load();}catch(error){if(epoch===generation)status.textContent=error.message;}finally{busy=false;buttons.forEach(b=>b.disabled=false);}};}
+ function form(fields,label,fn,initial={}){const node=el('mss-form');node.schema=fields;node.values=initial;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');node.addEventListener('mss-submit',event=>run(()=>fn(event.detail))());return node;}
+ function section(title,...children){const node=el('section');node.append(el('h3',title),...children);return node;}
+ const confirm=async(message,fn)=>{if(window.confirm(message))await fn();};
+ async function load(){
+  const epoch=++generation;body.replaceChildren(el('p','Loading teams…'));
+  try{
+   const teams=await call('GET');if(epoch!==generation)return;
+   if(!Array.isArray(teams))throw Error('Invalid team response');
+   if(!teams.some(t=>t.id===selected))selected=teams[0]?.id??null;
+   const picker=el('select');picker.setAttribute('aria-label','Select team');for(const t of teams)picker.append(new Option(t.name,String(t.id)));picker.value=String(selected??'');picker.disabled=!teams.length;picker.onchange=()=>{selected=Number(picker.value);load();};
+   body.replaceChildren(status,section('Your teams',picker,form([name],'Create team',async data=>{selected=(await call('POST','',data)).id;})),section('Join a team',form([{key:'token',label:'Invitation token',required:true,minLength:43,maxLength:43}],'Accept invitation',async data=>{selected=(await call('POST','/accept',data)).id;})));
+   if(selected===null){body.append(el('p','No teams yet'));return;}
+   const id=selected,path='/'+id;const [team,members]=await Promise.all([call('GET',path),call('GET',path+'/members')]);if(epoch!==generation)return;
+   const owner=team.owner_id===user.id;const table=el('table');const head=table.createTHead().insertRow();for(const title of ['User ID','Role','Actions'])head.append(el('th',title));const rows=table.createTBody();
+   for(const member of members){const row=rows.insertRow();row.insertCell().textContent=String(member.user_id);row.insertCell().textContent=member.role;const cell=row.insertCell();if(owner&&member.role!=='owner'){cell.append(form([role],'Update role',data=>call('PATCH',path+'/members/'+member.user_id,data),{role:member.role}),action('Remove',run(()=>confirm('Remove this team member?',()=>call('DELETE',path+'/members/'+member.user_id)))));}}
+   const wrap=el('div');wrap.className='table-wrap';wrap.append(table);body.append(section(team.name,el('p',owner?'Owner':'Member'),wrap));
+   if(owner){body.append(section('Team settings',form([name],'Rename team',data=>call('PATCH',path,data),{name:team.name})),section('Invitations',form([email,role],'Send invitation',data=>call('POST',path+'/invitations',data)),form([email],'Revoke invitation',data=>call('DELETE',path+'/invitations',data))));
+    const choices=members.filter(m=>m.role!=='owner').map(m=>({label:String(m.user_id),value:String(m.user_id)}));
+    if(choices.length)body.append(section('Transfer ownership',form([{key:'user_id',label:'New owner',type:'select',required:true,options:choices}],'Transfer',data=>confirm('Transfer ownership of this team?',()=>call('POST',path+'/transfer',{user_id:Number(data.user_id)})))));
+    body.append(action('Delete team',run(()=>confirm('Permanently delete this team?',async()=>{await call('DELETE',path);selected=null;}))));
+   }else body.append(action('Leave team',run(()=>confirm('Leave this team?',async()=>{await call('POST',path+'/leave',{});selected=null;}))));
+  }catch(error){if(epoch===generation)body.replaceChildren(el('p',error.status===404?'Team management is not enabled or the team no longer exists.':error.message),action('Retry',load));}
+ }
+ return {box,open(){box.show();load();}};
+}
