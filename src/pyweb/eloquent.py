@@ -303,7 +303,10 @@ class EloquentModel(Model):
 
     @classmethod
     def simple_paginate(cls, page=1, per_page=20, *, session=None):
-        return cls.query(session).simple_page(page=page, per_page=per_page)
+        query = cls.query(session)
+        for key in cls.get_key_names():
+            query = query.order_by(key)
+        return query.simple_page(page=page, per_page=per_page)
 
     @classmethod
     def chunks(cls, size=100, *, session=None):
