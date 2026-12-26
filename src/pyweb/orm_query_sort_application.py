@@ -14,9 +14,11 @@ def apply_sort(statement, columns, fields, *, tie_breaker=None, nulls=None):
         if nulls=='first':expression=expression.nulls_first()
         elif nulls=='last':expression=expression.nulls_last()
         expressions.append(expression)
-    if tie_breaker is not None and tie_breaker not in seen:
-        if tie_breaker not in columns: raise ValueError("Unknown tie breaker")
-        expressions.append(columns[tie_breaker].asc())
+    ties=() if tie_breaker is None else (tie_breaker,) if isinstance(tie_breaker,str) else tie_breaker
+    if not isinstance(ties,(list,tuple)) or len(ties)>20 or any(not isinstance(key,str) or key not in columns for key in ties) or len(set(ties))!=len(ties):
+        raise ValueError("Invalid tie breaker")
+    for key in ties:
+        if key not in seen:expressions.append(columns[key].asc())
     return statement.order_by(None).order_by(*expressions)
 
 
