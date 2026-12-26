@@ -71,6 +71,10 @@ def account_deletion_router(auth,*,signing_key,authorize,cleanup,ttl=180):
             with auth.db.transaction() as s:
                 if s.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
                     raise HTTPException(401,"Unknown account")
+                # PostgreSQL foreign-key inserts take KEY SHARE locks. A
+                # FOR UPDATE lock prevents new ownership references appearing
+                # between the owned-team check and the cascading user deletion.
+                s.execute(select(User.id).where(User.id==uid).with_for_update()).scalar_one()
                 context,proof=snapshot(s,uid,request)
                 permit(s,context,"delete")
                 if reviewed!=proof or not hmac.compare_digest(data.email.encode(),context["email"].encode()):
