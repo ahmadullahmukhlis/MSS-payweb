@@ -741,7 +741,7 @@ def inspect_interrupted_upgrade(root,kind,name):
             return checksum.hexdigest()
         live=digest(root/relative,root)
         archived=digest(saved,snapshot) if operation=="replace" else None
-        state="matches-original" if live==before else "matches-upgrade" if live==after else "missing" if live is None else "modified"
+        state="missing" if live is None else "matches-original" if live==before else "matches-upgrade" if live==after else "modified"
         result["changes"].append({"path":relative,"operation":operation,"state":state,"original_copy_matches":archived==before if operation=="replace" else None})
     result["status"]="review-required"
     return result
