@@ -1,5 +1,9 @@
 """Bounded, immutable async middleware pipeline with single-use continuations."""
 import asyncio
+import math
+from contextvars import ContextVar
+from contextlib import asynccontextmanager
+from copy import deepcopy
 from inspect import isawaitable
 from itertools import islice
 from dataclasses import dataclass
@@ -7,6 +11,34 @@ from dataclasses import dataclass
 async def _invoke(fn,*args):
     result=fn(*args)
     return await result if isawaitable(result) else result
+
+# Propagate an absolute deadline across nested pipelines and branches.
+_deadline=ContextVar("pyweb_pipeline_deadline",default=None)
+
+def _seconds(value):
+    if type(value) not in (int,float) or not math.isfinite(value) or not 0<value<=300:
+        raise ValueError("Invalid pipeline deadline")
+    return value
+
+def _check():
+    end=_deadline.get()
+    if end is not None and asyncio.get_running_loop().time()>=end:
+        raise TimeoutError("Pipeline deadline exceeded")
+
+@asynccontextmanager
+async def _budget(seconds):
+    end=asyncio.get_running_loop().time()+_seconds(seconds)
+    inherited=_deadline.get()
+    if inherited is not None:end=min(end,inherited)
+    token=_deadline.set(end)
+    try:
+        timer=asyncio.timeout_at(end)
+        async with timer:
+            _check()
+            yield
+            _check()
+        if timer.expired():raise TimeoutError("Pipeline deadline exceeded")
+    finally:_deadline.reset(token)
 
 @dataclass(frozen=True)
 class AsyncPipeline:
@@ -46,16 +78,24 @@ class AsyncPipeline:
     async def run(self,value,destination):
         if not callable(destination): raise TypeError('Expected destination')
         async def invoke(index,current):
-            if index==len(self.steps): return await _invoke(destination,current)
+            _check()
+            if index==len(self.steps):
+                result=await _invoke(destination,current)
+                _check()
+                return result
             used=False;active=True;owner=asyncio.current_task()
             async def proceed(updated):
                 nonlocal used
+                _check()
                 if not active:raise RuntimeError('Continuation expired')
                 if asyncio.current_task() is not owner:raise RuntimeError('Continuation belongs to another task')
                 if used: raise RuntimeError('Continuation already used')
                 used=True
                 return await invoke(index+1,updated)
-            try:return await _invoke(self.steps[index],current,proceed)
+            try:
+                result=await _invoke(self.steps[index],current,proceed)
+                _check()
+                return result
             finally:active=False
         return await invoke(0,value)
 
@@ -112,10 +152,7 @@ class AsyncPipeline:
         import asyncio,math
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300: raise ValueError('Invalid timeout')
         async def step(value,proceed):
-            timer=asyncio.timeout(seconds)
-            async with timer:result=await proceed(value)
-            if timer.expired():raise TimeoutError('Pipeline deadline exceeded')
-            return result
+            async with _budget(seconds):return await proceed(value)
         return self.append(step)
 
     async def run_many(self,values,destination,*,maximum=100):
@@ -317,10 +354,7 @@ class AsyncPipeline:
         import math
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=300:
             raise ValueError("Invalid deadline")
-        timer=asyncio.timeout(seconds)
-        async with timer:result=await self.run(value,destination)
-        if timer.expired():raise TimeoutError("Pipeline deadline exceeded")
-        return result
+        async with _budget(seconds):return await self.run(value,destination)
 
     async def run_authorized(self,value,destination,*,actor,authorize):
         if actor is None or not callable(authorize) or await _invoke(authorize,actor,value) is not True:
@@ -363,3 +397,50 @@ class AsyncPipeline:
             for task in tasks:
                 if not task.done():task.cancel()
             if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+
+    async def run_required_deadline(self,value,destination,*,seconds=30):
+        async with _budget(seconds):return await self.run_required(value,destination)
+
+    async def run_authorized_deadline(self,value,destination,*,actor,authorize,seconds=30,required=False):
+        if actor is None or not callable(authorize):raise PermissionError("Pipeline denied")
+        if not callable(destination) or type(required) is not bool:raise ValueError("Invalid pipeline execution policy")
+        async with _budget(seconds):
+            if await _invoke(authorize,actor,deepcopy(value)) is not True:raise PermissionError("Pipeline denied")
+            _check()
+            return await (self.run_required if required else self.run)(value,destination)
+
+    async def run_reviewed_batch(self,values,destination,*,actor,authorize,seconds=30,
+                                 maximum=100,concurrency=4,required=False,settled=False):
+        """Preflight all named inputs, then execute with a shared deadline.
+
+        Inputs must be deepcopy-compatible. Authorization receives independent
+        snapshots; no destination starts until the whole batch is admitted.
+        Ordinary failures can be reported, but deadline/cancellation propagate.
+        Side effects already completed are not rolled back.
+        """
+        if actor is None or not callable(authorize):raise PermissionError("Pipeline denied")
+        if not callable(destination) or type(required) is not bool or type(settled) is not bool:
+            raise ValueError("Invalid pipeline execution policy")
+        if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=64:
+            raise ValueError("Invalid batch budget")
+        if not isinstance(values,dict) or not 1<=len(values)<=maximum or any(not isinstance(k,str) or not 1<=len(k)<=128 for k in values):
+            raise ValueError("Invalid named inputs")
+        async with _budget(seconds):
+            rows=deepcopy(values)
+            for key,item in rows.items():
+                if await _invoke(authorize,actor,key,deepcopy(item)) is not True:raise PermissionError("Pipeline denied")
+                _check()
+            semaphore=asyncio.Semaphore(concurrency)
+            async def work(item):
+                async with semaphore:
+                    _check()
+                    try:value=await (self.run_required if required else self.run)(item,destination)
+                    except Exception as exc:
+                        _check()
+                        if not settled:raise
+                        return {"ok":False,"value":None,"error_type":type(exc).__name__}
+                    return {"ok":True,"value":value,"error_type":None}
+            async with asyncio.TaskGroup() as group:
+                tasks={key:group.create_task(work(item)) for key,item in rows.items()}
+            _check()
+            return {key:task.result() for key,task in tasks.items()}
