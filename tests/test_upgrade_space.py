@@ -25,7 +25,8 @@ def test_sufficient_storage_and_reserve_validation(tmp_path,monkeypatch):
         check_upgrade_space(tmp_path,"backend",{live:b"new"})
 
 
-def test_duplicate_extra_backups_counted_once(tmp_path):
+def test_duplicate_extra_backups_counted_once(tmp_path,monkeypatch):
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     live=tmp_path/"main.py"
     live.write_bytes(b"original")
     first=check_upgrade_space(tmp_path,"backend",{},extra_backups=[live])
@@ -60,7 +61,7 @@ def test_allocation_unit_rounding(tmp_path,monkeypatch):
     live.write_bytes(b"original")
     report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
     assert report[0]["allocation_unit"]==65536
-    assert report[0]["required_bytes"]==3*65536
+    assert report[0]["required_bytes"]==5*65536
 
 def test_allocation_rounding_rejects_insufficient_capacity(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
@@ -129,3 +130,12 @@ def test_preflight_error_includes_shortfall(tmp_path,monkeypatch):
     assert "replacement_bytes=8192" in str(error.value)
     assert "metadata_bytes=8192" in str(error.value)
     assert not (tmp_path/".mss").exists()
+
+
+def test_large_cluster_overhead_is_separate(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    row=check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"x"})[0]
+    assert row["breakdown"]["replacement_bytes"]==2*65536
+    assert row["required_bytes"]==3*65536
