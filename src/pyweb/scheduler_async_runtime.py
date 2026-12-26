@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import math
 from dataclasses import dataclass
+from collections import Counter,deque
 
 @dataclass(frozen=True)
 class PeriodicTask:
@@ -17,9 +18,14 @@ def periodic_task(name,interval,callback,*,timeout=30):
 
 class AsyncScheduler:
     """Single event-loop runtime; not a durable or cross-process scheduler."""
-    def __init__(self,*,concurrency=4,clock=None,max_pending=1000):
+    def __init__(self,*,concurrency=4,clock=None,max_pending=1000,history_limit=1000):
         if type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid concurrency")
         if type(max_pending) is not int or not concurrency<=max_pending<=1000:raise ValueError("Invalid pending budget")
+        if type(history_limit) is not int or not 1<=history_limit<=10000:raise ValueError('Invalid history budget')
+        self._history=deque(maxlen=history_limit)
+        self._active_history={}
+        self._sequence=0
+        self._discarded_history=0
         self.max_pending=max_pending
         self.concurrency=concurrency
         self.clock=clock
@@ -72,6 +78,7 @@ class AsyncScheduler:
         task=self._tasks[name]
         try:
             async with self._sem:
+                self._active_history[name]['started']=asyncio.get_running_loop().time()
                 timer=asyncio.timeout(task.timeout)
                 async with timer:
                     value=task.callback()
@@ -87,6 +94,17 @@ class AsyncScheduler:
         if self._running.get(name) is task:
             self._running.pop(name,None)
             if task.cancelled():self._results[name]="cancelled"
+        record=self._active_history.pop(name,None)
+        if record is not None:
+            finished=self._loop.time()
+            started=record["started"]
+            result=self._results.get(name,"unknown")
+            outcome="cancelled" if task.cancelled() else "completed" if result=="completed" else "failed"
+            record.update(finished=finished,outcome=outcome,error_type=result if outcome=="failed" else None,
+                          queue_seconds=(finished if started is None else started)-record["queued"],
+                          run_seconds=None if started is None else finished-started)
+            if len(self._history)==self._history.maxlen:self._discarded_history+=1
+            self._history.append(record)
         if not task.cancelled():task.exception()
         self._wake.set()
     async def tick(self):
@@ -97,14 +115,19 @@ class AsyncScheduler:
         capacity=max(0,self.max_pending-len(self._running))
         # Oldest overdue first; insertion order breaks equal-deadline ties.
         names=tuple(sorted(self._due_at(now),key=self._due.__getitem__)[:capacity])
-        deadlines={}
+        deadlines={};missed={}
         for name in names:
             interval=self._tasks[name].interval
-            next_due=self._due[name]+interval*(1+math.floor((now-self._due[name])/interval))
+            skipped=math.floor((now-self._due[name])/interval)
+            missed[name]=skipped
+            next_due=self._due[name]+interval*(1+skipped)
             if not math.isfinite(next_due) or next_due<=now:
                 raise ValueError("Schedule deadline cannot advance")
             deadlines[name]=next_due
         for name in names:
+            self._sequence+=1
+            self._active_history[name]={"id":self._sequence,"name":name,"scheduled_due":self._due[name],
+                "missed_intervals":missed[name],"queued":loop.time(),"started":None}
             self._due[name]=deadlines[name]
             task=loop.create_task(self._run(name))
             self._running[name]=task
@@ -324,3 +347,54 @@ class AsyncScheduler:
         if asyncio.current_task() in tasks:raise RuntimeError("Task cannot drain itself")
         await asyncio.gather(*(asyncio.shield(t) for t in tasks),return_exceptions=True)
         return {n:self._results.get(n) for n in names}
+
+    def history(self,*,names=None,outcome=None,limit=100,before=None):
+        """Newest completion first, bounded retained history.
+
+        The sequence ID denotes admission order, not completion order.
+        before is an admission-ID filter, not a stable completion cursor.
+        Timestamps use event-loop monotonic time except scheduled_due,
+        which uses the configured scheduler clock.
+        """
+        if type(limit) is not int or not 1<=limit<=1000 or outcome not in (None,"completed","failed","cancelled"):
+            raise ValueError("Invalid history selection")
+        if before is not None and (type(before) is not int or not 1<=before<=self._sequence+1):
+            raise ValueError("Invalid history filter")
+        if names is not None:
+            if not isinstance(names,(tuple,list)) or not 1<=len(names)<=1000 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names) or len(set(names))!=len(names):
+                raise ValueError("Invalid task selection")
+            names=set(names)
+        from itertools import islice
+        return tuple(dict(row) for row in islice((r for r in reversed(self._history)
+            if (names is None or r["name"] in names) and (outcome is None or r["outcome"]==outcome)
+            and (before is None or r["id"]<before)),limit))
+
+    def active_runs(self):
+        return {name:dict(row) for name,row in self._active_history.items()}
+
+    def history_summary(self):
+        rows=tuple(self._history)
+        outcomes=Counter(row["outcome"] for row in rows)
+        return {"retained":len(rows),"capacity":self._history.maxlen,"evicted":self._discarded_history,
+                "outcomes":{k:outcomes.get(k,0) for k in ("completed","failed","cancelled")},
+                "missed_intervals":sum(r["missed_intervals"] for r in rows),
+                "queued":sum(r["started"] is None for r in self._active_history.values()),
+                "executing":sum(r["started"] is not None for r in self._active_history.values())}
+
+    def clear_history(self,*,confirmed=False):
+        if confirmed is not True:raise PermissionError("Explicit history confirmation required")
+        count=len(self._history)
+        self._history.clear()
+        return count
+
+    async def authorized_history(self,*,actor,authorize,names,**options):
+        if actor is None or not callable(authorize):raise PermissionError("History denied")
+        # Validate the requested name selection before exposing retained data.
+        if not isinstance(names,(tuple,list)) or not 1<=len(names)<=1000 or any(not isinstance(n,str) or not 1<=len(n)<=128 for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid task selection")
+        names=tuple(names)
+        for name in names:
+            allowed=authorize(actor,name)
+            if inspect.isawaitable(allowed):allowed=await allowed
+            if allowed is not True:raise PermissionError("History denied")
+        return self.history(names=names,**options)
