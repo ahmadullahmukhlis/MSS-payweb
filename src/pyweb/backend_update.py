@@ -2,7 +2,7 @@
 import ast
 from pathlib import Path
 from .upgrade_lock import serialize_apply
-from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
+from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 
 ANCHOR = "app.include_router(auth.router,prefix='/api')"
@@ -151,6 +151,9 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     copy2(main, backup / "main.py")
     created = []
     try:
+        planned=dict(migrations)
+        if updated is not None:planned[main]=updated.encode('utf-8')
+        record_upgrade_changes(backup,root,planned)
         for migration in migrations:
             # Exclusive creation protects a concurrently added custom migration.
             with migration[0].open("xb") as stream:

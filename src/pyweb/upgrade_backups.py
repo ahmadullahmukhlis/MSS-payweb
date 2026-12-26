@@ -30,6 +30,44 @@ def create_backup(root,kind):
     return Path(mkdtemp(prefix=kind+"-backup-",dir=directory))
 
 MANIFEST=".mss-manifest.json"
+CHANGESET=".mss-changes.json"
+
+def record_upgrade_changes(backup,root,changes):
+    """Record planned changes before modifying live files; covered by the manifest."""
+    import json,hashlib
+    root=Path(root).resolve(strict=True)
+    records=[]
+    for destination,content in sorted(changes.items(),key=lambda item:str(item[0])):
+        destination=Path(destination)
+        relative=destination.relative_to(root).as_posix()
+        if not destination.resolve().is_relative_to(root):raise ValueError("Upgrade destination escapes project")
+        if destination.is_symlink() or (destination.exists() and not destination.is_file()):raise ValueError("Invalid upgrade destination")
+        previous=destination.read_bytes() if destination.exists() else None
+        records.append({"path":relative,"operation":"replace" if previous is not None else "create","before_sha256":hashlib.sha256(previous).hexdigest() if previous is not None else None,"after_sha256":hashlib.sha256(content).hexdigest()})
+    with (Path(backup)/CHANGESET).open("x",encoding="utf-8") as stream:
+        json.dump({"version":1,"changes":records},stream,sort_keys=True)
+    return records
+
+def backup_changes(root,kind,name):
+    import json,hashlib
+    directory=backup_directory(root,kind)
+    if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):raise ValueError("Specify a managed backup name")
+    snapshot=directory/name
+    if verify_snapshot(snapshot)["status"]!="verified":raise ValueError("Backup is not verified")
+    if not (snapshot/CHANGESET).is_file():return []
+    data=json.loads((snapshot/CHANGESET).read_text(encoding="utf-8"))
+    if not isinstance(data,dict) or data.get("version")!=1 or not isinstance(data.get("changes"),list):raise ValueError("Invalid change inventory")
+    root=Path(root).resolve(strict=True)
+    result=[]
+    for row in data["changes"]:
+        relative=row["path"]
+        path=root/relative
+        if not isinstance(relative,str) or Path(relative).is_absolute() or ".." in Path(relative).parts or not path.resolve().is_relative_to(root):raise ValueError("Invalid change path")
+        if any(part.is_symlink() for part in (path,*path.parents) if part!=root and part.is_relative_to(root)):raise ValueError("Symlinked change path")
+        digest=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        state="matches-upgrade" if digest==row["after_sha256"] else "matches-original" if digest==row["before_sha256"] else "modified-or-missing"
+        result.append({**row,"state":state})
+    return result
 
 def _snapshot_inventory(path):
     import hashlib
@@ -234,7 +272,7 @@ def restore_backup(root,kind,name,*,apply=False):
         if source.is_symlink():raise ValueError("Refusing symlinked snapshot content")
         if source.is_dir():continue
         name=source.relative_to(snapshot).as_posix()
-        if name in (".mss-complete",MANIFEST):continue
+        if name in (".mss-complete",MANIFEST,CHANGESET):continue
         if name not in allowed:raise ValueError("Unexpected snapshot file: "+name)
         if kind=="backend":
             destination=root/name
