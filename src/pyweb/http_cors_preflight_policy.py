@@ -66,7 +66,11 @@ def cors_policy_restrict(provider,*,origins,methods,headers):
     old=cors_policy_document(provider)
     proposed=CorsPolicyProvider(origins,methods=methods,headers=headers,credentials=old["credentials"],max_age=old["max_age"])
     row=cors_policy_document(proposed)
-    if not set(row["origins"])<=set(old["origins"]) or not set(row["methods"])<=set(old["methods"]) or not set(v.lower() for v in row["headers"])<=set(v.lower() for v in old["headers"]): raise ValueError("CORS expansion forbidden")
+    old_methods=set(cors_policy_methods(provider));new_methods=set(cors_policy_methods(proposed))
+    old_headers=set(cors_policy_headers(provider));new_headers=set(cors_policy_headers(proposed))
+    if (not set(row["origins"])<=set(old["origins"]) or not new_methods<=old_methods
+            or "*" not in old_headers and not new_headers<=old_headers):
+        raise ValueError("CORS expansion forbidden")
     return proposed
 
 def cors_policy_changes(before,after):
