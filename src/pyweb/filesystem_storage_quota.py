@@ -189,10 +189,14 @@ class QuotaReservations:
         return scope()
 
     def reservation_size(self,token):
-        with self._guard:return self._reservations[token]
+        with self._guard:
+            if hasattr(self,"prune_expired"):self.prune_expired()
+            return self._reservations[token]
 
     def reservation_count(self):
-        with self._guard:return len(self._reservations)
+        with self._guard:
+            if hasattr(self,"prune_expired"):self.prune_expired()
+            return len(self._reservations)
 
     def require_available(self,size):
         if type(size) is not int or size<0:raise ValueError('Invalid size')
@@ -290,18 +294,23 @@ def quota_batch_write(manager,sizes,writer,*,maximum=100):
         return quota_commit_batch(manager,dict(zip(tokens,actual)))
 
 def quota_reservation_size(manager,token):
-    with manager._guard:return manager._reservations[token]
+    return manager.reservation_size(token)
 
 def quota_reduce_reservation(manager,token,size):
     with manager._guard:
+        if hasattr(manager,"prune_expired"):manager.prune_expired()
         if type(size) is not int or not 1<=size<=manager._reservations[token]:raise ValueError("Invalid reduced size")
         manager._reservations[token]=size
         return size
 
 def quota_reservation_report(manager,tokens):
-    tokens=tuple(tokens)
-    if len(tokens)>1000 or len(set(tokens))!=len(tokens):raise ValueError("Invalid token selection")
-    with manager._guard:return {k:manager._reservations[k] for k in tokens}
+    from itertools import islice
+    if isinstance(tokens,(str,bytes)):raise ValueError("Invalid token selection")
+    tokens=tuple(islice(tokens,1001))
+    if len(tokens)>1000 or any(not isinstance(k,str) for k in tokens) or len(set(tokens))!=len(tokens):raise ValueError("Invalid token selection")
+    with manager._guard:
+        if hasattr(manager,"prune_expired"):manager.prune_expired()
+        return {k:manager._reservations[k] for k in tokens}
 
 def quota_authorized_reserve(manager,sizes,*,actor,authorize,maximum=100):
     from .orm_tools import sync_call
