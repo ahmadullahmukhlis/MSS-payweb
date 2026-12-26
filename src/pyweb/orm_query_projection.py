@@ -1,8 +1,5 @@
 def project_columns(statement, columns, requested):
-    if isinstance(requested,str): raise TypeError("Expected field collection")
-    fields=tuple(requested)
-    if not fields or len(fields)>100 or len(set(fields))!=len(fields) or any(f not in columns for f in fields):
-        raise ValueError("Invalid projection")
+    fields=projection_inventory(columns,requested)
     return statement.with_only_columns(*(columns[f] for f in fields),maintain_column_froms=True)
 
 def projection_inventory(columns,requested):
@@ -23,6 +20,7 @@ def projection_exclude(statement,columns,excluded):
 def projection_authorized(statement,columns,requested,*,actor,authorize):
     from .orm_tools import sync_call
     fields=projection_inventory(columns,requested)
+    columns={field:columns[field] for field in fields}
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,f) is not True for f in fields): raise PermissionError("Projection denied")
     return project_columns(statement,columns,fields)
 
