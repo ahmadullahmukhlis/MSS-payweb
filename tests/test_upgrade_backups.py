@@ -7,7 +7,7 @@ def test_retention_only_removes_completed_snapshots(tmp_path):
     for index in range(5):
         path=create_backup(tmp_path,"frontend")
         complete_backup(path)
-        os.utime(path,ns=(index+1,index+1))
+        os.utime(path,ns=((1700000000+index*4)*10**9,(1700000000+index*4)*10**9))
         paths.append(path)
     incomplete=create_backup(tmp_path,"frontend")
     backend=create_backup(tmp_path,"backend")
@@ -24,6 +24,9 @@ def test_retention_only_removes_completed_snapshots(tmp_path):
 def test_symlinked_backup_root_rejected(tmp_path):
     target=tmp_path/"elsewhere"
     target.mkdir()
-    (tmp_path/".mss").symlink_to(target,target_is_directory=True)
+    try:
+        (tmp_path/".mss").symlink_to(target,target_is_directory=True)
+    except (OSError,NotImplementedError) as error:
+        pytest.skip("Symlink creation unavailable: "+str(error))
     with pytest.raises(ValueError):create_backup(tmp_path,"backend")
     assert not list(target.iterdir())
