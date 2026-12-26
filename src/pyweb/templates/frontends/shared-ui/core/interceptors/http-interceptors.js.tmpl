@@ -1,3 +1,39 @@
-export class HttpError extends Error{constructor(status,message,code){super(message);this.name='HttpError';this.status=status;this.code=code;}}
-export function requestHeaders(body,token){const headers=new Headers({Accept:'application/json'});if(body!==undefined)headers.set('Content-Type','application/json');if(typeof token==='string'&&token.startsWith('csrf:')){if(body!==undefined)headers.set('X-CSRF-Token',token.slice(5));}else if(token)headers.set('Authorization','Bearer '+token);return headers;}
-export async function unwrapResponse(response){if(!response.ok){const data=await response.json().catch(()=>null);throw new HttpError(response.status,typeof data?.detail==='string'?data.detail:typeof data?.detail?.message==='string'?data.detail.message:'Request failed ('+response.status+')',data?.detail?.code);}return response.status===204?undefined:response.json();}
+export class HttpError extends Error{
+ constructor(status,message,code,{fieldErrors={},retryAfter=null}={}){
+  super(message);this.name='HttpError';this.status=status;this.code=code;this.fieldErrors=fieldErrors;this.retryAfter=retryAfter;
+ }
+}
+const safeKey=value=>typeof value==='string'&&/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value)&&!['__proto__','constructor','prototype'].includes(value);
+export function validationFields(detail){
+ const fields=Object.create(null);
+ if(!Array.isArray(detail))return fields;
+ for(const entry of detail.slice(0,100)){
+  if(!Array.isArray(entry?.loc)||entry.loc[0]!=='body'||entry.loc.length<2||entry.loc.length>12)continue;
+  const path=entry.loc.slice(1);
+  if(!path.every(part=>safeKey(part)||(Number.isSafeInteger(part)&&part>=0&&part<=10000)))continue;
+  const key=path.join('.');
+  const types={missing:'This field is required.',string_too_short:'Value is too short.',string_too_long:'Value is too long.',string_pattern_mismatch:'Invalid format.',int_type:'Enter an integer.',float_type:'Enter a number.',bool_type:'Choose a valid option.',extra_forbidden:'Unexpected field.'};
+  const message=Object.hasOwn(types,entry.type)?types[entry.type]:'Invalid value.';
+  const messages=fields[key]??(fields[key]=[]);
+  if(!messages.includes(message)&&messages.length<5)messages.push(message);
+ }
+ return fields;
+}
+export function requestHeaders(body,token){
+ const headers=new Headers({Accept:'application/json'});
+ if(body!==undefined)headers.set('Content-Type','application/json');
+ if(typeof token==='string'&&token.startsWith('csrf:')){if(body!==undefined)headers.set('X-CSRF-Token',token.slice(5));}
+ else if(token)headers.set('Authorization','Bearer '+token);
+ return headers;
+}
+export async function unwrapResponse(response){
+ if(!response.ok){
+  const data=await response.json().catch(()=>null);
+  const retry=response.headers?.get?.('Retry-After');
+  const retryAfter=typeof retry==='string'&&/^[0-9]{1,8}$/.test(retry)?Number(retry):null;
+  const detail=data?.detail,fields=validationFields(detail);
+  const message=typeof detail==='string'?detail:typeof detail?.message==='string'?detail.message:response.status===422?'Check the highlighted fields.':'Request failed ('+response.status+')';
+  throw new HttpError(response.status,message,detail?.code,{fieldErrors:fields,retryAfter});
+ }
+ return response.status===204?undefined:response.json();
+}
