@@ -125,3 +125,34 @@ def test_atomic_write_empty_payload(tmp_path):
     live=tmp_path/"main.py"
     atomic_write(live,b"")
     assert live.read_bytes()==b""
+
+
+@pytest.mark.skipif(os.name=="nt",reason="Windows may prevent moving open files")
+def test_atomic_write_rejects_retargeted_ancestor(tmp_path,monkeypatch):
+    actual=tmp_path/"actual"
+    actual.mkdir()
+    (actual/"nested").mkdir()
+    other=tmp_path/"other"
+    other.mkdir()
+    (other/"nested").mkdir()
+    alias=tmp_path/"alias"
+    try:alias.symlink_to(actual,target_is_directory=True)
+    except (OSError,NotImplementedError):pytest.skip("Symlinks unavailable")
+    live=alias/"nested"/"main.py"
+    live.write_bytes(b"original")
+    (other/"nested"/"main.py").write_bytes(b"external")
+    original=os.fsync
+    def retarget(fd):
+        original(fd)
+        alias.unlink()
+        alias.symlink_to(other,target_is_directory=True)
+    monkeypatch.setattr(os,"fsync",retarget)
+    with pytest.raises(ValueError,match="parent directory identity changed"):
+        atomic_write(live,b"new")
+    assert (actual/"nested"/"main.py").read_bytes()==b"original"
+    assert (other/"nested"/"main.py").read_bytes()==b"external"
+
+def test_atomic_write_relative_destination(tmp_path,monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    atomic_write(Path("main.py"),b"new")
+    assert (tmp_path/"main.py").read_bytes()==b"new"
