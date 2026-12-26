@@ -91,3 +91,22 @@ def test_invalid_options():
         with pytest.raises(ValueError):
             async with AsyncPipeline().stream_scoped([],identity,settled=1):pass
     run(main)
+
+def test_source_context_survives_reads_and_close():
+    from contextvars import ContextVar
+    marker=ContextVar("source-marker",default="outer")
+    async def main():
+        closed=[]
+        async def source():
+            token=marker.set("source")
+            try:
+                yield 1
+                assert marker.get()=="source"
+                yield 2
+            finally:
+                marker.reset(token)
+                closed.append(True)
+        async with AsyncPipeline().stream_scoped(source(),identity) as rows:
+            assert sorted(r.value for r in [v async for v in rows])==[1,2]
+        assert marker.get()=="outer" and closed==[True]
+    run(main)

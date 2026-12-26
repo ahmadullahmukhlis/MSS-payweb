@@ -1,6 +1,7 @@
 """Stream completion-order pipeline results using bounded in-flight tasks."""
 import asyncio
 from contextlib import asynccontextmanager, nullcontext
+from contextvars import copy_context
 from dataclasses import dataclass
 from math import isfinite
 
@@ -29,7 +30,7 @@ async def scoped_stream(pipeline, values, destination, *, concurrency=4,
                         settled=False, source_timeout=None):
     """Each job starts with a fresh context. Use 'async with' for early exit.
 
-    Source reads are serialized in a dedicated task; pending reads do not
+    Source reads are serialized in tasks sharing a dedicated context; pending reads do not
     block completed jobs. Callbacks must cooperate with cancellation.
     Settled mode reports individual ordinary failures, not cancellation.
     """
@@ -44,7 +45,8 @@ async def scoped_stream(pipeline, values, destination, *, concurrency=4,
     if container is not None and not isinstance(container,Container):
         raise TypeError("Expected dependency container")
     asynchronous=hasattr(values,"__aiter__")
-    source=aiter(values) if asynchronous else iter(values)
+    source_context=copy_context()
+    source=source_context.run(aiter if asynchronous else iter,values)
     tasks=set()
     reader=None
     source_done=False
@@ -73,7 +75,7 @@ async def scoped_stream(pipeline, values, destination, *, concurrency=4,
         nonlocal reader,source_done,index
         while not source_done or tasks or reader is not None:
             if reader is None and not source_done and len(tasks)<concurrency:
-                reader=asyncio.create_task(read_one())
+                reader=asyncio.create_task(read_one(),context=source_context)
             waiting=tasks | ({reader} if reader is not None else set())
             if not waiting:return
             done,_=await asyncio.wait(waiting,return_when=asyncio.FIRST_COMPLETED)
@@ -106,5 +108,7 @@ async def scoped_stream(pipeline, values, destination, *, concurrency=4,
             if outstanding:await asyncio.gather(*outstanding,return_exceptions=True)
             close=getattr(source,"aclose" if asynchronous else "close",None)
             if callable(close):
-                if asynchronous:await close()
-                else:close()
+                if asynchronous:
+                    async def close_source():await close()
+                    await asyncio.create_task(close_source(),context=source_context)
+                else:source_context.run(close)
