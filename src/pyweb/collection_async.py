@@ -286,6 +286,97 @@ class AsyncCollection:
         return not await self.any(inverse,maximum=maximum)
 
 
+    async def count(self, *, maximum=10000):
+        return await self.reduce(lambda total, item: total + 1, 0, maximum=maximum)
+
+    def pluck(self, key):
+        from .collections import _selector
+        return self.map(_selector(key))
+
+    async def _selected(self, key, maximum):
+        from .collections import _selector
+        _limit(maximum, 1000000)
+        select = _selector(key)
+        async with aclosing(aiter(self)) as rows:
+            count = 0
+            async for item in rows:
+                count += 1
+                if count > maximum:
+                    raise ValueError("Collection exceeds budget")
+                yield await _call(select, item), item
+
+    async def count_by(self, key=None, *, maximum=10000):
+        counts = {}
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for marker, _ in rows:
+                counts[marker] = counts.get(marker, 0) + 1
+        return counts
+
+    async def group_by(self, key, *, maximum=10000):
+        groups = {}
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for marker, item in rows:
+                groups.setdefault(marker, []).append(item)
+        return {marker: Collection(items) for marker, items in groups.items()}
+
+    async def key_by(self, key, *, maximum=10000):
+        result = {}
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for marker, item in rows:
+                result[marker] = item
+        return result
+
+    async def partition(self, predicate, *, maximum=10000):
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        yes, no = [], []
+        async with aclosing(self._selected(None, maximum)) as rows:
+            async for _, item in rows:
+                (yes if await _predicate(predicate, item) else no).append(item)
+        return Collection(yes), Collection(no)
+
+    async def last(self, predicate=None, *, default=None, maximum=10000):
+        if predicate is not None and not callable(predicate):
+            raise TypeError("Expected predicate")
+        result = default
+        async with aclosing(self._selected(None, maximum)) as rows:
+            async for _, item in rows:
+                if predicate is None or await _predicate(predicate, item):
+                    result = item
+        return result
+
+    async def sole(self, predicate=None, *, maximum=10000):
+        if predicate is not None and not callable(predicate):
+            raise TypeError("Expected predicate")
+        missing = object()
+        result = missing
+        async with aclosing(self._selected(None, maximum)) as rows:
+            async for _, item in rows:
+                if predicate is None or await _predicate(predicate, item):
+                    if result is not missing:
+                        raise ValueError("Expected exactly one matching item")
+                    result = item
+        if result is missing:
+            raise LookupError("No matching item")
+        return result
+
+    async def sum(self, key=None, *, maximum=10000):
+        total = 0
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for value, _ in rows:
+                total += value
+        return total
+
+    async def average(self, key=None, *, maximum=10000):
+        from statistics import mean
+        values = []
+        async with aclosing(self._selected(key, maximum)) as rows:
+            async for value, _ in rows:
+                values.append(value)
+        return mean(values) if values else None
+
+
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
