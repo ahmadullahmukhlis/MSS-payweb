@@ -74,3 +74,21 @@ def test_handle_binding_and_cleanup(client):
     assert client.get(P+"/counts").json()["total"]==1
     client.cookies.set("session","d"*43)
     assert client.get(P+"/counts").json()["total"]==1
+
+def test_snapshot_combines_counts_and_page(client):
+    first=client.get(P+"/snapshot?limit=1").json()
+    assert first["counts"]=={"total":3,"active":2,"expired":1,"other_active":1}
+    assert len(first["data"])==1 and first["next_after"]
+    cursor=first["next_after"]
+    second=client.get(P+"/snapshot",params={"after":cursor}).json()
+    assert second["counts"]==first["counts"] and len(second["data"])==1 and second["next_after"] is None
+    assert client.get(P+"/snapshot",params={"after":cursor,"state":"expired"}).status_code==422
+    expired=client.get(P+"/snapshot?state=expired").json()
+    assert expired["counts"]==first["counts"] and len(expired["data"])==1 and not expired["data"][0]["active"]
+    assert client.post(P+"/prune-expired",headers=H).json()["removed"]==1
+    empty=client.get(P+"/snapshot?state=expired").json()
+    assert empty["data"]==[] and empty["next_after"] is None and empty["counts"]["expired"]==0
+    assert client.get(P+"/snapshot",headers={"Authorization":"Bearer bad"}).status_code==401
+    client.cookies.set("session","d"*43)
+    assert client.get(P+"/snapshot").json()["counts"]["total"]==1
+    assert client.get(P+"/snapshot",params={"after":cursor}).status_code==422

@@ -5,6 +5,12 @@ import {recentConfirmation} from '../../core/services/recent-confirmation.js';
 const base='/api/account/session-inventory';
 const states=['active','expired','all'];
 function validHandle(value){return typeof value==='string'&&value.length>0&&value.length<=2048;}
+export function validateSessionInventory(counts,result,state){
+ if(!counts||['total','active','expired','other_active'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.active+counts.expired||counts.other_active!==Math.max(0,counts.active-1))throw Error('Invalid session counts');
+ if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>!row||!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||(row.current&&!row.active)||(state==='active'&&!row.active)||(state==='expired'&&row.active))||new Set(result.data.map(row=>row.handle)).size!==result.data.length||result.data.filter(row=>row.current).length>1)throw Error('Invalid session inventory response');
+ if(result.next_after!==null&&!validHandle(result.next_after))throw Error('Invalid session cursor');
+ return result;
+}
 export function browserSessionPanel(getToken,security){
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const title=el('h3','Manage individual browser sessions');
@@ -23,10 +29,12 @@ export function browserSessionPanel(getToken,security){
   const epoch=++generation;controller?.abort();controller=new AbortController();const signal=controller.signal;
   disable(true);
   try{
-   const [counts,result]=await Promise.all([call('GET','/counts',undefined,signal),call('GET','/sessions?'+new URLSearchParams({state,after:next,limit:'20'}),undefined,signal)]);
+   const query=new URLSearchParams({state,after:next,limit:'20'});
+   let counts,result;
+   try{result=await call('GET','/snapshot?'+query,undefined,signal);counts=result.counts;}
+   catch(error){if(error.status!==404)throw error;[counts,result]=await Promise.all([call('GET','/counts',undefined,signal),call('GET','/sessions?'+query,undefined,signal)]);}
    if(epoch!==generation||!host.isConnected)return;
-   if(!Array.isArray(result?.data)||result.data.some(row=>!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)))throw Error('Invalid session inventory response');
-   if(result.next_after!==null&&!validHandle(result.next_after))throw Error('Invalid session cursor');
+   validateSessionInventory(counts,result,state);
    host.hidden=false;after=next;render(counts,result);status.textContent='';
   }catch(error){
    if(epoch!==generation||!host.isConnected||error.name==='AbortError')return;
@@ -68,7 +76,7 @@ export function browserSessionPanel(getToken,security){
     if(!host.isConnected)return;
     const result=await operation();
     confirmation.clear();
-    if(host.isConnected){await load();status.textContent='Sessions updated: '+(result.revoked??result.removed??0);}
+    if(host.isConnected){await load();status.textContent='Sessions updated: '+(result.revoked??result.removed??0)+(result.more?' More expired sessions remain.':'');}
    }catch(error){
     confirmation.clear();form.values={};
     if(host.isConnected){if(error.status===409||error.status===422){await load();status.textContent='Session selection changed or expired. Review and retry.';}else status.textContent=error.message;}
