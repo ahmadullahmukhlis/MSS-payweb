@@ -1,3 +1,4 @@
+import {invitationRetentionPanel} from './invitation-retention-panel.js';
 import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 const roleNames=['owner','admin','member'];
@@ -73,6 +74,7 @@ export function teamContextPanel(getToken,team,user){
    invites.append(el('h3','Pending invitations'),el('p','Active: '+counts.active+' · Expired: '+counts.expired),list);
    if(inviteAfter)invites.append(action('First invitation page',()=>{inviteAfter='';refresh();}));
    if(invitationPage.next_after)invites.append(action('Next invitation page',()=>{inviteAfter=invitationPage.next_after;refresh();}));
+   invites.append(invitationRetentionPanel(getToken,team.id));
   }
  }
  const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();observer.disconnect();}});

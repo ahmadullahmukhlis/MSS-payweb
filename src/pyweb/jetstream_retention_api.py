@@ -32,7 +32,7 @@ def retention_router(service,auth):
     def counts(tid:TeamID,user=Depends(current)):
         with service.db.transaction() as s:
             service._team(s,tid,uid(user),owner=True)
-            rows=dict(s.execute(select(TeamInvite.role,func.count()).where(TeamInvite.team_id==tid,TeamInvite.expires<=int(time.time())).group_by(TeamInvite.role)))
+            rows=dict(s.execute(select(TeamInvite.role,func.count()).where(TeamInvite.team_id==tid,TeamInvite.expires<=int(time.time())).group_by(TeamInvite.role)).all())
             if not set(rows)<={"member","admin"}:raise HTTPException(409,"Invalid stored invitation role")
             return {"total":sum(rows.values()),"roles":{role:rows.get(role,0) for role in ("member","admin")}}
 
