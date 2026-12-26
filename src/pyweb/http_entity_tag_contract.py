@@ -3,12 +3,14 @@ import re
 _TAG=re.compile(r'(W/)?"([!#-~\x80-\xff]*)"')
 
 def etag_parse(value):
+    if not isinstance(value,str) or len(value)>8192:raise ValueError("Invalid entity tag")
     m=_TAG.fullmatch(value)
     if not m: raise ValueError('Invalid entity tag')
     return bool(m[1]),m[2]
 
 
 def etag_format(value,weak=False):
+    if not isinstance(value,str) or type(weak) is not bool:raise ValueError('Invalid tag format')
     tag=('W/' if weak else '')+'"'+value+'"'
     etag_parse(tag)
     return tag
@@ -24,15 +26,17 @@ def etag_strong_equal(a,b):
 
 
 def etag_list(value):
-    if value.strip()=='*': return ['*']
+    if not isinstance(value,str) or len(value)>8192 or any(ord(c)<32 and c!='\t' or ord(c)==127 or ord(c)>255 for c in value):raise ValueError('Invalid tag list')
+    if value.strip(' \t')=='*': return ['*']
     result=[]
-    while value.strip():
-        value=value.lstrip()
+    while value.strip(' \t'):
+        value=value.lstrip(' \t')
         match=_TAG.match(value)
         if not match: raise ValueError('Invalid tag list')
-        result.append(match[0]); value=value[match.end():].lstrip()
+        if len(result)>=128:raise ValueError('Too many entity tags')
+        result.append(match[0]); value=value[match.end():].lstrip(' \t')
         if not value: break
-        if not value.startswith(',') or not value[1:].strip(): raise ValueError('Invalid separator')
+        if not value.startswith(',') or not value[1:].strip(' \t'): raise ValueError('Invalid separator')
         value=value[1:]
     if not result: raise ValueError('Empty tag list')
     return result
