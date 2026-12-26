@@ -277,3 +277,18 @@ def test_preflight_rejects_oversized_estimated_metadata(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="Estimated upgrade metadata exceeds size limit"):
         check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
     assert not (tmp_path/".mss").exists()
+
+
+def test_capacity_exact_boundary_and_one_byte_shortfall(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","1024")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    changes={"main.py":b"new"}
+    needed=check_upgrade_space(tmp_path,"backend",changes)[0]["required_bytes"]
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,needed))
+    assert check_upgrade_space(tmp_path,"backend",changes)[0]["headroom_bytes"]==0
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,needed-1))
+    with pytest.raises(ValueError,match="shortfall=1 bytes"):
+        check_upgrade_space(tmp_path,"backend",changes)
+    assert not (tmp_path/".mss").exists()
+    assert not (tmp_path/"main.py").exists()
