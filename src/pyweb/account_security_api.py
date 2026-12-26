@@ -1,0 +1,89 @@
+"""Owner-scoped account security and pending action management."""
+import time
+from typing import Literal
+from fastapi import APIRouter,Depends,HTTPException,Query
+from pydantic import BaseModel,ConfigDict,Field
+from sqlalchemy import select,func,delete,case
+from .accounts import AccountAction,AccountState
+from .auth import Token
+from .security import BrowserSession
+from .recovery import RecoveryCodes
+from .fortify import AccountRoute
+
+Purpose=Literal["reset-password","verify-email","mfa-enroll"]
+PURPOSES=("reset-password","verify-email","mfa-enroll")
+class Cancel(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    purposes:list[Purpose]=Field(min_length=1,max_length=3)
+    confirmed:bool
+class Prune(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    limit:int=Field(default=100,ge=1,le=500)
+
+def account_security_router(auth):
+    current=getattr(auth,"current_user",None);recent=getattr(auth,"recent_user",None)
+    if not callable(current) or not callable(recent):
+        raise ValueError("Install Fortify before account security management")
+    router=APIRouter(prefix="/account/security",route_class=AccountRoute)
+    def uid(user):
+        value=user.get("id") if isinstance(user,dict) else None
+        if type(value) is not int or not 1<=value<2**63:raise HTTPException(401,"Authentication required")
+        return value
+    def counts(s,identity,now):
+        rows=s.execute(select(AccountAction.purpose,func.count(),func.sum(case((AccountAction.expires>now,1),else_=0))).where(AccountAction.user_id==identity).group_by(AccountAction.purpose)).all()
+        result={purpose:{"pending":0,"expired":0} for purpose in PURPOSES}
+        for purpose,total,pending in rows:
+            if purpose in result:result[purpose]={"pending":pending,"expired":total-pending}
+        return result
+    def credential_summary(s,identity,now):
+        result={}
+        for name,model in (("bearer_tokens",Token),("browser_sessions",BrowserSession)):
+            total,active=s.execute(select(func.count(),func.coalesce(func.sum(case((model.expires>now,1),else_=0)),0)).where(model.user_id==identity)).one()
+            result[name]={"active":active,"expired":total-active}
+        return result
+    @router.get("/overview")
+    def overview(user=Depends(current)):
+        identity=uid(user);now=int(time.time())
+        with auth.db.transaction() as s:
+            state=s.get(AccountState,identity)
+            enabled=bool(state and state.mfa_secret)
+            recovery=RecoveryCodes.count(s,identity) if enabled else 0
+            return {"email_verified":bool(state and state.verified),"mfa_enabled":enabled,"recovery_codes_remaining":recovery,
+                    "recovery_status":"not_enrolled" if not enabled else "exhausted" if not recovery else "low" if recovery<2 else "ready",
+                    "actions":counts(s,identity,now),**credential_summary(s,identity,now)}
+    @router.get("/actions/counts")
+    def action_counts(user=Depends(current)):
+        with auth.db.transaction() as s:return counts(s,uid(user),int(time.time()))
+    @router.get("/actions/{purpose}")
+    def actions(purpose:Purpose,limit:int=Query(50,ge=1,le=100),state:Literal["pending","expired"]="pending",user=Depends(current)):
+        identity=uid(user);now=int(time.time())
+        stmt=select(AccountAction.expires).where(AccountAction.user_id==identity,AccountAction.purpose==purpose)
+        stmt=stmt.where(AccountAction.expires>now if state=="pending" else AccountAction.expires<=now)
+        with auth.db.transaction() as s:
+            rows=list(s.scalars(stmt.order_by(AccountAction.expires).limit(limit+1)))
+        return {"purpose":purpose,"state":state,"expirations":rows[:limit],"truncated":len(rows)>limit}
+    @router.post("/actions/cancel")
+    def cancel(data:Cancel,user=Depends(recent)):
+        identity=uid(user)
+        if data.confirmed is not True:raise HTTPException(403,"Confirmation required")
+        if len(set(data.purposes))!=len(data.purposes):raise HTTPException(422,"Duplicate purposes")
+        with auth.db.transaction() as s:
+            removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose.in_(data.purposes),AccountAction.expires>int(time.time()))).rowcount
+        return {"cancelled":removed}
+    @router.post("/actions/prune")
+    def prune(data:Prune,user=Depends(recent)):
+        identity=uid(user);now=int(time.time())
+        with auth.db.transaction() as s:
+            keys=list(s.scalars(select(AccountAction.digest).where(AccountAction.user_id==identity,AccountAction.expires<=now).order_by(AccountAction.digest).limit(data.limit+1)))
+            removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,AccountAction.digest.in_(keys[:data.limit]),AccountAction.expires<=now)).rowcount if keys else 0
+        return {"removed":removed,"more":len(keys)>data.limit}
+    @router.get("/credentials")
+    def credentials(user=Depends(current)):
+        with auth.db.transaction() as s:return credential_summary(s,uid(user),int(time.time()))
+    return router
+
+def install_account_security(app,auth,*,prefix="/api"):
+    if getattr(app.state,"mss_account_security_installed",False):return False
+    app.include_router(account_security_router(auth),prefix=prefix)
+    app.state.mss_account_security_installed=True
+    return True
