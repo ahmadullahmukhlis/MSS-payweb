@@ -13,6 +13,16 @@ MIGRATIONS={"redis-outbox":"0017_redis_job_outbox.py",
             "scoped-features":"0019_scoped_feature_assignments.py"}
 ANCHOR="0015_ecosystem_services.py"
 
+def validate_migration_siblings(folder,filename,templates):
+    """Allow only exact shipped same-number migrations, not custom siblings."""
+    prefix=filename.split("_",1)[0]+"_"
+    for sibling in folder.iterdir():
+        if sibling.name==filename or not sibling.name.startswith(prefix):continue
+        if (sibling.name not in MIGRATIONS.values() or sibling.is_symlink()
+                or not sibling.is_file()
+                or sibling.read_bytes()!=templates.joinpath(sibling.name+".tmpl").read_bytes()):
+            raise ValueError("Migration number collision")
+
 def install_optional_migrations(root,features,*,apply=False):
     if (not isinstance(features,(tuple,list)) or not 1<=len(features)<=len(MIGRATIONS)
             or any(not isinstance(name,str) or name not in MIGRATIONS for name in features)
@@ -38,15 +48,7 @@ def install_optional_migrations(root,features,*,apply=False):
         ast.parse(content)
         # A differently named migration using the same number may belong to
         # the application. Never guess the correct relative ordering.
-        prefix=filename.split("_",1)[0]+"_"
-        for sibling in folder.iterdir():
-            if sibling.name==filename or not sibling.name.startswith(prefix):continue
-            # The framework ships two independent 0017 migrations. Only
-            # recognize exact shipped contents, never a custom same-number file.
-            if (sibling.name not in MIGRATIONS.values() or sibling.is_symlink()
-                    or not sibling.is_file()
-                    or sibling.read_bytes()!=templates.joinpath(sibling.name+".tmpl").read_bytes()):
-                raise ValueError("Migration number collision")
+        validate_migration_siblings(folder,filename,templates)
         if destination.exists():
             if not destination.is_file() or destination.read_bytes()!=content:
                 raise ValueError("Custom migration exists; review manually")
