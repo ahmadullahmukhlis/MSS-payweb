@@ -21,7 +21,22 @@ class AccountAction(Model):
     expires:Mapped[int]=mapped_column(Integer)
 
 class Accounts:
-    def __init__(self,db,encryption=None): self.db=db; self.encryption=encryption
+    def __init__(self,db,encryption=None,*,password_policy=None,password_blocklist=None):
+        from .auth_password_input_policy import PasswordPolicy
+        if password_policy is not None and not isinstance(password_policy,PasswordPolicy):
+            raise TypeError("Expected password policy")
+        import inspect
+        if password_blocklist is not None and (not callable(password_blocklist) or inspect.iscoroutinefunction(password_blocklist)):
+            raise TypeError("Expected synchronous password blocklist")
+        self.db=db;self.encryption=encryption
+        self.password_policy=PasswordPolicy(min_length=12,max_bytes=1024) if password_policy is None else password_policy
+        self.password_blocklist=password_blocklist
+
+    def validate_new_password(self,password):
+        # The public credential endpoints accept at most 256 characters.
+        if not isinstance(password,str) or not 12<=len(password)<=256:
+            raise ValueError("Invalid password length")
+        return self.password_policy.validate(password,blocklist=self.password_blocklist)
     def state(self,s,user_id):
         row=s.get(AccountState,user_id)
         if row is None: row=AccountState(user_id=user_id); s.add(row); s.flush()
@@ -42,7 +57,7 @@ class Accounts:
     def reset_password(self,raw,password):
         from .auth import User,Token
         from argon2 import PasswordHasher
-        if not 12<=len(password)<=256: raise ValueError('Password must be 12–256 characters')
+        self.validate_new_password(password)
         with self.db.transaction() as s:
             uid=self.consume(s,raw,'reset-password'); s.get(User,uid).password_hash=PasswordHasher().hash(password)
             s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='reset-password'))
