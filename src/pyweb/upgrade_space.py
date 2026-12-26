@@ -74,6 +74,8 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     destinations=set()
     for destination,content in changes.items():
         destination=checked(destination)
+        if destination==root or destination.is_relative_to(root/".mss"):
+            raise ValueError("Upgrade destination overlaps reserved project storage")
         if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
         if destination in destinations:raise ValueError("Duplicate upgrade destination")
         if any(parent in destinations for parent in destination.parents) or any(destination in other.parents for other in destinations):
@@ -90,6 +92,8 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         account(destination.parent,len(content),"replacement_bytes",file_overhead=True)
     for path in extra_backups:
         path=checked(path)
+        if path==root or path.is_relative_to(root/".mss"):
+            raise ValueError("Extra backup overlaps reserved project storage")
         if path not in saved:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("Invalid extra backup file")
