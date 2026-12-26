@@ -313,3 +313,27 @@ def inbox_mark_unread_exact(store,recipient,ids):
         count=s.execute(update(InboxReadRow).where(InboxReadRow.recipient==recipient,InboxReadRow.notification_id.in_(ids),InboxReadRow.read_at.is_not(None)).values(read_at=None)).rowcount
         if count!=len(ids):raise LookupError("Read selection changed")
         return count
+
+
+def read_cohort_report(states, start, end, now, *, target):
+    """Measure a creation-time cohort as observed at an explicit clock instant."""
+    from statistics import median
+    if any(not isinstance(v,datetime) or v.utcoffset() is None for v in (start,end,now)):
+        raise ValueError("Aware timestamps required")
+    start,end,now=(v.astimezone(timezone.utc) for v in (start,end,now))
+    if start>=end or end>now:
+        raise ValueError("Invalid observation window")
+    threshold=_read_threshold(target)
+    rows={key:state for key,state in read_inventory(states).items()
+          if start<=state.created_at.astimezone(timezone.utc)<end}
+    read=[v for v in rows.values() if v.read_state(now)=="read"]
+    latencies=[v.read_latency_seconds for v in read]
+    pending=tuple(key for key,v in rows.items() if v.read_state(now)=="unread")
+    overdue=tuple(key for key in pending if rows[key].age_seconds(now)>=threshold)
+    # A mature item has had the entire target window to be read.
+    mature=[v for v in rows.values() if v.age_seconds(now)>=threshold]
+    on_time=sum(v.read_state(now)=="read" and v.read_latency_seconds<=threshold for v in mature)
+    return {"total":len(rows),"read":len(read),"unread":pending,"overdue":overdue,
+            "median_read_seconds":median(latencies) if latencies else None,
+            "mature":len(mature),"on_time":on_time,
+            "target_rate":on_time/len(mature) if mature else None}
