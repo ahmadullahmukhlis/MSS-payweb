@@ -276,7 +276,11 @@ def list_backups(root,kind=None,*,report_errors=False):
         directory=backup_directory(root,category)
         if not directory.exists():continue
         for path in directory.iterdir():
-            if _redirected(path) or not path.is_dir() or not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
+            if not re.fullmatch(category+r"-backup-[a-zA-Z0-9_-]+",path.name):continue
+            if _redirected(path):
+                if report_errors:records.append({"kind":category,"path":str(path),"completed":False,"modified":path.lstat().st_mtime_ns,"pinned":True,"snapshot_error":"Redirected snapshot directory"})
+                continue
+            if not path.is_dir():continue
             marker=path/".mss-complete"
             completed=False
             completion_error=None
@@ -637,6 +641,8 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
                 row["age_hours"]=(now-completed_ns)/3_600_000_000_000
         except (OSError,ValueError) as error:
             row.update(integrity="error",error=str(error))
+        if row.get("snapshot_error"):
+            row.update(bytes=None,files=None,integrity="error",error=row["snapshot_error"],size_error=row["snapshot_error"])
         if row.get("completion_error"):
             row.update(integrity="error",error=row["completion_error"])
         if row.get("pin_error"):

@@ -84,3 +84,17 @@ def test_report_isolates_unreadable_completion_marker(tmp_path,monkeypatch):
     assert rows[broken.name]["completion_error"]=="marker unreadable"
     assert rows[good.name]["integrity"]=="verified"
     assert not report["healthy"]
+
+
+def test_report_counts_redirected_snapshot_as_unknown_storage(tmp_path,monkeypatch):
+    from pyweb import upgrade_backups as backups
+    snapshot=create_backup(tmp_path,"backend")
+    complete_backup(snapshot)
+    original=backups._redirected
+    monkeypatch.setattr(backups,"_redirected",lambda path:path==snapshot or original(path))
+    report=backup_report(tmp_path,"backend",verify=True,max_backup_bytes=1000000)
+    assert report["backups"][0]["integrity"]=="error"
+    assert report["backups"][0]["bytes"] is None
+    assert report["backup_budget"]["passed"] is False
+    assert report["healthy"] is False
+    assert snapshot.exists()
