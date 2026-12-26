@@ -5,6 +5,7 @@ from .csv_import_admission import admit_typed_csv
 from .csv_records import validate_header
 from .orm_tools import sync_call
 import asyncio
+from inspect import isawaitable,iscoroutinefunction
 
 def csv_intake_policy(header,*,parsers=None,max_bytes=1048576,max_rows=1000,max_cell_bytes=4096,seconds=10,allow_blank=True):
     header=validate_header(header)
@@ -40,13 +41,18 @@ def csv_intake_length(request,maximum):
 async def csv_intake_read(request,*,maximum,seconds):
     if type(maximum) is not int or not 1<=maximum<=10485760 or type(seconds) not in (int,float) or not 0<seconds<=120:raise ValueError("Invalid read limits")
     csv_intake_content_type(request);declared=csv_intake_length(request,maximum)
-    result=bytearray()
+    from .http_request_size_limit import read_checked_body
+    from starlette.requests import ClientDisconnect
+    timer=asyncio.timeout(seconds)
     try:
-        async with asyncio.timeout(seconds):
-            async for chunk in request.stream():
-                if len(result)+len(chunk)>maximum:raise csv_intake_error(413)
-                result.extend(chunk)
-    except TimeoutError:raise csv_intake_error(408) from None
+        async with timer:
+            result=await read_checked_body(request.scope,request.receive,max_bytes=maximum,max_messages=10000)
+        if result is None:raise ValueError("Disconnected")
+    except TimeoutError:
+        if timer.expired():raise csv_intake_error(408) from None
+        raise
+    except OverflowError:raise csv_intake_error(413) from None
+    except (ValueError,ClientDisconnect):raise csv_intake_error(400) from None
     if declared is not None and declared!=len(result):raise csv_intake_error(400)
     return bytes(result)
 
@@ -62,12 +68,19 @@ def csv_intake_unique(rows,keys):
     for row in rows:
         try:key=tuple(row[k] for k in keys)
         except KeyError:raise ValueError("Unknown unique key") from None
-        if key in seen:raise csv_intake_error(422)
-        seen.add(key)
+        try:
+            if key in seen:raise csv_intake_error(422)
+            seen.add(key)
+        except TypeError:raise csv_intake_error(422) from None
     return rows
 
 async def csv_intake_resolve(request,user,policy,authorize,*,unique=()):
-    if user is None or await run_in_threadpool(sync_call,authorize,user,request) is not True:raise csv_intake_error(403)
+    if user is None:raise csv_intake_error(403)
+    if iscoroutinefunction(authorize):decision=await authorize(user,request)
+    else:
+        decision=await run_in_threadpool(authorize,user,request)
+        if isawaitable(decision):decision=await decision
+    if decision is not True:raise csv_intake_error(403)
     raw=await csv_intake_read(request,maximum=policy["max_bytes"],seconds=policy["seconds"])
     rows=await run_in_threadpool(csv_intake_parse,raw,policy)
     return await run_in_threadpool(csv_intake_unique,rows,unique) if unique else rows
