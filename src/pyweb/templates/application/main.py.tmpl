@@ -58,8 +58,9 @@ app.include_router(api,prefix='/api')
 app.include_router(auth.router,prefix='/api')
 from pyweb.password_recovery import password_recovery_router, smtp_delivery_from_env
 app.include_router(password_recovery_router(auth, smtp_delivery_from_env()), prefix='/api')
-from pyweb.fortify_install import install_fortify, delivery_from_env
-install_fortify(app,auth,deliver=delivery_from_env())
+from pyweb.fortify_install import delivery_from_env
+from pyweb.shared_admission import install_shared_admission
+install_shared_admission(app,auth,deliver=delivery_from_env())
 from pyweb.jetstream_install import install_jetstream_from_env
 install_jetstream_from_env(app,auth)
 if os.getenv('PYWEB_PROFILE_PHOTOS','false').lower()=='true':
@@ -76,11 +77,9 @@ for name in ('google','github'):
         providers[name]=SocialConfig(*values)
 if providers:
     app.include_router(SocialLogin(auth,providers).router,prefix='/api')
-from pyweb.distributed import DatabaseCache, BroadcastBus, SharedRateLimiter
+from pyweb.distributed import DatabaseCache, BroadcastBus
 from pyweb.operations import operator_router
 from pyweb.inertia_starter import mount_inertia
-if os.getenv("PYWEB_SHARED_RATE_LIMIT", "false").lower()=="true":
-    auth.limiter=SharedRateLimiter(db)
 cache=DatabaseCache(db)
 broadcasts=BroadcastBus(db)
 app.container.instance(DatabaseCache,cache)
