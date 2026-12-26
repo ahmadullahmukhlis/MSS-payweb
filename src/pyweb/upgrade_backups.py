@@ -7,13 +7,21 @@ import re
 
 KINDS=("frontend","backend")
 
+
+def _redirected(path):
+    """Reject symlinks and Windows reparse points, including on Python 3.11."""
+    import stat
+    try:info=path.lstat()
+    except FileNotFoundError:return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info,"st_file_attributes",0)&getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0x400))
+
 def backup_directory(root,kind,*,create=False):
     if kind not in KINDS:raise ValueError("Invalid backup type")
     root=Path(root).resolve(strict=True)
     directory=root
     for segment in (".mss","backups",kind):
         directory=directory/segment
-        if directory.is_symlink():raise ValueError("Refusing symlinked backup directory")
+        if _redirected(directory):raise ValueError("Refusing symlinked or redirected backup directory")
         if create:directory.mkdir(mode=0o700,exist_ok=True)
         if directory.exists() and not directory.is_dir():raise ValueError("Invalid backup directory")
     return directory
@@ -107,14 +115,14 @@ def _snapshot_files(path):
     """Traverse explicitly so inaccessible directories cannot be silently omitted."""
     import stat
     path=Path(path)
-    if path.is_symlink() or not path.is_dir():raise ValueError("Invalid snapshot directory")
+    if _redirected(path) or not path.is_dir():raise ValueError("Invalid snapshot directory")
     pending=[path]
     while pending:
         directory=pending.pop()
-        if directory.is_symlink():raise ValueError("Symlink in snapshot")
+        if _redirected(directory):raise ValueError("Symlink or reparse point in snapshot")
         for child in sorted(directory.iterdir()):
             info=child.lstat()
-            if stat.S_ISLNK(info.st_mode):raise ValueError("Symlink in snapshot")
+            if _redirected(child):raise ValueError("Symlink or reparse point in snapshot")
             if stat.S_ISDIR(info.st_mode):
                 if getattr(child,"is_junction",lambda:False)():raise ValueError("Junction in snapshot")
                 pending.append(child)
@@ -164,11 +172,11 @@ def verify_snapshot(path):
     path=Path(path)
     marker=path/".mss-complete"
     manifest=path/MANIFEST
-    if path.is_symlink() or not path.is_dir() or marker.is_symlink() or not marker.is_file():
+    if _redirected(path) or not path.is_dir() or _redirected(marker) or not marker.is_file():
         raise ValueError("Incomplete or invalid snapshot")
     with marker.open("rb") as stream:
         if stream.read(4) not in (b"1\n",b"1\r\n"):raise ValueError("Invalid snapshot completion marker")
-    if manifest.is_symlink():raise ValueError("Symlinked manifest")
+    if _redirected(manifest):raise ValueError("Symlinked or redirected manifest")
     if not manifest.exists():return {"status":"unverified","files":0}
     if not manifest.is_file() or manifest.stat().st_size>16*1024*1024:
         raise ValueError("Invalid snapshot manifest")
@@ -292,7 +300,7 @@ def migrate_legacy_backups(root,*,apply=False):
         def check(source,destination,kind):
             directory=backup_directory(root,kind)
             if source.is_symlink() or not source.is_dir():raise ValueError("Legacy backup changed")
-            if getattr(source,"is_junction",lambda:False)():raise ValueError("Legacy backup is a junction")
+            if _redirected(source):raise ValueError("Legacy backup is a redirected directory")
             if (source/".mss-complete").exists() or (source/".mss-complete").is_symlink():
                 raise ValueError("Legacy snapshot contains a reserved completion marker")
             if destination.parent!=directory or destination.exists() or destination.is_symlink():
