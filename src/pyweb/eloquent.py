@@ -964,6 +964,538 @@ class EloquentModel(Model):
         return project_map(cls.query(session), names, callback, maximum=maximum)
 
     @classmethod
+    def for_update(cls, *, session=None):
+        from .query_locking import for_update
+        return for_update(cls.query(session))
+
+    @classmethod
+    def nowait(cls, *, session=None):
+        from .query_locking import nowait
+        return nowait(cls.query(session))
+
+    @classmethod
+    def skip_locked(cls, *, session=None):
+        from .query_locking import skip_locked
+        return skip_locked(cls.query(session))
+
+    @classmethod
+    def shared_lock(cls, *, session=None):
+        from .query_locking import shared_lock
+        return shared_lock(cls.query(session))
+
+    @classmethod
+    def shared_nowait(cls, *, session=None):
+        from .query_locking import shared_nowait
+        return shared_nowait(cls.query(session))
+
+    @classmethod
+    def shared_skip_locked(cls, *, session=None):
+        from .query_locking import shared_skip_locked
+        return shared_skip_locked(cls.query(session))
+
+    @classmethod
+    def key_share(cls, *, session=None):
+        from .query_locking import key_share
+        return key_share(cls.query(session))
+
+    @classmethod
+    def no_key_update(cls, *, session=None):
+        from .query_locking import no_key_update
+        return no_key_update(cls.query(session))
+
+    @classmethod
+    def lock_model(cls, *, session=None):
+        from .query_locking import lock_model
+        return lock_model(cls.query(session))
+
+    @classmethod
+    def lock_model_nowait(cls, *, session=None):
+        from .query_locking import lock_model_nowait
+        return lock_model_nowait(cls.query(session))
+
+    @classmethod
+    def lock_first(cls, *, session=None):
+        from .query_locking import lock_first
+        return lock_first(cls.query(session))
+
+    @classmethod
+    def lock_many(cls, *, limit=100, session=None):
+        from .query_locking import lock_many
+        return lock_many(cls.query(session), limit=limit)
+
+    @classmethod
+    def lock_dialect(cls, *, session=None):
+        from .query_locking import lock_dialect
+        return lock_dialect(cls.query(session))
+
+    @classmethod
+    def lock_require_transaction(cls, *, session=None):
+        from .query_locking import lock_require_transaction
+        return lock_require_transaction(cls.query(session))
+
+    @classmethod
+    def lock_with_policy(cls, *, session=None, **options):
+        from .query_locking import lock_with_policy
+        return lock_with_policy(cls.query(session), **options)
+
+    @classmethod
+    def lock_selected_keys(cls, identities, *, session=None, **options):
+        from .query_locking import lock_selected_keys
+        return lock_selected_keys(cls.query(session), identities, **options)
+
+    @classmethod
+    def lock_first_checked(cls, *, session=None, **options):
+        from .query_locking import lock_first_checked
+        return lock_first_checked(cls.query(session), **options)
+
+    @classmethod
+    def lock_bounded_rows(cls, *, limit=100, session=None, **options):
+        from .query_locking import lock_bounded_rows
+        return lock_bounded_rows(cls.query(session), limit=limit, **options)
+
+    @classmethod
+    def lock_exact_count(cls, expected, *, session=None, **options):
+        from .query_locking import lock_exact_count
+        return lock_exact_count(cls.query(session), expected, **options)
+
+    @classmethod
+    def lock_apply(cls, callback, *, limit=100, session=None, **options):
+        from .query_locking import lock_apply
+        return lock_apply(cls.query(session), callback, limit=limit, **options)
+
+    @classmethod
+    def lock_identity_order(cls, *, session=None):
+        from .query_locking import lock_identity_order
+        return lock_identity_order(cls.query(session))
+
+    @classmethod
+    def stream(cls, *, batch_size=100, max_rows=None, cancelled=None, session=None):
+        from .orm_query_streaming import stream
+        return stream(cls.query(session), batch_size=batch_size, max_rows=max_rows, cancelled=cancelled)
+
+    @classmethod
+    def stream_batches(cls, *, batch_size=100, session=None, **options):
+        from .orm_query_streaming import stream_batches
+        return stream_batches(cls.query(session), batch_size=batch_size, **options)
+
+    @classmethod
+    def stream_map(cls, transform, *, session=None, **options):
+        from .orm_query_streaming import stream_map
+        return stream_map(cls.query(session), transform, **options)
+
+    @classmethod
+    def stream_filter(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_filter
+        return stream_filter(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_reduce(cls, reducer, initial, *, session=None, **options):
+        from .orm_query_streaming import stream_reduce
+        return stream_reduce(cls.query(session), reducer, initial, **options)
+
+    @classmethod
+    def stream_take_while(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_take_while
+        return stream_take_while(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_first_match(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_first_match
+        return stream_first_match(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_every(cls, predicate, *, session=None, **options):
+        from .orm_query_streaming import stream_every
+        return stream_every(cls.query(session), predicate, **options)
+
+    @classmethod
+    def stream_count(cls, *, session=None, **options):
+        from .orm_query_streaming import stream_count
+        return stream_count(cls.query(session), **options)
+
+    @classmethod
+    def stream_process_batches(cls, callback, *, batch_size=100, session=None, **options):
+        from .orm_query_streaming import stream_process_batches
+        return stream_process_batches(cls.query(session), callback, batch_size=batch_size, **options)
+
+    @classmethod
+    def stream_authorized(cls, *, actor, authorize, session=None, **options):
+        from .orm_query_streaming import stream_authorized
+        return stream_authorized(cls.query(session), actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def compose(cls, *transforms, observe=None, session=None):
+        from .orm_query_tap import compose
+        return compose(cls.query(session), *transforms, observe=observe)
+
+    @classmethod
+    def query_predicates(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_predicates
+        return query_predicates(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry
+        return query_where_registry(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_any(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_any
+        return query_where_registry_any(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_none(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_none
+        return query_where_registry_none(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_where_registry_authorized(cls, registry, selection, *, actor, authorize, session=None):
+        from .orm_query_tap import query_where_registry_authorized
+        return query_where_registry_authorized(cls.query(session), registry, selection, actor=actor, authorize=authorize)
+
+    @classmethod
+    def query_where_registry_optional(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_where_registry_optional
+        return query_where_registry_optional(cls.query(session), registry, selection)
+
+    @classmethod
+    def query_registry_compose(cls, registry, groups, *, session=None):
+        from .orm_query_tap import query_registry_compose
+        return query_registry_compose(cls.query(session), registry, groups)
+
+    @classmethod
+    def query_registry_report(cls, registry, selection, *, session=None):
+        from .orm_query_tap import query_registry_report
+        return query_registry_report(cls.query(session), registry, selection)
+
+    @classmethod
+    def explain(cls, *, max_rows=1000, details_only=False, session=None):
+        from .orm_query_explain_sqlite import explain
+        return explain(cls.query(session), max_rows=max_rows, details_only=details_only)
+
+    @classmethod
+    def ranked_records(cls, *, fields, order_by, partition_by=(), descending=False, max_rows=1000, dense=False, session=None):
+        from .orm_query_window_ranking import ranked_records
+        return ranked_records(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, descending=descending, max_rows=max_rows, dense=dense)
+
+    @classmethod
+    def window_fields(cls, fields, order_by, partition_by, *, session=None):
+        from .orm_query_window_ranking import window_fields
+        return window_fields(cls.query(session), fields, order_by, partition_by)
+
+    @classmethod
+    def window_base(cls, fields, order_by, partition_by, *, session=None):
+        from .orm_query_window_ranking import window_base
+        return window_base(cls.query(session), fields, order_by, partition_by)
+
+    @classmethod
+    def window_statement(cls, *, fields, order_by, partition_by=(), kind='row_number', descending=False, value_field=None, session=None):
+        from .orm_query_window_ranking import window_statement
+        return window_statement(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, kind=kind, descending=descending, value_field=value_field)
+
+    @classmethod
+    def window_records(cls, *, max_rows=1000, session=None, **options):
+        from .orm_query_window_ranking import window_records
+        return window_records(cls.query(session), max_rows=max_rows, **options)
+
+    @classmethod
+    def window_row_numbers(cls, *, session=None, **options):
+        from .orm_query_window_ranking import window_row_numbers
+        return window_row_numbers(cls.query(session), **options)
+
+    @classmethod
+    def window_running_totals(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_running_totals
+        return window_running_totals(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_running_counts(cls, *, session=None, **options):
+        from .orm_query_window_ranking import window_running_counts
+        return window_running_counts(cls.query(session), **options)
+
+    @classmethod
+    def window_lag(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_lag
+        return window_lag(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_lead(cls, *, value_field, session=None, **options):
+        from .orm_query_window_ranking import window_lead
+        return window_lead(cls.query(session), value_field=value_field, **options)
+
+    @classmethod
+    def window_top_n(cls, *, n, max_rows=1000, session=None, **options):
+        from .orm_query_window_ranking import window_top_n
+        return window_top_n(cls.query(session), n=n, max_rows=max_rows, **options)
+
+    @classmethod
+    def ranking_statement(cls, fields, order, partitions=(), *, descending=False, kind='row_number', session=None):
+        from .orm_query_window_ranking import ranking_statement
+        return ranking_statement(cls.query(session), fields, order, partitions, descending=descending, kind=kind)
+
+    @classmethod
+    def ranking_top_statement(cls, fields, order, partitions=(), *, top=1, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_statement
+        return ranking_top_statement(cls.query(session), fields, order, partitions, top=top, **options)
+
+    @classmethod
+    def ranking_top_records(cls, fields, order, partitions=(), *, top=1, maximum=1000, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_records
+        return ranking_top_records(cls.query(session), fields, order, partitions, top=top, maximum=maximum, **options)
+
+    @classmethod
+    def ranking_authorized(cls, fields, order, partitions=(), *, actor, authorize, session=None, **options):
+        from .orm_query_window_ranking import ranking_authorized
+        return ranking_authorized(cls.query(session), fields, order, partitions, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def ranking_top_report(cls, fields, order, partitions=(), *, session=None, **options):
+        from .orm_query_window_ranking import ranking_top_report
+        return ranking_top_report(cls.query(session), fields, order, partitions, **options)
+
+    @classmethod
+    def scalar_subquery(cls, field, *, single_row=False, correlate=None, session=None):
+        from .orm_query_scalar_subquery import scalar_subquery
+        return scalar_subquery(cls.query(session), field, single_row=single_row, correlate=correlate)
+
+    @classmethod
+    def scalar_visible_fields(cls, *, session=None):
+        from .orm_query_scalar_subquery import scalar_visible_fields
+        return scalar_visible_fields(cls.query(session))
+
+    @classmethod
+    def scalar_checked(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_checked
+        return scalar_checked(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_value(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_value
+        return scalar_value(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_default(cls, field, default, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_default
+        return scalar_default(cls.query(session), field, default, **options)
+
+    @classmethod
+    def scalar_compare(cls, field, operator, value, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_compare
+        return scalar_compare(cls.query(session), field, operator, value, **options)
+
+    @classmethod
+    def scalar_is_null(cls, field, *, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_is_null
+        return scalar_is_null(cls.query(session), field, **options)
+
+    @classmethod
+    def scalar_authorized(cls, field, *, actor, authorize, session=None, **options):
+        from .orm_query_scalar_subquery import scalar_authorized
+        return scalar_authorized(cls.query(session), field, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def scalar_aggregate(cls, field, operation, *, session=None):
+        from .orm_query_scalar_subquery import scalar_aggregate
+        return scalar_aggregate(cls.query(session), field, operation)
+
+    @classmethod
+    def scalar_require_one(cls, field, *, session=None):
+        from .orm_query_scalar_subquery import scalar_require_one
+        return scalar_require_one(cls.query(session), field)
+
+    @classmethod
+    def savepoint(cls, *, session=None):
+        from .orm_query_savepoint import savepoint
+        return savepoint(_session(session))
+
+    @classmethod
+    def savepoint_checked(cls, operation, *, session=None):
+        from .orm_query_savepoint import savepoint_checked
+        return savepoint_checked(_session(session), operation)
+
+    @classmethod
+    def savepoint_attempt(cls, operation, *, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_attempt
+        return savepoint_attempt(_session(session), operation, recover=recover)
+
+    @classmethod
+    def savepoint_batch(cls, operations, *, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_batch
+        return savepoint_batch(_session(session), operations, maximum=maximum, recover=recover)
+
+    @classmethod
+    def savepoint_retry_failed(cls, operations, results, *, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_retry_failed
+        return savepoint_retry_failed(_session(session), operations, results, maximum=maximum, recover=recover)
+
+    @classmethod
+    def savepoint_authorized_batch(cls, operations, *, actor, authorize, maximum=100, recover=(), session=None):
+        from .orm_query_savepoint import savepoint_authorized_batch
+        return savepoint_authorized_batch(_session(session), operations, actor=actor, authorize=authorize, maximum=maximum, recover=recover)
+
+    @classmethod
+    def optimistic_version(cls, identity, *, version_field='version', session=None):
+        from .orm_optimistic_update import optimistic_version
+        return optimistic_version(_session(session), cls, identity, version_field=version_field)
+
+    @classmethod
+    def optimistic_matches(cls, identity, expected_version, *, session=None, **options):
+        from .orm_optimistic_update import optimistic_matches
+        return optimistic_matches(_session(session), cls, identity, expected_version, **options)
+
+    @classmethod
+    def optimistic_require_version(cls, identity, expected_version, *, session=None, **options):
+        from .orm_optimistic_update import optimistic_require_version
+        return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
+
+    def identity(self):
+        from .model_lifecycle import identity
+        return identity(self)
+
+    def is_persistent(self):
+        from .model_lifecycle import is_persistent
+        return is_persistent(self)
+
+    def is_pending(self):
+        from .model_lifecycle import is_pending
+        return is_pending(self)
+
+    def is_transient(self):
+        from .model_lifecycle import is_transient
+        return is_transient(self)
+
+    def is_detached(self):
+        from .model_lifecycle import is_detached
+        return is_detached(self)
+
+    def is_deleted(self):
+        from .model_lifecycle import is_deleted
+        return is_deleted(self)
+
+    def changed_fields(self):
+        from .model_lifecycle import changed_fields
+        return changed_fields(self)
+
+    def field_history(self, name):
+        from .model_lifecycle import field_history
+        return field_history(self, name)
+
+    def loaded_fields(self):
+        from .model_lifecycle import loaded_fields
+        return loaded_fields(self)
+
+    def unloaded_fields(self):
+        from .model_lifecycle import unloaded_fields
+        return unloaded_fields(self)
+
+    def loaded_snapshot(self, names):
+        from .model_lifecycle import loaded_snapshot
+        return loaded_snapshot(self, names)
+
+    def selected_history(self, names):
+        from .model_lifecycle import selected_history
+        return selected_history(self, names)
+
+    def loaded_field_changes(self, names):
+        from .model_lifecycle import loaded_field_changes
+        return loaded_field_changes(self, names)
+
+    def require_loaded_fields(self, names):
+        from .model_lifecycle import require_loaded_fields
+        return require_loaded_fields(self, names)
+
+    def compare_loaded_snapshot(self, expected):
+        from .model_lifecycle import compare_loaded_snapshot
+        return compare_loaded_snapshot(self, expected)
+
+    def persistent_identity_dict(self):
+        from .model_lifecycle import persistent_identity_dict
+        return persistent_identity_dict(self)
+
+    def lifecycle_state(self):
+        from .model_lifecycle import lifecycle_state
+        return lifecycle_state(self)
+
+    def persistent_identity(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import persistent_identity
+        return persistent_identity(self, allow_detached=allow_detached)
+
+    def same_identity(self, right, *, allow_detached=False, same_session=False):
+        from .orm_model_persistent_identity import same_identity
+        return same_identity(self, right, allow_detached=allow_detached, same_session=same_session)
+
+    def identity_columns(self):
+        from .orm_model_persistent_identity import identity_columns
+        return identity_columns(self)
+
+    def identity_mapping(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_mapping
+        return identity_mapping(self, allow_detached=allow_detached)
+
+    def identity_model(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_model
+        return identity_model(self, allow_detached=allow_detached)
+
+    def identity_matches_mapping(self, expected, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_matches_mapping
+        return identity_matches_mapping(self, expected, allow_detached=allow_detached)
+
+    @classmethod
+    def model_column_contract(cls):
+        from .orm_model_column_validation import model_column_contract
+        return model_column_contract(cls)
+
+    @classmethod
+    def model_writable_fields(cls):
+        from .orm_model_column_validation import model_writable_fields
+        return model_writable_fields(cls)
+
+    @classmethod
+    def model_validate_writable(cls, values, *, required=()):
+        from .orm_model_column_validation import model_validate_writable
+        return model_validate_writable(cls, values, required=required)
+
+    @classmethod
+    def validate_attributes(cls, values, *, allowed, required=(), validators=None):
+        from .orm_model_column_validation import validate_attributes
+        return validate_attributes(cls, values, allowed=allowed, required=required, validators=validators)
+
+    @classmethod
+    def model_require_field_types(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_require_field_types
+        return model_require_field_types(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_errors(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_errors
+        return model_validation_errors(cls, values, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_batch(cls, rows, *, allowed, required=(), maximum=100):
+        from .orm_model_column_validation import model_validate_batch
+        return model_validate_batch(cls, rows, allowed=allowed, required=required, maximum=maximum)
+
+    @classmethod
+    def model_validate_defaults(cls, values, defaults, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_defaults
+        return model_validate_defaults(cls, values, defaults, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_transform(cls, values, transforms, *, allowed, required=()):
+        from .orm_model_column_validation import model_validate_transform
+        return model_validate_transform(cls, values, transforms, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validate_authorized(cls, values, *, actor, authorize, allowed, required=()):
+        from .orm_model_column_validation import model_validate_authorized
+        return model_validate_authorized(cls, values, actor=actor, authorize=authorize, allowed=allowed, required=required)
+
+    @classmethod
+    def model_validation_report(cls, values, *, allowed, required=()):
+        from .orm_model_column_validation import model_validation_report
+        return model_validation_report(cls, values, allowed=allowed, required=required)
+
+    @classmethod
     def where_doesnt_have(cls, name, *criteria, include_deleted=False, session=None):
         return cls.query(session).where_doesnt_have(name, *criteria, include_deleted=include_deleted)
 
