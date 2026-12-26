@@ -290,3 +290,15 @@ def quiet_common_delay(policies,instant,**options):
     from datetime import timezone
     target=quiet_common_next(policies,instant,**options)
     return None if target is None else (target-instant.astimezone(timezone.utc)).total_seconds()
+
+
+async def async_quiet_delivery_dispatch(policy,instant,send,defer,*,deadline=None):
+    """Dispatch only when policy permits, otherwise defer or expire."""
+    from inspect import isawaitable
+    if not callable(send) or not callable(defer):
+        raise TypeError("Expected delivery callbacks")
+    row=quiet_delivery_plan(policy,instant,deadline=deadline)
+    if row["state"]=="expired":return {"state":"expired","deliver_at":None}
+    result=send() if row["state"]=="ready" else defer(row["deliver_at"])
+    if isawaitable(result):result=await result
+    return {**row,"result":result}
