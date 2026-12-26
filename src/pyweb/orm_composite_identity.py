@@ -127,9 +127,10 @@ def identity_update_batch(session,model,entries,*,allowed,maximum=100,predicates
 
 def identity_authorized_update(session,model,attributes,values,*,actor,authorize,allowed,predicates=()):
     from .orm_tools import sync_call
+    from copy import deepcopy
     identity,_,_=identity_model_columns(model)
-    key=identity.filters(attributes);values=identity_update_values(model,values,allowed=allowed)
-    if actor is None or not callable(authorize) or sync_call(authorize,actor,key,dict(values)) is not True:raise PermissionError("Update denied")
+    key=deepcopy(identity.filters(attributes));values=deepcopy(identity_update_values(model,values,allowed=allowed))
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,deepcopy(key),deepcopy(values)) is not True:raise PermissionError("Update denied")
     return identity_update_one(session,model,key,values,allowed=allowed,predicates=predicates)
 
 def identity_select_many(session,model,attributes,*,maximum=100,predicates=()):
@@ -162,7 +163,7 @@ def identity_authorized_batch(session,model,entries,*,actor,authorize,allowed,ma
         key=identity.key(attrs)
         if key in seen:raise ValueError("Duplicate identity")
         seen.add(key)
-        prepared.append((identity.filters(attrs),identity_update_values(model,values,allowed=allowed)))
+        prepared.append((deepcopy(identity.filters(attrs)),deepcopy(identity_update_values(model,values,allowed=allowed))))
     for attrs,values in prepared:
         if sync_call(authorize,actor,deepcopy(attrs),deepcopy(values)) is not True:
             raise PermissionError("Update denied")
