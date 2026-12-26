@@ -172,3 +172,22 @@ def handler_latency_regression(previous,current):
 def handler_latency_gate(load,policies):
     from .orm_tools import sync_call
     return lambda:not handler_latency_failed(sync_call(load),policies)
+
+
+def latency_objective_budget(samples,*,threshold,objective=0.99):
+    """Count completed jobs within a latency objective; failures are bad events."""
+    from fractions import Fraction
+    if type(threshold) not in (int,float) or not isfinite(threshold) or threshold<0:
+        raise ValueError("Invalid latency threshold")
+    if type(objective) not in (int,float) or not isfinite(objective) or not 0<objective<=1:
+        raise ValueError("Invalid objective")
+    rows=validate_samples(samples)
+    total=len(rows)
+    good=sum(row["outcome"]=="completed" and row["seconds"]<=threshold for row in rows)
+    bad=total-good
+    allowed=Fraction(total)*(1-Fraction(str(objective)))
+    whole=allowed.numerator//allowed.denominator
+    return {"total":total,"good":good,"bad":bad,"allowed_bad":whole,
+            "remaining_bad":max(0,whole-bad),"exceeded":bad>whole,
+            "attainment":good/total if total else None,
+            "burn_rate":float(Fraction(bad)/allowed) if allowed else None}
