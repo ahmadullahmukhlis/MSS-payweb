@@ -1977,3 +1977,27 @@ class EloquentModel(Model):
     def keyset_process(cls, callback, *, session=None, **options):
         from .orm_keyset_batches import keyset_process
         return keyset_process(cls, _session(session), callback, **options)
+
+    def field_changes(self, *, allowed):
+        from .orm_model_update_field_snapshot import field_changes
+        return field_changes(self, allowed=allowed)
+
+    def audit_field_policy(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_policy
+        return audit_field_policy(self, fields)
+
+    def audit_field_values(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_values
+        return audit_field_values(self, fields)
+
+    def audit_change_fields(self, fields):
+        from .orm_model_update_field_snapshot import audit_change_fields
+        return audit_change_fields(self, fields)
+
+    def audit_change_document(self, fields, *, actor, authorize):
+        from .orm_model_update_field_snapshot import audit_change_document
+        return audit_change_document(self, fields, actor=actor, authorize=authorize)
+
+    def audit_snapshot_action(self, fields, callback):
+        from .orm_model_update_field_snapshot import audit_snapshot_action
+        return audit_snapshot_action(self, fields, callback)
