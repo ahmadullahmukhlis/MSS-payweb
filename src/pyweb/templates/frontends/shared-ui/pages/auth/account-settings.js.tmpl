@@ -11,10 +11,10 @@ export function accountSettings(getToken,onReauthenticate){
  function form(schema,label,submit,status){
   const node=el('mss-form');node.schema=schema;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
   node.addEventListener('mss-submit',async event=>{
-   if(busy)return;busy=true;const generation=epoch;const buttons=[...body.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
-   try{const result=await submit({...event.detail});if(generation!==epoch||!box.isConnected)return;node.values={};if(result?.reauthenticate){onReauthenticate();return;}status.textContent='Saved successfully';}
-   catch(error){if(generation===epoch)status.textContent=error.message;}
-   finally{busy=false;buttons.forEach(b=>b.disabled=false);}
+   if(busy)return;busy=true;const generation=epoch;const buttons=[...body.querySelectorAll('button')].map(button=>[button,button.disabled]);buttons.forEach(([button])=>button.disabled=true);node.submitting=true;status.textContent='Saving…';
+   try{const result=await submit({...event.detail});if(generation!==epoch||!box.isConnected)return;node.values={};if(result?.reauthenticate){onReauthenticate();return;}status.textContent='Saved successfully';if(result?.verified===true){const sendButton=body.querySelector('[data-verification-send]');if(sendButton)sendButton.disabled=true;}}
+   catch(error){if(generation===epoch&&box.isConnected){node.applyServerErrors?.(error);status.textContent=error.message;}}
+   finally{busy=false;node.submitting=false;buttons.forEach(([button,disabled])=>button.disabled=button.hasAttribute('data-verification-send')&&body.querySelector('[data-verified=true]')?true:disabled);}
   });return node;
  }
  function section(title,...children){const node=el('section');node.append(el('h3',title),...children);return node;}
@@ -22,18 +22,18 @@ export function accountSettings(getToken,onReauthenticate){
   const generation=++epoch;body.replaceChildren(el('p','Loading account settings…'));
   try{
    const token=getToken();const [user,security,sessions]=await Promise.all([request('/auth/me',undefined,token),request('/account/status',undefined,token),request('/account/sessions',undefined,token)]);
-   if(generation!==epoch)return;
+   if(generation!==epoch||!box.isConnected)return;
    const status=el('p');status.setAttribute('role','status');
    const send=(path,data)=>request('/account/'+path,data,getToken());
    const credentials=security.mfa_enabled?[password,{key:'otp',label:'Authenticator code (or use a recovery code)',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[password];
    const normalized=data=>Object.fromEntries(Object.entries(data).filter(([key,value])=>!['otp','recovery_code'].includes(key)||value));
-   const verified=el('p',security.verified?'Email verified':'Email not verified');
-   const verify=action('Send verification email',async()=>{if(busy)return;busy=true;verify.disabled=true;try{const result=await send('email/send',{});if(generation===epoch)status.textContent=result.message||'Verification requested';}catch(error){if(generation===epoch)status.textContent=error.message;}finally{busy=false;verify.disabled=false;}});
-   verify.disabled=security.verified===true;
-   const verifyForm=form([{key:'token',label:'Verification token',required:true,minLength:43,maxLength:43}],'Verify email',async data=>{const result=await send('email/verify',data);if(generation===epoch){verified.textContent='Email verified';verify.disabled=true;}return result;},status);
+   const verified=el('p',security.verified?'Email verified':'Email not verified');verified.dataset.verified=String(security.verified);
+   const verify=action('Send verification email',async()=>{if(busy)return;busy=true;verify.disabled=true;try{const result=await send('email/send',{});if(generation===epoch)status.textContent=result.message||'Verification requested';}catch(error){if(generation===epoch)status.textContent=error.message;}finally{busy=false;verify.disabled=security.verified===true;}});
+   verify.dataset.verificationSend='';verify.disabled=security.verified===true;
+   const verifyForm=form([{key:'token',label:'Verification token',required:true,minLength:43,maxLength:43}],'Verify email',async data=>{const result=await send('email/verify',data);if(generation===epoch){security.verified=true;verified.dataset.verified='true';verified.textContent='Email verified';verify.disabled=true;}return result;},status);
    const emailForm=form([{key:'email',label:'New email address',type:'email',required:true,maxLength:254},...credentials],'Update email',data=>send('profile/email',normalized(data)),status);
    const change=form([...credentials,{key:'new_password',label:'New password',type:'password',required:true,minLength:12,maxLength:256,reveal:true,autocomplete:'new-password'},{key:'password_confirmation',label:'Confirm new password',type:'password',required:true,minLength:12,maxLength:256,matches:'new_password',autocomplete:'new-password'}],'Change password',data=>send('password/change',normalized(data)),status);
-   const list=el('ul');for(const expiry of sessions.expirations||[])list.append(el('li','Expires '+new Date(expiry*1000).toLocaleString()));
+   const list=el('mss-table');list.setAttribute('name','Browser sessions');list.columns=[{key:'session',label:'Session'},{key:'expiry',label:'Expiration'}];list.rows=(sessions.expirations||[]).map((expiry,index)=>({session:index+1,expiry:new Date(expiry*1000).toLocaleString()}));
    const revoke=form(credentials,'Revoke all sessions',data=>{if(!window.confirm('Sign out all sessions, including this one?'))throw Error('Cancelled');return send('sessions/revoke',normalized(data));},status);
    const mfa=section('Two-factor authentication',el('p',security.mfa_enabled?'Enabled':'Disabled'),el('p','Remaining recovery codes: '+security.recovery_codes));
    if(security.mfa_enabled)mfa.append(form(credentials,'Disable two-factor authentication',data=>{if(!window.confirm('Disable two-factor authentication?'))throw Error('Cancelled');return send('mfa/disable',normalized(data));},status));
