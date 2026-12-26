@@ -190,3 +190,8 @@ class AsyncServiceHttp:
         result=await self.get_json(path,**options)
         if not isinstance(result,list):raise ValueError("Expected JSON array")
         return result
+
+    async def retry_request(self, method, path, **options):
+        """Execute a replay-safe request with an explicit retry policy."""
+        from .http_client_retry_async import retry_request
+        return await retry_request(self, method, path, **options)
