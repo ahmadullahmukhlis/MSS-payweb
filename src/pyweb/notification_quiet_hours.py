@@ -1,6 +1,56 @@
 from dataclasses import dataclass
-from datetime import time,datetime
+from datetime import time,datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
+
+def _next_open(active,instant,clocks,maximum_minutes):
+    """Search valid wall boundaries plus UTC samples.
+
+    Both folds of ambiguous wall times are considered; nonexistent times
+    are discarded. Minute sampling remains a fallback for offset jumps;
+    exact transition instants are resolved within sampled offset changes.
+    """
+    if not isinstance(instant,datetime) or instant.utcoffset() is None:raise ValueError("Aware clock required")
+    origin=instant.astimezone(timezone.utc)
+    if not active(origin):return origin
+    end=origin+timedelta(minutes=maximum_minutes)
+    candidates=set()
+    zones={}
+    for name,times in clocks:
+        zone=ZoneInfo(name);zones[name]=zone
+        day=origin.astimezone(zone).date()-timedelta(days=1)
+        last=end.astimezone(zone).date()+timedelta(days=1)
+        while day<=last:
+            for clock in set(times):
+                wall=datetime.combine(day,clock)
+                for fold in (0,1):
+                    utc=wall.replace(tzinfo=zone,fold=fold).astimezone(timezone.utc)
+                    if origin<utc<=end and utc.astimezone(zone).replace(tzinfo=None)==wall:
+                        candidates.add(utc)
+            day+=timedelta(days=1)
+    # UTC minute samples retain the existing bounded fallback. Resolve
+    # offset jumps to the first microsecond of the changed offset.
+    ordered=sorted(candidates);index=0
+    prev=origin
+    while prev<end:
+        nxt=min(end,prev+timedelta(minutes=1))
+        checks=[]
+        while index<len(ordered) and ordered[index]<=nxt:
+            checks.append(ordered[index]);index+=1
+        for zone in zones.values():
+            old=prev.astimezone(zone).utcoffset()
+            if old!=nxt.astimezone(zone).utcoffset():
+                lo,hi=prev,nxt
+                while hi-lo>timedelta(microseconds=1):
+                    mid=lo+(hi-lo)//2
+                    if mid.astimezone(zone).utcoffset()==old:lo=mid
+                    else:hi=mid
+                checks.append(hi)
+        checks.append(nxt)
+        for candidate in sorted(set(checks)):
+            if not active(candidate):return candidate
+        prev=nxt
+    return None
+
 
 @dataclass(frozen=True)
 class QuietHours:
@@ -8,7 +58,7 @@ class QuietHours:
     end: time
     timezone: str
     def __post_init__(self):
-        if self.start.tzinfo is not None or self.end.tzinfo is not None or self.start==self.end:
+        if not isinstance(self.start,time) or not isinstance(self.end,time) or self.start.tzinfo is not None or self.end.tzinfo is not None or self.start==self.end:
             raise ValueError("Invalid quiet hours")
         ZoneInfo(self.timezone)
     def is_quiet(self,instant):
@@ -21,12 +71,9 @@ class QuietHours:
         from datetime import timedelta,timezone
         if instant.utcoffset() is None:raise ValueError("Timezone required")
         if not self.is_quiet(instant):return instant
-        # Search actual UTC instants, avoiding nonexistent local clock readings.
-        cursor=instant.astimezone(timezone.utc)
-        for _ in range(2881):
-            cursor+=timedelta(minutes=1)
-            if not self.is_quiet(cursor):return cursor
-        raise RuntimeError("No available delivery time within search budget")
+        candidate=_next_open(self.is_quiet,instant,[(self.timezone,(self.start,self.end))],2880)
+        if candidate is None:raise RuntimeError("No available delivery time within search budget")
+        return candidate
 
 
 def quiet_hours_document(policy):
@@ -151,16 +198,16 @@ def quiet_weekday_active(policy,instant):
 def quiet_weekday_next(policy,instant):
     from datetime import timedelta,timezone
     if not quiet_weekday_active(policy,instant):return instant
-    cursor=instant.astimezone(timezone.utc)
-    for _ in range(10081):
-        cursor+=timedelta(minutes=1)
-        if not quiet_weekday_active(policy,cursor):return cursor
-    raise RuntimeError("No availability within a week")
+    policy=quiet_weekday_policy(**policy)
+    clocks=tuple(t for p in policy["policies"].values() for t in (p.start,p.end))
+    candidate=_next_open(lambda v:quiet_weekday_active(policy,v),instant,[(policy["zone"],clocks)],10080)
+    if candidate is None:raise RuntimeError("No availability within a week")
+    return candidate
 
 def quiet_weekday_plan(policy,instant,*,deadline=None):
     if deadline is not None and deadline.utcoffset() is None:raise ValueError("Timezone required")
     candidate=quiet_weekday_next(policy,instant)
-    if deadline is not None and candidate>=deadline:return {"state":"expired","deliver_at":None}
+    if deadline is not None and candidate.astimezone(timezone.utc)>=deadline.astimezone(timezone.utc):return {"state":"expired","deliver_at":None}
     return {"state":"deferred" if quiet_weekday_active(policy,instant) else "ready","deliver_at":candidate}
 
 def quiet_weekday_document(policy):
@@ -200,17 +247,15 @@ def quiet_common_next(policies,instant,*,maximum_minutes=2880):
     from datetime import timezone,timedelta
     rows=quiet_policy_inventory(policies)
     if type(maximum_minutes) is not int or not 0<=maximum_minutes<=2880 or instant.utcoffset() is None:raise ValueError('Invalid search')
-    cursor=instant.astimezone(timezone.utc)
-    for _ in range(maximum_minutes+1):
-        if quiet_common_available(rows,cursor):return cursor
-        cursor+=timedelta(minutes=1)
-    return None
+    clocks={}
+    for policy in rows.values():clocks.setdefault(policy.timezone,set()).update((policy.start,policy.end))
+    return _next_open(lambda v:any(p.is_quiet(v) for p in rows.values()),instant,clocks.items(),maximum_minutes)
 
 def quiet_common_plan(policies,instant,*,deadline=None,maximum_minutes=2880):
     target=quiet_common_next(policies,instant,maximum_minutes=maximum_minutes)
     if deadline is not None and deadline.utcoffset() is None:raise ValueError('Aware deadline required')
-    if target is None or deadline is not None and target>=deadline:return {'state':'expired','deliver_at':None}
-    return {'state':'ready' if target==instant else 'deferred','deliver_at':target}
+    if target is None or deadline is not None and target.astimezone(timezone.utc)>=deadline.astimezone(timezone.utc):return {'state':'expired','deliver_at':None}
+    return {'state':'ready' if target.astimezone(timezone.utc)==instant.astimezone(timezone.utc) else 'deferred','deliver_at':target}
 
 def quiet_common_dispatch(policies,instant,send,defer,**options):
     from .orm_tools import sync_call
