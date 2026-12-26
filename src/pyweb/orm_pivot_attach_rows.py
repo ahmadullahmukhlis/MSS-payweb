@@ -74,3 +74,22 @@ def attachment_require_absent(connection,table,parent_column,related_column,pare
 def attachment_summary(table,parent_column,related_column,parent_id,entries,*,allowed=()):
     rows=attachment_entries(table,parent_column,related_column,parent_id,entries,allowed=allowed)
     return {"count":len(rows),"attributes":tuple(sorted({k for row in rows for k in row if k not in (parent_column,related_column)}))}
+
+
+async def attachment_async_authorized(connection,table,parent_column,related_column,parent_id,entries,*,actor,authorize,allowed=(),maximum=1000):
+    """Authorize all pivot rows before transactional insertion using AsyncConnection."""
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from inspect import isawaitable
+    from copy import deepcopy
+    if not isinstance(connection,AsyncConnection) or not connection.in_transaction():
+        raise RuntimeError("Active async connection transaction required")
+    if actor is None or not callable(authorize):raise PermissionError("Attachment denied")
+    rows=deepcopy(attachment_entries(table,parent_column,related_column,parent_id,entries,allowed=allowed,maximum=maximum))
+    for row in rows:
+        attrs={k:deepcopy(v) for k,v in row.items() if k not in (parent_column,related_column)}
+        decision=authorize(actor,parent_id,row[related_column],attrs)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Attachment denied")
+    async with connection.begin_nested():
+        for row in rows:await connection.execute(insert(table).values(**row))
+    return len(rows)
