@@ -226,3 +226,20 @@ class QueryMonitor:
     def close(self):
         for name,fn in self.listeners:
             if event.contains(self.db.engine,name,fn):event.remove(self.db.engine,name,fn)
+
+
+def query_profile_budget(profile,*,max_queries,max_failed=0,max_slow=None,max_total_ms=None):
+    """Evaluate captured query metrics against explicit execution budgets."""
+    from math import isfinite
+    if not isinstance(profile,QueryProfile):raise TypeError("Expected QueryProfile")
+    limits={"count":max_queries,"failed":max_failed,"slow":max_slow,"total_ms":max_total_ms}
+    for key,value in limits.items():
+        if value is None and key in ("slow","total_ms"):continue
+        if key=="total_ms":
+            if type(value) not in (int,float) or not isfinite(value) or value<0:raise ValueError("Invalid timing budget")
+        elif type(value) is not int or value<0:raise ValueError("Invalid query budget")
+    if any(type(getattr(profile,k)) is not int or getattr(profile,k)<0 for k in ("count","failed","slow")) or profile.failed>profile.count or profile.slow>profile.count or type(profile.total_ms) not in (int,float) or not isfinite(profile.total_ms) or profile.total_ms<0:
+        raise ValueError("Invalid query profile")
+    values={key:getattr(profile,key) for key in limits}
+    exceeded=tuple(key for key,limit in limits.items() if limit is not None and values[key]>limit)
+    return {"ready":not exceeded,"exceeded":exceeded,"observed":values,"limits":limits}
