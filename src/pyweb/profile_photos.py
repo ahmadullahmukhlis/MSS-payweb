@@ -148,3 +148,10 @@ def install_profile_photos(app,auth,*,prefix="/api"):
     app.include_router(profile_photo_router(auth),prefix=prefix)
     app.state.mss_profile_photos_installed=True
     return True
+
+
+def install_profile_photos_from_env(app,auth):
+    import os
+    value=os.getenv("PYWEB_PROFILE_PHOTOS","false").lower()
+    if value not in ("true","false"):raise ValueError("PYWEB_PROFILE_PHOTOS must be true or false")
+    return install_profile_photos(app,auth) if value=="true" else False
