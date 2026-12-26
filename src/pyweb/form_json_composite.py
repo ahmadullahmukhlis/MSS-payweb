@@ -132,3 +132,24 @@ class JsonCompositeForm:
             except (ValueError, OverflowError, TypeError):
                 raise HTTPException(422, "Form validation failed", headers=_PRIVATE) from None
         return resolve
+
+
+    def async_policy_dependency(self,current_user,authorize,**intake):
+        """Run awaitable policy checks before reading any JSON form fields."""
+        from inspect import isawaitable,iscoroutinefunction
+        if not callable(current_user) or not callable(authorize):
+            raise TypeError("Authentication and authorization required")
+        read=strict_json_dependency(**intake)
+        async def resolve(request:Request,user=Depends(current_user)):
+            if user is None:raise HTTPException(403,"Forbidden",headers=_PRIVATE)
+            if iscoroutinefunction(authorize):
+                allowed=await authorize(user,request)
+            else:
+                allowed=await run_in_threadpool(authorize,user,request)
+                if isawaitable(allowed):allowed=await allowed
+            if allowed is not True:raise HTTPException(403,"Forbidden",headers=_PRIVATE)
+            value=await read(request)
+            try:return await run_in_threadpool(self.decode,value)
+            except (ValueError,OverflowError,TypeError):
+                raise HTTPException(422,"Form validation failed",headers=_PRIVATE) from None
+        return resolve
