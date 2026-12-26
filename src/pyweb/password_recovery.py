@@ -1,23 +1,26 @@
 """Password recovery endpoints with explicit mail delivery and expiring one-use tokens."""
 import logging
+import hashlib
 import os
 import smtplib
 import ssl
 from email.message import EmailMessage
 from urllib.parse import urlsplit, urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from .services import RateLimiter
 
 logger = logging.getLogger(__name__)
 
 
 class ForgotPassword(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 class ResetPassword(BaseModel):
-    token: str = Field(min_length=32, max_length=128)
+    model_config=ConfigDict(strict=True,extra="forbid")
+    token: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
     password: str = Field(min_length=12, max_length=256)
 
 
@@ -78,14 +81,25 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
     return deliver
 
 
-def password_recovery_router(auth, deliver=None):
+def password_recovery_router(auth, deliver=None, *, limiter=None, account_limiter=None):
     from .auth import User
-    router = APIRouter(prefix="/auth/password", tags=["auth"])
-    limiter = RateLimiter(5, 60)
+    from .fortify import AccountRoute
+    router = APIRouter(prefix="/auth/password", tags=["auth"], route_class=AccountRoute)
+    local_limiter = RateLimiter(5, 60) if limiter is None else limiter
+    local_account = RateLimiter(5, 60) if account_limiter is None else account_limiter
 
     def limited(request: Request):
-        if not limiter.allow(request.client.host if request.client else "unknown"):
-            raise HTTPException(429, "Too many attempts")
+        # Resolve at request time so the generated starter's shared admission
+        # setup applies even when this router was mounted before Fortify.
+        backend=limiter if limiter is not None else getattr(auth,"limiter",local_limiter)
+        key="password-recovery:"+ (request.client.host if request.client else "unknown")
+        if backend.allow(key) is True:return
+        headers={}
+        retry=getattr(backend,"retry_after",None)
+        if callable(retry):
+            seconds=retry(key)
+            if type(seconds) is int and seconds>0:headers["Retry-After"]=str(seconds)
+        raise HTTPException(429,"Too many attempts",headers=headers)
 
     @router.get("/status")
     def status(response: Response):
@@ -97,6 +111,10 @@ def password_recovery_router(auth, deliver=None):
         response.headers["Cache-Control"] = "no-store"
         if not callable(deliver):
             raise HTTPException(503, "Password recovery is not configured")
+        backend=account_limiter if account_limiter is not None else getattr(auth,"account_limiter",local_account)
+        key="account:reset:"+hashlib.sha256(data.email.casefold().encode()).hexdigest()
+        if backend.allow(key) is not True:
+            return {"message": "If eligible, the account will receive recovery instructions."}
         with auth.db.transaction() as session:
             user = User.query(session).where("email", data.email.casefold()).first()
             account = (user.id, user.email) if user else None
