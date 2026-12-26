@@ -79,7 +79,7 @@ def machine_prune_batches(admin,actor,clients,*,limit=250,max_batches=10,now=Non
     rows=machine_client_selection(clients);stamp=machine_admin_time(now);total=0
     for i in range(max_batches):
         result=machine_prune_expired(admin,actor,rows,limit=limit,now=stamp);total+=result['removed']
-        if not result['more']:return {'removed':total,'batches':i+1,'more':False}
+        if not result['more'] or not result['removed']:return {'removed':total,'batches':i+1,'more':result['more']}
     return {'removed':total,'batches':max_batches,'more':True}
 
 def machine_prune_preview(admin,actor,clients,*,now=None):
