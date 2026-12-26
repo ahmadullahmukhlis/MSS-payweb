@@ -5,6 +5,8 @@ from .shared_ui import angular_public_assets
 from pathlib import Path
 from .upgrade_lock import serialize_apply
 from .upgrade_space import check_upgrade_space
+from .upgrade_atomic import atomic_write
+import hashlib
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 from .template_loader import template_files
@@ -100,7 +102,8 @@ def update_frontend(root, *, apply=False, missing_only=False):
     result["backup"] = str(backup)
     written = []
     try:
-        record_upgrade_changes(backup,root,planned)
+        inventory=record_upgrade_changes(backup,root,planned)
+        expected={row['path']:row['before_sha256'] for row in inventory}
         for name, content in changed.items():
             destination = destinations[name]
             if destination.exists():
@@ -110,17 +113,37 @@ def update_frontend(root, *, apply=False, missing_only=False):
         for name, content in changed.items():
             destination = destinations[name]
             destination.parent.mkdir(parents=True, exist_ok=True)
+            for component in (destination,*destination.parents):
+                if component==root:break
+                if component.is_symlink():raise ValueError("Upgrade path became a symlink")
+            live=destination.read_bytes() if destination.exists() else None
+            digest=hashlib.sha256(live).hexdigest() if live is not None else None
+            if digest!=expected[destination.relative_to(root).as_posix()]:
+                raise ValueError("Frontend file changed during upgrade: "+name)
+            saved=backup/name
+            if live is not None and (not saved.is_file() or saved.read_bytes()!=live):
+                raise ValueError("Frontend snapshot differs from live file: "+name)
+            atomic_write(destination,content)
             written.append(name)
-            destination.write_bytes(content)
         complete_backup(backup)
-    except BaseException:
+    except BaseException as error:
+        failures=[]
         for name in reversed(written):
-            destination = destinations[name]
-            saved = backup / name
-            if saved.is_file():
-                copy2(saved, destination)
-            else:
-                destination.unlink(missing_ok=True)
+            destination=destinations[name]
+            saved=backup/name
+            try:
+                if any(part.is_symlink() for part in (destination,*destination.parents) if part!=root and part.is_relative_to(root)):
+                    raise ValueError("Symlinked rollback path")
+                if not destination.is_file() or destination.read_bytes()!=changed[name]:
+                    raise ValueError("File changed after upgrade write")
+                if saved.is_file():
+                    atomic_write(destination,saved.read_bytes())
+                else:
+                    destination.unlink()
+            except (OSError,ValueError) as rollback_error:
+                failures.append(name+": "+str(rollback_error))
+        if failures:
+            raise ValueError("Frontend rollback requires manual recovery; snapshot "+str(backup)+"; "+"; ".join(failures)) from error
         raise
     result.update(apply_upgrade_retention(root,"frontend",backup,keep))
     return result
