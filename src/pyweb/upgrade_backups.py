@@ -145,6 +145,8 @@ def _snapshot_inventory(path):
     for file,info in _snapshot_files(path):
         name=file.relative_to(path).as_posix()
         if name in (MANIFEST,".mss-complete"):continue
+        if not name or "\\" in name or ":" in name or "\x00" in name or any(part in ("",".","..") for part in name.split("/")):
+            raise ValueError("Invalid manifest file path")
         digest=hashlib.sha256()
         size=0
         with file.open("rb") as stream:
