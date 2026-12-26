@@ -1,3 +1,4 @@
+import {notificationContentPanel} from './pages/auth/notification-content-panel.js';
 import {notificationPreferencesPanel} from './pages/auth/notification-preferences-panel.js';
 import {notificationInboxPanel} from './pages/auth/notification-inbox-panel.js';
 import {teamManager} from './pages/auth/team-manager.js';
@@ -121,6 +122,7 @@ class Workspace extends HTMLElement{
   panel.append(account.box,security.box);
   if(uiConfig.notificationInbox===true)panel.append(notificationInboxPanel(getToken));
   if(uiConfig.notificationPreferences===true)panel.append(notificationPreferencesPanel(getToken));
+  if(uiConfig.notificationContent===true)panel.append(notificationContentPanel(getToken));
   queueMicrotask(()=>{if(account.box.isConnected){account.open();security.open();}});
   if(uiConfig.personalTokens===true){const tokens=tokenManager(getToken,report);panel.append(tokens.box);queueMicrotask(()=>{if(tokens.box.isConnected)tokens.open();});}
  }else if(this.#view==='teams'&&uiConfig.teams===true){
