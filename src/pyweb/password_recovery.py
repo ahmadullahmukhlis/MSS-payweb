@@ -34,16 +34,17 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
     if purpose not in ("reset-password","verify-email","team-invitation"):raise ValueError("Invalid mail purpose")
     host = os.getenv("MAIL_HOST")
     sender = os.getenv("MAIL_FROM_ADDRESS")
-    url = os.getenv({"reset-password":"PASSWORD_RESET_URL","verify-email":"EMAIL_VERIFICATION_URL","team-invitation":"TEAM_INVITATION_URL"}[purpose])
+    url_key = {"reset-password":"PASSWORD_RESET_URL","verify-email":"EMAIL_VERIFICATION_URL","team-invitation":"TEAM_INVITATION_URL"}[purpose]
+    url = os.getenv(url_key)
     if purpose!="reset-password" and not url:return None
     if not any((host, sender, url)):
         return None
     if not all((host, sender, url)):
-        raise ValueError("Configure MAIL_HOST, MAIL_FROM_ADDRESS and the action URL together")
+        raise ValueError("Configure MAIL_HOST, MAIL_FROM_ADDRESS and "+url_key+" together")
     parsed = urlsplit(url)
     local = os.getenv("APP_ENV", "local") == "local"
     if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme != "https" and not (local and parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))):
-        raise ValueError("Invalid account action URL")
+        raise ValueError("Invalid password reset URL" if purpose=="reset-password" else "Invalid account action URL")
     port = int(os.getenv("MAIL_PORT", "587"))
     mode = os.getenv("MAIL_ENCRYPTION", "starttls").lower()
     if mode not in ("starttls", "ssl", "none") or (mode == "none" and not local):
@@ -55,16 +56,17 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
 
     def deliver(email, token):
         # Fragment keeps the reset secret out of HTTP request URLs and access logs.
-        link = url + "#" + urlencode({"token": token})
+        link = url + "#" + urlencode({"invitation" if purpose=="team-invitation" else "token": token})
+        if purpose=="team-invitation":
+            link += "\n\nInvitation token: " + token
         message = EmailMessage()
         message["From"] = sender
         message["To"] = email
-        message["Subject"] = {"reset-password":"Reset your password","verify-email":"Verify your email address","team-invitation":"Invitation to join a team"}[purpose]
-        intro={"reset-password":"A password reset was requested for your account.","verify-email":"Verify your email address.","team-invitation":"You have been invited to join a team. Sign in with the invited email address and enter the invitation token."}[purpose]
-        if purpose=="team-invitation":
-            link=url+"#"+urlencode({"invitation":token})+"\n\nInvitation token: "+token
-        expiry="24 hours" if purpose=="team-invitation" else "15 minutes"
-        message.set_content(intro+"\n\n"+link+"\n\nThis action expires in "+expiry+". Ignore this email if you did not request it.")
+        subjects = {"reset-password":"Reset your password","verify-email":"Verify your email address","team-invitation":"You have been invited to a team"}
+        bodies = {"reset-password":"A password reset was requested for your account.","verify-email":"Verify your email address.","team-invitation":"Sign in with the invited email address to accept your team invitation."}
+        lifetime = "24 hours" if purpose=="team-invitation" else "15 minutes"
+        message["Subject"] = subjects[purpose]
+        message.set_content(bodies[purpose] + "\n\n" + link + "\n\nThis link expires in " + lifetime + ". Ignore this email if you did not expect it.")
         context = ssl.create_default_context()
         connection = smtplib.SMTP_SSL(host, port, timeout=10, context=context) if mode == "ssl" else smtplib.SMTP(host, port, timeout=10)
         with connection as smtp:

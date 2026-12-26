@@ -13,7 +13,7 @@ class Invite(Payload):
     email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     role:Literal["member","admin"]="member"
 class Accept(Payload):
-    token:str=Field(min_length=43,max_length=43)
+    token:str=Field(min_length=43,max_length=43,pattern=r"^[A-Za-z0-9_-]+$")
 class Role(Payload):
     role:Literal["member","admin"]
 class Transfer(Payload):
@@ -51,7 +51,7 @@ def team_router(auth,deliver=None,*,limiter=None):
     def invite(tid:int,data:Invite,user=Depends(current)):
         if not callable(deliver):raise HTTPException(503,"Invitation mail is not configured")
         token=teams.invite(tid,user["id"],data.email,data.role)
-        try:deliver(data.email,token)
+        try:deliver(data.email.casefold(),token)
         except Exception:
             teams.revoke_token(tid,token)
             logging.getLogger(__name__).warning("Team invitation delivery failed")

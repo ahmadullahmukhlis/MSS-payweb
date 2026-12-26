@@ -1,12 +1,12 @@
 """Opt-in team backend installation for generated and existing applications."""
 import os
-from .team_routes import team_router
+from .jetstream_install import install_jetstream
 from .password_recovery import smtp_delivery_from_env
 
 def install_teams(app,auth,*,deliver=None,prefix="/api"):
-    if getattr(app.state,"mss_teams_installed",False):return False
+    if getattr(app.state,"mss_teams_installed",False) or getattr(app.state,"mss_jetstream_installed",False):return False
     if deliver is not None and not callable(deliver):raise TypeError("Invalid invitation delivery adapter")
-    app.include_router(team_router(auth,deliver),prefix=prefix)
+    if not install_jetstream(app,auth,deliver=deliver,prefix=prefix):return False
     app.state.mss_teams_installed=True
     return True
 

@@ -114,6 +114,9 @@ def main(argv=None):
     output.add_argument('--json',action='store_true',help='Print structured readiness findings')
     p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
     p=sub.add_parser('backend:update',help='Preview or install password recovery integration');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
+    p.add_argument('features',nargs='+',choices=('redis-outbox','experiments'))
+    p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
     sub.add_parser('frontend:list', help='List built-in frontend starter kits')
     p=sub.add_parser('frontend:register',help='Register a generated resource in frontend navigation');p.add_argument('slug');p.add_argument('--label')
@@ -349,6 +352,13 @@ def main(argv=None):
             print('Created',install(Path.cwd(),args.frontend))
         elif cmd=='inertia:build':
             return subprocess.call(['npm','run','build'],cwd='inertia-demo')
+        elif cmd=='backend:install-migrations':
+            from .backend_optional_migrations import install_optional_migrations
+            result=install_optional_migrations(Path.cwd(),args.features,apply=args.apply)
+            for name in result['changed']: print(name)
+            print(f"{len(result['changed'])} migration files")
+            if not args.apply: print('Preview only. Repeat with --apply to copy files.')
+            print('Review the database schema separately before running migrate.')
         elif cmd=='backend:update':
             from .backend_update import update_backend
             result=update_backend(Path.cwd(),apply=args.apply)

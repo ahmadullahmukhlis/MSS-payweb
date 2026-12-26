@@ -25,6 +25,7 @@ def configure_redis_queue(sub):
         "transition-plan":"Review or apply a state transition plan",
         "stats":"Show Redis queue counts",
         "metrics":"Show server-clock backlog metrics",
+        "history":"Show recorded processing attempts",
         "health":"Check Redis queue health thresholds",
         "status":"Show one Redis job status",
         "recover":"Recover expired Redis job leases",
@@ -56,6 +57,7 @@ def configure_redis_queue(sub):
             p.add_argument("--payload-file",required=True)
             p.add_argument("--digest")
             p.add_argument("--yes",action="store_true")
+        if name=="history":p.add_argument("--minutes",type=int,default=60)
         if name=="health":
             p.add_argument("--max-expired",type=int,default=0)
             p.add_argument("--max-due",type=int,default=1000)
@@ -63,6 +65,7 @@ def configure_redis_queue(sub):
         if name in ("dispatch","retry"):p.add_argument("--delay",type=int,default=0)
         if name in ("once","work","weighted-work"):p.add_argument("--retry-delay",type=int,default=0)
         if name in ("once","work","weighted-work"):
+            p.add_argument("--telemetry",action="store_true")
             p.add_argument("--renew",action="store_true")
             p.add_argument("--renew-interval",type=float)
             p.add_argument("--max-renew-seconds",type=int,default=3600)
@@ -195,6 +198,9 @@ def run_redis_queue(app,args):
             receipt=dispatch_idempotent(queue,args.name,payload,key=args.idempotency_key,delay=args.delay)
             result={"id":receipt.id,"created":receipt.created}
     elif action=="stats":result=queue.stats()
+    elif action=="history":
+        from .redis_worker_history import RedisWorkerHistory
+        result=RedisWorkerHistory(queue).report(minutes=args.minutes)
     elif action=="metrics":
         from .horizon_redis_reports import validate_metrics
         result=validate_metrics(queue.metrics())

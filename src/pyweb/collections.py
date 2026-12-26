@@ -1244,3 +1244,115 @@ class LazyCollection:
             previous=selected(item)
         write(separator if final_separator is None else final_separator);write(previous)
         return output.getvalue()
+
+
+    def _bounded_eager(self, max_items):
+        """Materialize a finite stream with an explicit memory budget."""
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        return Collection(self.bounded(max_items))
+
+    def count_by(self, key=None, *, max_items=100000):
+        """Count selected values in first-seen order in one pass."""
+        from .orm_tools import sync_call
+        select = _selector(key)
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        counts = {}
+        for item in self.bounded(max_items):
+            marker = sync_call(select, item)
+            counts[marker] = counts.get(marker, 0) + 1
+        return counts
+
+    def group_by(self, key, *, max_items=100000):
+        from .orm_tools import sync_call
+        select = _selector(key)
+        return self._bounded_eager(max_items).group_by(lambda item: sync_call(select, item))
+
+    def key_by(self, key, *, max_items=100000):
+        """Index records by key; the last matching record wins."""
+        from .orm_tools import sync_call
+        select = _selector(key)
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        return {sync_call(select, item): item for item in self.bounded(max_items)}
+
+    def map_to_groups(self, callback, *, max_items=100000, max_pairs=100000):
+        """Group mapping results while bounding both inputs and emitted pairs."""
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected grouping callback")
+        if any(type(n) is not int or not 1 <= n <= 1000000 for n in (max_items, max_pairs)):
+            raise ValueError("Invalid grouping budget")
+        groups = {}
+        count = 0
+        for item in self.bounded(max_items):
+            values = sync_call(callback, item)
+            if not isinstance(values, Mapping):
+                raise TypeError("Expected mapping result")
+            for key, value in values.items():
+                count += 1
+                if count > max_pairs:
+                    raise ValueError("Grouping output exceeds budget")
+                groups.setdefault(key, []).append(value)
+        return {key: Collection(values) for key, values in groups.items()}
+
+    def partition(self, callback, *, max_items=100000):
+        from .orm_tools import sync_call
+        if not callable(callback):
+            raise TypeError("Expected partition callback")
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        yes, no = [], []
+        for item in self.bounded(max_items):
+            (yes if sync_call(callback, item) else no).append(item)
+        return Collection(yes), Collection(no)
+
+    def duplicates(self, key=None, *, max_items=100000):
+        """Yield repeated records lazily, preserving source order."""
+        from .orm_tools import sync_call
+        select = _selector(key)
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        def generate():
+            seen = set()
+            for item in self.bounded(max_items):
+                marker = sync_call(select, item)
+                if marker in seen:
+                    yield item
+                else:
+                    seen.add(marker)
+        return LazyCollection(generate())
+
+    def median(self, key=None, *, max_items=100000):
+        from .orm_tools import sync_call
+        select = _selector(key)
+        return self._bounded_eager(max_items).median(lambda item: sync_call(select, item))
+
+    def mode(self, key=None, *, max_items=100000):
+        counts = self.count_by(key, max_items=max_items)
+        if not counts:
+            return Collection()
+        highest = max(counts.values())
+        return Collection(value for value, count in counts.items() if count == highest)
+
+    def sort_by(self, key=None, *, descending=False, max_items=100000):
+        """Defer a stable, bounded sort until iteration begins."""
+        from .orm_tools import sync_call
+        select = _selector(key)
+        if type(descending) is not bool:
+            raise ValueError("Invalid sort direction")
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        def generate():
+            yield from self._bounded_eager(max_items).sort_by(
+                lambda item: sync_call(select, item), descending=descending)
+        return LazyCollection(generate())
+
+    def reverse(self, *, max_items=100000):
+        """Defer bounded reversal until iteration begins."""
+        if type(max_items) is not int or not 1 <= max_items <= 1000000:
+            raise ValueError("Invalid collection budget")
+        def generate():
+            yield from self._bounded_eager(max_items).reverse()
+        return LazyCollection(generate())
