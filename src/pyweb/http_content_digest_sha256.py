@@ -107,3 +107,40 @@ def digest_verified_body(chunks,header,*,maximum=1048576):
             parts.append(chunk)
     digest_require_stream(collect(),header,maximum=maximum)
     return b"".join(parts)
+
+
+async def digest_async_stream(chunks,*,maximum=10485760,max_chunks=100000):
+    """Hash an async binary stream and close its iterator even on failure."""
+    if type(maximum) is not int or not 0<=maximum<=1073741824 or type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+        raise ValueError("Invalid stream budget")
+    hasher=hashlib.sha256()
+    count=total=0
+    iterator=aiter(chunks)
+    try:
+        async for chunk in iterator:
+            count+=1
+            if count>max_chunks or not isinstance(chunk,bytes):
+                raise ValueError("Invalid chunks")
+            total+=len(chunk)
+            if total>maximum:raise ValueError("Byte budget exceeded")
+            hasher.update(chunk)
+    finally:
+        close=getattr(iterator,"aclose",None)
+        if callable(close):await close()
+    return total,hasher.digest()
+
+
+async def digest_async_header(chunks,**limits):
+    size,raw=await digest_async_stream(chunks,**limits)
+    return {"Content-Length":str(size),"Content-Digest":"sha-256=:"+base64.b64encode(raw).decode("ascii")+":"}
+
+
+async def digest_async_require(chunks,header,*,expected_length=None,maximum=10485760,max_chunks=100000):
+    if not isinstance(header,str):raise ValueError("Invalid digest header")
+    expected=digest_parse(header)
+    if expected_length is not None and (type(expected_length) is not int or not 0<=expected_length<=maximum):
+        raise ValueError("Invalid expected length")
+    size,raw=await digest_async_stream(chunks,maximum=maximum if expected_length is None else expected_length,max_chunks=max_chunks)
+    if not hmac.compare_digest(raw,expected) or expected_length is not None and size!=expected_length:
+        raise ValueError("Content verification failed")
+    return size
