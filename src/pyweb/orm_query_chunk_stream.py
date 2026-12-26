@@ -96,3 +96,30 @@ def stream_bounded_collect(session,statement,*,maximum=1000,size=100):
         if len(result)>maximum: raise ValueError("Stream exceeds budget")
         return result
     finally: stream.close()
+
+
+def stream_group_reduce(session, statement, key, reducer, initial, *, size=100,
+                        maximum_groups=1000, maximum_rows=100000):
+    """Reduce SQL scalar results into groups without materializing all rows."""
+    from .orm_tools import sync_call
+    if not all(callable(callback) for callback in (key, reducer, initial)):
+        raise TypeError("Expected key, reducer and initial callbacks")
+    if type(maximum_groups) is not int or not 1 <= maximum_groups <= 100000:
+        raise ValueError("Invalid group budget")
+    if type(maximum_rows) is not int or not 1 <= maximum_rows <= 1000000:
+        raise ValueError("Invalid row budget")
+    groups = {}
+    stream = stream_values(session, statement, size=size)
+    try:
+        for index, value in enumerate(stream, 1):
+            if index > maximum_rows:
+                raise ValueError("Row budget exceeded")
+            group = sync_call(key, value)
+            if group not in groups:
+                if len(groups) >= maximum_groups:
+                    raise ValueError("Group budget exceeded")
+                groups[group] = sync_call(initial, group)
+            groups[group] = sync_call(reducer, groups[group], value)
+        return groups
+    finally:
+        stream.close()
