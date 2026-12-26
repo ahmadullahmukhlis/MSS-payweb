@@ -218,3 +218,18 @@ def test_metadata_estimate_accounts_for_long_encoded_paths(tmp_path,monkeypatch)
     a=check_upgrade_space(tmp_path,"backend",short)[0]
     b=check_upgrade_space(tmp_path,"backend",long)[0]
     assert b["breakdown"]["metadata_bytes"]>a["breakdown"]["metadata_bytes"]
+
+
+@pytest.mark.parametrize("unit",[0,-1,True,None])
+def test_preflight_rejects_invalid_allocation_unit(tmp_path,monkeypatch,unit):
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:unit)
+    with pytest.raises(ValueError,match="Invalid filesystem allocation unit"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()
+
+@pytest.mark.parametrize("free",[-1,True,None])
+def test_preflight_rejects_invalid_available_capacity(tmp_path,monkeypatch,free):
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,0,free))
+    with pytest.raises(ValueError,match="Invalid filesystem available capacity"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()
