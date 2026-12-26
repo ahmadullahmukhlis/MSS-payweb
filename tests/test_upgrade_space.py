@@ -310,3 +310,18 @@ def test_preflight_checks_each_filesystem_independently(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="Insufficient free disk space"):
         check_upgrade_space(tmp_path,"frontend",{frontend/"asset.js":b"new"})
     assert not (frontend/"asset.js").exists()
+
+
+def test_structured_capacity_failure(tmp_path,monkeypatch):
+    from pyweb.upgrade_space import InsufficientUpgradeSpace
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,99999,1))
+    with pytest.raises(InsufficientUpgradeSpace) as error:
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    failure=error.value
+    assert isinstance(failure,ValueError)
+    assert failure.free_bytes==1
+    assert failure.shortfall_bytes==failure.required_bytes-1
+    assert sum(failure.breakdown.values())==failure.required_bytes
+    assert failure.path==str(tmp_path.resolve())
