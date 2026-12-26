@@ -604,6 +604,157 @@ class AsyncCollection:
                 parts.append(item)
         return separator.join(parts)
 
+    async def _set_keys(self,key,maximum):
+        _limit(maximum,1000000)
+        if key is not None and not callable(key):raise TypeError("Expected key callback")
+        result={}
+        count=0
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection exceeds budget")
+                identity=item if key is None else await _call(key,item)
+                result.setdefault(identity,item)
+        return result
+
+    def intersection(self,other,*,key=None,maximum=10000):
+        """Distinct matching values, in left-hand encounter order."""
+        async def generate():
+            right=await AsyncCollection(other)._set_keys(key,maximum)
+            left=await self._set_keys(key,maximum)
+            for k,v in left.items():
+                if k in right:yield v
+        return AsyncCollection(generate())
+
+    def difference(self,other,*,key=None,maximum=10000):
+        async def generate():
+            right=await AsyncCollection(other)._set_keys(key,maximum)
+            left=await self._set_keys(key,maximum)
+            for k,v in left.items():
+                if k not in right:yield v
+        return AsyncCollection(generate())
+
+    def union(self,other,*,key=None,maximum=10000):
+        async def generate():
+            left=await self._set_keys(key,maximum)
+            right=await AsyncCollection(other)._set_keys(key,maximum)
+            left.update({k:v for k,v in right.items() if k not in left})
+            if len(left)>maximum:raise ValueError("Union exceeds budget")
+            for item in left.values():yield item
+        return AsyncCollection(generate())
+
+    def symmetric_difference(self,other,*,key=None,maximum=10000):
+        async def generate():
+            left=await self._set_keys(key,maximum)
+            right=await AsyncCollection(other)._set_keys(key,maximum)
+            count=sum(k not in right for k in left)+sum(k not in left for k in right)
+            if count>maximum:raise ValueError("Difference exceeds budget")
+            for k,v in left.items():
+                if k not in right:yield v
+            for k,v in right.items():
+                if k not in left:yield v
+        return AsyncCollection(generate())
+
+    def merge_sorted(self,other,*,key=None,descending=False):
+        """Stable lazy merge, with one buffered item per input and order checks."""
+        if key is not None and not callable(key):raise TypeError("Expected key callback")
+        if type(descending) is not bool:raise ValueError("Invalid sort direction")
+        missing=object()
+        async def generate():
+            previous=[missing,missing]
+            async def advance(rows,side):
+                value=await anext(rows,missing)
+                if value is missing:return missing,missing
+                k=value if key is None else await _call(key,value)
+                prior=previous[side]
+                if prior is not missing and (prior<k if descending else k<prior):
+                    raise ValueError("Unsorted merge input")
+                previous[side]=k
+                return value,k
+            async with aclosing(aiter(self)) as left,aclosing(_source(other)) as right:
+                a,ak=await advance(left,0);b,bk=await advance(right,1)
+                while a is not missing or b is not missing:
+                    if b is missing or a is not missing and not (ak<bk if descending else bk<ak):
+                        yield a
+                        a,ak=await advance(left,0)
+                    else:
+                        yield b
+                        b,bk=await advance(right,1)
+        return AsyncCollection(generate())
+
+    def chunk_by(self,key,*,maximum_chunk=10000):
+        if not callable(key):raise TypeError("Expected key callback")
+        _limit(maximum_chunk,100000)
+        async def generate():
+            batch=[];previous=None
+            async with aclosing(aiter(self)) as rows:
+                async for item in rows:
+                    k=await _call(key,item)
+                    if batch and k!=previous:
+                        yield previous,tuple(batch);batch=[]
+                    if len(batch)>=maximum_chunk:raise ValueError("Chunk budget exceeded")
+                    batch.append(item);previous=k
+                if batch:yield previous,tuple(batch)
+        return AsyncCollection(generate())
+
+    async def map_with_keys(self,callback,*,maximum=10000):
+        if not callable(callback):raise TypeError("Expected callback")
+        _limit(maximum,1000000)
+        result={};count=0
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection exceeds budget")
+                pair=await _call(callback,item)
+                if not isinstance(pair,(list,tuple)) or len(pair)!=2:raise ValueError("Expected key/value pair")
+                k,v=pair
+                if k in result:raise ValueError("Duplicate mapped key")
+                result[k]=v
+        return result
+
+    async def map_to_groups(self,callback,*,maximum=10000):
+        if not callable(callback):raise TypeError("Expected callback")
+        _limit(maximum,1000000)
+        result={};count=0
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection exceeds budget")
+                pair=await _call(callback,item)
+                if not isinstance(pair,(tuple,list)) or len(pair)!=2:raise ValueError("Expected key/value pair")
+                k,v=pair
+                result.setdefault(k,[]).append(v)
+        return result
+
+    async def partition_map(self,callback,*,maximum=10000):
+        if not callable(callback):raise TypeError("Expected callback")
+        _limit(maximum,1000000)
+        yes=[];no=[]
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                if len(yes)+len(no)>=maximum:raise ValueError("Collection exceeds budget")
+                pair=await _call(callback,item)
+                if not isinstance(pair,(list,tuple)) or len(pair)!=2 or type(pair[0]) is not bool:
+                    raise ValueError("Expected boolean and mapped value")
+                (yes if pair[0] else no).append(pair[1])
+        return yes,no
+
+    async def reduce_while(self,callback,initial,*,maximum=10000):
+        """Stop when callback returns (False, final_value)."""
+        if not callable(callback):raise TypeError("Expected callback")
+        _limit(maximum,1000000)
+        result=initial;count=0
+        async with aclosing(aiter(self)) as rows:
+            async for item in rows:
+                count+=1
+                if count>maximum:raise ValueError("Collection exceeds budget")
+                step=await _call(callback,result,item)
+                if not isinstance(step,(tuple,list)) or len(step)!=2 or type(step[0]) is not bool:
+                    raise ValueError("Expected continuation flag and accumulator")
+                proceed,result=step
+                if not proceed:break
+        return result
+
 async def _predicate(predicate,item):
     result=await _call(predicate,item)
     if type(result) is not bool:raise TypeError("Expected boolean predicate result")
