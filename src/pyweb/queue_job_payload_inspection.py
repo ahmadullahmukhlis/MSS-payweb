@@ -8,9 +8,11 @@ def inspect_job(queue,identity,*,actor,authorize,include_payload=False,max_paylo
         if not include_payload or isinstance(fields,(str,bytes)):raise ValueError("Invalid projection")
         fields=tuple(islice(fields,101))
         if len(fields)>100 or any(not isinstance(n,str) or not 1<=len(n)<=200 for n in fields):raise ValueError("Invalid projection")
+    from .orm_tools import sync_call
+    if actor is None:return None
     with queue.db.transaction() as s:
         row=s.get(Job,identity)
-        if row is None or authorize(actor,row) is not True:return None
+        if row is None or sync_call(authorize,actor,row) is not True:return None
         result={"id":row.id,"name":row.name,"state":row.state,"attempts":row.attempts,"available":row.available}
         if include_payload:
             if len(row.payload.encode("utf-8"))>max_payload_bytes:raise ValueError("Payload exceeds inspection budget")
