@@ -151,3 +151,50 @@ def bounded_bag_pair(left,right,*,maximum=100000):
     a=bounded_bag_counts(left,maximum=maximum)
     b=bounded_bag_counts(right,maximum=maximum-sum(a.values()))
     return a,b
+
+
+def bag_allocate_requests(inventory, requests, *, all_or_nothing=False,
+                          maximum_requests=1000, maximum=1000000):
+    """Allocate stock in request order without mutating input inventories.
+
+    all_or_nothing applies per request: incomplete requests receive no items.
+    """
+    from itertools import islice
+    if type(all_or_nothing) is not bool or type(maximum_requests) is not int or not 1 <= maximum_requests <= 10000:
+        raise ValueError("Invalid allocation policy")
+    remaining = bag_validate_counts(inventory, maximum=maximum)
+    if isinstance(requests, (str, bytes, dict)):
+        raise ValueError("Expected ordered request inventory")
+    rows = tuple(islice(requests, maximum_requests + 1))
+    if len(rows) > maximum_requests:
+        raise ValueError("Request budget exceeded")
+    validated = []
+    seen = set()
+    total_requested = 0
+    for row in rows:
+        if not isinstance(row, (tuple, list)) or len(row) != 2:
+            raise ValueError("Expected request ID and counts")
+        identity, counts = row
+        if not isinstance(identity, str) or not 1 <= len(identity) <= 128 or identity in seen:
+            raise ValueError("Invalid or duplicate request ID")
+        seen.add(identity)
+        counts = bag_validate_counts(counts, maximum=maximum)
+        if not counts:
+            raise ValueError("Empty allocation request")
+        total_requested += sum(counts.values())
+        if total_requested > maximum:
+            raise ValueError("Requested stock budget exceeded")
+        validated.append((identity, counts))
+    allocations = {}
+    for identity, counts in validated:
+        if all_or_nothing and any(remaining.get(key, 0) < quantity for key, quantity in counts.items()):
+            fulfilled, unfilled = {}, dict(counts)
+        else:
+            result = bag_fulfillment(remaining, counts)
+            fulfilled, unfilled, remaining = result["fulfilled"], result["unfilled"], result["remaining"]
+        allocations[identity] = {"fulfilled": fulfilled, "unfilled": unfilled,
+                                 "complete": not unfilled}
+    allocated = sum(sum(row["fulfilled"].values()) for row in allocations.values())
+    return {"allocations": allocations, "remaining": remaining,
+            "requested_total": total_requested, "allocated_total": allocated,
+            "unfilled_total": total_requested - allocated}
