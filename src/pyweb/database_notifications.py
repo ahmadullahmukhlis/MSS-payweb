@@ -1,7 +1,7 @@
 """Database notification content with atomic creation of the associated read state."""
 from datetime import datetime,timezone
 import re
-from sqlalchemy import ForeignKeyConstraint,String,Text,select
+from sqlalchemy import ForeignKeyConstraint,String,Text,select,func
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
 from .notification_read_state import InboxReadRow,InboxReadStore
@@ -65,13 +65,46 @@ class DatabaseNotifications:
         if row is None:return None
         return {"notification_id":notification_id,"topic":row.topic,"payload":decode_strict_json(row.payload.encode(),max_bytes=16384,max_depth=16,max_nodes=4096),"created":row.created,"read_at":row.read_at}
 
-    def page(self,recipient,*,after="",limit=20,state="all"):
-        self.read_state.identity(recipient,"validation")
+    @staticmethod
+    def _topic(topic):
+        if topic is not None and (not isinstance(topic,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",topic)):
+            raise ValueError("Invalid notification topic")
+        return topic
+
+    def counts(self,recipient,*,topic=None):
+        self.read_state.identity(recipient,"validation");self._topic(topic)
+        stmt=select(InboxReadRow.read_at.is_(None),func.count()).join_from(NotificationContent,InboxReadRow,
+            (InboxReadRow.recipient==NotificationContent.recipient)&(InboxReadRow.notification_id==NotificationContent.notification_id)).where(NotificationContent.recipient==recipient)
+        if topic is not None:stmt=stmt.where(NotificationContent.topic==topic)
+        with self.db.transaction() as s:counts=dict(s.execute(stmt.group_by(InboxReadRow.read_at.is_(None))).all())
+        return {"read":counts.get(False,0),"unread":counts.get(True,0),"total":sum(counts.values())}
+
+    def get_many(self,recipient,ids,*,max_total=262144):
+        if type(max_total) is not int or not 1<=max_total<=262144:raise ValueError("Invalid batch budget")
+        if not isinstance(ids,(tuple,list)) or not 1<=len(ids)<=16:raise ValueError("Invalid detail selection")
+        ids=self.read_state.validate_selection(recipient,ids)
+        stmt=select(NotificationContent.notification_id,NotificationContent.topic,NotificationContent.payload,InboxReadRow.created,InboxReadRow.read_at).join(
+            InboxReadRow,(InboxReadRow.recipient==NotificationContent.recipient)&(InboxReadRow.notification_id==NotificationContent.notification_id)).where(
+            NotificationContent.recipient==recipient,NotificationContent.notification_id.in_(ids))
+        with self.db.transaction() as s:rows={row.notification_id:row for row in s.execute(stmt)}
+        if set(rows)!=set(ids):raise LookupError("Notification not found")
+        total=0;result=[]
+        for key in ids:
+            row=rows[key];raw=row.payload.encode("utf-8");total+=len(raw)
+            if total>max_total:raise ValueError("Notification detail budget exceeded")
+            payload=decode_strict_json(raw,max_bytes=16384,max_depth=16,max_nodes=4096)
+            if not isinstance(payload,dict):raise ValueError("Invalid notification content")
+            result.append({"notification_id":key,"topic":row.topic,"payload":payload,"created":row.created,"read_at":row.read_at})
+        return result
+
+    def page(self,recipient,*,after="",limit=20,state="all",topic=None):
+        self.read_state.identity(recipient,"validation");self._topic(topic)
         if not isinstance(after,str) or len(after)>128 or any(ord(c)<32 for c in after) or type(limit) is not int or not 1<=limit<=50 or state not in ("all","read","unread"):
             raise ValueError("Invalid notification page")
         stmt=select(NotificationContent.notification_id,NotificationContent.topic,InboxReadRow.created,InboxReadRow.read_at).join(
             InboxReadRow,(InboxReadRow.recipient==NotificationContent.recipient)&(InboxReadRow.notification_id==NotificationContent.notification_id)).where(
             NotificationContent.recipient==recipient,NotificationContent.notification_id>after)
+        if topic is not None:stmt=stmt.where(NotificationContent.topic==topic)
         if state!="all":stmt=stmt.where(InboxReadRow.read_at.is_(None) if state=="unread" else InboxReadRow.read_at.is_not(None))
         with self.db.transaction() as s:
             rows=[dict(row) for row in s.execute(stmt.order_by(NotificationContent.notification_id).limit(limit+1)).mappings()]
