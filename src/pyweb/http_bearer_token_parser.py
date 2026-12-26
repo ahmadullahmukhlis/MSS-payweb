@@ -134,3 +134,14 @@ def async_bearer_authorized_dependency(resolve,authorize,*,realm):
     async def dependency(request:Request):
         return await async_bearer_require_permission(await base(request),authorize)
     return dependency
+
+
+def bearer_authorized_dependency(resolve, authorize, *, realm):
+    """Authenticate exactly one Authorization header, then authorize identity."""
+    from fastapi import Request
+    base = bearer_dependency(resolve, realm=realm)
+    if not callable(authorize):
+        raise TypeError("Expected authorization callback")
+    def dependency(request: Request):
+        return bearer_require_permission(base(request), authorize)
+    return dependency
