@@ -12,8 +12,9 @@ class AccountServices:
     access:bool=False
     security:bool=False
     discovery:bool=False
+    browser_sessions:bool=False
     def __post_init__(self):
-        if any(type(v) is not bool for v in (self.access,self.security,self.discovery)):
+        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions)):
             raise ValueError("Invalid account service flags")
     @classmethod
     def from_env(cls,environ=None):
@@ -23,7 +24,7 @@ class AccountServices:
             if not isinstance(value,str) or value.lower() not in ("true","false"):
                 raise ValueError("Invalid "+name+" setting")
             return value.lower()=="true"
-        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"))
+        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"))
 
 def installed_capabilities(app):
     state=app.state
@@ -35,6 +36,9 @@ def installed_capabilities(app):
         "profile_photos":bool(getattr(state,"mss_profile_photos_installed",False)),
         "personal_tokens":getattr(state,"mss_personal_access",None) is not None,
         "account_deletion":bool(getattr(state,"mss_account_deletion_installed",False)),
+        "browser_sessions":bool(getattr(state,"mss_browser_session_inventory",False)),
+        "passkeys":getattr(state,"mss_passkeys",None) is not None,
+        "passkey_management":bool(getattr(state,"mss_passkey_management_installed",False)),
     }
 
 def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
@@ -45,6 +49,9 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
     if not callable(getattr(auth,"current_user",None)):raise TypeError("Authenticated resolver required")
     if settings.security and not callable(getattr(auth,"recent_user",None)):
         raise ValueError("Install Fortify before account security")
+    if settings.browser_sessions:
+        from .browser_session_install import install_browser_sessions_from_env
+        install_browser_sessions_from_env(app,auth,enabled=True,prefix=prefix)
     if settings.access:
         install_authorization(app,auth,prefix=prefix)
     if settings.security:
