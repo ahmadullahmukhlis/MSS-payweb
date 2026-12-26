@@ -702,3 +702,158 @@ class EloquentModel(Model):
     @classmethod
     def first_or_fail(cls, *, session=None):
         return cls.query(session).first_or_fail()
+
+    @classmethod
+    def json_string(cls, name, path, value, *, session=None):
+        from .query_json import json_string
+        return json_string(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer(cls, name, path, value, *, session=None):
+        from .query_json import json_integer
+        return json_integer(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_boolean(cls, name, path, value, *, session=None):
+        from .query_json import json_boolean
+        return json_boolean(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number(cls, name, path, value, *, session=None):
+        from .query_json import json_number
+        return json_number(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_in(cls, name, path, values, *, session=None):
+        from .query_json import json_string_in
+        return json_string_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_integer_between(cls, name, path, lower, upper, *, session=None):
+        from .query_json import json_integer_between
+        return json_integer_between(cls.query(session), name, path, lower, upper)
+
+    @classmethod
+    def json_string_like(cls, name, path, pattern, *, session=None):
+        from .query_json import json_string_like
+        return json_string_like(cls.query(session), name, path, pattern)
+
+    @classmethod
+    def json_order_string(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_string
+        return json_order_string(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_order_integer(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_integer
+        return json_order_integer(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_pluck_string(cls, name, path, *, session=None):
+        from .query_json import json_pluck_string
+        return json_pluck_string(cls.query(session), name, path)
+
+    @classmethod
+    def json_pluck_integer(cls, name, path, *, session=None):
+        from .query_json import json_pluck_integer
+        return json_pluck_integer(cls.query(session), name, path)
+
+    @classmethod
+    def json_sql_null(cls, name, *, session=None):
+        from .query_json import json_sql_null
+        return json_sql_null(cls.query(session), name)
+
+    @classmethod
+    def json_integer_gt(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_gt
+        return json_integer_gt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_lt(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_lt
+        return json_integer_lt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_between(cls, name, path, lower, upper, *, session=None):
+        from .query_json import json_number_between
+        return json_number_between(cls.query(session), name, path, lower, upper)
+
+    @classmethod
+    def json_string_starts_with(cls, name, path, value, *, session=None):
+        from .query_json import json_string_starts_with
+        return json_string_starts_with(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_ends_with(cls, name, path, value, *, session=None):
+        from .query_json import json_string_ends_with
+        return json_string_ends_with(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_contains(cls, name, path, value, *, session=None):
+        from .query_json import json_string_contains
+        return json_string_contains(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_in(cls, name, path, values, *, session=None):
+        from .query_json import json_integer_in
+        return json_integer_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_order_number(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_number
+        return json_order_number(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_pluck_number(cls, name, path, *, session=None):
+        from .query_json import json_pluck_number
+        return json_pluck_number(cls.query(session), name, path)
+
+    @classmethod
+    def json_pluck_boolean(cls, name, path, *, session=None):
+        from .query_json import json_pluck_boolean
+        return json_pluck_boolean(cls.query(session), name, path)
+
+    @classmethod
+    def json_integer_gte(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_gte
+        return json_integer_gte(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_lte(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_lte
+        return json_integer_lte(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_gt(cls, name, path, value, *, session=None):
+        from .query_json import json_number_gt
+        return json_number_gt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_lt(cls, name, path, value, *, session=None):
+        from .query_json import json_number_lt
+        return json_number_lt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_not_equal(cls, name, path, value, *, session=None):
+        from .query_json import json_string_not_equal
+        return json_string_not_equal(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_not_in(cls, name, path, values, *, session=None):
+        from .query_json import json_integer_not_in
+        return json_integer_not_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_boolean_not_equal(cls, name, path, value, *, session=None):
+        from .query_json import json_boolean_not_equal
+        return json_boolean_not_equal(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_null(cls, name, path, *, session=None):
+        from .query_json import json_string_null
+        return json_string_null(cls.query(session), name, path)
+
+    @classmethod
+    def json_string_not_null(cls, name, path, *, session=None):
+        from .query_json import json_string_not_null
+        return json_string_not_null(cls.query(session), name, path)
