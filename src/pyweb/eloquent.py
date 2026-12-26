@@ -432,3 +432,53 @@ class EloquentModel(Model):
 
     def update_casted(self, values, *, session=None):
         return self.update(type(self).cast_attributes(values), session=session)
+
+    @classmethod
+    def where_key(cls, identity, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_key(identity)
+
+    @classmethod
+    def where_keys(cls, identities, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_keys(identities)
+
+    @classmethod
+    def where_key_not(cls, identity, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_key_not(identity)
+
+    @classmethod
+    def where_keys_not(cls, identities, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).where_keys_not(identities)
+
+    @classmethod
+    def pluck_map(cls, column, key_column, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_map(cls._query_column(column), cls._query_column(key_column))
+
+    @classmethod
+    def pluck_rows(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_rows(names)
+
+    @classmethod
+    def pluck_tuples(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).pluck_tuples(names)
+
+    @classmethod
+    def distinct_rows(cls, names, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).distinct_rows(names)
+
+    @classmethod
+    def first_n(cls, count, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).first_n(count)
+
+    @classmethod
+    def bounded_get(cls, maximum, *, session=None):
+        """Delegate to the scoped query builder."""
+        return cls.query(session).bounded_get(maximum)
