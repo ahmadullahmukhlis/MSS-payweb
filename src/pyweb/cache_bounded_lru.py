@@ -211,9 +211,17 @@ class ExpiringLRU:
             self.put(key,value,ttl);return True
 
     def touch(self,key,ttl):
+        from math import isfinite
+        if type(ttl) not in (int,float) or not isfinite(ttl) or ttl<=0:raise ValueError("Invalid TTL")
         with self._guard:
-            if self.ttl(key) is None:return False
-            self.put(key,self.get(key),ttl);return True
+            now=self._clock()
+            row=self._cache.peek(key)
+            if row is None:return False
+            if row[0]<=now:
+                self._cache.delete(key)
+                return False
+            self._cache.put(key,(now+ttl,row[1]))
+            return True
 
     def pull(self,key,default=None):
         with self._guard:
