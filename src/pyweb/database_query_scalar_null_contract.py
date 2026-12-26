@@ -209,3 +209,22 @@ def scalar_authorized(query,column,contract,*,actor,authorize):
 def scalar_contract_report(query,column,contract):
     result=scalar_checked(query,column,contract)
     return {"column":column,"state":scalar_state(result),"type":type(result["value"]).__name__ if result["found"] else None}
+
+
+async def scalar_async_or_missing(query,column):
+    """Read at most two scoped rows without losing an explicit zero limit."""
+    from .orm_async_query import AsyncQuery
+    from .database_async_session import _bounded_select
+    if not isinstance(query,AsyncQuery):raise TypeError("Expected AsyncQuery")
+    if not isinstance(column,str) or column not in inspect(query.model).column_attrs:
+        raise ValueError("Unknown mapped column")
+    if column in set(getattr(query.model,"__hidden__",()))|{"password_hash","digest","secret"}:
+        raise PermissionError("Column denied")
+    stmt=query._scoped().with_only_columns(getattr(query.model,column),maintain_column_froms=True)
+    stmt=_bounded_select(stmt,1)
+    result=await query.session.execute(stmt)
+    try:
+        rows=result.fetchmany(2)
+        if len(rows)>1:raise ValueError("Multiple matching records")
+        return {"found":bool(rows),"value":rows[0][0] if rows else None}
+    finally:result.close()
