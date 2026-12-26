@@ -1,10 +1,12 @@
 """Compose typed asynchronous queue handlers with owned middleware continuations."""
 import asyncio
 from dataclasses import dataclass
+from copy import deepcopy
 from inspect import iscoroutinefunction
 from .async_pipeline import AsyncPipeline,_invoke
 from .queue_async_handler_bridge import async_handler,leased_async_handler,handler_timeout,heartbeat_interval
 from .queue_handler_typed_validation import validate_schema,parse_job_exact
+from .queue_job_dispatch_contract import prepare_payload
 
 def _owned(step):
     async def middleware(value,proceed):
@@ -28,12 +30,18 @@ class AsyncJobSpec:
     timeout:float=30
     heartbeat:float|None=None
     authorize:object=None
+    admit:object=None
+    require_completion:bool=False
+    max_payload_bytes:int|None=None
 
     def __post_init__(self):
         if not iscoroutinefunction(self.handler) or not isinstance(self.pipeline,AsyncPipeline):
             raise TypeError("Expected async job and pipeline")
         if self.schema is not None:validate_schema(self.schema)
         if self.authorize is not None and not callable(self.authorize):raise TypeError("Expected authorization callback")
+        if self.admit is not None and not callable(self.admit):raise TypeError('Expected admission callback')
+        if type(self.require_completion) is not bool:raise ValueError('Invalid completion policy')
+        if self.max_payload_bytes is not None and (type(self.max_payload_bytes) is not int or not 1<=self.max_payload_bytes<=1048576):raise ValueError('Invalid job payload budget')
         handler_timeout(self.timeout)
         if self.heartbeat is not None:handler_timeout(self.heartbeat)
 
@@ -41,18 +49,29 @@ class AsyncJobSpec:
         if self.heartbeat is not None:heartbeat_interval(self.heartbeat,lease_seconds)
         pipeline=AsyncPipeline(tuple(_owned(step) for step in self.pipeline.steps))
         async def execute(payload,context=None):
+            def budgeted(value):
+                return value if self.max_payload_bytes is None else prepare_payload(value,max_bytes=self.max_payload_bytes)
             def checked(value):
                 return parse_job_exact(self.schema,value) if self.schema is not None else value
-            # Reject bad input before executing middleware; validate transformed
-            # data again at the terminal boundary.
-            checked(payload)
+            payload=budgeted(payload)
+            parsed=checked(payload)
+            # Admission and terminal authorization are separate: middleware
+            # may transform input, so terminal authorization still applies.
+            if self.admit is not None and await _invoke(self.admit,deepcopy(parsed),context) is not True:
+                raise PermissionError("Job admission denied")
+            completed=False
             async def destination(value):
-                value=checked(value)
+                nonlocal completed
+                value=checked(budgeted(value))
                 if self.authorize is not None and await _invoke(self.authorize,value,context) is not True:
                     raise PermissionError("Job execution denied")
-                if self.heartbeat is None:return await self.handler(value)
-                return await self.handler(value,context)
-            return await pipeline.run(payload,destination)
+                result=await self.handler(value) if self.heartbeat is None else await self.handler(value,context)
+                completed=True
+                return result
+            result=await pipeline.run(payload,destination)
+            if self.require_completion and not completed:
+                raise RuntimeError("Job handler did not complete")
+            return result
         if self.heartbeat is None:
             async def plain(payload):return await execute(payload)
             return async_handler(plain,timeout=self.timeout),False
