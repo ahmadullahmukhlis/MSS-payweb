@@ -100,7 +100,7 @@ el('requests-load').onclick=()=>perform(id=>loadRequests(id));
 el('requests-older').onclick=()=>perform(id=>loadRequests(id,true));
 el('workers-load').onclick=()=>perform(loadWorkers);
 el('history-load').onclick=()=>perform(loadHistory);
-el('load').onclick=()=>perform(refresh);el('lock').onclick=lock;el('token').oninput=()=>{epoch++;controller?.abort();clearData();before=null;};
+el('load').onclick=()=>perform(refresh);el('lock').onclick=lock;el('token').oninput=()=>{epoch++;controller?.abort();clearData();before=null;notice('');};
 el('filter').onclick=el('first').onclick=()=>{before=null;perform(refresh);};el('older').onclick=()=>{if(next!==null){before=next;perform(refresh);}};
 el('inspect').onclick=()=>perform(inspect);el('group').oninput=()=>{inspected=null;el('details').replaceChildren();sync();};
 el('cancel').onclick=()=>{const group=inspected;if(group&&confirm('Cancel unfinished jobs in group '+group+'? Running work may already have side effects.'))perform(async id=>{await api('/groups/'+group+'/cancel','POST');if(id!==epoch)return;await refresh(id);if(id===epoch){el('group').value=group;await inspect(id);}});};
