@@ -339,15 +339,34 @@ def migrate_legacy_backups(root,*,apply=False):
 def configure_editor_exclusions(root,*,apply=False):
     """Merge exclusions into ordinary VS Code JSON; never rewrite JSONC blindly."""
     import json
+    import os
+    import stat
     if type(apply) is not bool:raise ValueError("Invalid editor configuration mode")
     root=Path(root).resolve(strict=True)
     directory=root/".vscode"
     path=directory/"settings.json"
-    if directory.is_symlink() or path.is_symlink():raise ValueError("Refusing symlinked editor settings")
-    if directory.exists() and not directory.is_dir():raise ValueError("Invalid editor settings directory")
-    original=path.read_text(encoding="utf-8") if path.exists() else "{}"
-    try:data=json.loads(original)
-    except ValueError:raise ValueError("Editor settings contain JSONC or invalid JSON; merge exclusions manually") from None
+    def read_settings():
+        if _redirected(directory) or _redirected(path):raise ValueError("Refusing redirected editor settings")
+        if directory.exists() and not directory.is_dir():raise ValueError("Invalid editor settings directory")
+        try:info=path.lstat()
+        except FileNotFoundError:return None,None
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:raise ValueError("Invalid or hard-linked editor settings file")
+        limit=4*1024*1024
+        if info.st_size>limit:raise ValueError("Editor settings exceed size limit")
+        with path.open("rb") as stream:
+            if not os.path.samestat(info,os.fstat(stream.fileno())):raise ValueError("Editor settings identity changed")
+            content=stream.read(limit+1)
+        if len(content)>limit:raise ValueError("Editor settings exceed size limit")
+        return content,info
+    original,identity=read_settings()
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate editor settings key")
+            result[key]=value
+        return result
+    try:data=json.loads(original.decode("utf-8") if original is not None else "{}",object_pairs_hook=unique_pairs)
+    except (ValueError,UnicodeError,RecursionError):raise ValueError("Editor settings contain JSONC or invalid JSON; merge exclusions manually") from None
     if not isinstance(data,dict):raise ValueError("Expected an editor settings object")
     changed=False
     for key in ("files.watcherExclude","search.exclude","files.exclude"):
@@ -358,17 +377,13 @@ def configure_editor_exclusions(root,*,apply=False):
                 mapping[pattern]=True;changed=True
     if apply and changed:
         directory.mkdir(exist_ok=True)
-        from tempfile import NamedTemporaryFile
-        temp=None
-        try:
-            with NamedTemporaryFile(mode="w",encoding="utf-8",dir=directory,delete=False) as stream:
-                temp=Path(stream.name)
-                stream.write(json.dumps(data,indent=2,ensure_ascii=False)+"\n")
-            if path.is_symlink() or (path.read_text(encoding="utf-8") if path.exists() else "{}")!=original:
-                raise ValueError("Editor settings changed during update")
-            temp.replace(path)
-        finally:
-            if temp is not None:temp.unlink(missing_ok=True)
+        current,current_identity=read_settings()
+        if current!=original or (identity is not None and (current_identity is None or not os.path.samestat(identity,current_identity))):
+            raise ValueError("Editor settings changed during update")
+        from .upgrade_atomic import atomic_write
+        payload=(json.dumps(data,indent=2,ensure_ascii=False)+"\n").encode("utf-8")
+        if len(payload)>4*1024*1024:raise ValueError("Editor settings exceed size limit")
+        atomic_write(path,payload)
     return changed
 
 

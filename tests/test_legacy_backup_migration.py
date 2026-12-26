@@ -114,3 +114,34 @@ def test_migration_preflight_prevents_partial_moves(tmp_path,monkeypatch):
     with pytest.raises(OSError,match="destination unavailable"):
         migrate_legacy_backups(tmp_path,apply=True)
     assert first.is_dir() and second.is_dir()
+
+
+@pytest.mark.parametrize("content",[b'{"editor.fontSize":12,"editor.fontSize":14}',b"x"*(4*1024*1024+1)])
+def test_editor_rejects_ambiguous_or_large_settings(tmp_path,content):
+    directory=tmp_path/".vscode"
+    directory.mkdir()
+    path=directory/"settings.json"
+    path.write_bytes(content)
+    with pytest.raises(ValueError):
+        configure_editor_exclusions(tmp_path,apply=True)
+    assert path.read_bytes()==content
+
+def test_editor_rejects_hardlinked_settings(tmp_path):
+    import os
+    directory=tmp_path/".vscode"
+    directory.mkdir()
+    original=tmp_path/"original.json"
+    original.write_bytes(b"{}")
+    try:os.link(original,directory/"settings.json")
+    except (OSError,NotImplementedError):pytest.skip("Hard links unavailable")
+    with pytest.raises(ValueError,match="hard-linked"):
+        configure_editor_exclusions(tmp_path,apply=True)
+    assert original.read_bytes()==b"{}"
+
+def test_editor_preserves_explicit_false(tmp_path):
+    directory=tmp_path/".vscode"
+    directory.mkdir()
+    path=directory/"settings.json"
+    path.write_text(json.dumps({"files.exclude":{"**/.mss/backups/**":False}}))
+    configure_editor_exclusions(tmp_path,apply=True)
+    assert json.loads(path.read_text())["files.exclude"]["**/.mss/backups/**"] is False
