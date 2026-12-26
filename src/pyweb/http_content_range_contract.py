@@ -1,0 +1,69 @@
+"""Strict byte Content-Range contracts for resumable transfers."""
+import re
+from dataclasses import dataclass
+
+_MAX = 2**63-1
+
+def _number(value):
+    if type(value) is not int or not 0<=value<=_MAX:
+        raise ValueError("Invalid byte offset")
+    return value
+
+@dataclass(frozen=True)
+class ContentRange:
+    start: int | None
+    end: int | None
+    total: int | None
+    def __post_init__(self):
+        if self.total is not None: _number(self.total)
+        if self.start is None:
+            if self.end is not None or self.total is None: raise ValueError("Invalid unsatisfied range")
+        else:
+            _number(self.start)
+            _number(self.end)
+            if self.end<self.start or self.total is not None and self.end>=self.total:
+                raise ValueError("Invalid range bounds")
+
+def parse_content_range(value):
+    if not isinstance(value,str) or len(value)>80: raise ValueError("Invalid Content-Range")
+    m=re.fullmatch(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19}|\*)",value)
+    if m: return ContentRange(int(m[1]),int(m[2]),None if m[3]=="*" else int(m[3]))
+    m=re.fullmatch(r"bytes \*/([0-9]{1,19})",value)
+    if m: return ContentRange(None,None,int(m[1]))
+    raise ValueError("Invalid Content-Range")
+
+def format_content_range(value):
+    if not isinstance(value,ContentRange): raise ValueError("Expected ContentRange")
+    if value.start is None: return f"bytes */{value.total}"
+    return f"bytes {value.start}-{value.end}/{value.total if value.total is not None else '*'}"
+
+def range_length(value):
+    return 0 if value.start is None else value.end-value.start+1
+
+def validate_payload_length(value,length):
+    if value.start is None or range_length(value)!=_number(length):
+        raise ValueError("Payload length mismatch")
+    return value
+
+def range_complete(value):
+    return value.start==0 and value.total is not None and value.end==value.total-1
+
+def range_remaining(value):
+    if value.start is None or value.total is None: return None
+    return value.total-value.end-1
+
+def resume_offset(value):
+    if value.start is None: raise ValueError("Unsatisfied range")
+    return value.end+1
+
+def validate_resume(value,offset):
+    if value.start is None or value.start!=_number(offset): raise ValueError("Resume offset mismatch")
+    return value
+
+def join_ranges(left,right):
+    if left.start is None or right.start is None or left.total!=right.total or left.end+1!=right.start:
+        raise ValueError("Noncontiguous ranges")
+    return ContentRange(left.start,right.end,left.total)
+
+def unsatisfied_range(total):
+    return ContentRange(None,None,total)
