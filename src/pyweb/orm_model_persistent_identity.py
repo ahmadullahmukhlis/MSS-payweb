@@ -76,3 +76,16 @@ def identity_state_counts(instances,session,*,maximum=1000):
             "deleted" if state.deleted else "transient")
         counts[kind]+=1
     return counts
+
+
+async def identity_reload_async(instance,session,*,allow_detached=False,populate_existing=False):
+    """Fetch the same mapped identity using the caller's AsyncSession."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    if type(populate_existing) is not bool:raise ValueError("Invalid refresh policy")
+    model=identity_model(instance,allow_detached=allow_detached)
+    state=inspect(instance)
+    if state.session is not None and state.session is not session.sync_session:
+        raise ValueError("Session mismatch")
+    return await session.get(model,persistent_identity(instance,allow_detached=allow_detached),
+                             identity_token=state.identity_token,populate_existing=populate_existing)

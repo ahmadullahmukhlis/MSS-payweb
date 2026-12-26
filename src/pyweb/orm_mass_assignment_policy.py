@@ -146,3 +146,29 @@ def assignment_service(model,contract,authorize):
     assignment_model_policy(model,contract["policy"])
     if not callable(authorize):raise TypeError("Expected authorization")
     return lambda session,actor,values:assignment_create_model(session,model,values,contract,actor=actor,authorize=authorize)
+
+
+async def assignment_create_async_batch(session,model,records,contract,*,actor,authorize,maximum=100):
+    """Validate and authorize all records before inserting a bounded batch."""
+    from itertools import islice
+    from copy import deepcopy
+    from inspect import isawaitable
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession) or not session.in_transaction():
+        raise RuntimeError("Active AsyncSession transaction required")
+    if actor is None or not callable(authorize):raise PermissionError("Assignment denied")
+    if type(maximum) is not int or not 1<=maximum<=1000:raise ValueError("Invalid batch budget")
+    assignment_model_policy(model,contract["policy"])
+    rows=tuple(islice(records,maximum+1))
+    if len(rows)>maximum:raise ValueError("Batch limit exceeded")
+    prepared=[deepcopy(assignment_validate_values(row,contract)) for row in rows]
+    for row in prepared:
+        for key,value in row.items():
+            decision=authorize(actor,key,deepcopy(value))
+            if isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Assignment denied")
+    async with session.begin_nested():
+        instances=[model(**row) for row in prepared]
+        session.add_all(instances)
+        await session.flush()
+    return tuple(instances)
