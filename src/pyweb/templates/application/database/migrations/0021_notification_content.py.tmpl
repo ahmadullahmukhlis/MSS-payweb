@@ -1,0 +1,14 @@
+"""Notification content; requires 0020_notification_read_states."""
+import sqlalchemy as sa
+
+def upgrade(op):
+    op.create_table("pyweb_notification_content",
+        sa.Column("recipient",sa.String(128),primary_key=True),
+        sa.Column("notification_id",sa.String(128),primary_key=True),
+        sa.Column("topic",sa.String(80),nullable=False),
+        sa.Column("payload",sa.Text(),nullable=False),
+        sa.ForeignKeyConstraint(["recipient","notification_id"],
+            ["pyweb_notification_read_states.recipient","pyweb_notification_read_states.notification_id"],ondelete="CASCADE"))
+
+def downgrade(op):
+    op.drop_table("pyweb_notification_content")
