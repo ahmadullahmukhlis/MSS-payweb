@@ -132,3 +132,33 @@ class RecordingQueue:
 
     def recording_report(self):
         return {'total':len(self.records),'counts':self.dispatch_counts(),'delayed':len(self.delayed_records()),'remaining':self.remaining_capacity()}
+
+
+def fake_queue_select(queue,predicate):
+    """Select isolated recorded jobs by a strict boolean predicate."""
+    from .orm_tools import sync_call
+    if not isinstance(queue,RecordingQueue) or not callable(predicate):
+        raise TypeError("Expected recording queue and predicate")
+    rows=[]
+    for name,payload,delay in queue.snapshot():
+        decision=sync_call(predicate,name,deepcopy(payload),delay)
+        if type(decision) is not bool:raise TypeError("Expected boolean predicate")
+        if decision:rows.append((name,payload,delay))
+    return tuple(rows)
+
+
+def fake_queue_assert_count(queue,predicate,count):
+    if type(count) is not int or count<0:raise ValueError("Invalid count")
+    rows=fake_queue_select(queue,predicate)
+    if len(rows)!=count:raise AssertionError("Unexpected matching jobs")
+    return rows
+
+
+def fake_queue_assert_any(queue,predicate):
+    rows=fake_queue_select(queue,predicate)
+    if not rows:raise AssertionError("No matching jobs")
+    return rows
+
+
+def fake_queue_assert_none(queue,predicate):
+    return fake_queue_assert_count(queue,predicate,0)
