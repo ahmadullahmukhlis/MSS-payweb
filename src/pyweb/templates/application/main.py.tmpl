@@ -66,6 +66,8 @@ from pyweb.shared_admission import install_shared_admission
 install_shared_admission(app,auth,deliver=delivery_from_env())
 from pyweb.starter_account_services import install_starter_account_services
 install_starter_account_services(app,auth)
+from pyweb.session_flash_install import install_flash_from_env
+install_flash_from_env(app,auth)
 from pyweb.personal_token_install import install_personal_tokens_from_env
 personal_tokens=install_personal_tokens_from_env(app,auth)
 if personal_tokens is not None:
