@@ -48,10 +48,26 @@ def pluck_count_values(session,statement,value_column,*,maximum=10000):
     return dict(Counter(pluck(session,statement,value_column,maximum=maximum)))
 
 
+def _pluck_single(session, statement, value_column, *, allow_empty, default=None):
+    # Fetch only two rows: any second row violates the cardinality contract.
+    query = statement.with_only_columns(value_column, maintain_column_froms=True)
+    result = session.execute(query)
+    try:
+        rows = result.fetchmany(2)
+        if len(rows) > 1 or (not rows and not allow_empty):
+            raise LookupError("Expected at most one value" if allow_empty else "Expected one value")
+        return rows[0][0] if rows else default
+    finally:
+        result.close()
+
+
 def pluck_require_one(session,statement,value_column):
-    rows=pluck(session,statement,value_column,maximum=2)
-    if len(rows)!=1: raise LookupError('Expected one value')
-    return rows[0]
+    return _pluck_single(session, statement, value_column, allow_empty=False)
+
+
+def pluck_optional_one(session, statement, value_column, *, default=None):
+    """Return the only matching value, preserving NULL and rejecting duplicates."""
+    return _pluck_single(session, statement, value_column, allow_empty=True, default=default)
 
 
 def pluck_group(session,statement,value_column,key_column,*,maximum=10000):
