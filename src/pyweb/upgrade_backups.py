@@ -610,7 +610,11 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
             row["size_error"]=None
         try:
             if row["size_error"] is not None:pass
-            elif not record["completed"]:row["integrity"]="incomplete"
+            elif not record["completed"]:
+                marker=path/".mss-complete"
+                if _redirected(marker) or marker.exists():
+                    row.update(integrity="error",error="Invalid snapshot completion marker")
+                else:row["integrity"]="incomplete"
             elif verify:row["integrity"]=verify_snapshot(path)["status"]
             if row["integrity"]=="verified":
                 completed_ns=(path/".mss-complete").stat().st_mtime_ns
