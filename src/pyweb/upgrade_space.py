@@ -5,26 +5,39 @@ from pathlib import Path
 from shutil import disk_usage
 
 def check_upgrade_space(root,kind,changes,*,extra_backups=()):
-    from .upgrade_backups import backup_directory
+    from .upgrade_backups import backup_directory,_redirected
     root=Path(root).resolve(strict=True)
     reserve=os.getenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","16777216")
     if not re.fullmatch(r"[0-9]{1,12}",reserve):
         raise ValueError("PYWEB_BACKUP_FREE_RESERVE_BYTES must be a non-negative integer")
     reserve=int(reserve)
     requirements={}
+    def checked(path):
+        path=Path(path)
+        if not path.is_absolute():path=root/path
+        if not path.is_relative_to(root) or ".." in path.relative_to(root).parts or not path.resolve().is_relative_to(root):
+            raise ValueError("Upgrade destination escapes project")
+        for part in (path,*path.parents):
+            if part==root:break
+            if _redirected(part):raise ValueError("Refusing symlinked or redirected upgrade storage")
+        return path
     def account(path,amount):
-        existing=path
+        existing=checked(path)
         while not existing.exists():
             if existing.is_symlink():raise ValueError("Refusing symlinked upgrade storage")
             existing=existing.parent
-        if existing.is_symlink():raise ValueError("Refusing symlinked upgrade storage")
+        if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
         entry=requirements.setdefault(device,{"path":existing,"bytes":0})
         entry["bytes"]+=amount
     backup=backup_directory(root,kind)
     saved=set()
+    destinations=set()
     for destination,content in changes.items():
-        destination=Path(destination)
+        destination=checked(destination)
+        if not isinstance(content,bytes):raise ValueError("Upgrade content must be bytes")
+        if destination in destinations:raise ValueError("Duplicate upgrade destination")
+        destinations.add(destination)
         if not destination.resolve().is_relative_to(root):
             raise ValueError("Upgrade destination escapes project")
         if destination.is_symlink():raise ValueError("Refusing symlinked upgrade destination")
@@ -35,12 +48,13 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         # Allow for a full replacement even when the existing file is smaller.
         account(destination.parent,len(content)+4096)
     for path in extra_backups:
-        path=Path(path)
+        path=checked(path)
         if path not in saved:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("Invalid extra backup file")
             account(backup,path.stat().st_size+4096)
-    account(backup,4096+1024*len(changes))
+            saved.add(path)
+    account(backup,4096+1024*(len(changes)+len(saved)))
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
