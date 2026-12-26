@@ -46,12 +46,13 @@ class PasswordPolicy:
 
     def confirm(self,password,confirmation,*,blocklist=None):
         import hmac
-        checked=self.validate(password,blocklist=blocklist)
-        if not isinstance(confirmation,str):raise ValueError("Password confirmation mismatch")
+        if not isinstance(confirmation,str) or len(confirmation)>self.max_bytes:raise ValueError("Password confirmation mismatch")
+        checked=self.validate(password)
         try:
-            if not hmac.compare_digest(checked.encode("utf-8"),confirmation.encode("utf-8")):raise ValueError("Password confirmation mismatch")
+            encoded=confirmation.encode("utf-8")
+            if len(encoded)>self.max_bytes or not hmac.compare_digest(checked.encode("utf-8"),encoded):raise ValueError("Password confirmation mismatch")
         except UnicodeError:raise ValueError("Password confirmation mismatch") from None
-        return checked
+        return self.validate(checked,blocklist=blocklist)
 
     def require_changed(self,password,*,matches_current,blocklist=None):
         if not callable(matches_current):raise TypeError("Current password checker required")
