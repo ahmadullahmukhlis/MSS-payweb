@@ -240,6 +240,27 @@ class EloquentModel(Model):
     def force_delete(self, session=None):
         return self.delete(session, force=True)
 
+    def is_same_model(self, other):
+        """Compare mapped identity, excluding unsaved or deleted instances."""
+        if not isinstance(other, EloquentModel):
+            return False
+        left, right = inspect(self), inspect(other)
+        if left.identity_key is None or right.identity_key is None:
+            return False
+        if left.deleted or right.deleted:
+            return False
+        if (left.session is not None and self in left.session.deleted) or (right.session is not None and other in right.session.deleted):
+            return False
+        if left.session is not None and right.session is not None:
+            if left.session.get_bind(mapper=left.mapper) is not right.session.get_bind(mapper=right.mapper):
+                return False
+        elif self is not other:
+            return False
+        return left.identity_key == right.identity_key
+
+    def is_not_same_model(self, other):
+        return not self.is_same_model(other)
+
     def get_key(self):
         mapper = inspect(type(self))
         values = tuple(getattr(self, mapper.get_property_by_column(c).key)
