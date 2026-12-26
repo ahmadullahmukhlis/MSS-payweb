@@ -52,8 +52,9 @@ def body_validate_framing(method,status,body,headers):
     inventory=body_header_inventory(headers)
     length=body_content_length(headers)
     if length is not None and "transfer-encoding" in inventory:raise ValueError("Conflicting framing")
-    if (100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300) and length is not None:
-        raise ValueError("Content-Length forbidden")
+    if 100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300:
+        if length is not None:raise ValueError("Content-Length forbidden")
+        if "transfer-encoding" in inventory:raise ValueError("Transfer-Encoding forbidden")
     if status==205 and length not in (None,0):raise ValueError("Invalid reset length")
     if allows_response_body(method,status) and length is not None and length!=len(body):
         raise ValueError("Content-Length mismatch")
