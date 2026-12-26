@@ -389,3 +389,20 @@ class EloquentModel(Model):
         if not isinstance(registry, ObserverRegistry):
             raise TypeError("Expected ObserverRegistry")
         return registry.names_for(cls)
+
+    def attach(self, name, *targets, session=None):
+        from .pivot import attach
+        return attach(_session(session), self, name, *targets)
+
+    def detach(self, name, *targets, session=None):
+        from .pivot import detach
+        return detach(_session(session), self, name, *targets)
+
+    def sync(self, name, targets, *, session=None):
+        from .pivot import sync
+        return sync(_session(session), self, name, targets)
+
+    def set_pivot_attributes(self, name, target, values, *, allowed, session=None):
+        from .pivot import set_attributes
+        return set_attributes(_session(session), self, name, target, values,
+                              allowed=allowed)
