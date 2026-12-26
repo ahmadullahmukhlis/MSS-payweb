@@ -4,7 +4,8 @@ import hashlib
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, ConfigDict
 from .fortify import AccountRoute
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, update
+from .passkeys import Ceremony
 from sqlalchemy.exc import IntegrityError
 from argon2.exceptions import VerificationError, InvalidHashError
 from .auth import User
@@ -63,12 +64,15 @@ def passkey_router(auth,service):
             try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
             if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
-        return options(service.registration_options(user['id'],user['email']),response)
+            version=service._account_version(s,user['id'])
+            email=row.email
+        try:return options(service.registration_options(user['id'],email,version=version),response)
+        except ValueError:raise failure() from None
     @router.post('/enroll/finish',dependencies=[Depends(limited)])
     def finish(data:Finish,response:Response,user=Depends(auth.current_user)):
         account("enroll-finish",user["id"])
         credential(data.credential)
-        try: key=service.register(user['id'],data.ceremony,data.credential)
+        try: key=service.register(user['id'],data.ceremony,data.credential,bound=True)
         except (ValueError,KeyError,TypeError,IntegrityError): raise failure() from None
         response.headers['Cache-Control']='no-store';return {'id':key}
     @router.get('')
@@ -101,5 +105,8 @@ def passkey_router(auth,service):
             try: valid=auth.hasher.verify(row.password_hash if row else auth.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
             if not row or not valid or not auth.accounts.check_mfa(s,user['id'],data.otp): raise HTTPException(401,'Reauthentication required')
+            if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
+                raise HTTPException(401,'Reauthentication required')
             if s.execute(delete(Passkey).where(Passkey.id==key,Passkey.user_id==user['id'])).rowcount!=1: raise HTTPException(404,'Credential not found')
+            s.execute(delete(Ceremony).where(Ceremony.user_id==user['id'],Ceremony.purpose=='login'))
     return router
