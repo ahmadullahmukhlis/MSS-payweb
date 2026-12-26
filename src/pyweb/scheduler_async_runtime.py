@@ -17,8 +17,10 @@ def periodic_task(name,interval,callback,*,timeout=30):
 
 class AsyncScheduler:
     """Single event-loop runtime; not a durable or cross-process scheduler."""
-    def __init__(self,*,concurrency=4,clock=None):
+    def __init__(self,*,concurrency=4,clock=None,max_pending=1000):
         if type(concurrency) is not int or not 1<=concurrency<=32:raise ValueError("Invalid concurrency")
+        if type(max_pending) is not int or not concurrency<=max_pending<=1000:raise ValueError("Invalid pending budget")
+        self.max_pending=max_pending
         self.concurrency=concurrency
         self.clock=clock
         self._tasks={}
@@ -31,6 +33,7 @@ class AsyncScheduler:
         self._stopping=False
         self._serving=False
         self._last_time=None
+        self._wake=asyncio.Event()
     def _bind(self):
         loop=asyncio.get_running_loop()
         if self._loop is None:self._loop=loop
@@ -48,16 +51,19 @@ class AsyncScheduler:
         task=periodic_task(name,interval,callback,timeout=timeout)
         if name in self._tasks or len(self._tasks)>=1000:raise ValueError("Duplicate or excessive task")
         due=self.now()+task.interval
-        if not math.isfinite(due):raise ValueError("Invalid schedule deadline")
+        if not math.isfinite(due) or due<=self._last_time:raise ValueError("Invalid schedule deadline")
         self._tasks[name]=task
         self._due[name]=due
+        self._wake.set()
         return task
     def unregister(self,name):
         if name in self._running:raise RuntimeError("Task is running")
         self._paused.discard(name)
         self._due.pop(name,None)
         self._results.pop(name,None)
-        return self._tasks.pop(name,None)
+        task=self._tasks.pop(name,None)
+        self._wake.set()
+        return task
     def _due_at(self,now):
         return tuple(n for n,due in self._due.items() if due<=now and n not in self._running and n not in self._paused)
     def due(self):
@@ -82,12 +88,15 @@ class AsyncScheduler:
             self._running.pop(name,None)
             if task.cancelled():self._results[name]="cancelled"
         if not task.cancelled():task.exception()
+        self._wake.set()
     async def tick(self):
         loop=self._bind()
         if self._stopping:return ()
         if self._sem is None:self._sem=asyncio.Semaphore(self.concurrency)
         now=self.now()
-        names=self._due_at(now)
+        capacity=max(0,self.max_pending-len(self._running))
+        # Oldest overdue first; insertion order breaks equal-deadline ties.
+        names=tuple(sorted(self._due_at(now),key=self._due.__getitem__)[:capacity])
         deadlines={}
         for name in names:
             interval=self._tasks[name].interval
@@ -122,19 +131,45 @@ class AsyncScheduler:
             await asyncio.gather(*tasks,return_exceptions=True)
         finally:self._stopping=False
     async def serve(self,stop,*,poll=0.1):
+        """Wake on registration, rescheduling, completion, or the next deadline.
+
+        poll is the maximum idle wait and supports externally advanced clocks.
+        All registry mutations must occur on the owning event loop.
+        """
         if type(poll) not in (int,float) or not math.isfinite(poll) or not 0<poll<=60:raise ValueError("Invalid polling")
+        if not isinstance(stop,asyncio.Event):raise TypeError("Expected stop event")
         self._bind()
         if self._serving:raise RuntimeError("Scheduler already serving")
         self._serving=True
+        stopper=asyncio.create_task(stop.wait())
         try:
             while not stop.is_set():
+                self._wake.clear()
                 await self.tick()
-                try:await asyncio.wait_for(stop.wait(),poll)
-                except TimeoutError:pass
+                delay=self.wakeup_delay(maximum=poll)
+                wake=asyncio.create_task(self._wake.wait())
+                try:
+                    await asyncio.wait((stopper,wake),timeout=delay,return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    wake.cancel()
+                    await asyncio.gather(wake,return_exceptions=True)
         finally:
-            try:await self.stop()
+            stopper.cancel()
+            try:
+                await asyncio.gather(stopper,return_exceptions=True)
+                await self.stop()
             finally:self._serving=False
 
+    def wakeup_delay(self,*,maximum=60):
+        if type(maximum) not in (int,float) or not math.isfinite(maximum) or not 0<maximum<=60:
+            raise ValueError("Invalid wakeup budget")
+        if len(self._running)>=self.max_pending:return float(maximum)
+        due=self.next_wakeup()
+        return float(maximum) if due is None else min(float(maximum),max(0,due-self.now()))
+
+    def pending_capacity(self):
+        return {"maximum":self.max_pending,"running":len(self._running),
+                "available":max(0,self.max_pending-len(self._running))}
 
     def names(self):
         return tuple(self._tasks)
@@ -150,6 +185,7 @@ class AsyncScheduler:
         if name not in self._tasks:raise KeyError(name)
         if name in self._running:raise RuntimeError("Task is running")
         self._paused.add(name)
+        self._wake.set()
 
     def resume(self,name,*,restart=True):
         if type(restart) is not bool:raise ValueError("Invalid restart policy")
@@ -160,6 +196,7 @@ class AsyncScheduler:
             if not math.isfinite(due):raise ValueError("Invalid schedule deadline")
             self._due[name]=due
         self._paused.remove(name)
+        self._wake.set()
         return True
 
     def next_due(self,name):
@@ -187,6 +224,7 @@ class AsyncScheduler:
             raise ValueError("Invalid schedule deadline")
         self._tasks.update(prepared)
         self._due.update(deadlines)
+        self._wake.set()
         return tuple(prepared)
 
     def reschedule(self,name,interval,*,timeout=None):
@@ -199,6 +237,7 @@ class AsyncScheduler:
         if not math.isfinite(due) or due<=now:raise ValueError("Invalid schedule deadline")
         self._tasks[name]=task
         self._due[name]=due
+        self._wake.set()
         return task
 
     def schedule_now(self,name):
@@ -206,6 +245,7 @@ class AsyncScheduler:
         if name in self._paused or name in self._running:
             raise RuntimeError("Task is paused or running")
         self._due[name]=self.now()
+        self._wake.set()
 
     def _selection(self,names):
         if not isinstance(names,(tuple,list)) or not 1<=len(names)<=1000 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
@@ -217,6 +257,7 @@ class AsyncScheduler:
         names=self._selection(names)
         if any(n in self._running for n in names):raise RuntimeError("Task is running")
         self._paused.update(names)
+        self._wake.set()
         return names
 
     def resume_many(self,names,*,restart=True):
@@ -229,6 +270,7 @@ class AsyncScheduler:
             if any(not math.isfinite(v) or v<=now for v in deadlines.values()):raise ValueError("Invalid schedule deadline")
             self._due.update(deadlines)
         self._paused.difference_update(selected)
+        self._wake.set()
         return selected
 
     def unregister_many(self,names):
@@ -241,6 +283,7 @@ class AsyncScheduler:
         if any(n in self._running or n in self._paused for n in names):raise RuntimeError("Task unavailable")
         now=self.now()
         self._due.update({n:now for n in names})
+        self._wake.set()
         return names
 
     def replace_callback(self,name,callback):
