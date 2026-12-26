@@ -136,3 +136,38 @@ def test_replaced_lock_identity_rejected(tmp_path,monkeypatch):
     monkeypatch.setattr(lock_module,"_ignore_lock",replace)
     with pytest.raises(ValueError,match="identity changed"):
         with upgrade_lock(tmp_path):pytest.fail("Must not enter operation")
+
+
+def test_ignore_rejects_hardlink(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    target=tmp_path/"original"
+    target.write_bytes(b"untouched")
+    try:os.link(target,directory/".gitignore")
+    except (OSError,NotImplementedError):pytest.skip("Hard links unavailable")
+    with pytest.raises(ValueError,match="hard-linked"):
+        with upgrade_lock(tmp_path):pass
+    assert target.read_bytes()==b"untouched"
+
+def test_ignore_rejects_oversized_file(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    ignore=directory/".gitignore"
+    content=b"x"*(1024*1024+1)
+    ignore.write_bytes(content)
+    with pytest.raises(ValueError,match="size limit"):
+        with upgrade_lock(tmp_path):pass
+    assert ignore.read_bytes()==content
+    ignore.write_bytes(b"# custom")
+    with upgrade_lock(tmp_path):pass
+    assert ignore.read_bytes()==b"# custom\n/upgrade.lock\n"
+
+def test_ignore_rejects_append_beyond_limit(tmp_path):
+    directory=tmp_path/".mss"
+    directory.mkdir()
+    ignore=directory/".gitignore"
+    content=b"x"*(1024*1024)
+    ignore.write_bytes(content)
+    with pytest.raises(ValueError,match="size limit"):
+        with upgrade_lock(tmp_path):pass
+    assert ignore.read_bytes()==content
