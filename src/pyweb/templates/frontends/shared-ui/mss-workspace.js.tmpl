@@ -1,3 +1,4 @@
+import {flashNoticePanel} from './core/services/flash-notices.js';
 import {notificationContentPanel} from './pages/auth/notification-content-panel.js';
 import {notificationPreferencesPanel} from './pages/auth/notification-preferences-panel.js';
 import {notificationInboxPanel} from './pages/auth/notification-inbox-panel.js';
@@ -115,6 +116,7 @@ class Workspace extends HTMLElement{
  }else{mountNavigation(brand,[{key:'dashboard',label:t('dashboard')},{key:'settings',label:'Settings'},...(uiConfig.teams===true?[{key:'teams',label:'Teams'}]:[]),...(uiConfig.componentGallery?[{key:'components',label:'Components'}]:[]),...resourceEntries()],this.#view,key=>{if(this.#busy)return;this.#view=key;this.route(key);this.render();});const goPage=key=>{if(this.#busy)return;this.#view=key;this.route(key);this.render();};
  const reauthenticate=()=>{clearSession();this.#token='';this.#user=null;this.#mode='login';this.route('login',true);this.render();};
  const getToken=()=>this.#token;
+ if(uiConfig.flashNoticeKeys?.length&&this.#token.startsWith('csrf:'))panel.append(flashNoticePanel(getToken,uiConfig.flashNoticeKeys));
  const resource=findResource(this.#view);
  if(this.#view==='settings'){
   panel.append(el('h1','Settings'),el('p','Manage your profile, authentication and account security.'));

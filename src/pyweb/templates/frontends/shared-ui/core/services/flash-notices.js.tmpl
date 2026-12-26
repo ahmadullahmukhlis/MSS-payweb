@@ -1,0 +1,52 @@
+import {el,action} from '../dom.js';
+import {flashClient} from './flash-client.js';
+
+export function normalizeFlashNotices(data,keys){
+ const notices=[];
+ for(const key of keys){
+  if(!Object.hasOwn(data,key))continue;
+  const value=data[key];
+  if(value===null)continue;
+  if(typeof value==='string'&&value.length<=8192)notices.push({key,text:value,level:'info'});
+  else if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.text==='string'&&value.text.length<=8192&&['info','success','warning','error'].includes(value.level))notices.push({key,text:value.text,level:value.level});
+  else throw Error('Unsupported flash notice');
+ }
+ return notices;
+}
+
+export function flashNoticePanel(getToken,keys){
+ const host=el('section'),status=el('p'),body=el('div');
+ host.setAttribute('aria-label','Application notices');status.setAttribute('role','status');host.append(status,body);
+ const client=flashClient(getToken),selection=[...keys];
+ let generation=0,busy=false,token=getToken();
+ function live(epoch){return generation===epoch&&host.isConnected&&getToken()===token;}
+ function lock(value){busy=value;host.setAttribute('aria-busy',String(value));body.inert=value;}
+ function render(notices){
+  body.replaceChildren();
+  for(const notice of notices){
+   const line=el('div');line.className='mss-flash-notice';line.setAttribute('role',notice.level==='error'?'alert':'status');
+   line.append(el('strong',notice.level),el('span',notice.text),action('Hide notice',async()=>{
+    if(busy)return;
+    const epoch=generation;lock(true);
+    try{
+     // Dismiss locally; do not delete a possibly replaced server value.
+     if(!live(epoch))return;
+     if(live(epoch)){line.remove();status.textContent='Notice hidden locally. Refresh to review server notices.';}
+    }catch(error){if(live(epoch))status.textContent=error.message;}
+    finally{if(live(epoch))lock(false);}
+   }));body.append(line);
+  }
+  if(!notices.length)status.textContent='No application notices.';
+  body.append(action('Refresh notices',load));
+ }
+ async function load(){
+  if(busy)return;
+  const epoch=++generation;token=getToken();lock(true);
+  try{const data=await client.peek(selection);if(live(epoch)){status.textContent='';render(normalizeFlashNotices(data,selection));}}
+  catch(error){if(live(epoch)){status.textContent=error.status===404?'Application notices are not enabled.':error.message;body.replaceChildren(action('Retry',load));}}
+  finally{if(live(epoch))lock(false);}
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){generation++;client.clear();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
