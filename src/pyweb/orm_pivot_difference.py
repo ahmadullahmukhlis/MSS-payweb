@@ -18,6 +18,7 @@ def pivot_sync_plan(current,requested):
 
 def pivot_add_plan(current,requested):
     from itertools import islice
+    if isinstance(current,(str,bytes)) or isinstance(requested,(str,bytes)):raise ValueError("Expected identity inventory")
     rows=tuple(islice(current,10001));new=tuple(islice(requested,10001))
     if len(rows)>10000 or len(new)>10000: raise ValueError('Identity budget exceeded')
     return pivot_sync_plan(rows,[*rows,*new])
@@ -25,14 +26,18 @@ def pivot_add_plan(current,requested):
 
 def pivot_remove_plan(current,removed):
     from itertools import islice
+    if isinstance(current,(str,bytes)) or isinstance(removed,(str,bytes)):raise ValueError("Expected identity inventory")
     rows=tuple(islice(current,10001));drop=tuple(islice(removed,10001))
+    if None in rows or None in drop:raise ValueError("Null identity")
     if len(rows)>10000 or len(drop)>10000: raise ValueError('Identity budget exceeded')
     return pivot_sync_plan(rows,[v for v in rows if v not in set(drop)])
 
 
 def pivot_toggle_plan(current,requested):
     from itertools import islice
+    if isinstance(current,(str,bytes)) or isinstance(requested,(str,bytes)):raise ValueError("Expected identity inventory")
     rows=tuple(islice(current,10001));values=tuple(islice(requested,10001))
+    if None in rows or None in values:raise ValueError("Null identity")
     if len(rows)>10000 or len(values)>10000: raise ValueError('Identity budget exceeded')
     return pivot_sync_plan(rows,set(rows)^set(values))
 
