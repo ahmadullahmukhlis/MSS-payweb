@@ -1347,3 +1347,95 @@ class EloquentModel(Model):
     def optimistic_require_version(cls, identity, expected_version, *, session=None, **options):
         from .orm_optimistic_update import optimistic_require_version
         return optimistic_require_version(_session(session), cls, identity, expected_version, **options)
+
+    def identity(self):
+        from .model_lifecycle import identity
+        return identity(self)
+
+    def is_persistent(self):
+        from .model_lifecycle import is_persistent
+        return is_persistent(self)
+
+    def is_pending(self):
+        from .model_lifecycle import is_pending
+        return is_pending(self)
+
+    def is_transient(self):
+        from .model_lifecycle import is_transient
+        return is_transient(self)
+
+    def is_detached(self):
+        from .model_lifecycle import is_detached
+        return is_detached(self)
+
+    def is_deleted(self):
+        from .model_lifecycle import is_deleted
+        return is_deleted(self)
+
+    def changed_fields(self):
+        from .model_lifecycle import changed_fields
+        return changed_fields(self)
+
+    def field_history(self, name):
+        from .model_lifecycle import field_history
+        return field_history(self, name)
+
+    def loaded_fields(self):
+        from .model_lifecycle import loaded_fields
+        return loaded_fields(self)
+
+    def unloaded_fields(self):
+        from .model_lifecycle import unloaded_fields
+        return unloaded_fields(self)
+
+    def loaded_snapshot(self, names):
+        from .model_lifecycle import loaded_snapshot
+        return loaded_snapshot(self, names)
+
+    def selected_history(self, names):
+        from .model_lifecycle import selected_history
+        return selected_history(self, names)
+
+    def loaded_field_changes(self, names):
+        from .model_lifecycle import loaded_field_changes
+        return loaded_field_changes(self, names)
+
+    def require_loaded_fields(self, names):
+        from .model_lifecycle import require_loaded_fields
+        return require_loaded_fields(self, names)
+
+    def compare_loaded_snapshot(self, expected):
+        from .model_lifecycle import compare_loaded_snapshot
+        return compare_loaded_snapshot(self, expected)
+
+    def persistent_identity_dict(self):
+        from .model_lifecycle import persistent_identity_dict
+        return persistent_identity_dict(self)
+
+    def lifecycle_state(self):
+        from .model_lifecycle import lifecycle_state
+        return lifecycle_state(self)
+
+    def persistent_identity(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import persistent_identity
+        return persistent_identity(self, allow_detached=allow_detached)
+
+    def same_identity(self, right, *, allow_detached=False, same_session=False):
+        from .orm_model_persistent_identity import same_identity
+        return same_identity(self, right, allow_detached=allow_detached, same_session=same_session)
+
+    def identity_columns(self):
+        from .orm_model_persistent_identity import identity_columns
+        return identity_columns(self)
+
+    def identity_mapping(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_mapping
+        return identity_mapping(self, allow_detached=allow_detached)
+
+    def identity_model(self, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_model
+        return identity_model(self, allow_detached=allow_detached)
+
+    def identity_matches_mapping(self, expected, *, allow_detached=False):
+        from .orm_model_persistent_identity import identity_matches_mapping
+        return identity_matches_mapping(self, expected, allow_detached=allow_detached)
