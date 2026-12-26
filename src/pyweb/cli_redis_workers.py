@@ -26,10 +26,17 @@ def worker_processor(queue,args):
     maximum=getattr(args,"max_renew_seconds",3600)
     if not renew:
         if interval is not None or maximum!=3600:raise ValueError("Renewal options require --renew")
-        return queue.work_once
+        processor=queue.work_once
+        if getattr(args,"telemetry",False):
+            from .redis_worker_history import observed_processor
+            processor=observed_processor(queue,processor)
+        return processor
     interval=_policy(queue,interval,maximum,args.retry_delay,100)
     def process(*,retry_delay):
         return work_once_renewed(queue,interval=interval,max_renew_seconds=maximum,retry_delay=retry_delay)
+    if getattr(args,"telemetry",False):
+        from .redis_worker_history import observed_processor
+        return observed_processor(queue,process)
     return process
 
 
