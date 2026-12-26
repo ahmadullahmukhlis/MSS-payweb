@@ -1,26 +1,33 @@
 import {uiConfig} from '../../mss-config.js';
 import {request} from './http.js';
 const KEY='mss.auth.session.v1';
-export function readSession(){if(uiConfig.authMode==='cookie')return 'cookie';try{const value=JSON.parse(sessionStorage.getItem(KEY)||'null');return typeof value?.token==='string'&&value.token.length<=2048&&!/\s/.test(value.token)&&value.token?value.token:'';}catch{return '';}}
-export function saveSession(token){if(uiConfig.authMode==='cookie')return;if(typeof token!=='string'||!token||token.length>2048||/\s/.test(token))throw Error('Invalid session token');try{sessionStorage.setItem(KEY,JSON.stringify({token}));}catch{/* In-memory authentication remains available. */}}
-export function clearSession(){try{sessionStorage.removeItem(KEY);}catch{}}
+export const validBearerToken=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
+export function validateSessionUser(user){
+ if(!user||typeof user!=='object'||Array.isArray(user)||!Number.isSafeInteger(user.id)||user.id<1||typeof user.email!=='string'||user.email.length>254||!(/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/).test(user.email))throw Error('Invalid account response');
+ return user;
+}
+export function readSession(){if(uiConfig.authMode==='cookie')return 'cookie';try{const value=JSON.parse(sessionStorage.getItem(KEY)||'null');return validBearerToken(value?.token)?value.token:'';}catch{return '';}}
+export function saveSession(token){if(uiConfig.authMode==='cookie')return;if(!validBearerToken(token))throw Error('Invalid session token');try{sessionStorage.setItem(KEY,JSON.stringify({token}));}catch{/* In-memory authentication remains available. */}}
+export function clearSession(expected){try{if(expected!==undefined&&readSession()!==expected)return false;sessionStorage.removeItem(KEY);return true;}catch{return false;}}
 export function validateSessionSnapshot(result){
- const user=result?.user;
- if(!user||!Number.isSafeInteger(user.id)||user.id<1||typeof user.email!=='string'||!user.email||typeof result.csrf_token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(result.csrf_token))throw Error('Invalid session response');
+ const user=validateSessionUser(result?.user);
+ if(!validBearerToken(result.csrf_token))throw Error('Invalid session response');
  return {token:'csrf:'+result.csrf_token,user};
 }
 export async function restoreCookieSession(expectedCsrf){
+ if(expectedCsrf!==undefined&&!validBearerToken(expectedCsrf))throw Error('Invalid CSRF token');
  let result;
  try{result=await request('/auth/session/restore');}
  catch(error){
   if(error.status!==404)throw error;
   // Compatibility with older servers only; verify the principal again after CSRF retrieval.
   const user=await request('/auth/session/me'),csrf=await request('/auth/session/csrf'),verified=await request('/auth/session/me');
-  if(!user||!verified||user.id!==verified.id||user.email!==verified.email)throw Error('Session changed during restoration');
+  validateSessionUser(user);validateSessionUser(verified);
+  if(user.id!==verified.id||user.email!==verified.email)throw Error('Session changed during restoration');
   result={user:verified,csrf_token:csrf?.csrf_token};
  }
  const snapshot=validateSessionSnapshot(result);
  if(expectedCsrf!==undefined&&snapshot.token!=='csrf:'+expectedCsrf)throw Error('Session changed during sign in');
  return snapshot;
 }
-export async function restoreSession(){if(uiConfig.authMode==='cookie'){try{return await restoreCookieSession();}catch(error){if([401,403,409].includes(error.status))return null;throw error;}}const token=readSession();if(!token)return null;try{const user=await request('/auth/me',undefined,token);if(!user||typeof user!=='object'||Array.isArray(user)||user.id==null)throw Error('Invalid account response');return {token,user};}catch(error){if(error.status===401||error.status===403){clearSession();return null;}throw error;}}
+export async function restoreSession(){if(uiConfig.authMode==='cookie'){try{return await restoreCookieSession();}catch(error){if([401,403,409].includes(error.status))return null;throw error;}}const token=readSession();if(!token)return null;try{const user=await request('/auth/me',undefined,token);validateSessionUser(user);if(readSession()!==token)return null;return {token,user};}catch(error){if(error.status===401||error.status===403){clearSession(token);return null;}throw error;}}
