@@ -21,6 +21,8 @@ class ResponseContractMiddleware:
 
     def __init__(self, app, *, max_headers=128, max_header_bytes=65536,
                  max_body_bytes=None, max_body_messages=100000):
+        if not callable(app):
+            raise TypeError("Expected ASGI application")
         for value in (max_headers, max_header_bytes, max_body_messages):
             if type(value) is not int or value < 1:
                 raise ValueError("Response limits must be positive integers")
