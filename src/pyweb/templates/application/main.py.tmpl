@@ -60,6 +60,11 @@ from pyweb.password_recovery import password_recovery_router, smtp_delivery_from
 app.include_router(password_recovery_router(auth, smtp_delivery_from_env()), prefix='/api')
 from pyweb.fortify_install import install_fortify, delivery_from_env
 install_fortify(app,auth,deliver=delivery_from_env())
+from pyweb.personal_token_install import install_personal_tokens_from_env
+personal_tokens=install_personal_tokens_from_env(app,auth)
+if personal_tokens is not None:
+    from pyweb.personal_tokens import PersonalTokens
+    app.container.instance(PersonalTokens,personal_tokens)
 from pyweb.jetstream_install import install_jetstream_from_env
 install_jetstream_from_env(app,auth)
 if os.getenv('PYWEB_PROFILE_PHOTOS','false').lower()=='true':
