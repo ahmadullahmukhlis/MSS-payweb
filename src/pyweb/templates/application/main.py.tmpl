@@ -61,6 +61,8 @@ app.include_router(password_recovery_router(auth, smtp_delivery_from_env()), pre
 from pyweb.fortify_install import delivery_from_env
 from pyweb.shared_admission import install_shared_admission
 install_shared_admission(app,auth,deliver=delivery_from_env())
+from pyweb.starter_account_services import install_starter_account_services
+install_starter_account_services(app,auth)
 from pyweb.jetstream_install import install_jetstream_from_env
 install_jetstream_from_env(app,auth)
 if os.getenv('PYWEB_PROFILE_PHOTOS','false').lower()=='true':
