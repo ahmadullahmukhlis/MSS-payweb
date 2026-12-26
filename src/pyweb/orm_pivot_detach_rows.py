@@ -65,3 +65,22 @@ def detachment_all(connection,table,parent_column,related_column,parent_id,*,act
     if not connection.in_transaction():raise RuntimeError("Active transaction required")
     ids=detachment_remaining(connection,table,parent_column,related_column,parent_id,maximum=maximum)
     return detachment_authorized(connection,table,parent_column,related_column,parent_id,ids,actor=actor,authorize=authorize)
+
+
+async def detachment_async_authorized(connection,table,parent_column,related_column,parent_id,ids,*,actor,authorize):
+    """Authorize the full selection and roll back if any requested row is absent."""
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    from inspect import isawaitable
+    if not isinstance(connection,AsyncConnection) or not connection.in_transaction():
+        raise RuntimeError("Active AsyncConnection transaction required")
+    p,k=detachment_columns(table,parent_column,related_column,parent_id)
+    ids=detachment_selection(ids)
+    if actor is None or not callable(authorize):raise PermissionError("Detachment denied")
+    for key in ids:
+        decision=authorize(actor,parent_id,key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Detachment denied")
+    async with connection.begin_nested():
+        count=(await connection.execute(delete(table).where(p==parent_id,k.in_(ids)))).rowcount if ids else 0
+        if count!=len(ids):raise LookupError("Pivot selection changed")
+    return count
