@@ -1939,6 +1939,70 @@ class EloquentModel(Model):
         return set_query_overlap(cls.query(session), right, *fields)
 
     @classmethod
+    def keyset_attribute(cls):
+        from .orm_keyset_batches import keyset_attribute
+        return keyset_attribute(cls)
+
+    @classmethod
+    def keyset_identity(cls, row):
+        from .orm_keyset_batches import keyset_identity
+        return keyset_identity(cls, row)
+
+    @classmethod
+    def keyset_page(cls, *, size=100, after=None, predicates=(), descending=False, session=None):
+        from .orm_keyset_batches import keyset_page
+        return keyset_page(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending)
+
+    @classmethod
+    def keyset_pages(cls, *, size=100, after=None, predicates=(), descending=False, max_batches=10, session=None):
+        from .orm_keyset_batches import keyset_pages
+        return keyset_pages(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending, max_batches=max_batches)
+
+    @classmethod
+    def keyset_checkpoint(cls, page, *, descending=False):
+        from .orm_keyset_batches import keyset_checkpoint
+        return keyset_checkpoint(cls, page, descending=descending)
+
+    @classmethod
+    def keyset_resume(cls, checkpoint, *, size=100, predicates=(), session=None):
+        from .orm_keyset_batches import keyset_resume
+        return keyset_resume(cls, _session(session), checkpoint, size=size, predicates=predicates)
+
+    @classmethod
+    def keyset_collect(cls, *, maximum=1000, session=None, **options):
+        from .orm_keyset_batches import keyset_collect
+        return keyset_collect(cls, _session(session), maximum=maximum, **options)
+
+    @classmethod
+    def keyset_process(cls, callback, *, session=None, **options):
+        from .orm_keyset_batches import keyset_process
+        return keyset_process(cls, _session(session), callback, **options)
+
+    def field_changes(self, *, allowed):
+        from .orm_model_update_field_snapshot import field_changes
+        return field_changes(self, allowed=allowed)
+
+    def audit_field_policy(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_policy
+        return audit_field_policy(self, fields)
+
+    def audit_field_values(self, fields):
+        from .orm_model_update_field_snapshot import audit_field_values
+        return audit_field_values(self, fields)
+
+    def audit_change_fields(self, fields):
+        from .orm_model_update_field_snapshot import audit_change_fields
+        return audit_change_fields(self, fields)
+
+    def audit_change_document(self, fields, *, actor, authorize):
+        from .orm_model_update_field_snapshot import audit_change_document
+        return audit_change_document(self, fields, actor=actor, authorize=authorize)
+
+    def audit_snapshot_action(self, fields, callback):
+        from .orm_model_update_field_snapshot import audit_snapshot_action
+        return audit_snapshot_action(self, fields, callback)
+
+    @classmethod
     def assignment_contract(cls, validators=None, *, required=(), guarded=()):
         from .orm_mass_assignment_policy import AssignmentPolicy, assignment_validation_contract
         return assignment_validation_contract(cls, AssignmentPolicy(cls._creation_fields(), guarded=guarded), validators or {}, required=required)

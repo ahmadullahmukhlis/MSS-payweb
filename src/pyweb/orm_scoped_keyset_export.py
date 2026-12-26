@@ -78,6 +78,8 @@ def export_authorized_rows(query,fields,*,actor,authorize,**options):
 def export_stream_response(query,fields,*,format="csv",actor,authorize,maximum=10485760,**options):
     from .orm_tools import sync_call
     from starlette.responses import StreamingResponse
+    if type(maximum) is not int or not 1<=maximum<=1073741824:raise ValueError("Invalid byte budget")
+    if format not in ("csv","ndjson"):raise ValueError("Unsupported export format")
     names=export_field_policy(query,fields)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,query.model,k) is not True for k in names):raise PermissionError("Export denied")
     if format=="csv":chunks=export_csv_lines(query,names,**options);media="text/csv"
