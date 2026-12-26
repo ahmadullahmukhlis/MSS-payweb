@@ -1917,3 +1917,23 @@ class EloquentModel(Model):
     def projection_contract_report(cls, contract, *, session=None):
         from .orm_query_projection_records import projection_contract_report
         return projection_contract_report(cls.query(session), contract)
+
+    @classmethod
+    def union_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import union_records
+        return union_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def intersect_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import intersect_records
+        return intersect_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def except_records(cls, right, *fields, session=None):
+        from .orm_query_union_records import except_records
+        return except_records(cls.query(session), right, *fields)
+
+    @classmethod
+    def set_query_overlap(cls, right, *fields, session=None):
+        from .orm_query_union_records import set_query_overlap
+        return set_query_overlap(cls.query(session), right, *fields)
