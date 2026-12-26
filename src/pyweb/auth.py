@@ -90,17 +90,22 @@ class Auth:
                     "maximum_characters":256,"maximum_utf8_bytes":policy.max_bytes}
         @self.router.post('/register',status_code=201,dependencies=[Depends(limited)])
         def register(data:Credentials):
+            account_limit('register',data.email.casefold())
             validate_new_password(data.password)
             try:
                 with db.transaction() as session:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password)); return issue(session,user)
             except IntegrityError: raise HTTPException(409,'Account already exists')
         def authenticate(session,data):
-            user=User.query(session).where('email',data.email.casefold()).first()
+            # Credential issuance and security-state changes use the same
+            # account row lock. SQLite requires a write before reading.
+            email=data.email.casefold()
+            locked=session.execute(update(User).where(User.email==email).values(email=User.email)).rowcount
+            user=User.query(session).where('email',email).first() if locked==1 else None
             try: valid=self.hasher.verify(user.password_hash if user else self.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
             if not user or not valid: raise HTTPException(401,'Invalid credentials or verification code')
-            if not self.accounts.check_mfa(session,user.id,data.otp,data.recovery_code):
+            if (data.otp is not None and data.recovery_code is not None) or not self.accounts.check_mfa(session,user.id,data.otp,data.recovery_code):
                 raise HTTPException(401,{'code':'mfa_required','message':'Verification required or invalid verification code'})
             if self.hasher.check_needs_rehash(user.password_hash): user.password_hash=self.hasher.hash(data.password)
             return user
@@ -111,6 +116,7 @@ class Auth:
         @self.router.post('/session/login',dependencies=[Depends(limited)])
         def session_login(data:SessionCredentials,request:Request,response:Response):
             require_json(request)
+            if request.headers.getlist('authorization'):raise HTTPException(400,'Cookie sign-in required')
             account_limit('login',data.email.casefold())
             with db.transaction() as session:
                 user=authenticate(session,data)
@@ -119,6 +125,8 @@ class Auth:
         def session_register(data:SessionCredentials,request:Request,response:Response):
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
             require_json(request)
+            if request.headers.getlist('authorization'):raise HTTPException(400,'Cookie registration required')
+            account_limit('register',data.email.casefold())
             validate_new_password(data.password)
             try:
                 with db.transaction() as session:
@@ -227,7 +235,10 @@ class Auth:
         def rotate_recovery(data:RecoveryRotation,response:Response,user=Depends(current)):
             account_limit("mfa-recovery-rotate",user["id"])
             with db.transaction() as session:
-                uid=user['id']; row=session.get(AccountState,uid); account=session.get(User,uid)
+                uid=user['id']
+                if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+                    raise HTTPException(401,'Invalid credentials or verification code')
+                row=session.get(AccountState,uid); account=session.get(User,uid)
                 valid=password_ok(account,data.password)
                 if not valid or not row or not row.mfa_secret or not self.accounts.check_mfa(session,uid,data.otp):
                     raise HTTPException(401,'Invalid credentials or verification code')
