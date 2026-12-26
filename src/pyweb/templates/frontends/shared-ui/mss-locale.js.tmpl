@@ -8,5 +8,31 @@ export const messages={
 };
 export function getLocale(){if(!uiConfig.multilingual)return Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en';try{const v=localStorage.getItem('mss-locale');return Object.hasOwn(messages,v)?v:(Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en');}catch{return 'en';}}
 export function saveLocale(v){if(!uiConfig.multilingual||!Object.hasOwn(messages,v))return;try{localStorage.setItem('mss-locale',v);}catch{}}
-export function translate(key,locale=getLocale()){return messages[locale]?.[key]??messages.en[key]??key;}
-export function localeControl(onChange){const label=document.createElement('label');label.textContent=translate('language');const select=document.createElement('select');for(const [v,n] of [['en','English'],['fa','دری'],['ps','پښتو'],['ar','العربية']])select.append(new Option(n,v));select.value=getLocale();select.onchange=()=>{saveLocale(select.value);onChange(select.value);};label.append(select);return label;}
+const remote=new Map();
+export function translate(key,locale=getLocale()){const catalog=remote.get(locale);return (catalog&&Object.hasOwn(catalog,key)?catalog[key]:undefined)??(Object.hasOwn(messages,locale)&&Object.hasOwn(messages[locale],key)?messages[locale][key]:undefined)??(Object.hasOwn(messages.en,key)?messages.en[key]:key);}
+export function validateRemoteCatalog(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>10000)throw Error('Invalid translation catalog');
+ const result=Object.create(null);
+ for(const [key,message] of Object.entries(value)){
+  if(!key||key.length>256||['__proto__','constructor','prototype'].includes(key)||typeof message!=='string')throw Error('Invalid translation entry');
+  result[key]=message;
+ }
+ return Object.freeze(result);
+}
+export async function loadRemoteLocale(locale,{signal}={}){
+ if(!Object.hasOwn(messages,locale))throw Error('Unsupported locale');
+ if(!uiConfig.remoteLocales)return false;
+ if(remote.has(locale))return true;
+ const response=await fetch('/api/frontend/locales/'+encodeURIComponent(locale),{headers:{Accept:'application/json'},credentials:'omit',redirect:'error',signal});
+ if(response.status===404)return false;
+ if(!response.ok||!response.body||!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw Error('Translation catalog unavailable');
+ const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let total=0,raw='';
+ try{
+  while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>262144)throw Error('Translation catalog exceeds budget');raw+=decoder.decode(value,{stream:true});}
+  raw+=decoder.decode();if(signal?.aborted)throw Error('Translation request cancelled');
+  remote.set(locale,validateRemoteCatalog(JSON.parse(raw)));return true;
+ }catch(error){await reader.cancel().catch(()=>{});throw error;}
+ finally{reader.releaseLock();}
+}
+export function localeControl(onChange){const label=document.createElement('label');label.textContent=translate('language');const select=document.createElement('select');for(const [v,n] of [['en','English'],['fa','دری'],['ps','پښتو'],['ar','العربية']])select.append(new Option(n,v));select.value=getLocale();let attempt=0,controller=null;select.onchange=async()=>{const locale=select.value,id=++attempt;controller?.abort();controller=new AbortController();select.disabled=true;try{await loadRemoteLocale(locale,{signal:controller.signal});}catch{/* Bundled translations remain available. */}finally{if(id===attempt&&select.isConnected){saveLocale(locale);select.disabled=false;onChange(locale);}}};label.append(select);return label;}
