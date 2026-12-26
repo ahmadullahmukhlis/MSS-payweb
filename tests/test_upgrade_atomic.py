@@ -71,3 +71,36 @@ def test_atomic_write_rejects_symlink_parent(tmp_path):
     with pytest.raises(ValueError,match="redirected upgrade parent"):
         atomic_write(link/"main.py",b"new")
     assert not (target/"main.py").exists()
+
+
+def test_atomic_cleanup_preserves_original_error(tmp_path,monkeypatch):
+    live=tmp_path/"main.py"
+    live.write_bytes(b"original")
+    def replace_fail(*args):raise OSError("replacement failed")
+    def unlink_fail(*args,**kwargs):raise OSError("cleanup failed")
+    monkeypatch.setattr(Path,"replace",replace_fail)
+    monkeypatch.setattr(Path,"unlink",unlink_fail)
+    with pytest.raises(OSError,match="replacement failed") as error:
+        atomic_write(live,b"new")
+    assert any("cleanup failed" in note for note in error.value.__notes__)
+    assert live.read_bytes()==b"original"
+
+@pytest.mark.skipif(os.name=="nt",reason="Windows may prevent moving open files")
+def test_atomic_write_preserves_replaced_directory(tmp_path,monkeypatch):
+    parent=tmp_path/"live"
+    parent.mkdir()
+    live=parent/"main.py"
+    live.write_bytes(b"original")
+    moved=tmp_path/"moved"
+    original=os.fsync
+    def move(fd):
+        original(fd)
+        parent.rename(moved)
+        parent.mkdir()
+        live.write_bytes(b"external")
+    monkeypatch.setattr(os,"fsync",move)
+    with pytest.raises(ValueError,match="parent directory identity changed") as error:
+        atomic_write(live,b"new")
+    assert live.read_bytes()==b"external"
+    assert (moved/"main.py").read_bytes()==b"original"
+    assert any("temporary file retained" in note for note in error.value.__notes__)
