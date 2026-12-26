@@ -12,7 +12,8 @@ MIGRATIONS={"redis-outbox":"0017_redis_job_outbox.py",
             "profile-photos":"0017_profile_photos.py",
             "scoped-features":"0019_scoped_feature_assignments.py",
             "authorization":"0019_authorization_schema.py",
-            "notification-inbox":"0020_notification_read_states.py"}
+            "notification-inbox":"0020_notification_read_states.py",
+            "notification-content":"0021_notification_content.py"}
 ANCHOR="0015_ecosystem_services.py"
 
 def validate_migration_siblings(folder,filename,templates):
@@ -41,6 +42,10 @@ def install_optional_migrations(root,features,*,apply=False):
     if (anchor.is_symlink() or not anchor.is_file()
             or anchor.read_bytes()!=templates.joinpath(ANCHOR+".tmpl").read_bytes()):
         raise ValueError("Unrecognized ecosystem migration; review manually")
+    if 'notification-content' in features and 'notification-inbox' not in features:
+        dependency=folder/MIGRATIONS['notification-inbox']
+        if dependency.is_symlink() or not dependency.is_file() or dependency.read_bytes()!=templates.joinpath(dependency.name+'.tmpl').read_bytes():
+            raise ValueError('Install notification-inbox migration first or select both features')
     planned=[]
     unchanged=[]
     for filename in sorted(MIGRATIONS[name] for name in features):
