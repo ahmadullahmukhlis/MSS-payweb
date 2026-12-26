@@ -48,6 +48,7 @@ class Auth:
     def __init__(self,db,*,secure_cookies=True,encryption=None,spa_sessions=False,password_policy=None,password_blocklist=None):
         if type(spa_sessions) is not bool:raise ValueError('Invalid SPA session setting')
         from .fortify import AccountRoute
+        self.spa_sessions=spa_sessions
         self.db=db; self.hasher=PasswordHasher(); self.bearer=HTTPBearer(auto_error=False)
         class AuthRoute(AccountRoute):
             def get_route_handler(self):
