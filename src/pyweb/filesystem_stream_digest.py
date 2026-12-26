@@ -82,3 +82,26 @@ def digest_inventory_documents(rows):
 def digest_inventory_changes(before,after):
     a,b=map(digest_inventory_documents,(before,after))
     return {"added":tuple(k for k in b if k not in a),"removed":tuple(k for k in a if k not in b),"changed":tuple(k for k in a if k in b and a[k]!=b[k])}
+
+
+async def digest_async_chunks(chunks,*,maximum=10485760,max_chunks=100000):
+    """Digest an async binary iterable without buffering its contents."""
+    if type(maximum) is not int or maximum<0 or type(max_chunks) is not int or not 1<=max_chunks<=1000000:
+        raise ValueError("Invalid limits")
+    digest=hashlib.sha256()
+    size=count=0
+    async for chunk in chunks:
+        count+=1
+        if count>max_chunks or not isinstance(chunk,bytes) or size+len(chunk)>maximum:
+            raise ValueError("Invalid chunk or limit")
+        digest.update(chunk)
+        size+=len(chunk)
+    return StreamDigest(size,digest.hexdigest())
+
+
+async def require_async_stream_digest(chunks,expected,**limits):
+    digest_document(expected)
+    result=await digest_async_chunks(chunks,**limits)
+    if not digest_matches(result,expected):
+        raise ValueError("Stream integrity mismatch")
+    return result
