@@ -25,19 +25,11 @@ class LeasedCounter:
 
     def value(self,key):
         value=self.cache.get(self.counter_key(key),0)
-        if type(value) is not int:raise ValueError("Invalid stored counter")
+        if type(value) is not int or not self.minimum<=value<=self.maximum:raise ValueError("Invalid stored counter")
         return value
 
     def mutate(self,key,transform):
-        if not callable(transform):raise TypeError("Transform required")
-        name=self.counter_key(key);token=self.leases.acquire(name,self.lease_seconds)
-        if token is None:raise RuntimeError("Counter busy")
-        try:
-            old=self.value(key);new=transform(old)
-            if type(new) is not int:raise ValueError("Invalid counter value")
-            self.cache.put(name,new,self.ttl)
-            return new
-        finally:self.leases.release(name,token)
+        return self.bounded_mutate(key,transform)
 
     def decrement(self,key,amount=1):
         if type(amount) is not int or amount<0:raise ValueError("Invalid amount")
@@ -56,20 +48,14 @@ class LeasedCounter:
         return self.mutate(key,change)
 
     def compare_and_set(self,key,expected,replacement):
-        if type(expected) is not int or type(replacement) is not int:raise ValueError("Invalid comparison")
-        name=self.counter_key(key);token=self.leases.acquire(name,self.lease_seconds)
-        if token is None:raise RuntimeError("Counter busy")
-        try:
-            if self.value(key)!=expected:return False
-            self.cache.put(name,replacement,self.ttl);return True
-        finally:self.leases.release(name,token)
+        return self.bounded_compare_set(key,expected,replacement)
 
     def values(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>500:raise ValueError("Invalid selection")
         return {k:self.value(k) for k in keys}
 
     def with_lifetimes(self,*,ttl,lease_seconds):
-        return LeasedCounter(self.cache,self.leases,ttl=ttl,lease_seconds=lease_seconds)
+        return LeasedCounter(self.cache,self.leases,ttl=ttl,lease_seconds=lease_seconds,minimum=self.minimum,maximum=self.maximum)
 
     def require_value(self,key,expected):
         if type(expected) is not int or self.value(key)!=expected:raise ValueError("Unexpected counter value")
