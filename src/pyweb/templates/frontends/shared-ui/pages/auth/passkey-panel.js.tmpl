@@ -1,0 +1,87 @@
+import {el,action} from '../../core/dom.js';
+import {unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import {recentConfirmation} from '../../core/services/recent-confirmation.js';
+const base='/api/account/passkeys',legacy='/api/auth/passkeys';
+const validKey=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,1024}$/.test(value);
+export function supportsEnrollment(){
+ return !!(globalThis.isSecureContext&&globalThis.navigator?.credentials&&globalThis.PublicKeyCredential&&typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function');
+}
+export function validatePasskeyPage(page){
+ if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!validKey(row.id))||new Set(page.data.map(row=>row.id)).size!==page.data.length|| (page.next_after!==null&&(!validKey(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid passkey inventory');
+ return page;
+}
+export function passkeyPanel(getToken,security){
+ const host=el('section');host.className='mss-settings-card';host.hidden=true;
+ const body=el('div'),status=el('p');status.setAttribute('role','status');host.append(el('h3','Passkeys'),status,body);
+ const confirmation=recentConfirmation(getToken);
+ let epoch=0,controller=null,ceremony=null,busy=false,after='',management=true;
+ const call=async(path,method='GET',data,signal)=>{
+  const token=getToken();if(!token)throw Error('Authentication required');
+  return unwrapResponse(await fetch(path,{method,headers:confirmation.headers(data,token),body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ };
+ function setBusy(value){busy=value;body.inert=value;host.setAttribute('aria-busy',String(value));}
+ async function load(next=''){
+  const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  setBusy(true);
+  try{
+   let page,count,pending;
+   try{[page,count,pending]=await Promise.all([call(base+'?'+new URLSearchParams({after:next,limit:'20'}),'GET',undefined,signal),call(base+'/status','GET',undefined,signal),call(base+'/ceremonies','GET',undefined,signal)]);management=true;validatePasskeyPage(page);if(!Number.isSafeInteger(count.count)||count.count<0||!Number.isSafeInteger(pending.login)||pending.login<0||!Number.isSafeInteger(pending.register)||pending.register<0)throw Error('Invalid passkey statistics');}
+   catch(error){if(error.status!==404)throw error;management=false;const rows=await call(legacy,'GET',undefined,signal);page=validatePasskeyPage({data:rows,next_after:null});count={count:rows.length};pending=null;next='';}
+   if(generation!==epoch||!host.isConnected)return;
+   host.hidden=false;after=next;render(page,count,pending);status.textContent='';
+  }catch(error){if(generation!==epoch||signal.aborted||!host.isConnected)return;if(error.status===404){host.hidden=true;return;}host.hidden=false;status.textContent=error.message;body.replaceChildren(action('Retry',()=>load()));}
+  finally{if(generation===epoch)setBusy(false);}
+ }
+ function credentials(recent=false){
+  return [{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',required:!recent,maxLength:6,autocomplete:'one-time-code'},...(recent?[{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])]:[])];
+ }
+ function prompt(title,operation,{recent=false,authenticator=false}={}){
+  if(busy)return;host.querySelectorAll('[data-passkey-abort]').forEach(node=>node.remove());confirmation.clear();
+  const form=el('mss-form');form.schema=credentials(recent);form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
+  const abort=action('Cancel authenticator request',()=>ceremony?.abort());abort.hidden=true;abort.dataset.passkeyAbort='';
+  form.addEventListener('mss-submit',async event=>{
+   if(busy)return;const generation=epoch;setBusy(true);form.submitting=true;status.textContent='Confirming…';
+   const values=Object.fromEntries(Object.entries(event.detail).filter(([key,value])=>key==='password'||value));
+   try{
+    if(recent)await confirmation.confirm(values);
+    if(generation!==epoch||!host.isConnected)return;
+    ceremony=new AbortController();
+    if(authenticator){abort.hidden=false;abort.disabled=false;}
+    await operation(values,ceremony.signal);
+    form.values={};confirmation.clear();
+    if(host.isConnected&&generation===epoch){await load();status.textContent='Passkeys updated.';}
+   }catch(error){confirmation.clear();form.values={};if(generation===epoch&&host.isConnected){status.textContent=error.name==='AbortError'||error.name==='NotAllowedError'?'Authenticator request cancelled.':error.message;}}
+   finally{ceremony=null;form.submitting=false;abort.hidden=true;if(generation===epoch)setBusy(false);}
+  });
+  body.replaceChildren(el('h4',title),form,action('Back',()=>{if(!busy){confirmation.clear();load();}}));
+  // The cancel control stays outside the inert form while the authenticator is active.
+  host.append(abort);
+  if(!authenticator)abort.remove();
+ }
+ function render(page,count,pending){
+  host.querySelectorAll('[data-passkey-abort]').forEach(node=>node.remove());
+  const list=el('ul'),selected=new Set();
+  const add=action('Add a passkey',()=>prompt('Enroll a passkey',async(values,signal)=>{
+   const result=await call(legacy+'/enroll/start','POST',values,signal);
+   if(!result||!(/^[A-Za-z0-9_-]{43}$/).test(result.ceremony)||!result.options)throw Error('Invalid enrollment options');
+   const key=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(result.options),signal});
+   if(!key||typeof key.toJSON!=='function')throw Error('No compatible credential returned');
+   await call(legacy+'/enroll/finish','POST',{ceremony:result.ceremony,credential:key.toJSON()},signal);
+  },{authenticator:true}));add.disabled=!supportsEnrollment();
+  const revoke=action('Revoke selected passkeys',()=>{if(selected.size&&window.confirm('Remove the selected passkeys?'))prompt('Confirm passkey revocation',()=>call(base+'/revoke-selection','POST',{keys:[...selected],confirmed:true}),{recent:true});});revoke.disabled=true;
+  for(const row of page.data){
+   const item=el('li'),label=el('span','Credential …'+row.id.slice(-12));item.append(label);
+   if(management){const input=el('input');input.type='checkbox';input.setAttribute('aria-label','Select credential ending '+row.id.slice(-12));input.onchange=()=>{if(input.checked)selected.add(row.id);else selected.delete(row.id);revoke.disabled=!selected.size;};item.prepend(input);}
+   else item.append(action('Remove',()=>{if(window.confirm('Remove this passkey?'))prompt('Confirm removal',(values,signal)=>call(legacy+'/'+encodeURIComponent(row.id),'DELETE',values,signal));}));
+   list.append(item);
+  }
+  if(!page.data.length)list.append(el('li','No passkeys enrolled'));
+  body.replaceChildren(el('p','Enrolled passkeys: '+count.count),add,...(!supportsEnrollment()?[el('p','Passkey enrollment needs a secure context and compatible browser.')]:[]),list,action('Refresh',()=>load()));
+  if(management){body.append(revoke,el('p','Pending enrollment: '+pending.register+' · Pending login: '+pending.login));for(const purpose of ['register','login']){const cancel=action('Cancel pending '+(purpose==='register'?'enrollment':'login'),()=>{if(window.confirm('Cancel all pending '+purpose+' ceremonies?'))prompt('Confirm ceremony cancellation',()=>call(base+'/ceremonies/'+purpose+'/cancel','POST',{confirmed:true}),{recent:true});});cancel.disabled=pending[purpose]===0;body.append(cancel);}}
+  if(after)body.append(action('First page',()=>load()));
+  if(page.next_after)body.append(action('Next page',()=>load(page.next_after)));
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();ceremony?.abort();confirmation.clear();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
