@@ -209,3 +209,20 @@ def observation_peak_interval(rows):
 
 def observation_documents(rows):
     return tuple({"start":a,"end":b,**s.as_dict()} for a,b,s in observation_intervals(rows))
+
+
+def observation_reset_report(rows):
+    """Separate valid counter intervals from resets; never infer missing activity."""
+    inventory=observation_inventory(rows)
+    intervals=[]
+    resets=[]
+    for (start,before),(end,after) in zip(inventory,inventory[1:]):
+        if after.hits<before.hits or after.misses<before.misses:
+            resets.append({"start":start,"end":end,"hits_reset":after.hits<before.hits,
+                           "misses_reset":after.misses<before.misses})
+        else:
+            intervals.append({"start":start,"end":end,**after.delta(before).as_dict()})
+    stats=CacheStatistics(sum(row["hits"] for row in intervals),
+                          sum(row["misses"] for row in intervals))
+    return {"intervals":intervals,"resets":resets,"observed":stats.as_dict(),
+            "complete":not resets}
