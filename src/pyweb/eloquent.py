@@ -1902,3 +1902,18 @@ class EloquentModel(Model):
     def conditional_count_gate(cls, conditions, minimums, *, session=None):
         from .orm_query_conditional_aggregate import conditional_count_gate
         return conditional_count_gate(cls.query(session), conditions, minimums)
+
+    @classmethod
+    def projection_contract_records(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_records
+        return projection_contract_records(cls.query(session), contract)
+
+    @classmethod
+    def projection_named(cls, contracts, name, *, session=None):
+        from .orm_query_projection_records import projection_named
+        return projection_named(cls.query(session), contracts, name)
+
+    @classmethod
+    def projection_contract_report(cls, contract, *, session=None):
+        from .orm_query_projection_records import projection_contract_report
+        return projection_contract_report(cls.query(session), contract)
