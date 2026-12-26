@@ -1,7 +1,7 @@
 """WebAuthn ceremony service. Requires the optional maintained `webauthn` package.
 The caller must require recent authentication for enrollment and rate-limit ceremonies.
 """
-import secrets, time, hashlib, re
+import secrets, time, hashlib, re, hmac
 from sqlalchemy import String, Text, Integer, LargeBinary, ForeignKey, delete, update, select
 from sqlalchemy.orm import Mapped,mapped_column
 from sqlalchemy.dialects.mysql import VARCHAR
@@ -40,12 +40,33 @@ class Passkeys:
     def _purpose(purpose):
         if purpose not in ("register","login"):raise ValueError("Invalid ceremony purpose")
         return purpose
-    def _start(self,uid,purpose):
+    @staticmethod
+    def _account_version(session,uid,*,lock=False):
+        from .auth import User
+        from .accounts import AccountState
+        if lock and session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+            raise ValueError("Unknown account")
+        user=session.get(User,uid)
+        if user is None:raise ValueError("Unknown account")
+        state=session.get(AccountState,uid)
+        # Length-prefixed account security fields avoid ambiguous concatenation.
+        import json
+        value=json.dumps([user.email,user.password_hash,state.mfa_secret if state else None],ensure_ascii=True,separators=(",",":"))
+        return hashlib.sha256(value.encode()).digest()
+
+    def _start(self,uid,purpose,*,version=None):
         self._identity(uid);self._purpose(purpose)
         raw=secrets.token_urlsafe(32); challenge=secrets.token_bytes(32)
-        with self.db.transaction() as s: s.add(Ceremony(digest=self.digest(raw),user_id=uid,purpose=purpose,challenge=challenge,expires=int(time.time())+300))
+        with self.db.transaction() as s:
+            if version is not None:
+                if not isinstance(version,bytes) or len(version)!=32 or not hmac.compare_digest(self._account_version(s,uid,lock=True),version):
+                    raise ValueError("Account security changed")
+                # Keep the version server-side; return only the random challenge.
+                stored=challenge+version
+            else:stored=challenge
+            s.add(Ceremony(digest=self.digest(raw),user_id=uid,purpose=purpose,challenge=stored,expires=int(time.time())+300))
         return raw,challenge
-    def _consume(self,uid,purpose,raw):
+    def _consume(self,uid,purpose,raw,*,bound=False):
         self._identity(uid);self._purpose(purpose)
         if not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise ValueError("Invalid ceremony")
         key=self.digest(raw)
@@ -53,20 +74,35 @@ class Passkeys:
             row=s.get(Ceremony,key)
             if not row or row.user_id!=uid or row.purpose!=purpose or row.expires<=time.time(): raise ValueError('Invalid or expired ceremony')
             if s.execute(delete(Ceremony).where(Ceremony.digest==key,Ceremony.user_id==uid,Ceremony.purpose==purpose,Ceremony.expires>int(time.time()))).rowcount!=1: raise ValueError('Ceremony already used')
-            return row.challenge
-    def registration_options(self,uid,email):
+            stored=row.challenge
+            if bound:
+                if len(stored)!=64 or not hmac.compare_digest(stored[32:],self._account_version(s,uid)):
+                    raise ValueError("Account security changed")
+                return stored[:32],stored[32:]
+            if len(stored)!=32:raise ValueError("Bound ceremony requires security verification")
+            return stored
+    def registration_options(self,uid,email,*,version=None):
         from webauthn.helpers.structs import AuthenticatorSelectionCriteria, UserVerificationRequirement, ResidentKeyRequirement
-        raw,challenge=self._start(uid,'register')
+        raw,challenge=self._start(uid,'register',version=version)
         opts=self.backend.generate_registration_options(rp_id=self.rp_id,rp_name=self.rp_name,user_id=str(uid).encode(),user_name=email,challenge=challenge,authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.PREFERRED,user_verification=UserVerificationRequirement.REQUIRED))
         return raw,self.backend.options_to_json(opts)
-    def register(self,uid,raw,credential):
+    def register(self,uid,raw,credential,*,bound=False):
         import base64
-        challenge=self._consume(uid,'register',raw)
+        consumed=self._consume(uid,'register',raw,bound=bound)
+        challenge,version=consumed if bound else (consumed,None)
         from webauthn.helpers.exceptions import WebAuthnException
         try: verified=self.backend.verify_registration_response(credential=credential,expected_challenge=challenge,expected_rp_id=self.rp_id,expected_origin=self.origin,require_user_verification=True)
         except WebAuthnException: raise ValueError('Invalid credential') from None
         key=base64.urlsafe_b64encode(verified.credential_id).rstrip(b'=').decode()
-        with self.db.transaction() as s: s.add(Passkey(id=key,user_id=uid,public_key=verified.credential_public_key,sign_count=verified.sign_count))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}",key) or type(verified.sign_count) is not int or not 0<=verified.sign_count<2**31:
+            raise ValueError("Invalid verified credential")
+        with self.db.transaction() as s:
+            if bound and not hmac.compare_digest(self._account_version(s,uid,lock=True),version):
+                raise ValueError("Account security changed")
+            from sqlalchemy import func
+            if s.scalar(select(func.count()).select_from(Passkey).where(Passkey.user_id==uid))>=100:
+                raise ValueError("Passkey inventory limit")
+            s.add(Passkey(id=key,user_id=uid,public_key=verified.credential_public_key,sign_count=verified.sign_count))
         return key
     def authentication_options(self,uid):
         from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerificationRequirement
