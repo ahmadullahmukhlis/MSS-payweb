@@ -102,6 +102,65 @@ class AsyncNamedRateLimits(NamedRateLimits):
             result[name]=await self._decision(name,limiter,key)
         return result
 
+    @staticmethod
+    def _atomic_backend(rows):
+        backend=rows[0][1]
+        if any(limiter is not backend for _,limiter,_ in rows) or not callable(getattr(backend,"acquire_many",None)):
+            raise ValueError("Atomic policies require a shared batch limiter")
+        return backend
+
+    @staticmethod
+    def _costs(names,costs):
+        if costs is None:return dict.fromkeys(names,1)
+        if not isinstance(costs,dict) or set(costs)!=set(names) or any(type(v) is not int or not 1<=v<=1000000 for v in costs.values()):
+            raise ValueError("Invalid permit costs")
+        return dict(costs)
+
+    async def _atomic_admit(self,backend,keys):
+        try:allowed=await invoke(backend.acquire_many,keys)
+        except Exception:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
+        if type(allowed) is not bool:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE)
+        return allowed
+
+    async def atomic_decision(self,identities,*,costs=None):
+        """Consume all permits or none; the backend must guarantee atomicity."""
+        if not isinstance(identities,dict):raise ValueError("Invalid identities")
+        names=self.require_names(list(identities))
+        rows=self._snapshot(names)
+        backend=self._atomic_backend(rows)
+        costs=self._costs(names,costs)
+        keys={scoped_key(name,identities[name]):costs[name] for name in names}
+        return {"allowed":await self._atomic_admit(backend,keys),"namespaces":names}
+
+    async def require_atomic(self,identities,*,costs=None):
+        try:result=await self.atomic_decision(identities,costs=costs)
+        except (ValueError,UnicodeError):
+            raise HTTPException(400,"Invalid rate limit selection",headers=PRIVATE) from None
+        except KeyError:
+            raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
+        return self._require(result)
+
+    def atomic_dependencies(self,names,*,costs=None):
+        names=self.require_names(names)
+        costs=self._costs(names,costs)
+        self._atomic_backend(self._snapshot(names))
+        async def check(request:Request):
+            rows=self._snapshot(names)
+            try:backend=self._atomic_backend(rows)
+            except ValueError:
+                raise HTTPException(503,"Rate limiter unavailable",headers=PRIVATE) from None
+            keys={}
+            for name,_,resolver in rows:
+                identity=await self._identity(name,resolver,request)
+                keys[scoped_key(name,identity)]=costs[name]
+            return self._require({"allowed":await self._atomic_admit(backend,keys)})
+        return check
+
+    def atomic_dependency(self,name,*,cost=1):
+        return self.atomic_dependencies([name],costs={name:cost})
+
     def clone(self):
         result = AsyncNamedRateLimits(retry_after=self.retry_after)
         result._policies = dict(self._policies)
