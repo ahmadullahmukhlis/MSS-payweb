@@ -111,3 +111,14 @@ def guard_lazy_loads(session, *, prevent=True, allowed=(), max_lazy=100,
         yield report
     finally:
         event.remove(session, "do_orm_execute", observe)
+
+
+def guard_async_lazy_loads(session,**options):
+    """Observe an AsyncSession through its synchronous event target.
+
+    The context manager is synchronous; use it around awaited ORM operations.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):
+        raise TypeError("Expected asynchronous Session")
+    return guard_lazy_loads(session.sync_session,**options)
