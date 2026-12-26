@@ -1,5 +1,7 @@
 """Principal-scoped search and hydration for remote multi-select controls."""
 import asyncio
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import math
 from inspect import isawaitable, iscoroutinefunction
 from itertools import islice
@@ -15,9 +17,41 @@ _PRIVATE = {"Cache-Control": "private, no-store"}
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 
 
+_deadline = ContextVar("remote_select_deadline", default=None)
+
+
+def _check_deadline():
+    end = _deadline.get()
+    if end is not None and asyncio.get_running_loop().time() >= end:
+        raise TimeoutError("Option operation expired")
+
+
+@asynccontextmanager
+async def _budget(seconds):
+    end = asyncio.get_running_loop().time() + seconds
+    inherited = _deadline.get()
+    if inherited is not None:
+        end = min(end, inherited)
+    token = _deadline.set(end)
+    try:
+        timer = asyncio.timeout_at(end)
+        async with timer:
+            _check_deadline()
+            yield
+            _check_deadline()
+        if timer.expired():
+            raise TimeoutError("Option operation expired")
+    finally:
+        _deadline.reset(token)
+
+
 async def _call(fn, *args):
+    _check_deadline()
     value = await fn(*args) if iscoroutinefunction(fn) else await run_in_threadpool(fn, *args)
-    return await value if isawaitable(value) else value
+    if isawaitable(value):
+        value = await value
+    _check_deadline()
+    return value
 
 
 def _id(value):
@@ -44,20 +78,26 @@ def _rows(items, maximum):
 
  
 async def _bounded_rows(items, maximum):
+    _check_deadline()
     if not hasattr(items, "__aiter__"):
-        return await run_in_threadpool(_rows, items, maximum)
+        rows = await run_in_threadpool(_rows, items, maximum)
+        _check_deadline()
+        return rows
     iterator = aiter(items)
     rows = []
     try:
         for _ in range(maximum):
             try:
+                _check_deadline()
                 rows.append(await anext(iterator))
+                _check_deadline()
             except StopAsyncIteration:
                 break
     finally:
         close = getattr(iterator, "aclose", None)
         if callable(close):
             await close()
+    _check_deadline()
     return rows
 
 
@@ -105,11 +145,8 @@ class RemoteSelect:
         return result
 
     async def search_options(self, principal, *, query="", offset=0, limit=None):
-        timer=asyncio.timeout(self.timeout)
-        async with timer:
-            result=await self._search_options(principal, query=query, offset=offset, limit=limit)
-        if timer.expired():raise TimeoutError('Option search expired')
-        return result
+        async with _budget(self.timeout):
+            return await self._search_options(principal, query=query, offset=offset, limit=limit)
 
     async def _search_options(self, principal, *, query="", offset=0, limit=None):
         await self._allow(principal)
@@ -128,11 +165,8 @@ class RemoteSelect:
                 "next_offset": offset + limit if has_more and offset + limit <= 100000 else None}
 
     async def selected_options(self, principal, ids):
-        timer=asyncio.timeout(self.timeout)
-        async with timer:
-            result=await self._selected_options(principal, ids)
-        if timer.expired():raise TimeoutError('Option hydration expired')
-        return result
+        async with _budget(self.timeout):
+            return await self._selected_options(principal, ids)
 
     async def _selected_options(self, principal, ids):
         await self._allow(principal)
@@ -268,14 +302,13 @@ class RemoteSelect:
             if user is None:
                 raise HTTPException(401, "Authentication required", headers=_PRIVATE)
             try:
-                timer=asyncio.timeout(self.timeout)
-                async with timer:
+                async with _budget(self.timeout):
                     await self._allow(user)
-                if timer.expired():raise TimeoutError('Option authorization expired')
-                payload = await strict_json_fields(request, required=(field,), allowed=(field,),
-                                                   max_bytes=max_bytes)
-                return await self.validate_selection(user, payload[field], minimum=minimum,
-                                                     maximum=maximum, allow_disabled=allow_disabled)
+                    payload = await strict_json_fields(request, required=(field,), allowed=(field,),
+                                                       max_bytes=max_bytes)
+                    _check_deadline()
+                    return await self.validate_selection(user, payload[field], minimum=minimum,
+                                                         maximum=maximum, allow_disabled=allow_disabled)
             except PermissionError:
                 raise HTTPException(403, "Option access denied", headers=_PRIVATE) from None
             except TimeoutError:
