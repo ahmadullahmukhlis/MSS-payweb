@@ -27,10 +27,12 @@ class IndexedFormRepeater(NestedForm):
         if type(max_pairs_per_row) is not int or not 1 <= max_pairs_per_row <= 1000:
             raise ValueError("Invalid per-row field limit")
         super().__init__(fields)
-        if unique_by is not None:
-            if (not isinstance(unique_by, str) or unique_by not in self.fields
-                    or self.fields[unique_by].multiple):
-                raise ValueError("Unique key must identify a declared scalar field")
+        unique_fields = () if unique_by is None else (unique_by,) if isinstance(unique_by, str) else unique_by
+        if (not isinstance(unique_fields,(tuple,list)) or len(unique_fields)>8
+                or any(not isinstance(key,str) or key not in self.fields or self.fields[key].multiple for key in unique_fields)
+                or len(set(unique_fields))!=len(unique_fields) or (unique_by is not None and not unique_fields)):
+            raise ValueError("Unique key must identify declared scalar fields")
+        self.unique_fields=tuple(unique_fields)
         self.name = name
         self.minimum_rows = minimum_rows
         self.maximum_rows = maximum_rows
@@ -51,15 +53,19 @@ class IndexedFormRepeater(NestedForm):
         return index, name
 
     def _unique(self, rows):
-        if self.unique_by is None:
+        if not self.unique_fields:
             return
         seen = set()
         for row in rows:
-            value = row
-            for segment in self.paths[self.unique_by]:
-                if not isinstance(value, dict) or segment not in value:
-                    raise ValueError("Repeater unique key missing")
-                value = value[segment]
+            parts=[]
+            for key in self.unique_fields:
+                value=row
+                for segment in self.paths[key]:
+                    if not isinstance(value,dict) or segment not in value:
+                        raise ValueError("Repeater unique key missing")
+                    value=value[segment]
+                parts.append(value)
+            value=tuple(parts)
             try:
                 if value in seen:
                     raise ValueError("Duplicate repeater unique key")
