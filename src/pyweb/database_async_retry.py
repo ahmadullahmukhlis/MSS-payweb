@@ -21,8 +21,12 @@ class TransactionDeadlineExceeded(TimeoutError):
         self.committed=committed
 
 
+def _elapsed(timer):
+    end=timer.when()
+    return timer.expired() or (end is not None and asyncio.get_running_loop().time()>=end)
+
 def _check_deadline(timer,phase,committed):
-    if timer.expired():raise TransactionDeadlineExceeded(phase,committed)
+    if _elapsed(timer):raise TransactionDeadlineExceeded(phase,committed)
 
 
 @dataclass(frozen=True)
@@ -60,8 +64,8 @@ class AsyncTransactionRetry:
                 result=await self._attempts(factory,callback,dialect,observe,jitter,pause,with_hooks,maximum_hooks,timer,state)
                 _check_deadline(timer,**state)
                 return result
-        except TimeoutError as exc:
-            if timer.expired() and not isinstance(exc,TransactionDeadlineExceeded):
+        except Exception as exc:
+            if _elapsed(timer) and not isinstance(exc,TransactionDeadlineExceeded):
                 raise TransactionDeadlineExceeded(**state) from exc
             raise
 
@@ -77,6 +81,7 @@ class AsyncTransactionRetry:
             entered=False
             try:
                 async with factory() as session:
+                    _check_deadline(timer,**state)
                     async with session.begin():
                         entered=True
                         state.update(phase='callback')
@@ -102,8 +107,8 @@ class AsyncTransactionRetry:
                     else:hooks._discard()
                 # Never replay after a successful transaction exit, including
                 # errors from session cleanup. Hooks are not durable.
+                if isinstance(error,Exception):_check_deadline(timer,**state)
                 if committed or not entered or not isinstance(error,DBAPIError):raise
-                _check_deadline(timer,**state)
 
                 decision=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=self.attempts,
                                                    retry_lock_unavailable=self.retry_lock_unavailable)
@@ -139,9 +144,30 @@ class AsyncTransactionRetry:
             _check_deadline(timer,**state)
             return result
 
-    async def authorized(self,factory,callback,*,actor,authorize,**options):
+    async def authorized(self,factory,callback,*,actor,authorize,authorization_timeout=30,**options):
+        """Authorization and retries share an explicitly supplied deadline."""
         if actor is None or not callable(authorize):raise PermissionError("Transaction denied")
-        allowed=authorize(actor)
-        if isawaitable(allowed):allowed=await allowed
+        if type(authorization_timeout) not in (int,float) or not isfinite(authorization_timeout) or not 0<authorization_timeout<=300:
+            raise ValueError("Invalid authorization deadline")
+        deadline=options.get("deadline")
+        if deadline is not None and (type(deadline) not in (int,float) or not isfinite(deadline) or not 0<deadline<=3600):
+            raise ValueError("Invalid operation deadline")
+        loop=asyncio.get_running_loop()
+        end=None if deadline is None else loop.time()+deadline
+        timer=asyncio.timeout_at(min(loop.time()+authorization_timeout,end) if end is not None else loop.time()+authorization_timeout)
+        try:
+            async with timer:
+                allowed=authorize(actor)
+                if isawaitable(allowed):allowed=await allowed
+                _check_deadline(timer,"authorization",False)
+        except Exception as exc:
+            if _elapsed(timer) and not isinstance(exc,TransactionDeadlineExceeded):
+                raise TransactionDeadlineExceeded("authorization",False) from exc
+            raise
+        _check_deadline(timer,"authorization",False)
         if allowed is not True:raise PermissionError("Transaction denied")
+        if end is not None:
+            remaining=end-loop.time()
+            if remaining<=0:raise TransactionDeadlineExceeded("authorization",False)
+            options["deadline"]=remaining
         return await self.run(factory,callback,**options)
