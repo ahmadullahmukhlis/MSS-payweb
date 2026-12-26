@@ -244,3 +244,11 @@ def test_posix_geometry_rejects_invalid_sizes(tmp_path,monkeypatch,fragment,bloc
     monkeypatch.setattr(os,"statvfs",lambda path:SimpleNamespace(f_frsize=fragment,f_bsize=block),raising=False)
     with pytest.raises(ValueError,match="Invalid filesystem allocation unit"):
         _allocation_unit(tmp_path)
+
+
+def test_empty_upgrade_plan_requires_no_storage(tmp_path,monkeypatch):
+    def unexpected(path):
+        raise AssertionError("Empty plan must not query disk capacity")
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",unexpected)
+    assert check_upgrade_space(tmp_path,"backend",{})==[]
+    assert not (tmp_path/".mss").exists()
