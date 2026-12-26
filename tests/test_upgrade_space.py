@@ -292,3 +292,21 @@ def test_capacity_exact_boundary_and_one_byte_shortfall(tmp_path,monkeypatch):
         check_upgrade_space(tmp_path,"backend",changes)
     assert not (tmp_path/".mss").exists()
     assert not (tmp_path/"main.py").exists()
+
+
+def test_preflight_checks_each_filesystem_independently(tmp_path,monkeypatch):
+    frontend=tmp_path/"frontend"
+    frontend.mkdir()
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","1024")
+    monkeypatch.setattr("pyweb.upgrade_space._storage_device",lambda path:2 if path==frontend else 1)
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536 if path==frontend else 4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    rows=check_upgrade_space(tmp_path,"frontend",{frontend/"asset.js":b"new"})
+    assert len(rows)==2
+    by_path={row["path"]:row for row in rows}
+    assert by_path[str(frontend)]["breakdown"]["replacement_bytes"]==2*65536
+    assert all(row["breakdown"]["reserve_bytes"]==1024 for row in rows)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,1 if path==frontend else 10**9))
+    with pytest.raises(ValueError,match="Insufficient free disk space"):
+        check_upgrade_space(tmp_path,"frontend",{frontend/"asset.js":b"new"})
+    assert not (frontend/"asset.js").exists()
