@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from .orm_tools import savepoint
 
 def pending_changes(session,*,net_only=False):
     if type(net_only) is not bool:raise ValueError("Invalid cleanliness policy")
@@ -48,7 +49,7 @@ def clean_savepoint(session,*,net_only=False):
     @contextmanager
     def scope():
         require_clean(session,net_only=net_only)
-        with session.begin_nested():
+        with savepoint(session):
             yield session
             require_clean(session,net_only=net_only)
     return scope()
@@ -153,7 +154,7 @@ def model_policy_savepoint(session,limits,*,net_only=False):
     @contextmanager
     def scope():
         require_clean(session,net_only=net_only)
-        with session.begin_nested():
+        with savepoint(session):
             yield session
             flush_model_policy(session,limits,net_only=net_only)
     return scope()
