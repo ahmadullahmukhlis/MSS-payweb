@@ -1,0 +1,13 @@
+// Unicode code-point counts match Python len(), independent of UTF-16 input limits.
+export function codePointLengthError(value,field){
+ if(typeof value!=='string')return 'Enter a text value.';
+ const minimum=field.minLength??0,maximum=field.maxLength??4096;
+ if(!Number.isSafeInteger(minimum)||!Number.isSafeInteger(maximum)||minimum<0||maximum<minimum||maximum>4096)return 'Invalid length configuration.';
+ if(value===''&&!field.required)return '';
+ if(value.length>maximum*2)return 'Value is too long.';
+ const points=Array.from(value);
+ if(points.some(point=>point.length===1&&point.charCodeAt(0)>=0xd800&&point.charCodeAt(0)<=0xdfff))return 'Invalid text encoding.';
+ if(points.length<minimum)return 'Enter at least '+minimum+' characters.';
+ if(points.length>maximum)return 'Enter no more than '+maximum+' characters.';
+ return '';
+}
