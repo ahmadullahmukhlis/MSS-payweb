@@ -1,3 +1,4 @@
+import {tokenLifecyclePanel} from './token-lifecycle-panel.js';
 import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 import {recentConfirmation} from '../../core/services/recent-confirmation.js';
@@ -5,7 +6,7 @@ import {request} from '../../core/services/http.js';
 
 export function tokenManager(getToken,report){
  const box=el('section');box.className='mss-settings-card';box.append(el('h2','API tokens'));
- const content=el('section');box.append(content);
+ const content=el('section');box.append(content,tokenLifecyclePanel(getToken));
  const confirmation=recentConfirmation(getToken);
  let generation=0,busy=false,cursor='';
  const call=async(method,path='',data)=>{

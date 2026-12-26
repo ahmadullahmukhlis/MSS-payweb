@@ -1,0 +1,89 @@
+import {el,action} from '../../core/dom.js';
+import {unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import {recentConfirmation} from '../../core/services/recent-confirmation.js';
+const base='/api/account/personal-token-lifecycle';
+const validId=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
+const validAbility=value=>typeof value==='string'&&/^[a-z][a-z0-9:_-]{0,79}$/.test(value);
+export function validateTokenPage(page){
+ if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validId(row.id)||typeof row.name!=='string'||!Array.isArray(row.abilities)||row.abilities.some(a=>!validAbility(a))||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||(row.last_used!==null&&!Number.isSafeInteger(row.last_used)))||new Set(page.data.map(row=>row.id)).size!==page.data.length||(page.next_after!==null&&(!validId(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid token inventory');
+ return page;
+}
+export function tokenLifecyclePanel(getToken){
+ const host=el('section');host.hidden=true;host.className='mss-settings-card';
+ const body=el('div'),status=el('p');status.setAttribute('role','status');host.append(el('h3','API token lifecycle'),status,body);
+ const confirmation=recentConfirmation(getToken);
+ let epoch=0,busy=false,state='all',usage='all',after='',controller=null;
+ const call=async(path,method='GET',data,signal)=>{
+  const token=getToken();if(!token)throw Error('Authentication required');
+  const headers=confirmation.headers(data,token);
+  return unwrapResponse(await fetch(base+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ };
+ function lock(value){busy=value;body.inert=value;host.setAttribute('aria-busy',String(value));}
+ async function load(next=''){
+  const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;lock(true);
+  try{
+   const [counts,page]=await Promise.all([call('/counts','GET',undefined,signal),call('/inventory?'+new URLSearchParams({state,usage,after:next,limit:'20'}),'GET',undefined,signal)]);
+   if(generation!==epoch||!host.isConnected)return;
+   validateTokenPage(page);
+   for(const key of ['total','unexpired','expired','used','unused'])if(!Number.isSafeInteger(counts[key])||counts[key]<0)throw Error('Invalid token counts');
+   host.hidden=false;after=next;render(counts,page);status.textContent='';
+  }catch(error){if(generation!==epoch||signal.aborted||!host.isConnected)return;if(error.status===404){host.hidden=true;return;}host.hidden=false;status.textContent=error.message;body.replaceChildren(action('Retry',()=>load()));}
+  finally{if(generation===epoch)lock(false);}
+ }
+ function reveal(result){
+  if(!validId(result?.id)||typeof result.token!=='string'||!/^personal_[A-Za-z0-9_-]{43}$/.test(result.token))throw Error('Invalid rotation response');
+  const secret=el('textarea');secret.readOnly=true;secret.value=result.token;secret.setAttribute('aria-label','Rotated API token');
+  body.replaceChildren(el('p','Copy the replacement token now. The previous token has been revoked.'),secret,action('Copy token',async()=>{try{await navigator.clipboard.writeText(secret.value);}catch{secret.select();}}),action('Done',()=>{secret.value='';load();}));
+ }
+ async function prompt(label,operation,fields=[],rotate=false){
+  if(busy)return;confirmation.clear();lock(true);const generation=epoch;
+  try{
+   const token=getToken(),result=await unwrapResponse(await fetch('/api/account/status',{headers:confirmation.headers(undefined,token),cache:'no-store',redirect:'error',credentials:'same-origin'}));
+   if(generation!==epoch||!host.isConnected)return;
+   const form=el('mss-form');form.schema=[...fields,{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(result.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
+   form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
+   form.addEventListener('mss-submit',async event=>{
+    if(busy)return;lock(true);form.submitting=true;
+    const {password,otp,recovery_code,...data}=event.detail;
+    try{
+     await confirmation.confirm({password,otp,recovery_code});form.values={};
+     if(generation!==epoch||!host.isConnected)return;
+     const result=await operation(data);confirmation.clear();
+     if(generation!==epoch||!host.isConnected)return;
+     if(rotate)reveal(result);else{await load();status.textContent='Token lifecycle updated.';}
+    }catch(error){confirmation.clear();form.values={};if(generation===epoch&&host.isConnected)status.textContent=error.message;}
+    finally{form.submitting=false;if(generation===epoch)lock(false);}
+   });
+   body.replaceChildren(el('h4',label),form,action('Cancel',()=>{if(!busy){confirmation.clear();load(after);}}));
+  }catch(error){if(generation===epoch&&host.isConnected)status.textContent=error.message;}
+  finally{if(generation===epoch)lock(false);}
+ }
+ function filter(label,values,chosen,onchange){
+  const select=el('select');select.setAttribute('aria-label',label);
+  for(const value of values){const option=el('option',value);option.value=value;select.append(option);}
+  select.value=chosen;select.onchange=()=>onchange(select.value);return select;
+ }
+ function render(counts,page){
+  const selected=new Set(),table=el('table'),heading=table.createTHead().insertRow(),rows=table.createTBody();
+  for(const label of ['Select','Name','Abilities','Status','Expires','Actions']){const th=el('th',label);th.scope='col';heading.append(th);}
+  const revoke=action('Revoke selected',()=>{if(selected.size&&window.confirm('Revoke the selected API tokens?'))prompt('Confirm revocation',()=>call('/revoke-selection','POST',{identities:[...selected],confirmed:true}));});revoke.disabled=true;
+  for(const row of page.data){
+   const tr=rows.insertRow(),check=el('input');check.type='checkbox';check.setAttribute('aria-label','Select '+row.name);check.onchange=()=>{if(check.checked)selected.add(row.id);else selected.delete(row.id);revoke.disabled=!selected.size;};tr.insertCell().append(check);
+   tr.insertCell().textContent=row.name;tr.insertCell().textContent=row.abilities.join(', ');tr.insertCell().textContent=row.active?'Active':'Inactive';tr.insertCell().textContent=new Date(row.expires*1000).toLocaleString();
+   const cell=tr.insertCell(),path='/tokens/'+row.id;
+   cell.append(action('Rename',()=>prompt('Rename token',data=>call(path+'/name','PATCH',{name:data.name}),[{key:'name',label:'New name',required:true,maxLength:80}])));
+   const scope={key:'abilities',label:'Retain abilities',type:'multi-select',required:true,options:row.abilities.map(value=>({value,label:value}))};
+   if(row.active){
+    cell.append(action('Narrow abilities',()=>prompt('Reduce token abilities',data=>call(path+'/abilities','PUT',{abilities:data.abilities}),[scope])));
+    cell.append(action('Rotate',()=>{if(window.confirm('Replace this token? The old token will stop working.'))prompt('Rotate token',data=>call(path+'/rotate','POST',{abilities:data.abilities,ttl:Number(data.ttl)}),[scope,{key:'ttl',label:'Maximum lifetime (seconds)',type:'number',required:true,min:1,max:31536000,defaultValue:86400}],true);}));
+   }
+   cell.append(action('Details',async()=>{if(busy)return;try{const detail=await call(path);if(host.isConnected)status.textContent=detail.name+' · Last used: '+(detail.last_used?new Date(detail.last_used*1000).toLocaleString():'Never');}catch(error){if(host.isConnected)status.textContent=error.message;}}));
+  }
+  const expired=action('Revoke expired',()=>{if(window.confirm('Revoke all expired API tokens?'))prompt('Confirm expired token cleanup',()=>call('/revoke-expired','POST',{confirmed:true}));});expired.disabled=counts.expired===0;
+  body.replaceChildren(el('p','Total: '+counts.total+' · Unexpired: '+counts.unexpired+' · Expired: '+counts.expired+' · Used: '+counts.used+' · Unused: '+counts.unused),filter('Token state',['all','active','expired'],state,value=>{state=value;load();}),filter('Token usage',['all','used','unused'],usage,value=>{usage=value;load();}),table,...(!page.data.length?[el('p','No matching tokens')]:[]),revoke,expired,action('Refresh',()=>load()));
+  if(after)body.append(action('First page',()=>load()));if(page.next_after)body.append(action('Next page',()=>load(page.next_after)));
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();confirmation.clear();for(const field of body.querySelectorAll('textarea,input'))field.value='';body.replaceChildren();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
