@@ -157,3 +157,12 @@ def test_preflight_checks_redirected_parent_before_resolving_child(tmp_path,monk
     with pytest.raises(ValueError,match="redirected upgrade storage"):
         check_upgrade_space(tmp_path,"frontend",{target:b"new"})
     assert not target.exists()
+
+
+def test_preflight_rejects_file_as_destination_ancestor(tmp_path):
+    parent=tmp_path/"frontend"
+    parent.write_bytes(b"existing file")
+    with pytest.raises(ValueError,match="Invalid upgrade storage directory"):
+        check_upgrade_space(tmp_path,"frontend",{parent/"nested"/"asset.js":b"new"})
+    assert parent.read_bytes()==b"existing file"
+    assert not (tmp_path/".mss").exists()
