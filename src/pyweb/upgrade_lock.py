@@ -37,15 +37,23 @@ def _ignore_lock(directory):
     ignore=directory/".gitignore"
     if ignore.is_symlink():raise ValueError("Refusing symlinked upgrade ignore file")
     if ignore.exists() and not ignore.is_file():raise ValueError("Invalid upgrade ignore file")
-    flags=os.O_RDWR|os.O_CREAT|os.O_APPEND|getattr(os,"O_NOFOLLOW",0)
+    _regular_path(ignore)
+    flags=os.O_RDWR|os.O_CREAT|os.O_APPEND|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)
     fd=os.open(ignore,flags,0o600)
     with os.fdopen(fd,"a+b") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError("Invalid upgrade ignore file")
+        _check_identity(ignore,stream.fileno())
+        limit=1024*1024
+        if os.fstat(stream.fileno()).st_size>limit:raise ValueError("Upgrade ignore file exceeds size limit")
         stream.seek(0)
-        existing=stream.read()
+        existing=stream.read(limit+1)
+        if len(existing)>limit:raise ValueError("Upgrade ignore file exceeds size limit")
         if existing.splitlines() and existing.splitlines()[-1]==b"/upgrade.lock":return
-        if existing and not existing.endswith(b"\n"):stream.write(b"\n")
-        stream.write(b"/upgrade.lock\n")
+        suffix=(b"\n" if existing and not existing.endswith(b"\n") else b"")+b"/upgrade.lock\n"
+        if len(existing)+len(suffix)>limit:raise ValueError("Upgrade ignore file exceeds size limit")
+        _check_identity(ignore,stream.fileno())
+        stream.write(suffix)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 @contextmanager
