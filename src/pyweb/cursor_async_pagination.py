@@ -78,15 +78,77 @@ class AsyncCursorPaginator:
             data.append(await result if isawaitable(result) else result)
         return {"data":data,"per_page":per_page,"next_cursor":next_cursor,"previous_cursor":previous_cursor}
 
-    async def pages(self,model,session,*filters,scope,order,per_page=20,cursor=None,maximum_pages=100,project=None):
-        if type(maximum_pages) is not int or not 1<=maximum_pages<=1000:raise ValueError("Invalid page budget")
-        if cursor is not None:
-            payload=self.signer.verify_for("async-sorted-cursor-v1",cursor)
-            if not isinstance(payload,list) or len(payload)!=3 or payload[1] is not False:raise ValueError("Forward cursor required")
+    def _position(self,cursor,backward):
+        if not isinstance(cursor,str) or not 1<=len(cursor)<=4096:raise ValueError("Invalid cursor")
+        payload=self.signer.verify_for("async-sorted-cursor-v1",cursor)
+        if not isinstance(payload,list) or len(payload)!=3 or payload[1] is not backward:
+            raise ValueError("Cursor direction mismatch")
+        position=payload[2]
+        if not isinstance(position,list) or not 1<=len(position)<=9 or any(type(v) is not int or not -(2**63)<=v<2**63 for v in position):
+            raise ValueError("Invalid cursor position")
+        return tuple(position)
+
+    async def pages(self,model,session,*filters,scope,order,per_page=20,cursor=None,
+                    maximum_pages=100,project=None,backward=False):
+        if type(backward) is not bool or type(maximum_pages) is not int or not 1<=maximum_pages<=1000:
+            raise ValueError("Invalid page budget")
+        if backward and cursor is None:raise ValueError("Backward traversal requires a previous cursor")
+        seen=set()
+        if cursor is not None:seen.add(self._position(cursor,backward))
+        key="previous_cursor" if backward else "next_cursor"
         for _ in range(maximum_pages):
             page=await self.page(model,session,*filters,scope=scope,order=order,per_page=per_page,cursor=cursor,project=project)
+            following=page[key]
+            if following is not None:
+                position=self._position(following,backward)
+                if position in seen:raise RuntimeError("Cursor did not progress")
+                seen.add(position)
             yield page
-            following=page["next_cursor"]
             if following is None:return
             cursor=following
         raise ValueError("Page budget exceeded")
+
+    async def rows(self,model,session,*filters,maximum=1000,backward=False,**options):
+        from contextlib import aclosing
+        if type(maximum) is not int or not 1<=maximum<=100000:raise ValueError("Invalid row budget")
+        count=0
+        async with aclosing(self.pages(model,session,*filters,backward=backward,**options)) as pages:
+            async for page in pages:
+                items=page["data"]
+                if count+len(items)>maximum:raise ValueError("Row budget exceeded")
+                count+=len(items)
+                for item in reversed(items) if backward else items:yield item
+
+    async def collect(self,model,session,*filters,**options):
+        from contextlib import aclosing
+        async with aclosing(self.rows(model,session,*filters,**options)) as rows:
+            return [row async for row in rows]
+
+    async def page_ids(self,model,session,*filters,**options):
+        mapper=inspect(model)
+        if len(mapper.primary_key)!=1:raise ValueError("Single primary key required")
+        name=mapper.get_property_by_column(mapper.primary_key[0]).key
+        return await self.page(model,session,*filters,project=lambda row:getattr(row,name),**options)
+
+    async def project_fields(self,model,session,*filters,fields,**options):
+        mapper=inspect(model)
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(v,str) or v not in mapper.column_attrs for v in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid projection")
+        fields=tuple(fields)
+        if set(fields)&(set(getattr(model,"__hidden__",()))|{"password_hash","digest","secret"}):
+            raise ValueError("Hidden projection field")
+        return await self.page(model,session,*filters,project=lambda row:{k:getattr(row,k) for k in fields},**options)
+
+    async def first_item(self,model,session,*filters,scope,order,project=None):
+        page=await self.page(model,session,*filters,scope=scope,order=order,per_page=1,project=project)
+        return page["data"][0] if page["data"] else None
+
+    async def has_items(self,model,session,*filters,scope,order):
+        return await self.first_item(model,session,*filters,scope=scope,order=order) is not None
+
+    async def authorized_page(self,model,session,*filters,actor,authorize,scope,**options):
+        if actor is None or not callable(authorize):raise PermissionError("Cursor query denied")
+        allowed=authorize(actor,scope)
+        if isawaitable(allowed):allowed=await allowed
+        if allowed is not True:raise PermissionError("Cursor query denied")
+        return await self.page(model,session,*filters,scope=scope,**options)
