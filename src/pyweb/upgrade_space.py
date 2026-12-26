@@ -37,6 +37,10 @@ def _allocation_unit(path):
     return max(4096,unit)
 
 
+def _storage_device(path):
+    return path.stat().st_dev
+
+
 def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     from .upgrade_backups import backup_directory,_redirected
     root=Path(root).resolve(strict=True)
@@ -65,7 +69,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
             pending.append(existing)
             existing=existing.parent
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
-        device=existing.stat().st_dev
+        device=_storage_device(existing)
         if device not in requirements:
             unit=_allocation_unit(existing)
             if type(unit) is not int or unit<=0:raise ValueError("Invalid filesystem allocation unit")
