@@ -3,7 +3,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from starlette.requests import Request
-from pyweb.auth import Auth,User
+from pyweb.auth import Auth,User,Token
+from pyweb.security import digest
+import time
 from pyweb.database import Database
 from pyweb.fortify_install import recent_auth_key_from_env,install_fortify
 
@@ -33,12 +35,14 @@ def test_cross_worker_confirmation_and_key_rotation(monkeypatch):
     monkeypatch.delenv("PYWEB_RECENT_AUTH_KEY",raising=False)
     db=Database("sqlite:///:memory:")
     User.__table__.create(db.engine)
+    Token.__table__.create(db.engine)
     with db.transaction() as s:
         s.add(User(id=1,email="account@example.test",password_hash="test-hash"))
     first=Auth(db);second=Auth(db)
     install_fortify(FastAPI(),first)
     install_fortify(FastAPI(),second)
     raw="x"*43
+    with db.transaction() as s:s.add(Token(digest=digest(raw),user_id=1,expires=int(time.time())+900))
     with db.transaction() as s:proof=first.recent_auth.issue(request(raw),s.get(User,1))
     user={"id":1}
     assert second.recent_auth.status(request(raw,proof),user)["confirmed"]
