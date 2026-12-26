@@ -136,3 +136,27 @@ def language_catalog_router(contract):
     def translations(row=Depends(dependency)):
         return language_response(JSONResponse(row["catalog"]),row["language"])
     return router
+
+
+def language_catalog_lookup_many(header,contract,keys,*,fallback=False):
+    """Resolve one language and return per-key translation provenance."""
+    from itertools import islice
+    if type(fallback) is not bool or isinstance(keys,(str,bytes)):
+        raise ValueError("Invalid translation lookup")
+    keys=tuple(islice(keys,101))
+    if len(keys)>100 or any(not isinstance(key,str) or not key for key in keys):
+        raise ValueError("Invalid translation keys")
+    if len(set(keys))!=len(keys):
+        raise ValueError("Duplicate translation keys")
+    contract=language_catalog_contract(**contract)
+    selected=language_catalog_select(header,contract)
+    catalogs=contract["catalogs"]
+    default=contract["default"]
+    result={}
+    for key in keys:
+        source=selected if key in catalogs[selected] else default if fallback and key in catalogs[default] else None
+        if source is None:
+            result[key]={"text":None,"language":None,"missing":True}
+        else:
+            result[key]={"text":catalogs[source][key],"language":source,"missing":False}
+    return {"language":selected,"translations":result}
