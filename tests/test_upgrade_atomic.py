@@ -104,3 +104,24 @@ def test_atomic_write_preserves_replaced_directory(tmp_path,monkeypatch):
     assert live.read_bytes()==b"external"
     assert (moved/"main.py").read_bytes()==b"original"
     assert any("temporary file retained" in note for note in error.value.__notes__)
+
+
+@pytest.mark.parametrize("corruption",[b"bad",b"wrong length"])
+def test_atomic_write_rejects_corrupted_staging(tmp_path,monkeypatch,corruption):
+    live=tmp_path/"main.py"
+    live.write_bytes(b"original")
+    original=os.fsync
+    def corrupt(fd):
+        original(fd)
+        staged=next(path for path in tmp_path.iterdir() if path!=live)
+        staged.write_bytes(corruption)
+    monkeypatch.setattr(os,"fsync",corrupt)
+    with pytest.raises(ValueError,match="temporary file content changed"):
+        atomic_write(live,b"new")
+    assert live.read_bytes()==b"original"
+    assert list(tmp_path.iterdir())==[live]
+
+def test_atomic_write_empty_payload(tmp_path):
+    live=tmp_path/"main.py"
+    atomic_write(live,b"")
+    assert live.read_bytes()==b""
