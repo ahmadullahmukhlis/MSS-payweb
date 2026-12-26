@@ -1,0 +1,35 @@
+import {el,action} from './dom.js';
+
+export function recordEditor({title='Record',schema,save,onSaved=()=>{},onError=()=>{},isBusy=()=>false}){
+ if(typeof save!=='function'||!Array.isArray(schema))throw Error('Invalid record editor configuration');
+ const dialog=el('mss-dialog');dialog.setAttribute('title',title);
+ const host=el('div');dialog.append(host);
+ let pending=false,revision=0;
+ function open(record=null){
+  if(pending||isBusy()||!dialog.isConnected)return;
+  const editing=record!==null,epoch=++revision;
+  const form=el('mss-form');form.schema=schema;form.values=editing?{...record}:{};
+  form.setAttribute('submit-label',editing?'Update':'Create');form.setAttribute('hide-reset','');
+  const status=el('p');status.setAttribute('role','alert');
+  const cancel=action('Cancel',()=>{if(!pending)dialog.close();});
+  host.replaceChildren(el('h3',editing?'Update '+title.toLowerCase():'Create '+title.toLowerCase()),status,form,cancel);
+  form.addEventListener('mss-submit',async event=>{
+   if(pending||isBusy()||epoch!==revision)return;
+   pending=true;form.submitting=true;cancel.disabled=true;status.textContent='';
+   const native=dialog.querySelector('dialog');const closeButton=native?.querySelector('.mss-dialog-header button');
+   if(closeButton)closeButton.disabled=true;
+   try{
+    const result=await save(event.detail,record);
+    if(epoch!==revision||!dialog.isConnected)return;
+    dialog.close();
+    await onSaved(result,record);
+   }catch(error){
+    if(epoch===revision&&dialog.isConnected){form.applyServerErrors?.(error);status.textContent=String(error?.message||error);onError(error);}
+   }finally{pending=false;form.submitting=false;cancel.disabled=false;if(closeButton)closeButton.disabled=false;}
+  });
+  dialog.show();
+  dialog.querySelector('dialog')?.addEventListener('cancel',event=>{if(pending)event.preventDefault();},{once:false});
+ }
+ dialog.addEventListener('mss-close',()=>{revision++;host.replaceChildren();});
+ return {dialog,open,get busy(){return pending;}};
+}
