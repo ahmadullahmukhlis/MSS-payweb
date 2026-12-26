@@ -9,6 +9,36 @@ from .sanctum import _ability_set
 from .fortify import AccountRoute
 from .orm_tools import sync_call
 
+def _distinct_abilities(values):
+    if not isinstance(values,(list,tuple,set,frozenset)):
+        raise ValueError("Explicit ability inventory required")
+    catalog=_ability_set(values)
+    if len(catalog)!=len(values):raise ValueError("Duplicate abilities")
+    return catalog
+
+def _configuration(allowed,guards):
+    catalog=_distinct_abilities(allowed)
+    if guards is None:guards={}
+    if not isinstance(guards,dict) or len(guards)>100:raise ValueError("Invalid guard registry")
+    validated={}
+    for name,abilities in guards.items():
+        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name):
+            raise ValueError("Invalid guard name")
+        mode="all"
+        if isinstance(abilities,dict):
+            if set(abilities)!={"mode","abilities"} or abilities["mode"] not in ("all","any"):
+                raise ValueError("Invalid guard configuration")
+            mode=abilities["mode"]
+            abilities=abilities["abilities"]
+        selected=_distinct_abilities(abilities)
+        if not selected<=catalog:raise ValueError("Unknown guard ability")
+        validated[name]=(mode,selected)
+    return catalog,validated
+
+def _signature(auth,abilities,authorize,prefix,lifecycle,guards):
+    catalog,validated=_configuration(abilities,guards)
+    return (auth,authorize,prefix,lifecycle,catalog,tuple(sorted(validated.items())))
+
 class PersonalAccess:
     def __init__(self,service,guards):
         self.service=service
@@ -28,22 +58,7 @@ def install_personal_access(app,auth,*,allowed,authorize,guards=None,prefix="/ap
     recent=getattr(auth,"recent_user",None)
     if not callable(current) or not callable(recent):
         raise ValueError("Install authentication and recent confirmation first")
-    catalog=_ability_set(allowed)
-    if guards is None:guards={}
-    if not isinstance(guards,dict) or len(guards)>100:raise ValueError("Invalid guard registry")
-    validated={}
-    for name,abilities in guards.items():
-        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name):
-            raise ValueError("Invalid guard name")
-        mode="all"
-        if isinstance(abilities,dict):
-            if set(abilities)!={"mode","abilities"} or abilities["mode"] not in ("all","any"):
-                raise ValueError("Invalid guard configuration")
-            mode=abilities["mode"]
-            abilities=abilities["abilities"]
-        selected=_ability_set(abilities)
-        if not selected<=catalog:raise ValueError("Unknown guard ability")
-        validated[name]=(mode,selected)
+    catalog,validated=_configuration(allowed,guards)
     if getattr(app.state,"mss_personal_access",None) is not None:
         raise ValueError("Personal access already installed")
     def policy(user,action,abilities):
@@ -75,37 +90,54 @@ def install_personal_tokens(app,auth,*,abilities,authorize,prefix="/api",lifecyc
     if not isinstance(prefix,str) or not re.fullmatch(r"/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*",prefix):
         raise ValueError("Invalid API prefix")
     if type(lifecycle) is not bool:raise ValueError("Invalid lifecycle configuration")
+    config=_signature(auth,abilities,authorize,prefix,lifecycle,guards)
     existing=getattr(app.state,"mss_personal_tokens",None)
     if existing is not None:
         if getattr(existing,"_installed_auth",None) is not auth:raise RuntimeError("Personal tokens already installed for a different authentication service")
+        if getattr(existing,"_installed_configuration",None)!=config:raise ValueError("Personal token configuration changed after installation")
         return existing
     registry=install_personal_access(app,auth,allowed=abilities,authorize=authorize,prefix=prefix,lifecycle=lifecycle,guards=guards)
     service=registry.service
+    service._installed_configuration=config
     service._installed_auth=auth
     service._installed_lifecycle=lifecycle
     app.state.mss_personal_tokens=service
     return service
 
-def install_personal_tokens_from_env(app,auth):
-    value=os.getenv("PYWEB_PERSONAL_TOKENS","false").lower()
-    if value not in ("true","false"):
-        raise ValueError("PYWEB_PERSONAL_TOKENS must be true or false")
-    if value=="false":
+def install_personal_tokens_from_env(app,auth,*,environ=None):
+    import json
+    env=os.environ if environ is None else environ
+    def flag(key):
+        value=env.get(key,"false")
+        if not isinstance(value,str) or value.lower() not in ("true","false"):
+            raise ValueError("Invalid "+key)
+        return value.lower()=="true"
+    enabled=flag("PYWEB_PERSONAL_TOKENS")
+    if not enabled:
+        if getattr(app.state,"mss_personal_tokens",None) is not None:
+            raise ValueError("Personal tokens cannot be disabled after installation")
         return None
-    lifecycle=os.getenv("PYWEB_PERSONAL_TOKEN_LIFECYCLE","false").lower()
-    if lifecycle not in ("true","false"):raise ValueError("Invalid personal token lifecycle setting")
-    existing=getattr(app.state,"mss_personal_tokens",None)
-    if existing is not None:
-        if getattr(existing,"_installed_auth",None) is not auth:raise RuntimeError("Personal tokens already installed for a different authentication service")
-        if getattr(existing,"_installed_lifecycle",False)!=(lifecycle=="true"):
-            raise ValueError("Personal token lifecycle cannot change after installation")
-        return existing
-    abilities=[part.strip() for part in os.getenv("PYWEB_PERSONAL_TOKEN_ABILITIES","").split(",")]
-    if not all(abilities) or len(abilities)!=len(set(abilities)):
-        raise ValueError("Configure distinct personal token abilities")
-    policy=os.getenv("PYWEB_PERSONAL_TOKEN_POLICY","")
-    if not re.fullmatch(r"app(?:\.[A-Za-z_][A-Za-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*",policy):
+    lifecycle=flag("PYWEB_PERSONAL_TOKEN_LIFECYCLE")
+    raw=env.get("PYWEB_PERSONAL_TOKEN_ABILITIES","")
+    if not isinstance(raw,str) or len(raw)>8100:raise ValueError("Invalid ability inventory")
+    abilities=[part.strip() for part in raw.split(",")]
+    _distinct_abilities(abilities)
+    policy=env.get("PYWEB_PERSONAL_TOKEN_POLICY","")
+    if not isinstance(policy,str) or not re.fullmatch(r"app(?:\.[A-Za-z_][A-Za-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*",policy):
         raise ValueError("Configure application policy as app.module:function")
+    raw_guards=env.get("PYWEB_PERSONAL_TOKEN_GUARDS","{}")
+    if not isinstance(raw_guards,str) or len(raw_guards)>65536:raise ValueError("Invalid guard registry")
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError("Duplicate guard configuration key")
+            result[key]=value
+        return result
+    try:guards=json.loads(raw_guards,object_pairs_hook=unique)
+    except (ValueError,RecursionError):raise ValueError("Invalid guard registry") from None
+    if not isinstance(guards,dict):raise ValueError("Invalid guard registry")
+    _configuration(abilities,guards)
+    prefix=env.get("PYWEB_PERSONAL_TOKEN_PREFIX","/api")
     module,name=policy.split(":")
     authorize=getattr(import_module(module),name)
-    return install_personal_tokens(app,auth,abilities=abilities,authorize=authorize,lifecycle=lifecycle=="true")
+    return install_personal_tokens(app,auth,abilities=abilities,authorize=authorize,lifecycle=lifecycle,guards=guards,prefix=prefix)
