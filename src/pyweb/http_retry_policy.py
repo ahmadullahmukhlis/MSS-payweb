@@ -79,7 +79,8 @@ class RetryPolicy:
             response.close();wait(delay);spent+=delay
 
     async def execute_async(self, method, send, *, max_wait=30.0,
-                            deadline_seconds=60.0, wait=None, now=None):
+                            deadline_seconds=60.0, wait=None, now=None,
+                            transport_errors=False, jitter=None):
         """Retry replayable async requests; return the final open response.
 
         The caller supplies a fresh request on each invocation of send.
@@ -88,15 +89,27 @@ class RetryPolicy:
         import asyncio
         from datetime import datetime, timezone
         from inspect import isawaitable
-        from .http_retry_after import retry_after
+        from .http_retry_after import _retry_after_uncapped
+        import httpx
 
         if (not isinstance(method, str) or not callable(send)
                 or type(max_wait) not in (int, float) or not isfinite(max_wait)
                 or max_wait < 0 or type(deadline_seconds) not in (int, float)
                 or not isfinite(deadline_seconds) or deadline_seconds <= 0
-                or (wait is not None and not callable(wait))):
+                or (wait is not None and not callable(wait))
+                or type(transport_errors) is not bool
+                or (jitter is not None and not callable(jitter))):
             raise ValueError("Invalid asynchronous retry budget")
         sleeper = asyncio.sleep if wait is None else wait
+        def backoff(attempt):
+            delay = self.delay_for(attempt)
+            if jitter is None:
+                return delay
+            factor = jitter()
+            if type(factor) not in (int, float) or not isfinite(factor) or not 0 <= factor <= 1:
+                raise ValueError("Invalid retry jitter")
+            return delay * factor
+
         spent = 0.0
         loop = asyncio.get_running_loop()
         async with asyncio.timeout(deadline_seconds) as timeout:
@@ -104,11 +117,24 @@ class RetryPolicy:
                 pending = send()
                 if not isawaitable(pending):
                     raise TypeError("Expected asynchronous send")
-                response = await pending
+                try:
+                    response = await pending
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout,
+                        httpx.ReadError, httpx.WriteTimeout, httpx.WriteError, httpx.PoolTimeout, TimeoutError):
+                    # No implicit replay of a potentially committed mutation.
+                    # Callers of this low-level API must provide replayable sends.
+                    if not transport_errors or method.upper() not in self.methods or attempt == self.attempts:
+                        raise
+                    delay = backoff(attempt)
+                    if spent + delay > max_wait or delay >= timeout.when() - loop.time():
+                        raise
+                    await sleeper(delay)
+                    spent += delay
+                    continue
                 try:
                     if not self.retryable(method, response.status_code) or attempt == self.attempts:
                         return response
-                    delay = self.delay_for(attempt)
+                    delay = backoff(attempt)
                     if self.respect_retry_after:
                         headers = response.headers
                         if hasattr(headers, "get_list"):
@@ -122,8 +148,7 @@ class RetryPolicy:
                             return response
                         if values:
                             try:
-                                requested = retry_after(values[0], now=now or datetime.now(timezone.utc),
-                                                        maximum=86400)
+                                requested = _retry_after_uncapped(values[0], now=now or datetime.now(timezone.utc))
                             except (ValueError, TypeError, OverflowError):
                                 return response
                             delay = max(delay, requested)
