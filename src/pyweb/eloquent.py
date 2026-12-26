@@ -1937,3 +1937,43 @@ class EloquentModel(Model):
     def set_query_overlap(cls, right, *fields, session=None):
         from .orm_query_union_records import set_query_overlap
         return set_query_overlap(cls.query(session), right, *fields)
+
+    @classmethod
+    def keyset_attribute(cls):
+        from .orm_keyset_batches import keyset_attribute
+        return keyset_attribute(cls)
+
+    @classmethod
+    def keyset_identity(cls, row):
+        from .orm_keyset_batches import keyset_identity
+        return keyset_identity(cls, row)
+
+    @classmethod
+    def keyset_page(cls, *, size=100, after=None, predicates=(), descending=False, session=None):
+        from .orm_keyset_batches import keyset_page
+        return keyset_page(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending)
+
+    @classmethod
+    def keyset_pages(cls, *, size=100, after=None, predicates=(), descending=False, max_batches=10, session=None):
+        from .orm_keyset_batches import keyset_pages
+        return keyset_pages(cls, _session(session), size=size, after=after, predicates=predicates, descending=descending, max_batches=max_batches)
+
+    @classmethod
+    def keyset_checkpoint(cls, page, *, descending=False):
+        from .orm_keyset_batches import keyset_checkpoint
+        return keyset_checkpoint(cls, page, descending=descending)
+
+    @classmethod
+    def keyset_resume(cls, checkpoint, *, size=100, predicates=(), session=None):
+        from .orm_keyset_batches import keyset_resume
+        return keyset_resume(cls, _session(session), checkpoint, size=size, predicates=predicates)
+
+    @classmethod
+    def keyset_collect(cls, *, maximum=1000, session=None, **options):
+        from .orm_keyset_batches import keyset_collect
+        return keyset_collect(cls, _session(session), maximum=maximum, **options)
+
+    @classmethod
+    def keyset_process(cls, callback, *, session=None, **options):
+        from .orm_keyset_batches import keyset_process
+        return keyset_process(cls, _session(session), callback, **options)
