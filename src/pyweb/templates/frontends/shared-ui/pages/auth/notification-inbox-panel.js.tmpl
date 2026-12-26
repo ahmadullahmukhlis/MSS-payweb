@@ -58,7 +58,7 @@ export function notificationInboxPanel(getToken){
   const selectionStatus=el('p');selectionStatus.setAttribute('role','status');
   const read=action('Mark selected read',()=>mutate('/read',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at===null).map(row=>row.notification_id)));
   const unread=action('Mark selected unread',()=>mutate('/unread',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at!==null).map(row=>row.notification_id)));
-  const remove=action('Remove read-state records',()=>{if(window.confirm('Remove selected read-state records? Notification content is not deleted.'))mutate('/delete-read',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at!==null).map(row=>row.notification_id),true);});
+  const remove=action('Remove read notifications',()=>{if(window.confirm('Permanently remove selected read records? Any associated stored notification content will also be deleted.'))mutate('/delete-read',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at!==null).map(row=>row.notification_id),true);});
   const sync=()=>{selectionStatus.textContent=selected.size+' selected';selectAll.disabled=selected.size===page.data.length;clear.disabled=!selected.size;read.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at===null);unread.disabled=remove.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at!==null);};
   for(const row of page.data){
    const item=el('li'),input=el('input');input.type='checkbox';input.value=row.notification_id;checkboxes.push(input);input.setAttribute('aria-label','Select notification '+row.notification_id);
