@@ -81,3 +81,36 @@ def test_backup_ignore_failure_preserves_legacy_source(tmp_path):
     with pytest.raises(ValueError,match="size limit"):
         migrate_legacy_backups(tmp_path,apply=True)
     assert (source/"main.py").read_bytes()==b"original"
+
+
+def test_migration_rolls_back_earlier_moves(tmp_path,monkeypatch):
+    from pathlib import Path
+    first=tmp_path/"backend-backup-first"
+    second=tmp_path/"frontend-backup-second"
+    for path in (first,second):
+        path.mkdir()
+        (path/"data").write_bytes(path.name.encode())
+    original=Path.rename
+    def fail(path,target):
+        if path==second:raise OSError("injected migration failure")
+        return original(path,target)
+    monkeypatch.setattr(Path,"rename",fail)
+    with pytest.raises(OSError,match="injected migration failure"):
+        migrate_legacy_backups(tmp_path,apply=True)
+    for path in (first,second):
+        assert (path/"data").read_bytes()==path.name.encode()
+
+def test_migration_preflight_prevents_partial_moves(tmp_path,monkeypatch):
+    import pyweb.upgrade_backups as backups
+    first=tmp_path/"backend-backup-first"
+    second=tmp_path/"frontend-backup-second"
+    first.mkdir()
+    second.mkdir()
+    original=backups.backup_directory
+    def fail(root,kind,*,create=False):
+        if kind=="frontend" and create:raise OSError("destination unavailable")
+        return original(root,kind,create=create)
+    monkeypatch.setattr(backups,"backup_directory",fail)
+    with pytest.raises(OSError,match="destination unavailable"):
+        migrate_legacy_backups(tmp_path,apply=True)
+    assert first.is_dir() and second.is_dir()
