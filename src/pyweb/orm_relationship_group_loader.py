@@ -1,12 +1,17 @@
 from collections.abc import Mapping
-def group_related(rows, parent_keys, *, foreign_key, maximum=100000):
+def group_related(rows, parent_keys, *, foreign_key, maximum=100000, max_parents=10000):
     if not isinstance(foreign_key,str) or not foreign_key or type(maximum) is not int or maximum<1: raise ValueError("Invalid loader options")
-    groups={key:[] for key in parent_keys}
+    from itertools import islice
+    from copy import deepcopy
+    if isinstance(parent_keys,(str,bytes)) or type(max_parents) is not int or not 1<=max_parents<=100000:raise ValueError("Invalid parent inventory")
+    keys=tuple(islice(parent_keys,max_parents+1))
+    if len(keys)>max_parents or any(key is None for key in keys):raise ValueError("Invalid parent inventory")
+    groups={key:[] for key in keys}
     for i,row in enumerate(rows):
         if i>=maximum: raise ValueError("Row limit exceeded")
         if not isinstance(row,Mapping) or foreign_key not in row: raise ValueError("Missing relationship key")
         key=row[foreign_key]
-        if key in groups: groups[key].append(dict(row))
+        if key in groups: groups[key].append(deepcopy(dict(row)))
     return {key:tuple(items) for key,items in groups.items()}
 
 def related_counts(rows,parent_keys,*,foreign_key,maximum=100000):
