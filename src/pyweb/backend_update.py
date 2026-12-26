@@ -1,7 +1,7 @@
 """Upgrade recognized generated applications without replacing custom migrations."""
 import ast
 from pathlib import Path
-from tempfile import mkdtemp
+from .upgrade_backups import create_backup, complete_backup
 from shutil import copy2
 
 ANCHOR = "app.include_router(auth.router,prefix='/api')"
@@ -144,7 +144,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     result = {"changed": changed, "backup": None}
     if not apply or not changed:
         return result
-    backup = Path(mkdtemp(prefix="backend-backup-", dir=root))
+    backup = create_backup(root,"backend")
     copy2(main, backup / "main.py")
     created = []
     try:
@@ -155,6 +155,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
                 stream.write(migration[1])
         if updated is not None:
             main.write_text(updated, encoding="utf-8")
+        complete_backup(backup)
     except BaseException:
         if updated is not None:
             copy2(backup / "main.py", main)
