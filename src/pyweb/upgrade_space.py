@@ -65,7 +65,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if not existing.is_dir():raise ValueError("Invalid upgrade storage directory")
         device=existing.stat().st_dev
         if device not in requirements:
-            requirements[device]={"path":existing,"bytes":0,"allocation_unit":_allocation_unit(existing),"breakdown":{"backup_bytes":0,"replacement_bytes":0,"metadata_bytes":0}}
+            unit=_allocation_unit(existing)
+            if type(unit) is not int or unit<=0:raise ValueError("Invalid filesystem allocation unit")
+            requirements[device]={"path":existing,"bytes":0,"allocation_unit":unit,"breakdown":{"backup_bytes":0,"replacement_bytes":0,"metadata_bytes":0}}
         entry=requirements[device]
         unit=entry["allocation_unit"]
         rounded=((amount+unit-1)//unit)*unit
@@ -119,6 +121,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
+        if type(free) is not int or free<0:raise ValueError("Invalid filesystem available capacity")
         needed=entry["bytes"]+reserve
         if free<needed:
             breakdown=", ".join(f"{key}={value}" for key,value in entry["breakdown"].items())
