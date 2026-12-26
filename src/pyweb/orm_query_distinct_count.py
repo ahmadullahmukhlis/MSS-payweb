@@ -81,3 +81,19 @@ def distinct_authorized_frequencies(query,fields,*,actor,authorize,**options):
     names=distinct_fields(query,fields)
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n) is not True for n in names): raise PermissionError("Distinct projection denied")
     return distinct_frequencies(query,names,**options)
+
+
+def distinct_frequency_coverage(query,fields,*,include_null=False):
+    """Summarize distinct groups and duplicates without transferring raw values."""
+    from sqlalchemy import case
+    statement,_=distinct_frequency_statement(query,fields,include_null=include_null)
+    sub=statement.subquery()
+    count=list(sub.c)[-1]
+    report=select(func.count().label("groups"),
+                  func.coalesce(func.sum(count),0).label("rows"),
+                  func.count(case((count==1,1))).label("singleton_groups"),
+                  func.count(case((count>1,1))).label("duplicate_groups"),
+                  func.coalesce(func.sum(case((count>1,count-1),else_=0)),0).label("duplicate_rows"))
+    result=query.session.execute(report)
+    try:return dict(result.mappings().one())
+    finally:result.close()
