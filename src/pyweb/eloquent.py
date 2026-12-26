@@ -2055,3 +2055,28 @@ class EloquentModel(Model):
         if name not in state.mapper.relationships:
             raise ValueError("Unknown relationship")
         return name not in state.unloaded
+
+    @classmethod
+    def retry_transaction(cls, db, operation, *, attempts=3, delay=0.05):
+        from .orm_transaction_retry import transact
+        return transact(db, lambda session: cls._invoke_retry_operation(session, operation), attempts=attempts, delay=delay)
+
+    @classmethod
+    def _invoke_retry_operation(cls, session, operation):
+        from .orm_tools import sync_call
+        return sync_call(operation, cls, session)
+
+    @classmethod
+    def retry_transaction_observed(cls, db, operation, policy, *, observe):
+        from .orm_transaction_retry import transact_observed
+        return transact_observed(db, lambda session: cls._invoke_retry_operation(session, operation), policy, observe=observe)
+
+    @classmethod
+    def retry_transaction_policy(cls, *, attempts=3, delay=0.05, cap=5):
+        from .orm_transaction_retry import retry_policy
+        return retry_policy(attempts=attempts, delay=delay, cap=cap)
+
+    @classmethod
+    def retry_transaction_budget(cls, policy):
+        from .orm_transaction_retry import retry_budget_seconds
+        return retry_budget_seconds(policy)
