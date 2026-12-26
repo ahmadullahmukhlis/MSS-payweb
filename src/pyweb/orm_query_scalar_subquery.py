@@ -65,3 +65,15 @@ def scalar_require_one(query,field):
         if len(rows)!=1: raise LookupError("Expected exactly one row")
         return rows[0][0]
     finally: result.close()
+
+
+def scalar_optional_one(query,field,*,default=None):
+    """Return the sole value or default for no rows; reject multiple rows."""
+    if field not in scalar_visible_fields(query):raise PermissionError("Projection denied")
+    stmt=query._select().with_only_columns(getattr(query.model,field),maintain_column_froms=True)
+    result=query.session.execute(stmt)
+    try:
+        rows=result.fetchmany(2)
+        if len(rows)>1:raise LookupError("Expected at most one row")
+        return rows[0][0] if rows else default
+    finally:result.close()
