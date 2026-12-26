@@ -187,3 +187,21 @@ def lease_remaining_report(store,keys,now):
     rows=store._keys(keys,now);now=now.astimezone(timezone.utc)
     with store._lock:
         return {k:max(timedelta(0),store._leases[k].expires_at-now) if k in store._leases else timedelta(0) for k in rows}
+
+
+def lease_extend_many(store,tokens,now,ttl):
+    """Extend live leases to at least now + TTL, preserving longer deadlines."""
+    if not isinstance(tokens,dict) or not 1<=len(tokens)<=1000 or any(not isinstance(v,str) or not v for v in tokens.values()):
+        raise ValueError("Invalid tokens")
+    keys=store._keys(list(tokens),now)
+    if not isinstance(ttl,timedelta) or ttl<=timedelta(0):
+        raise ValueError("Invalid lease duration")
+    now=now.astimezone(timezone.utc)
+    deadline=now+ttl
+    tokens=dict(tokens)
+    with store._lock:
+        if any(k not in store._leases or store._leases[k].token!=tokens[k] or store._leases[k].expires_at<=now for k in keys):
+            return None
+        rows={k:Lease(tokens[k],max(deadline,store._leases[k].expires_at)) for k in keys}
+        store._leases.update(rows)
+        return rows
