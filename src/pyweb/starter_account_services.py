@@ -13,8 +13,9 @@ class AccountServices:
     security:bool=False
     discovery:bool=False
     browser_sessions:bool=False
+    direct_permissions:bool=False
     def __post_init__(self):
-        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions)):
+        if any(type(v) is not bool for v in (self.access,self.security,self.discovery,self.browser_sessions,self.direct_permissions)):
             raise ValueError("Invalid account service flags")
     @classmethod
     def from_env(cls,environ=None):
@@ -24,7 +25,7 @@ class AccountServices:
             if not isinstance(value,str) or value.lower() not in ("true","false"):
                 raise ValueError("Invalid "+name+" setting")
             return value.lower()=="true"
-        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"))
+        return cls(flag("PYWEB_ACCOUNT_ACCESS"),flag("PYWEB_ACCOUNT_SECURITY"),flag("PYWEB_ACCOUNT_DISCOVERY"),flag("PYWEB_BROWSER_SESSION_INVENTORY"),flag("PYWEB_DIRECT_PERMISSIONS"))
 
 def installed_capabilities(app):
     state=app.state
@@ -37,6 +38,7 @@ def installed_capabilities(app):
         "personal_tokens":getattr(state,"mss_personal_access",None) is not None,
         "account_deletion":bool(getattr(state,"mss_account_deletion_installed",False)),
         "browser_sessions":bool(getattr(state,"mss_browser_session_inventory",False)),
+        "direct_permissions":getattr(state,"mss_direct_permissions",None) is not None,
         "passkeys":getattr(state,"mss_passkeys",None) is not None,
         "passkey_management":bool(getattr(state,"mss_passkey_management_installed",False)),
     }
@@ -52,8 +54,11 @@ def install_starter_account_services(app,auth,*,settings=None,prefix="/api"):
     if settings.browser_sessions:
         from .browser_session_install import install_browser_sessions_from_env
         install_browser_sessions_from_env(app,auth,enabled=True,prefix=prefix)
-    if settings.access:
-        install_authorization(app,auth,prefix=prefix)
+    if settings.access or settings.direct_permissions:
+        install_authorization(app,auth,prefix=prefix,direct=settings.direct_permissions)
+    if settings.direct_permissions:
+        from .direct_permission_api import install_direct_permissions
+        install_direct_permissions(app,auth,prefix=prefix)
     if settings.security:
         install_account_security(app,auth,prefix=prefix)
     if settings.discovery and not getattr(app.state,"mss_account_discovery_installed",False):

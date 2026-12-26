@@ -2,7 +2,9 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, func
+from sqlalchemy import select, func, union
+from .direct_authorization import DirectAuthorization, UserPermission
+from .fortify import AccountRoute
 from .authorization import Authorization, Role, Permission, RoleGrant, UserRole
 from .auth import User
 from .orm_tools import sync_call
@@ -21,7 +23,7 @@ def authorization_inventory_router(service, current_user, authorize):
     """authorize(principal, action, target) must explicitly return True."""
     if not isinstance(service, Authorization) or not callable(current_user) or not callable(authorize):
         raise TypeError("Authorization service, identity resolver and explicit policy required")
-    router = APIRouter(prefix="/account/authorization", tags=["authorization"])
+    router = APIRouter(prefix="/account/authorization", tags=["authorization"],route_class=AccountRoute)
     safe = {"Cache-Control": "private, no-store"}
 
     def permit(response, user, action, target=None):
@@ -79,6 +81,9 @@ def authorization_inventory_router(service, current_user, authorize):
         with service.db.transaction() as s:
             existing(s, Permission, permission)
             stmt = select(UserRole.user_id).join(RoleGrant, RoleGrant.role == UserRole.role).where(RoleGrant.permission == permission).distinct()
+            if isinstance(service,DirectAuthorization):
+                owners=union(stmt,select(UserPermission.user_id).where(UserPermission.permission==permission)).subquery()
+                return page(s,select(owners.c.user_id),owners.c.user_id,after,limit)
             return page(s, stmt, UserRole.user_id, after, limit)
 
     @router.get("/users/{uid}/roles")
@@ -94,6 +99,9 @@ def authorization_inventory_router(service, current_user, authorize):
         with service.db.transaction() as s:
             existing(s, User, uid)
             stmt = select(RoleGrant.permission).join(UserRole, UserRole.role == RoleGrant.role).where(UserRole.user_id == uid).distinct()
+            if isinstance(service,DirectAuthorization):
+                effective=service._effective(uid)
+                return page(s,select(effective.c.permission),effective.c.permission,after,limit)
             return page(s, stmt, RoleGrant.permission, after, limit)
 
     @router.get("/users/{uid}/permissions/{permission}/sources")
@@ -103,7 +111,10 @@ def authorization_inventory_router(service, current_user, authorize):
             existing(s, User, uid)
             existing(s, Permission, permission)
             stmt = select(UserRole.role).join(RoleGrant, RoleGrant.role == UserRole.role).where(UserRole.user_id == uid, RoleGrant.permission == permission)
-            return page(s, stmt, UserRole.role, after, limit)
+            result=page(s, stmt, UserRole.role, after, limit)
+            if isinstance(service,DirectAuthorization):
+                result["direct"]=s.get(UserPermission,(uid,permission)) is not None
+            return result
 
     @router.post("/users/{uid}/decisions")
     def decisions(uid: Uid, data: Decisions, response: Response, user=Depends(current_user)):
@@ -112,7 +123,11 @@ def authorization_inventory_router(service, current_user, authorize):
             raise HTTPException(422, "Duplicate permissions", headers=safe)
         with service.db.transaction() as s:
             existing(s, User, uid)
-            granted = set(s.scalars(select(RoleGrant.permission).join(UserRole, UserRole.role == RoleGrant.role).where(UserRole.user_id == uid, RoleGrant.permission.in_(data.permissions)).distinct()))
+            if isinstance(service,DirectAuthorization):
+                effective=service._effective(uid)
+                granted=set(s.scalars(select(effective.c.permission).where(effective.c.permission.in_(data.permissions))))
+            else:
+                granted = set(s.scalars(select(RoleGrant.permission).join(UserRole, UserRole.role == RoleGrant.role).where(UserRole.user_id == uid, RoleGrant.permission.in_(data.permissions)).distinct()))
         return {"decisions": {p: p in granted for p in data.permissions}}
 
     return router
