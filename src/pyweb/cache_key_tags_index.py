@@ -142,3 +142,19 @@ class TagIndex:
 
     def clone(self):
         return TagIndex().restore(self.snapshot())
+
+
+    def compare_and_assign_many(self,expected,updates):
+        """Validate the complete batch before comparing or changing memberships."""
+        if not isinstance(expected,dict) or not isinstance(updates,dict) or not 1<=len(expected)<=1000 or expected.keys()!=updates.keys():
+            raise ValueError("Invalid comparison batch")
+        old=TagIndex()
+        new=TagIndex()
+        for key in expected:
+            old.assign(key,expected[key])
+            new.assign(key,updates[key])
+        with self._lock:
+            if any(self.tags(key)!=old.tags(key) for key in expected):
+                return False
+            for key in expected:self.assign(key,new.tags(key))
+            return True
