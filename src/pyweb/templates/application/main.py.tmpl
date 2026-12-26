@@ -62,6 +62,9 @@ from pyweb.fortify_install import install_fortify, delivery_from_env
 install_fortify(app,auth,deliver=delivery_from_env())
 from pyweb.jetstream_install import install_jetstream_from_env
 install_jetstream_from_env(app,auth)
+if os.getenv('PYWEB_PROFILE_PHOTOS','false').lower()=='true':
+    from pyweb.profile_photos import install_profile_photos
+    install_profile_photos(app,auth)
 from pyweb.team_install import install_teams_from_env
 install_teams_from_env(app,auth)
 providers={}

@@ -1,0 +1,31 @@
+import {el,action} from '../../core/dom.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+import '../../components/reference-controls.js';
+export function profilePhoto(getToken){
+ const host=el('section');host.className='mss-profile-photo-settings';
+ const title=el('h3','Profile photo'),preview=el('img'),status=el('p');status.setAttribute('role','status');
+ preview.alt='Current profile photo';preview.width=96;preview.height=96;preview.hidden=true;
+ const cropper=el('mss-profile-image');let url=null,epoch=0,busy=false;
+ const call=(method,path='',blob)=>{const token=getToken();const headers=requestHeaders(undefined,token);if(method!=='GET'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));if(blob)headers.set('Content-Type',blob.type);return fetch('/api/account/photo'+path,{method,headers,body:blob,cache:'no-store',redirect:'error'});};
+ function clear(){if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;}
+ async function load(){
+  const generation=++epoch;
+  try{
+   const result=await unwrapResponse(await call('GET','/status'));
+   if(generation!==epoch||!host.isConnected)return;
+   clear();remove.disabled=!result.present;
+   if(result.present){const response=await call('GET');if(!response.ok)throw Error('Unable to retrieve profile photo');const blob=await response.blob();if(generation!==epoch||!host.isConnected)return;url=URL.createObjectURL(blob);preview.src=url;preview.hidden=false;}
+   status.textContent=result.present?'Profile photo saved':'No profile photo';
+  }catch(error){if(generation===epoch){status.textContent=error.status===404?'Profile photos are not enabled':error.message;remove.disabled=true;}}
+ }
+ async function mutate(fn){
+  if(busy||!host.isConnected)return;busy=true;remove.disabled=true;status.textContent='Saving…';
+  try{await fn();await load();}catch(error){status.textContent=error.message;remove.disabled=preview.hidden;}finally{busy=false;}
+ }
+ const remove=action('Remove photo',()=>{if(window.confirm('Remove your profile photo?'))mutate(async()=>{await unwrapResponse(await call('DELETE'));});});remove.disabled=true;
+ cropper.addEventListener('mss-image',event=>{const blob=event.detail;if(!(blob instanceof Blob))return;mutate(async()=>{await unwrapResponse(await call('PUT','',blob));});});
+ host.append(title,preview,cropper,remove,status);
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;clear();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
