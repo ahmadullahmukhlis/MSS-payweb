@@ -3,16 +3,25 @@ from .database import Model,SoftDeletes
 from .orm_tools import global_predicates,column,predicate
 
 class AsyncQuery:
-    def __init__(self,model,session,statement=None):
+    def __init__(self,model,session,statement=None,*,include_deleted=False):
         if not isinstance(model,type) or not issubclass(model,Model):raise TypeError("Expected model")
+        if type(include_deleted) is not bool:raise ValueError('Invalid deletion scope')
+        self.include_deleted=include_deleted
         self.model=model
         self.session=session
         self.statement=select(model) if statement is None else statement
     def _new(self,stmt):
-        return AsyncQuery(self.model,self.session,stmt)
+        return AsyncQuery(self.model,self.session,stmt,include_deleted=self.include_deleted)
+
+    def with_trashed(self):
+        if not issubclass(self.model,SoftDeletes):raise ValueError('Soft-deletable model required')
+        return AsyncQuery(self.model,self.session,self.statement,include_deleted=True)
+
+    def only_trashed(self):
+        return self.with_trashed().where(self.model.deleted_at.is_not(None))
     def _scoped(self):
         stmt=self.statement.where(*global_predicates(self.model,self.session.sync_session))
-        if issubclass(self.model,SoftDeletes):stmt=stmt.where(self.model.deleted_at.is_(None))
+        if issubclass(self.model,SoftDeletes) and not self.include_deleted:stmt=stmt.where(self.model.deleted_at.is_(None))
         return stmt
     def where(self,*conditions):
         return self._new(self.statement.where(*(predicate(c) for c in conditions)))
