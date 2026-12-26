@@ -109,3 +109,23 @@ def test_listing_does_not_follow_redirected_completion_marker(tmp_path,monkeypat
     monkeypatch.setattr(backups,"_redirected",lambda path:path==marker or original(path))
     assert backups.list_backups(tmp_path,"backend")[0]["completed"] is False
     assert backups.prune_backups(tmp_path,kind="backend",apply=True)==[]
+
+
+def test_manifest_rejects_unknown_envelope_field(tmp_path):
+    import json
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    (backup/".mss-manifest.json").write_text(json.dumps({"version":1,"files":{},"unknown":True}))
+    with pytest.raises(ValueError,match="manifest"):
+        verify_backup(tmp_path,"backend",backup.name)
+
+def test_manifest_uses_bounded_binary_read(tmp_path,monkeypatch):
+    from pathlib import Path
+    backup=create_backup(tmp_path,"backend")
+    complete_backup(backup)
+    original=Path.read_text
+    def reject(path,*args,**kwargs):
+        if path==backup/".mss-manifest.json":raise AssertionError("Unbounded manifest read")
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(Path,"read_text",reject)
+    assert verify_backup(tmp_path,"backend",backup.name)["status"]=="verified"
