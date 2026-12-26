@@ -1,0 +1,84 @@
+import {el,action} from '../../core/dom.js';
+import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
+const base='/api/account/notification-preferences',namePattern=/^[A-Za-z0-9_.:-]{1,80}$/,versionPattern=/^[a-f0-9]{64}$/;
+function names(value,limit=1000){
+ if(!Array.isArray(value)||value.length>limit||value.some(v=>typeof v!=='string'||!namePattern.test(v))||new Set(value).size!==value.length)throw Error('Invalid preference catalog');
+ return value;
+}
+function document(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid preferences');
+ return {enabled:names(value.enabled),muted_topics:names(value.muted_topics)};
+}
+export function validatePreferenceSnapshot(value){
+ if(!value||typeof value.version!=='string'||!versionPattern.test(value.version))throw Error('Invalid preference version');
+ const preferences=document(value.preferences),effective=document(value.effective);
+ if(effective.enabled.some(name=>!preferences.enabled.includes(name))||preferences.muted_topics.some(name=>!effective.muted_topics.includes(name)))throw Error('Inconsistent effective preferences');
+ return {version:value.version,preferences,effective,channels:names(value.channels,100),topics:names(value.topics,100)};
+}
+export function preferenceChanges(snapshot,channels,topics){
+ const patch={channels:Object.create(null),topics:Object.create(null)};
+ for(const [name,value] of Object.entries(channels)){
+  if(!snapshot.channels.includes(name)||typeof value!=='boolean')throw Error('Invalid channel change');
+  if(value!==snapshot.preferences.enabled.includes(name))patch.channels[name]=value;
+ }
+ for(const [name,value] of Object.entries(topics)){
+  if(!snapshot.topics.includes(name)||typeof value!=='boolean')throw Error('Invalid topic change');
+  if(value!==snapshot.preferences.muted_topics.includes(name))patch.topics[name]=value;
+ }
+ return patch;
+}
+export function validatePreferencePreview(value,snapshot){
+ if(!value||value.before!==snapshot.version||typeof value.after!=='string'||!versionPattern.test(value.after))throw Error('Preferences changed. Reload before saving.');
+ const changes=value.changes;
+ if(!changes||typeof changes!=='object')throw Error('Invalid preference preview');
+ return {before:value.before,after:value.after,changes:Object.fromEntries(['enabled','disabled','muted','unmuted'].map(key=>[key,names(changes[key],100)])),effective:document(value.effective)};
+}
+export function notificationPreferencesPanel(getToken){
+ const host=el('section'),status=el('p'),body=el('div');
+ host.className='mss-settings-card';status.setAttribute('role','status');host.append(el('h3','Notification preferences'),status,body);
+ let epoch=0,controller=null,busy=false;
+ function lock(value){busy=value;body.inert=value;host.setAttribute('aria-busy',String(value));}
+ async function call(path,token,signal,data){
+  if(!token||getToken()!==token)throw Error('Account changed');
+  return unwrapResponse(await fetch(base+path,{method:data===undefined?'GET':'POST',headers:requestHeaders(data,token),body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+ }
+ const live=(id,token)=>id===epoch&&host.isConnected&&getToken()===token;
+ async function load(){
+  const id=++epoch,token=getToken();controller?.abort();controller=new AbortController();lock(true);
+  try{const result=validatePreferenceSnapshot(await call('',token,controller.signal));if(live(id,token)){render(result);status.textContent='';}}
+  catch(error){if(live(id,token)){status.textContent=error.status===404?'Notification preferences API is not enabled.':error.message;body.replaceChildren(action('Retry',load));}}
+  finally{if(id===epoch)lock(false);}
+ }
+ function render(snapshot){
+  const channelInputs=new Map(),topicInputs=new Map(),editor=el('div');
+  function field(name,checked,group,description){
+   const label=el('label'),input=el('input');input.type='checkbox';input.checked=checked;group.set(name,input);
+   label.append(input,el('span',name+' — '+description));editor.append(label);
+  }
+  editor.append(el('h4','Delivery channels'));
+  for(const name of snapshot.channels)field(name,snapshot.preferences.enabled.includes(name),channelInputs,snapshot.effective.enabled.includes(name)?'Currently delivered':'Not currently delivered');
+  editor.append(el('h4','Muted topics'));
+  for(const name of snapshot.topics)field(name,snapshot.preferences.muted_topics.includes(name),topicInputs,snapshot.effective.muted_topics.includes(name)?'Currently muted':'Not currently muted');
+  const values=group=>Object.fromEntries([...group].map(([name,input])=>[name,input.checked]));
+  const save=action('Review changes',async()=>{
+   if(busy)return;
+   const patch=preferenceChanges(snapshot,values(channelInputs),values(topicInputs));
+   if(!Object.keys(patch.channels).length&&!Object.keys(patch.topics).length){status.textContent='No changes to save.';return;}
+   const id=epoch,token=getToken();lock(true);
+   try{
+    const preview=validatePreferencePreview(await call('/preview',token,controller.signal,patch),snapshot);
+    if(!live(id,token))return;
+    const summary=Object.entries(preview.changes).filter(([,v])=>v.length).map(([k,v])=>k+': '+v.join(', ')).join('\n');
+    if(!window.confirm('Apply notification preference changes?\n'+summary))return;
+    const updated=validatePreferenceSnapshot(await call('/update',token,controller.signal,{...patch,expected:preview.before,confirmed:true}));
+    if(live(id,token)){render(updated);status.textContent='Notification preferences saved.';}
+   }catch(error){
+    if(live(id,token)){if(error.status===409||error.message.startsWith('Preferences changed')){await load();if(host.isConnected&&getToken()===token)status.textContent='Preferences changed. Review and retry.';}else status.textContent=error.message;}
+   }finally{if(id===epoch)lock(false);}
+  });
+  body.replaceChildren(el('p','Application delivery policies may restrict your selections.'),editor,save,action('Refresh',load));
+ }
+ const observer=new MutationObserver(()=>{if(!host.isConnected){epoch++;controller?.abort();observer.disconnect();}});
+ queueMicrotask(()=>{if(host.isConnected){observer.observe(document.body,{childList:true,subtree:true});load();}});
+ return host;
+}
