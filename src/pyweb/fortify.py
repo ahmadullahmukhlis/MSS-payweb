@@ -28,10 +28,14 @@ class Change(Confirm):
     new_password:str=Field(min_length=12,max_length=256)
     password_confirmation:str=Field(min_length=12,max_length=256)
 
-def fortify_router(auth,deliver,*,limiter,account_limiter=None):
+def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     """deliver(email,purpose,token) must securely enqueue mail, never log tokens."""
     router=APIRouter(prefix="/account",tags=["account"])
     db=auth.db
+    from .recent_auth import RecentAuthentication
+    recent=RecentAuthentication(auth) if recent is None else recent
+    auth.recent_auth=recent
+    auth.recent_user=recent.dependency()
     account_limiter=limiter if account_limiter is None else account_limiter
     def allowed_reset(email):
         key=hashlib.sha256(email.casefold().encode()).hexdigest()
@@ -53,6 +57,19 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None):
         if not user or not valid or not auth.accounts.check_mfa(session,uid,data.otp,data.recovery_code):
             raise HTTPException(401,"Invalid credentials or verification code")
         return user
+    @router.post("/password/confirm",dependencies=[Depends(limited)])
+    def confirm_password(data:Confirm,request:Request,response:Response,user=Depends(auth.current_user)):
+        no_cache(response)
+        if account_limiter.allow("account:confirm:"+str(user["id"])) is not True:
+            raise HTTPException(429,"Too many attempts")
+        with db.transaction() as session:
+            account=confirm(session,user["id"],data)
+            proof=recent.issue(request,account)
+        return {"confirmation_token":proof,"expires_in":recent.ttl}
+    @router.get("/password/confirmation")
+    def confirmation_status(request:Request,response:Response,user=Depends(auth.current_user)):
+        no_cache(response)
+        return recent.status(request,user)
     @router.post("/password/forgot",status_code=202,dependencies=[Depends(limited)])
     def forgot(data:Email,response:Response):
         no_cache(response)
