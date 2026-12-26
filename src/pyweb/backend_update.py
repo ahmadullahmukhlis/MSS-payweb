@@ -105,8 +105,8 @@ def _team_migration_plan(root):
 
 
 @serialize_apply
-def update_backend(root, *, apply=False, account_services=False, teams=False, profile_photos=False, personal_tokens=False):
-    if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens)):
+def update_backend(root, *, apply=False, account_services=False, teams=False, profile_photos=False, personal_tokens=False, estimate_space=False):
+    if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens,estimate_space)):
         raise ValueError("Invalid upgrade policy")
     root = Path(root).resolve(strict=True)
     main = root / "main.py"
@@ -147,12 +147,12 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     for migration in migrations:
         changed.append(migration[0].relative_to(root).as_posix())
     result = {"changed": changed, "backup": None}
-    if not apply or not changed:
-        return result
-    keep = retention_policy()
+    if not changed:return result
     planned=dict(migrations)
     if updated is not None:planned[main]=updated.encode("utf-8")
-    check_upgrade_space(root,"backend",planned,extra_backups=(main,))
+    if apply or estimate_space:result["disk_space"]=check_upgrade_space(root,"backend",planned,extra_backups=(main,))
+    if not apply:return result
+    keep = retention_policy()
     backup = create_backup(root,"backend")
     if main.read_bytes()!=original_bytes:raise ValueError("main.py changed during upgrade planning")
     copy2(main, backup / "main.py")
