@@ -7,15 +7,9 @@ def ndjson_limits(*,max_line=65536,max_records=10000,max_total=16777216):
     return max_line,max_records,max_total
 
 def ndjson_decode(raw,*,max_line=65536):
-    if type(raw) is not bytes or not 1<=len(raw)<=max_line:raise ValueError('Invalid NDJSON record')
-    def pairs(items):
-        result={}
-        for key,value in items:
-            if key in result:raise ValueError('Duplicate JSON key')
-            result[key]=value
-        return result
-    def invalid(value):raise ValueError('Non-finite JSON value')
-    value=json.loads(raw.decode('utf-8'),object_pairs_hook=pairs,parse_constant=invalid)
+    if type(max_line) is not int or not 1<=max_line<=1048576 or type(raw) is not bytes or not 1<=len(raw)<=max_line:raise ValueError('Invalid NDJSON record')
+    from .http_json_body_strict import decode_strict_json
+    value=decode_strict_json(raw,max_bytes=max_line)
     if not isinstance(value,dict):raise ValueError('Expected JSON object')
     return value
 
