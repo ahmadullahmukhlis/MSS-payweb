@@ -1379,6 +1379,18 @@ class EloquentModel(Model):
         return window_lead(cls.query(session), value_field=value_field, **options)
 
     @classmethod
+    def window_moving_sum(cls, *, fields, order_by, value_field, preceding=2, partition_by=(), descending=False, max_rows=1000, session=None):
+        """Compute bounded moving sums within the selected model scope."""
+        from .orm_query_window_ranking import window_records
+        return window_records(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, kind="moving_sum", value_field=value_field, preceding=preceding, descending=descending, max_rows=max_rows)
+
+    @classmethod
+    def window_moving_average(cls, *, fields, order_by, value_field, preceding=2, partition_by=(), descending=False, max_rows=1000, session=None):
+        """Compute bounded moving averages within the selected model scope."""
+        from .orm_query_window_ranking import window_records
+        return window_records(cls.query(session), fields=fields, order_by=order_by, partition_by=partition_by, kind="moving_avg", value_field=value_field, preceding=preceding, descending=descending, max_rows=max_rows)
+
+    @classmethod
     def window_top_n(cls, *, n, max_rows=1000, session=None, **options):
         from .orm_query_window_ranking import window_top_n
         return window_top_n(cls.query(session), n=n, max_rows=max_rows, **options)
