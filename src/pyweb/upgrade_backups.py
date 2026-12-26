@@ -133,3 +133,81 @@ def configure_editor_exclusions(root,*,apply=False):
         finally:
             if temp is not None:temp.unlink(missing_ok=True)
     return changed
+
+
+def restore_backup(root,kind,name,*,apply=False):
+    """Restore saved files only, never remove files or reverse database migrations."""
+    import ast
+    from shutil import copy2
+    from tempfile import NamedTemporaryFile
+    if type(apply) is not bool:raise ValueError("Invalid restore mode")
+    root=Path(root).resolve(strict=True)
+    directory=backup_directory(root,kind)
+    if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
+        raise ValueError("Specify a managed backup name")
+    snapshot=directory/name
+    marker=snapshot/".mss-complete"
+    if snapshot.is_symlink() or not snapshot.is_dir() or marker.is_symlink() or not marker.is_file():
+        raise ValueError("Only completed managed backups can be restored")
+    if kind=="frontend":
+        from .template_loader import template_files
+        allowed=set(template_files("frontends","shared-ui"))-{"mss-reference-logo.b64"}
+        allowed.add("mss-logo.png")
+        allowed.update(("angular.json","src/app.ts","src/index.html"))
+        if not (root/"frontend"/"package.json").is_file():raise ValueError("Expected generated frontend")
+    else:
+        allowed={"main.py"}
+    def checked(path,base):
+        for part in (path,*path.parents):
+            if part==base:break
+            if part.is_symlink():raise ValueError("Refusing symlinked restore path")
+        if not path.resolve().is_relative_to(base.resolve()):raise ValueError("Restore path escapes project")
+        if path.exists() and not path.is_file():raise ValueError("Expected regular restore file")
+    plan=[]
+    for source in sorted(snapshot.rglob("*")):
+        if source.is_symlink():raise ValueError("Refusing symlinked snapshot content")
+        if source.is_dir():continue
+        name=source.relative_to(snapshot).as_posix()
+        if name==".mss-complete":continue
+        if name not in allowed:raise ValueError("Unexpected snapshot file: "+name)
+        if kind=="backend":
+            destination=root/name
+            ast.parse(source.read_bytes())
+        elif name in ("angular.json","src/app.ts","src/index.html"):
+            destination=root/"frontend"/name
+        else:
+            destination=root/"frontend"/"public"/name
+        checked(source,snapshot)
+        checked(destination,root)
+        # Restore is deliberately non-destructive; missing targets need manual review.
+        if not destination.is_file():raise ValueError("Missing live file: "+name)
+        if source.read_bytes()!=destination.read_bytes():plan.append((name,source,destination))
+    result={"changed":[name for name,_,_ in plan],"backup":None}
+    if not apply or not plan:return result
+    safety=create_backup(root,kind)
+    result["backup"]=str(safety)
+    for name,source,destination in plan:
+        saved=safety/name
+        saved.parent.mkdir(parents=True,exist_ok=True)
+        copy2(destination,saved)
+    complete_backup(safety)
+    def replace(source,destination):
+        checked(destination,root)
+        temp=None
+        try:
+            with NamedTemporaryFile(dir=destination.parent,delete=False) as stream:temp=Path(stream.name)
+            copy2(source,temp)
+            temp.replace(destination)
+        finally:
+            if temp is not None:temp.unlink(missing_ok=True)
+    written=[]
+    try:
+        for name,source,destination in plan:
+            checked(source,snapshot)
+            if destination.read_bytes()!=(safety/name).read_bytes():raise ValueError("Live file changed during restore")
+            replace(source,destination)
+            written.append((name,destination))
+    except BaseException:
+        for name,destination in reversed(written):replace(safety/name,destination)
+        raise
+    return result
