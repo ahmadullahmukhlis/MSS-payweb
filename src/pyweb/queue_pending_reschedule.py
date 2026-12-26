@@ -8,17 +8,17 @@ def reschedule(queue,job_id,available,*,actor,authorize,expected_available=None)
         raise ValueError("Invalid schedule")
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
-        if row is None or sync_call(authorize,actor,row) is not True: return False
+        if actor is None or not eligible_for_schedule(row) or sync_call(authorize,actor,row) is not True: return False
         original=row.available
         if expected_available is not None and original!=expected_available: return False
-        return s.execute(update(Job).where(Job.id==job_id,Job.state=="pending",Job.group_id.is_(None),Job.available==original).values(available=available)).rowcount==1
+        return s.execute(update(Job).where(Job.id==job_id,Job.state=="pending",Job.group_id.is_(None),Job.lease_until.is_(None),Job.lease_token.is_(None),Job.available==original).values(available=available)).rowcount==1
 
 def validate_schedule(job_id,available):
     if type(job_id) is not int or not 1<=job_id<2**63 or type(available) is not int or not 0<=available<=253402300799:raise ValueError("Invalid schedule")
     return job_id,available
 
 def eligible_for_schedule(row):
-    return row is not None and row.state=="pending" and row.group_id is None
+    return row is not None and row.state=="pending" and row.group_id is None and row.lease_until is None and row.lease_token is None
 
 def schedule_preview(queue,job_id,available,*,actor,authorize):
     validate_schedule(job_id,available)
@@ -145,7 +145,7 @@ def schedule_plan_atomic(queue,items,*,actor,authorize,confirmed):
             row=s.get(Job,r['id'])
             if not eligible_for_schedule(row) or row.available!=r['expected'] or sync_call(authorize,actor,row) is not True:raise RuntimeError('Schedule conflict')
         for r in rows:
-            result=s.execute(update(Job).where(Job.id==r['id'],Job.state=='pending',Job.group_id.is_(None),Job.available==r['expected']).values(available=r['available']))
+            result=s.execute(update(Job).where(Job.id==r['id'],Job.state=='pending',Job.group_id.is_(None),Job.lease_until.is_(None),Job.lease_token.is_(None),Job.available==r['expected']).values(available=r['available']))
             if result.rowcount!=1:raise RuntimeError('Schedule conflict')
     return tuple(r['id'] for r in rows)
 
