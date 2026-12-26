@@ -101,6 +101,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     backup=backup_directory(root,kind)
     saved=set()
     destinations=set()
+    original_identity={}
+    def fingerprint(info):
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_nlink,info.st_mode)
     for destination,content in changes.items():
         destination=checked(destination)
         if destination==root or destination.is_relative_to(root/".mss"):
@@ -117,8 +120,10 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
             if not destination.is_file():raise ValueError("Invalid upgrade destination")
             info=destination.stat()
             if info.st_nlink!=1:raise ValueError("Refusing hardlinked upgrade destination")
+            original_identity[destination]=fingerprint(info)
             saved.add(destination)
             account(backup,info.st_size,"backup_bytes",file_overhead=True)
+        else:original_identity[destination]=None
         # Allow for a full replacement even when the existing file is smaller.
         account(destination.parent,len(content),"replacement_bytes",file_overhead=True)
     for path in extra_backups:
@@ -157,4 +162,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if free<needed:
             raise InsufficientUpgradeSpace(entry["path"],needed,free,{**entry["breakdown"],"reserve_bytes":reserve})
         report.append({"path":str(entry["path"]),"required_bytes":needed,"free_bytes":free,"allocation_unit":entry["allocation_unit"],"breakdown":{**entry["breakdown"],"reserve_bytes":reserve},"headroom_bytes":free-needed})
+    for destination,expected in original_identity.items():
+        checked(destination)
+        try:current=fingerprint(destination.lstat())
+        except FileNotFoundError:current=None
+        if current!=expected:raise ValueError("Upgrade destination changed during capacity estimation")
     return report
