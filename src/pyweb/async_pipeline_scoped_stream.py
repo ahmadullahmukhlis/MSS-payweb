@@ -15,62 +15,84 @@ class PipelineResult:
     value: object
 
 
+@dataclass(frozen=True)
+class PipelineOutcome:
+    index: int
+    ok: bool
+    value: object = None
+    error_type: str | None = None
+
+
 @asynccontextmanager
 async def scoped_stream(pipeline, values, destination, *, concurrency=4,
-                        maximum=10000, timeout=None, container=None):
+                        maximum=10000, timeout=None, container=None,
+                        settled=False, source_timeout=None):
     """Each job starts with a fresh context. Use 'async with' for early exit.
 
-    Callbacks must cooperate with cancellation. Synchronous work cannot be
-    interrupted by an asyncio deadline. Inputs are trusted application objects.
+    Source reads are serialized in a dedicated task; pending reads do not
+    block completed jobs. Callbacks must cooperate with cancellation.
+    Settled mode reports individual ordinary failures, not cancellation.
     """
     if not isinstance(pipeline,AsyncPipeline) or not callable(destination):
         raise TypeError("Expected pipeline and destination")
     if (type(concurrency) is not int or not 1<=concurrency<=64
             or type(maximum) is not int or not 1<=maximum<=1000000
-            or timeout is not None and (type(timeout) not in (int,float)
-                or not isfinite(timeout) or not 0<timeout<=300)):
+            or type(settled) is not bool
+            or any(v is not None and (type(v) not in (int,float)
+                or not isfinite(v) or not 0<v<=300) for v in (timeout,source_timeout))):
         raise ValueError("Invalid pipeline budget")
     if container is not None and not isinstance(container,Container):
         raise TypeError("Expected dependency container")
     asynchronous=hasattr(values,"__aiter__")
     source=aiter(values) if asynchronous else iter(values)
     tasks=set()
+    reader=None
     source_done=False
     index=0
+    end=object()
 
     async def execute(identity,value):
-        with isolated(), (container.scope() if container is not None else nullcontext()):
-            async with asyncio.timeout(timeout):
-                return PipelineResult(identity,await pipeline.run(value,destination))
+        try:
+            with isolated(), (container.scope() if container is not None else nullcontext()):
+                timer=asyncio.timeout(timeout)
+                async with timer:result=await pipeline.run(value,destination)
+                if timer.expired():raise TimeoutError("Pipeline job deadline exceeded")
+        except Exception as exc:
+            if not settled:raise
+            return PipelineOutcome(identity,False,error_type=type(exc).__name__)
+        return PipelineOutcome(identity,True,result) if settled else PipelineResult(identity,result)
 
     async def read_one():
-        nonlocal index,source_done
-        try:
-            value=await anext(source) if asynchronous else next(source)
-        except (StopAsyncIteration,StopIteration):
-            source_done=True
-            return
-        if index>=maximum:
-            raise ValueError("Pipeline input exceeds budget")
-        tasks.add(asyncio.create_task(execute(index,value)))
-        index+=1
+        timer=asyncio.timeout(source_timeout)
+        async with timer:
+            value=await anext(source,end) if asynchronous else next(source,end)
+        if timer.expired():raise TimeoutError("Pipeline source deadline exceeded")
+        return value
 
     async def results():
-        # Fill only up to the concurrency budget; never pre-materialize input.
-        while not source_done and len(tasks)<concurrency:
-            await read_one()
-        while tasks:
-            done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
-            # Retrieve every finished task, including exceptions, before
-            # removing tasks from the cleanup set.
+        nonlocal reader,source_done,index
+        while not source_done or tasks or reader is not None:
+            if reader is None and not source_done and len(tasks)<concurrency:
+                reader=asyncio.create_task(read_one())
+            waiting=tasks | ({reader} if reader is not None else set())
+            if not waiting:return
+            done,_=await asyncio.wait(waiting,return_when=asyncio.FIRST_COMPLETED)
             ready=[]
-            for task in done:
+            for task in done & tasks:
                 ready.append(task.result())
             tasks.difference_update(done)
+            # A completed result is delivered even when an independent source
+            # read has stalled; at most one source read is ever pending.
             for result in sorted(ready,key=lambda r:r.index):
                 yield result
-                if not source_done:
-                    await read_one()
+            if reader in done:
+                value=reader.result()
+                reader=None
+                if value is end:source_done=True
+                else:
+                    if index>=maximum:raise ValueError("Pipeline input exceeds budget")
+                    tasks.add(asyncio.create_task(execute(index,value)))
+                    index+=1
 
     stream=results()
     try:
@@ -79,13 +101,10 @@ async def scoped_stream(pipeline, values, destination, *, concurrency=4,
         try:
             await stream.aclose()
         finally:
-            for task in tasks:
-                task.cancel()
-            if tasks:
-                await asyncio.gather(*tasks,return_exceptions=True)
+            outstanding=tasks | ({reader} if reader is not None else set())
+            for task in outstanding:task.cancel()
+            if outstanding:await asyncio.gather(*outstanding,return_exceptions=True)
             close=getattr(source,"aclose" if asynchronous else "close",None)
             if callable(close):
-                if asynchronous:
-                    await close()
-                else:
-                    close()
+                if asynchronous:await close()
+                else:close()
