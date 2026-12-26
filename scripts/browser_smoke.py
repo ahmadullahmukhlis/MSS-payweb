@@ -4,7 +4,7 @@ Use an isolated temporary app, never a real user database. Optional playwright d
 import os, sys, subprocess, tempfile, time, socket, shutil
 from pathlib import Path
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
@@ -28,8 +28,37 @@ def main():
                 browser=p.chromium.launch(headless=True,executable_path=executable or None,args=['--no-sandbox'] if os.geteuid()==0 else [])
                 page=browser.new_page();page.goto(url);assert 'Welcome to PyWeb' in page.locator('h1').inner_text()
                 page.get_by_role('link',name='API documentation').click();page.wait_for_url('**/docs');assert page.locator('title').count()==1
-                page.goto(url+'/api/operations');page.locator('#token').fill('invalid');page.locator('#load').click();page.wait_for_function("document.querySelector('#error').textContent.includes('401')")
-                page.locator('#token').fill(token);page.locator('#load').click();page.wait_for_function("document.querySelector('#queue').textContent.includes('counts')");page.wait_for_function("document.querySelector('#metrics').textContent.includes('route')");assert page.locator('#error').inner_text()==''
+                page.goto(url+'/api/operations')
+                token_input=page.locator('#token')
+                notice=page.locator('#notice')
+                counts=page.locator('#counts')
+                metrics=page.locator('#metrics')
+                def queue_response(response):
+                    return response.url.startswith(url+'/api/operations/queues?') and response.request.method=='GET'
+                storage_before=page.evaluate('JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])')
+                token_input.fill('invalid')
+                with page.expect_response(queue_response) as denied:
+                    page.locator('#load').click()
+                assert denied.value.status==401
+                expect(notice).to_have_text('HTTP 401')
+                expect(counts).to_be_empty()
+                expect(metrics).to_be_empty()
+
+                token_input.fill(token)
+                with page.expect_response(queue_response) as accepted:
+                    with page.expect_response(url+'/api/operations/metrics') as measured:
+                        page.locator('#load').click()
+                assert accepted.value.status==200 and measured.value.status==200
+                expect(notice).to_have_text('Updated.')
+                expect(counts).to_contain_text('ready:')
+                expect(counts).to_contain_text('expired_leases:')
+                expect(metrics).to_contain_text('"route"')
+                page.locator('#lock').click()
+                expect(token_input).to_have_value('')
+                expect(notice).to_have_text('Session cleared.')
+                expect(counts).to_be_empty()
+                expect(metrics).to_be_empty()
+                assert page.evaluate('JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])')==storage_before
                 browser.close()
             print('PASS: Chromium welcome page, docs navigation, operator authorization and dashboard rendering')
         finally:
