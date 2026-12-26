@@ -1,0 +1,33 @@
+"""Explicit application-owned signed download issuance and redemption routes."""
+from fastapi import APIRouter,Depends,HTTPException,Response
+from pydantic import BaseModel,ConfigDict,Field
+from .fortify import AccountRoute
+from .storage_signed_download import TemporaryDownloads
+from .signed_urls import _path
+from .orm_tools import sync_call
+
+class DownloadRequest(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
+    object:str=Field(min_length=1,max_length=1024)
+    filename:str|None=Field(default=None,min_length=1,max_length=255)
+    ttl:int=Field(default=300,ge=1,le=604800)
+
+def signed_download_router(service,current_user,subject_for,authorize,*,issue_path=None):
+    if not isinstance(service,TemporaryDownloads) or not all(callable(value) for value in (current_user,subject_for,authorize)):
+        raise TypeError("Expected signed download service and application policies")
+    issue_path=_path(service.path.rstrip("/")+"/issue" if issue_path is None else issue_path)
+    if issue_path==service.path:raise ValueError("Separate issuance path required")
+    router=APIRouter(route_class=AccountRoute)
+    @router.post(issue_path,status_code=201)
+    def issue(data:DownloadRequest,response:Response,actor=Depends(current_user)):
+        response.headers["Cache-Control"]="private, no-store"
+        response.headers["Referrer-Policy"]="no-referrer"
+        if actor is None:raise HTTPException(404,"Not found")
+        if data.ttl>service.signer.max_ttl:raise HTTPException(422,"Invalid download lifetime")
+        try:
+            url=service.issue(data.object,actor=actor,subject=sync_call(subject_for,actor),authorize=authorize,filename=data.filename,ttl=data.ttl)
+        except (ValueError,PermissionError,FileNotFoundError,UnicodeError):
+            raise HTTPException(404,"Not found") from None
+        return {"url":url,"expires_in":data.ttl}
+    router.add_api_route(service.path,service.dependency(current_user,subject_for,authorize),methods=["GET"])
+    return router
