@@ -8,6 +8,6 @@ export function createLayout({authenticated,onLocaleChange}){
  const brand=createSidebar();
  const panel=el('section');panel.className='mss-panel';const toast=el('mss-toast');const status=el('p');status.setAttribute('role','status');status.className='mss-status';
  const report=message=>{status.textContent=message;toast.show(message);};
- shell.lang=getLocale();shell.dir=shell.lang==='en'?'ltr':'rtl';if(uiConfig.multilingual)brand.append(localeControl(onLocaleChange));
+ shell.lang=getLocale();shell.dir=['fa','ps','ar'].includes(shell.lang)?'rtl':'ltr';if(uiConfig.multilingual)brand.append(localeControl(onLocaleChange));
  return {shell,brand,panel,toast,status,report};
 }
