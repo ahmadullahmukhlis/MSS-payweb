@@ -53,6 +53,28 @@ class TemporaryDownloads:
             "size": str(manifest["bytes"]), "filename": filename,
         },ttl=ttl)
 
+    def issue_many(self,entries,*,actor,subject,authorize,ttl=300,max_total=16777216):
+        """Preflight all object policies, then issue a bounded group of links."""
+        if type(ttl) is not int or not 1<=ttl<=self.signer.max_ttl or type(max_total) is not int or not 0<=max_total<=16777216:
+            raise ValueError("Invalid download batch budget")
+        if not isinstance(entries,(tuple,list)) or not 1<=len(entries)<=50:
+            raise ValueError("Invalid download batch")
+        identity=_subject(subject);rows=[];seen=set()
+        for entry in entries:
+            if not isinstance(entry,(tuple,list)) or len(entry)!=2:raise ValueError("Invalid download entry")
+            name=object_key(entry[0])
+            if name in seen:raise ValueError("Duplicate object")
+            seen.add(name);rows.append((name,download_filename(name,entry[1])))
+        for name,_ in rows:self._authorize(actor,name,authorize)
+        output=[];total=0
+        for name,filename in rows:
+            raw=read_snapshot(self.storage,name,max_bytes=min(self.max_bytes,max_total-total))
+            manifest=snapshot_manifest(raw);total+=manifest["bytes"]
+            url=self.signer.temporary(self.path,{"object":name,"subject":identity,"sha256":manifest["sha256"],
+                "size":str(manifest["bytes"]),"filename":filename},ttl=ttl)
+            output.append({"object":name,"url":url,"bytes":manifest["bytes"]})
+        return output
+
     def redeem(self, path, query, *, actor, subject, authorize, method="GET"):
         if path != self.path or method != "GET":
             raise PermissionError("Download denied")

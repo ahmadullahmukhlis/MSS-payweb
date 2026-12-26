@@ -12,7 +12,18 @@ class DownloadRequest(BaseModel):
     filename:str|None=Field(default=None,min_length=1,max_length=255)
     ttl:int=Field(default=300,ge=1,le=604800)
 
-def signed_download_router(service,current_user,subject_for,authorize,*,issue_path=None):
+class BatchEntry(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
+    object:str=Field(min_length=1,max_length=1024)
+    filename:str|None=Field(default=None,min_length=1,max_length=255)
+
+class BatchDownload(BaseModel):
+    model_config=ConfigDict(strict=True,extra="forbid")
+    entries:list[BatchEntry]=Field(min_length=1,max_length=50)
+    ttl:int=Field(default=300,ge=1,le=604800)
+
+def signed_download_router(service,current_user,subject_for,authorize,*,issue_path=None,max_batch_bytes=16777216):
+    if type(max_batch_bytes) is not int or not 0<=max_batch_bytes<=16777216:raise ValueError("Invalid batch budget")
     if not isinstance(service,TemporaryDownloads) or not all(callable(value) for value in (current_user,subject_for,authorize)):
         raise TypeError("Expected signed download service and application policies")
     issue_path=_path(service.path.rstrip("/")+"/issue" if issue_path is None else issue_path)
@@ -29,5 +40,19 @@ def signed_download_router(service,current_user,subject_for,authorize,*,issue_pa
         except (ValueError,PermissionError,FileNotFoundError,UnicodeError):
             raise HTTPException(404,"Not found") from None
         return {"url":url,"expires_in":data.ttl}
+    batch_path=_path(issue_path.rstrip("/")+"/batch")
+    if batch_path==service.path:raise ValueError("Separate batch path required")
+    @router.post(batch_path,status_code=201)
+    def batch(data:BatchDownload,response:Response,actor=Depends(current_user)):
+        response.headers["Cache-Control"]="private, no-store"
+        response.headers["Referrer-Policy"]="no-referrer"
+        if actor is None:raise HTTPException(404,"Not found")
+        if data.ttl>service.signer.max_ttl or len({entry.object for entry in data.entries})!=len(data.entries):
+            raise HTTPException(422,"Invalid download batch")
+        try:rows=service.issue_many([(entry.object,entry.filename) for entry in data.entries],actor=actor,
+            subject=sync_call(subject_for,actor),authorize=authorize,ttl=data.ttl,max_total=max_batch_bytes)
+        except (ValueError,PermissionError,FileNotFoundError,UnicodeError):
+            raise HTTPException(404,"Not found") from None
+        return {"data":rows,"total_bytes":sum(row["bytes"] for row in rows),"expires_in":data.ttl}
     router.add_api_route(service.path,service.dependency(current_user,subject_for,authorize),methods=["GET"])
     return router
