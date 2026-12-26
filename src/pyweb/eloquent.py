@@ -2149,6 +2149,31 @@ class EloquentModel(Model):
         return conditional_count_gate(cls.query(session), conditions, minimums)
 
     @classmethod
+    def aggregate_metric_statement(cls, groups, metrics, *, session=None):
+        from .orm_query_grouped_aggregate import aggregate_metric_statement
+        return aggregate_metric_statement(cls.query(session), groups, metrics)
+
+    @classmethod
+    def aggregate_metric_records(cls, groups, metrics, *, maximum=1000, session=None):
+        from .orm_query_grouped_aggregate import aggregate_metric_records
+        return aggregate_metric_records(cls.query(session), groups, metrics, maximum=maximum)
+
+    @classmethod
+    def aggregate_metric_threshold(cls, groups, metrics, metric, minimum, *, maximum=1000, session=None):
+        from .orm_query_grouped_aggregate import aggregate_metric_threshold
+        return aggregate_metric_threshold(cls.query(session), groups, metrics, metric, minimum, maximum=maximum)
+
+    @classmethod
+    def aggregate_metric_report(cls, groups, metrics, *, session=None, **options):
+        from .orm_query_grouped_aggregate import aggregate_metric_report
+        return aggregate_metric_report(cls.query(session), groups, metrics, **options)
+
+    @classmethod
+    def aggregate_metric_authorized(cls, groups, metrics, *, actor, authorize, session=None, **options):
+        from .orm_query_grouped_aggregate import aggregate_metric_authorized
+        return aggregate_metric_authorized(cls.query(session), groups, metrics, actor=actor, authorize=authorize, **options)
+
+    @classmethod
     def projection_contract_records(cls, contract, *, session=None):
         from .orm_query_projection_records import projection_contract_records
         return projection_contract_records(cls.query(session), contract)
