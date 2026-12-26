@@ -94,13 +94,18 @@ async def run_with_deadline(awaitable, seconds):
         _deadline.reset(token)
 
 class HandlerDeadline:
-    def __init__(self,app,*,default=30,routes=None):
+    def __init__(self,app,*,default=30,routes=None,ceiling=None):
         if not callable(app):
             raise TypeError("Expected ASGI application")
         self.app=app
         self.default=validate_timeout(default)
+        policies=route_deadlines({} if routes is None else routes)
+        if ceiling is not None:
+            ceiling=validate_timeout(ceiling)
+            self.default=min(self.default,ceiling)
+            policies={key:min(value,ceiling) for key,value in policies.items()}
         from types import MappingProxyType
-        self.routes=MappingProxyType(route_deadlines({} if routes is None else routes))
+        self.routes=MappingProxyType(policies)
     async def __call__(self,scope,receive,send):
         if scope.get("type")!="http": return await self.app(scope,receive,send)
         started=False
