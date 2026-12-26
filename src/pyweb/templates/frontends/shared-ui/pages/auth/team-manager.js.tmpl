@@ -1,17 +1,21 @@
+import {recordEditor} from '../../core/record-editor.js';
 import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 export function teamManager(getToken,user){
- const box=el('section');box.className='mss-team-page';const body=el('div');const editor=el('mss-dialog');editor.setAttribute('title','Team record');const editorContent=el('div');editor.append(editorContent);box.append(body,editor);
+ const box=el('section');box.className='mss-team-page';const body=el('div');box.append(body);
  let generation=0,busy=false,selected=null;
  const call=async(method,path='',data)=>{const headers=requestHeaders(data,getToken());if(!['GET','HEAD'].includes(method)&&String(getToken()).startsWith('csrf:'))headers.set('X-CSRF-Token',getToken().slice(5));return unwrapResponse(await fetch('/api/teams'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));};
  const name={key:'name',label:'Team name',required:true,maxLength:120},email={key:'email',label:'Email address',type:'email',required:true,maxLength:254},role={key:'role',label:'Role',type:'select',required:true,default:'member',options:[{label:'Member',value:'member'},{label:'Administrator',value:'admin'}]};
- const status=el('p');status.setAttribute('role','status');const editorStatus=el('p');editorStatus.setAttribute('role','alert');
+ const status=el('p');status.setAttribute('role','status');
  const section=(title,...children)=>{const node=el('section');node.className='mss-settings-card';node.append(el('h2',title),...children);return node;};
  function form(fields,label,fn,initial={},errorTarget=status,close=false){
   const node=el('mss-form');node.schema=fields;node.values=initial;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
-  node.addEventListener('mss-submit',async event=>{if(busy)return;busy=true;node.submitting=true;errorTarget.textContent='';try{await fn(event.detail);if(!box.isConnected)return;if(close)editor.close();await load();}catch(error){errorTarget.textContent=error.message;}finally{busy=false;node.submitting=false;}});return node;
+  node.addEventListener('mss-submit',async event=>{if(busy)return;busy=true;node.submitting=true;errorTarget.textContent='';try{await fn(event.detail);if(!box.isConnected)return;await load();}catch(error){errorTarget.textContent=error.message;}finally{busy=false;node.submitting=false;}});return node;
  }
- function edit(team=null){if(busy)return;editorStatus.textContent='';editorContent.replaceChildren(el('h3',team?'Update team':'Create team'),editorStatus,form([name],team?'Update team':'Create team',async data=>{const result=await call(team?'PATCH':'POST',team?'/'+team.id:'',data);selected=result.id;},team?{name:team.name}:{},editorStatus,true),action('Cancel',()=>{if(!busy)editor.close();}));editor.show();}
+ const editor=recordEditor({title:'Team',schema:[name],isBusy:()=>busy,save:async(data,team)=>{busy=true;try{return await call(team?'PATCH':'POST',team?'/'+team.id:'',data);}finally{busy=false;}},onSaved:async result=>{selected=result.id;await load();}});
+ box.append(editor.dialog);
+ function edit(team=null){editor.open(team);}
+
  function mutation(message,fn){return async()=>{if(busy||!window.confirm(message))return;busy=true;try{await fn();if(box.isConnected)await load();}catch(error){status.textContent=error.message;}finally{busy=false;}};}
  function table(headers){const table=el('table');const head=table.createTHead().insertRow();for(const title of headers){const th=el('th',title);th.scope='col';head.append(th);}const rows=table.createTBody();const wrap=el('div');wrap.className='table-wrap';wrap.append(table);return {wrap,rows};}
  async function load(){
