@@ -85,3 +85,74 @@ class DirectAuthorization(Authorization):
         direct=select(UserPermission.user_id.label("uid")).where(UserPermission.permission==permission)
         owners=union(inherited,direct).subquery()
         with self.db.transaction() as s:return s.scalar(select(func.count()).select_from(owners))
+
+    def _holders(self,permission):
+        permission=_name(permission)
+        inherited=select(UserRole.user_id.label("uid")).join(RoleGrant,RoleGrant.role==UserRole.role).where(RoleGrant.permission==permission)
+        direct=select(UserPermission.user_id.label("uid")).where(UserPermission.permission==permission)
+        return union(inherited,direct).subquery()
+
+    def permission_user_ids(self,permission,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        owners=self._holders(permission)
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(owners.c.uid).where(owners.c.uid>after).order_by(owners.c.uid).limit(limit)))
+
+    def permission_holder_page(self,permission,*,after=0,limit=50):
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
+        rows=self.permission_user_ids(permission,after=after,limit=limit+1)
+        return {"data":list(rows[:limit]),"next_after":rows[limit-1] if len(rows)>limit else None}
+
+    def direct_permission_page(self,uid,*,after="",limit=50):
+        uid=_uid(uid)
+        if after!="":_name(after)
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            rows=list(s.scalars(select(UserPermission.permission).where(UserPermission.user_id==uid,UserPermission.permission>after).order_by(UserPermission.permission).limit(limit+1)))
+        return {"data":rows[:limit],"next_after":rows[limit-1] if len(rows)>limit else None}
+
+    def user_access_report(self,uid):
+        uid=_uid(uid)
+        with self.db.transaction() as s:
+            rows=s.execute(select(UserRole.role,RoleGrant.permission).outerjoin(RoleGrant,RoleGrant.role==UserRole.role).where(UserRole.user_id==uid).order_by(UserRole.role,RoleGrant.permission)).all()
+            roles=tuple(dict.fromkeys(role for role,_ in rows))
+            permissions={}
+            for role,p in rows:
+                if p is not None:permissions.setdefault(p,[]).append(role)
+            direct=tuple(s.scalars(select(UserPermission.permission).where(UserPermission.user_id==uid).order_by(UserPermission.permission)))
+            effective=sorted(set(permissions)|set(direct))
+            return {"roles":roles,"permissions":{p:tuple(permissions.get(p,())) for p in effective},"direct_permissions":direct}
+
+    def direct_count(self,uid):
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(UserPermission).where(UserPermission.user_id==_uid(uid)))
+
+    def effective_count(self,uid):
+        effective=self._effective(uid)
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(effective))
+
+    def direct_holder_count(self,permission):
+        with self.db.transaction() as s:
+            return s.scalar(select(func.count()).select_from(UserPermission).where(UserPermission.permission==_name(permission)))
+
+    def direct_holder_ids(self,permission,*,after=0,limit=100):
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page")
+        with self.db.transaction() as s:
+            return tuple(s.scalars(select(UserPermission.user_id).where(UserPermission.permission==_name(permission),UserPermission.user_id>after).order_by(UserPermission.user_id).limit(limit)))
+
+    def revoke_all_direct(self,uid):
+        uid=_uid(uid)
+        with self.db.transaction() as s:
+            _locked_user(s,uid)
+            return s.execute(delete(UserPermission).where(UserPermission.user_id==uid)).rowcount
+
+    def access_counts(self,uid):
+        uid=_uid(uid)
+        with self.db.transaction() as s:
+            effective=self._effective(uid)
+            return {"roles":s.scalar(select(func.count()).select_from(UserRole).where(UserRole.user_id==uid)),
+                    "direct":s.scalar(select(func.count()).select_from(UserPermission).where(UserPermission.user_id==uid)),
+                    "effective":s.scalar(select(func.count()).select_from(effective))}
