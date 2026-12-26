@@ -365,4 +365,5 @@ def spool_manifest(stage):
     finally:stage.seek(position)
 
 def spool_verified_response(chunks,policy,expected,*,media_type='application/octet-stream'):
+    if expected is None:raise ValueError('Expected digest required')
     return spool_response(chunks,policy,expected=expected,media_type=media_type)
