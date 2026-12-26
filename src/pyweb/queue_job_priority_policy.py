@@ -101,3 +101,30 @@ class PriorityPolicy:
         rows=self.order(jobs)
         selected=self.select(rows,limit)
         return {'selected':selected,'remaining':rows[len(selected):],'counts':self.priority_counts(selected)}
+
+
+def priority_aging_plan(policy,jobs,*,seconds_per_step=60,increment=1,limit=100):
+    """Rank jobs by effective priority, preserving source order on ties.
+
+    Each job supplies a nonnegative wait_seconds value measured by the caller.
+    The returned plan does not mutate jobs or dispatch them.
+    """
+    from itertools import islice
+    from collections.abc import Mapping
+    from math import isfinite
+    if not isinstance(policy,PriorityPolicy) or type(seconds_per_step) is not int or seconds_per_step<1 or type(increment) is not int or increment<1 or type(limit) is not int or not 0<=limit<=10000:
+        raise ValueError("Invalid aging policy")
+    rows=tuple(islice(jobs,10001))
+    if len(rows)>10000:raise ValueError("Job budget exceeded")
+    ranked=[]
+    for job in rows:
+        if not isinstance(job,Mapping):raise ValueError("Expected job mapping")
+        wait=job.get("wait_seconds")
+        if type(wait) not in (int,float) or not isfinite(wait) or wait<0:
+            raise ValueError("Invalid waiting duration")
+        base=policy.resolve(job.get("priority"))
+        steps=int(wait//seconds_per_step)
+        effective=policy.clamp(base+steps*increment)
+        ranked.append({"job":dict(job),"base_priority":base,"effective_priority":effective})
+    ranked.sort(key=lambda row:-row["effective_priority"])
+    return {"selected":tuple(ranked[:limit]),"deferred":tuple(ranked[limit:])}
