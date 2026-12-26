@@ -104,3 +104,28 @@ def run_success_ratio(results):
 def run_summary(results):
     rows=run_result_inventory(results)
     return {'total':len(rows),'outcomes':run_outcome_counts(rows),'total_seconds':run_total_seconds(rows),'average_seconds':run_average_seconds(rows),'success_ratio':float(run_success_ratio(rows)) if rows else None}
+
+
+def run_concurrency_report(results):
+    """Sweep UTC boundaries with half-open run intervals and no double counting."""
+    rows=run_result_inventory(results,maximum=1000)
+    points={}
+    for row in rows:
+        start=row.started.astimezone(timezone.utc)
+        end=row.finished.astimezone(timezone.utc)
+        if start==end:continue
+        points[start]=points.get(start,0)+1
+        points[end]=points.get(end,0)-1
+    active=peak=0
+    busy=overlap=0.0
+    previous=None
+    for instant,delta in sorted(points.items()):
+        if previous is not None:
+            duration=(instant-previous).total_seconds()
+            if active:busy+=duration
+            if active>1:overlap+=duration
+        active+=delta
+        peak=max(peak,active)
+        previous=instant
+    return {"runs":len(rows),"peak":peak,"busy_seconds":busy,
+            "overlap_seconds":overlap,"work_seconds":sum(r.elapsed_seconds for r in rows)}
