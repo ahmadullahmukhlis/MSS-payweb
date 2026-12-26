@@ -12,3 +12,6 @@ from .distributed import DatabaseCache, Leases, DistributedScheduler, BroadcastB
 from .agents import PersistentVectorIndex, Agent
 
 from .localization import Translator
+
+from .eloquent import Eloquent, EloquentModel
+__all__ += ['Eloquent','EloquentModel']
