@@ -145,3 +145,20 @@ async def async_apply_authorized_patch(current,patch,*,actor,authorize):
         if isawaitable(decision):decision=await decision
         if decision is not True:raise PermissionError("Attribute change denied")
     return apply_attribute_patch(current,rows)
+
+
+def compose_attribute_patches(first,second):
+    """Combine consecutive changes, rejecting inconsistent intermediate states."""
+    a,b=map(validate_attribute_patch,(first,second))
+    result={}
+    for key in dict.fromkeys((*a,*b)):
+        if key in a and key in b:
+            left,right=a[key],b[key]
+            if left["after_present"]!=right["before_present"] or type(left["after"]) is not type(right["before"]) or left["after"]!=right["before"]:
+                raise ValueError("Incompatible patch sequence")
+            row={"before_present":left["before_present"],"before":left["before"],
+                 "after_present":right["after_present"],"after":right["after"]}
+        else:row=a[key] if key in a else b[key]
+        if row["before_present"]!=row["after_present"] or type(row["before"]) is not type(row["after"]) or row["before"]!=row["after"]:
+            result[key]=row
+    return validate_attribute_patch(result)
