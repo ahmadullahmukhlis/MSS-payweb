@@ -222,3 +222,33 @@ def typed_projection_handler(handler,contract):
     if not callable(handler):raise TypeError("Expected handler")
     contract=typed_projection_contract(**contract)
     return lambda payload:sync_call(handler,typed_projection_apply(payload,contract))
+
+
+async def async_typed_projection_apply(payload,contract,*,actor,authorize):
+    """Authorize every included field before executing any transform."""
+    from inspect import isawaitable
+    contract=typed_projection_contract(**contract)
+    row=typed_projection_validate(payload,contract)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Projection denied")
+    for key in row:
+        result=authorize(actor,key)
+        if isawaitable(result):result=await result
+        if result is not True:raise PermissionError("Projection denied")
+    output={}
+    for key,value in row.items():
+        if key in contract["transforms"]:
+            value=contract["transforms"][key](value)
+            if isawaitable(value):value=await value
+        output[key]=value
+    return output
+
+
+async def async_typed_projection_encode(payload,contract,*,actor,authorize,maximum=65536):
+    import json
+    if type(maximum) is not int or not 1<=maximum<=1048576:
+        raise ValueError("Invalid budget")
+    row=await async_typed_projection_apply(payload,contract,actor=actor,authorize=authorize)
+    raw=json.dumps(row,allow_nan=False,separators=(",",":"),ensure_ascii=False).encode()
+    if len(raw)>maximum:raise ValueError("Projection exceeds budget")
+    return raw
