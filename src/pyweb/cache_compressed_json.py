@@ -64,3 +64,21 @@ class CompressedJsonCache:
 
     def forget(self,key):
         return self.cache.forget(key)
+
+
+    def put_many(self,values,*,ttl=60,maximum_total=16777216):
+        """Encode all entries before writing; backend writes are not atomic."""
+        if not isinstance(values,dict) or len(values)>500:
+            raise ValueError("Invalid batch")
+        if type(ttl) is not int or not 1<=ttl<=2592000 or type(maximum_total) is not int or not 1<=maximum_total<=67108864:
+            raise ValueError("Invalid batch budget")
+        encoded={}
+        size=0
+        for key,value in values.items():
+            if not isinstance(key,str) or not 1<=len(key)<=1024:raise ValueError("Invalid key")
+            raw=self.encode(value)
+            size+=len(raw)
+            if size>maximum_total:raise ValueError("Encoded batch exceeds budget")
+            encoded[key]=raw
+        for key,raw in encoded.items():self.cache.put(key,raw,ttl)
+        return {"count":len(encoded),"encoded_bytes":size}
