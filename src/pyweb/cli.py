@@ -126,6 +126,8 @@ def main(argv=None):
     p=sub.add_parser('backup:restore',help='Preview or restore saved upgrade files');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true');p.add_argument('--allow-conflicts',action='store_true')
     p=sub.add_parser('backup:verify',help='Verify a completed backup against its checksum manifest');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
     p=sub.add_parser('backup:changes',help='Inspect upgrade changes and current file drift');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name')
+    for command in ('backup:pin','backup:unpin'):
+        p=sub.add_parser(command,help='Preview or change backup retention protection');p.add_argument('kind',choices=('frontend','backend'));p.add_argument('name');p.add_argument('--apply',action='store_true')
     p=sub.add_parser('backup:list',help='List managed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'))
     p=sub.add_parser('backup:prune',help='Preview or remove old completed upgrade backups');p.add_argument('--kind',choices=('frontend','backend'));p.add_argument('--keep',type=int,default=3);p.add_argument('--apply',action='store_true')
     p=sub.add_parser('frontend:update',help='Preview or update shared frontend assets with backup');p.add_argument('--apply',action='store_true')
@@ -411,9 +413,14 @@ def main(argv=None):
             rows=backup_changes(Path.cwd(),args.kind,args.name)
             for row in rows: print(row['operation'],row['state'],row['path'])
             if not rows: print('No recorded upgrade changes')
+        elif cmd in ('backup:pin','backup:unpin'):
+            from .upgrade_backups import set_backup_pin
+            result=set_backup_pin(Path.cwd(),args.kind,args.name,pinned=cmd=='backup:pin',apply=args.apply)
+            print(result['name'], 'pinned' if result['pinned'] else 'unpinned')
+            if not args.apply and result['changed']: print('Preview only; repeat with --apply to change protection.')
         elif cmd=='backup:list':
             from .upgrade_backups import list_backups
-            for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', row['path'])
+            for row in list_backups(Path.cwd(),args.kind): print(row['kind'], 'complete' if row['completed'] else 'incomplete', 'pinned' if row['pinned'] else 'unpinned', row['path'])
         elif cmd=='backup:prune':
             from .upgrade_backups import prune_backups
             paths=prune_backups(Path.cwd(),keep=args.keep,kind=args.kind,apply=args.apply)
