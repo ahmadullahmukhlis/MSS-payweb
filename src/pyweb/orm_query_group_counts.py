@@ -29,7 +29,7 @@ def group_count_sum(session,statement,fields,*,minimum_count=1):
 def group_count_ordered(statement,fields,*,descending=True,minimum_count=1):
     if type(descending) is not bool: raise ValueError("Invalid direction")
     sub=group_counts(statement,fields,minimum_count=minimum_count).subquery()
-    return select(sub).order_by(sub.c.row_count.desc() if descending else sub.c.row_count.asc(),*(sub.c[k].asc() for k in fields))
+    return select(sub).order_by(sub.c.row_count.desc() if descending else sub.c.row_count.asc(),*(column.asc() for column in sub.c if column.key!="row_count"))
 
 def group_count_page(session,statement,fields,*,offset=0,limit=20,minimum_count=1):
     if type(offset) is not int or not 0<=offset<=1000000 or type(limit) is not int or not 1<=limit<=1000: raise ValueError("Invalid page")

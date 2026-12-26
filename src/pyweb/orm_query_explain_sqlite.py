@@ -22,7 +22,7 @@ def plan_full_scans(rows):
     return tuple(d for d in plan_details(rows) if d.startswith("SCAN ") and " USING " not in d)
 
 def plan_index_searches(rows):
-    return tuple(d for d in plan_details(rows) if d.startswith("SEARCH ") and "INDEX" in d)
+    return tuple(d for d in plan_details(rows) if d.startswith("SEARCH ") and ("INDEX" in d or "USING INTEGER PRIMARY KEY" in d or "USING PRIMARY KEY" in d))
 
 def plan_covering_indexes(rows):
     return tuple(d for d in plan_details(rows) if "USING COVERING INDEX " in d)

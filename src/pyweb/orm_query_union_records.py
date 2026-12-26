@@ -77,5 +77,11 @@ def set_query_authorized(queries,fields,*,actor,authorize,**options):
     return set_query_records(queries,fields,**options)
 
 def set_query_overlap(left,right,*fields):
-    a=set_query_count([left,right],fields,operation="union");b=set_query_count([left,right],fields,operation="intersect")
+    from sqlalchemy import func
+    combined=set_query_statement([left,right],fields,operation="union").subquery()
+    common=set_query_statement([left,right],fields,operation="intersect").subquery()
+    stmt=select(select(func.count()).select_from(combined).scalar_subquery(),select(func.count()).select_from(common).scalar_subquery())
+    result=left.session.execute(stmt)
+    try:a,b=result.one()
+    finally:result.close()
     return {"union":a,"intersection":b,"ratio":b/a if a else 1.0}

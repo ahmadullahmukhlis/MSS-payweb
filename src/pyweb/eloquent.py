@@ -1592,6 +1592,317 @@ class EloquentModel(Model):
         from .orm_scoped_keyset_export import export_stream_response
         return export_stream_response(cls.query(session), fields, format=format, actor=actor, authorize=authorize, maximum=maximum, **options)
 
+    def patchable_columns(self):
+        from .orm_explicit_column_updates import patchable_columns
+        return patchable_columns(self)
+
+    def patch_contract(self, allowed, *, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import patch_contract
+        return patch_contract(self, allowed, nullable=nullable, immutable=immutable)
+
+    def prepare_patch(self, values, *, allowed, nullable=(), immutable=()):
+        from .orm_explicit_column_updates import prepare_patch
+        return prepare_patch(self, values, allowed=allowed, nullable=nullable, immutable=immutable)
+
+    def patch_changes(self, values, **policy):
+        from .orm_explicit_column_updates import patch_changes
+        return patch_changes(self, values, **policy)
+
+    def patch_require_original(self, expected):
+        from .orm_explicit_column_updates import patch_require_original
+        return patch_require_original(self, expected)
+
+    @classmethod
+    def search_model_filter(cls, fields, term, *, session=None, **options):
+        from .orm_query_literal_search import search_model_filter
+        return search_model_filter(cls.query(session), fields, term, **options)
+
+    @classmethod
+    def search_model_clauses(cls, clauses, *, session=None, **options):
+        from .orm_query_literal_search import search_model_clauses
+        return search_model_clauses(cls.query(session), clauses, **options)
+
+    @classmethod
+    def search_clause_authorized(cls, clauses, *, actor, authorize, session=None, **options):
+        from .orm_query_literal_search import search_clause_authorized
+        return search_clause_authorized(cls.query(session), clauses, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def null_model_filters(cls, filters, *, session=None):
+        from .orm_query_null_policy import null_model_filters
+        return null_model_filters(cls.query(session), filters)
+
+    @classmethod
+    def require_record(cls, identity, *, session=None):
+        from .orm_scoped_existence_contract import require_record
+        return require_record(cls.query(session), identity)
+
+    @classmethod
+    def scope_identity(cls, identity, *, session=None):
+        from .orm_scoped_existence_contract import scope_identity
+        return scope_identity(cls.query(session), identity)
+
+    @classmethod
+    def scope_identity_set(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_identity_set
+        return scope_identity_set(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_key_select(cls, *, session=None):
+        from .orm_scoped_existence_contract import scope_key_select
+        return scope_key_select(cls.query(session))
+
+    @classmethod
+    def scope_lookup_many(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_lookup_many
+        return scope_lookup_many(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_find_ordered(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_find_ordered
+        return scope_find_ordered(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_require_many(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_require_many
+        return scope_require_many(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_missing(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_missing
+        return scope_missing(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_contains_all(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_contains_all
+        return scope_contains_all(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_contains_any(cls, identities, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_contains_any
+        return scope_contains_any(cls.query(session), identities, limit=limit)
+
+    @classmethod
+    def scope_project_many(cls, identities, fields, *, limit=500, session=None):
+        from .orm_scoped_existence_contract import scope_project_many
+        return scope_project_many(cls.query(session), identities, fields, limit=limit)
+
+    @classmethod
+    def summarize(cls, column, *, include_average=False, include_null_count=False, session=None):
+        from .orm_scoped_aggregate_summary import summarize
+        return summarize(cls.query(session), column, include_average=include_average, include_null_count=include_null_count)
+
+    @classmethod
+    def summary_columns(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summary_columns
+        return summary_columns(cls.query(session), columns)
+
+    @classmethod
+    def summary_statement(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summary_statement
+        return summary_statement(cls.query(session), columns)
+
+    @classmethod
+    def summarize_columns(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summarize_columns
+        return summarize_columns(cls.query(session), columns)
+
+    @classmethod
+    def summarize_null_ratios(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summarize_null_ratios
+        return summarize_null_ratios(cls.query(session), columns)
+
+    @classmethod
+    def summarize_non_null_coverage(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summarize_non_null_coverage
+        return summarize_non_null_coverage(cls.query(session), columns)
+
+    @classmethod
+    def summarize_sum_defaults(cls, columns, *, default=0, session=None):
+        from .orm_scoped_aggregate_summary import summarize_sum_defaults
+        return summarize_sum_defaults(cls.query(session), columns, default=default)
+
+    @classmethod
+    def summarize_ranges(cls, columns, *, session=None):
+        from .orm_scoped_aggregate_summary import summarize_ranges
+        return summarize_ranges(cls.query(session), columns)
+
+    @classmethod
+    def summarize_require_coverage(cls, minimums, *, session=None):
+        from .orm_scoped_aggregate_summary import summarize_require_coverage
+        return summarize_require_coverage(cls.query(session), minimums)
+
+    @classmethod
+    def summarize_authorized(cls, columns, *, actor, authorize, session=None):
+        from .orm_scoped_aggregate_summary import summarize_authorized
+        return summarize_authorized(cls.query(session), columns, actor=actor, authorize=authorize)
+
+    @classmethod
+    def distinct_counts(cls, fields, *, include_null=False, session=None):
+        from .orm_scoped_distinct_counts_by_field import distinct_counts
+        return distinct_counts(cls.query(session), fields, include_null=include_null)
+
+    @classmethod
+    def group_fields(cls, fields, *, session=None):
+        from .orm_scoped_grouped_aggregation import group_fields
+        return group_fields(cls.query(session), fields)
+
+    @classmethod
+    def metric_spec(cls, metrics, *, groups=(), session=None):
+        from .orm_scoped_grouped_aggregation import metric_spec
+        return metric_spec(cls.query(session), metrics, groups=groups)
+
+    @classmethod
+    def group_metric_statement(cls, groups, metrics, *, minimum=None, session=None):
+        from .orm_scoped_grouped_aggregation import group_metric_statement
+        return group_metric_statement(cls.query(session), groups, metrics, minimum=minimum)
+
+    @classmethod
+    def group_metrics(cls, groups, metrics, *, limit=100, minimum=None, session=None):
+        from .orm_scoped_grouped_aggregation import group_metrics
+        return group_metrics(cls.query(session), groups, metrics, limit=limit, minimum=minimum)
+
+    @classmethod
+    def group_counts(cls, groups, *, limit=100, session=None):
+        from .orm_scoped_grouped_aggregation import group_counts
+        return group_counts(cls.query(session), groups, limit=limit)
+
+    @classmethod
+    def group_distinct_counts(cls, groups, column, *, limit=100, session=None):
+        from .orm_scoped_grouped_aggregation import group_distinct_counts
+        return group_distinct_counts(cls.query(session), groups, column, limit=limit)
+
+    @classmethod
+    def group_null_counts(cls, groups, column, *, limit=100, session=None):
+        from .orm_scoped_grouped_aggregation import group_null_counts
+        return group_null_counts(cls.query(session), groups, column, limit=limit)
+
+    @classmethod
+    def group_average(cls, groups, column, *, limit=100, session=None):
+        from .orm_scoped_grouped_aggregation import group_average
+        return group_average(cls.query(session), groups, column, limit=limit)
+
+    @classmethod
+    def group_having_count(cls, groups, minimum, *, limit=100, session=None):
+        from .orm_scoped_grouped_aggregation import group_having_count
+        return group_having_count(cls.query(session), groups, minimum, limit=limit)
+
+    @classmethod
+    def grouped_fields(cls, groups, amount, *, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_fields
+        return grouped_fields(cls.query(session), groups, amount)
+
+    @classmethod
+    def grouped_base(cls, groups, amount, *, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_base
+        return grouped_base(cls.query(session), groups, amount)
+
+    @classmethod
+    def grouped_statistics(cls, groups, amount, *, limit=100, minimum_count=1, include_null=True, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_statistics
+        return grouped_statistics(cls.query(session), groups, amount, limit=limit, minimum_count=minimum_count, include_null=include_null)
+
+    @classmethod
+    def grouped_null_counts(cls, groups, amount, *, session=None, **options):
+        from .orm_scoped_grouped_aggregation import grouped_null_counts
+        return grouped_null_counts(cls.query(session), groups, amount, **options)
+
+    @classmethod
+    def grouped_average(cls, groups, amount, *, session=None, **options):
+        from .orm_scoped_grouped_aggregation import grouped_average
+        return grouped_average(cls.query(session), groups, amount, **options)
+
+    @classmethod
+    def grouped_sum_range(cls, groups, amount, minimum, maximum, *, session=None, **options):
+        from .orm_scoped_grouped_aggregation import grouped_sum_range
+        return grouped_sum_range(cls.query(session), groups, amount, minimum, maximum, **options)
+
+    @classmethod
+    def grouped_top_sum(cls, groups, amount, *, limit=10, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_top_sum
+        return grouped_top_sum(cls.query(session), groups, amount, limit=limit)
+
+    @classmethod
+    def grouped_count_inventory(cls, groups, amount, *, include_null=True, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_count_inventory
+        return grouped_count_inventory(cls.query(session), groups, amount, include_null=include_null)
+
+    @classmethod
+    def grouped_require_budget(cls, groups, amount, *, maximum=100, session=None):
+        from .orm_scoped_grouped_aggregation import grouped_require_budget
+        return grouped_require_budget(cls.query(session), groups, amount, maximum=maximum)
+
+    @classmethod
+    def grouped_authorized_statistics(cls, groups, amount, *, actor, authorize, session=None, **options):
+        from .orm_scoped_grouped_aggregation import grouped_authorized_statistics
+        return grouped_authorized_statistics(cls.query(session), groups, amount, actor=actor, authorize=authorize, **options)
+
+    @classmethod
+    def identity_for_model(cls):
+        from .orm_composite_identity import identity_for_model
+        return identity_for_model(cls)
+
+    @classmethod
+    def identity_model_columns(cls):
+        from .orm_composite_identity import identity_model_columns
+        return identity_model_columns(cls)
+
+    def identity_model_key(self):
+        from .orm_composite_identity import identity_model_key
+        return identity_model_key(self)
+
+    @classmethod
+    def identity_select_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first()
+
+    @classmethod
+    def identity_require_one(cls, attributes, *, session=None):
+        from .orm_composite_identity import identity_for_model
+        key = identity_for_model(cls).key(attributes)
+        return cls.query(session).where_key(key[0] if len(key) == 1 else key).first_or_fail()
+
+    @classmethod
+    def conditional_counts(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_counts
+        return conditional_counts(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_metrics(cls, metrics, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_metrics
+        return conditional_metrics(cls.query(session), metrics)
+
+    @classmethod
+    def conditional_sums(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_sums
+        return conditional_sums(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_averages(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_averages
+        return conditional_averages(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_non_null_counts(cls, field, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_non_null_counts
+        return conditional_non_null_counts(cls.query(session), field, conditions)
+
+    @classmethod
+    def conditional_ranges(cls, field, condition, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_ranges
+        return conditional_ranges(cls.query(session), field, condition)
+
+    @classmethod
+    def conditional_percentages(cls, conditions, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_percentages
+        return conditional_percentages(cls.query(session), conditions)
+
+    @classmethod
+    def conditional_count_gate(cls, conditions, minimums, *, session=None):
+        from .orm_query_conditional_aggregate import conditional_count_gate
+        return conditional_count_gate(cls.query(session), conditions, minimums)
+
     @classmethod
     def projection_contract_records(cls, contract, *, session=None):
         from .orm_query_projection_records import projection_contract_records

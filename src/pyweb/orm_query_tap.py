@@ -39,10 +39,13 @@ def query_where_registry_none(query,registry,selection):
     return query.filter(*(~v for v in query_predicates(query,registry,selection)))
 
 def query_where_registry_authorized(query,registry,selection,*,actor,authorize):
-    rows=predicate_selection(registry,selection)
+    from copy import deepcopy
+    from .database import Query
+    if not isinstance(query,Query):raise TypeError("Expected query")
+    rows=tuple((name,fn,deepcopy(value)) for name,fn,value in predicate_selection(registry,selection))
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,n) is not True for n,fn,v in rows):
         raise PermissionError("Filter denied")
-    return query_where_registry(query,registry,selection)
+    return query.filter(*(predicate(sync_call(fn,query.model,value)) for name,fn,value in rows))
 
 def query_where_registry_optional(query,registry,selection):
     predicate_registry(registry)

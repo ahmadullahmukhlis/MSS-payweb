@@ -44,3 +44,17 @@ def relationship_order_by_count(statement,child,foreign_key,parent_key,*,descend
     if type(descending) is not bool: raise ValueError("Invalid direction")
     expr=relationship_count(child,foreign_key,parent_key,predicate=predicate)
     return statement.order_by(expr.desc() if descending else expr.asc())
+
+
+def relationship_composite_aggregate(child,keys,operation,*,value=None,predicate=None):
+    """Correlate all parent key columns, including tenant boundaries."""
+    if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=16 or any(not isinstance(pair,(list,tuple)) or len(pair)!=2 for pair in keys):
+        raise ValueError("Invalid relationship keys")
+    if operation not in ("count","sum","avg","min","max","count_distinct"):
+        raise ValueError("Unsupported aggregate")
+    if operation!="count" and value is None:raise ValueError("Aggregate value required")
+    expression=func.count() if operation=="count" and value is None else (
+        func.count(func.distinct(value)) if operation=="count_distinct" else getattr(func,operation)(value))
+    statement=select(expression).select_from(child).where(*(foreign==parent for foreign,parent in keys))
+    if predicate is not None:statement=statement.where(predicate)
+    return statement.correlate_except(child).scalar_subquery()
