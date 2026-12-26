@@ -105,9 +105,10 @@ export function multiSelectField(select,field,initial){
   try{const result=await field.lookupSource({search:search.value,page:next,page_size:25,selected_ids:[...selected].join(',')},controller.signal);if(seq!==epoch||!root.isConnected)return;
    const totalKnown=Number.isSafeInteger(result?.total)&&result.total>=0;
    if(!Array.isArray(result?.data)||(!totalKnown&&typeof result?.has_more!=='boolean'))throw Error('Invalid options response');
-   if(Array.isArray(result.selected_items)){const verified=new Map(result.selected_items.map(item=>[String(item.value),item]));missing=[...selected].some(id=>!verified.has(id)||verified.get(id).disabled===true);for(const [id,item] of verified){const option=Array.from(select.options).find(o=>o.value===id);if(option){option.text=String(item.label);option.disabled=item.disabled===true&&!selected.has(id);}}}
+   const verified=Array.isArray(result.selected_items)?new Map(result.selected_items.map(item=>[String(item.value),item])):null;if(verified)missing=[...selected].some(id=>!verified.has(id)||verified.get(id).disabled===true);
    if(reset)for(const option of Array.from(select.options))if(!selected.has(option.value))option.remove();
    for(const item of result.data){const id=String(item.value);let option=Array.from(select.options).find(o=>o.value===id);if(!option){option=new Option(String(item.label),id);select.append(option);}option.text=String(item.label);option.selected=selected.has(id);option.disabled=item.disabled===true&&!option.selected;}
+   if(verified)for(const [id,item] of verified){const option=Array.from(select.options).find(o=>o.value===id);if(option&&selected.has(id)){option.text=String(item.label);option.disabled=false;}}
    page=next;hasMore=typeof result.has_more==='boolean'?result.has_more:page*25<result.total;status.textContent=totalKnown?result.total+' results':Array.from(select.options).length+' options loaded';if(missing)status.textContent+=' · Unavailable selection';
   }catch(e){if(seq===epoch&&root.isConnected&&e.name!=='AbortError'){failed=true;hasMore=false;status.textContent='Unable to load options.';}}
   finally{if(seq===epoch){checking=false;state();}}
