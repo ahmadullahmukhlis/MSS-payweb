@@ -265,3 +265,15 @@ def test_preflight_rejects_hardlinked_destination(tmp_path):
         check_upgrade_space(tmp_path,"backend",{target:b"new"})
     assert original.read_bytes()==target.read_bytes()==b"old"
     assert not (tmp_path/".mss").exists()
+
+
+def test_preflight_rejects_oversized_estimated_metadata(tmp_path,monkeypatch):
+    import json
+    original=json.dumps
+    def oversized(value,*args,**kwargs):
+        if value=="main.py":return "x"*(16*1024*1024)
+        return original(value,*args,**kwargs)
+    monkeypatch.setattr(json,"dumps",oversized)
+    with pytest.raises(ValueError,match="Estimated upgrade metadata exceeds size limit"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()

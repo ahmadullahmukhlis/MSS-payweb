@@ -121,8 +121,13 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     import json
     def path_bytes(path):
         return len(json.dumps(path.relative_to(root).as_posix(),ensure_ascii=True).encode("ascii"))
-    account(backup,1024+sum(512+path_bytes(path) for path in saved),"metadata_bytes")
-    account(backup,1024+sum(512+path_bytes(path) for path in destinations),"metadata_bytes")
+    manifest_estimate=1024+sum(512+path_bytes(path) for path in saved)
+    inventory_estimate=1024+sum(512+path_bytes(path) for path in destinations)
+    # Conservative limit: avoid starting upgrades whose estimated metadata exceeds the writer limit.
+    if max(manifest_estimate,inventory_estimate)>16*1024*1024:
+        raise ValueError("Estimated upgrade metadata exceeds size limit")
+    account(backup,manifest_estimate,"metadata_bytes")
+    account(backup,inventory_estimate,"metadata_bytes")
     report=[]
     for entry in requirements.values():
         free=disk_usage(entry["path"]).free
