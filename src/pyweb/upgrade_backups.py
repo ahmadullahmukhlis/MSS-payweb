@@ -269,7 +269,7 @@ def set_backup_pin(root,kind,name,*,pinned=True,apply=False):
             marker.unlink()
     return {"name":name,"pinned":pinned if apply else current,"changed":current!=pinned}
 
-def list_backups(root,kind=None):
+def list_backups(root,kind=None,*,report_errors=False):
     if kind is not None and kind not in KINDS:raise ValueError("Invalid backup type")
     records=[]
     for category in ((kind,) if kind else KINDS):
@@ -281,7 +281,16 @@ def list_backups(root,kind=None):
             completed=False
             if not _redirected(marker) and marker.is_file():
                 with marker.open("rb") as stream:completed=stream.read(4) in (b"1\n",b"1\r\n")
-            records.append({"kind":category,"path":str(path),"completed":completed,"modified":path.stat().st_mtime_ns,"pinned":_is_pinned(path)})
+            try:
+                pinned=_is_pinned(path)
+                pin_error=None
+            except (OSError,ValueError) as error:
+                if not report_errors:raise
+                pinned=True
+                pin_error=str(error)
+            record={"kind":category,"path":str(path),"completed":completed,"modified":path.stat().st_mtime_ns,"pinned":pinned}
+            if pin_error is not None:record["pin_error"]=pin_error
+            records.append(record)
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
 @serialize_apply
@@ -597,7 +606,7 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
     verify=verify or min_verified>0 or max_age_hours is not None
     root=Path(root).resolve(strict=True)
     rows=[]
-    for record in list_backups(root,kind):
+    for record in list_backups(root,kind,report_errors=True):
         path=Path(record["path"])
         row={**record,"name":path.name,"bytes":0,"files":0,"integrity":"not-checked","error":None}
         try:
@@ -622,6 +631,8 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
                 row["age_hours"]=(now-completed_ns)/3_600_000_000_000
         except (OSError,ValueError) as error:
             row.update(integrity="error",error=str(error))
+        if row.get("pin_error"):
+            row.update(integrity="error",error=row["pin_error"])
         if inspect_incomplete and not row["completed"]:
             try:row["recovery"]=inspect_interrupted_upgrade(root,row["kind"],row["name"])
             except (OSError,ValueError) as error:row["recovery"]={"status":"error","trusted":False,"error":str(error)}
