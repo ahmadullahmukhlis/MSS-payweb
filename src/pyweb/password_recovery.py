@@ -4,6 +4,8 @@ import hashlib
 import os
 import smtplib
 import ssl
+import re
+from email.headerregistry import Address
 from email.message import EmailMessage
 from urllib.parse import urlsplit, urlencode
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -24,6 +26,20 @@ class ResetPassword(BaseModel):
     password: str = Field(min_length=12, max_length=256)
 
 
+def single_mailbox(value):
+    if not isinstance(value,str) or not 3<=len(value)<=254 or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in value):
+        raise ValueError("Invalid mailbox")
+    try:address=Address(addr_spec=value)
+    except (ValueError,TypeError):raise ValueError("Invalid mailbox") from None
+    if not address.username or not address.domain or address.addr_spec!=value:
+        raise ValueError("Invalid mailbox")
+    return value
+
+def account_mail_available(deliver,purpose):
+    if not callable(deliver):return False
+    purposes=getattr(deliver,"account_mail_purposes",None)
+    return purposes is None or purpose in purposes
+
 def smtp_delivery_from_env(*, purpose="reset-password"):
     if purpose=="account":
         reset=smtp_delivery_from_env()
@@ -33,22 +49,30 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
             sender={"reset-password":reset,"verify-email":verify}.get(action)
             if sender is None:raise ValueError("Mail purpose not configured")
             sender(email,token)
+        account_delivery.account_mail_purposes=frozenset(name for name,callback in (("reset-password",reset),("verify-email",verify)) if callback is not None)
         return account_delivery
     if purpose not in ("reset-password","verify-email","team-invitation"):raise ValueError("Invalid mail purpose")
     host = os.getenv("MAIL_HOST")
     sender = os.getenv("MAIL_FROM_ADDRESS")
     url_key = {"reset-password":"PASSWORD_RESET_URL","verify-email":"EMAIL_VERIFICATION_URL","team-invitation":"TEAM_INVITATION_URL"}[purpose]
     url = os.getenv(url_key)
-    if purpose!="reset-password" and not url:return None
+    if not url and (purpose!="reset-password" or os.getenv("EMAIL_VERIFICATION_URL") or os.getenv("TEAM_INVITATION_URL")):return None
     if not any((host, sender, url)):
         return None
     if not all((host, sender, url)):
         raise ValueError("Configure MAIL_HOST, MAIL_FROM_ADDRESS and "+url_key+" together")
+    if len(url)>2048 or any(c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\" for c in url) or "?" in url or "#" in url:
+        raise ValueError("Invalid account action URL")
     parsed = urlsplit(url)
+    if parsed.port==0 or parsed.netloc.endswith(":"):raise ValueError("Invalid action URL port")
+    single_mailbox(sender)
+    if not 1<=len(host)<=253 or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in host):raise ValueError("Invalid SMTP host")
     local = os.getenv("APP_ENV", "local") == "local"
     if not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme != "https" and not (local and parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))):
         raise ValueError("Invalid password reset URL" if purpose=="reset-password" else "Invalid account action URL")
-    port = int(os.getenv("MAIL_PORT", "587"))
+    raw_port=os.getenv("MAIL_PORT","587")
+    if not re.fullmatch(r"[0-9]{1,5}",raw_port) or not 1<=int(raw_port)<=65535:raise ValueError("Invalid SMTP port")
+    port=int(raw_port)
     mode = os.getenv("MAIL_ENCRYPTION", "starttls").lower()
     if mode not in ("starttls", "ssl", "none") or (mode == "none" and not local):
         raise ValueError("Invalid SMTP encryption")
@@ -58,6 +82,8 @@ def smtp_delivery_from_env(*, purpose="reset-password"):
         raise ValueError("Invalid SMTP authentication configuration")
 
     def deliver(email, token):
+        single_mailbox(email)
+        if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):raise ValueError("Invalid action token")
         # Fragment keeps the reset secret out of HTTP request URLs and access logs.
         fragment={"invitation":token} if purpose=="team-invitation" else {"token":token}
         if purpose=="verify-email":fragment["action"]="verify-email"
