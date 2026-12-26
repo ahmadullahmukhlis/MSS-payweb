@@ -89,3 +89,16 @@ def pluck_allowed(session,statement,columns,field,*,allowed,maximum=10000):
 def pluck_report(session,statement,value_column,*,maximum=10000):
     rows=pluck(session,statement,value_column,maximum=maximum)
     return {'values':rows,'count':len(rows),'nulls':sum(v is None for v in rows)}
+
+
+async def pluck_async(session,statement,value_column,*,key_column=None,maximum=10000,duplicates="error"):
+    """Apply existing projection policy through the AsyncSession bridge."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    return await session.run_sync(lambda sync:pluck(sync,statement,value_column,key_column=key_column,maximum=maximum,duplicates=duplicates))
+
+
+async def pluck_async_optional_one(session,statement,value_column,*,default=None):
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    return await session.run_sync(lambda sync:pluck_optional_one(sync,statement,value_column,default=default))

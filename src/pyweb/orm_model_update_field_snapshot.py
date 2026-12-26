@@ -89,3 +89,23 @@ async def audit_async_snapshot_action(instance,fields,callback):
     result=callback(instance)
     if isawaitable(result):result=await result
     return {"result":result,"changes":audit_field_delta(before,audit_field_values(instance,fields))}
+
+
+async def audit_async_flush_record(session,instance,fields,record,*,actor,authorize):
+    """Record approved changes and flush in the caller's active transaction."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from inspect import isawaitable
+    if not isinstance(session,AsyncSession) or not session.in_transaction() or inspect(instance).session is not session.sync_session:
+        raise RuntimeError("Attached async transaction required")
+    if not callable(record):raise TypeError("Expected recorder")
+    fields=audit_field_policy(instance,fields)
+    if actor is None or not callable(authorize):raise PermissionError("Audit denied")
+    for key in fields:
+        decision=authorize(actor,type(instance),key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Audit denied")
+    document=audit_change_document(instance,fields,actor=actor,authorize=lambda *args:True)
+    value=record(session,deepcopy(document))
+    if isawaitable(value):await value
+    await session.flush()
+    return document
