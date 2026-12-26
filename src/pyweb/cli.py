@@ -379,6 +379,8 @@ def main(argv=None):
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed files")
             if result['backup']: print('Backup:',result['backup'])
+            if result.get('pruned'): print('Old backups removed:',len(result['pruned']))
+            if result.get('retention_warning'): print('Backup cleanup warning:',result['retention_warning'])
             if not args.apply: print('Preview only. Run backend:update --apply to update.')
         elif cmd=='backup:migrate':
             from .upgrade_backups import migrate_legacy_backups
@@ -409,6 +411,8 @@ def main(argv=None):
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed assets")
             if result['backup']: print('Backup:',result['backup'])
+            if result.get('pruned'): print('Old backups removed:',len(result['pruned']))
+            if result.get('retention_warning'): print('Backup cleanup warning:',result['retention_warning'])
             if not args.apply: print('Preview only. Run frontend:update --apply to update.')
         elif cmd=='frontend:register':
             from .frontend_resource_registration import register_frontend_resource

@@ -1,7 +1,7 @@
 """Upgrade recognized generated applications without replacing custom migrations."""
 import ast
 from pathlib import Path
-from .upgrade_backups import create_backup, complete_backup
+from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
 from shutil import copy2
 
 ANCHOR = "app.include_router(auth.router,prefix='/api')"
@@ -144,6 +144,7 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
     result = {"changed": changed, "backup": None}
     if not apply or not changed:
         return result
+    keep = retention_policy()
     backup = create_backup(root,"backend")
     copy2(main, backup / "main.py")
     created = []
@@ -163,4 +164,5 @@ def update_backend(root, *, apply=False, account_services=False, teams=False, pr
             path.unlink(missing_ok=True)
         raise
     result["backup"] = str(backup)
+    result.update(apply_upgrade_retention(root,"backend",backup,keep))
     return result

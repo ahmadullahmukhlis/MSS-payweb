@@ -3,7 +3,7 @@ import base64
 import json
 from .shared_ui import angular_public_assets
 from pathlib import Path
-from .upgrade_backups import create_backup, complete_backup
+from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
 from shutil import copy2
 from .template_loader import template_files
 
@@ -90,6 +90,7 @@ def update_frontend(root, *, apply=False, missing_only=False):
     result = {"changed": list(changed), "backup": None}
     if not apply or not changed:
         return result
+    keep = None if missing_only else retention_policy()
     backup = create_backup(root,"frontend")
     result["backup"] = str(backup)
     written = []
@@ -115,6 +116,7 @@ def update_frontend(root, *, apply=False, missing_only=False):
             else:
                 destination.unlink(missing_ok=True)
         raise
+    result.update(apply_upgrade_retention(root,"frontend",backup,keep))
     return result
 
 
