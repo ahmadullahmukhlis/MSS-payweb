@@ -374,3 +374,17 @@ def test_preflight_detects_storage_device_change(tmp_path,monkeypatch):
     with pytest.raises(ValueError,match="filesystem changed during estimation"):
         check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
     assert not (tmp_path/".mss").exists()
+
+
+def test_preflight_detects_replaced_storage_directory(tmp_path,monkeypatch):
+    folder=tmp_path/"frontend"
+    folder.mkdir()
+    def capacity(path):
+        if folder.exists() and not (tmp_path/"original").exists():
+            folder.rename(tmp_path/"original")
+            folder.mkdir()
+        return Usage(10**9,0,10**9)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",capacity)
+    with pytest.raises(ValueError,match="directory identity changed"):
+        check_upgrade_space(tmp_path,"frontend",{folder/"asset.js":b"new"})
+    assert not (folder/"asset.js").exists()
