@@ -18,3 +18,28 @@ def test_upgrade_change_inventory(tmp_path):
     created.write_bytes(b"value=4")
     rows=backup_changes(tmp_path,"backend",backup.name)
     assert [row["state"] for row in rows]==["matches-original","modified-or-missing"]
+
+
+import json
+import pytest
+
+@pytest.mark.parametrize("patch",[
+    {"path":None},{"path":"../outside"},{"path":"a//b"},{"path":"a\\b"},
+    {"operation":"unknown"},{"before_sha256":"bad"},{"after_sha256":True},
+])
+def test_invalid_change_record(tmp_path,patch):
+    backup=create_backup(tmp_path,"backend")
+    row={"path":"main.py","operation":"replace","before_sha256":"0"*64,"after_sha256":"1"*64}
+    row.update(patch)
+    (backup/".mss-changes.json").write_text(json.dumps({"version":1,"changes":[row]}))
+    complete_backup(backup)
+    with pytest.raises(ValueError):
+        backup_changes(tmp_path,"backend",backup.name)
+
+def test_duplicate_change_path(tmp_path):
+    backup=create_backup(tmp_path,"backend")
+    row={"path":"main.py","operation":"create","before_sha256":None,"after_sha256":"1"*64}
+    (backup/".mss-changes.json").write_text(json.dumps({"version":1,"changes":[row,row]}))
+    complete_backup(backup)
+    with pytest.raises(ValueError,match="Duplicate change path"):
+        backup_changes(tmp_path,"backend",backup.name)
