@@ -49,7 +49,7 @@ def encode_versioned_document(value,version,**limits):
 
 
 def decode_versioned_document(data,version,*,maximum=65536):
-    if type(version) is not int or version<1: raise ValueError('Invalid version')
+    if type(version) is not int or not 1<=version<=2**31-1: raise ValueError('Invalid version')
     row=JsonCacheCodec(maximum).decode(data)
     if not isinstance(row,dict) or set(row)!={'version','value'} or type(row['version']) is not int or row['version']!=version: raise ValueError('Document version mismatch')
     return row['value']
@@ -156,11 +156,12 @@ def cache_document_version(data,*,maximum=65536):
 def cache_document_upgrade(data,target,migrations,*,maximum=65536):
     from .orm_tools import sync_call
     source=cache_document_version(data,maximum=maximum)
-    if type(target) is not int or not source<=target<=source+100 or not isinstance(migrations,dict): raise ValueError("Invalid migration target")
+    if type(target) is not int or not source<=target<=min(source+100,2**31-1) or not isinstance(migrations,dict): raise ValueError("Invalid migration target")
     if any(not callable(migrations.get(v)) for v in range(source,target)): raise ValueError("Missing migration")
+    steps=tuple(migrations[v] for v in range(source,target))
     value=decode_versioned_document(data,source,maximum=maximum)
-    for v in range(source,target):
-        value=sync_call(migrations[v],value)
+    for v,step in zip(range(source,target),steps):
+        value=sync_call(step,value)
         encoded=encode_versioned_document(value,v+1,maximum=maximum)
         value=decode_versioned_document(encoded,v+1,maximum=maximum)
     return encode_versioned_document(value,target,maximum=maximum)
