@@ -341,6 +341,8 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
     if apply and conflicts and not allow_conflicts:
         raise ValueError("Restore conflicts with newer edits: "+", ".join(conflicts)+"; review preview before using --allow-conflicts")
     if not apply or not plan:return result
+    from .upgrade_space import check_upgrade_space
+    check_upgrade_space(root,kind,{destination:source.read_bytes() for _,source,destination in plan})
     safety=create_backup(root,kind)
     result["backup"]=str(safety)
     for name,source,destination in plan:
