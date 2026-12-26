@@ -10,12 +10,10 @@ def recovery_router(auth,deliver):
     def forgot(data:RecoveryRequest,request:Request,response:Response):
         host=request.client.host if request.client else "unknown"
         if not auth.limiter.allow("recovery:"+host):raise HTTPException(429,"Too many attempts")
-        with auth.db.transaction() as s:
-            user=User.query(s).where("email",data.email.casefold()).first()
-            account=(user.id,user.email) if user else None
-        if account:
-            token=auth.accounts.issue(account[0],"reset-password")
-            try:deliver(account[1],token)
+        issued=auth.accounts.issue_reset_for_email(data.email)
+        if issued:
+            email,token=issued
+            try:deliver(email,token)
             except Exception:pass
         response.headers["Cache-Control"]="no-store"
         return {"accepted":True}

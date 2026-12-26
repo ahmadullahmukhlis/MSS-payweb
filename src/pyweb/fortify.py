@@ -6,7 +6,7 @@ from fastapi.routing import APIRoute
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from sqlalchemy import delete,select
+from sqlalchemy import delete,select,update
 from argon2.exceptions import VerificationError,InvalidHashError
 from .auth import User,Token
 from .accounts import AccountState,AccountAction
@@ -92,7 +92,9 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         from .account_token_revocation import revoke_personal_tokens
         revoke_personal_tokens(session,uid)
     def confirm(session,uid,data):
-        user=session.get(User,uid)
+        if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+            raise HTTPException(401,"Invalid credentials or verification code")
+        user=session.get(User,uid,populate_existing=True)
         try:valid=auth.hasher.verify(user.password_hash if user else auth.dummy,data.password)
         except (VerificationError,InvalidHashError):valid=False
         if not user or not valid or not auth.accounts.check_mfa(session,uid,data.otp,data.recovery_code):
@@ -116,12 +118,10 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         accepted={"message":"If eligible, instructions will be sent"}
         if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
         if not allowed_reset(data.email): return accepted
-        with db.transaction() as session:
-            user=session.scalar(select(User).where(User.email==data.email.casefold()))
-            identity=(user.id,user.email) if user else None
-        if identity:
-            token=auth.accounts.issue(identity[0],"reset-password",900)
-            try: deliver(identity[1],"reset-password",token)
+        issued=auth.accounts.issue_reset_for_email(data.email)
+        if issued:
+            email,token=issued
+            try: deliver(email,"reset-password",token)
             except Exception: logging.getLogger(__name__).warning('Password recovery delivery failed')
         return accepted
     @router.post("/password/reset",dependencies=[Depends(limited)])
@@ -145,12 +145,10 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         if not callable(deliver):raise HTTPException(503,"Mail delivery is not configured")
         if account_limiter.allow("account:verify-email:"+str(user["id"])) is not True:
             return {"message":"If eligible, instructions will be sent"}
-        with db.transaction() as session:
-            state=session.get(AccountState,user["id"])
-            eligible=not state or not state.verified
-        if eligible:
-            token=auth.accounts.issue(user["id"],"verify-email",900)
-            try:deliver(user["email"],"verify-email",token)
+        issued=auth.accounts.issue_verification_for_user(user["id"],expected_email=user.get("email"))
+        if issued:
+            email,token=issued
+            try:deliver(email,"verify-email",token)
             except Exception:logging.getLogger(__name__).warning("Verification delivery failed")
         return {"message":"If eligible, instructions will be sent"}
     @router.post("/email/verify",dependencies=[Depends(limited)])
@@ -192,7 +190,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             account.password_hash=auth.hasher.hash(data.new_password)
-            session.execute(delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose=="reset-password"))
+            session.execute(delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose.in_(("reset-password","mfa-enroll"))))
             revoke(session,account.id)
         return {"reauthenticate":True}
     @router.post("/sessions/revoke",dependencies=[Depends(limited)])

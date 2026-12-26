@@ -115,13 +115,11 @@ def password_recovery_router(auth, deliver=None, *, limiter=None, account_limite
         key="account:reset:"+hashlib.sha256(data.email.casefold().encode()).hexdigest()
         if backend.allow(key) is not True:
             return {"message": "If eligible, the account will receive recovery instructions."}
-        with auth.db.transaction() as session:
-            user = User.query(session).where("email", data.email.casefold()).first()
-            account = (user.id, user.email) if user else None
-        if account:
-            token = auth.accounts.issue(account[0], "reset-password", ttl=900)
+        issued = auth.accounts.issue_reset_for_email(data.email)
+        if issued:
+            email,token=issued
             try:
-                deliver(account[1], token)
+                deliver(email, token)
             except Exception:
                 # Never log tokens, recipients or SMTP credentials.
                 logger.warning("Password reset delivery failed")

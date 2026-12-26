@@ -1,6 +1,6 @@
 """Account recovery, email verification and TOTP MFA. Delivery is application-owned."""
 import base64, hashlib, hmac, secrets, struct, time
-from sqlalchemy import String, Integer, ForeignKey, delete, update
+from sqlalchemy import String, Integer, ForeignKey, delete, update, select
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Model
 from .security import digest, BrowserSession
@@ -46,8 +46,46 @@ class Accounts:
         raw=secrets.token_urlsafe(32)
         with self.db.transaction() as s: s.add(AccountAction(digest=digest(raw),user_id=user_id,purpose=purpose,expires=int(time.time())+ttl))
         return raw
+    def _issue_locked(self,s,account,purpose,ttl):
+        if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
+        raw=secrets.token_urlsafe(32)
+        s.add(AccountAction(digest=digest(raw),user_id=account.id,purpose=purpose,expires=int(time.time())+ttl))
+        return account.email,raw
+
+    def issue_reset_for_email(self,email,*,ttl=900):
+        """Resolve the recipient and persist the action under the same account lock."""
+        from .auth import User
+        if not isinstance(email,str) or not 3<=len(email)<=254:raise ValueError("Invalid email")
+        if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
+        email=email.casefold()
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.email==email).values(email=User.email)).rowcount!=1:return None
+            account=s.scalar(select(User).where(User.email==email))
+            if account is None:return None
+            return self._issue_locked(s,account,"reset-password",ttl)
+
+    def issue_verification_for_user(self,user_id,*,expected_email=None,ttl=900):
+        from .auth import User
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid account")
+        if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
+        if expected_email is not None and not isinstance(expected_email,str):raise ValueError("Invalid email")
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return None
+            account=s.get(User,user_id)
+            if expected_email is not None and account.email!=expected_email.casefold():return None
+            state=s.get(AccountState,user_id)
+            if state and state.verified:return None
+            return self._issue_locked(s,account,"verify-email",ttl)
+
     def consume(self,s,raw,purpose):
-        row=s.get(AccountAction,digest(raw))
+        from .auth import User
+        key=digest(raw)
+        owner=select(AccountAction.user_id).where(AccountAction.digest==key,AccountAction.purpose==purpose,
+                                                    AccountAction.expires>int(time.time())).scalar_subquery()
+        # Credential changes and action consumption follow the same owner-first lock order.
+        if s.execute(update(User).where(User.id==owner).values(email=User.email).execution_options(synchronize_session=False)).rowcount!=1:
+            raise ValueError('Invalid or expired action')
+        row=s.get(AccountAction,key,populate_existing=True)
         if not row or row.purpose!=purpose or row.expires<=time.time(): raise ValueError('Invalid or expired action')
         user_id=row.user_id
         if s.execute(delete(AccountAction).where(AccountAction.digest==row.digest,AccountAction.purpose==purpose,AccountAction.expires>int(time.time()))).rowcount!=1: raise ValueError('Action already used')

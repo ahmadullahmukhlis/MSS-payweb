@@ -8,14 +8,9 @@ def resend_router(auth,deliver):
     def resend(request:Request,response:Response,user=Depends(auth.current_user)):
         uid=user["id"]
         if not auth.limiter.allow("verification-resend:"+str(uid)):raise HTTPException(429,"Too many attempts")
-        with auth.db.transaction() as s:
-            state=s.get(AccountState,uid)
-            account=s.get(User,uid)
-            if account is None:raise HTTPException(401,"Invalid account")
-            email=account.email
-            verified=bool(state and state.verified)
-        if not verified:
-            token=auth.accounts.issue(uid,"verify-email")
+        issued=auth.accounts.issue_verification_for_user(uid,expected_email=user.get("email"))
+        if issued:
+            email,token=issued
             deliver(email,token)
         response.headers["Cache-Control"]="no-store"
         return {"accepted":True}
@@ -46,8 +41,10 @@ def resend_issue_delivery(auth,uid,deliver):
     if not callable(deliver):raise TypeError("Expected delivery adapter")
     account=resend_account_status(auth,uid)
     if account["verified"]:return "already_verified"
-    token=auth.accounts.issue(uid,"verify-email")
-    sync_call(deliver,account["email"],token)
+    issued=auth.accounts.issue_verification_for_user(uid,expected_email=account["email"])
+    if issued is None:return "already_verified"
+    email,token=issued
+    sync_call(deliver,email,token)
     return "dispatched"
 
 def resend_execute(auth,user,deliver):
