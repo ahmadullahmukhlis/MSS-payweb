@@ -687,7 +687,11 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
         for category in summaries:
             directory=backup_directory(root,category)
             while not directory.exists():directory=directory.parent
-            capacity=disk_usage(directory)
+            try:capacity=disk_usage(directory)
+            except OSError as error:
+                storage.append({"kind":category,"path":str(directory),"free_bytes":None,"minimum_free_bytes":min_free_bytes,"error":str(error)})
+                issues.append({"kind":category,"name":None,"reason":"storage-capacity-unavailable","error":str(error)})
+                continue
             storage.append({"kind":category,"path":str(directory),"free_bytes":capacity.free,"minimum_free_bytes":min_free_bytes})
             if capacity.free<min_free_bytes:
                 issues.append({"kind":category,"name":None,"reason":"insufficient-free-space","required":min_free_bytes,"actual":capacity.free})
@@ -700,7 +704,7 @@ def backup_report(root,kind=None,*,verify=False,inspect_incomplete=False,min_ver
             issues.append({"kind":kind,"name":None,"reason":"backup-budget-exceeded","maximum":max_backup_bytes,"actual":known})
         if unknown:
             issues.append({"kind":kind,"name":None,"reason":"backup-budget-unknown","unknown_snapshots":unknown})
-    return {"backup_budget":budget,"storage_checks":storage,"minimum_free_bytes":min_free_bytes,"maximum_age_hours":max_age_hours,"minimum_verified":min_verified,"healthy":not issues if verify else None,"storage_policy_passed":not any(issue["reason"]=="insufficient-free-space" for issue in issues) if min_free_bytes is not None else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
+    return {"backup_budget":budget,"storage_checks":storage,"minimum_free_bytes":min_free_bytes,"maximum_age_hours":max_age_hours,"minimum_verified":min_verified,"healthy":not issues if verify else None,"storage_policy_passed":not any(issue["reason"] in ("insufficient-free-space","storage-capacity-unavailable") for issue in issues) if min_free_bytes is not None else None,"issues":issues,"backups":rows,"summary":summaries,"known_bytes":sum(row["bytes"] or 0 for row in rows),"disk_free_bytes":disk.free,"disk_total_bytes":disk.total}
 
 
 def inspect_interrupted_upgrade(root,kind,name):
