@@ -61,19 +61,28 @@ def catalog_changes(previous,current):
     a,b=map(validate_catalog,(previous,current))
     return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),"changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]))}
 
-def versioned_catalog_router(catalogs,*,default):
+def versioned_catalog_router(catalogs,*,default,cache_seconds=60,max_total_bytes=16777216):
+    if type(cache_seconds) is not int or not 0<=cache_seconds<=86400 or type(max_total_bytes) is not int or not 1<=max_total_bytes<=16777216:
+        raise ValueError("Invalid catalog delivery policy")
     from fastapi import Request
     from starlette.responses import Response
+    from .http_conditional import strong_etag,conditional_scope,conditional_status
     rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
     snapshots={k:validate_catalog({**base,**v}) for k,v in rows.items()}
-    versions={k:'"'+catalog_digest(v)+'"' for k,v in snapshots.items()}
+    bodies={k:json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8") for k,v in snapshots.items()}
+    if sum(map(len,bodies.values()))>max_total_bytes:raise ValueError("Aggregate catalog budget exceeded")
+    versions={k:strong_etag(v) for k,v in bodies.items()}
     router=APIRouter(prefix="/frontend/locales")
-    @router.get("/{locale}")
+
+    @router.api_route("/{locale}",methods=["GET","HEAD"])
     def get(locale:str,request:Request):
-        if locale not in snapshots:raise HTTPException(404,"Unknown locale")
-        headers={"Cache-Control":"public, max-age=60","ETag":versions[locale],"X-Content-Type-Options":"nosniff"}
-        if request.headers.get("if-none-match")==versions[locale]:return Response(status_code=304,headers=headers)
-        return JSONResponse(snapshots[locale],headers=headers)
+        if locale not in snapshots:raise HTTPException(404,"Unknown locale",headers={"Cache-Control":"no-store"})
+        headers={"Cache-Control":f"public, max-age={cache_seconds}","ETag":versions[locale],"X-Content-Type-Options":"nosniff","Content-Language":locale}
+        try:status=conditional_status(request.method,conditional_scope(request.scope),versions[locale])
+        except ValueError:raise HTTPException(400,"Invalid conditional request",headers={"Cache-Control":"no-store"}) from None
+        if status==200:headers["Content-Length"]=str(len(bodies[locale]))
+        if status==412:headers["Cache-Control"]="no-store"
+        return Response(bodies[locale] if status==200 and request.method=="GET" else b"",status_code=status,headers=headers,media_type="application/json")
     return router
 
 def release_report(catalogs,default):
