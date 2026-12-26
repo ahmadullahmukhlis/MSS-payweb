@@ -177,3 +177,14 @@ def test_preflight_rejects_conflicting_planned_paths(tmp_path,reverse):
         check_upgrade_space(tmp_path,"frontend",dict(changes))
     assert not parent.exists()
     assert not (tmp_path/".mss").exists()
+
+
+@pytest.mark.parametrize("relative",[".mss",".mss/upgrade.lock",".mss/backups/backend/file"])
+def test_preflight_rejects_reserved_destinations(tmp_path,relative):
+    with pytest.raises(ValueError,match="reserved project storage"):
+        check_upgrade_space(tmp_path,"backend",{relative:b"new"})
+    assert not (tmp_path/".mss").exists()
+
+def test_preflight_rejects_reserved_extra_backup(tmp_path):
+    with pytest.raises(ValueError,match="reserved project storage"):
+        check_upgrade_space(tmp_path,"backend",{},extra_backups=[".mss/upgrade.lock"])
