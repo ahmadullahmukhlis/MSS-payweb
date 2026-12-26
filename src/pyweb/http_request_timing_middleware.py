@@ -223,3 +223,18 @@ class RollingRequestMetrics:
             data["statuses"]={str(k):v for k,v in data["statuses"].items()}
             return data
         return report
+
+
+def timing_error_budget(rows,*,maximum_ms,target):
+    """Measure bad events against an exact decimal service-level objective."""
+    from fractions import Fraction
+    if type(target) not in (int,float) or not isfinite(target) or not 0<target<=1:
+        raise ValueError("Invalid objective")
+    report=timing_slo(rows,maximum_ms=maximum_ms,target=target)
+    total=report["total"]
+    bad=total-report["good"]
+    allowed=Fraction(total)*(1-Fraction(str(target)))
+    whole=allowed.numerator//allowed.denominator
+    return {**report,"bad":bad,"allowed_bad":whole,
+            "remaining_bad":max(0,whole-bad),"exceeded":bad>whole,
+            "burn_rate":float(Fraction(bad)/allowed) if allowed else None}
