@@ -163,3 +163,60 @@ class EloquentModel(Model):
     @classmethod
     def sole(cls, *, session=None):
         return cls.query(session).sole()
+
+    def fill(self, values, *, allowed=None):
+        fields = set(self.__fillable__)
+        if allowed is not None:
+            fields.intersection_update(allowed)
+        return super().fill(values, allowed=fields)
+
+    def update(self, values, *, session=None):
+        from .model_lifecycle import _active
+        active = _session(session)
+        _active(self, active)
+        self.fill(values)
+        return self.save(active)
+
+    def refresh(self, session=None):
+        return super().refresh(_session(session))
+
+    def fresh(self, session=None):
+        return super().fresh(_session(session))
+
+    def replicate(self, *, allowed=None, overrides=None):
+        mapper = inspect(type(self))
+        protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key}
+        protected |= {"deleted_at", "created_at", "updated_at"}
+        fields = set(self.__fillable__) - protected
+        if allowed is not None:
+            fields.intersection_update(allowed)
+        return super().replicate(allowed=fields, overrides=overrides)
+
+    def restore(self, session=None):
+        from .database import SoftDeletes
+        from .model_lifecycle import _active
+        if not isinstance(self, SoftDeletes):
+            raise TypeError("Model does not support soft deletes")
+        active = _session(session)
+        _active(self, active)
+        SoftDeletes.restore(self, active)
+        return self
+
+    def force_delete(self, session=None):
+        return self.delete(session, force=True)
+
+    def get_key(self):
+        mapper = inspect(type(self))
+        values = tuple(getattr(self, mapper.get_property_by_column(c).key)
+                       for c in mapper.primary_key)
+        return values[0] if len(values) == 1 else values
+
+    @classmethod
+    def get_key_names(cls):
+        mapper = inspect(cls)
+        return tuple(mapper.get_property_by_column(c).key for c in mapper.primary_key)
+
+    def get_original(self, name, default=None):
+        if name not in inspect(type(self)).column_attrs:
+            raise ValueError("Unknown mapped column")
+        return self.original_values().get(name, default)
