@@ -2,7 +2,7 @@
 from typing import Annotated
 from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,ConfigDict,Field
-from .fortify import AccountRoute
+from .strict_account_json_route import strict_account_json_route
 from .notification_preference_policy import NotificationPreferences,preference_digest,preference_patch,preference_patch_preview
 from .orm_tools import sync_call
 
@@ -23,7 +23,7 @@ def notification_preferences_router(auth,*,recipient_for,load,save,authorize,pol
         if not isinstance(collection,(list,tuple)) or len(collection)>100 or any(not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",v) for v in collection) or len(set(collection))!=len(collection):
             raise ValueError("Invalid preference catalog")
     allowed_channels=frozenset(channels);allowed_topics=frozenset(topics)
-    router=APIRouter(prefix="/account/notification-preferences",route_class=AccountRoute)
+    router=APIRouter(prefix="/account/notification-preferences",route_class=strict_account_json_route(max_bytes=32768,max_depth=4,max_nodes=450))
     def current(user,action):
         if user is None:raise HTTPException(403,"Preferences denied")
         recipient=sync_call(recipient_for,user)
