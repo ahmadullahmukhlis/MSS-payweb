@@ -183,3 +183,17 @@ def heartbeat_snapshot_verify(heartbeats,digest):
 def heartbeat_registry_quorum(registry,now,policy,**options):
     if not isinstance(registry,HeartbeatRegistry):raise TypeError('Expected registry')
     return heartbeat_quorum_report(registry.snapshot(),now,policy,**options)
+
+
+def heartbeat_refresh_plan(heartbeats,now,*,lead,limit=100):
+    """Plan refreshes ordered by absolute expiration without changing heartbeats."""
+    if not isinstance(now,datetime) or now.utcoffset() is None:
+        raise ValueError("Aware clock required")
+    if not isinstance(lead,timedelta) or lead<timedelta(0) or type(limit) is not int or not 1<=limit<=1000:
+        raise ValueError("Invalid refresh budget")
+    rows=heartbeat_inventory(heartbeats)
+    now=now.astimezone(timezone.utc)
+    due=[v for v in rows.values() if v.expires_at()-now<=lead]
+    due.sort(key=lambda v:(v.expires_at(),v.worker_id))
+    return {"selected":tuple(v.worker_id for v in due[:limit]),"due":len(due),
+            "deferred":max(0,len(due)-limit),"expired":tuple(v.worker_id for v in due if not v.is_alive(now))}
