@@ -115,7 +115,11 @@ def parse_links(fields, *, max_bytes=16384, max_links=100):
 def relation_target(links, relation):
     if not isinstance(relation, str) or not _REL.fullmatch(relation):
         raise ValueError("Invalid relation")
-    selected = tuple(link for link in links if relation.lower() in link.relations)
+    from itertools import islice
+    rows=tuple(islice(links,1001))
+    if len(rows)>1000 or any(not isinstance(link,LinkValue) for link in rows):
+        raise ValueError("Invalid Link inventory")
+    selected = tuple(link for link in rows if relation.lower() in link.relations)
     if any("anchor" in dict(link.parameters) for link in selected):
         raise ValueError("Unsupported Link context")
     targets = {link.target for link in selected}
@@ -134,3 +138,16 @@ def same_origin_target(base, links, relation):
     if OriginPolicy.origin(result) != origin or urlsplit(result).fragment:
         raise PermissionError("Cross-origin Link target denied")
     return result
+
+
+def same_origin_relation_map(base,links,relations):
+    """Resolve an explicit relation inventory without following any URLs."""
+    from itertools import islice
+    if not isinstance(relations,(list,tuple)) or not 1<=len(relations)<=100 or any(not isinstance(v,str) or not _REL.fullmatch(v) for v in relations):
+        raise ValueError("Invalid relations")
+    names=tuple(v.lower() for v in relations)
+    if len(set(names))!=len(names):raise ValueError("Duplicate relations")
+    rows=tuple(islice(links,1001))
+    if len(rows)>1000 or any(not isinstance(link,LinkValue) for link in rows):
+        raise ValueError("Invalid Link inventory")
+    return {name:same_origin_target(base,rows,name) for name in names}
