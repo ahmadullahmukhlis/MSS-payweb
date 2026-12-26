@@ -85,3 +85,17 @@ def model_validate_authorized(model,values,*,actor,authorize,allowed,required=()
 def model_validation_report(model,values,*,allowed,required=()):
     errors=model_validation_errors(model,values,allowed=allowed,required=required)
     return {"valid":not errors,"errors":errors,"fields":tuple(k for k in values if k in allowed and k not in errors)}
+
+
+async def model_validate_async_authorized(model,values,*,actor,authorize,allowed,required=()):
+    """Validate types before checking awaitable authorization callbacks."""
+    from inspect import isawaitable
+    from copy import deepcopy
+    rows=model_require_field_types(model,values,allowed=allowed,required=required)
+    if actor is None or not callable(authorize):
+        raise PermissionError("Attribute denied")
+    for key,value in rows.items():
+        decision=authorize(actor,key,deepcopy(value))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Attribute denied")
+    return rows
