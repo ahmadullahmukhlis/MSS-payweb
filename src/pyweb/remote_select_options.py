@@ -105,8 +105,11 @@ class RemoteSelect:
         return result
 
     async def search_options(self, principal, *, query="", offset=0, limit=None):
-        async with asyncio.timeout(self.timeout):
-            return await self._search_options(principal, query=query, offset=offset, limit=limit)
+        timer=asyncio.timeout(self.timeout)
+        async with timer:
+            result=await self._search_options(principal, query=query, offset=offset, limit=limit)
+        if timer.expired():raise TimeoutError('Option search expired')
+        return result
 
     async def _search_options(self, principal, *, query="", offset=0, limit=None):
         await self._allow(principal)
@@ -125,8 +128,11 @@ class RemoteSelect:
                 "next_offset": offset + limit if has_more and offset + limit <= 100000 else None}
 
     async def selected_options(self, principal, ids):
-        async with asyncio.timeout(self.timeout):
-            return await self._selected_options(principal, ids)
+        timer=asyncio.timeout(self.timeout)
+        async with timer:
+            result=await self._selected_options(principal, ids)
+        if timer.expired():raise TimeoutError('Option hydration expired')
+        return result
 
     async def _selected_options(self, principal, ids):
         await self._allow(principal)
@@ -262,7 +268,10 @@ class RemoteSelect:
             if user is None:
                 raise HTTPException(401, "Authentication required", headers=_PRIVATE)
             try:
-                await self._allow(user)
+                timer=asyncio.timeout(self.timeout)
+                async with timer:
+                    await self._allow(user)
+                if timer.expired():raise TimeoutError('Option authorization expired')
                 payload = await strict_json_fields(request, required=(field,), allowed=(field,),
                                                    max_bytes=max_bytes)
                 return await self.validate_selection(user, payload[field], minimum=minimum,
