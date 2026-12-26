@@ -220,3 +220,43 @@ class EloquentModel(Model):
         if name not in inspect(type(self)).column_attrs:
             raise ValueError("Unknown mapped column")
         return self.original_values().get(name, default)
+
+    @classmethod
+    def sum(cls, column, *, session=None):
+        return cls.query(session).sum(cls._query_column(column))
+
+    @classmethod
+    def avg(cls, column, *, session=None):
+        return cls.query(session).average(cls._query_column(column))
+
+    @classmethod
+    def min(cls, column, *, session=None):
+        return cls.query(session).minimum(cls._query_column(column))
+
+    @classmethod
+    def max(cls, column, *, session=None):
+        return cls.query(session).maximum(cls._query_column(column))
+
+    @classmethod
+    def count_distinct(cls, column, *, session=None):
+        return cls.query(session).count_distinct(cls._query_column(column))
+
+    @classmethod
+    def count_non_null(cls, column, *, session=None):
+        return cls.query(session).count_non_null(cls._query_column(column))
+
+    @classmethod
+    def count_null(cls, column, *, session=None):
+        return cls.query(session).count_null(cls._query_column(column))
+
+    @classmethod
+    def value(cls, column, *, session=None):
+        return cls.query(session).value(cls._query_column(column))
+
+    @classmethod
+    def distinct_values(cls, column, *, session=None):
+        return cls.query(session).distinct_values(cls._query_column(column))
+
+    @classmethod
+    def doesnt_exist(cls, *, session=None):
+        return cls.query(session).doesnt_exist()
