@@ -17,9 +17,9 @@ def test_integration():
         with Eloquent.transaction(db):
             Item.create(name="alpha", score=1)
             Item.create(name="beta", score=3)
-            rows = Item.window_moving_sum(fields=["id"], order_by="id", value_field="score", preceding=1)
-            assert len(rows) == 2
-            rows = Item.window_moving_average(fields=["id"], order_by="id", value_field="score", preceding=1)
-            assert len(rows) == 2
+            rows = Item.window_moving_sum(fields=["id", "score"], order_by=["id"], value_field="score", preceding=1)
+            assert [row["window_value"] for row in rows] == [1, 4]
+            rows = Item.window_moving_average(fields=["id", "score"], order_by=["id"], value_field="score", preceding=1)
+            assert [row["window_value"] for row in rows] == [1, 2]
     finally:
         db.dispose()
