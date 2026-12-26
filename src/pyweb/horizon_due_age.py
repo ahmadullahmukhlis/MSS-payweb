@@ -5,7 +5,8 @@ from .queue import Queue,Job
 from .orm_tools import sync_call
 
 
-def due_age_histogram(queue,actor,names,authorize,*,boundaries=(30,60,300,900,3600),now=None):
+def due_age_histogram(queue,actor,names,authorize,*,boundaries=(30,60,300,900,3600),now=None,claimable_only=False):
+    if type(claimable_only) is not bool:raise ValueError("Invalid lease filter")
     if not isinstance(queue,Queue) or not callable(authorize):
         raise TypeError("Queue and policy required")
     if (not isinstance(names,(list,tuple)) or not 1<=len(names)<=100
@@ -24,6 +25,9 @@ def due_age_histogram(queue,actor,names,authorize,*,boundaries=(30,60,300,900,36
     age=stamp-Job.available
     bucket=case(*[(age<=value,i) for i,value in enumerate(boundaries)],else_=len(boundaries))
     criteria=(Job.name.in_(names),Job.state=="pending",Job.available<=stamp)
+    if claimable_only:
+        from sqlalchemy import or_
+        criteria+= (or_(Job.lease_until.is_(None),Job.lease_until<=stamp),)
     with queue.db.transaction() as session:
         rows=session.execute(select(Job.name,bucket.label("bucket"),func.count(),func.max(age))
                              .where(*criteria).group_by(Job.name,bucket)).all()
