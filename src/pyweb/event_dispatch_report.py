@@ -109,3 +109,39 @@ def outcome_retry_report(listeners,payload,previous):
     previous=validate_outcomes(previous)
     retried=retry_failed(listeners,payload,previous);merged=merge_retry_outcomes(previous,retried)
     return {'retried':retried,'outcomes':merged,'summary':outcome_summary(merged)}
+
+
+async def async_dispatch_report(listeners,payload):
+    """Dispatch in registration order; isolate ordinary listener failures."""
+    from itertools import islice
+    from inspect import isawaitable
+    rows=tuple(islice(listeners,1001))
+    if len(rows)>1000:raise ValueError("Too many listeners")
+    seen=set()
+    for name,listener in rows:
+        if not isinstance(name,str) or not name or name in seen or not callable(listener):
+            raise ValueError("Invalid or duplicate listener")
+        seen.add(name)
+    outcomes=[]
+    for name,listener in rows:
+        try:
+            result=listener(payload)
+            if isawaitable(result):await result
+        except Exception as exc:
+            outcomes.append(ListenerOutcome(name,False,type(exc).__name__))
+        else:
+            outcomes.append(ListenerOutcome(name,True))
+    return tuple(outcomes)
+
+
+async def async_outcome_retry_report(listeners,payload,previous):
+    previous=validate_outcomes(previous)
+    outcome_by_name(previous)
+    if not isinstance(listeners,dict) or len(listeners)>1000:
+        raise ValueError("Invalid listener inventory")
+    names=failed_listeners(previous)
+    if not set(names)<=listeners.keys():
+        raise ValueError("Invalid retry selection")
+    retried=await async_dispatch_report(((n,listeners[n]) for n in names),payload)
+    merged=merge_retry_outcomes(previous,retried)
+    return {"retried":retried,"outcomes":merged,"summary":outcome_summary(merged)}
