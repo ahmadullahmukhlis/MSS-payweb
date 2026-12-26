@@ -1,9 +1,14 @@
 from collections.abc import Mapping
 class AssignmentPolicy:
     def __init__(self,fillable,*,guarded=()):
-        if isinstance(fillable,str) or isinstance(guarded,str): raise TypeError("Expected collections")
-        self.fillable=frozenset(fillable)
-        self.guarded=frozenset(guarded)
+        from itertools import islice
+        if isinstance(fillable,(str,bytes)) or isinstance(guarded,(str,bytes)): raise TypeError("Expected collections")
+        permitted=tuple(islice(fillable,1001))
+        denied=tuple(islice(guarded,1001))
+        if len(permitted)>1000 or len(denied)>1000:raise ValueError("Assignment field budget exceeded")
+        if any(not isinstance(k,str) or not k.isidentifier() for k in (*permitted,*denied)):raise ValueError("Invalid field")
+        self.fillable=frozenset(permitted)
+        self.guarded=frozenset(denied)
         if any(not isinstance(k,str) or not k.isidentifier() for k in self.fillable|self.guarded): raise ValueError("Invalid field")
     def allows(self,key):
         return key in self.fillable and key not in self.guarded
