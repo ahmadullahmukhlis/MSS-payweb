@@ -97,3 +97,15 @@ def inspect_worker_admission(db,actor,identities,authorize,*,now=None,**policy):
     stamp=int(time.time()) if now is None else now
     report=worker_selection(db,actor,identities,authorize,now=stamp)
     return selection_admission(report,now=stamp,**policy)
+
+
+def selection_ranked_admission(report,*,now,limit=10,**policy):
+    """Rank eligible idle workers; does not claim or reserve any worker."""
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError("Invalid selection limit")
+    result=selection_admission(report,now=now,**policy)
+    rows={row["id"]:row for row in selection_validate(report)["workers"]}
+    ranked=tuple(sorted(result["eligible"],key=lambda key:(-rows[key]["last_seen"],-rows[key]["expires"],key)))
+    return {**result,"selected":ranked[:limit],"deferred":ranked[limit:],
+            "ready":len(ranked[:limit])>=result["required"],
+            "shortfall":max(0,result["required"]-len(ranked[:limit]))}
