@@ -45,14 +45,15 @@ def list_backups(root,kind=None):
             records.append({"kind":category,"path":str(path),"completed":marker.is_file() and not marker.is_symlink(),"modified":path.stat().st_mtime_ns})
     return sorted(records,key=lambda row:(row["modified"],row["path"]),reverse=True)
 
-def prune_backups(root,*,keep=3,kind=None,apply=False):
+def prune_backups(root,*,keep=3,kind=None,apply=False,protect=()):
     if type(keep) is not int or keep<1 or type(apply) is not bool:raise ValueError("Keep at least one completed backup")
+    protected={str(Path(path)) for path in protect}
     counts={category:0 for category in KINDS}
     removed=[]
     for row in list_backups(root,kind):
         if not row["completed"]:continue
         category=row["kind"];counts[category]+=1
-        if counts[category]<=keep:continue
+        if counts[category]<=keep or row['path'] in protected:continue
         path=Path(row["path"])
         if apply:
             directory=backup_directory(root,category)
@@ -211,3 +212,28 @@ def restore_backup(root,kind,name,*,apply=False):
         for name,destination in reversed(written):replace(safety/name,destination)
         raise
     return result
+
+
+def retention_policy(environ=None):
+    """Automatic deletion is disabled unless explicitly enabled."""
+    import os
+    env=os.environ if environ is None else environ
+    enabled=env.get("PYWEB_BACKUP_AUTO_PRUNE","false").lower()
+    if enabled not in ("true","false"):
+        raise ValueError("PYWEB_BACKUP_AUTO_PRUNE must be true or false")
+    if enabled=="false":return None
+    value=env.get("PYWEB_BACKUP_KEEP","3")
+    if not re.fullmatch(r"[1-9][0-9]{0,3}",value):
+        raise ValueError("PYWEB_BACKUP_KEEP must be an integer between 1 and 9999")
+    return int(value)
+
+
+def apply_upgrade_retention(root,kind,backup,keep):
+    """Run only after upgrade success, never as part of transactional rollback."""
+    if keep is None:return {}
+    try:
+        removed=prune_backups(root,kind=kind,keep=keep,apply=True,protect=(backup,))
+        return {"pruned":removed}
+    except (OSError,ValueError) as error:
+        # A cleanup failure must not turn an already successful upgrade into a rollback.
+        return {"retention_warning":str(error)}
