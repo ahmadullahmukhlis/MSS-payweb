@@ -1,3 +1,5 @@
+import {profilePhoto} from './profile-photo.js';
+import {uiConfig} from '../../mss-config.js';
 import {el,action} from '../../core/dom.js';
 import {request} from '../../core/services/http.js';
 
@@ -35,7 +37,7 @@ export function accountSettings(getToken,onReauthenticate){
    const revoke=form(credentials,'Revoke all sessions',data=>{if(!window.confirm('Sign out all sessions, including this one?'))throw Error('Cancelled');return send('sessions/revoke',normalized(data));},status);
    const mfa=section('Two-factor authentication',el('p',security.mfa_enabled?'Enabled':'Disabled'),el('p','Remaining recovery codes: '+security.recovery_codes));
    if(security.mfa_enabled)mfa.append(form(credentials,'Disable two-factor authentication',data=>{if(!window.confirm('Disable two-factor authentication?'))throw Error('Cancelled');return send('mfa/disable',normalized(data));},status));
-   body.replaceChildren(status,section('Profile',el('p',user.email),emailForm),section('Email verification',verified,verify,verifyForm),section('Password',change),mfa,section('Browser sessions',el('p','Active sessions: '+sessions.active),list,revoke));
+   body.replaceChildren(status,section('Profile',el('p',user.email),emailForm),...(uiConfig.profilePhotos===true?[profilePhoto(getToken)]:[]),section('Email verification',verified,verify,verifyForm),section('Password',change),mfa,section('Browser sessions',el('p','Active sessions: '+sessions.active),list,revoke));
   }catch(error){if(generation===epoch)body.replaceChildren(el('p',error.message),action('Retry',load));}
  }
  return {box,open(){box.show();load();}};
