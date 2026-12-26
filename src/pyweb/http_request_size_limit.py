@@ -60,9 +60,10 @@ def body_budget_report(body,max_bytes):
     limit=validate_body_budget(max_bytes)
     return {"bytes":len(body),"remaining":remaining_body_bytes(len(body),limit),"fits":len(body)<=limit}
 
-async def collect_body(receive,*,max_bytes,max_messages=10000):
+async def collect_body(receive,*,max_bytes,max_messages=10000,expected_length=None):
     validate_body_budget(max_bytes)
     if type(max_messages) is not int or not 1<=max_messages<=100000:raise ValueError("Invalid message budget")
+    if expected_length is not None and (type(expected_length) is not int or not 0<=expected_length<=max_bytes):raise ValueError("Invalid expected length")
     body=bytearray()
     for _ in range(max_messages):
         message=await receive()
@@ -73,6 +74,7 @@ async def collect_body(receive,*,max_bytes,max_messages=10000):
         chunk=message.get("body",b"")
         if not isinstance(chunk,bytes):raise ValueError("Invalid request body")
         if len(body)+len(chunk)>max_bytes:raise OverflowError("Request body too large")
+        if expected_length is not None and len(body)+len(chunk)>expected_length:raise ValueError("Content-Length mismatch")
         body.extend(chunk)
         if not message.get("more_body",False):return bytes(body)
     raise OverflowError("Request message budget exceeded")
@@ -99,7 +101,7 @@ async def read_checked_body(scope,receive,*,max_bytes,max_messages=10000):
     validate_message_budget(max_messages)
     declared=content_length(headers)
     if declared is not None and declared>max_bytes:raise OverflowError("Request body too large")
-    body=await collect_body(receive,max_bytes=max_bytes,max_messages=max_messages)
+    body=await collect_body(receive,max_bytes=max_bytes,max_messages=max_messages,expected_length=declared)
     if body is not None and declared is not None and len(body)!=declared:
         raise ValueError("Content-Length mismatch")
     return body
