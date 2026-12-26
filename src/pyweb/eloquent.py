@@ -664,6 +664,411 @@ class EloquentModel(Model):
         return cls.query(session).unless(condition, callback, otherwise)
 
     @classmethod
+    def aggregate(cls, column, operation, *, session=None):
+        return cls.query(session).aggregate(cls._query_column(column), operation)
+
+    @classmethod
+    def aggregate_or(cls, column, operation, default, *, session=None):
+        return cls.query(session).aggregate_or(cls._query_column(column), operation, default)
+
+    @classmethod
+    def count_distinct_rows(cls, names, *, session=None):
+        return cls.query(session).count_distinct_rows(names)
+
+    @classmethod
+    def group_count(cls, column, *, session=None):
+        return cls.query(session).group_count(cls._query_column(column))
+
+    @classmethod
+    def group_aggregate(cls, group_column, value_column, operation, *, session=None):
+        return cls.query(session).group_aggregate(cls._query_column(group_column), cls._query_column(value_column), operation)
+
+    @classmethod
+    def aggregate_many(cls, metrics, *, session=None):
+        return cls.query(session).aggregate_many(metrics)
+
+    @classmethod
+    def column_span(cls, column, *, session=None):
+        return cls.query(session).column_span(cls._query_column(column))
+
+    @classmethod
+    def value_or_fail(cls, column, *, session=None):
+        return cls.query(session).value_or_fail(cls._query_column(column))
+
+    @classmethod
+    def sole_value(cls, column, *, session=None):
+        return cls.query(session).sole_value(cls._query_column(column))
+
+    @classmethod
+    def first_or_fail(cls, *, session=None):
+        return cls.query(session).first_or_fail()
+
+    @classmethod
+    def json_string(cls, name, path, value, *, session=None):
+        from .query_json import json_string
+        return json_string(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer(cls, name, path, value, *, session=None):
+        from .query_json import json_integer
+        return json_integer(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_boolean(cls, name, path, value, *, session=None):
+        from .query_json import json_boolean
+        return json_boolean(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number(cls, name, path, value, *, session=None):
+        from .query_json import json_number
+        return json_number(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_in(cls, name, path, values, *, session=None):
+        from .query_json import json_string_in
+        return json_string_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_integer_between(cls, name, path, lower, upper, *, session=None):
+        from .query_json import json_integer_between
+        return json_integer_between(cls.query(session), name, path, lower, upper)
+
+    @classmethod
+    def json_string_like(cls, name, path, pattern, *, session=None):
+        from .query_json import json_string_like
+        return json_string_like(cls.query(session), name, path, pattern)
+
+    @classmethod
+    def json_order_string(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_string
+        return json_order_string(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_order_integer(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_integer
+        return json_order_integer(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_pluck_string(cls, name, path, *, session=None):
+        from .query_json import json_pluck_string
+        return json_pluck_string(cls.query(session), name, path)
+
+    @classmethod
+    def json_pluck_integer(cls, name, path, *, session=None):
+        from .query_json import json_pluck_integer
+        return json_pluck_integer(cls.query(session), name, path)
+
+    @classmethod
+    def json_sql_null(cls, name, *, session=None):
+        from .query_json import json_sql_null
+        return json_sql_null(cls.query(session), name)
+
+    @classmethod
+    def json_integer_gt(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_gt
+        return json_integer_gt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_lt(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_lt
+        return json_integer_lt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_between(cls, name, path, lower, upper, *, session=None):
+        from .query_json import json_number_between
+        return json_number_between(cls.query(session), name, path, lower, upper)
+
+    @classmethod
+    def json_string_starts_with(cls, name, path, value, *, session=None):
+        from .query_json import json_string_starts_with
+        return json_string_starts_with(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_ends_with(cls, name, path, value, *, session=None):
+        from .query_json import json_string_ends_with
+        return json_string_ends_with(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_contains(cls, name, path, value, *, session=None):
+        from .query_json import json_string_contains
+        return json_string_contains(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_in(cls, name, path, values, *, session=None):
+        from .query_json import json_integer_in
+        return json_integer_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_order_number(cls, name, path, *, descending=False, session=None):
+        from .query_json import json_order_number
+        return json_order_number(cls.query(session), name, path, descending=descending)
+
+    @classmethod
+    def json_pluck_number(cls, name, path, *, session=None):
+        from .query_json import json_pluck_number
+        return json_pluck_number(cls.query(session), name, path)
+
+    @classmethod
+    def json_pluck_boolean(cls, name, path, *, session=None):
+        from .query_json import json_pluck_boolean
+        return json_pluck_boolean(cls.query(session), name, path)
+
+    @classmethod
+    def json_integer_gte(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_gte
+        return json_integer_gte(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_lte(cls, name, path, value, *, session=None):
+        from .query_json import json_integer_lte
+        return json_integer_lte(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_gt(cls, name, path, value, *, session=None):
+        from .query_json import json_number_gt
+        return json_number_gt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_number_lt(cls, name, path, value, *, session=None):
+        from .query_json import json_number_lt
+        return json_number_lt(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_not_equal(cls, name, path, value, *, session=None):
+        from .query_json import json_string_not_equal
+        return json_string_not_equal(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_integer_not_in(cls, name, path, values, *, session=None):
+        from .query_json import json_integer_not_in
+        return json_integer_not_in(cls.query(session), name, path, values)
+
+    @classmethod
+    def json_boolean_not_equal(cls, name, path, value, *, session=None):
+        from .query_json import json_boolean_not_equal
+        return json_boolean_not_equal(cls.query(session), name, path, value)
+
+    @classmethod
+    def json_string_null(cls, name, path, *, session=None):
+        from .query_json import json_string_null
+        return json_string_null(cls.query(session), name, path)
+
+    @classmethod
+    def json_string_not_null(cls, name, path, *, session=None):
+        from .query_json import json_string_not_null
+        return json_string_not_null(cls.query(session), name, path)
+
+    @classmethod
+    def project(cls, *names, session=None):
+        from .query_projections import project
+        return project(cls.query(session), *names)
+
+    @classmethod
+    def pairs(cls, key, value, *, session=None):
+        from .query_projections import pairs
+        return pairs(cls.query(session), key, value)
+
+    @classmethod
+    def keyed_values(cls, key, value, *, session=None):
+        from .query_projections import keyed_values
+        return keyed_values(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_count(cls, name, *, session=None):
+        from .query_projections import grouped_count
+        return grouped_count(cls.query(session), name)
+
+    @classmethod
+    def grouped_sum(cls, key, value, *, session=None):
+        from .query_projections import grouped_sum
+        return grouped_sum(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_avg(cls, key, value, *, session=None):
+        from .query_projections import grouped_avg
+        return grouped_avg(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_min(cls, key, value, *, session=None):
+        from .query_projections import grouped_min
+        return grouped_min(cls.query(session), key, value)
+
+    @classmethod
+    def grouped_max(cls, key, value, *, session=None):
+        from .query_projections import grouped_max
+        return grouped_max(cls.query(session), key, value)
+
+    @classmethod
+    def distinct_count(cls, name, *, session=None):
+        from .query_projections import distinct_count
+        return distinct_count(cls.query(session), name)
+
+    @classmethod
+    def null_count(cls, name, *, session=None):
+        from .query_projections import null_count
+        return null_count(cls.query(session), name)
+
+    @classmethod
+    def nonnull_count(cls, name, *, session=None):
+        from .query_projections import nonnull_count
+        return nonnull_count(cls.query(session), name)
+
+    @classmethod
+    def column_range(cls, name, *, session=None):
+        from .query_projections import column_range
+        return column_range(cls.query(session), name)
+
+    @classmethod
+    def project_bounded(cls, *names, maximum=1000, session=None):
+        from .query_projections import project_bounded
+        return project_bounded(cls.query(session), *names, maximum=maximum)
+
+    @classmethod
+    def project_first(cls, *names, session=None):
+        from .query_projections import project_first
+        return project_first(cls.query(session), *names)
+
+    @classmethod
+    def project_sole(cls, *names, session=None):
+        from .query_projections import project_sole
+        return project_sole(cls.query(session), *names)
+
+    @classmethod
+    def project_index(cls, key, *names, maximum=1000, session=None):
+        from .query_projections import project_index
+        return project_index(cls.query(session), key, *names, maximum=maximum)
+
+    @classmethod
+    def project_column_values(cls, name, *, maximum=1000, session=None):
+        from .query_projections import project_column_values
+        return project_column_values(cls.query(session), name, maximum=maximum)
+
+    @classmethod
+    def project_unique_values(cls, name, *, maximum=1000, session=None):
+        from .query_projections import project_unique_values
+        return project_unique_values(cls.query(session), name, maximum=maximum)
+
+    @classmethod
+    def grouped_summary(cls, key, value, *, maximum=1000, session=None):
+        from .query_projections import grouped_summary
+        return grouped_summary(cls.query(session), key, value, maximum=maximum)
+
+    @classmethod
+    def projection_null_report(cls, *names, session=None):
+        from .query_projections import projection_null_report
+        return projection_null_report(cls.query(session), *names)
+
+    @classmethod
+    def project_map(cls, names, callback, *, maximum=1000, session=None):
+        from .query_projections import project_map
+        return project_map(cls.query(session), names, callback, maximum=maximum)
+
+    @classmethod
+    def for_update(cls, *, session=None):
+        from .query_locking import for_update
+        return for_update(cls.query(session))
+
+    @classmethod
+    def nowait(cls, *, session=None):
+        from .query_locking import nowait
+        return nowait(cls.query(session))
+
+    @classmethod
+    def skip_locked(cls, *, session=None):
+        from .query_locking import skip_locked
+        return skip_locked(cls.query(session))
+
+    @classmethod
+    def shared_lock(cls, *, session=None):
+        from .query_locking import shared_lock
+        return shared_lock(cls.query(session))
+
+    @classmethod
+    def shared_nowait(cls, *, session=None):
+        from .query_locking import shared_nowait
+        return shared_nowait(cls.query(session))
+
+    @classmethod
+    def shared_skip_locked(cls, *, session=None):
+        from .query_locking import shared_skip_locked
+        return shared_skip_locked(cls.query(session))
+
+    @classmethod
+    def key_share(cls, *, session=None):
+        from .query_locking import key_share
+        return key_share(cls.query(session))
+
+    @classmethod
+    def no_key_update(cls, *, session=None):
+        from .query_locking import no_key_update
+        return no_key_update(cls.query(session))
+
+    @classmethod
+    def lock_model(cls, *, session=None):
+        from .query_locking import lock_model
+        return lock_model(cls.query(session))
+
+    @classmethod
+    def lock_model_nowait(cls, *, session=None):
+        from .query_locking import lock_model_nowait
+        return lock_model_nowait(cls.query(session))
+
+    @classmethod
+    def lock_first(cls, *, session=None):
+        from .query_locking import lock_first
+        return lock_first(cls.query(session))
+
+    @classmethod
+    def lock_many(cls, *, limit=100, session=None):
+        from .query_locking import lock_many
+        return lock_many(cls.query(session), limit=limit)
+
+    @classmethod
+    def lock_dialect(cls, *, session=None):
+        from .query_locking import lock_dialect
+        return lock_dialect(cls.query(session))
+
+    @classmethod
+    def lock_require_transaction(cls, *, session=None):
+        from .query_locking import lock_require_transaction
+        return lock_require_transaction(cls.query(session))
+
+    @classmethod
+    def lock_with_policy(cls, *, session=None, **options):
+        from .query_locking import lock_with_policy
+        return lock_with_policy(cls.query(session), **options)
+
+    @classmethod
+    def lock_selected_keys(cls, identities, *, session=None, **options):
+        from .query_locking import lock_selected_keys
+        return lock_selected_keys(cls.query(session), identities, **options)
+
+    @classmethod
+    def lock_first_checked(cls, *, session=None, **options):
+        from .query_locking import lock_first_checked
+        return lock_first_checked(cls.query(session), **options)
+
+    @classmethod
+    def lock_bounded_rows(cls, *, limit=100, session=None, **options):
+        from .query_locking import lock_bounded_rows
+        return lock_bounded_rows(cls.query(session), limit=limit, **options)
+
+    @classmethod
+    def lock_exact_count(cls, expected, *, session=None, **options):
+        from .query_locking import lock_exact_count
+        return lock_exact_count(cls.query(session), expected, **options)
+
+    @classmethod
+    def lock_apply(cls, callback, *, limit=100, session=None, **options):
+        from .query_locking import lock_apply
+        return lock_apply(cls.query(session), callback, limit=limit, **options)
+
+    @classmethod
+    def lock_identity_order(cls, *, session=None):
+        from .query_locking import lock_identity_order
+        return lock_identity_order(cls.query(session))
+
+    @classmethod
     def stream(cls, *, batch_size=100, max_rows=None, cancelled=None, session=None):
         from .orm_query_streaming import stream
         return stream(cls.query(session), batch_size=batch_size, max_rows=max_rows, cancelled=cancelled)
