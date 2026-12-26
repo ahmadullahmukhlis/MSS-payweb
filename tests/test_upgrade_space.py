@@ -361,3 +361,16 @@ def test_preflight_rejects_concurrent_extra_backup_change(tmp_path,monkeypatch):
         check_upgrade_space(tmp_path,"backend",{},extra_backups=[live])
     assert live.read_bytes()==b"external edit"
     assert not (tmp_path/".mss").exists()
+
+
+def test_preflight_detects_storage_device_change(tmp_path,monkeypatch):
+    from pyweb import upgrade_space
+    device=[1]
+    monkeypatch.setattr(upgrade_space,"_storage_device",lambda path:device[0])
+    def capacity(path):
+        device[0]=2
+        return Usage(10**9,0,10**9)
+    monkeypatch.setattr(upgrade_space,"disk_usage",capacity)
+    with pytest.raises(ValueError,match="filesystem changed during estimation"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert not (tmp_path/".mss").exists()
