@@ -441,6 +441,11 @@ def main(argv=None):
             else:
                 print(result['status'], '(unverified inventory; manual review required)')
                 for row in result['changes']: print(row['state'],row['path'],'original copy matches:',row['original_copy_matches'])
+                if 'summary' in result:
+                    summary=result['summary']
+                    print('Recovery files:',summary['total'])
+                    print('States:',', '.join(f'{key}={value}' for key,value in summary['states'].items()))
+                    print('Missing or invalid original copies:',summary['missing_or_invalid_original_copies'])
         elif cmd=='backup:report':
             from .upgrade_backups import backup_report
             result=backup_report(Path.cwd(),args.kind,verify=args.verify or args.strict,inspect_incomplete=args.inspect_incomplete,min_verified=args.min_verified,max_age_hours=args.max_age_hours,min_free_bytes=args.min_free_bytes,max_backup_bytes=args.max_backup_bytes)

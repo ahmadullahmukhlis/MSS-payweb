@@ -72,3 +72,16 @@ def test_invalid_estimate_policy(tmp_path):
         with pytest.raises(ValueError,match="policy"):
             update(tmp_path,estimate_space="yes")
     assert not (tmp_path/".mss").exists()
+
+
+def test_interrupted_summary_cli(tmp_path):
+    from pyweb.upgrade_backups import record_upgrade_changes
+    live=tmp_path/"main.py"
+    live.write_bytes(b"value=1")
+    backup=create_backup(tmp_path,"backend")
+    record_upgrade_changes(backup,tmp_path,{live:b"value=2"})
+    result=invoke(tmp_path,"backup:inspect-incomplete","backend",backup.name)
+    assert result.returncode==0,result.stderr
+    assert "Recovery files: 1" in result.stdout
+    assert "Missing or invalid original copies: 1" in result.stdout
+    assert live.read_bytes()==b"value=1"
