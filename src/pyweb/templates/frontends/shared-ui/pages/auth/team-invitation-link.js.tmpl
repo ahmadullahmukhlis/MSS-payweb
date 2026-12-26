@@ -1,0 +1,35 @@
+import {el,action} from '../../core/dom.js';
+import {request} from '../../core/services/http.js';
+
+export function parseInvitationFragment(hash){
+ if(typeof hash!=='string'||!hash.startsWith('#')||hash.startsWith('#/'))return {present:false};
+ const params=new URLSearchParams(hash.slice(1));
+ if(!params.has('invitation'))return {present:false};
+ const token=params.get('invitation');
+ if(params.getAll('invitation').length!==1||[...params.keys()].some(key=>key!=='invitation')||typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))return {present:true};
+ return {present:true,token};
+}
+export function validateAcceptedTeam(team){
+ if(!team||!Number.isSafeInteger(team.id)||team.id<=0||!Number.isSafeInteger(team.owner_id)||team.owner_id<=0||typeof team.name!=='string'||!team.name.trim()||team.name.length>120)throw Error('Invalid accepted team response');
+ return team;
+}
+export function invitationView(token,user,getToken,onAccepted,onCancel){
+ const host=el('section');host.className='mss-settings-card mss-team-invitation';
+ const status=el('p');status.setAttribute('role','status');
+ let busy=false;
+ const initial=getToken();
+ const cancel=action('Discard invitation',()=>{if(!busy){token='';onCancel();}});
+ const accept=action('Accept team invitation',async()=>{
+  if(busy||!host.isConnected||!token)return;
+  if(!initial||getToken()!==initial){status.textContent='Your account changed. Reopen the invitation.';return;}
+  busy=true;host.setAttribute('aria-busy','true');accept.disabled=true;cancel.disabled=true;status.textContent='Accepting invitation…';
+  try{
+   const result=validateAcceptedTeam(await request('/teams/accept',{token},initial));
+   if(!host.isConnected||getToken()!==initial)return;
+   token='';onAccepted(result);
+  }catch(error){if(host.isConnected)status.textContent=error.status===400?'Invitation invalid or expired, or issued to another email address.':error.message;}
+  finally{busy=false;accept.disabled=false;cancel.disabled=false;host.setAttribute('aria-busy','false');}
+ });
+ host.append(el('h1','Team invitation'),el('p','Signed in as '+user.email+'. Confirm that you want to join the team associated with this invitation.'),accept,cancel,status);
+ return host;
+}
