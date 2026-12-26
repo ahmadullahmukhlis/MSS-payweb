@@ -3,14 +3,15 @@ import hmac
 import time
 import re
 
-def verify(body,timestamp,signature,secret,*,now=None,tolerance=300):
-    if not isinstance(body,bytes) or len(body)>1048576 or not isinstance(secret,bytes) or len(secret)<32:raise ValueError("Invalid webhook configuration")
+def verify(body,timestamp,signature,secret,*,now=None,tolerance=300,max_bytes=1048576):
+    _body_budget(body,max_bytes)
+    if not isinstance(secret,bytes) or len(secret)<32:raise ValueError("Invalid webhook configuration")
     if type(timestamp) is not int or not 0<=timestamp<2**63 or type(tolerance) is not int or not 1<=tolerance<=3600:raise ValueError("Invalid timestamp")
     current=time.time() if now is None else now
     if type(current) not in (int,float) or not 0<=current<2**63:raise ValueError("Invalid verification time")
     if abs(current-timestamp)>tolerance:return False
     if not isinstance(signature,str) or not re.fullmatch(r"[0-9a-f]{64}",signature):return False
-    return hmac.compare_digest(signing_digest(body,timestamp,secret),signature)
+    return hmac.compare_digest(signing_digest(body,timestamp,secret,max_bytes=max_bytes),signature)
 
 def claim(leases,event_id,*,ttl=600,namespace=None):
     if not isinstance(event_id,str) or not event_id or len(event_id)>512 or type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid replay claim")
@@ -23,10 +24,17 @@ def claim(leases,event_id,*,ttl=600,namespace=None):
         prefix="webhook-ns:"
     return leases.acquire(prefix+hashlib.sha256(raw).hexdigest(),ttl) is not None
 
-def signing_digest(body,timestamp,secret):
-    if not isinstance(body,bytes) or len(body)>1048576 or not isinstance(secret,bytes) or len(secret)<32 or type(timestamp) is not int or timestamp<0:
+def _body_budget(body,max_bytes):
+    if type(max_bytes) is not int or not 1<=max_bytes<=16777728 or not isinstance(body,bytes) or len(body)>max_bytes:
+        raise ValueError("Invalid webhook body budget")
+
+def signing_digest(body,timestamp,secret,*,max_bytes=1048576):
+    _body_budget(body,max_bytes)
+    if not isinstance(secret,bytes) or len(secret)<32 or type(timestamp) is not int or timestamp<0:
         raise ValueError("Invalid webhook signing input")
-    return hmac.new(secret,str(timestamp).encode()+b"."+body,hashlib.sha256).hexdigest()
+    digest=hmac.new(secret,str(timestamp).encode()+b".",hashlib.sha256)
+    digest.update(body)
+    return digest.hexdigest()
 
 def signature_header(body,timestamp,secret):
     return "t="+str(timestamp)+",v1="+signing_digest(body,timestamp,secret)
