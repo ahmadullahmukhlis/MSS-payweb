@@ -4,7 +4,7 @@ import json
 from .shared_ui import angular_public_assets
 from pathlib import Path
 from .upgrade_lock import serialize_apply
-from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
+from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 from .template_loader import template_files
 
@@ -97,6 +97,7 @@ def update_frontend(root, *, apply=False, missing_only=False):
     result["backup"] = str(backup)
     written = []
     try:
+        record_upgrade_changes(backup,root,{destinations[name]:content for name,content in changed.items()})
         for name, content in changed.items():
             destination = destinations[name]
             if destination.exists():
