@@ -10,11 +10,11 @@ from hashlib import sha256
 from hmac import compare_digest
 import json
 import re
-from sqlalchemy import String, LargeBinary, Integer, select, update
+from sqlalchemy import String, LargeBinary, Integer, select, update, func, exists
 from sqlalchemy.orm import Mapped,mapped_column
 
 from .database import Model
-from .queue import Queue
+from .queue import Queue, Job
 from .orm_tools import sync_call
 from .mail_inbound_mime import mime_message,mime_parts
 
@@ -94,6 +94,49 @@ class InboundMailQueue:
             if row is None:
                 raise LookupError("Inbound mail unavailable")
             raw=bytes(row.raw)
+            if not raw:raise LookupError("Inbound MIME retired")
             if len(raw)>self.max_bytes or not compare_digest(sha256(raw).hexdigest(),row.digest):
                 raise ValueError("Invalid stored MIME")
             return raw
+
+    @staticmethod
+    def _scope(source,actor,authorize,action):
+        if not isinstance(source,str) or not _ID.fullmatch(source):raise ValueError("Invalid source")
+        if actor is None or not callable(authorize) or sync_call(authorize,actor,source,action) is not True:
+            raise PermissionError("Inbox access denied")
+
+    def inventory(self,source,*,actor,authorize,after=None,limit=100):
+        """Metadata only, scoped by provider; never includes raw MIME."""
+        self._scope(source,actor,authorize,"inventory")
+        if type(limit) is not int or not 1<=limit<=500 or after is not None and (not isinstance(after,str) or not re.fullmatch(r"[a-f0-9]{64}",after)):
+            raise ValueError("Invalid inbox page")
+        t=InboundMailRecord
+        conditions=[t.source==source]
+        if after is not None:conditions.append(t.identity>after)
+        with self.queue.db.transaction() as session:
+            rows=session.execute(select(t.identity,t.received,t.job_id,func.length(t.raw)).where(*conditions).order_by(t.identity).limit(limit+1)).all()
+        return {"items":[{"identity":i,"received":stamp,"job_id":job,"bytes":size,"retired":size==0} for i,stamp,job,size in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None}
+
+    def retire_completed(self,source,*,before,actor,authorize,limit=100,dry_run=False):
+        """Erase MIME only for old, completed deliveries; preserve dedup receipts.
+
+        Use before as a retention cutoff. Failed, running, missing and
+        cancelled jobs are deliberately excluded. Backups require their own
+        retention policy; this is logical deletion, not secure media erasure.
+        """
+        self._scope(source,actor,authorize,"retire")
+        if not isinstance(before,datetime) or before.utcoffset() is None or type(limit) is not int or not 1<=limit<=500 or type(dry_run) is not bool:
+            raise ValueError("Invalid retirement policy")
+        cutoff=before.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        # Stored UTC ISO timestamps may omit microseconds. At a whole-second
+        # boundary treat the shorter representation as the same instant.
+        if before.microsecond==0:cutoff=before.astimezone(timezone.utc).isoformat(timespec="seconds")
+        t=InboundMailRecord
+        done=exists(select(Job.id).where(Job.id==t.job_id,Job.name==self.handler,Job.state=="done"))
+        conditions=(t.source==source,t.received<cutoff,func.length(t.raw)>0,done)
+        with self.queue.db.transaction() as session:
+            ids=tuple(session.scalars(select(t.identity).where(*conditions).order_by(t.identity).limit(limit)))
+            if dry_run or not ids:return {"selected":len(ids),"retired":0}
+            result=session.execute(update(t).where(t.identity.in_(ids),*conditions).values(raw=b""))
+            return {"selected":len(ids),"retired":result.rowcount}
