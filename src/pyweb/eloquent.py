@@ -662,3 +662,43 @@ class EloquentModel(Model):
     @classmethod
     def unless(cls, condition, callback, otherwise=None, *, session=None):
         return cls.query(session).unless(condition, callback, otherwise)
+
+    @classmethod
+    def aggregate(cls, column, operation, *, session=None):
+        return cls.query(session).aggregate(cls._query_column(column), operation)
+
+    @classmethod
+    def aggregate_or(cls, column, operation, default, *, session=None):
+        return cls.query(session).aggregate_or(cls._query_column(column), operation, default)
+
+    @classmethod
+    def count_distinct_rows(cls, names, *, session=None):
+        return cls.query(session).count_distinct_rows(names)
+
+    @classmethod
+    def group_count(cls, column, *, session=None):
+        return cls.query(session).group_count(cls._query_column(column))
+
+    @classmethod
+    def group_aggregate(cls, group_column, value_column, operation, *, session=None):
+        return cls.query(session).group_aggregate(cls._query_column(group_column), cls._query_column(value_column), operation)
+
+    @classmethod
+    def aggregate_many(cls, metrics, *, session=None):
+        return cls.query(session).aggregate_many(metrics)
+
+    @classmethod
+    def column_span(cls, column, *, session=None):
+        return cls.query(session).column_span(cls._query_column(column))
+
+    @classmethod
+    def value_or_fail(cls, column, *, session=None):
+        return cls.query(session).value_or_fail(cls._query_column(column))
+
+    @classmethod
+    def sole_value(cls, column, *, session=None):
+        return cls.query(session).sole_value(cls._query_column(column))
+
+    @classmethod
+    def first_or_fail(cls, *, session=None):
+        return cls.query(session).first_or_fail()
