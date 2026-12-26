@@ -348,3 +348,16 @@ def test_preflight_rejects_concurrent_destination_change(tmp_path,monkeypatch,ex
         check_upgrade_space(tmp_path,"backend",{live:b"new"})
     assert live.read_bytes()==b"external edit"
     assert not (tmp_path/".mss").exists()
+
+
+def test_preflight_rejects_concurrent_extra_backup_change(tmp_path,monkeypatch):
+    live=tmp_path/"main.py"
+    live.write_bytes(b"old")
+    def capacity(path):
+        live.write_bytes(b"external edit")
+        return Usage(10**9,0,10**9)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",capacity)
+    with pytest.raises(ValueError,match="changed during capacity estimation"):
+        check_upgrade_space(tmp_path,"backend",{},extra_backups=[live])
+    assert live.read_bytes()==b"external edit"
+    assert not (tmp_path/".mss").exists()
