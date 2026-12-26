@@ -28,9 +28,14 @@ class Eloquent:
         if not isinstance(db,Database):raise TypeError("Expected PyWeb Database")
         existing=_scope.get()
         if existing is not None and existing["active"] and existing["owner"]==_owner():
-            raise RuntimeError("Nested Eloquent transactions are not supported")
+            if existing.get("database") is not db:
+                raise RuntimeError("Cannot switch databases inside an Eloquent transaction")
+            from .orm_tools import savepoint
+            with savepoint(existing["session"]) as session:
+                yield session
+            return
         with db.transaction() as session:
-            scope={"session":session,"owner":_owner(),"active":True}
+            scope={"session":session,"owner":_owner(),"active":True,"database":db}
             token=_scope.set(scope)
             try:yield session
             finally:
