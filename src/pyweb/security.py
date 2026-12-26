@@ -346,6 +346,7 @@ class Sessions:
         response.headers['Cache-Control']='no-store'
         return csrf
     def current(self,request:Request):
+        if request.headers.getlist('authorization'):raise HTTPException(401,'Browser session required')
         raw=self.request_token(request)
         if not raw: raise HTTPException(401,'Session required')
         if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):

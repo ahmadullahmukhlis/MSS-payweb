@@ -104,6 +104,7 @@ def passkey_router(auth,service):
     @router.post('/login/finish',dependencies=[Depends(limited)])
     def login_finish(data:LoginFinish,request:Request,response:Response):
         require_login(request)
+        previous=auth.sessions.request_token(request)
         account("login",data.email.casefold())
         credential(data.credential)
         uid,_=eligible(data.email)
@@ -112,7 +113,7 @@ def passkey_router(auth,service):
             user=s.get(User,identity)
             if not user or user.email.casefold()!=data.email.casefold() or (state and state.mfa_secret):
                 raise failure()
-            return auth.sessions.create(s,identity,response,request.cookies.get(auth.sessions.cookie))
+            return auth.sessions.create(s,identity,response,previous)
         try:
             csrf=service.authenticate(uid,data.ceremony,data.credential,bound=True,on_verified=create_session)
         except (ValueError,KeyError,TypeError,IntegrityError):raise failure() from None

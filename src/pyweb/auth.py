@@ -90,6 +90,7 @@ class Auth:
                     "maximum_characters":256,"maximum_utf8_bytes":policy.max_bytes}
         @self.router.post('/register',status_code=201,dependencies=[Depends(limited)])
         def register(data:Credentials):
+            previous=self.sessions.request_token(request)
             account_limit('register',data.email.casefold())
             validate_new_password(data.password)
             try:
@@ -117,10 +118,11 @@ class Auth:
         def session_login(data:SessionCredentials,request:Request,response:Response):
             require_json(request)
             if request.headers.getlist('authorization'):raise HTTPException(400,'Cookie sign-in required')
+            previous=self.sessions.request_token(request)
             account_limit('login',data.email.casefold())
             with db.transaction() as session:
                 user=authenticate(session,data)
-                return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
+                return {'csrf_token':self.sessions.create(session,user.id,response,previous,remember=data.remember)}
         @self.router.post('/session/register',status_code=201,dependencies=[Depends(limited)])
         def session_register(data:SessionCredentials,request:Request,response:Response):
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
@@ -131,7 +133,7 @@ class Auth:
             try:
                 with db.transaction() as session:
                     user=User.create(session,email=data.email.casefold(),password_hash=self.hasher.hash(data.password))
-                    return {'csrf_token':self.sessions.create(session,user.id,response,request.cookies.get(self.sessions.cookie),remember=data.remember)}
+                    return {'csrf_token':self.sessions.create(session,user.id,response,previous,remember=data.remember)}
             except IntegrityError:raise HTTPException(409,'Account already exists')
         @self.router.get('/session/restore')
         def session_restore(request:Request,response:Response):
@@ -159,7 +161,7 @@ class Auth:
             challenge={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"}
             if headers and (len(headers)!=1 or not re.fullmatch(r"(?i:Bearer) [A-Za-z0-9_-]{43}",headers[0])):
                 raise HTTPException(401,"Invalid bearer credentials",headers=challenge)
-            if spa_sessions and not headers and self.sessions.cookie in request.cookies:
+            if spa_sessions and not headers and self.sessions.request_token(request) is not None:
                 uid=self.sessions.current(request)
                 with db.transaction() as session:
                     user=session.get(User,uid)
