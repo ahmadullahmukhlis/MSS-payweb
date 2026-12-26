@@ -29,18 +29,33 @@ export function validateContentDetail(value,expected){
  if(new TextEncoder().encode(JSON.stringify(value.payload)).length>16384||text.length>262144)throw Error('Notification payload too large');
  return {...row,text};
 }
+export function validateContentCounts(value){
+ if(!value||!['total','read','unread'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0)||value.total!==value.read+value.unread)throw Error('Invalid notification counts');
+ return {total:value.total,read:value.read,unread:value.unread};
+}
+export function validateContentBatch(value,ids){
+ if(!Array.isArray(ids)||ids.length<1||ids.length>16||ids.some(key=>!id(key))||new Set(ids).size!==ids.length||!Array.isArray(value?.data)||value.data.length!==ids.length)throw Error('Invalid notification selection');
+ return value.data.map((row,index)=>validateContentDetail(row,ids[index]));
+}
 export function notificationContentPanel(getToken){
  const host=el('section'),status=el('p'),body=el('div');host.className='mss-settings-card';status.setAttribute('role','status');host.append(el('h3','Notifications'),status,body);
- let epoch=0,controller=null,state='all',after='',busy=false;
+ let epoch=0,controller=null,state='all',after='',selectedTopic='',busy=false;
  const live=(n,token)=>n===epoch&&host.isConnected&&getToken()===token;
  function lock(value){busy=value;body.inert=value;host.setAttribute('aria-busy',String(value));}
- async function call(query,token,signal){
+ async function call(query,token,signal,data){
   if(!token||getToken()!==token)throw Error('Account changed');
-  return unwrapResponse(await fetch(base+query,{headers:requestHeaders(undefined,token),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
+  return unwrapResponse(await fetch(base+query,{method:data===undefined?'GET':'POST',headers:requestHeaders(data,token),body:data===undefined?undefined:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal}));
  }
  async function load(){
   const n=++epoch,token=getToken();controller?.abort();controller=new AbortController();lock(true);
-  try{const page=validateContentPage(await call('?'+new URLSearchParams({state,after,limit:'20'}),token,controller.signal),state);if(live(n,token)){render(page);status.textContent='';}}
+  try{
+   const params={state,after,limit:'16',...(selectedTopic?{topic:selectedTopic}:{})};
+   const countParams=new URLSearchParams(selectedTopic?{topic:selectedTopic}:{});
+   const [rawPage,rawCounts]=await Promise.all([call('?'+new URLSearchParams(params),token,controller.signal),call('/counts?'+countParams,token,controller.signal)]);
+   const page=validateContentPage(rawPage,state),counts=validateContentCounts(rawCounts);
+   if(selectedTopic&&page.data.some(row=>row.topic!==selectedTopic))throw Error('Invalid notification topic response');
+   if(live(n,token)){render(page,counts);status.textContent='';}
+  }
   catch(error){if(live(n,token)){status.textContent=error.status===404?'Notification content API is not enabled.':error.message;body.replaceChildren(action('Retry',load));}}
   finally{if(n===epoch)lock(false);}
  }
@@ -51,14 +66,38 @@ export function notificationContentPanel(getToken){
   catch(error){if(live(n,token)){detail.replaceChildren();status.textContent=error.status===404?'Notification is no longer available.':error.message;}}
   finally{if(n===epoch)lock(false);}
  }
- function render(page){
+ async function openBatch(ids,detail){
+  if(busy||!ids.length)return;const n=epoch,token=getToken();lock(true);
+  try{
+   const results=validateContentBatch(await call('/details',token,controller.signal,{ids}),ids);
+   if(live(n,token)){
+    const sections=results.map(result=>{const section=el('section'),pre=el('pre',result.text);pre.style.whiteSpace='pre-wrap';pre.style.overflowWrap='anywhere';section.append(el('h4',result.topic+' · '+result.notification_id),pre);return section;});
+    detail.replaceChildren(...sections,action('Close',()=>detail.replaceChildren()));status.textContent='';
+   }
+  }catch(error){if(live(n,token)){detail.replaceChildren();status.textContent=error.status===404?'A selected notification is no longer available.':error.message;}}
+  finally{if(n===epoch)lock(false);}
+ }
+ function render(page,counts){
   const filter=el('select');filter.setAttribute('aria-label','Filter notification content');
   for(const key of ['all','read','unread']){const option=el('option',key);option.value=key;filter.append(option);}filter.value=state;
   filter.onchange=()=>{state=filter.value;after='';load();};
+  const topicInput=el('input');topicInput.type='text';topicInput.maxLength=80;topicInput.value=selectedTopic;topicInput.placeholder='Filter by topic';topicInput.setAttribute('aria-label','Notification topic');
+  const applyTopic=()=>{const value=topicInput.value.trim();if(value&&!topic(value)){status.textContent='Invalid topic';return;}selectedTopic=value;after='';load();};
+  topicInput.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();applyTopic();}});
   const list=el('ul'),detail=el('div');detail.setAttribute('aria-live','polite');
-  for(const row of page.data){const item=el('li');item.append(el('span',row.topic+' · '+(row.read_at===null?'Unread':'Read')+' · '+new Date(row.created*1000).toLocaleString()),action('View content',()=>open(row,detail)));list.append(item);}
+  const selected=new Set(),checks=[];
+  const batch=action('View selected',()=>openBatch([...selected],detail));batch.disabled=true;
+  const updateSelection=()=>{batch.disabled=!selected.size;batch.textContent='View selected ('+selected.size+')';};
+  for(const row of page.data){
+   const item=el('li'),check=el('input');check.type='checkbox';check.setAttribute('aria-label','Select notification '+row.notification_id);checks.push([check,row.notification_id]);
+   check.onchange=()=>{if(check.checked)selected.add(row.notification_id);else selected.delete(row.notification_id);updateSelection();};
+   item.append(check,el('span',row.topic+' · '+(row.read_at===null?'Unread':'Read')+' · '+new Date(row.created*1000).toLocaleString()),action('View content',()=>open(row,detail)));list.append(item);
+  }
   if(!page.data.length)list.append(el('li','No notifications'));
-  body.replaceChildren(filter,list,detail,action('Refresh',load));
+  const countLabel=el('p',counts.total+' total · '+counts.unread+' unread · '+counts.read+' read');
+  body.replaceChildren(countLabel,filter,topicInput,action('Apply topic',applyTopic),action('Clear topic',()=>{selectedTopic='';after='';load();}),list,
+   action('Select page',()=>{for(const [check,key] of checks){check.checked=true;selected.add(key);}updateSelection();}),
+   action('Clear selection',()=>{for(const [check] of checks)check.checked=false;selected.clear();updateSelection();}),batch,detail,action('Refresh',load));
   if(after)body.append(action('First page',()=>{after='';load();}));
   if(page.next)body.append(action('Next page',()=>{after=page.next;load();}));
  }
