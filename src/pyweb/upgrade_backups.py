@@ -388,12 +388,12 @@ def configure_editor_exclusions(root,*,apply=False):
 
 
 @serialize_apply
-def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
+def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False,estimate_space=False):
     """Restore saved files only, never remove files or reverse database migrations."""
     import ast
     from shutil import copy2
     from .upgrade_atomic import atomic_write
-    if type(apply) is not bool or type(allow_conflicts) is not bool:raise ValueError("Invalid restore mode")
+    if any(type(value) is not bool for value in (apply,allow_conflicts,estimate_space)):raise ValueError("Invalid restore mode")
     root=Path(root).resolve(strict=True)
     directory=backup_directory(root,kind)
     if not isinstance(name,str) or not re.fullmatch(kind+r"-backup-[a-zA-Z0-9_-]+",name):
@@ -459,7 +459,7 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
     result={"changed":[name for name,_,_ in plan],"backup":None,"integrity":integrity["status"],"conflicts":conflicts,"has_change_inventory":bool(changes)}
     if apply and conflicts and not allow_conflicts:
         raise ValueError("Restore conflicts with newer edits: "+", ".join(conflicts)+"; review preview before using --allow-conflicts")
-    if not apply or not plan:return result
+    if not plan or not (apply or estimate_space):return result
     from .upgrade_space import check_upgrade_space
     planned={}
     for name,source,destination in plan:
@@ -468,7 +468,8 @@ def restore_backup(root,kind,name,*,apply=False,allow_conflicts=False):
         if hashlib.sha256(content).hexdigest()!=expected_saved[name]:raise ValueError("Snapshot changed during restore planning")
         planned[destination]=content
     verify_snapshot(snapshot)
-    check_upgrade_space(root,kind,planned)
+    result['disk_space']=check_upgrade_space(root,kind,planned)
+    if not apply:return result
     safety=create_backup(root,kind)
     result["backup"]=str(safety)
     for name,source,destination in plan:
