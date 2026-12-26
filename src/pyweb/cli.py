@@ -113,7 +113,9 @@ def main(argv=None):
     output.add_argument('--table',action='store_true',help='Display a formatted readiness report')
     output.add_argument('--json',action='store_true',help='Print structured readiness findings')
     p.add_argument('--strict',action='store_true',help='Treat warnings as deployment blockers')
-    p=sub.add_parser('backend:update',help='Preview or install password recovery integration');p.add_argument('--apply',action='store_true')
+    p=sub.add_parser('backend:update',help='Preview or install account backend integrations');p.add_argument('--apply',action='store_true')
+    p.add_argument('--account-services',action='store_true',help='Install authenticated access and account security APIs')
+    p.add_argument('--teams',action='store_true',help='Install opt-in team environment integration')
     p=sub.add_parser('backend:install-migrations',help='Preview or copy optional framework migrations')
     p.add_argument('features',nargs='+',choices=('redis-outbox','experiments'))
     p.add_argument('--apply',action='store_true')
@@ -361,7 +363,7 @@ def main(argv=None):
             print('Review the database schema separately before running migrate.')
         elif cmd=='backend:update':
             from .backend_update import update_backend
-            result=update_backend(Path.cwd(),apply=args.apply)
+            result=update_backend(Path.cwd(),apply=args.apply,account_services=args.account_services,teams=args.teams)
             for name in result['changed']: print(name)
             print(f"{len(result['changed'])} changed files")
             if result['backup']: print('Backup:',result['backup'])
