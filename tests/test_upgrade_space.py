@@ -61,7 +61,7 @@ def test_allocation_unit_rounding(tmp_path,monkeypatch):
     live.write_bytes(b"original")
     report=check_upgrade_space(tmp_path,"backend",{live:b"new"})
     assert report[0]["allocation_unit"]==65536
-    assert report[0]["required_bytes"]==5*65536
+    assert report[0]["required_bytes"]==8*65536
 
 def test_allocation_rounding_rejects_insufficient_capacity(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
@@ -107,7 +107,7 @@ def test_preflight_breakdown_matches_total(tmp_path,monkeypatch):
     live=tmp_path/"main.py"
     live.write_bytes(b"old")
     row=check_upgrade_space(tmp_path,"backend",{live:b"new"})[0]
-    assert row["breakdown"]=={"backup_bytes":8192,"replacement_bytes":8192,"metadata_bytes":8192,"reserve_bytes":1024}
+    assert row["breakdown"]=={"backup_bytes":8192,"replacement_bytes":8192,"metadata_bytes":20480,"reserve_bytes":1024}
     assert row["required_bytes"]==sum(row["breakdown"].values())
     assert row["headroom_bytes"]==100000-row["required_bytes"]
 
@@ -124,11 +124,11 @@ def test_preflight_error_includes_shortfall(tmp_path,monkeypatch):
     monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
     monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(100000,99000,1000))
-    with pytest.raises(ValueError,match="shortfall=15384 bytes") as error:
+    with pytest.raises(ValueError,match="shortfall=27672 bytes") as error:
         check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"new"})
     assert "backup_bytes=0" in str(error.value)
     assert "replacement_bytes=8192" in str(error.value)
-    assert "metadata_bytes=8192" in str(error.value)
+    assert "metadata_bytes=20480" in str(error.value)
     assert not (tmp_path/".mss").exists()
 
 
@@ -138,7 +138,7 @@ def test_large_cluster_overhead_is_separate(tmp_path,monkeypatch):
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     row=check_upgrade_space(tmp_path,"backend",{tmp_path/"main.py":b"x"})[0]
     assert row["breakdown"]["replacement_bytes"]==2*65536
-    assert row["required_bytes"]==3*65536
+    assert row["required_bytes"]==6*65536
 
 
 def test_preflight_checks_redirected_parent_before_resolving_child(tmp_path,monkeypatch):
@@ -188,3 +188,13 @@ def test_preflight_rejects_reserved_destinations(tmp_path,relative):
 def test_preflight_rejects_reserved_extra_backup(tmp_path):
     with pytest.raises(ValueError,match="reserved project storage"):
         check_upgrade_space(tmp_path,"backend",{},extra_backups=[".mss/upgrade.lock"])
+
+
+def test_missing_destination_directories_counted_once(tmp_path,monkeypatch):
+    monkeypatch.setenv("PYWEB_BACKUP_FREE_RESERVE_BYTES","0")
+    monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:4096)
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
+    row=check_upgrade_space(tmp_path,"backend",{"nested/sub/a":b"a","nested/sub/b":b"b"})[0]
+    assert row["breakdown"]["metadata_bytes"]==7*4096
+    assert row["breakdown"]["replacement_bytes"]==4*4096
+    assert not (tmp_path/"nested").exists()
