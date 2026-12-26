@@ -17,7 +17,9 @@ class OnRollback:
             active=False
             failures=[]
             for callback in reversed(callbacks):
-                try:callback()
+                try:
+                    from .orm_tools import sync_call
+                    sync_call(callback)
                 except Exception as error:failures.append(error)
             if failures:raise ExceptionGroup("Transaction and rollback callback failures",[original,*failures]) from original
             raise
