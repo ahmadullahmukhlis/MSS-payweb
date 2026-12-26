@@ -10,6 +10,12 @@ export function validateInboxCounts(counts){
  if(!counts||['read','unread','total'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.read+counts.unread)throw Error('Invalid notification counts');
  return counts;
 }
+export function validateInboxSnapshot(result,state){
+ const page=validateInboxPage(result,state),counts=validateInboxCounts(result.counts);
+ const read=page.data.filter(row=>row.read_at!==null).length;
+ if(read>counts.read||page.data.length-read>counts.unread||page.data.length>counts.total)throw Error('Inconsistent notification snapshot');
+ return page;
+}
 export function notificationInboxPanel(getToken){
  const host=el('section');host.className='mss-settings-card';const status=el('p'),body=el('div');
  status.setAttribute('role','status');host.append(el('h3','Notification activity'),status,body);
@@ -22,7 +28,10 @@ export function notificationInboxPanel(getToken){
  async function load(){
   const epoch=++generation,token=getToken();controller?.abort();controller=new AbortController();const signal=controller.signal;lock(true);
   try{
-   const [counts,page]=await Promise.all([call('/counts',undefined,token,signal),call('?'+new URLSearchParams({state,after,limit:'20'}),undefined,token,signal)]);
+   const query='?'+new URLSearchParams({state,after,limit:'20'});
+   let counts,page;
+   try{page=validateInboxSnapshot(await call('/snapshot'+query,undefined,token,signal),state);counts=page.counts;}
+   catch(error){if(error.status!==404)throw error;[counts,page]=await Promise.all([call('/counts',undefined,token,signal),call(query,undefined,token,signal)]);}
    if(epoch!==generation||!host.isConnected||getToken()!==token)return;
    validateInboxCounts(counts);validateInboxPage(page,state);
    status.textContent='';render(counts,page);
@@ -36,25 +45,28 @@ export function notificationInboxPanel(getToken){
    if(epoch!==generation||!host.isConnected||getToken()!==token)return;
    const changed=result?.changed??result?.removed;
    if(!Number.isSafeInteger(changed)||changed<0||changed>ids.length)throw Error('Invalid update result');
-   after='';await load();status.textContent='Updated '+changed+' notification records.';
-  }catch(error){if(epoch===generation&&host.isConnected){if(error.status===409){after='';await load();status.textContent='Notification selection changed. Review and retry.';}else status.textContent=error.message;}}
+   after='';await load();if(host.isConnected&&getToken()===token)status.textContent='Updated '+changed+' notification records.';
+  }catch(error){if(epoch===generation&&host.isConnected&&getToken()===token){if(error.status===409){after='';await load();status.textContent='Notification selection changed. Review and retry.';}else status.textContent=error.message;}}
   finally{if(epoch===generation)lock(false);}
  }
  function render(counts,page){
   const filter=el('select');filter.setAttribute('aria-label','Notification read status');
   for(const key of ['all','read','unread']){const option=el('option',key);option.value=key;filter.append(option);}filter.value=state;filter.onchange=()=>{state=filter.value;after='';load();};
-  const selected=new Set(),list=el('ul');
+  const selected=new Set(),list=el('ul'),checkboxes=[];
+  const selectAll=action('Select page',()=>{for(const item of checkboxes){item.checked=true;selected.add(item.value);}sync();});
+  const clear=action('Clear selection',()=>{selected.clear();for(const item of checkboxes)item.checked=false;sync();});
+  const selectionStatus=el('p');selectionStatus.setAttribute('role','status');
   const read=action('Mark selected read',()=>mutate('/read',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at===null).map(row=>row.notification_id)));
   const unread=action('Mark selected unread',()=>mutate('/unread',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at!==null).map(row=>row.notification_id)));
   const remove=action('Remove read-state records',()=>{if(window.confirm('Remove selected read-state records? Notification content is not deleted.'))mutate('/delete-read',page.data.filter(row=>selected.has(row.notification_id)&&row.read_at!==null).map(row=>row.notification_id),true);});
-  const sync=()=>{read.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at===null);unread.disabled=remove.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at!==null);};
+  const sync=()=>{selectionStatus.textContent=selected.size+' selected';selectAll.disabled=selected.size===page.data.length;clear.disabled=!selected.size;read.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at===null);unread.disabled=remove.disabled=!page.data.some(row=>selected.has(row.notification_id)&&row.read_at!==null);};
   for(const row of page.data){
-   const item=el('li'),input=el('input');input.type='checkbox';input.setAttribute('aria-label','Select notification '+row.notification_id);
+   const item=el('li'),input=el('input');input.type='checkbox';input.value=row.notification_id;checkboxes.push(input);input.setAttribute('aria-label','Select notification '+row.notification_id);
    input.onchange=()=>{if(input.checked)selected.add(row.notification_id);else selected.delete(row.notification_id);sync();};
-   item.append(input,el('span',row.notification_id+' · '+(row.read_at===null?'Unread':'Read')+' · '+new Date(row.created*1000).toLocaleString()));list.append(item);
+   item.append(input,el('span',row.notification_id+' · '+(row.read_at===null?'Unread':'Read')+' · '+new Date(row.created*1000).toLocaleString()+(row.read_at===null?'':' · Read '+new Date(row.read_at*1000).toLocaleString())));list.append(item);
   }
   sync();if(!page.data.length)list.append(el('li','No matching notification records'));
-  body.replaceChildren(el('p',counts.unread+' unread · '+counts.read+' read · '+counts.total+' total'),filter,list,read,unread,remove,action('Refresh',load));
+  body.replaceChildren(el('p',counts.unread+' unread · '+counts.read+' read · '+counts.total+' total'),filter,selectAll,clear,selectionStatus,list,read,unread,remove,action('Refresh',load));
   if(after)body.append(action('First page',()=>{after='';load();}));
   if(page.next)body.append(action('Next page',()=>{after=page.next;load();}));
  }
