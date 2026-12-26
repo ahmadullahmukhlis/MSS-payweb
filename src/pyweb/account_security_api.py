@@ -1,7 +1,8 @@
 """Owner-scoped account security and pending action management."""
 import time
+import hashlib,hmac,json
 from typing import Literal
-from fastapi import APIRouter,Depends,HTTPException,Query
+from fastapi import APIRouter,Depends,HTTPException,Query,Request
 from pydantic import BaseModel,ConfigDict,Field
 from sqlalchemy import select,func,delete,case,update
 from .accounts import AccountAction,AccountState
@@ -25,6 +26,15 @@ class ConditionalCancel(Cancel):
 
 class ScopedPrune(Prune):
     purposes:list[Purpose]=Field(min_length=1,max_length=3)
+    confirmed:bool
+
+class ActionReview(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    purposes:list[Purpose]=Field(min_length=1,max_length=3)
+
+class ReviewedCancel(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    review:str=Field(min_length=1,max_length=4096)
     confirmed:bool
 
 def account_security_router(auth):
@@ -70,6 +80,63 @@ def account_security_router(auth):
         with auth.db.transaction() as s:
             total=s.scalar(select(func.count()).select_from(AccountAction).where(AccountAction.user_id==identity,AccountAction.purpose==purpose,AccountAction.expires<=now))
             return {"purpose":purpose,"total":total,"selected":min(total,limit),"more":total>limit}
+
+    # The existing count-based API remains available for custom auth adapters.
+    # Fortify installations additionally bind reviews to exact pending records.
+    proof_service=getattr(auth,"recent_auth",None)
+    if proof_service is not None:
+        domain="account-action-cancellation-review"
+        def review_rows(s,identity,purposes,now):
+            rows=s.execute(select(AccountAction.digest,AccountAction.purpose,AccountAction.expires)
+                .where(AccountAction.user_id==identity,AccountAction.purpose.in_(purposes),AccountAction.expires>now)
+                .order_by(AccountAction.digest).limit(501)).all()
+            if len(rows)>500:raise HTTPException(409,"Too many pending actions for exact review")
+            payload=[list(row) for row in rows]
+            fingerprint=hmac.new(proof_service.signer.key,
+                b"action-review-v1:"+json.dumps(payload,separators=(",",":")).encode(),hashlib.sha256).hexdigest()
+            return rows,fingerprint
+
+        @router.post("/actions/review")
+        def review(data:ActionReview,request:Request,user=Depends(current)):
+            identity=uid(user)
+            if len(set(data.purposes))!=len(data.purposes):raise HTTPException(422,"Duplicate purposes")
+            purposes=sorted(data.purposes)
+            with auth.db.transaction() as s:
+                lock(s,identity)
+                account=s.get(User,identity)
+                rows,fingerprint=review_rows(s,identity,purposes,int(time.time()))
+                counts_by_purpose={purpose:0 for purpose in purposes}
+                for row in rows:counts_by_purpose[row[1]]+=1
+                token=proof_service.signer.sign_for(domain,{"uid":identity,"binding":proof_service.binding(request),
+                    "version":proof_service.version(account),"purposes":purposes,"fingerprint":fingerprint,"count":len(rows)},ttl=120)
+            return {"review":token,"expires_in":120,"counts":counts_by_purpose,"total":len(rows)}
+
+        @router.post("/actions/cancel-reviewed")
+        def cancel_reviewed(data:ReviewedCancel,request:Request,user=Depends(recent)):
+            identity=uid(user)
+            if data.confirmed is not True:raise HTTPException(403,"Confirmation required")
+            try:
+                claims=proof_service.signer.verify_object(domain,data.review)
+                if set(claims)!={"uid","binding","version","purposes","fingerprint","count"} or type(claims["uid"]) is not int or claims["uid"]!=identity or claims["binding"]!=proof_service.binding(request):
+                    raise ValueError("Invalid review")
+                purposes=claims["purposes"]
+                if not isinstance(purposes,list) or not 1<=len(purposes)<=3 or any(p not in PURPOSES for p in purposes) or purposes!=sorted(set(purposes)):
+                    raise ValueError("Invalid review")
+                if type(claims["count"]) is not int or not 0<=claims["count"]<=500 or not isinstance(claims["fingerprint"],str):
+                    raise ValueError("Invalid review")
+            except (ValueError,TypeError,KeyError):
+                raise HTTPException(422,"Invalid or expired action review") from None
+            with auth.db.transaction() as s:
+                lock(s,identity)
+                account=s.get(User,identity);now=int(time.time())
+                if claims["version"]!=proof_service.version(account):raise HTTPException(409,"Account security changed")
+                rows,fingerprint=review_rows(s,identity,purposes,now)
+                if len(rows)!=claims["count"] or not hmac.compare_digest(claims["fingerprint"],fingerprint):
+                    raise HTTPException(409,"Action inventory changed")
+                removed=s.execute(delete(AccountAction).where(AccountAction.user_id==identity,
+                    AccountAction.digest.in_([row[0] for row in rows]),AccountAction.purpose.in_(purposes),AccountAction.expires>now)).rowcount if rows else 0
+                if removed!=len(rows):raise HTTPException(409,"Action inventory changed")
+                return {"cancelled":removed}
 
     @router.get("/actions/{purpose}")
     def actions(purpose:Purpose,limit:int=Query(50,ge=1,le=100),state:Literal["pending","expired"]="pending",user=Depends(current)):
