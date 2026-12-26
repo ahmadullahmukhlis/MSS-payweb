@@ -130,3 +130,15 @@ def upsert_rows(session, model, rows, *, conflict, allowed, update=(),
         result.close()
     session.expire_all()
     return UpsertResult(len(prepared), len(identities), identities)
+
+
+async def upsert_rows_async(session,model,rows,**options):
+    """Execute the native upsert using the caller-owned async transaction.
+
+    The existing synchronous authorization contract is preserved; callbacks
+    must not return awaitables. No implicit commits or ORM events are added.
+    """
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    return await session.run_sync(lambda sync:upsert_rows(sync,model,rows,**options))
