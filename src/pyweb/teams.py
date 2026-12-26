@@ -1,5 +1,5 @@
 """Team-scoped access control with owner-only administrative mutations."""
-import secrets,time
+import secrets,time,re
 from sqlalchemy import String,Integer,ForeignKey,select,delete,update
 from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import HTTPException
@@ -61,7 +61,8 @@ class Teams:
         with self.db.transaction() as s:
             t=self._team(s,tid,uid)
             return [{"user_id":t.owner_id,"role":"owner"}]+[{"user_id":m.user_id,"role":m.role} for m in s.scalars(select(TeamMember).where(TeamMember.team_id==tid).order_by(TeamMember.user_id))]
-    def invite(self,tid,uid,email,role="member",ttl=86400):
+    def invite(self,tid,uid,email,role="member",ttl=86400,*,reject_members=False):
+        if type(reject_members) is not bool:raise ValueError('Invalid invitation policy')
         if not isinstance(email,str):raise ValueError("Invalid email")
         import re
         email=email.strip().casefold()
@@ -69,13 +70,19 @@ class Teams:
         if type(ttl) is not int or not 60<=ttl<=604800:raise ValueError("Invalid invitation lifetime")
         role=self._role(role);raw=secrets.token_urlsafe(32)
         with self.db.transaction() as s:
-            self._team(s,tid,uid,owner=True,write=True)
+            team=self._team(s,tid,uid,owner=True,write=True)
+            if reject_members:
+                target=s.scalar(select(User.id).where(User.email==email))
+                if target is not None and (target==team.owner_id or s.get(TeamMember,(tid,target)) is not None):
+                    raise HTTPException(409,"Account already belongs to team")
             s.execute(delete(TeamInvite).where(TeamInvite.team_id==tid,TeamInvite.email==email))
             s.add(TeamInvite(digest=digest(raw),team_id=tid,email=email,role=role,expires=int(time.time())+ttl))
         return raw
     def accept(self,uid,raw):
-        if not isinstance(raw,str) or len(raw)!=43:raise HTTPException(400,"Invalid invitation")
+        if type(uid) is not int or not 1<=uid<2**63 or not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):raise HTTPException(400,"Invalid invitation")
         with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+                raise HTTPException(400,"Invalid invitation")
             invite=s.get(TeamInvite,digest(raw));user=s.get(User,uid)
             if not invite or not user or invite.expires<=time.time() or invite.email!=user.email.casefold():raise HTTPException(400,"Invalid invitation")
             tid=invite.team_id
@@ -83,7 +90,7 @@ class Teams:
             s.expire_all()
             invite=s.get(TeamInvite,digest(raw))
             t=s.get(Team,tid)
-            if not t or not invite or invite.email!=user.email.casefold() or invite.expires<=time.time():raise HTTPException(400,"Invalid invitation")
+            if not t or not invite or invite.team_id!=tid or invite.email!=user.email.casefold() or invite.expires<=time.time() or invite.role not in ('member','admin'):raise HTTPException(400,"Invalid invitation")
             if s.execute(delete(TeamInvite).where(TeamInvite.digest==digest(raw),TeamInvite.expires>int(time.time()))).rowcount!=1:raise HTTPException(400,"Invalid invitation")
             if uid!=t.owner_id and not s.get(TeamMember,(tid,uid)):s.add(TeamMember(team_id=tid,user_id=uid,role=invite.role))
             return self._public(t)
