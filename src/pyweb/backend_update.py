@@ -1,6 +1,7 @@
 """Upgrade recognized generated applications without replacing custom migrations."""
 import ast
 from pathlib import Path
+from .upgrade_lock import serialize_apply
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention
 from shutil import copy2
 
@@ -101,6 +102,7 @@ def _team_migration_plan(root):
     return destination,content
 
 
+@serialize_apply
 def update_backend(root, *, apply=False, account_services=False, teams=False, profile_photos=False, personal_tokens=False):
     if any(type(value) is not bool for value in (apply,account_services,teams,profile_photos,personal_tokens)):
         raise ValueError("Invalid upgrade policy")
