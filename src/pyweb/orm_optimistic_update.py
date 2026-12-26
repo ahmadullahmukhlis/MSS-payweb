@@ -68,7 +68,10 @@ def optimistic_batch(session,model,writes,*,version_field='version',allowed=None
 
 def optimistic_authorized_update(session,model,identity,expected_version,values,*,actor,authorize,**options):
     from .orm_tools import sync_call
-    if actor is None or not callable(authorize) or sync_call(authorize,actor,dict(identity),dict(values)) is not True: raise PermissionError("Versioned write denied")
+    from copy import deepcopy
+    if actor is None or not callable(authorize):raise PermissionError("Versioned write denied")
+    values=validate_versioned_write(model,identity,expected_version,values,**options)
+    if sync_call(authorize,actor,deepcopy(identity),deepcopy(values)) is not True:raise PermissionError("Versioned write denied")
     return optimistic_update_checked(session,model,identity,expected_version,values,**options)
 
 def optimistic_touch(session,model,identity,expected_version,*,version_field='version'):
