@@ -7,6 +7,22 @@ import {uiConfig} from '../../mss-config.js';
 import {el,action} from '../../core/dom.js';
 import {request} from '../../core/services/http.js';
 
+export function validateAccountSettings(user,security,sessions){
+ if(!user||!Number.isSafeInteger(user.id)||user.id<=0||typeof user.email!=='string'||!user.email||user.email.length>254)throw Error('Invalid account response');
+ if(!security||typeof security.verified!=='boolean'||typeof security.mfa_enabled!=='boolean'||!Number.isSafeInteger(security.recovery_codes)||security.recovery_codes<0)throw Error('Invalid security response');
+ if(!sessions||!Number.isSafeInteger(sessions.active)||sessions.active<0||!Array.isArray(sessions.expirations)||sessions.expirations.length>1000||sessions.expirations.some(value=>!Number.isSafeInteger(value)||value<0||value>253402300799))throw Error('Invalid session summary');
+ return {user,security,sessions};
+}
+export function normalizeAccountCredentials(data,mfa){
+ if(typeof data?.password!=='string'||data.password.length<12||data.password.length>256)throw Error('Enter your current password');
+ const otp=data.otp||'',recovery=data.recovery_code||'';
+ if(otp&&recovery)throw Error('Choose one verification method');
+ if(otp&&!/^[0-9]{6}$/.test(otp))throw Error('Enter a six-digit authenticator code');
+ if(recovery&&!/^[a-f0-9]{32}$/.test(recovery))throw Error('Enter a valid recovery code');
+ if(mfa&&!otp&&!recovery)throw Error('Verification code required');
+ const {otp:ignoredOtp,recovery_code:ignoredRecovery,...rest}=data;
+ return {...rest,...(otp?{otp}:{}),...(recovery?{recovery_code:recovery}:{})};
+}
 export function accountSettings(getToken,onReauthenticate){
  const box=el('section');box.className='mss-settings-page';
  const body=el('div');body.className='mss-account-settings';box.append(body);
@@ -15,9 +31,9 @@ export function accountSettings(getToken,onReauthenticate){
  function form(schema,label,submit,status){
   const node=el('mss-form');node.schema=schema;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
   node.addEventListener('mss-submit',async event=>{
-   if(busy)return;busy=true;const generation=epoch;const buttons=[...body.querySelectorAll('button')].map(button=>[button,button.disabled]);buttons.forEach(([button])=>button.disabled=true);node.submitting=true;status.textContent='Saving…';
-   try{const result=await submit({...event.detail});if(generation!==epoch||!box.isConnected)return;node.values={};if(result?.reauthenticate){onReauthenticate();return;}status.textContent='Saved successfully';if(result?.verified===true){const sendButton=body.querySelector('[data-verification-send]');if(sendButton)sendButton.disabled=true;}}
-   catch(error){if(generation===epoch&&box.isConnected){node.applyServerErrors?.(error);status.textContent=error.message;}}
+   if(busy||!box.isConnected)return;busy=true;const generation=epoch,token=getToken();const buttons=[...body.querySelectorAll('button')].map(button=>[button,button.disabled]);buttons.forEach(([button])=>button.disabled=true);node.submitting=true;status.textContent='Saving…';
+   try{const result=await submit({...event.detail});if(generation!==epoch||!box.isConnected||getToken()!==token)return;node.values={};if(result?.reauthenticate){onReauthenticate();return;}status.textContent='Saved successfully';if(result?.verified===true){const sendButton=body.querySelector('[data-verification-send]');if(sendButton)sendButton.disabled=true;}}
+   catch(error){if(generation===epoch&&box.isConnected&&getToken()===token){node.applyServerErrors?.(error);status.textContent=error.message;}}
    finally{busy=false;node.submitting=false;buttons.forEach(([button,disabled])=>button.disabled=button.hasAttribute('data-verification-send')&&body.querySelector('[data-verified=true]')?true:disabled);}
   });return node;
  }
@@ -26,16 +42,17 @@ export function accountSettings(getToken,onReauthenticate){
   const generation=++epoch;body.replaceChildren(el('p','Loading account settings…'));
   try{
    const token=getToken();const [user,security,sessions]=await Promise.all([request('/auth/me',undefined,token),request('/account/status',undefined,token),request('/account/sessions',undefined,token)]);
-   if(generation!==epoch||!box.isConnected)return;
+   if(generation!==epoch||!box.isConnected||getToken()!==token)return;
+   validateAccountSettings(user,security,sessions);
    const status=el('p');status.setAttribute('role','status');
-   const send=(path,data)=>request('/account/'+path,data,getToken());
+   const send=(path,data)=>{if(generation!==epoch||!box.isConnected||getToken()!==token)throw Error('Account settings changed');return request('/account/'+path,data,token);};
    const credentials=security.mfa_enabled?[password,{key:'otp',label:'Authenticator code (or use a recovery code)',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[password];
-   const normalized=data=>Object.fromEntries(Object.entries(data).filter(([key,value])=>!['otp','recovery_code'].includes(key)||value));
+   const normalized=data=>normalizeAccountCredentials(data,security.mfa_enabled);
    const verified=el('p',security.verified?'Email verified':'Email not verified');verified.dataset.verified=String(security.verified);
-   const verify=action('Send verification email',async()=>{if(busy)return;busy=true;verify.disabled=true;try{const result=await send('email/send',{});if(generation===epoch)status.textContent=result.message||'Verification requested';}catch(error){if(generation===epoch)status.textContent=error.message;}finally{busy=false;verify.disabled=security.verified===true;}});
+   const verify=action('Send verification email',async()=>{if(busy)return;busy=true;verify.disabled=true;try{const result=await send('email/send',{});if(generation===epoch&&box.isConnected&&getToken()===token)status.textContent=result.message||'Verification requested';}catch(error){if(generation===epoch)status.textContent=error.message;}finally{busy=false;verify.disabled=security.verified===true;}});
    verify.dataset.verificationSend='';verify.disabled=security.verified===true;
-   const verifyForm=form([{key:'token',label:'Verification token',required:true,minLength:43,maxLength:43}],'Verify email',async data=>{const result=await send('email/verify',data);if(generation===epoch){security.verified=true;verified.dataset.verified='true';verified.textContent='Email verified';verify.disabled=true;}return result;},status);
-   const emailForm=form([{key:'email',label:'New email address',type:'email',required:true,maxLength:254},...credentials],'Update email',data=>send('profile/email',normalized(data)),status);
+   const verifyForm=form([{key:'token',label:'Verification token',required:true,minLength:43,maxLength:43,pattern:'[A-Za-z0-9_-]{43}',autocomplete:'off'}],'Verify email',async data=>{const result=await send('email/verify',data);if(generation===epoch&&box.isConnected&&getToken()===token){if(result?.verified!==true)throw Error('Invalid verification response');security.verified=true;verified.dataset.verified='true';verified.textContent='Email verified';verify.disabled=true;}return result;},status);
+   const emailForm=form([{key:'email',label:'New email address',type:'email',required:true,maxLength:254},...credentials],'Update email',data=>{if(data.email?.trim().toLowerCase()===user.email.toLowerCase())throw Error('Enter a different email address');return send('profile/email',normalized(data));},status);
    let requirements=null,policyTask=null;
    const policyNotice=el('p','Loading password requirements…');policyNotice.setAttribute('role','status');
    const loadPolicy=()=>{
@@ -60,7 +77,7 @@ export function accountSettings(getToken,onReauthenticate){
    if(security.mfa_enabled)mfa.append(form(credentials,'Disable two-factor authentication',data=>{if(!window.confirm('Disable two-factor authentication?'))throw Error('Cancelled');return send('mfa/disable',normalized(data));},status));
    const danger=section('Delete account',el('p','Permanently delete your account. Transfer or delete any teams you own before continuing.'),form([...credentials,{key:'confirmation',label:'Type DELETE to confirm',required:true,minLength:6,maxLength:6,pattern:'DELETE',autocomplete:'off'}],'Delete my account',data=>{if(data.confirmation!=='DELETE'||!window.confirm('Permanently delete your account? This cannot be undone.'))throw Error('Deletion cancelled');return send('profile/delete',normalized(data));},status));danger.className='mss-account-danger';
    body.replaceChildren(status,section('Profile',el('p',user.email),emailForm),...(uiConfig.profilePhotos===true?[profilePhoto(getToken)]:[]),section('Email verification',verified,verify,verifyForm),section('Password',policyNotice,change),mfa,section('Browser sessions',el('p','Active sessions: '+sessions.active),list,revoke),...(String(token).startsWith('csrf:')?[browserSessionPanel(getToken,security)]:[]),accessPanel(getToken),passkeyPanel(getToken,security),danger);
-  }catch(error){if(generation===epoch)body.replaceChildren(el('p',error.message),action('Retry',load));}
+  }catch(error){if(generation===epoch&&box.isConnected)body.replaceChildren(el('p',error.message),action('Retry',load));}
  }
  return {box,open(){load();}};
 }
