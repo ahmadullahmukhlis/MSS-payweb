@@ -4,7 +4,7 @@ from copy import deepcopy
 import math
 import re
 import time
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.responses import JSONResponse
 from .health_async_registry import AsyncHealthChecks, probe_timeout
 from .orm_tools import sync_call
@@ -36,6 +36,7 @@ class CachedHealthReport:
         self._expires=None
         self._created=None
         self._generation=0
+        self._revision=0
         self._hits=0
         self._refreshes=0
         self._failures=0
@@ -71,34 +72,41 @@ class CachedHealthReport:
         self._bind()
         if type(force) is not bool:raise ValueError("Invalid refresh policy")
         async with self._lock:
-            if not force and self._fresh(self._now()):
+            now=self._now()
+            if not force and self._fresh(now):
                 self._hits+=1
                 return deepcopy(self._snapshot)
-            self._snapshot=None
-            self._expires=None
-            self._created=None
-            self._refreshes+=1
-            # No detached task: cancellation aborts refresh and leaves no
-            # apparently valid stale report.
-            try:
-                rows=await self._checks.run(deadline=self.deadline)
-            except BaseException:
-                self._failures+=1
-                raise
+            return await self._refresh_locked()
+
+    async def _refresh_locked(self):
+        # The revision changes even when refresh fails: the previous review
+        # must no longer authorize a mutation of the cleared snapshot.
+        self._now()
+        self._revision+=1
+        self._snapshot=None
+        self._expires=None
+        self._created=None
+        self._refreshes+=1
+        try:
+            rows=await self._checks.run(deadline=self.deadline)
             ready=all(row["ok"] for row in rows.values() if row["critical"])
             value={"ready":ready,"checks":rows}
             created=self._now()
             until=created+(self.ttl if all(row["ok"] for row in rows.values()) else self.failure_ttl)
             if not math.isfinite(until) or until<=self._last:raise ValueError("Invalid expiry")
-            self._snapshot=value;self._expires=until;self._created=created
-            self._generation+=1
-            return deepcopy(value)
+        except BaseException:
+            self._failures+=1
+            raise
+        self._snapshot=value;self._expires=until;self._created=created
+        self._generation+=1
+        return deepcopy(value)
 
     async def invalidate(self):
         self._bind()
         async with self._lock:
             self._snapshot=None;self._expires=None;self._created=None
             self._invalidations+=1
+            self._revision+=1
 
     async def freshness(self):
         self._bind()
@@ -111,7 +119,7 @@ class CachedHealthReport:
         self._bind()
         async with self._lock:
             now=self._now()
-            return {"generation":self._generation,"fresh":self._fresh(now),
+            return {"generation":self._generation,"revision":self._revision,"fresh":self._fresh(now),
                     "age":None if self._created is None else now-self._created,
                     "remaining":0 if self._expires is None else max(0,self._expires-now),
                     "hits":self._hits,"refreshes":self._refreshes,
@@ -160,6 +168,24 @@ class CachedHealthReport:
             async def cache_status(actor=Depends(current_user)):
                 await require(actor,"status")
                 return JSONResponse(await self.snapshot_status(),headers={"Cache-Control":"no-store"})
+            @router.get("/cache-review",include_in_schema=False)
+            async def cache_review(actor=Depends(current_user)):
+                await require(actor,"status")
+                return JSONResponse(await self.review(),headers={"Cache-Control":"no-store"})
+
+            @router.post("/refresh-reviewed",include_in_schema=False)
+            async def refresh_reviewed(revision:int=Query(...,ge=0,le=2**53-1),actor=Depends(current_user)):
+                await require(actor,"refresh")
+                row=await self.refresh_reviewed(revision)
+                return JSONResponse(row,status_code=409 if not row["applied"] else 200 if row["ready"] else 503,
+                                    headers={"Cache-Control":"no-store"})
+
+            @router.post("/invalidate-reviewed",include_in_schema=False)
+            async def invalidate_reviewed(revision:int=Query(...,ge=0,le=2**53-1),actor=Depends(current_user)):
+                await require(actor,"invalidate")
+                row=await self.invalidate_reviewed(revision)
+                return JSONResponse(row,status_code=200 if row["applied"] else 409,headers={"Cache-Control":"no-store"})
+
             @router.post("/refresh",include_in_schema=False)
             async def refresh(actor=Depends(current_user)):
                 await require(actor,"refresh")
@@ -172,3 +198,44 @@ class CachedHealthReport:
                 await self.invalidate()
                 return JSONResponse({"invalidated":True},headers={"Cache-Control":"no-store"})
         return router
+
+    @staticmethod
+    def _review_revision(revision):
+        if type(revision) is not int or not 0<=revision<=2**53-1:raise ValueError("Invalid health revision")
+        return revision
+
+    async def review(self):
+        """Metadata-only review, without running probes or returning stale data."""
+        self._bind()
+        async with self._lock:
+            now=self._now()
+            return {"revision":self._revision,"generation":self._generation,
+                    "fresh":self._fresh(now),"remaining":0 if self._expires is None else max(0,self._expires-now)}
+
+    async def peek(self):
+        """Return a fresh isolated snapshot without triggering a probe."""
+        self._bind()
+        async with self._lock:
+            if not self._fresh(self._now()):return None
+            return {"revision":self._revision,"generation":self._generation,
+                    "report":deepcopy(self._snapshot)}
+
+    async def refresh_reviewed(self,revision):
+        """Refresh only if the reviewed process-local revision is unchanged."""
+        revision=self._review_revision(revision)
+        self._bind()
+        async with self._lock:
+            self._now()
+            if self._revision!=revision:return {"applied":False,"revision":self._revision}
+            row=await self._refresh_locked()
+            return {"applied":True,"revision":self._revision,"generation":self._generation,"ready":row["ready"]}
+
+    async def invalidate_reviewed(self,revision):
+        revision=self._review_revision(revision)
+        self._bind()
+        async with self._lock:
+            self._now()
+            if self._revision!=revision:return {"applied":False,"revision":self._revision}
+            self._snapshot=None;self._expires=None;self._created=None
+            self._invalidations+=1;self._revision+=1
+            return {"applied":True,"revision":self._revision}
