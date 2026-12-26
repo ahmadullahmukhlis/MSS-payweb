@@ -65,7 +65,7 @@ export function browserSessionPanel(getToken,security){
   if(busy||!host.isConnected)return;
   confirmation.clear();
   const form=el('mss-form');
-  form.schema=[{key:'password',label:'Current password',type:'password',required:true,minLength:12,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
+  form.schema=[{key:'password',label:'Current password',type:'password',required:true,minLength:12,maxLength:256,codePointLength:true,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
   form.setAttribute('submit-label','Confirm and continue');form.setAttribute('hide-reset','');
   form.addEventListener('mss-submit',async event=>{
    if(busy||!host.isConnected)return;

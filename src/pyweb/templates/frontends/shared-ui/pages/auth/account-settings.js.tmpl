@@ -13,8 +13,13 @@ export function validateAccountSettings(user,security,sessions){
  if(!sessions||!Number.isSafeInteger(sessions.active)||sessions.active<0||!Array.isArray(sessions.expirations)||sessions.expirations.length>1000||sessions.expirations.some(value=>!Number.isSafeInteger(value)||value<0||value>253402300799))throw Error('Invalid session summary');
  return {user,security,sessions};
 }
+function validCurrentPassword(value){
+ if(typeof value!=='string'||value.length>512)return false;
+ const points=Array.from(value);
+ return points.length>=12&&points.length<=256&&!points.some(c=>c.length===1&&c.charCodeAt(0)>=0xd800&&c.charCodeAt(0)<=0xdfff);
+}
 export function normalizeAccountCredentials(data,mfa){
- if(typeof data?.password!=='string'||data.password.length<12||data.password.length>256)throw Error('Enter your current password');
+ if(!validCurrentPassword(data?.password))throw Error('Enter your current password');
  const otp=data.otp||'',recovery=data.recovery_code||'';
  if(otp&&recovery)throw Error('Choose one verification method');
  if(otp&&!/^[0-9]{6}$/.test(otp))throw Error('Enter a six-digit authenticator code');
@@ -27,7 +32,7 @@ export function accountSettings(getToken,onReauthenticate){
  const box=el('section');box.className='mss-settings-page';
  const body=el('div');body.className='mss-account-settings';box.append(body);
  let epoch=0,busy=false;
- const password={key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password',reveal:true};
+ const password={key:'password',label:'Current password',type:'password',required:true,maxLength:256,codePointLength:true,autocomplete:'current-password',reveal:true};
  function form(schema,label,submit,status){
   const node=el('mss-form');node.schema=schema;node.setAttribute('submit-label',label);node.setAttribute('hide-reset','');
   node.addEventListener('mss-submit',async event=>{
@@ -62,7 +67,7 @@ export function accountSettings(getToken,onReauthenticate){
     }).catch(error=>{policyTask=null;if(generation===epoch&&box.isConnected)policyNotice.textContent='Could not load password requirements. Submit to retry.';throw error;});
     return policyTask;
    };
-   const change=form([...credentials,{key:'new_password',label:'New password',type:'password',required:true,minLength:12,maxLength:256,reveal:true,autocomplete:'new-password'},{key:'password_confirmation',label:'Confirm new password',type:'password',required:true,minLength:12,maxLength:256,matches:'new_password',autocomplete:'new-password'}],'Change password',async data=>{
+   const change=form([...credentials,{key:'new_password',label:'New password',type:'password',required:true,minLength:12,maxLength:256,codePointLength:true,reveal:true,autocomplete:'new-password'},{key:'password_confirmation',label:'Confirm new password',type:'password',required:true,minLength:12,maxLength:256,codePointLength:true,matches:'new_password',autocomplete:'new-password'}],'Change password',async data=>{
     const policy=requirements||await loadPolicy();
     if(generation!==epoch||!box.isConnected||getToken()!==token)throw Error('Account settings changed');
     validateNewPassword(data.new_password,policy);
