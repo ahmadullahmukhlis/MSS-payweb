@@ -133,7 +133,9 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
         if path not in saved:
             if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
                 raise ValueError("Invalid extra backup file")
-            account(backup,path.stat().st_size,"backup_bytes",file_overhead=True)
+            info=path.stat()
+            original_identity[path]=fingerprint(info)
+            account(backup,info.st_size,"backup_bytes",file_overhead=True)
             saved.add(path)
     if not destinations and not saved:return []
     # Reserve separate allocations for the snapshot directory, completion marker,
