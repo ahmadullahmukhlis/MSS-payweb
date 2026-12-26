@@ -14,12 +14,13 @@ def stream_partitions(session, statement, *, size=100, scalars=False):
 def each_partition(session,statement,callback,*,size=100,scalars=False):
     if not callable(callback):
         raise TypeError("Expected callback")
+    from .orm_tools import sync_call
     count=0
     stream=stream_partitions(session,statement,size=size,scalars=scalars)
     try:
         for partition in stream:
             count+=len(partition)
-            if callback(partition) is False:
+            if sync_call(callback,partition) is False:
                 break
         return count
     finally:
