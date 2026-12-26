@@ -260,3 +260,53 @@ class EloquentModel(Model):
     @classmethod
     def doesnt_exist(cls, *, session=None):
         return cls.query(session).doesnt_exist()
+
+    @classmethod
+    def _creation_fields(cls, allowed=None):
+        fields = set(cls.__fillable__) & set(inspect(cls).column_attrs.keys())
+        mapper = inspect(cls)
+        fields -= {mapper.get_property_by_column(c).key for c in mapper.primary_key}
+        fields -= {"deleted_at"}
+        return fields if allowed is None else fields & set(allowed)
+
+    @classmethod
+    def first_or_new(cls, session_or_match=_MISSING, match=_MISSING, defaults=None,
+                     *, session=None, allowed=None):
+        if session_or_match is not _MISSING and match is not _MISSING:
+            if session is not None:
+                raise TypeError("Duplicate session")
+            session, criteria = session_or_match, match
+        else:
+            criteria = match if match is not _MISSING else session_or_match
+        return super().first_or_new(_session(session), criteria, defaults,
+                                    allowed=cls._creation_fields(allowed))
+
+    @classmethod
+    def first_or_create(cls, session_or_match=_MISSING, match=_MISSING, defaults=None,
+                        *, session=None, allowed=None):
+        if session_or_match is not _MISSING and match is not _MISSING:
+            if session is not None:
+                raise TypeError("Duplicate session")
+            session, criteria = session_or_match, match
+        else:
+            criteria = match if match is not _MISSING else session_or_match
+        return super().first_or_create(_session(session), criteria, defaults,
+                                       allowed=cls._creation_fields(allowed))
+
+    @classmethod
+    def update_or_create(cls, session_or_match=_MISSING, match=_MISSING, values=None,
+                         *, session=None, allowed=None):
+        if session_or_match is not _MISSING and match is not _MISSING:
+            if session is not None:
+                raise TypeError("Duplicate session")
+            session, criteria = session_or_match, match
+        else:
+            criteria = match if match is not _MISSING else session_or_match
+        return super().update_or_create(_session(session), criteria, values,
+                                        allowed=cls._creation_fields(allowed))
+
+    @classmethod
+    def make(cls, **values):
+        if not set(values) <= cls._creation_fields():
+            raise ValueError("Unfillable model attributes")
+        return cls(**values)
