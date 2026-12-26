@@ -36,7 +36,8 @@ def statement_at_most(session,statement,count):
 
 def statement_exact_count(session,statement,count):
     if type(count) is not int or not 0<=count<10000: raise ValueError("Invalid count")
-    return statement_at_least(session,statement,count) and statement_at_most(session,statement,count)
+    sub=select(statement.subquery()).limit(count+1).subquery()
+    return session.scalar(select(func.count()).select_from(sub))==count
 
 def statement_require_range(session,statement,minimum,maximum):
     if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<10000: raise ValueError("Invalid range")
