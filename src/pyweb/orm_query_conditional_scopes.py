@@ -88,3 +88,25 @@ def scope_authorized(statement,registry,requested,*,actor,authorize):
 def scope_changes(before,after):
     a,b=map(scope_registry,(before,after))
     return {'added':tuple(k for k in b if k not in a),'removed':tuple(k for k in a if k not in b),'changed':tuple(k for k in a if k in b and a[k] is not b[k])}
+
+
+async def scope_async_authorized(statement,registry,requested,*,actor,authorize):
+    """Authorize the complete scope snapshot before applying any scope."""
+    from inspect import isawaitable
+    from copy import deepcopy
+    from sqlalchemy.sql import Select
+    if not isinstance(statement,Select):raise TypeError("Expected Select")
+    rows=scope_registry(registry)
+    if not isinstance(requested,Mapping) or len(requested)>20 or not requested.keys()<=rows.keys():
+        raise ValueError("Invalid scope selection")
+    if actor is None or not callable(authorize):raise PermissionError("Scope denied")
+    snapshot=deepcopy(dict(requested))
+    for name,value in snapshot.items():
+        decision=authorize(actor,name,deepcopy(value))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Scope denied")
+    for name,value in snapshot.items():
+        result=rows[name](statement,value)
+        statement=await result if isawaitable(result) else result
+        if not isinstance(statement,Select):raise TypeError("Scope must return a statement")
+    return statement
