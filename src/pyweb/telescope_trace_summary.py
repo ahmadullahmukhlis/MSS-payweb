@@ -63,3 +63,24 @@ def trace_summaries(db,actor,correlations,authorize,*,start=None,end=None,kinds=
             row["groups"].append({"kind":kind,"outcome":outcome,"events":count,
                                   "total_duration_ms":int(total or 0),"max_duration_ms":maximum})
     return result
+
+
+def trace_summary_rollup(db,actor,correlations,authorize,**options):
+    """Aggregate authorized trace summaries by watcher kind and outcome."""
+    rows=trace_summaries(db,actor,correlations,authorize,**options)
+    groups={}
+    for row in rows.values():
+        for group in row["groups"]:
+            key=(group["kind"],group["outcome"])
+            item=groups.setdefault(key,{"kind":key[0],"outcome":key[1],"events":0,
+                                         "total_duration_ms":0,"max_duration_ms":None})
+            item["events"]+=group["events"]
+            item["total_duration_ms"]+=group["total_duration_ms"]
+            value=group["max_duration_ms"]
+            if value is not None and (item["max_duration_ms"] is None or value>item["max_duration_ms"]):
+                item["max_duration_ms"]=value
+    events=sum(row["events"] for row in rows.values())
+    errors=sum(row["errors"] for row in rows.values())
+    return {"correlations":len(rows),"nonempty":sum(row["events"]>0 for row in rows.values()),
+            "events":events,"errors":errors,"error_rate":errors/events if events else None,
+            "groups":[groups[key] for key in sorted(groups)]}
