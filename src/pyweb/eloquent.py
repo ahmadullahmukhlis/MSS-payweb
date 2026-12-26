@@ -260,3 +260,58 @@ class EloquentModel(Model):
     @classmethod
     def doesnt_exist(cls, *, session=None):
         return cls.query(session).doesnt_exist()
+
+    @classmethod
+    def _relationship_name(cls, name):
+        if not isinstance(name, str) or name not in inspect(cls).relationships:
+            raise ValueError("Unknown mapped relationship")
+        return name
+
+    @classmethod
+    def has(cls, name, *, session=None, include_deleted=False):
+        return cls.query(session).where_has(cls._relationship_name(name),
+                                            include_deleted=include_deleted)
+
+    @classmethod
+    def doesnt_have(cls, name, *, session=None, include_deleted=False):
+        return cls.query(session).where_doesnt_have(cls._relationship_name(name),
+                                                    include_deleted=include_deleted)
+
+    @classmethod
+    def where_doesnt_have(cls, name, *criteria, session=None, include_deleted=False):
+        return cls.query(session).where_doesnt_have(cls._relationship_name(name),
+                                                    *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def with_scoped_related(cls, name, *criteria, session=None, include_deleted=False):
+        return cls.query(session).with_scoped_related(cls._relationship_name(name),
+                                                      *criteria, include_deleted=include_deleted)
+
+    @classmethod
+    def where_related_count(cls, name, comparison, count, *, predicate=None,
+                            include_deleted=False, session=None):
+        return cls.query(session).where_related_count(cls._relationship_name(name),
+                    comparison, count, predicate=predicate, include_deleted=include_deleted)
+
+    @classmethod
+    def relation_stats(cls, *, session=None, **stats):
+        return cls.query(session).relation_stats(**stats)
+
+    @classmethod
+    def scope(cls, name, *args, session=None, **kwargs):
+        return cls.query(session).scope(name, *args, **kwargs)
+
+    @classmethod
+    def simple_paginate(cls, page=1, per_page=20, *, session=None):
+        query = cls.query(session)
+        for key in cls.get_key_names():
+            query = query.order_by(key)
+        return query.simple_page(page=page, per_page=per_page)
+
+    @classmethod
+    def chunks(cls, size=100, *, session=None):
+        return cls.query(session).chunks(size)
+
+    @classmethod
+    def lazy(cls, size=100, *, session=None):
+        return cls.query(session).lazy(size)
