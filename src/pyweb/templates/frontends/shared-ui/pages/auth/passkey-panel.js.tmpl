@@ -10,6 +10,15 @@ export function validatePasskeyPage(page){
  if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!validKey(row.id))||new Set(page.data.map(row=>row.id)).size!==page.data.length|| (page.next_after!==null&&(!validKey(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid passkey inventory');
  return page;
 }
+export function validatePasskeyCredentials(values,mfa){
+ if(!values||typeof values.password!=='string'||values.password.length<12||values.password.length>256)throw Error('Enter your current password');
+ const otp=values.otp||'',recovery=values.recovery_code||'';
+ if(otp&&recovery)throw Error('Choose one verification method');
+ if(otp&&!/^[0-9]{6}$/.test(otp))throw Error('Enter a six-digit authenticator code');
+ if(recovery&&!/^[a-f0-9]{32}$/.test(recovery))throw Error('Enter a valid recovery code');
+ if(mfa&&!otp&&!recovery)throw Error('Verification code required');
+ return {password:values.password,...(otp?{otp}:{}),...(recovery?{recovery_code:recovery}:{})};
+}
 export function passkeyPanel(getToken,security){
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const body=el('div'),status=el('p');status.setAttribute('role','status');host.append(el('h3','Passkeys'),status,body);
@@ -33,7 +42,7 @@ export function passkeyPanel(getToken,security){
   finally{if(generation===epoch)setBusy(false);}
  }
  function credentials(recent=false){
-  return [{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',required:!recent,maxLength:6,autocomplete:'one-time-code'},...(recent?[{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])]:[])];
+  return [{key:'password',label:'Current password',type:'password',required:true,maxLength:256,autocomplete:'current-password'},...(security.mfa_enabled?[{key:'otp',label:'Authenticator code',required:false,maxLength:6,autocomplete:'one-time-code'},{key:'recovery_code',label:'Recovery code (alternative)',maxLength:32}]:[])];
  }
  function prompt(title,operation,{recent=false,authenticator=false}={}){
   if(busy)return;host.querySelectorAll('[data-passkey-abort]').forEach(node=>node.remove());confirmation.clear();
@@ -41,15 +50,16 @@ export function passkeyPanel(getToken,security){
   const abort=action('Cancel authenticator request',()=>ceremony?.abort());abort.hidden=true;abort.dataset.passkeyAbort='';
   form.addEventListener('mss-submit',async event=>{
    if(busy)return;const generation=epoch;setBusy(true);form.submitting=true;status.textContent='Confirming…';
-   const values=Object.fromEntries(Object.entries(event.detail).filter(([key,value])=>key==='password'||value));
+   const original=getToken();
    try{
+    const values=validatePasskeyCredentials(event.detail,security.mfa_enabled);
     if(recent)await confirmation.confirm(values);
-    if(generation!==epoch||!host.isConnected)return;
+    if(generation!==epoch||!host.isConnected||getToken()!==original)return;
     ceremony=new AbortController();
     if(authenticator){abort.hidden=false;abort.disabled=false;}
     await operation(values,ceremony.signal);
     form.values={};confirmation.clear();
-    if(host.isConnected&&generation===epoch){await load();status.textContent='Passkeys updated.';}
+    if(host.isConnected&&generation===epoch&&getToken()===original){await load();status.textContent='Passkeys updated.';}
    }catch(error){confirmation.clear();form.values={};if(generation===epoch&&host.isConnected){status.textContent=error.name==='AbortError'||error.name==='NotAllowedError'?'Authenticator request cancelled.':error.message;}}
    finally{ceremony=null;form.submitting=false;abort.hidden=true;if(generation===epoch)setBusy(false);}
   });
@@ -63,11 +73,14 @@ export function passkeyPanel(getToken,security){
   const list=el('ul'),selected=new Set();
   const add=action('Add a passkey',()=>prompt('Enroll a passkey',async(values,signal)=>{
    const result=await call(legacy+'/enroll/start','POST',values,signal);
-   if(!result||!(/^[A-Za-z0-9_-]{43}$/).test(result.ceremony)||!result.options)throw Error('Invalid enrollment options');
+   if(!result||!(/^[A-Za-z0-9_-]{43}$/).test(result.ceremony)||!result.options||typeof result.options!=='object'||Array.isArray(result.options))throw Error('Invalid enrollment options');
+   const credential=getToken();
    const key=await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(result.options),signal});
+   if(signal.aborted||!host.isConnected||getToken()!==credential)throw Error('Enrollment cancelled or account changed');
    if(!key||typeof key.toJSON!=='function')throw Error('No compatible credential returned');
-   await call(legacy+'/enroll/finish','POST',{ceremony:result.ceremony,credential:key.toJSON()},signal);
-  },{authenticator:true}));add.disabled=!supportsEnrollment();
+   const enrolled=await call(legacy+'/enroll/finish','POST',{ceremony:result.ceremony,credential:key.toJSON()},signal);
+   if(!validKey(enrolled?.id))throw Error('Invalid enrollment result');
+  },{authenticator:true}));add.disabled=!supportsEnrollment()||count.count>=100;
   const revoke=action('Revoke selected passkeys',()=>{if(selected.size&&window.confirm('Remove the selected passkeys?'))prompt('Confirm passkey revocation',()=>call(base+'/revoke-selection','POST',{keys:[...selected],confirmed:true}),{recent:true});});revoke.disabled=true;
   for(const row of page.data){
    const item=el('li'),label=el('span','Credential …'+row.id.slice(-12));item.append(label);
@@ -76,7 +89,7 @@ export function passkeyPanel(getToken,security){
    list.append(item);
   }
   if(!page.data.length)list.append(el('li','No passkeys enrolled'));
-  body.replaceChildren(el('p','Enrolled passkeys: '+count.count),add,...(!supportsEnrollment()?[el('p','Passkey enrollment needs a secure context and compatible browser.')]:[]),list,action('Refresh',()=>load()));
+  body.replaceChildren(el('p','Enrolled passkeys: '+count.count+' / 100'),add,...(!supportsEnrollment()?[el('p','Passkey enrollment needs a secure context and compatible browser.')]:[]),list,action('Refresh',()=>load()));
   if(management){body.append(revoke,el('p','Pending enrollment: '+pending.register+' · Pending login: '+pending.login));for(const purpose of ['register','login']){const cancel=action('Cancel pending '+(purpose==='register'?'enrollment':'login'),()=>{if(window.confirm('Cancel all pending '+purpose+' ceremonies?'))prompt('Confirm ceremony cancellation',()=>call(base+'/ceremonies/'+purpose+'/cancel','POST',{confirmed:true}),{recent:true});});cancel.disabled=pending[purpose]===0;body.append(cancel);}}
   if(after)body.append(action('First page',()=>load()));
   if(page.next_after)body.append(action('Next page',()=>load(page.next_after)));
