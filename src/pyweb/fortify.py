@@ -2,6 +2,10 @@
 import hashlib, logging
 from fastapi import APIRouter,Depends,HTTPException,Request,Response
 from pydantic import BaseModel,Field,ConfigDict
+from fastapi.routing import APIRoute
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import delete,select
 from argon2.exceptions import VerificationError,InvalidHashError
 from .auth import User,Token
@@ -9,8 +13,29 @@ from .accounts import AccountState,AccountAction
 from .security import BrowserSession
 from .recovery import RecoveryCode,RecoveryCodes
 
+class AccountRoute(APIRoute):
+    """Never cache account responses or echo rejected credential values."""
+    def get_route_handler(self):
+        original = super().get_route_handler()
+        async def handle(request):
+            try:
+                response = await original(request)
+            except RequestValidationError as exc:
+                # Pydantic's default errors include the rejected input, which can
+                # be a password, MFA code, reset token or a complete request body.
+                errors = [{"loc": list(e["loc"]), "type": e["type"], "msg": "Invalid value"}
+                          for e in exc.errors()]
+                response = JSONResponse({"detail": errors}, status_code=422)
+            except StarletteHTTPException as exc:
+                headers = {k: v for k, v in (exc.headers or {}).items()
+                           if k.lower() != "cache-control"}
+                response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        return handle
+
 class Payload(BaseModel):
-    model_config=ConfigDict(extra="forbid")
+    model_config=ConfigDict(extra="forbid",strict=True)
 class Email(Payload):
     email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 class Action(Payload):
@@ -20,8 +45,8 @@ class Reset(Action):
     password_confirmation:str=Field(min_length=12,max_length=256)
 class Confirm(Payload):
     password:str=Field(min_length=12,max_length=256)
-    otp:str|None=Field(default=None,max_length=6)
-    recovery_code:str|None=Field(default=None,max_length=32)
+    otp:str|None=Field(default=None,min_length=6,max_length=6,pattern=r"^[0-9]{6}$")
+    recovery_code:str|None=Field(default=None,min_length=1,max_length=32)
 class ProfileEmail(Confirm):
     email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 class Change(Confirm):
@@ -30,7 +55,7 @@ class Change(Confirm):
 
 def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     """deliver(email,purpose,token) must securely enqueue mail, never log tokens."""
-    router=APIRouter(prefix="/account",tags=["account"])
+    router=APIRouter(prefix="/account",tags=["account"],route_class=AccountRoute)
     db=auth.db
     from .recent_auth import RecentAuthentication
     recent=RecentAuthentication(auth) if recent is None else recent
@@ -40,9 +65,23 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     def allowed_reset(email):
         key=hashlib.sha256(email.casefold().encode()).hexdigest()
         return account_limiter.allow('account:reset:'+key) is True
+    def admit(backend,key):
+        if backend.allow(key) is True:
+            return
+        headers={}
+        retry=getattr(backend,"retry_after",None)
+        if callable(retry):
+            seconds=retry(key)
+            if type(seconds) is int and seconds>0:
+                headers["Retry-After"]=str(seconds)
+        raise HTTPException(429,"Too many attempts",headers=headers)
     def limited(request:Request):
-        if not limiter.allow("account:"+ (request.client.host if request.client else "unknown")):
-            raise HTTPException(429,"Too many attempts")
+        admit(limiter,"account:"+ (request.client.host if request.client else "unknown"))
+    def account_admission(user,action):
+        uid=user.get("id") if isinstance(user,dict) else None
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise HTTPException(401,"Authentication required")
+        admit(account_limiter,"account:"+action+":"+str(uid))
     def no_cache(response:Response):
         response.headers["Cache-Control"]="no-store"
     def revoke(session,uid):
@@ -60,8 +99,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     @router.post("/password/confirm",dependencies=[Depends(limited)])
     def confirm_password(data:Confirm,request:Request,response:Response,user=Depends(auth.current_user)):
         no_cache(response)
-        if account_limiter.allow("account:confirm:"+str(user["id"])) is not True:
-            raise HTTPException(429,"Too many attempts")
+        account_admission(user,"confirm")
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             proof=recent.issue(request,account)
@@ -121,6 +159,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     def profile_email(data:ProfileEmail,response:Response,user=Depends(auth.current_user)):
         from sqlalchemy.exc import IntegrityError
         no_cache(response)
+        account_admission(user,"profile-email")
         try:
             with db.transaction() as session:
                 account=confirm(session,user["id"],data)
@@ -142,6 +181,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     @router.post("/password/change",dependencies=[Depends(limited)])
     def change(data:Change,response:Response,user=Depends(auth.current_user)):
         no_cache(response)
+        account_admission(user,"password-change")
         if data.new_password!=data.password_confirmation:raise HTTPException(422,"Passwords do not match")
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
@@ -152,6 +192,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     @router.post("/sessions/revoke",dependencies=[Depends(limited)])
     def revoke_sessions(data:Confirm,response:Response,user=Depends(auth.current_user)):
         no_cache(response)
+        account_admission(user,"session-revoke")
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             revoke(session,account.id)
@@ -159,6 +200,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     @router.post("/mfa/disable",dependencies=[Depends(limited)])
     def disable(data:Confirm,response:Response,user=Depends(auth.current_user)):
         no_cache(response)
+        account_admission(user,"mfa-disable")
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             state=session.get(AccountState,account.id)
