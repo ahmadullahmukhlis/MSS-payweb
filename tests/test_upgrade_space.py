@@ -413,3 +413,13 @@ def test_preflight_rejects_hardlinked_backup_ignore(tmp_path):
     with pytest.raises(ValueError,match="Invalid backup ignore file"):
         check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
     assert original.read_bytes()==b"keep"
+
+
+def test_preflight_rejects_oversized_backup_ignore(tmp_path):
+    from pyweb.upgrade_backups import backup_directory
+    directory=backup_directory(tmp_path,"backend",create=True)
+    ignore=directory.parent/".gitignore"
+    ignore.write_bytes(b"x"*(1024*1024+1))
+    with pytest.raises(ValueError,match="Backup ignore file exceeds size limit"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"new"})
+    assert ignore.stat().st_size==1024*1024+1

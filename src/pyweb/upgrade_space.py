@@ -156,6 +156,7 @@ def check_upgrade_space(root,kind,changes,*,extra_backups=()):
     ignore=checked(backup.parent/".gitignore")
     if ignore.exists():
         if not ignore.is_file() or ignore.stat().st_nlink!=1:raise ValueError("Invalid backup ignore file")
+        if ignore.stat().st_size>1024*1024:raise ValueError("Backup ignore file exceeds size limit")
     account(backup.parent,4096,"metadata_bytes")
     import json
     def path_bytes(path):
