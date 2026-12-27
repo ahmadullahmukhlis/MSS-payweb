@@ -14,6 +14,7 @@ class _ScopeCache(dict):
 class Container:
     def __init__(self):
         self._bindings = {}
+        self._tags = {}
         self._instances = {}
         self._lock = RLock()
         self._scope = ContextVar('pyweb_scope', default=None)
@@ -102,6 +103,10 @@ class Container:
             existed=key in self._bindings or key in self._instances
             self._bindings.pop(key,None)
             self._instances.pop(key,None)
+            for tag in tuple(self._tags):
+                self._tags[tag].pop(key, None)
+                if not self._tags[tag]:
+                    del self._tags[tag]
             scope=self._active_scope()
             if scope is not None:scope.pop(key,None)
             return existed
@@ -453,6 +458,52 @@ class Container:
         if self.lifetime(key) != lifetime:
             raise ValueError("Unexpected dependency lifetime")
         return self
+
+
+    @staticmethod
+    def _validate_tag(tag):
+        if not isinstance(tag, str) or not tag.strip() or len(tag) > 128:
+            raise ValueError("Invalid dependency tag")
+
+    def tag(self, keys, *tags):
+        """Associate registered bindings with ordered, deduplicated tags."""
+        keys = self._selected_keys(keys)
+        if not keys or not tags or len(tags) > 100:
+            raise ValueError("Invalid tag selection")
+        for tag in tags:
+            self._validate_tag(tag)
+        with self._lock:
+            self.require_bound(*keys)
+            for tag in tags:
+                members = self._tags.setdefault(tag, {})
+                members.update(dict.fromkeys(keys))
+        return self
+
+    def tagged_keys(self, tag):
+        self._validate_tag(tag)
+        with self._lock:
+            return tuple(self._tags.get(tag, ()))
+
+    def tagged(self, tag):
+        """Resolve tagged services using their original lifetimes."""
+        with self._lock:
+            return tuple(self.resolve(key) for key in self.tagged_keys(tag))
+
+    def untag(self, keys, tag):
+        keys = self._selected_keys(keys)
+        self._validate_tag(tag)
+        with self._lock:
+            members = self._tags.get(tag, {})
+            removed = tuple(key for key in keys if key in members)
+            for key in removed:
+                del members[key]
+            if not members:
+                self._tags.pop(tag, None)
+            return removed
+
+    def tags_for(self, key):
+        with self._lock:
+            return tuple(tag for tag, members in self._tags.items() if key in members)
 
 
 class ScopeMiddleware:
