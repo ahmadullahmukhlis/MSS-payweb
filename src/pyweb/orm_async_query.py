@@ -154,6 +154,34 @@ class AsyncQuery:
     async def related_exists(self,name,*criteria,include_deleted=False):
         return await self.where_has(name,*criteria,include_deleted=include_deleted).exists()
 
+    def where_has_mapped(self,criteria,*,include_deleted=False,match_all=True):
+        """Combine explicit predicates across mapped relationship paths."""
+        from collections.abc import Mapping
+        from sqlalchemy import and_,or_
+        from .relationships import related_predicate
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16 or type(match_all) is not bool:
+            raise ValueError("Invalid relationship criteria")
+        if type(include_deleted) is not bool:
+            raise ValueError("Invalid deletion scope")
+        expressions=[]
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:
+                raise ValueError("Invalid relationship predicates")
+            expressions.append(related_predicate(self.model,name,tuple(predicate(c) for c in conditions),include_deleted=include_deleted))
+        return self.where((and_ if match_all else or_)(*expressions))
+
+    def where_lacks_mapped(self,criteria,*,include_deleted=False):
+        """Require absence of each independently constrained relationship."""
+        from collections.abc import Mapping
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16:
+            raise ValueError("Invalid relationship criteria")
+        result=self
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:
+                raise ValueError("Invalid relationship predicates")
+            result=result.where_doesnt_have(name,*(predicate(c) for c in conditions),include_deleted=include_deleted)
+        return result
+
     def when(self,condition,callback,otherwise=None):
         from .orm_tools import sync_call
         fn=callback if condition else otherwise
