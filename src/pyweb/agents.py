@@ -130,6 +130,20 @@ class PersistentVectorIndex(VectorIndex):
             used+=cost;result.append(row);cursor=key
         return {"records":result,"next_cursor":page["next_cursor"]}
 
+    def import_page(self,records,*,max_bytes=1048576):
+        if type(max_bytes) is not int or not 2<=max_bytes<=1048576:raise ValueError("Invalid import budget")
+        if not isinstance(records,(list,tuple)) or not 1<=len(records)<=100:raise ValueError("Invalid import page")
+        rows=[];seen=set();used=2
+        for row in records:
+            if not isinstance(row,dict) or set(row)!={"id","vector","text"}:raise ValueError("Invalid import record")
+            key,text=row["id"],row["text"]
+            if not isinstance(key,str) or not key.strip() or len(key)>180 or key in seen or not isinstance(text,str):raise ValueError("Invalid import record")
+            vector=self.normalize(row["vector"])
+            used+=len(json.dumps(row,allow_nan=False,ensure_ascii=False).encode("utf-8"))+bool(rows)
+            if used>max_bytes:raise ValueError("Import budget exceeded")
+            rows.append((key,vector,text));seen.add(key)
+        return self.put_many(rows)
+
     def remove_many(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid record selection")
