@@ -22,6 +22,10 @@ class OpenAICompatible:
             raise ValueError('Invalid provider URL')
         if not isinstance(api_key, str) or not api_key or any(c.isspace() or ord(c) < 32 or ord(c) > 126 for c in api_key):
             raise ValueError('Invalid provider credential')
+        if not isinstance(model,str) or not model.strip() or len(model)>256:
+            raise ValueError('Invalid completion model')
+        if embedding_model is not None and (not isinstance(embedding_model,str) or not embedding_model.strip() or len(embedding_model)>256):
+            raise ValueError('Invalid embedding model')
         self._owned_client=client is None
         self.model=model; self.embedding_model=embedding_model; self.key=api_key; self.client=client if client is not None else httpx.Client(timeout=30,follow_redirects=False)
     def _post(self,path,data):
@@ -34,6 +38,8 @@ class OpenAICompatible:
         return content
     def embed(self,text):
         if not self.embedding_model: raise ValueError('Configure an embedding model')
+        if not isinstance(text,str) or not text.strip() or len(text.encode('utf-8'))>1048576:
+            raise ValueError('Invalid embedding input')
         result=self._post('/embeddings',{'model':self.embedding_model,'input':text})
         try:vector=result['data'][0]['embedding']
         except (TypeError,KeyError,IndexError):raise ValueError("Invalid embedding response") from None
