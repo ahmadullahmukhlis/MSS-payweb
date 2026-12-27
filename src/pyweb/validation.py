@@ -476,6 +476,27 @@ class Validator:
 
 
 
+    def validate_exclusive_union(self, data, *alternatives):
+        """Accept a payload only when exactly one schema validates it."""
+        if not 1 <= len(alternatives) <= 20 or any(not isinstance(v, Validator) for v in alternatives):
+            raise ValueError("Invalid alternative validators")
+        matched = None
+        found = False
+        for validator in (self, *alternatives):
+            try:
+                result = validator.validate(data)
+            except ValidationError:
+                continue
+            if found:
+                raise ValidationError({"_payload": ["Multiple validation alternatives matched."]})
+            matched = result
+            found = True
+        if not found:
+            raise ValidationError({"_payload": ["No validation alternative matched."]})
+        return matched
+
+
+
 def cross_field_rule(fields,check,message):
     if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields) or not callable(check) or not isinstance(message,str) or not 1<=len(message)<=500:raise ValueError("Invalid cross-field rule")
     return {"fields":tuple(fields),"check":check,"message":message}
