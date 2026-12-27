@@ -61,3 +61,29 @@ def assert_error_challenge(response,scheme,*,status=401):
     p=assert_error(response,status=status)
     assert response.headers.get('www-authenticate','').split(' ',1)[0].lower()==scheme.lower(),'Unexpected authentication challenge'
     return p
+
+def assert_error_required_keys(response,required,*,status):
+    payload=assert_error(response,status=status)
+    if not set(required)<=payload.keys():raise AssertionError("Missing error keys")
+    return payload
+
+def assert_error_exact_keys(response,keys,*,status):
+    payload=assert_error(response,status=status)
+    if set(keys)!=payload.keys():raise AssertionError("Unexpected error keys")
+    return payload
+
+def assert_error_message_count(response,field,count,*,status=422):
+    if type(count) is not int or count<0:raise ValueError("Invalid count")
+    errors=error_validation_map(response,status=status)
+    if len(errors.get(field,()))!=count:raise AssertionError("Unexpected validation message count")
+    return errors
+
+def assert_error_no_duplicate_messages(response,*,status=422):
+    errors=error_validation_map(response,status=status)
+    if any(len(v)!=len(set(v)) for v in errors.values()):raise AssertionError("Duplicate validation messages")
+    return errors
+
+def assert_error_status_range(response,*,minimum=400,maximum=599):
+    if type(minimum) is not int or type(maximum) is not int or not 400<=minimum<=maximum<=599:raise ValueError("Invalid status bounds")
+    if not minimum<=response.status_code<=maximum:raise AssertionError("Unexpected error status")
+    return assert_error(response,status=response.status_code)

@@ -12,7 +12,7 @@ def media_type(value):
 def is_json(value):
     kind=media_type(value)
     major,minor=kind.split("/")
-    return major=="application" and (minor=="json" or minor.endswith("+json"))
+    return major=="application" and (minor=="json" or (len(minor)>5 and minor.endswith("+json")))
 
 def media_components(value):
     return tuple(media_type(value).split('/',1))

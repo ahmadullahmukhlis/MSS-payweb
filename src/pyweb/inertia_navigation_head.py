@@ -53,7 +53,8 @@ def resolve_head(registry,request,component,*,default=None):
     component=validate_component(component)
     head=validate_registry(registry).get(component,default)
     if head is None:raise LookupError("Unregistered page head")
-    return validate_head(head(request) if callable(head) else head)
+    from .orm_tools import sync_call
+    return validate_head(sync_call(head,request) if callable(head) else head)
 
 def head_callback(registry,*,default=None):
     rows=validate_registry(registry)

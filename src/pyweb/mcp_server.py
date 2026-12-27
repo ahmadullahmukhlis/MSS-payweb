@@ -136,6 +136,18 @@ def require_registration_fingerprint(plan,expected):
     if not hmac.compare_digest(actual,expected):raise PermissionError("Registration metadata changed")
     return actual
 
+def compose_registrations(name,*plans):
+    if not 1<=len(plans)<=20:
+        raise ValueError("Invalid registry selection")
+    merged={"tools":[],"resources":[],"prompts":[]}
+    for plan in plans:
+        checked=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+        for kind in merged:
+            merged[kind].extend(checked[kind])
+        if sum(map(len,merged.values()))>100:
+            raise ValueError("Registry capacity exceeded")
+    return registration_plan(name,**merged)
+
 def namespace_tools(plan,prefix):
     """Rename tool identifiers for application-controlled namespace isolation."""
     _name(prefix)

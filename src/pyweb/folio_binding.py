@@ -97,3 +97,28 @@ def strict_bound_pages(root,*,authorize,bindings,context=None,require_all=False)
     if require_all:require_binding_coverage(root,rows)
     wrapped={name:{key:typed_resolver(lambda v:v,fn) for key,fn in mapping.items()} for name,mapping in rows.items()}
     return bound_pages(root,authorize=lambda *a:sync_call(authorize,*a) is True,bindings=wrapped,context=None if context is None else lambda *a:sync_call(context,*a))
+
+
+def integer_parameter(*,minimum=0,maximum=2**63-1):
+    if type(minimum) is not int or type(maximum) is not int or not -(2**63)<=minimum<=maximum<2**63:
+        raise ValueError("Invalid integer parameter bounds")
+    import re
+    def parse(raw):
+        if not isinstance(raw,str) or len(raw)>20 or not re.fullmatch(r"-?(?:0|[1-9][0-9]*)",raw):
+            raise HTTPException(404,"Page unavailable",headers={"Cache-Control":"no-store"})
+        value=int(raw)
+        if str(value)!=raw or not minimum<=value<=maximum:
+            raise HTTPException(404,"Page unavailable",headers={"Cache-Control":"no-store"})
+        return value
+    return parse
+
+def identifier_parameter(*,minimum=1,maximum=80,lowercase=False):
+    if type(minimum) is not int or type(maximum) is not int or not 1<=minimum<=maximum<=200 or type(lowercase) is not bool:
+        raise ValueError("Invalid identifier parameter policy")
+    import re
+    pattern=re.compile(r"[a-z_][a-z0-9_-]*" if lowercase else r"[A-Za-z_][A-Za-z0-9_-]*")
+    def parse(raw):
+        if not isinstance(raw,str) or not minimum<=len(raw)<=maximum or not pattern.fullmatch(raw):
+            raise HTTPException(404,"Page unavailable",headers={"Cache-Control":"no-store"})
+        return raw
+    return parse

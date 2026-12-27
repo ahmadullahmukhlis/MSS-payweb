@@ -69,8 +69,9 @@ def select_templates(group,paths,kind=None,**limits):
     return {p:rows[p] for p in paths}
 
 def require_template_files(group,paths,kind=None,**limits):
+    if not isinstance(paths,(tuple,list)) or not 1<=len(paths)<=10000 or any(not isinstance(p,str) or not p for p in paths) or len(set(paths))!=len(paths):raise ValueError("Invalid required template selection")
     rows=checked_templates(group,kind,**limits)
-    if not isinstance(paths,(tuple,list)) or not paths or any(p not in rows for p in paths):raise ValueError("Required packaged template missing")
+    if any(p not in rows for p in paths):raise ValueError("Required packaged template missing")
     return rows
 
 
