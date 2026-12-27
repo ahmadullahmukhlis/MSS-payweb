@@ -288,7 +288,7 @@ class Container:
         keys=self._selected_keys(keys)
         with self._lock: return tuple(key for key in keys if self.forget_scoped(key))
 
-    def call(self,callback,*,arguments=None):
+    def _callback_arguments(self,callback,*,arguments=None):
         from collections.abc import Mapping
         from inspect import isawaitable, iscoroutine
         if not callable(callback): raise TypeError('Expected callable')
@@ -306,11 +306,26 @@ class Container:
             if name in supplied: kwargs[name]=supplied[name]
             elif self.bound(hints.get(name,param.annotation)): kwargs[name]=self.resolve(hints.get(name,param.annotation))
             elif param.default is Parameter.empty: raise KeyError(name)
-        result=callback(**kwargs)
+        return kwargs
+
+    def call(self,callback,*,arguments=None):
+        from inspect import isawaitable, iscoroutine
+        result=callback(**self._callback_arguments(callback, arguments=arguments))
         if isawaitable(result):
             if iscoroutine(result): result.close()
             raise TypeError('Expected synchronous callback')
         return result
+
+    async def call_async(self, callback, *, arguments=None):
+        """Invoke a dependency-injected callback and await asynchronous results."""
+        from inspect import isawaitable
+        result = callback(**self._callback_arguments(callback, arguments=arguments))
+        return await result if isawaitable(result) else result
+
+    async def call_async_in_scope(self, callback, *, arguments=None):
+        """Keep scoped dependencies alive until asynchronous invocation finishes."""
+        with self.scope():
+            return await self.call_async(callback, arguments=arguments)
 
     def build(self,cls,*,arguments=None):
         if not isinstance(cls,type): raise TypeError('Expected class')
