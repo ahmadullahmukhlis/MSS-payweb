@@ -25,7 +25,7 @@ def scoped():
     db.engine.dispose()
 
 
-def test_invalid(scoped):
+def test_invalid_coordinates(scoped):
     filtered = filters.invalid(scoped, "a", "b")
     assert [row.id for row in filtered.get()] == [4, 5]
     assert len(scoped.get()) == 5
