@@ -98,3 +98,16 @@ async def savepoint_async_batch(session,operations,*,maximum=100,recover=()):
         except recover as exc:
             results[key]={"ok":False,"error":type(exc).__name__}
     return results
+
+
+async def savepoint_async_authorized_batch(session,operations,*,actor,authorize,maximum=100,recover=()):
+    """Authorize each named operation before executing any isolated work."""
+    from inspect import isawaitable
+    savepoint_policy(maximum=maximum,recover=recover)
+    rows=tuple(savepoint_operations(operations,maximum=maximum))
+    if actor is None or not callable(authorize):raise PermissionError("Batch denied")
+    for key,_ in rows:
+        decision=authorize(actor,key)
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Batch denied")
+    return await savepoint_async_batch(session,rows,maximum=maximum,recover=recover)
