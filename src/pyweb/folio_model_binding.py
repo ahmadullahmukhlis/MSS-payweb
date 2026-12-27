@@ -28,12 +28,12 @@ class ModelBinding:
             if len(mapper.primary_key) != 1:
                 raise ValueError("Explicit key required for composite identity")
             key = mapper.get_property_by_column(mapper.primary_key[0]).key
-        hidden = set(getattr(model, "__hidden__", ())) | {"password_hash", "digest", "secret"}
+        hidden = set(getattr(model, "__hidden__", ())) | {"password_hash", "digest", "secret", "remember_token"}
         if not isinstance(fields, (tuple, list)) or not 1 <= len(fields) <= 64:
             raise ValueError("Explicit projection required")
         if any(not isinstance(name, str) or name in hidden for name in fields) or len(set(fields)) != len(fields):
             raise ValueError("Invalid projection")
-        if key in hidden:
+        if not isinstance(key,str) or not key or key in hidden:
             raise ValueError("Hidden binding key")
         self.key = column(model, key)
         self.columns = tuple(column(model, name) for name in fields)
@@ -42,11 +42,13 @@ class ModelBinding:
         self.parse, self.include_deleted = parse, include_deleted
 
     def __call__(self, request, raw):
+        if not isinstance(raw,str) or len(raw)>4096:
+            raise unavailable()
         try:
             value = sync_call(self.parse, raw)
         except (ValueError, TypeError, HTTPException):
             raise unavailable() from None
-        if value is None:
+        if value is None or type(value) is bool:
             raise unavailable()
         with self.db.transaction() as session:
             condition = predicate(sync_call(self.scope, request, self.model, session))
@@ -60,4 +62,4 @@ class ModelBinding:
             row = rows[0]
             if sync_call(self.authorize, request, row) is not True:
                 raise unavailable()
-            return {name: deepcopy(getattr(row, name)) for name in self.fields}
+            return deepcopy({name: getattr(row, name) for name in self.fields})
