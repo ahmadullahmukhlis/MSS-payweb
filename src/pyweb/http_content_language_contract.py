@@ -52,3 +52,26 @@ def select_language(values,preferences):
         match=next((value for value in available if language_matches(value,preferred)),None)
         if match is not None: return match
     return None
+
+def content_language_from_headers(headers):
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    values=[v.decode("ascii") for k,v in rows if k.lower()==b"content-language"]
+    return parse_content_language(",".join(values)) if values else ()
+
+def content_language_headers(values):
+    return {"Content-Language":format_content_language(values)}
+
+def content_language_response(response,values):
+    response.headers["Content-Language"]=format_content_language(values)
+    return response
+
+def content_language_require(headers,requested):
+    rows=content_language_from_headers(headers)
+    if not has_language(rows,requested):raise ValueError("Required language missing")
+    return rows
+
+def content_language_select_response(response,available,preferences):
+    selected=select_language(available,preferences)
+    if selected is None:raise LookupError("No matching language")
+    return content_language_response(response,[selected])
