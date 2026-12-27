@@ -1578,3 +1578,25 @@ class Mailer:
 
     def send_html(self, sender, to, subject, *, text, html):
         return self.send_message(self.compose_html(sender, to, subject, text=text, html=html))
+
+    def attachment_inventory(self, message, *, maximum_bytes=10 * 1024 * 1024):
+        """Inspect attachment sizes and digests without exposing their content."""
+        import hashlib
+        if not isinstance(message, EmailMessage) or type(maximum_bytes) is not int or not 0 <= maximum_bytes <= 100 * 1024 * 1024:
+            raise ValueError("Invalid attachment inspection")
+        rows = []
+        total = 0
+        for part in message.walk():
+            if part.get_content_disposition() != "attachment":
+                continue
+            if len(rows) >= 20 or part.is_multipart():
+                raise ValueError("Unsupported attachment inventory")
+            data = part.get_payload(decode=True)
+            if not isinstance(data, bytes):
+                raise ValueError("Invalid attachment payload")
+            total += len(data)
+            if total > maximum_bytes:
+                raise ValueError("Attachment budget exceeded")
+            rows.append({"filename": part.get_filename(), "media_type": part.get_content_type(),
+                         "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        return tuple(rows)
