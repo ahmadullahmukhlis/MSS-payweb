@@ -53,6 +53,20 @@ def hosts_entries(sites):
         raise ValueError("Duplicate local domain")
     return "\n".join("127.0.0.1 " + name for name in sorted({site.domain for site in values})) + "\n"
 
+def site_inventory(sites, *, https_port=8443, http_port=8080):
+    if isinstance(sites,(str,bytes)):
+        raise ValueError("Expected site inventory")
+    sites=tuple(islice(sites,65))
+    configuration(sites,https_port=https_port,http_port=http_port)
+    return tuple({"domain":s.domain,"upstream_port":s.upstream_port,
+                  "https":s.https,"url":f"{'https' if s.https else 'http'}://{s.domain}:{https_port if s.https else http_port}"}
+                 for s in sorted(sites,key=lambda s:s.domain))
+
+def site_url(sites,domain,**ports):
+    for row in site_inventory(sites,**ports):
+        if row["domain"]==domain:return row["url"]
+    raise LookupError("Unknown local site")
+
 def write_configuration(directory, sites, **ports):
     content = configuration(sites, **ports)
     root = Path(directory).resolve(strict=True)
