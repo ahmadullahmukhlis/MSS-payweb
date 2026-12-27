@@ -66,7 +66,7 @@ class AuthManager:
     def __init__(self,default="api"):
         self.default=default;self.guards={}
     def register(self,name,guard):
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name) or name in self.guards:raise ValueError("Invalid or duplicate guard")
+        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name) or name in self.guards:raise ValueError("Invalid or duplicate guard")
         if not callable(getattr(guard,"resolve",None)):raise TypeError("Invalid guard")
         self.guards[name]=guard
         return self
@@ -108,21 +108,22 @@ class AuthManager:
         return None if principal is None else principal.public()
 
     def resolve(self,request,*names):
-        selected=names or (self.default,)
+        selected=self.require_names(*names)
         for name in selected:
-            if name not in self.guards:raise ValueError("Unknown guard: "+name)
             principal=self.guards[name].resolve(request)
             if principal is not None:
                 if not isinstance(principal,Principal):raise TypeError("Invalid guard identity")
                 return principal
         return None
     def require(self,*names):
+        names=self.require_names(*names)
         def dependency(request:Request):
             user=self.resolve(request,*names)
             if user is None:raise HTTPException(401,"Authentication required")
             return user.public()
         return dependency
     def optional(self,*names):
+        names=self.require_names(*names)
         def dependency(request:Request):
             user=self.resolve(request,*names)
             return user.public() if user is not None else None
@@ -137,7 +138,7 @@ class AuthManager:
 
     def require_names(self,*names):
         selected=names or (self.default,)
-        if len(selected)>64 or len(set(selected))!=len(selected) or any(not self.has(n) for n in selected): raise ValueError('Invalid guard selection')
+        if len(selected)>64 or any(not self.has(n) for n in selected) or len(set(selected))!=len(selected): raise ValueError('Invalid guard selection')
         return tuple(selected)
 
     def resolve_checked(self,request,*names):
