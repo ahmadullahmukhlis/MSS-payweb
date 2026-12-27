@@ -599,6 +599,10 @@ class Query:
         """Execute this query without automatically flushing pending changes."""
         return self._new(self.statement.execution_options(autoflush=False))
 
+    def resource_rows(self,*,fields,relations=None,maximum=1000):
+        """Serialize bounded model results using explicit loaded resource fields."""
+        return [row.to_resource_dict(fields=fields,relations=relations) for row in self.bounded_get(maximum)]
+
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
         stmt=self._select()
