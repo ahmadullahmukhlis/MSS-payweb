@@ -426,3 +426,16 @@ class Authorization:
             for uid, permission in session.execute(stmt):
                 matrix[uid][permission] = True
         return matrix
+
+    def unassigned_permissions(self, *, after=None, limit=100):
+        """Page registered permissions not granted to any role."""
+        from sqlalchemy import exists
+        if type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page size")
+        stmt=select(Permission.name).where(~exists(select(1).where(RoleGrant.permission==Permission.name)))
+        if after is not None:
+            stmt=stmt.where(Permission.name>_name(after))
+        with self.db.transaction() as session:
+            names=tuple(session.scalars(stmt.order_by(Permission.name).limit(limit+1)))
+        page=names[:limit]
+        return {"permissions":page,"next_cursor":page[-1] if len(names)>limit else None}
