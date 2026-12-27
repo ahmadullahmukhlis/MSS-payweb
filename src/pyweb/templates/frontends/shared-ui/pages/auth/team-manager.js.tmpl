@@ -3,9 +3,10 @@ import {recordEditor} from '../../core/record-editor.js';
 import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 export function teamManager(getToken,user){
+ if(typeof getToken!=='function'||!Number.isSafeInteger(user?.id)||user.id<1)throw Error('Invalid team context');
  const box=el('section');box.className='mss-team-page';const body=el('div');box.append(body);
  let generation=0,busy=false,selected=null;
- const call=async(method,path='',data)=>{const headers=requestHeaders(data,getToken());if(!['GET','HEAD'].includes(method)&&String(getToken()).startsWith('csrf:'))headers.set('X-CSRF-Token',getToken().slice(5));return unwrapResponse(await fetch('/api/teams'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));};
+ const call=async(method,path='',data)=>{const token=getToken();if(!token)throw Error('Session required');const headers=requestHeaders(data,token);if(!['GET','HEAD'].includes(method)&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));const result=await unwrapResponse(await fetch('/api/teams'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));if(getToken()!==token||!box.isConnected)throw Error('Session changed');return result;};
  const name={key:'name',label:'Team name',required:true,maxLength:120},email={key:'email',label:'Email address',type:'email',required:true,maxLength:254},role={key:'role',label:'Role',type:'select',required:true,default:'member',options:[{label:'Member',value:'member'},{label:'Administrator',value:'admin'}]};
  const status=el('p');status.setAttribute('role','status');
  const section=(title,...children)=>{const node=el('section');node.className='mss-settings-card';node.append(el('h2',title),...children);return node;};
@@ -23,7 +24,7 @@ export function teamManager(getToken,user){
   const epoch=++generation;body.replaceChildren(el('p','Loading teams…'));
   try{
    const teams=await call('GET');if(epoch!==generation||!box.isConnected)return;
-   if(!Array.isArray(teams))throw Error('Invalid team response');
+   if(!Array.isArray(teams)||teams.some(t=>!t||!Number.isSafeInteger(t.id)||t.id<1||!Number.isSafeInteger(t.owner_id)||typeof t.name!=='string'))throw Error('Invalid team response');
    if(!teams.some(t=>t.id===selected))selected=teams[0]?.id??null;
    const listing=el('mss-table');listing.setAttribute('name','Team records');
    listing.columns=[{key:'name',label:'Team name'},{key:'access',label:'Access'}];
