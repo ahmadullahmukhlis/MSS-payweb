@@ -58,7 +58,7 @@ def denial_public_report(events):
     return {'count':len(rows),'actions':denial_action_counts(rows),'distinct_users':len(denial_user_counts(rows))}
 
 
-def denial_record_chain(*recorders,*,isolate=False):
+def denial_record_chain(*recorders,isolate=False):
     from .orm_tools import sync_call
     if not 1<=len(recorders)<=16 or any(not callable(v) for v in recorders) or type(isolate) is not bool:raise ValueError('Invalid recorders')
     def record(event):
