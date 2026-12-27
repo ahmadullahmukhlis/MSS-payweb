@@ -2,12 +2,13 @@
 import time
 from sqlalchemy import select,update,tuple_
 from .queue import Queue,Job
-def retry_failed_jobs(queue,actor,identities,authorize,*,now=None):
+def retry_failed_jobs(queue,actor,identities,authorize,*,now=None,delay=0):
     if not isinstance(queue,Queue) or not callable(authorize):raise TypeError("Queue and policy required")
     if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(type(i) is not int or not 1<=i<2**63 for i in identities) or len(set(identities))!=len(identities):
         raise ValueError("Invalid job selection")
+    identities=retry_identity_selection(identities)
     stamp=int(time.time()) if now is None else now
-    retry_schedule(stamp,0)
+    stamp=retry_schedule(stamp,delay)
     if actor is None:raise PermissionError("Retry denied")
     with queue.db.transaction() as s:
         rows=s.execute(select(Job.id,Job.name).where(Job.id.in_(identities),Job.state=="failed",Job.group_id.is_(None),Job.name.in_(tuple(queue.handlers))).order_by(Job.id).with_for_update()).all()
@@ -40,7 +41,7 @@ def retry_preview(queue,actor,identities,authorize):
         return tuple({"id":i,"name":n,"attempts":a} for i,n,a in rows)
 
 def retry_expected_attempts(rows):
-    if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=100 or any(not isinstance(r,dict) or set(r)!={"id","name","attempts"} or not isinstance(r["name"],str) or type(r["attempts"]) is not int or r["attempts"]<0 for r in rows):
+    if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=100 or any(not isinstance(r,dict) or set(r)!={"id","name","attempts"} or not isinstance(r["name"],str) or not 1<=len(r['name'])<=200 or type(r["attempts"]) is not int or not 0<=r["attempts"]<2**31 for r in rows):
         raise ValueError("Invalid retry inventory")
     retry_identity_selection([r["id"] for r in rows])
     return {r["id"]:r["attempts"] for r in rows}
