@@ -293,6 +293,14 @@ class Model(DeclarativeBase):
         cls._require_async_transaction(session)
         return await session.run_sync(lambda sync:cls.compare_and_update(sync,identity,expected,values,allowed=allowed))
 
+    def to_resource_dict(self,*,fields,relations=None):
+        """Serialize explicit mapped fields and already-loaded relations without implicit SQL.
+
+        Relations map direct names to nested field/relations specifications.
+        """
+        from .model_serialization import resource_dict
+        return resource_dict(self,fields=fields,relations=relations)
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
