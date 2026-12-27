@@ -32,6 +32,27 @@ class AsyncQuery:
         values=identity if isinstance(identity,tuple) else (identity,)
         if len(keys)!=len(values) or any(v is None for v in values):raise ValueError("Invalid identity")
         return self.where(*(k==v for k,v in zip(keys,values,strict=True)))
+    def where_keys(self,identities,*,exclude=False):
+        from sqlalchemy import tuple_,false
+        if type(exclude) is not bool or not isinstance(identities,(list,tuple)):
+            raise ValueError("Invalid identity selection")
+        keys=tuple(inspect(self.model).primary_key)
+        if not keys or len(identities)*len(keys)>500:raise ValueError("Identity budget exceeded")
+        rows=[]
+        for identity in identities:
+            values=identity if isinstance(identity,tuple) else (identity,)
+            if len(values)!=len(keys) or any(v is None for v in values):raise ValueError("Invalid identity")
+            rows.append(values)
+        if not rows:return self if exclude else self.where(false())
+        condition=keys[0].in_([row[0] for row in rows]) if len(keys)==1 else tuple_(*keys).in_(rows)
+        return self.where(~condition if exclude else condition)
+
+    def where_keys_not(self,identities):
+        return self.where_keys(identities,exclude=True)
+
+    async def find_many(self,identities):
+        return await self.where_keys(identities).all(maximum=500)
+
     def order(self,name,*,descending=False):
         if type(descending) is not bool:raise TypeError("Expected boolean")
         key=column(self.model,name)
