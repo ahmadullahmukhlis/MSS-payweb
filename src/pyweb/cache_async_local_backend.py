@@ -442,3 +442,52 @@ class AsyncLocalCache:
             for key,_,new,until in rows:
                 if new is not None:self._write(key,new,until)
             return True
+
+    async def has(self, key):
+        """Check existence, including stored null, without changing recency."""
+        _key(key); self._check()
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            return key in self._items
+
+    async def ttl_many(self, keys):
+        """Inspect remaining lifetimes using one clock snapshot."""
+        self._check()
+        if not isinstance(keys, (tuple, list)) or len(keys) > 1000:
+            raise ValueError("Invalid cache selection")
+        keys = tuple(_key(key) for key in keys)
+        if len(set(keys)) != len(keys):
+            raise ValueError("Duplicate cache keys")
+        async with self._lock:
+            self._check(); now = self._now(); self._prune(now)
+            return {key: self._items[key][0] - now if key in self._items else None for key in keys}
+
+    async def flush(self):
+        """Remove all entries and release their byte budget."""
+        self._check()
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            count = len(self._items)
+            self._items.clear()
+            self._bytes = 0
+            return count
+
+    async def evict_oldest(self, count):
+        if type(count) is not int or count < 0:
+            raise ValueError("Invalid eviction count")
+        self._check()
+        async with self._lock:
+            self._check(); self._prune(self._now())
+            keys = tuple(self._items)[:count]
+            for key in keys:
+                self._remove(key)
+            return keys
+
+    async def prune_expired(self):
+        """Explicitly reclaim expired entries and report how many were removed."""
+        self._check()
+        async with self._lock:
+            self._check()
+            before = len(self._items)
+            self._prune(self._now())
+            return before - len(self._items)
