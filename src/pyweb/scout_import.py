@@ -16,8 +16,9 @@ class ModelImport:
         self.pk=getattr(model,mapper.get_property_by_column(mapper.primary_key[0]).key)
     def batch(self,principal,*,after=0,limit=100):
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid batch")
+        if principal is None:raise PermissionError('Scope required')
         scope=sync_call(self.scope,principal)
-        if principal is None or scope is None or type(scope) is bool:raise PermissionError("Scope required")
+        if scope is None or type(scope) is bool:raise PermissionError("Scope required")
         stmt=select(self.model).where(scope,self.pk>after)
         if hasattr(self.model,"deleted_at"):stmt=stmt.where(self.model.deleted_at.is_(None))
         with self.db.transaction() as s:
@@ -31,6 +32,22 @@ class ModelImport:
             cursor=getattr(rows[limit-1],self.pk.key) if len(rows)>limit else None
         task=self.engine.index_documents(documents) if documents else None
         return {"count":len(documents),"next_after":cursor,"task":task}
+    def run(self,principal,*,after=0,limit=100,max_batches=10,wait=False):
+        if principal is None:raise PermissionError('Scope required')
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500 or type(max_batches) is not int or not 1<=max_batches<=100 or type(wait) is not bool:raise ValueError('Invalid import budget')
+        total=0;tasks=[];batches=0
+        for _ in range(max_batches):
+            page=self.batch(principal,after=after,limit=limit)
+            batches+=1;total+=page['count']
+            if page['task'] is not None:
+                tasks.append(page['task'])
+                if wait:wait_task(self.engine,page['task'])
+            cursor=page['next_after']
+            if cursor is None:return {'count':total,'tasks':tuple(tasks),'batches':batches,'complete':True,'next_after':None}
+            if type(cursor) is not int or cursor<=after:raise RuntimeError('Import cursor did not advance')
+            after=cursor
+        return {'count':total,'tasks':tuple(tasks),'batches':batches,'complete':False,'next_after':after}
+
 def wait_task(engine,uid,*,timeout=30,interval=.25,clock=time.monotonic,sleep=time.sleep):
     if type(timeout) not in (int,float) or not 0<timeout<=120 or type(interval) not in (int,float) or not .05<=interval<=5:
         raise ValueError("Invalid wait")
