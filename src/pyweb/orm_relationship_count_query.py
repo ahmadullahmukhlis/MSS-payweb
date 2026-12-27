@@ -49,9 +49,10 @@ def composite_count_registry(specifications):
     if not isinstance(specifications,dict) or not 1<=len(specifications)<=32: raise ValueError("Invalid count registry")
     result={}
     for name,spec in specifications.items():
-        if not isinstance(name,str) or not name.isidentifier() or len(name)>63 or not isinstance(spec,(tuple,list)) or len(spec)!=4: raise ValueError("Invalid count spec")
-        child,child_keys,parent_keys,predicate=spec
-        result[name]=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate)
+        if not isinstance(name,str) or not name.isidentifier() or len(name)>63 or not isinstance(spec,(tuple,list)) or len(spec) not in (4,5): raise ValueError("Invalid count spec")
+        child,child_keys,parent_keys,predicate=spec[:4]
+        distinct=spec[4] if len(spec)==5 else None
+        result[name]=composite_relationship_count(child,child_keys,parent_keys,predicate=predicate,distinct=distinct)
     return result
 
 def composite_counts_projection(statement,specifications):
