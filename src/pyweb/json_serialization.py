@@ -20,7 +20,7 @@ def pretty_json(value):return json.dumps(value,default=json_default,allow_nan=Fa
 def json_clone(value):return loads(dumps(value))
 def json_equal(a,b):return canonical_json(a)==canonical_json(b)
 def json_lines(values):return "".join(dumps(v)+"\n" for v in values)
-def parse_lines(text):return [loads(line) for line in text.splitlines() if line.strip()]
+def parse_lines(text):return [loads(line) for line in text.split('\n') if line.strip()]
 def encode_binary(value):return base64.b64encode(value).decode("ascii")
 def decode_binary(value):return base64.b64decode(value,validate=True)
 
@@ -101,7 +101,7 @@ def strict_lines(text,*,max_records=1000,max_bytes=1048576):
     if type(max_records) is not int or max_records<1 or type(max_bytes) is not int or max_bytes<1 or len(text.encode("utf-8"))>max_bytes:
         raise ValueError("Invalid JSON lines budget")
     result=[]
-    for line in text.splitlines():
+    for line in text.split('\n'):
         if not line.strip():continue
         if len(result)>=max_records:raise ValueError("Too many JSON records")
         result.append(strict_loads(line,max_bytes=max_bytes))
