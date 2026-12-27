@@ -233,6 +233,24 @@ class Signer:
             raise ValueError("Invalid signed claims")
         return value["claims"]
 
+    def sign_identity_claims(self,purpose,claims,*,issuer,subject,audience,ttl=300):
+        from collections.abc import Mapping
+        for value in (issuer,subject,audience):
+            if not isinstance(value,str) or not value.strip() or len(value)>256:
+                raise ValueError("Invalid identity claim")
+        if not isinstance(claims,Mapping) or set(claims)&{"iss","sub"}:
+            raise ValueError("Reserved identity claims")
+        return self.sign_claims(purpose,{**claims,"iss":issuer,"sub":subject},audience=audience,ttl=ttl)
+
+    def verify_identity_claims(self,purpose,token,*,issuer,subject,audience):
+        for value in (issuer,subject,audience):
+            if not isinstance(value,str) or not value.strip() or len(value)>256:
+                raise ValueError("Invalid identity claim")
+        claims=self.verify_claims(purpose,token,audience=audience)
+        if claims.get("iss")!=issuer or claims.get("sub")!=subject:
+            raise ValueError("Unexpected signed identity")
+        return {k:v for k,v in claims.items() if k not in ("iss","sub")}
+
     def verify_required_fields(self, purpose, token, fields):
         if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields):
             raise ValueError("Invalid required fields")
