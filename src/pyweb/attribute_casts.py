@@ -369,3 +369,12 @@ def record_cast(value, casts, *, required=(), reject_unknown=True):
     if reject_unknown and set(value)-set(casts):
         raise ValueError("Unknown record field")
     return {k:sync_call(fn,value[k]) for k,fn in casts.items() if k in value}
+
+def record_cast_defaults(value, casts, *, defaults, required=(), reject_unknown=True):
+    """Apply explicit missing-field defaults before record casting; preserve nulls."""
+    from copy import deepcopy
+    if not isinstance(defaults,dict) or not isinstance(casts,dict) or len(defaults)>100 or set(defaults)-set(casts):
+        raise ValueError("Invalid cast defaults")
+    if not isinstance(value,dict):
+        raise ValueError("Invalid record")
+    return record_cast({**deepcopy(defaults),**value},casts,required=required,reject_unknown=reject_unknown)
