@@ -45,6 +45,14 @@ class AgentTool:
             raise ValueError('Invalid tool description')
 
     def invoke(self,arguments,context):
+        if not isinstance(arguments,dict) or any(not isinstance(k,str) for k in arguments):
+            raise ValueError('Expected named tool arguments')
+        try:
+            encoded=_json(arguments)
+            if _size(encoded)>32768:
+                raise ValueError('Tool arguments exceed budget')
+        except (TypeError,ValueError,RecursionError):
+            raise ValueError('Invalid or oversized tool arguments') from None
         try:
             data=self.schema.model_validate(arguments,strict=True)
         except ValidationError:
