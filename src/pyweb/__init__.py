@@ -15,3 +15,6 @@ from .localization import Translator
 
 from .eloquent import Eloquent, EloquentModel
 __all__ += ['Eloquent','EloquentModel']
+
+from .eloquent_collection import EloquentCollection
+__all__ += ['EloquentCollection']
