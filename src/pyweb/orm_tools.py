@@ -246,3 +246,19 @@ def query_profile_budget(profile,*,max_queries,max_failed=0,max_slow=None,max_to
     values={key:getattr(profile,key) for key in limits}
     exceeded=tuple(key for key,limit in limits.items() if limit is not None and values[key]>limit)
     return {"ready":not exceeded,"exceeded":exceeded,"observed":values,"limits":limits}
+
+def compare_query_profiles(baseline, candidate, *, max_extra_queries=0, max_extra_ms=0):
+    """Compare aggregate profiles without retaining SQL or parameter data."""
+    from math import isfinite
+    if type(max_extra_queries) is not int or max_extra_queries < 0:
+        raise ValueError("Invalid query allowance")
+    if type(max_extra_ms) not in (int, float) or not isfinite(max_extra_ms) or max_extra_ms < 0:
+        raise ValueError("Invalid timing allowance")
+    for profile in (baseline, candidate):
+        query_profile_budget(profile, max_queries=0)
+    delta = {name: getattr(candidate, name) - getattr(baseline, name)
+             for name in ("count", "failed", "slow", "total_ms")}
+    regressions = tuple(name for name, limit in (
+        ("count", max_extra_queries), ("failed", 0), ("slow", 0), ("total_ms", max_extra_ms)
+    ) if delta[name] > limit)
+    return {"ready": not regressions, "delta": delta, "regressions": regressions}
