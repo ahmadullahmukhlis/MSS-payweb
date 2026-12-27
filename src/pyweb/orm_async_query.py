@@ -102,6 +102,58 @@ class AsyncQuery:
     def where_not_null(self,name):
         return self.where(column(self.model,name).is_not(None))
 
+    def where_has(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.where(related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+
+    def where_doesnt_have(self,name,*criteria,include_deleted=False):
+        from .relationships import related_predicate
+        return self.where(~related_predicate(self.model,name,criteria,include_deleted=include_deleted))
+
+    def with_scoped_related(self,name,*criteria,include_deleted=False):
+        from .relationships import related_loader
+        return self._new(self.statement.options(related_loader(self.model,name,criteria,include_deleted=include_deleted)))
+
+    def with_related(self,*names):
+        from .relationships import related_loader
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
+
+    def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
+        from .relation_stats import count_predicate
+        return self.where(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
+
+    async def relation_stats(self,*,maximum=1000,**stats):
+        import re
+        from .relation_stats import RelationStat
+        if not 1<=len(stats)<=16 or any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,63}',k) or not isinstance(v,RelationStat) for k,v in stats.items()):
+            raise ValueError("Invalid relation statistics")
+        stmt=self._scoped().add_columns(*(v.expression(self.model).label(k) for k,v in stats.items()))
+        result=await self.session.execute(self._cap(stmt,maximum))
+        try:
+            rows=result.unique().all()
+            if len(rows)>maximum:raise ValueError("Row budget exceeded")
+            return [(row[0],dict(zip(stats,row[1:],strict=True))) for row in rows]
+        finally:result.close()
+
+    def where_any_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.where_any(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def where_all_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.where(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def where_no_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.where_none(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    async def related_exists(self,name,*criteria,include_deleted=False):
+        return await self.where_has(name,*criteria,include_deleted=include_deleted).exists()
+
     def where_between(self,name,lower,upper):
         if lower is None or upper is None:raise ValueError("Invalid range")
         return self.where(column(self.model,name).between(lower,upper))
