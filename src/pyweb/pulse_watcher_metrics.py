@@ -49,19 +49,26 @@ class WatcherMetrics:
     def __init__(self,db):
         self.db=db
 
-    def report(self,*,minutes=60,bucket_minutes=5,kinds=None,now=None):
+    def report(self,*,minutes=60,bucket_minutes=5,kinds=None,now=None,actions=None,outcome=None,slow_only=False,include_series=True):
         kinds=_kinds(kinds)
         start,end,width,now=_window(minutes,bucket_minutes,now)
         e=WatcherEntry
         # Restrict to framework-defined pairs; never expose arbitrary labels.
-        pairs=or_(*(and_(e.kind==kind,e.action.in_(ACTIONS[kind])) for kind in kinds))
+        known={a for k in kinds for a in selected[k]}
+        if actions is not None and (not isinstance(actions,(list,tuple)) or not 1<=len(actions)<=len(known) or any(not isinstance(a,str) or a not in known for a in actions) or len(set(actions))!=len(actions)):raise ValueError('Invalid action selection')
+        if outcome is not None and outcome not in ('ok','error'):raise ValueError('Invalid outcome')
+        if type(slow_only) is not bool or type(include_series) is not bool:raise ValueError('Invalid report options')
+        selected={k:tuple(a for a in ACTIONS[k] if actions is None or a in actions) for k in kinds}
+        pairs=or_(*(and_(e.kind==kind,e.action.in_(selected[kind])) for kind in kinds))
         conditions=(e.recorded>=start,e.recorded<=now,e.recorded<end,pairs)
+        if outcome is not None:conditions+=(e.outcome==outcome,)
+        if slow_only:conditions+=(e.slow.is_(True),)
         bucket=cast((e.recorded-e.recorded%width)/width,Integer)
         with muted(),self.db.transaction() as session:
             totals=session.execute(select(e.kind,e.action,*_metrics()).where(*conditions)
                                    .group_by(e.kind,e.action)).all()
             series=session.execute(select(bucket,e.kind,*_metrics()).where(*conditions)
-                                   .group_by(bucket,e.kind)).all()
+                                   .group_by(bucket,e.kind)).all() if include_series else []
         empty=_row((0,0,0,0,0,0))
         grouped={(kind,action):_row(row) for kind,action,*row in totals}
         buckets={(int(stamp)*width,kind):_row(row) for stamp,kind,*row in series}
@@ -69,7 +76,7 @@ class WatcherMetrics:
                 "actions":[{"kind":k,"action":a,**grouped.get((k,a),empty)}
                            for k in kinds for a in ACTIONS[k]],
                 "series":[{"start":stamp,"kind":k,**buckets.get((stamp,k),empty)}
-                          for stamp in range(start,end,width) for k in kinds],
+                          for stamp in range(start,end,width) for k in kinds] if include_series else [],
                 "basis":"captured_watcher_observations"}
 
 
@@ -82,11 +89,11 @@ def watcher_metrics_router(db,current_user,authorize):
     @router.get("/watcher-metrics")
     def metrics(response:Response,minutes:int=Query(60,ge=1,le=10080),
                 bucket_minutes:int=Query(5,ge=1,le=1440),
-                kind:list[str]|None=Query(None),user=Depends(current_user)):
+                kind:list[str]|None=Query(None),action:list[str]|None=Query(None),outcome:str|None=Query(None),slow_only:bool=False,include_series:bool=True,user=Depends(current_user)):
         if user is None or sync_call(authorize,user,"watcher-metrics") is not True:
             raise HTTPException(403,"Denied",headers=private)
         try:
-            report=service.report(minutes=minutes,bucket_minutes=bucket_minutes,kinds=kind)
+            report=service.report(minutes=minutes,bucket_minutes=bucket_minutes,kinds=kind,actions=action,outcome=outcome,slow_only=slow_only,include_series=include_series)
         except ValueError:
             raise HTTPException(422,"Invalid metrics selection",headers=private) from None
         response.headers.update(private)
