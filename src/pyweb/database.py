@@ -467,7 +467,19 @@ class Query:
     def only_trashed(self):
         if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
         return self.with_trashed().filter(self.model.deleted_at.is_not(None))
-    def with_related(self,*names): return self._new(self.statement.options(*(selectinload(getattr(self.model,n)) for n in names)))
+    def with_related(self,*names):
+        """Eager load validated nested paths, excluding soft-deleted targets."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
+
+    def with_related_trashed(self,*names):
+        """Explicitly include soft-deleted related records, not deleted parents."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name,include_deleted=True) for name in names)))
     def where_has(self,name,*criteria,include_deleted=False):
         from .relationships import related_predicate
         return self.filter(related_predicate(self.model,name,criteria,include_deleted=include_deleted))
