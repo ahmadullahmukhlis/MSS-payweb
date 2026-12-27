@@ -46,12 +46,13 @@ def queue_inventory(queue,*,state="pending",offset=0,limit=50):
     if not isinstance(raw,(tuple,list)) or not 2<=len(raw)<=limit+3:
         raise RuntimeError("Invalid inventory response")
     now,total=raw[:2]
-    if any(type(v) is not int or v<0 for v in (now,total)) or len(raw)-2!=min(limit+1,max(0,total-offset)):
+    if any(type(v) is not int or not 0<=v<=2**53-1 for v in (now,total)) or len(raw)-2!=min(limit+1,max(0,total-offset)):
         raise RuntimeError("Invalid inventory bounds")
     items=[];seen=set();last=None
     for row in raw[2:]:
         if not isinstance(row,(tuple,list)) or len(row)!=6:raise RuntimeError("Invalid job metadata")
         identity,name,actual=map(_text,row[:3])
+        if not isinstance(actual,str):raise RuntimeError('Invalid job state')
         _identity(identity);_label(name)
         attempt,maximum,score=row[3:]
         if (identity in seen or actual not in _STATES[state] or type(attempt) is not int or type(maximum) is not int
@@ -63,13 +64,17 @@ def queue_inventory(queue,*,state="pending",offset=0,limit=50):
         item={"id":identity,"name":name,"state":actual,"attempts":attempt,"maximum":maximum}
         if state=="pending":item.update(available_ms=score,due=score<=now)
         elif state=="running":item.update(lease_until_ms=score,expired=score<=now)
-        else:item["finished_ms"]=score
+        else:
+            if score>now:raise RuntimeError('Future terminal timestamp')
+            item['finished_ms']=score
         items.append(item)
     return {"timestamp_ms":now,"total":total,"items":items[:limit],
             "next_offset":offset+limit if len(items)>limit else None}
 
 
 def authorized_inventory(queue,actor,authorize,**options):
+    if not isinstance(queue,RedisQueue):raise TypeError('Expected RedisQueue')
+    if options.get('state','pending') not in ('pending','running','terminal'):raise ValueError('Invalid inventory state')
     if actor is None or not callable(authorize) or sync_call(authorize,actor,queue.keys[0],options.get("state","pending")) is not True:
         raise PermissionError("Queue inventory denied")
     return queue_inventory(queue,**options)
