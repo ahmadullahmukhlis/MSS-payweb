@@ -89,6 +89,21 @@ class PersistentVectorIndex(VectorIndex):
             found={row.key:{"id":row.key,"vector":self.normalize(json.loads(row.vector)),"text":row.text} for row in rows}
         return {key:found.get(key) for key in keys}
 
+    def search_selected(self,vector,keys,*,limit=5,min_score=None):
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid limit")
+        if min_score is not None and (type(min_score) not in (int,float) or not -1<=min_score<=1):
+            raise ValueError("Invalid similarity threshold")
+        normalized=self.normalize(vector)
+        rows=self.records(keys)
+        hits=[]
+        for key,row in rows.items():
+            if row is None:continue
+            score=max(-1.,min(1.,math.fsum(a*b for a,b in zip(normalized,row["vector"]))))
+            if min_score is None or score>=min_score:
+                hits.append({"id":key,"text":row["text"],"score":score})
+        return sorted(hits,key=lambda item:(-item["score"],item["id"]))[:limit]
+
     def missing_records(self,keys):
         return tuple(k for k,v in self.records(keys).items() if v is None)
 
