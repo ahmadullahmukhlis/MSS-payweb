@@ -58,7 +58,9 @@ def worker_unit_select(site,names,**options):
 
 def worker_unit_require_digest(site,expected,**options):
     import hmac
-    if not isinstance(expected,str) or not expected.isascii() or not hmac.compare_digest(worker_unit_plan_digest(site,**options),expected):raise ValueError('Service plan changed')
+    import re
+    if not isinstance(expected,str) or not re.fullmatch(r'[a-f0-9]{64}',expected):raise ValueError('Invalid service plan digest')
+    if not hmac.compare_digest(worker_unit_plan_digest(site,**options),expected):raise ValueError('Service plan changed')
     return services(site,**worker_service_policy(**options))
 
 def worker_unit_report(site,**options):
