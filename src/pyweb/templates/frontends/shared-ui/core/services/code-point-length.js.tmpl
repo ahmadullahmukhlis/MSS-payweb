@@ -1,12 +1,17 @@
 // Unicode code-point counts match Python len(), independent of UTF-16 input limits.
 export function codePointLengthError(value,field){
+ if(!field||typeof field!=='object'||Array.isArray(field))return 'Invalid length configuration.';
+ if(field.required!==undefined&&typeof field.required!=='boolean')return 'Invalid length configuration.';
  if(typeof value!=='string')return 'Enter a text value.';
  const minimum=field.minLength??0,maximum=field.maxLength??4096;
  if(!Number.isSafeInteger(minimum)||!Number.isSafeInteger(maximum)||minimum<0||maximum<minimum||maximum>4096)return 'Invalid length configuration.';
- if(value===''&&!field.required)return '';
+ const byteLimit=field.maxUtf8Bytes;
+ if(byteLimit!==undefined&&(!Number.isSafeInteger(byteLimit)||byteLimit<1||byteLimit>16384))return 'Invalid length configuration.';
+ if(value==='')return field.required?'This field is required.':'';
  if(value.length>maximum*2)return 'Value is too long.';
  const points=Array.from(value);
  if(points.some(point=>point.length===1&&point.charCodeAt(0)>=0xd800&&point.charCodeAt(0)<=0xdfff))return 'Invalid text encoding.';
+ if(byteLimit!==undefined&&new TextEncoder().encode(value).length>byteLimit)return 'Value exceeds the UTF-8 byte limit.';
  if(points.length<minimum)return 'Enter at least '+minimum+' characters.';
  if(points.length>maximum)return 'Enter no more than '+maximum+' characters.';
  return '';
