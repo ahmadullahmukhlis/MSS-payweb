@@ -29,14 +29,16 @@ class Authorization:
     def create_permission(self,name):
         with self.db.transaction() as s:s.add(Permission(name=_name(name)))
     def grant(self,role,permission):
-        with self.db.transaction() as s:s.merge(RoleGrant(role=_name(role),permission=_name(permission)))
+        self.grant_many(role,[permission])
     def revoke(self,role,permission):
-        with self.db.transaction() as s:return bool(s.execute(delete(RoleGrant).where(RoleGrant.role==role,RoleGrant.permission==permission)).rowcount)
+        return bool(self.revoke_many(role,[permission]))
     def assign(self,uid,role):
-        with self.db.transaction() as s:s.merge(UserRole(user_id=uid,role=_name(role)))
+        self.assign_many(uid,[role])
     def unassign(self,uid,role):
-        with self.db.transaction() as s:return bool(s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role==role)).rowcount)
+        return bool(self.unassign_many(uid,[role]))
     def roles(self,uid):
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise ValueError('Invalid user identity')
         with self.db.transaction() as s:return list(s.scalars(select(UserRole.role).where(UserRole.user_id==uid).order_by(UserRole.role)))
     def permissions(self,uid):
         with self.db.transaction() as s:return list(s.scalars(select(RoleGrant.permission).join(UserRole,UserRole.role==RoleGrant.role).where(UserRole.user_id==uid).distinct().order_by(RoleGrant.permission)))
