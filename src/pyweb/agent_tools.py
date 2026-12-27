@@ -202,6 +202,20 @@ class Agent:
     def run_selected(self,question,names,*,context=None):
         return self.restricted(names).run(question,context=context)
 
+    def run_authorized(self,question,names,*,authorize,context=None,observer=None):
+        """Authorize a fixed typed tool selection before contacting the provider."""
+        if not callable(authorize):
+            raise TypeError("Expected execution policy")
+        selected=self.require_typed_tools(names)
+        from inspect import isawaitable,iscoroutine
+        decision=authorize(context,selected)
+        if isawaitable(decision):
+            if iscoroutine(decision):decision.close()
+            raise TypeError("Execution policy must be synchronous")
+        if decision is not True:
+            raise PermissionError("Agent execution denied")
+        return self.restricted(selected).run(question,context=context,observer=observer)
+
     def capability_report(self):
         sizes=self.schema_sizes()
         return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}
