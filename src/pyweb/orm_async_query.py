@@ -204,6 +204,30 @@ class AsyncQuery:
         if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
         return self.where(column(self.model,name).startswith(value,autoescape=True))
 
+    def where_not_contains(self,name,value,*,insensitive=False):
+        if not isinstance(value,str) or not 1<=len(value)<=1024 or type(insensitive) is not bool:
+            raise ValueError("Invalid text filter")
+        key=column(self.model,name)
+        return self.where(~(key.icontains(value,autoescape=True) if insensitive else key.contains(value,autoescape=True)))
+
+    def where_not_starts_with(self,name,value):
+        if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
+        return self.where(~column(self.model,name).startswith(value,autoescape=True))
+
+    def where_not_ends_with(self,name,value):
+        if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
+        return self.where(~column(self.model,name).endswith(value,autoescape=True))
+
+    def where_like(self,name,pattern,*,insensitive=False):
+        if not isinstance(pattern,str) or len(pattern)>1024 or type(insensitive) is not bool:
+            raise ValueError("Invalid LIKE pattern")
+        key=column(self.model,name)
+        return self.where(key.ilike(pattern) if insensitive else key.like(pattern))
+
+    def where_length_equal(self,name,length):
+        if type(length) is not int or length<0:raise ValueError("Invalid length")
+        return self.where(func.length(column(self.model,name))==length)
+
     def where_ends_with(self,name,value):
         if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
         return self.where(column(self.model,name).endswith(value,autoescape=True))
