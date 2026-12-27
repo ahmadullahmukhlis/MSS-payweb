@@ -378,3 +378,17 @@ def record_cast_defaults(value, casts, *, defaults, required=(), reject_unknown=
     if not isinstance(value,dict):
         raise ValueError("Invalid record")
     return record_cast({**deepcopy(defaults),**value},casts,required=required,reject_unknown=reject_unknown)
+
+def tagged_record_cast(value, discriminator, variants):
+    """Cast a record using a strict, explicitly selected variant schema."""
+    if not isinstance(value,dict) or not isinstance(discriminator,str) or not discriminator:
+        raise ValueError("Invalid tagged record")
+    if not isinstance(variants,dict) or not 1<=len(variants)<=100 or any(
+            not isinstance(tag,str) or not isinstance(schema,dict) or discriminator in schema
+            for tag,schema in variants.items()):
+        raise ValueError("Invalid variant schema")
+    tag=value.get(discriminator)
+    if not isinstance(tag,str) or tag not in variants:
+        raise ValueError("Unknown discriminator")
+    fields={k:v for k,v in value.items() if k!=discriminator}
+    return {discriminator:tag,**record_cast(fields,variants[tag],required=list(variants[tag]))}
