@@ -338,3 +338,25 @@ def structural_diff(before, after, *, maximum=1000):
         elif not json_equal(left,right):
             changes[path] = "modified"
     return changes
+
+def restricted_json_patch(document, operations, *, allowed_paths, max_operations=100, max_bytes=1048576):
+    """Apply edits only to explicitly authorized pointer subtrees.
+
+    Move operations require source and destination authorization.
+    """
+    if not isinstance(allowed_paths,(list,tuple)) or not 1<=len(allowed_paths)<=100:
+        raise ValueError("Invalid patch allowlist")
+    allowed=tuple(pointer_tokens(path) for path in allowed_paths)
+    if type(max_operations) is not int or not 1<=max_operations<=1000 or not isinstance(operations,list) or len(operations)>max_operations:
+        raise ValueError("Invalid patch operations")
+    def permitted(path):
+        tokens=pointer_tokens(path)
+        return any(tokens[:len(prefix)]==prefix for prefix in allowed)
+    for operation in operations:
+        if not isinstance(operation,dict) or "path" not in operation:
+            raise ValueError("Invalid patch operation")
+        if not permitted(operation["path"]):
+            raise PermissionError("Patch destination denied")
+        if operation.get("op") in ("copy","move") and not permitted(operation.get("from")):
+            raise PermissionError("Patch source denied")
+    return apply_json_patch(document,operations,max_operations=max_operations,max_bytes=max_bytes)
