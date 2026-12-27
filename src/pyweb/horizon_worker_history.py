@@ -12,7 +12,7 @@ def worker_history(db, actor, worker, authorize, *, minutes=60, now=None):
     if not callable(authorize) or actor is None or sync_call(authorize,actor,worker) is not True:
         raise PermissionError("Worker history denied")
     stamp=int(time.time()) if now is None else now
-    if type(stamp) is not int or stamp<0:raise ValueError("Invalid time")
+    if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     end=stamp//60
     with db.transaction() as s:
         rows=s.execute(select(QueueAttempt.outcome,func.count(),func.sum(QueueAttempt.runtime_ms))
@@ -31,7 +31,7 @@ def history_validate(row):
     import math
     if not isinstance(row,dict) or not isinstance(row.get('worker'),str) or not re.fullmatch(r'[a-f0-9]{32}',row['worker']) or type(row.get('minutes')) is not int or not 1<=row['minutes']<=1440:raise ValueError('Invalid history')
     counts=row.get('counts')
-    if not isinstance(counts,dict) or set(counts)!={'done','failed','retried'} or any(type(v) is not int or v<0 for v in counts.values()) or type(row.get('attempts')) is not int or row['attempts']!=sum(counts.values()):raise ValueError('Invalid counts')
+    if not isinstance(counts,dict) or set(counts)!={'done','failed','retried'} or any(type(v) is not int or not 0<=v<2**63 for v in counts.values()) or type(row.get('attempts')) is not int or row['attempts']!=sum(counts.values()):raise ValueError('Invalid counts')
     a=row.get('average_runtime_ms')
     if (a is None)!=(row['attempts']==0) or a is not None and (type(a) not in (int,float) or not math.isfinite(a) or a<0):raise ValueError('Invalid runtime')
     return row
@@ -70,10 +70,16 @@ def history_fleet_summary(rows):
     counts={k:sum(r['counts'][k] for r in rows) for k in ('done','failed','retried')};n=sum(counts.values())
     return {'workers':len(rows),'attempts':n,'counts':counts,'average_runtime_ms':sum((r['average_runtime_ms'] or 0)*r['attempts'] for r in rows)/n if n else None}
 
-def history_worker_rank(rows,*,limit=10):
+def history_worker_rank(rows,*,limit=10,metric='done'):
     history_fleet_summary(rows)
     if type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid rank limit')
-    return tuple(r['worker'] for r in sorted(rows,key=lambda r:(-r['counts']['done'],r['worker']))[:limit])
+    if metric not in ('done','failed','retried','attempts','success_rate','runtime'):raise ValueError('Invalid ranking metric')
+    def score(row):
+        if metric in row['counts']:return row['counts'][metric]
+        if metric=='attempts':return row['attempts']
+        if metric=='success_rate':return history_outcome_rates(row)['done']
+        return row['average_runtime_ms'] if row['average_runtime_ms'] is not None else -1
+    return tuple(r['worker'] for r in sorted(rows,key=lambda r:(-score(r),r['worker']))[:limit])
 
 def history_batch(db,actor,workers,authorize,*,minutes=60,now=None):
     if not isinstance(workers,(list,tuple)) or not 1<=len(workers)<=100 or any(not isinstance(w,str) or not re.fullmatch(r"[a-f0-9]{32}",w) for w in workers) or len(set(workers))!=len(workers):
