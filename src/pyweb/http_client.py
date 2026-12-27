@@ -49,6 +49,23 @@ def _seconds(value,*,low=.01,high=120):
     return value
 
 
+def _retry_after_seconds(value):
+    """Parse HTTP delta-seconds or an HTTP-date; ignore malformed hints."""
+    from datetime import datetime, timezone
+    from email.utils import parsedate_to_datetime
+    if not value or len(value) > 128:
+        return None
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed is None or parsed.utcoffset() is None:
+            return None
+        return max(0, (parsed - datetime.now(timezone.utc)).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 @dataclass(frozen=True)
 class RequestOptions:
     headers: tuple=field(default=(),repr=False)
@@ -56,6 +73,8 @@ class RequestOptions:
     attempts: int=1
     delay: float=.2
     auth: object=field(default=None,repr=False)
+    retry_after_limit: float | None = None
+    retry_statuses: frozenset = RETRY_STATUS
 
 
 class ServiceHttp:
@@ -277,6 +296,19 @@ class ServiceHttp:
             raise ValueError('Invalid retry attempts')
         return self._clone(attempts=attempts,delay=_seconds(delay,low=0,high=5))
 
+    def respect_retry_after(self, maximum=5):
+        """Honor server retry hints within a caller-selected delay budget."""
+        return self._clone(retry_after_limit=_seconds(maximum, low=0, high=120))
+
+    def without_retry_after(self):
+        return self._clone(retry_after_limit=None)
+
+    def retry_on_statuses(self, *statuses):
+        """Select retryable failure statuses; never change method safety policy."""
+        if not statuses or any(type(code) is not int or not 400 <= code <= 599 for code in statuses):
+            raise ValueError("Invalid retry statuses")
+        return self._clone(retry_statuses=frozenset(statuses))
+
     @observed('http','request',http=True)
     def request(self,method,path,*,params=None,json=None,data=None,content=None):
         if not isinstance(method,str) or method.upper() not in ('GET','HEAD','OPTIONS','POST','PUT','PATCH','DELETE'):
@@ -288,15 +320,22 @@ class ServiceHttp:
         opts=self._options
         attempts=opts.attempts if method in RETRY_METHODS and all(v is None for v in (json,data,content)) else 1
         for i in range(attempts):
+            delay = opts.delay
             try:
                 response=self.client.request(method,url,params=params,json=json,data=data,content=content,
                     headers=opts.headers,timeout=opts.timeout,auth=opts.auth,follow_redirects=False)
             except (httpx.ConnectError,httpx.ConnectTimeout,httpx.ReadTimeout):
                 if i+1==attempts:raise
             else:
-                if response.status_code not in RETRY_STATUS or i+1==attempts:return response
+                if response.status_code not in opts.retry_statuses or i+1==attempts:return response
+                if opts.retry_after_limit is not None:
+                    hint = _retry_after_seconds(response.headers.get("Retry-After"))
+                    if hint is not None:
+                        if hint > opts.retry_after_limit:
+                            return response
+                        delay = max(delay, hint)
                 response.close()
-            time.sleep(opts.delay)
+            time.sleep(delay)
         raise AssertionError('Unreachable')
 
     @contextmanager
