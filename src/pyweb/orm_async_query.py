@@ -432,6 +432,24 @@ class AsyncQuery:
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(func.count()).select_from(source).where(source.c.value.is_(None)))
 
+
+    async def null_profile(self, names):
+        """Compute null and non-null counts in one scoped aggregate statement."""
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 32 or any(
+                not isinstance(name, str) for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid column selection")
+        attrs = [self._visible_column(name).label(f"field_{i}") for i, name in enumerate(names)]
+        source = self._aggregate_source(self._scoped().with_only_columns(
+            *attrs, maintain_column_froms=True)).subquery()
+        result = await self.session.execute(select(func.count(), *(func.count(col) for col in source.c))
+                                            .select_from(source))
+        try:
+            row = result.one()
+            return {name: {"rows": row[0], "null": row[0] - count, "non_null": count}
+                    for name, count in zip(names, row[1:], strict=True)}
+        finally:
+            result.close()
+
     async def aggregate_many(self,metrics):
         """Evaluate named metrics over the same scoped row window."""
         import re
