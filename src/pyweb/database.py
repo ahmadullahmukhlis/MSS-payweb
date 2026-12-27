@@ -612,6 +612,16 @@ class Query:
         return self._new(self.statement.offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
+    def resource_page(self,page=1,per_page=20,*,fields,relations=None):
+        """Return explicitly serialized records with deterministic pagination."""
+        if any(getattr(self.statement,k) is not None for k in ("_limit_clause","_offset_clause","_fetch_clause")):
+            raise ValueError("Resource pagination requires an unwindowed query")
+        query=self._new(self.statement.order_by(*inspect(self.model).primary_key))
+        result=query.page(page,per_page)
+        result["data"]=[row.to_resource_dict(fields=fields,relations=relations) for row in result["data"]]
+        result["has_more"]=page<result["last_page"]
+        return result
+
     def scope(self,name,*args,**kwargs):
         from .orm_tools import local_scope
         return local_scope(self,name,*args,**kwargs)
