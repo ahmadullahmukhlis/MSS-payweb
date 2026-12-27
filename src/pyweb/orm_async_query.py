@@ -119,6 +119,29 @@ class AsyncQuery:
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
 
+    async def aggregate_many(self,metrics):
+        """Evaluate named metrics over the same scoped row window."""
+        import re
+        if not isinstance(metrics,dict) or not 1<=len(metrics)<=32:raise ValueError("Invalid metrics")
+        operations={"sum":func.sum,"avg":func.avg,"min":func.min,"max":func.max,"count":func.count,"count_distinct":func.count}
+        fields=[];specs=[]
+        for alias,spec in metrics.items():
+            if not isinstance(alias,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}",alias) or not isinstance(spec,(list,tuple)) or len(spec)!=2:
+                raise ValueError("Invalid metric")
+            name,op=spec
+            if op not in operations:raise ValueError("Invalid aggregate")
+            attr=self._visible_column(name)
+            label=f"metric_{len(fields)}"
+            fields.append(attr.label(label));specs.append((alias,label,op))
+        source=self._aggregate_source(self._scoped().with_only_columns(*fields,maintain_column_froms=True)).subquery()
+        expressions=[]
+        for alias,label,op in specs:
+            value=source.c[label]
+            expressions.append(operations[op](value.distinct() if op=="count_distinct" else value).label(alias))
+        result=await self.session.execute(select(*expressions))
+        try:return dict(result.mappings().one())
+        finally:result.close()
+
     def where_any(self,*conditions):
         from sqlalchemy import or_
         if not 1<=len(conditions)<=100:raise ValueError("Invalid OR predicates")
