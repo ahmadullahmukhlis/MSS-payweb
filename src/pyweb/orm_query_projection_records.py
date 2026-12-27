@@ -15,7 +15,12 @@ def project(query,*fields,max_rows=1000):
         if type(value) is not int or value<0:
             raise ValueError("Expected a static query limit")
         cap=min(cap,value)
-    rows=query.session.execute(statement.limit(cap)).mappings().all()
+    if statement._fetch_clause is not None:
+        from sqlalchemy import select
+        statement=select(statement.subquery())
+    result=query.session.execute(statement.limit(cap)).mappings()
+    try:rows=result.all()
+    finally:result.close()
     if len(rows)>max_rows: raise ValueError("Projection exceeds limit")
     return [dict(row) for row in rows]
 
