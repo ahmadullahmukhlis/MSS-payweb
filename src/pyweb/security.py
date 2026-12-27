@@ -7,12 +7,28 @@ from fastapi import HTTPException, Request, Response
 from .database import Model
 
 class Encryption:
-    def __init__(self,keys): self.engine=MultiFernet([Fernet(k.encode() if isinstance(k,str) else k) for k in keys])
+    def __init__(self,keys):
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100:
+            raise ValueError("Invalid encryption key ring")
+        if any(not isinstance(k,(str,bytes)) for k in keys):
+            raise ValueError("Invalid encryption key type")
+        self.engine=MultiFernet([Fernet(k.encode() if isinstance(k,str) else k) for k in keys])
     @staticmethod
     def key(): return Fernet.generate_key().decode()
-    def encrypt(self,data): return self.engine.encrypt(data).decode()
-    def decrypt(self,token,ttl=None): return self.engine.decrypt(token.encode(),ttl=ttl)
-    def rotate(self,token): return self.engine.rotate(token.encode()).decode()
+    def encrypt(self,data):
+        if not isinstance(data,bytes):
+            raise TypeError("Expected plaintext bytes")
+        return self.engine.encrypt(data).decode()
+    def decrypt(self,token,ttl=None):
+        if not isinstance(token,str):
+            raise TypeError("Expected encrypted token text")
+        if ttl is not None and (type(ttl) is not int or ttl<0):
+            raise ValueError("Invalid encryption lifetime")
+        return self.engine.decrypt(token.encode(),ttl=ttl)
+    def rotate(self,token):
+        if not isinstance(token,str):
+            raise TypeError("Expected encrypted token text")
+        return self.engine.rotate(token.encode()).decode()
 
     def is_valid(self,token,ttl=None):
         """Check authentication and optional age without exposing plaintext."""
