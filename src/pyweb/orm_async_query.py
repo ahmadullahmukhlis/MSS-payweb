@@ -181,6 +181,25 @@ class AsyncQuery:
         key=column(self.model,name)
         return self.where(key.icontains(value,autoescape=True) if insensitive else key.contains(value,autoescape=True))
 
+    def where_empty_string(self,name):
+        return self.where(column(self.model,name)=="")
+
+    def where_not_empty_string(self,name):
+        return self.where(column(self.model,name)!="")
+
+    def where_lower_equal(self,name,value):
+        if not isinstance(value,str):raise TypeError("Expected string")
+        return self.where(func.lower(column(self.model,name))==func.lower(value))
+
+    def where_length_between(self,name,minimum,maximum):
+        if any(type(v) is not int for v in (minimum,maximum)) or not 0<=minimum<=maximum:
+            raise ValueError("Invalid length range")
+        return self.where(func.length(column(self.model,name)).between(minimum,maximum))
+
+    def where_trimmed_equal(self,name,value):
+        if not isinstance(value,str):raise TypeError("Expected string")
+        return self.where(func.trim(column(self.model,name))==value)
+
     def where_starts_with(self,name,value):
         if not isinstance(value,str) or not 1<=len(value)<=1024:raise ValueError("Invalid text filter")
         return self.where(column(self.model,name).startswith(value,autoescape=True))
