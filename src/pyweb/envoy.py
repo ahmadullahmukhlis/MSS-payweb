@@ -50,7 +50,10 @@ class Deployment:
     def run(self, host, tasks, *, timeout=300, dry_run=False, runner=subprocess.run):
         if type(timeout) is not int or not 1 <= timeout <= 3600 or type(dry_run) is not bool:
             raise ValueError("Invalid deployment options")
-        names = tuple(tasks)
+        if isinstance(tasks, (str, bytes)):
+            raise ValueError("Expected task sequence, not text")
+        from itertools import islice
+        names = tuple(islice(iter(tasks), 101))
         if not 1 <= len(names) <= 100:
             raise ValueError("Invalid task sequence")
         commands = [self.command(host, task) for task in names]
@@ -59,6 +62,8 @@ class Deployment:
         completed = []
         for name, command in zip(names, commands):
             result = runner(command, shell=False, check=True, timeout=timeout)
+            if result.returncode != 0:
+                raise subprocess.CalledProcessError(result.returncode, command)
             completed.append((name, result.returncode))
         return completed
 
@@ -96,6 +101,8 @@ class Deployment:
         completed=[]
         for host,task,command in plan:
             result=runner(command,shell=False,check=True,timeout=timeout)
+            if result.returncode != 0:
+                raise subprocess.CalledProcessError(result.returncode, command)
             completed.append((host,task,result.returncode))
         return tuple(completed)
 
