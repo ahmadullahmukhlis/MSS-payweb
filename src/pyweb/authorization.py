@@ -310,3 +310,33 @@ class Authorization:
             if p is not None:
                 permissions.setdefault(p,[]).append(role)
         return {"roles":roles,"permissions":{p:tuple(v) for p,v in sorted(permissions.items())}}
+
+    def permission_impact(self, permissions, *, after=0, limit=100, require_all=False):
+        """Page distinct users affected by any or all of the selected permissions."""
+        from sqlalchemy import func
+        if not isinstance(permissions, (list, tuple)) or not 1 <= len(permissions) <= 100:
+            raise ValueError("Invalid permission selection")
+        selected = tuple(map(_name, permissions))
+        if len(set(selected)) != len(selected):
+            raise ValueError("Duplicate permission")
+        if type(after) is not int or not 0 <= after < 2**63:
+            raise ValueError("Invalid cursor")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("Invalid page size")
+        if type(require_all) is not bool:
+            raise ValueError("Invalid matching policy")
+        stmt = (
+            select(UserRole.user_id)
+            .join(RoleGrant, RoleGrant.role == UserRole.role)
+            .where(UserRole.user_id > after, RoleGrant.permission.in_(selected))
+            .group_by(UserRole.user_id)
+        )
+        if require_all:
+            stmt = stmt.having(func.count(RoleGrant.permission.distinct()) == len(selected))
+        with self.db.transaction() as session:
+            ids = tuple(session.scalars(stmt.order_by(UserRole.user_id).limit(limit + 1)))
+        page = ids[:limit]
+        return {
+            "user_ids": page,
+            "next_cursor": page[-1] if len(ids) > limit else None,
+        }
