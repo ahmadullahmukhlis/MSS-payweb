@@ -75,9 +75,13 @@ def value(query, name):
 
 
 def distinct_values(query, name):
-    stmt = query._select().order_by(None).with_only_columns(
-        column(query.model, name)).distinct()
-    return list(query.session.scalars(stmt))
+    source=query._select().with_only_columns(column(query.model,name).label("value"),maintain_column_froms=True)
+    if all(getattr(source,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+        source=source.order_by(None)
+    sub=source.subquery()
+    result=query.session.scalars(select(sub.c.value).distinct().order_by(sub.c.value))
+    try:return list(result)
+    finally:result.close()
 
 
 def aggregate(query, name, operation):
