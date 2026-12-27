@@ -3,13 +3,17 @@ import {request} from '../../core/services/http.js';
 export function parseAccountActionFragment(hash){
  const value=typeof hash==='string'?hash:'';
  if(!value.startsWith('#')||value.startsWith('#/'))return {present:false};
+ if(value.length>2048)return {present:true};
+ try{decodeURIComponent(value.slice(1));}catch{return {present:true};}
  const params=new URLSearchParams(value.slice(1));
  if(!params.has('token')&&!params.has('action'))return {present:false};
- const token=params.get('token'),kind=params.get('action')||'reset-password';
+ const token=params.get('token'),kind=params.get('action')??'reset-password';
  if(params.getAll('token').length!==1||params.getAll('action').length>1||[...params.keys()].some(key=>!['token','action'].includes(key))||typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token)||!['verify-email','reset-password'].includes(kind))return {present:true};
  return {present:true,kind,token};
 }
 export function verificationView(token,onVerified,onCancel){
+ if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid verification token');
+ if(typeof onVerified!=='function'||typeof onCancel!=='function')throw Error('Verification callbacks required');
  const host=el('section');host.className='mss-settings-card mss-email-verification-link';
  const status=el('p');status.setAttribute('role','status');
  let busy=false;
