@@ -312,3 +312,62 @@ class Str:
     @staticmethod
     def strip_diacritics(value):
         return unicodedata.normalize("NFC", "".join(c for c in unicodedata.normalize("NFD", value) if unicodedata.category(c) != "Mn"))
+
+    @staticmethod
+    def replace_array(search, replacements, subject):
+        """Consume one literal replacement per match, preserving unmatched slots."""
+        if not search:
+            raise ValueError("Expected a nonempty marker")
+        parts = subject.split(search)
+        values = iter(replacements)
+        result = [parts[0]]
+        for part in parts[1:]:
+            result.extend((next(values, search), part))
+        return "".join(result)
+
+    @staticmethod
+    def substr_replace(value, replacement, start, length=None):
+        """Splice Unicode code points. A negative length reserves a suffix."""
+        if type(start) is not int or (length is not None and type(length) is not int):
+            raise TypeError("Expected integer offsets")
+        begin = max(0, len(value) + start) if start < 0 else min(start, len(value))
+        if length is None:
+            end = len(value)
+        elif length < 0:
+            end = max(begin, len(value) + length)
+        else:
+            end = begin + length
+        return value[:begin] + replacement + value[end:]
+
+    @staticmethod
+    def deduplicate(value, character=" "):
+        """Collapse consecutive occurrences of a literal character."""
+        if not isinstance(character, str) or len(character) != 1:
+            raise ValueError("Expected one character")
+        return re.sub(re.escape(character) + "+", lambda _: character, value)
+
+    @staticmethod
+    def word_wrap(value, width=75, separator="\n", *, cut=False):
+        """Wrap each logical line independently, preserving blank lines."""
+        from textwrap import TextWrapper
+        if type(width) is not int or width < 1:
+            raise ValueError("Expected positive width")
+        wrapper = TextWrapper(width=width, break_long_words=cut, break_on_hyphens=False)
+        lines = re.split(r"\r\n?|\n", value)
+        return separator.join(piece for line in lines for piece in (wrapper.wrap(line) or [""]))
+
+    @staticmethod
+    def increment(value, separator="_", first=1):
+        """Advance an ASCII numeric suffix or append the initial counter."""
+        if not isinstance(separator, str) or type(first) is not int or first < 0:
+            raise ValueError("Invalid counter configuration")
+        if separator:
+            prefix, marker, digits = value.rpartition(separator)
+            if not marker or not digits.isascii() or not digits.isdecimal():
+                return value + separator + str(first)
+        else:
+            prefix = value.rstrip(string.digits)
+            digits = value[len(prefix):]
+            if not digits:
+                return value + str(first)
+        return prefix + separator + str(int(digits) + 1).zfill(len(digits))
