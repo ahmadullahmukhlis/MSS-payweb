@@ -24,9 +24,9 @@ def conditional_metric_statement(query,metrics):
         op,column,predicate=spec;predicate=checked_predicate(predicate)
         if op=="count" and column is None: expr=func.count(case((predicate,1)))
         else:
-            if op not in ("sum","avg","min","max","count") or not isinstance(column,str) or column not in columns: raise ValueError("Invalid metric column")
+            if op not in ("sum","avg","min","max","count","count_distinct") or not isinstance(column,str) or column not in columns: raise ValueError("Invalid metric column")
             value=case((predicate,getattr(query.model,column)))
-            expr=getattr(func,op)(value)
+            expr=func.count(value.distinct()) if op=="count_distinct" else getattr(func,op)(value)
         fields.append(expr.label(name))
     return select(*fields).select_from(query.model).where(conditional_scope(query))
 
