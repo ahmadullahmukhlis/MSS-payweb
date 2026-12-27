@@ -65,7 +65,10 @@ def path_with_name(value,name):
 def path_inventory(values,*,maximum=1000):
     from itertools import islice
     if type(maximum) is not int or not 1<=maximum<=10000 or isinstance(values,(str,bytes)): raise ValueError("Invalid inventory policy")
-    rows=tuple(islice(values,maximum+1))
+    from collections.abc import Mapping
+    if isinstance(values,Mapping):raise ValueError("Expected path sequence")
+    try:rows=tuple(islice(iter(values),maximum+1))
+    except TypeError:raise ValueError("Expected path sequence") from None
     if len(rows)>maximum: raise ValueError("Too many paths")
     normalized=tuple(map(normalize_relative,rows))
     if len(set(normalized))!=len(normalized): raise ValueError("Duplicate path")
