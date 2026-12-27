@@ -3,11 +3,27 @@ from contextlib import contextmanager
 from .distributed import Leases
 
 def completion(shell,names):
-    names=sorted(set(names))
-    if any(not re.fullmatch(r"[a-z][a-z0-9:-]*",name) for name in names):raise ValueError("Invalid command name")
-    words=" ".join(names)
+    """Generate bounded shell completion scripts for registered command names."""
+    from itertools import islice
+    if isinstance(names, (str, bytes)):
+        raise ValueError("Expected command names")
+    supplied = tuple(islice(names, 201))
+    if len(supplied) > 200:
+        raise ValueError("Completion command budget exceeded")
+    names = sorted(set(command_name(name) for name in supplied))
+    words = " ".join(names)
     if shell=="bash":return "complete -W '"+words+"' pyweb"
     if shell=="zsh":return "#compdef pyweb\n_arguments '1:command:("+words+")'"
+    if shell=="fish":
+        return "\n".join("complete -c pyweb -f -n '__fish_use_subcommand' -a '"+name+"'" for name in names)
+    if shell=="powershell":
+        values = ", ".join("'"+name+"'" for name in names)
+        return ("Register-ArgumentCompleter -Native -CommandName pyweb -ScriptBlock {\n"
+                "    param($wordToComplete, $commandAst, $cursorPosition)\n"
+                "    if ($commandAst.CommandElements.Count -gt 2) { return }\n"
+                "    @("+values+") | Where-Object { $_.StartsWith($wordToComplete, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {\n"
+                "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n"
+                "    }\n}")
     raise ValueError("Unsupported shell")
 
 class CommandBusy(RuntimeError):pass
