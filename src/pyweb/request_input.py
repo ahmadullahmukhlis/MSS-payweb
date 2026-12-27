@@ -518,6 +518,30 @@ class RequestInput:
         return RequestInput(self.only(*selected)), self.without_fields(*selected)
 
 
+    def json_pointer(self, pointer):
+        """Resolve RFC 6901 pointers, distinguishing missing values from null."""
+        import re
+        if not isinstance(pointer, str) or len(pointer) > 4096 or (
+                pointer and not pointer.startswith("/")) or re.search(r"~(?![01])", pointer):
+            raise ValueError("Invalid JSON Pointer")
+        value = self._values
+        if not pointer:
+            return deepcopy(value)
+        parts = pointer[1:].split("/")
+        if len(parts) > 128:
+            raise ValueError("JSON Pointer depth exceeded")
+        for part in parts:
+            token = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(value, dict) and token in value:
+                value = value[token]
+            elif isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]{0,9}", token) and int(token) < len(value):
+                value = value[int(token)]
+            else:
+                raise KeyError(pointer)
+        return deepcopy(value)
+
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
