@@ -612,3 +612,25 @@ class Storage:
                        if actual[name]["size"] == entry["size"] and hmac.compare_digest(
                            actual[name]["sha256"], entry["sha256"].lower()) else "modified")
                 for name, entry in manifest.items()}
+
+
+    def find_bytes_streaming(self, name, needle, *, max_bytes=10485760):
+        """Find the first byte offset in a bounded stream, including chunk boundaries."""
+        if not isinstance(needle, bytes) or not 1 <= len(needle) <= 65536:
+            raise ValueError("Invalid search bytes")
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError("Invalid search budget")
+        total = 0
+        tail = b""
+        with self.open_read(name) as stream:
+            while total < max_bytes:
+                chunk = stream.read(min(65536, max_bytes-total))
+                if not chunk:
+                    return -1
+                combined = tail + chunk
+                offset = combined.find(needle)
+                if offset >= 0:
+                    return total - len(tail) + offset
+                total += len(chunk)
+                tail = combined[-(len(needle)-1):] if len(needle) > 1 else b""
+        return -1
