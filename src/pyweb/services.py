@@ -625,6 +625,33 @@ class RedisCache:
         raise RuntimeError("Redis compare-and-swap contention")
 
 
+    def compare_and_delete_many(self, expected):
+        """Delete the entire selected batch only if all JSON values match."""
+        from redis.exceptions import WatchError
+        if not isinstance(expected, dict) or not expected:
+            raise ValueError("Invalid cache selection")
+        keys = self._selection(list(expected))
+        targets = [self.prefix + key for key in keys]
+        for _ in range(5):
+            with self.client.pipeline() as pipe:
+                try:
+                    pipe.watch(*targets)
+                    values = pipe.mget(targets)
+                    for key, raw in zip(keys, values, strict=True):
+                        if raw is None:
+                            return False
+                        current = json.loads(raw)
+                        if type(current) is not type(expected[key]) or current != expected[key]:
+                            return False
+                    pipe.multi()
+                    pipe.delete(*targets)
+                    return pipe.execute()[0] == len(targets)
+                except WatchError:
+                    continue
+        raise RuntimeError("Redis conditional deletion contention")
+
+
+
 class Events:
     def __init__(self): self._listeners=defaultdict(list)
     def listen(self,event,listener):
