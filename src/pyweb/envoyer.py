@@ -2,6 +2,7 @@
 from pathlib import Path
 from contextlib import contextmanager
 import os,re,secrets
+from .orm_tools import sync_call
 
 def _name(value):
     if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",value):
@@ -43,7 +44,7 @@ class Releases:
         with self._lock():
             path=self.target(name)
             previous=self.active()
-            if check(path) is not True:raise RuntimeError("Release check failed")
+            if sync_call(check,path) is not True:raise RuntimeError("Release check failed")
             if previous==name:return previous
             temp=self.root/(".current-"+secrets.token_hex(12))
             try:
@@ -57,7 +58,11 @@ class Releases:
         return self.activate(name,check=check)
 
     def names(self):
-        return tuple(sorted(p.name for p in self.releases.iterdir() if p.is_dir() and not p.is_symlink() and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',p.name)))
+        names=[]
+        for index,p in enumerate(self.releases.iterdir()):
+            if index>=10000:raise ValueError('Release inventory budget exceeded')
+            if not p.is_symlink() and p.is_dir() and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',p.name):names.append(p.name)
+        return tuple(sorted(names))
 
     def has_release(self,name):
         try:self.target(name)
@@ -79,9 +84,10 @@ class Releases:
 
     def check_release(self,name,check):
         if not callable(check):raise TypeError('Release check required')
-        return check(self.target(name)) is True
+        return sync_call(check,self.target(name)) is True
 
     def check_inventory(self,check):
+        if not callable(check):raise TypeError('Release check required')
         return {name:self.check_release(name,check) for name in self.names()}
 
     def activation_plan(self,name):
@@ -94,11 +100,12 @@ class Releases:
             previous=self.active()
             if previous!=expected:raise RuntimeError('Active release changed')
             target=self.target(name)
-            if check(target) is not True:raise RuntimeError('Release check failed')
+            if sync_call(check,target) is not True:raise RuntimeError('Release check failed')
             if previous!=name:
                 from .envoyer_health import _switch
                 _switch(self,name)
             return previous
 
     def rollback_candidates(self,check):
+        if not callable(check):raise TypeError('Release check required')
         return tuple(name for name in self.inactive_releases() if self.check_release(name,check))
