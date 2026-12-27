@@ -89,3 +89,21 @@ async def identity_reload_async(instance,session,*,allow_detached=False,populate
         raise ValueError("Session mismatch")
     return await session.get(model,persistent_identity(instance,allow_detached=allow_detached),
                              identity_token=state.identity_token,populate_existing=populate_existing)
+
+
+async def identity_reload_many_async(instances,session,*,allow_detached=False,populate_existing=False,maximum=100):
+    """Validate all identities and ownership before loading any instance."""
+    from itertools import islice
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    if type(allow_detached) is not bool or type(populate_existing) is not bool or type(maximum) is not int or not 1<=maximum<=1000:
+        raise ValueError("Invalid reload policy")
+    rows=tuple(islice(instances,maximum+1))
+    if len(rows)>maximum:raise ValueError("Reload budget exceeded")
+    identities=identity_require_distinct(rows,allow_detached=allow_detached,maximum=maximum)
+    if any(inspect(row).session not in (None,session.sync_session) for row in rows):
+        raise ValueError("Session mismatch")
+    result=[]
+    for model,key,token in identities:
+        result.append(await session.get(model,key,identity_token=token,populate_existing=populate_existing))
+    return tuple(result)
