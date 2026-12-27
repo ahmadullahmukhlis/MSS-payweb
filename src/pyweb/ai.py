@@ -352,6 +352,21 @@ class RAG:
         ])
         return {"answer": response, "sources": selected}
 
+    def retrieve_selected(self,question,keys,*,limit=5,min_score=None):
+        """Search only references selected by the trusted application."""
+        if not isinstance(question,str) or not question.strip() or len(question.encode("utf-8"))>16384:
+            raise ValueError("Invalid question")
+        if not isinstance(keys,(tuple,list)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid reference selection")
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid limit")
+        if min_score is not None and (type(min_score) not in (int,float) or not -1<=min_score<=1):
+            raise ValueError("Invalid similarity threshold")
+        search=getattr(self.index,"search_selected",None) or getattr(self.index,"local_search_selected",None)
+        if not callable(search):
+            raise TypeError("Index does not support selected retrieval")
+        return search(self.provider.embed(question),tuple(keys),limit=limit,min_score=min_score)
+
     def answer(self,question,limit=3,*,min_score=None):
         options={} if min_score is None else {"min_score":min_score}
         hits=self.index.search(self.provider.embed(question),limit,**options)
