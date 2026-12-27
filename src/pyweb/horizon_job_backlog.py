@@ -48,7 +48,7 @@ def validate_backlog_rows(rows):
     return tuple(dict(row) for row in rows)
 
 def backlog_delayed(rows,*,minimum_age=60):
-    if type(minimum_age) is not int or minimum_age<0:raise ValueError('Invalid age')
+    if type(minimum_age) is not int or not 0<=minimum_age<2**63:raise ValueError('Invalid age')
     return tuple(r['name'] for r in validate_backlog_rows(rows) if r['oldest_due_seconds'] is not None and r['oldest_due_seconds']>=minimum_age)
 
 def backlog_due_order(rows):
@@ -106,7 +106,7 @@ def backlog_overdue_handlers(rows,*,minimum_age):
 
 def backlog_capacity(rows,capacities):
     rows=backlog_validate(rows)
-    if not isinstance(capacities,dict) or capacities.keys()!={r["name"] for r in rows} or any(type(v) is not int or v<0 for v in capacities.values()): raise ValueError("Invalid capacities")
+    if not isinstance(capacities,dict) or capacities.keys()!={r["name"] for r in rows} or any(type(v) is not int or not 0<=v<2**63 for v in capacities.values()): raise ValueError("Invalid capacities")
     return {r["name"]:{"due":r["due"],"capacity":capacities[r["name"]],"excess":max(0,r["due"]-capacities[r["name"]])} for r in rows}
 
 def backlog_changes(before,after):
@@ -115,7 +115,7 @@ def backlog_changes(before,after):
     return {n:{k:b[n][k]-a[n][k] for k in ("pending","waiting","running","failed","due")} for n in a}
 
 def backlog_rank(rows,*,field='due'):
-    if field not in ("pending","waiting","running","failed","due"): raise ValueError("Invalid ranking field")
+    if not isinstance(field,str) or field not in ("pending","waiting","running","failed","due"): raise ValueError("Invalid ranking field")
     return tuple(r["name"] for r in sorted(backlog_validate(rows),key=lambda r:(-r[field],r["name"])))
 
 def backlog_readiness(rows,*,max_due,max_failed,max_age):
@@ -178,6 +178,7 @@ def job_admission_metrics(queue,actor,names,authorize,*,now=None):
 def backlog_drain_estimates(rows,throughput):
     """Estimate seconds to drain due work, assuming no new arrivals."""
     from math import isfinite,ceil
+    from fractions import Fraction
     rows=backlog_validate(rows)
     if not isinstance(throughput,dict) or throughput.keys()!={r["name"] for r in rows} or any(type(v) not in (int,float) or not isfinite(v) or not 0<=v<=1000000 for v in throughput.values()):
         raise ValueError("Invalid throughput")
@@ -186,7 +187,7 @@ def backlog_drain_estimates(rows,throughput):
         name=row["name"]
         due=row["due"]
         rate=throughput[name]
-        seconds=0 if not due else ceil(due/rate) if rate else None
+        seconds=0 if not due else ceil(Fraction(due)/Fraction(rate)) if rate else None
         result[name]={"due":due,"jobs_per_second":rate,"estimated_seconds":seconds}
     return {"handlers":result,"blocked":tuple(k for k,v in result.items() if v["estimated_seconds"] is None),
             "estimated_parallel_seconds":None if any(v["estimated_seconds"] is None for v in result.values()) else max((v["estimated_seconds"] for v in result.values()),default=0)}
