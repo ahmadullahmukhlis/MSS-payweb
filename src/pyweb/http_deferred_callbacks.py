@@ -24,13 +24,14 @@ class DeferredQueue:
         self._callbacks={}
         self._closed=False
         self._lock=RLock()
-    def add(self,name,callback,*,timeout=10):
+    def add(self,name,callback,*,timeout=10,always=False):
         if not isinstance(name,str) or not name or len(name)>100 or not inspect.iscoroutinefunction(callback):raise ValueError("Expected named async callback")
+        if type(always) is not bool:raise ValueError('Invalid always policy')
         timeout=deferred_timeout(timeout)
         with self._lock:
             if self._closed:raise RuntimeError("Deferred queue closed")
             if name in self._callbacks or len(self._callbacks)>=self.maximum:raise ValueError("Duplicate callback or capacity exceeded")
-            self._callbacks[name]=(callback,timeout)
+            self._callbacks[name]=(callback,timeout,always)
         return name
 
     def add_many(self,callbacks):
@@ -44,7 +45,7 @@ class DeferredQueue:
             callback,timeout=row
             if not isinstance(name,str) or not name or len(name)>100 or not inspect.iscoroutinefunction(callback):
                 raise ValueError("Expected named async callback")
-            prepared[name]=(callback,deferred_timeout(timeout))
+            prepared[name]=(callback,deferred_timeout(timeout),False)
         with self._lock:
             if self._closed:raise RuntimeError("Deferred queue closed")
             if self._callbacks.keys()&prepared.keys() or len(self._callbacks)+len(prepared)>self.maximum:
@@ -79,7 +80,7 @@ class DeferredQueue:
                 raise RuntimeError("Deferred queue closed")
             if name not in self._callbacks:
                 raise KeyError(name)
-            self._callbacks[name] = (callback, timeout)
+            self._callbacks[name] = (callback, timeout, self._callbacks[name][2])
         return name
 
     def cancel_many(self, names):
@@ -102,7 +103,8 @@ class DeferredQueue:
             self._callbacks[name] = self._callbacks.pop(name)
         return name
 
-    async def run(self,*,total_timeout=None):
+    async def run(self,*,total_timeout=None,successful=True):
+        if type(successful) is not bool:raise ValueError('Invalid response outcome')
         budget=None if total_timeout is None else deferred_timeout(total_timeout)
         with self._lock:
             if self._closed:raise RuntimeError("Deferred queue closed")
@@ -112,7 +114,10 @@ class DeferredQueue:
         results=[]
         loop=asyncio.get_running_loop()
         end=None if budget is None else loop.time()+budget
-        for name,(callback,timeout) in callbacks:
+        for name,(callback,timeout,always) in callbacks:
+            if not successful and not always:
+                results.append(DeferredResult(name,'skipped'))
+                continue
             remaining=timeout if end is None else min(timeout,end-loop.time())
             if remaining<=0:
                 results.append(DeferredResult(name,"skipped"))
@@ -134,8 +139,8 @@ def current_deferred():
     if queue is None:raise RuntimeError("No deferred callback scope")
     return queue
 
-def defer(name,callback,*,timeout=10):
-    return current_deferred().add(name,callback,timeout=timeout)
+def defer(name,callback,*,timeout=10,always=False):
+    return current_deferred().add(name,callback,timeout=timeout,always=always)
 
 class DeferredMiddleware:
     def __init__(self,app,*,maximum=32,observe=None,total_timeout=None):
@@ -159,8 +164,8 @@ class DeferredMiddleware:
             elif message["type"]=="http.response.body" and not message.get("more_body",False):complete=True
         try:
             await self.app(scope,receive,track)
-            if complete and status is not None and 200<=status<400:
-                results=await queue.run(total_timeout=self.total_timeout)
+            if complete and status is not None:
+                results=await queue.run(total_timeout=self.total_timeout,successful=200<=status<400)
                 if self.observe is not None:
                     from .orm_tools import sync_call
                     try:
