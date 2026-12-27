@@ -19,6 +19,9 @@ class ProjectContext:
         if any(not isinstance(name,str) or not re.fullmatch(r'docs/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.md',name) for name in self.documents):
             raise ValueError('Invalid documentation inventory')
 
+        if len(set(self.packages))!=len(self.packages) or len(set(self.documents))!=len(self.documents):
+            raise ValueError('Duplicate context inventory')
+
     def roster(self):
         result = {}
         for name in sorted(set(self.packages)):
