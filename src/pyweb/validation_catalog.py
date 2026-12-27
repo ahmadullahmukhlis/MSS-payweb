@@ -183,7 +183,50 @@ def _valid_isbn13(value):
     return isinstance(value,str) and bool(re.fullmatch(r"97[89][0-9]{10}",value)) and sum(int(char)*(1 if index%2==0 else 3) for index,char in enumerate(value))%10==0
 
 
+def _ipv6_unscoped(value):
+    return isinstance(value, str) and "%" not in value and _ip(value) == 6
+
+
+def _http_header_value(value):
+    # Reject line breaks, control characters, and non-Latin-1 code points.
+    return isinstance(value, str) and len(value) <= 8192 and all(
+        char == "\t" or 32 <= ord(char) <= 126 or 128 <= ord(char) <= 255
+        for char in value
+    )
+
+
+def _hostname_syntax(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 253 or not value.isascii():
+        return False
+    labels = value.removesuffix(".").split(".")
+    return all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+               is not None for label in labels)
+
+
+def _json_pointer(value):
+    return isinstance(value, str) and len(value) <= 4096 and (
+        value == "" or (value.startswith("/") and re.search(r"~(?![01])", value) is None)
+    )
+
+
+def _utf8_byte_length(value, bound):
+    return isinstance(value, str) and len(value) <= bound and len(value.encode("utf-8")) <= bound
+
+
+def _canonical_integer_text(value):
+    return isinstance(value, str) and len(value) <= 256 and re.fullmatch(
+        r"(?:0|-?[1-9][0-9]*)", value
+    ) is not None
+
+
 RULES={
+    'ipv6_unscoped': (False, lambda v,d,p: _ipv6_unscoped(v)),
+    'http_header_value': (False, lambda v,d,p: _http_header_value(v)),
+    'hostname_syntax': (False, lambda v,d,p: _hostname_syntax(v)),
+    'json_pointer': (False, lambda v,d,p: _json_pointer(v)),
+    'max_utf8_bytes': (True, lambda v,d,p: _utf8_byte_length(v,_positive(p))),
+    'canonical_integer_text': (False, lambda v,d,p: _canonical_integer_text(v)),
+
     'nonempty_list': (False, lambda v,d,p: isinstance(v, list) and bool(v)),
     'nonblank_string': (False, lambda v,d,p: isinstance(v, str) and bool(v.strip())),
     'no_whitespace': (False, lambda v,d,p: isinstance(v, str) and bool(v) and not any(c.isspace() for c in v)),
@@ -303,7 +346,7 @@ def compile_extra(spec):
     takes_parameter,check=RULES[name]
     if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
     if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits','required_array_keys','allowed_array_keys','contains','doesnt_contain','exact_array_keys'):_choices(param)
-    if name in ('digits','min_digits','max_digits','size'):_positive(param)
+    if name in ('digits','min_digits','max_digits','size','max_utf8_bytes'):_positive(param)
     if name in ('digits_between','between','decimal_places'):_bounds(param)
     if name=='multiple_of':_step(param)
     if name=='uuid_version' and param not in ('1','3','4','5','6','7','8'):raise ValueError('Invalid UUID version')
