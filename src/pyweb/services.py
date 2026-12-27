@@ -1334,15 +1334,8 @@ class Views:
 
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
-    @observed('mail','send')
     def send(self,sender,to,subject,body):
-        message=EmailMessage(); message['From']=sender; message['To']=to; message['Subject']=subject; message.set_content(body)
-        with smtplib.SMTP(self.host,self.port,timeout=15) as smtp:
-            if self.starttls:
-                import ssl
-                smtp.starttls(context=ssl.create_default_context())
-            if self.username: smtp.login(self.username,self.password)
-            smtp.send_message(message)
+        self.send_message(self.compose_text(sender,to,subject,body))
 
     def compose_text(self, sender, to, subject, body):
         message = EmailMessage()
@@ -1417,6 +1410,7 @@ class Mailer:
             raise ValueError("Message exceeds byte budget")
         return raw
 
+    @observed('mail','send')
     def send_message(self, message, *, maximum_bytes=15 * 1024 * 1024):
         import ssl
         self.serialize_message(message, maximum_bytes=maximum_bytes)
