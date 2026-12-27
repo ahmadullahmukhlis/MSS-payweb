@@ -588,3 +588,27 @@ class Storage:
                     digest.update(chunk)
             manifest[os.fspath(name)] = {"size": size, "sha256": digest.hexdigest()}
         return manifest
+
+    def verify_manifest(self, manifest, *, max_bytes=10485760):
+        """Verify expected file sizes and SHA-256 digests without reading entire files into memory."""
+        import re
+        import hmac
+        if not isinstance(manifest, dict) or not 1 <= len(manifest) <= 500:
+            raise ValueError("Invalid manifest")
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError("Invalid byte budget")
+        for name, entry in manifest.items():
+            if not isinstance(name, str) or not isinstance(entry, dict) or set(entry) != {"size", "sha256"} or (
+                type(entry["size"]) is not int or entry["size"] < 0 or not isinstance(entry["sha256"], str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", entry["sha256"])
+            ):
+                raise ValueError("Invalid manifest entry")
+        paths = [self.path(name) for name in manifest]
+        if len(set(paths)) != len(paths):
+            raise ValueError("Duplicate file path")
+        present = [name for name in manifest if self.exists(name)]
+        actual = self.digest_manifest(present, max_bytes=max_bytes) if present else {}
+        return {name: ("missing" if name not in actual else "verified"
+                       if actual[name]["size"] == entry["size"] and hmac.compare_digest(
+                           actual[name]["sha256"], entry["sha256"].lower()) else "modified")
+                for name, entry in manifest.items()}
