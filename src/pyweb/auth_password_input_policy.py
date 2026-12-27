@@ -15,7 +15,9 @@ class PasswordPolicy:
         if len(encoded)>self.max_bytes: raise ValueError("Password too long")
         if blocklist is not None:
             result=blocklist(password)
-            if inspect.iscoroutine(result): result.close();raise TypeError("Synchronous blocklist required")
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):result.close()
+                raise TypeError("Synchronous blocklist required")
             if type(result) is not bool: raise TypeError("Blocklist must return a boolean")
             if result: raise ValueError("Choose a different password")
         return password
@@ -86,13 +88,14 @@ def password_policy_report(policy):
 
 
 def password_policy_registry(configs):
-    if not isinstance(configs,dict) or not 1<=len(configs)<=100 or any(not isinstance(name,str) or not name for name in configs):
+    if not isinstance(configs,dict) or not 1<=len(configs)<=100 or any(not isinstance(name,str) or not name.strip() or len(name)>128 for name in configs):
         raise ValueError("Invalid policy inventory")
     return {name:password_policy_from_config(config) for name,config in configs.items()}
 
 
 def password_policy_select(configs,name):
     policies=password_policy_registry(configs)
+    if not isinstance(name,str):raise ValueError('Invalid policy name')
     if name not in policies:raise KeyError(name)
     return policies[name]
 
@@ -145,7 +148,7 @@ def password_policy_require_tightening(previous,current):
 
 def password_policy_effective(configs,names):
     policies=password_policy_registry(configs)
-    if not isinstance(names,(list,tuple)) or not names or len(names)>100 or any(k not in policies for k in names):raise ValueError("Invalid selection")
+    if not isinstance(names,(list,tuple)) or not names or len(names)>100 or any(not isinstance(k,str) or k not in policies for k in names) or len(set(names))!=len(names):raise ValueError("Invalid selection")
     result=policies[names[0]]
     for key in names[1:]:result=password_policy_stricter(result,policies[key])
     return result
@@ -189,7 +192,7 @@ async def password_async_change(policy,password,confirmation,*,verify_current,ma
     return True
 
 def password_policy_public_document(policy):
-    return {"password":policy.policy_description(),"confirmation_required":True}
+    return {"password":password_policy_report(policy),"confirmation_required":True}
 
 def password_policy_digest(policy):
     import hashlib,json
