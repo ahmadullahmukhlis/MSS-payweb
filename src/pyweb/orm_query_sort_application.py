@@ -61,8 +61,10 @@ def reverse_sort(columns,fields):
 
 def stable_sort_fields(columns,fields,tie_breaker):
     rows=sort_inventory(columns,fields)
-    if tie_breaker not in columns: raise ValueError('Unknown tie breaker')
-    return rows if tie_breaker in dict(rows) else sort_inventory(columns,[*rows,(tie_breaker,False)])
+    keys=(tie_breaker,) if isinstance(tie_breaker,str) else tie_breaker
+    if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=20 or any(not isinstance(k,str) or k not in columns for k in keys) or len(set(keys))!=len(keys):raise ValueError('Invalid tie breaker')
+    present=dict(rows)
+    return sort_inventory(columns,[*rows,*((key,False) for key in keys if key not in present)])
 
 
 def sort_to_parameter(columns,fields):
