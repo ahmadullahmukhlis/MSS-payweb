@@ -835,6 +835,19 @@ class Query:
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
         return bulk_update(self,values,allowed=allowed)
+    def bulk_restore(self):
+        """Restore at most 500 scoped soft-deleted rows without model hooks."""
+        from sqlalchemy import update
+        from .query_extensions import _mutation_predicate
+        if not issubclass(self.model,SoftDeletes):
+            raise ValueError("Soft-deletable model required")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        condition=_mutation_predicate(self.only_trashed())
+        result=self.session.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+        self.session.expire_all()
+        return result.rowcount
+
     def bulk_delete(self,*,force=False):
         from .query_extensions import bulk_delete
         return bulk_delete(self,force=force)
