@@ -32,12 +32,12 @@ def removal_preview(queue,actor,identities,authorize):
         rows=s.execute(select(Job.id,Job.name,Job.attempts,Job.available).where(Job.id.in_(ids),Job.state=="failed",Job.group_id.is_(None)).order_by(Job.id)).all()
         if len(rows)!=len(ids) or any(sync_call(authorize,actor,i,n) is not True for i,n,a,t in rows):
             raise PermissionError("Job selection unavailable")
-        return tuple({"id":i,"name":n,"attempts":a,"available":t} for i,n,a,t in rows)
+        return validate_removal_rows(tuple({"id":i,"name":n,"attempts":a,"available":t} for i,n,a,t in rows))
 
 def validate_removal_rows(rows):
     if not isinstance(rows,(tuple,list)) or not 1<=len(rows)<=100: raise ValueError("Invalid removal inventory")
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={"id","name","attempts","available"} or not isinstance(row["name"],str) or not 1<=len(row["name"])<=200 or any(type(row[k]) is not int or row[k]<0 for k in ("attempts","available")):
+        if not isinstance(row,dict) or set(row)!={"id","name","attempts","available"} or not isinstance(row["name"],str) or not 1<=len(row["name"])<=200 or any(ord(c)<32 or ord(c)==127 for c in row['name']) or any(type(row[k]) is not int or not 0<=row[k]<2**63 for k in ("attempts","available")):
             raise ValueError("Invalid removal row")
     removal_selection([row["id"] for row in rows])
     return tuple(sorted((dict(row) for row in rows),key=lambda r:r["id"]))
@@ -53,7 +53,7 @@ def removal_review(queue,actor,identities,authorize):
 def forget_reviewed_jobs(queue,actor,rows,authorize,*,expected_digest):
     import hmac
     rows=validate_removal_rows(rows)
-    if not isinstance(expected_digest,str) or not expected_digest.isascii() or not hmac.compare_digest(removal_digest(rows),expected_digest):
+    if not isinstance(expected_digest,str) or len(expected_digest)!=64 or not expected_digest.isascii() or not hmac.compare_digest(removal_digest(rows),expected_digest):
         raise ValueError("Removal plan changed")
     if not isinstance(queue,Queue) or actor is None or not callable(authorize): raise PermissionError("Removal denied")
     ids=[r["id"] for r in rows]
