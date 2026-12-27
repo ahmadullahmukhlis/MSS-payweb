@@ -58,6 +58,42 @@ class SessionInertia(Inertia):
         self.flash=flash;self.bags=frozenset(bags)
         if any(not key(b) for b in self.bags):raise ValueError('Invalid error bag')
 
+    def _configured(self, **changes):
+        """Clone configuration without dropping the session validation adapter."""
+        options = dict(asset_url=self.asset_url, version=self.version,
+                       shared=self.shared, encrypt_history=self.encrypt_history,
+                       ssr=self.ssr)
+        if hasattr(self, 'root_template'):
+            options['root_template'] = self.root_template
+        options.update(changes)
+        return SessionInertia(self.flash, bags=self.bags, **options)
+
+    def with_version(self, version):
+        return self._configured(version=version)
+
+    def with_asset(self, asset_url):
+        return self._configured(asset_url=asset_url)
+
+    def with_history_encryption(self, enabled=True):
+        return self._configured(encrypt_history=enabled)
+
+    def with_renderer(self, renderer):
+        return self._configured(ssr=renderer)
+
+    def with_shared(self, callback):
+        if not callable(callback):
+            raise TypeError('Shared callback required')
+        previous = self.shared
+
+        def combined(request):
+            old = previous(request) if previous else {}
+            new = callback(request)
+            if not isinstance(old, dict) or not isinstance(new, dict):
+                raise TypeError('Shared props must be dictionaries')
+            return {**old, **new}
+
+        return self._configured(shared=combined)
+
     def invalid(self,request,target,errors):
         target=local_url(target)
         if '#' in target:raise ValueError('Validation target cannot contain a fragment')
