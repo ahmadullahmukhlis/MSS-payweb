@@ -278,6 +278,17 @@ class Authorization:
             stmt=select(RoleGrant.permission).join(UserRole,UserRole.role==RoleGrant.role).where(UserRole.user_id.in_(user_ids)).group_by(RoleGrant.permission).having(func.count(UserRole.user_id.distinct())==len(user_ids)).order_by(RoleGrant.permission)
             return tuple(s.scalars(stmt))
 
+    def permission_role_coverage(self,permissions):
+        if not isinstance(permissions,(list,tuple)) or not 1<=len(permissions)<=100:
+            raise ValueError("Invalid permission selection")
+        selected=tuple(map(_name,permissions))
+        if len(set(selected))!=len(selected):raise ValueError("Duplicate permission")
+        with self.db.transaction() as s:
+            rows=s.execute(select(RoleGrant.permission,RoleGrant.role).where(RoleGrant.permission.in_(selected)).order_by(RoleGrant.role)).all()
+        result={p:[] for p in selected}
+        for permission,role in rows:result[permission].append(role)
+        return {p:tuple(roles) for p,roles in result.items()}
+
     def user_access_report(self,uid):
         if type(uid) is not int or not 1<=uid<2**63:
             raise ValueError("Invalid user identity")
