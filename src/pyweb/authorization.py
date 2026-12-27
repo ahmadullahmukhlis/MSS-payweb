@@ -270,6 +270,14 @@ class Authorization:
         current=set(self.permissions(uid))
         return {p:p in current for p in selected}
 
+    def shared_permissions(self,user_ids):
+        if not isinstance(user_ids,(list,tuple)) or not 1<=len(user_ids)<=100 or any(type(i) is not int or not 1<=i<2**63 for i in user_ids) or len(set(user_ids))!=len(user_ids):
+            raise ValueError("Invalid user selection")
+        from sqlalchemy import func
+        with self.db.transaction() as s:
+            stmt=select(RoleGrant.permission).join(UserRole,UserRole.role==RoleGrant.role).where(UserRole.user_id.in_(user_ids)).group_by(RoleGrant.permission).having(func.count(UserRole.user_id.distinct())==len(user_ids)).order_by(RoleGrant.permission)
+            return tuple(s.scalars(stmt))
+
     def user_access_report(self,uid):
         if type(uid) is not int or not 1<=uid<2**63:
             raise ValueError("Invalid user identity")
