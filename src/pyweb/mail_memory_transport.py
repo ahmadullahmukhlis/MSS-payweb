@@ -246,6 +246,49 @@ class MemoryTransport:
         return tuple(BytesParser(policy=policy.default).parsebytes(raw) for raw in rows)
 
 
+
+    def window(self, start, stop=None):
+        """Read a consistent mailbox slice without consuming messages."""
+        with self._lock:
+            stop = len(self._messages) if stop is None else stop
+            if type(start) is not int or type(stop) is not int or not 0 <= start <= stop <= len(self._messages):
+                raise ValueError("Invalid mailbox interval")
+            rows = tuple(self._messages[start:stop])
+        return tuple(BytesParser(policy=policy.default).parsebytes(raw) for raw in rows)
+
+    def assert_window_subjects(self, start, stop, *subjects):
+        actual = tuple(str(m["Subject"] or "") for m in self.window(start, stop))
+        if actual != subjects:
+            raise AssertionError("Unexpected mailbox subject sequence")
+
+    def assert_window_recipients(self, start, stop, expected):
+        from collections import Counter
+        if not isinstance(expected, dict) or any(not isinstance(k, str) or type(v) is not int or v < 1 for k, v in expected.items()):
+            raise ValueError("Invalid recipient inventory")
+        actual = Counter(a.addr_spec for m in self.window(start, stop) for h in ("To", "Cc", "Bcc") for v in m.get_all(h, []) for a in v.addresses)
+        if dict(actual) != expected:
+            raise AssertionError("Unexpected mailbox recipients")
+
+    def assert_window_matching(self, start, stop, predicate, count):
+        from .orm_tools import sync_call
+        if not callable(predicate) or type(count) is not int or count < 0:
+            raise ValueError("Invalid matching assertion")
+        matched = 0
+        for message in self.window(start, stop):
+            decision = sync_call(predicate, message)
+            if type(decision) is not bool:
+                raise TypeError("Expected boolean predicate")
+            matched += decision
+        if matched != count:
+            raise AssertionError("Unexpected matching message count")
+
+    def window_bytes(self, start, stop):
+        with self._lock:
+            if type(start) is not int or type(stop) is not int or not 0 <= start <= stop <= len(self._messages):
+                raise ValueError("Invalid mailbox interval")
+            return sum(len(raw) for raw in self._messages[start:stop])
+
+
 def fake_message_header(message,name):
     if not isinstance(name,str) or not name or not name.isascii() or any(c.isspace() or c==":" for c in name):raise ValueError("Invalid header")
     return tuple(str(v) for v in message.get_all(name,[]))
