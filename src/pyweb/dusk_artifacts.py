@@ -38,10 +38,12 @@ def artifact_path(directory,name):
     if path.is_symlink() or not path.is_file():raise ValueError('Artifact unavailable')
     return path
 
-def artifact_inventory(directory,*,maximum=1000):
+def artifact_inventory(directory,*,maximum=1000,scan_limit=20000):
+    if type(scan_limit) is not int or not 1<=scan_limit<=100000:raise ValueError('Invalid scan budget')
     if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError('Invalid inventory budget')
     rows=[]
-    for path in artifact_root(directory).iterdir():
+    for index,path in enumerate(artifact_root(directory).iterdir()):
+        if index>=scan_limit:raise ValueError('Artifact scan budget exceeded')
         if path.is_symlink() or not path.is_file():continue
         try:artifact_name(path.name)
         except ValueError:continue
@@ -54,7 +56,8 @@ def read_console_types(directory,name):
     if path.suffix!='.json':raise ValueError('Expected console artifact')
     with path.open('rb') as stream:raw=stream.read(16385)
     if len(raw)>16384:raise ValueError('Artifact too large')
-    data=json.loads(raw)
+    from .http_json_body_strict import decode_strict_json
+    data=decode_strict_json(raw,max_bytes=16384)
     if not isinstance(data,dict) or set(data)!={'console_types'} or not isinstance(data['console_types'],list) or len(data['console_types'])>100 or any(v not in ('error','warning','log','info','debug','other') for v in data['console_types']):raise ValueError('Invalid console artifact')
     return tuple(data['console_types'])
 
@@ -65,17 +68,17 @@ def console_summary(directory,name):
 def artifact_size(directory,name):
     return artifact_path(directory,name).stat().st_size
 
-def artifact_report(directory):
-    return tuple({'name':name,'bytes':artifact_size(directory,name)} for name in artifact_inventory(directory))
+def artifact_report(directory,*,maximum=1000,scan_limit=20000):
+    return tuple({'name':name,'bytes':artifact_size(directory,name)} for name in artifact_inventory(directory,maximum=maximum,scan_limit=scan_limit))
 
-def retention_candidates(directory,*,before):
+def retention_candidates(directory,*,before,maximum=1000,scan_limit=20000):
     import math
     if type(before) not in (int,float) or not math.isfinite(before):raise ValueError('Invalid timestamp')
-    return tuple(name for name in artifact_inventory(directory) if artifact_path(directory,name).stat().st_mtime<before)
+    return tuple(name for name in artifact_inventory(directory,maximum=maximum,scan_limit=scan_limit) if artifact_path(directory,name).stat().st_mtime<before)
 
 def remove_artifacts(directory,names,*,confirm=False):
     if confirm is not True:raise ValueError('Explicit confirmation required')
-    if not isinstance(names,(list,tuple)) or len(names)>1000 or len(set(names))!=len(names):raise ValueError('Invalid selection')
+    if not isinstance(names,(list,tuple)) or len(names)>1000 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError('Invalid selection')
     paths=tuple(artifact_path(directory,name) for name in names)
     for path in paths:path.unlink()
     return len(paths)
