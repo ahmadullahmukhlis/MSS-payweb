@@ -1236,6 +1236,20 @@ class Scheduler:
         return sum(self.forget(callback) for callback in callbacks)
 
 
+    def once_after(self, seconds, callback, *, now=None):
+        """Schedule a callback once; remove its registration before invocation."""
+        from inspect import iscoroutinefunction
+        from .orm_tools import sync_call
+        if not callable(callback) or iscoroutinefunction(callback):
+            raise ValueError("Expected synchronous callback")
+        def run_once():
+            self.forget(run_once)
+            return sync_call(callback)
+        self.schedule_after(seconds, run_once, now=now)
+        return run_once
+
+
+
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
     def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
