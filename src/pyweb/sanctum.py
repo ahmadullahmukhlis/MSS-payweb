@@ -26,12 +26,18 @@ def _ability(name):
     return name
 
 def _ability_set(values):
-    if isinstance(values,(str,bytes)):
+    from collections.abc import Mapping
+    if isinstance(values,(str,bytes,Mapping)):
         raise ValueError("Expected ability inventory")
-    rows=tuple(islice(values,101))
+    try:
+        rows=tuple(islice(iter(values),101))
+    except TypeError:
+        raise ValueError("Expected ability inventory") from None
     if not 1<=len(rows)<=100:
         raise ValueError("Invalid ability inventory")
-    return frozenset(_ability(name) for name in rows)
+    names=tuple(_ability(name) for name in rows)
+    if len(set(names))!=len(names):raise ValueError('Duplicate ability')
+    return frozenset(names)
 
 
 def _stored_abilities(raw,allowed):
@@ -78,7 +84,7 @@ class ScopedTokens:
         """Replace a live token under its original parent, without widening
         its authority or extending its original expiration.
         """
-        if type(owner) is not int or owner<=0:
+        if type(owner) is not int or not 1<=owner<2**63:
             raise PermissionError("Invalid owner")
         if not isinstance(parent_token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",parent_token):
             raise PermissionError("Invalid parent credential")
@@ -120,7 +126,7 @@ class ScopedTokens:
                 ScopedToken.parent.in_(select(Token.digest).where(Token.user_id == owner)))).rowcount == 1
 
     def listing(self, owner, *, after="", limit=20):
-        if type(owner) is not int or owner <= 0 or type(limit) is not int or not 1 <= limit <= 100:
+        if type(owner) is not int or not 1<=owner<2**63 or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid token listing")
         if not isinstance(after,str) or (after and not re.fullmatch(r"[a-f0-9]{32}",after)):
             raise ValueError("Invalid cursor")
