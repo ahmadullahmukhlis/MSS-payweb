@@ -4,6 +4,8 @@ class JsonCacheCodec:
         if type(maximum) is not int or maximum<1: raise ValueError("Invalid limit")
         self.maximum=maximum
     def encode(self,value):
+        from .http_json_body_strict import validate_decoded_json
+        validate_decoded_json(value)
         data=json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
         if len(data)>self.maximum: raise ValueError("Cache value too large")
         return data
