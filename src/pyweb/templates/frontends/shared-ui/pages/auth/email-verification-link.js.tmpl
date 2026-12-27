@@ -15,7 +15,7 @@ export function verificationView(token,onVerified,onCancel){
  if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid verification token');
  if(typeof onVerified!=='function'||typeof onCancel!=='function')throw Error('Verification callbacks required');
  const host=el('section');host.className='mss-settings-card mss-email-verification-link';
- const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');
+ const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');status.setAttribute('aria-atomic','true');
  let busy=false;
  const cancel=action('Cancel',()=>{if(!busy){token='';onCancel();}});
  const verify=action('Verify email',async()=>{
