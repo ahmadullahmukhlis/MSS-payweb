@@ -893,6 +893,23 @@ class Query:
         rows=self._select().with_only_columns(attr.label('metric'),maintain_column_froms=True).subquery()
         return self.session.scalar(select(func.count()).select_from(rows).where(rows.c.metric.is_(None)))
 
+
+    def null_profile(self, names):
+        """Return row, null and non-null counts for selected visible columns."""
+        attrs = self._selected_columns(names)
+        hidden = set(getattr(self.model, "__hidden__", ())) | {"password_hash", "digest", "secret"}
+        if hidden.intersection(names):
+            raise ValueError("Hidden projection field")
+        stmt = self._select().with_only_columns(
+            *(attr.label(f"field_{i}") for i, attr in enumerate(attrs)), maintain_column_froms=True)
+        if all(getattr(stmt, field, None) is None for field in ("_limit_clause", "_offset_clause", "_fetch_clause")):
+            stmt = stmt.order_by(None)
+        source = stmt.subquery()
+        row = self.session.execute(select(func.count(), *(func.count(col) for col in source.c))
+                                   .select_from(source)).one()
+        return {name: {"rows": row[0], "null": row[0] - count, "non_null": count}
+                for name, count in zip(names, row[1:], strict=True)}
+
     def group_count(self,column):
         from .orm_tools import column as mapped_column
         attr=mapped_column(self.model,column)
