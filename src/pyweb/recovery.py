@@ -36,6 +36,29 @@ class RecoveryCodes:
         return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id, RecoveryCode.digest == digest(code))).rowcount == 1
 
     @staticmethod
+    def revoke_all(s,user_id,*,confirmed=False):
+        """Invalidate outstanding recovery codes in the caller's transaction."""
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid recovery identity")
+        if confirmed is not True:
+            raise PermissionError("Recovery revocation requires confirmation")
+        return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id)).rowcount
+
+    @staticmethod
+    def revoke_selected(s,user_id,codes,*,confirmed=False):
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid recovery identity")
+        if confirmed is not True:
+            raise PermissionError("Recovery revocation requires confirmation")
+        if not isinstance(codes,(list,tuple)) or not 1<=len(codes)<=20:
+            raise ValueError("Invalid recovery selection")
+        if any(not isinstance(code,str) or len(code)!=32 or any(c not in "0123456789abcdef" for c in code) for code in codes):
+            raise ValueError("Invalid recovery code")
+        if len(set(codes))!=len(codes):
+            raise ValueError("Duplicate recovery code")
+        return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id,RecoveryCode.digest.in_([digest(code) for code in codes]))).rowcount
+
+    @staticmethod
     def count(s, user_id):
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid recovery identity")
