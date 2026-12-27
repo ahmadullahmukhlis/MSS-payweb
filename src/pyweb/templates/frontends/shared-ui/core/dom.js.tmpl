@@ -1,2 +1,14 @@
 export const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
-export const action=(text,fn)=>{const e=el('button',text);e.type='button';e.onclick=fn;return e;};
+export const action=(text,fn,options={})=>{
+ const e=el('button',text);e.type='button';e.onclick=fn;
+ if(options.disabled===true)e.disabled=true;
+ if(typeof options.label==='string')e.setAttribute('aria-label',options.label);
+ if(typeof options.title==='string')e.title=options.title;
+ if(typeof options.pressed==='boolean')e.setAttribute('aria-pressed',String(options.pressed));
+ return e;
+};
+export function liveStatus(text='',urgent=false){
+ const node=el('p',text);node.setAttribute('role',urgent?'alert':'status');
+ node.setAttribute('aria-atomic','true');return node;
+}
+
