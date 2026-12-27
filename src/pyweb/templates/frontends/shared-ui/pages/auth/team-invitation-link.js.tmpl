@@ -3,6 +3,8 @@ import {request} from '../../core/services/http.js';
 
 export function parseInvitationFragment(hash){
  if(typeof hash!=='string'||!hash.startsWith('#')||hash.startsWith('#/'))return {present:false};
+ if(hash.length>2048)return {present:true};
+ try{decodeURIComponent(hash.slice(1));}catch{return {present:true};}
  const params=new URLSearchParams(hash.slice(1));
  if(!params.has('invitation'))return {present:false};
  const token=params.get('invitation');
@@ -10,10 +12,12 @@ export function parseInvitationFragment(hash){
  return {present:true,token};
 }
 export function validateAcceptedTeam(team){
- if(!team||!Number.isSafeInteger(team.id)||team.id<=0||!Number.isSafeInteger(team.owner_id)||team.owner_id<=0||typeof team.name!=='string'||!team.name.trim()||team.name.length>120)throw Error('Invalid accepted team response');
+ if(!team||typeof team!=='object'||Array.isArray(team)||!Number.isSafeInteger(team.id)||team.id<=0||!Number.isSafeInteger(team.owner_id)||team.owner_id<=0||typeof team.name!=='string'||!team.name.trim()||team.name.length>120)throw Error('Invalid accepted team response');
  return team;
 }
 export function invitationView(token,user,getToken,onAccepted,onCancel){
+ if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid invitation token');
+ if(!user||typeof user.email!=='string'||!user.email||typeof getToken!=='function'||typeof onAccepted!=='function'||typeof onCancel!=='function')throw Error('Invalid invitation context');
  const host=el('section');host.className='mss-settings-card mss-team-invitation';
  const status=el('p');status.setAttribute('role','status');
  let busy=false;
