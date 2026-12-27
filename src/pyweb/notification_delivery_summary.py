@@ -210,3 +210,33 @@ def recipient_delivery_require_channels(recipients,requirements):
     rows=recipient_delivery_inventory(recipients)
     if not isinstance(requirements,dict) or not requirements.keys()<=rows.keys():raise ValueError('Unknown recipient')
     return {k:require_channels(rows[k],v) for k,v in requirements.items()}
+
+def execute_delivery_retry(previous, sender, *, maximum=100, allow_deferred=True, continue_on_error=False):
+    """Execute a bounded retry plan using a synchronous channel sender.
+
+    Exceptions are not classified as confirmed non-delivery; callers must
+    provide idempotent senders before retrying ambiguous outcomes.
+    """
+    from .orm_tools import sync_call
+    if not callable(sender) or type(maximum) is not int or not 0 <= maximum <= 1000:
+        raise ValueError("Invalid retry execution policy")
+    if type(continue_on_error) is not bool:
+        raise ValueError("Invalid error policy")
+    previous = validated_results(previous)
+    plan = delivery_retry_plan(previous, allow_deferred=allow_deferred)
+    if len(plan) > maximum:
+        raise ValueError("Retry budget exceeded")
+    retried, errors = [], {}
+    for channel in plan:
+        try:
+            result = sync_call(sender, channel)
+        except Exception as exc:
+            if not continue_on_error:
+                raise
+            errors[channel] = type(exc).__name__
+            continue
+        if not isinstance(result, ChannelResult) or result.channel != channel:
+            raise ValueError("Invalid retry outcome")
+        retried.append(result)
+    report = delivery_retry_report(previous, retried)
+    return {**report, "attempted": plan, "errors": errors}
