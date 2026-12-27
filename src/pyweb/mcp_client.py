@@ -157,6 +157,19 @@ class Tools:
             raise ValueError("MCP input contract mismatch")
         return {f:properties[f] for f in fields}
 
+    def capacity_report(self):
+        return {"pending":self._pending,"max_pending":self._max_pending,
+                "available_admissions":max(0,self._max_pending-self._pending),
+                "max_argument_bytes":self.max_arguments,"max_result_bytes":self.max_bytes,
+                "call_timeout":self.call_timeout,"allowed_tools":tuple(sorted(self.allowed))}
+
+    def require_admission_capacity(self,count=1):
+        if type(count) is not int or not 1<=count<=self._max_pending:
+            raise ValueError("Invalid admission count")
+        if count>self._max_pending-self._pending:
+            raise OverflowError("Tool admission capacity unavailable")
+        return self.capacity_report()
+
     @property
     def pending(self):
         return self._pending
