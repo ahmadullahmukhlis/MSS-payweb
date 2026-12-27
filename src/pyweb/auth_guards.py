@@ -191,6 +191,20 @@ class AuthManager:
             return principals[0]
         return dependency
 
+    def require_exclusive(self,*names):
+        """Require exactly one successful guard; invalid credentials never fall back."""
+        selected=self.require_names(*names)
+        if len(selected)<2:raise ValueError("Multiple guards required")
+        def dependency(request:Request):
+            matched=[]
+            for name in selected:
+                principal=self.resolve_checked(request,name)
+                if principal is not None:matched.append(principal)
+            if not matched:raise HTTPException(401,"Authentication required")
+            if len(matched)!=1:raise HTTPException(403,"Multiple credentials supplied")
+            return matched[0]
+        return dependency
+
     def checked_guest(self,*names):
         selected=self.require_names(*names)
         def dependency(request:Request):
