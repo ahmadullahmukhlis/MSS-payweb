@@ -53,6 +53,17 @@ def _expression(row,allowed):
     if row.operator in ("IS NULL","IS NOT NULL","EXISTS","NOT EXISTS"):
         if row.value is not None:raise ValueError("Unary filter does not accept a value")
         return row.field+" "+row.operator
+    if row.operator in ('IN','NOT IN'):
+        if not isinstance(row.value,(list,tuple)) or not 1<=len(row.value)<=50:raise ValueError('Invalid membership filter')
+        literals=[_literal(v) for v in row.value]
+        if len(set(literals))!=len(literals):raise ValueError('Duplicate membership value')
+        return row.field+' '+row.operator+' ['+', '.join(literals)+']'
+    if row.operator=='TO':
+        if not isinstance(row.value,(list,tuple)) or len(row.value)!=2 or any(type(v) not in (int,float) for v in row.value):raise ValueError('Expected numeric range')
+        lower,upper=row.value
+        a,b=_literal(lower),_literal(upper)
+        if lower>upper:raise ValueError('Reversed numeric range')
+        return row.field+' '+a+' TO '+b
     if row.operator not in ("=","!=","<",">","<=",">="):
         raise ValueError("Unsupported filter operator")
     if row.operator in ("<",">","<=",">=") and type(row.value) not in (int,float):
