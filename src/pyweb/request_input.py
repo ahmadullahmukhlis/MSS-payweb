@@ -416,6 +416,43 @@ class RequestInput:
     def without_nulls(self):
         return RequestInput({k:v for k,v in self._values.items() if v is not None})
 
+    def merge(self, values):
+        """Return an independent input snapshot with supplied values taking precedence."""
+        incoming = RequestInput(values)
+        return RequestInput({**self._values, **incoming._values})
+
+    def merge_if_missing(self, values):
+        """Fill absent keys only; explicitly supplied nulls remain untouched."""
+        return self.with_defaults(values)
+
+    def replace(self, values):
+        """Replace the entire input payload without mutating the original."""
+        return RequestInput(values)
+
+    def when_filled(self, key, callback, otherwise=None):
+        """Invoke the selected synchronous callback with an isolated value."""
+        return self._when_input(self.filled(key), key, callback, otherwise)
+
+    def when_missing(self, key, callback, otherwise=None):
+        """Invoke a synchronous callback when the selected key is absent."""
+        return self._when_input(self.missing(key), key, callback, otherwise)
+
+    def _when_input(self, condition, key, callback, otherwise):
+        from inspect import isawaitable, iscoroutine
+        if not isinstance(key, str) or not key:
+            raise ValueError("Invalid input key")
+        if not callable(callback) or (otherwise is not None and not callable(otherwise)):
+            raise TypeError("Expected input callback")
+        selected = callback if condition else otherwise
+        if selected is None:
+            return self
+        result = selected(self.input(key))
+        if isawaitable(result):
+            if iscoroutine(result):
+                result.close()
+            raise TypeError("Expected synchronous input callback")
+        return result
+
 
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
