@@ -10,9 +10,13 @@ class Tools:
     def __init__(self,session,allowed,*,max_bytes=262144,max_arguments=65536,
                  call_timeout=20,concurrency=4,max_pending=32):
         self.session=session
-        if isinstance(allowed,(str,bytes)):
+        from collections.abc import Mapping
+        if isinstance(allowed,(str,bytes,Mapping)):
             raise ValueError("Expected tool inventory")
-        names=tuple(islice(allowed,101))
+        try:
+            names=tuple(islice(iter(allowed),101))
+        except TypeError:
+            raise ValueError("Expected tool inventory") from None
         if (not 1<=len(names)<=100 or any(not isinstance(n,str) for n in names)
                 or len(set(names))!=len(names)):
             raise ValueError("Invalid tool inventory")
@@ -84,7 +88,7 @@ class Tools:
         if not isinstance(name,str) or name not in self.allowed:
             raise PermissionError("Tool not allowed")
         seconds=self.call_timeout if timeout is None else timeout
-        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=120:
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=self.call_timeout:
             raise ValueError("Invalid tool deadline")
         if type(arguments) is not dict:
             raise ValueError("Invalid tool arguments")
@@ -114,6 +118,8 @@ class Tools:
 
 @asynccontextmanager
 async def local_client(executable,args,*,allowed,timeout=20,env=None):
+    if not isinstance(executable,(str,Path)):
+        raise ValueError("Trusted absolute executable required")
     path=Path(executable)
     if not path.is_absolute() or not path.is_file():raise ValueError("Trusted absolute executable required")
     if not isinstance(args,(list,tuple)) or len(args)>32 or any(not isinstance(arg,str) or len(arg)>4096 or "\x00" in arg for arg in args):
@@ -128,4 +134,4 @@ async def local_client(executable,args,*,allowed,timeout=20,env=None):
     async with stdio_client(parameters) as (read,write):
         async with ClientSession(read,write,read_timeout_seconds=timedelta(seconds=timeout)) as session:
             await session.initialize()
-            yield Tools(session,allowed)
+            yield Tools(session,allowed,call_timeout=timeout)
