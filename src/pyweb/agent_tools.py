@@ -124,7 +124,24 @@ class Agent:
         return isinstance(name,str) and name in self.tools
 
     def tool_schema(self,name):
+        self.require_tools([name])
         return self.tool_schemas()[name]
+
+    def schema_catalog_for(self,names,*,max_bytes=16384):
+        """Export an explicitly selected catalog within a caller-defined budget."""
+        if type(max_bytes) is not int or not 2<=max_bytes<=self.max_context_bytes:
+            raise ValueError("Invalid catalog budget")
+        selected=self.selected_schemas(names)
+        encoded=_json(selected)
+        if _size(encoded)>max_bytes:
+            raise ValueError("Selected catalog exceeds budget")
+        return encoded
+
+    def require_typed_tools(self,names):
+        selected=self.require_tools(names)
+        if any(not isinstance(self.tools[name],AgentTool) for name in selected):
+            raise TypeError("Selected tools must be typed")
+        return selected
 
     def typed_tool_names(self):
         return tuple(name for name,tool in self.tools.items() if isinstance(tool,AgentTool))
