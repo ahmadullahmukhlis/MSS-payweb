@@ -16,7 +16,8 @@ class AlertPolicy:
                 raise ValueError(f"Invalid {name}")
 
 def evaluate(report, policy=AlertPolicy()):
-    points=report["points"]
+    if not isinstance(policy,AlertPolicy):raise TypeError('Expected policy')
+    points=validate_alert_report(report)['points']
     totals={k:sum(p[k] for p in points) for k in ("done","failed","retried")}
     attempts=sum(totals.values())
     alerts=[]
@@ -32,6 +33,8 @@ def evaluate(report, policy=AlertPolicy()):
             "sufficient_samples":attempts>=policy.minimum_attempts}
 
 def inspect_queue(db, *, minutes=60, policy=AlertPolicy()):
+    if type(minutes) is not int or not 1<=minutes<=1440:raise ValueError('Invalid history window')
+    if not isinstance(policy,AlertPolicy):raise TypeError('Expected policy')
     return evaluate(history(db,minutes=minutes),policy)
 
 def validate_alert_report(report,*,maximum=1440):
@@ -70,7 +73,10 @@ def persistent_alerts(reports,*,minimum_windows=2,policy=AlertPolicy()):
     return tuple(k for k in alert_thresholds(policy) if sum(k in v['alerts'] for v in rows.values())>=minimum_windows)
 
 def alert_transitions(previous,current,policy=AlertPolicy()):
-    a=set(checked_alerts(previous,policy)['alerts']);b=set(checked_alerts(current,policy)['alerts'])
+    a=set(checked_alerts(previous,policy)['alerts']);current_result=checked_alerts(current,policy)
+    if not current_result['sufficient_samples']:
+        return {'new':(), 'resolved':(), 'continuing':tuple(sorted(a))}
+    b=set(current_result['alerts'])
     return {'new':tuple(sorted(b-a)),'resolved':tuple(sorted(a-b)),'continuing':tuple(sorted(a&b))}
 
 def require_queue_healthy(report,policy=AlertPolicy(),*,require_samples=True):
@@ -80,7 +86,7 @@ def require_queue_healthy(report,policy=AlertPolicy(),*,require_samples=True):
     return row
 
 def inspect_queue_windows(db,windows,*,policy=AlertPolicy()):
-    if not isinstance(windows,(tuple,list)) or not 1<=len(windows)<=20 or len(set(windows))!=len(windows) or any(type(v) is not int or not 1<=v<=1440 for v in windows):raise ValueError('Invalid history windows')
+    if not isinstance(windows,(tuple,list)) or not 1<=len(windows)<=20 or any(type(v) is not int or not 1<=v<=1440 for v in windows) or len(set(windows))!=len(windows):raise ValueError('Invalid history windows')
     return {str(minutes):checked_alerts(history(db,minutes=minutes),policy) for minutes in windows}
 
 
