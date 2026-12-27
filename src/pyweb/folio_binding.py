@@ -3,19 +3,23 @@ from fastapi import HTTPException
 from .page_routes import discover_pages,page_router
 def bound_pages(root,*,authorize,bindings,context=None):
     pages={p.name:p for p in discover_pages(root)}
+    if not isinstance(bindings,dict):raise ValueError('Invalid binding registry')
+    if not callable(authorize) or context is not None and not callable(context):raise TypeError('Expected page callbacks')
     registry=dict(bindings)
     for name,mapping in registry.items():
         if name not in pages or not isinstance(mapping,dict):raise ValueError("Unknown page binding")
         import re
         params=set(re.findall(r"\{([^}]+)\}",pages[name].path))
         if set(mapping)-params or not all(callable(fn) for fn in mapping.values()):raise ValueError("Invalid resolver")
+    registry={name:dict(mapping) for name,mapping in registry.items()}
+    from .orm_tools import sync_call
     def values(request,page,params):
         resolved={}
         for key,fn in registry.get(page.name,{}).items():
-            result=fn(request,params[key])
+            result=sync_call(fn,request,params[key])
             if result is None:raise HTTPException(404,"Page unavailable",headers={"Cache-Control":"no-store"})
             resolved[key]=result
-        extra={} if context is None else dict(context(request,page,params.copy()))
+        extra={} if context is None else dict(sync_call(context,request,page,params.copy()))
         if "bound" in extra:raise ValueError("Reserved bound context")
         return {**extra,"bound":resolved}
     return page_router(root,authorize=authorize,context=values)
@@ -25,7 +29,7 @@ def positive_id(raw):
 
 def slug_parameter(raw):
     import re
-    if not isinstance(raw,str) or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*',raw) or len(raw)>120:raise HTTPException(404,'Page unavailable')
+    if not isinstance(raw,str) or len(raw)>120 or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*',raw):raise HTTPException(404,'Page unavailable')
     return raw
 
 def uuid_parameter(raw):
