@@ -309,3 +309,12 @@ def preview_loaded_changes(instance, names):
                       "current_known":len(history.added)==1,
                       "current":deepcopy(history.added[0]) if len(history.added)==1 else None}
     return result
+
+def loaded_state_report(instance, names):
+    """Describe selected column load and dirty states without fetching values."""
+    state=inspect(instance)
+    selected=_selected_columns(instance,names)
+    return {name: {"loaded": name not in state.unloaded,
+                   "expired": name in state.expired_attributes,
+                   "dirty": state.attrs[name].history.has_changes()}
+            for name in selected}
