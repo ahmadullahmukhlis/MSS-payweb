@@ -233,6 +233,23 @@ class AsyncQuery:
         if not self.session.in_transaction():raise RuntimeError("Active transaction required")
         return await self.session.run_sync(lambda session:Query(self.model,session,self.statement,include_deleted=self.include_deleted).bulk_update(values,allowed=allowed))
 
+    async def bulk_restore(self):
+        """Restore scoped deleted records within the caller's transaction."""
+        from sqlalchemy import update
+        from .database import Query
+        from .query_extensions import _mutation_predicate
+        if not issubclass(self.model,SoftDeletes):
+            raise ValueError("Soft-deletable model required")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        def restore(sync):
+            query=Query(self.model,sync,self.statement,include_deleted=True).only_trashed()
+            condition=_mutation_predicate(query)
+            result=sync.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+            sync.expire_all()
+            return result.rowcount
+        return await self.session.run_sync(restore)
+
     async def bulk_delete(self,*,force=False):
         from .database import Query
         if not self.session.in_transaction():raise RuntimeError("Active transaction required")
