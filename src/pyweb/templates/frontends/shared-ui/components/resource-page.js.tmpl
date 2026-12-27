@@ -12,7 +12,7 @@ class ResourcePage extends HTMLElement {
   const generation=++this.#generation;
   const active=()=>this.isConnected&&generation===this.#generation;
   if(!this.#config){this.replaceChildren(el('p','Configure a resource endpoint'));return;}
-  const {path,getToken}=this.#config;
+  const {path,getToken,allowCreate=true,allowEdit=true,allowDelete=true,tableConfig={}}=this.#config;
   let api,source,{schema,columns,updateSchema}=this.#config;
   try{
    api=createResource(path,{getToken});
@@ -37,15 +37,15 @@ class ResourcePage extends HTMLElement {
   form.schema=schema;dialog.append(formStatus,form);
   let editId=null,busy=false,editingRow=null;
   const open=row=>{
-   if(!active()||busy)return;
+   if(!active()||busy||(row==null?!allowCreate:!allowEdit))return;
    editingRow=row;editId=row?.id??null;form.schema=editId==null?schema:(updateSchema||schema);form.values=row||{};formStatus.textContent='';dialog.show();
   };
   const add=action('Add record',()=>open(null));
   const setBusy=value=>{busy=value;if(active()){add.disabled=value;form.setAttribute('aria-busy',String(value));form.submitting=value;}};
-  table.columns=columns;table.source=source;
+  table.config=tableConfig;table.columns=columns;table.source=source;
   table.rowActions=row=>{
    const box=el('div');
-   box.append(action('Edit',()=>open(row)),action('Delete',async()=>{
+   if(allowEdit)box.append(action('Edit',()=>open(row)));if(allowDelete)box.append(action('Delete',async()=>{
     if(!active()||busy)return;
     setBusy(true);
     try{
@@ -59,7 +59,7 @@ class ResourcePage extends HTMLElement {
    return box;
   };
   form.addEventListener('mss-submit',async event=>{
-   if(!active()||busy)return;
+   if(!active()||busy||(editId==null?!allowCreate:!allowEdit))return;
    const id=editId;setBusy(true);formStatus.textContent='Saving…';
    try{
     const payload={...event.detail};
@@ -82,7 +82,7 @@ class ResourcePage extends HTMLElement {
    }catch(error){if(active()){formStatus.textContent=error.message;form.showErrors(error.fields||{});}}
    finally{setBusy(false);}
   });
-  this.replaceChildren(add,status,table,dialog,confirm);
+  this.replaceChildren(...(allowCreate?[add]:[]),status,table,dialog,confirm);
  }
 }
 if(!customElements.get('mss-resource-page'))customElements.define('mss-resource-page',ResourcePage);
