@@ -112,6 +112,9 @@ def main(argv=None):
         if args.progress_by_group:
             selected = select_items(ledger, **filters)
             result["group_progress"] = progress_by_group({**ledger, "items": selected})
+        if args.require_complete:
+            baseline=summary(ledger,group=args.group,kind=args.kind,ids=args.id)
+            result["completion_gate"]={"criteria":baseline["criteria"],"remaining_acceptance":baseline["remaining_acceptance"]}
         if args.list:
             result["items"]=select_items(ledger, **filters)
         if args.repository:
@@ -119,6 +122,6 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result,indent=2))
-    return int(bool(result.get("evidence_issues")) or (args.require_complete and result["remaining_acceptance"]!=0))
+    return int(bool(result.get("evidence_issues")) or (args.require_complete and result["completion_gate"]["remaining_acceptance"]!=0))
 
 if __name__=="__main__":raise SystemExit(main())
