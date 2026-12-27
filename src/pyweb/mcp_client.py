@@ -107,6 +107,21 @@ class Tools:
                 raise ValueError("Invalid MCP input schema")
         return selected
 
+    async def inventory_fingerprint(self,*,required=None):
+        import hashlib
+        items=await self.verified_inventory(required=required)
+        encoded=canonical_cache_bytes(items,maximum=self.max_bytes)
+        return hashlib.sha256(encoded).hexdigest()
+
+    async def require_inventory_fingerprint(self,expected,*,required=None):
+        import hmac
+        if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):
+            raise ValueError("Invalid inventory fingerprint")
+        actual=await self.inventory_fingerprint(required=required)
+        if not hmac.compare_digest(actual,expected):
+            raise PermissionError("MCP inventory changed")
+        return actual
+
     async def call_checked(self,name,arguments,*,timeout=None,require_structured=False):
         """Reject reported tool errors and optionally require structured output."""
         if type(require_structured) is not bool:
