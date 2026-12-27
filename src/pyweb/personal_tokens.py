@@ -71,6 +71,23 @@ class PersonalTokens:
         except SelectionConflict:
             return False
 
+    def reduce_abilities(self,user,identity,abilities):
+        """Narrow a live credential without issuing or exposing its secret."""
+        uid=_owner(user)
+        if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):
+            raise ValueError("Invalid ID")
+        requested=_ability_set(abilities)
+        if not requested<=self.allowed or sync_call(self.authorize,user,"reduce",requested) is not True:
+            raise PermissionError("Ability reduction denied")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            token=s.scalar(select(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.expires>now))
+            if token is None:return False
+            granted=_stored_abilities(token.abilities,self.allowed)
+            if not requested<=granted:
+                raise PermissionError("Cannot expand token abilities")
+            return s.execute(update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.abilities==token.abilities,PersonalToken.expires>int(time.time())).values(abilities=json.dumps(sorted(requested)))).rowcount==1
+
     def require(self,*abilities):
         return self._guard(abilities,mode="all")
     def require_any(self,*abilities):
