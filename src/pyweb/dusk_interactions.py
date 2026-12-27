@@ -88,3 +88,18 @@ class Scope:
     def within(self,selector,callback):
         from .orm_tools import sync_call
         sync_call(callback,Scope(self.root.locator(selector),self.expect));return self
+
+    def double_click(self,selector):
+        self.root.locator(selector).dblclick();return self
+
+    def focus(self,selector):
+        self.root.locator(selector).focus();return self
+
+    def assert_enabled(self,selector):
+        self.expect(self.root.locator(selector)).to_be_enabled();return self
+
+    def assert_disabled(self,selector):
+        self.expect(self.root.locator(selector)).to_be_disabled();return self
+
+    def assert_checked(self,selector):
+        self.expect(self.root.locator(selector)).to_be_checked();return self
