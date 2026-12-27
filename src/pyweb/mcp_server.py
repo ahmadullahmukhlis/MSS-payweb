@@ -148,6 +148,13 @@ def compose_registrations(name,*plans):
             raise ValueError("Registry capacity exceeded")
     return registration_plan(name,**merged)
 
+def namespace_tools(plan,prefix):
+    """Rename tool identifiers for application-controlled namespace isolation."""
+    _name(prefix)
+    checked=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+    tools=[Tool(prefix+"_"+entry.name,entry.handler,entry.description) for entry in checked["tools"]]
+    return registration_plan(checked["name"],tools=tools,resources=checked["resources"],prompts=checked["prompts"])
+
 def create_server(name, *, tools=(), resources=(), prompts=()):
     plan=registration_plan(name,tools=tools,resources=resources,prompts=prompts)
     tools,resources,prompts=(plan[k] for k in ("tools","resources","prompts"))

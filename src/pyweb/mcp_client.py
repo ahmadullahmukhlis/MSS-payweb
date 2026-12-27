@@ -157,6 +157,44 @@ class Tools:
             raise ValueError("MCP input contract mismatch")
         return {f:properties[f] for f in fields}
 
+    def capacity_report(self):
+        return {"pending":self._pending,"max_pending":self._max_pending,
+                "available_admissions":max(0,self._max_pending-self._pending),
+                "max_argument_bytes":self.max_arguments,"max_result_bytes":self.max_bytes,
+                "call_timeout":self.call_timeout,"allowed_tools":tuple(sorted(self.allowed))}
+
+    def require_admission_capacity(self,count=1):
+        if type(count) is not int or not 1<=count<=self._max_pending:
+            raise ValueError("Invalid admission count")
+        if count>self._max_pending-self._pending:
+            raise OverflowError("Tool admission capacity unavailable")
+        return self.capacity_report()
+
+    async def call_authorized(self,name,arguments,*,authorize,context=None,timeout=None):
+        from inspect import isawaitable
+        if not callable(authorize):raise TypeError("Expected authorization policy")
+        if not isinstance(name,str) or name not in self.allowed:raise PermissionError("Tool not allowed")
+        if type(arguments) is not dict:raise ValueError("Invalid arguments")
+        raw=canonical_cache_bytes(arguments,maximum=self.max_arguments)
+        decision=authorize(context,name,json.loads(raw))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Tool execution denied")
+        return await self.call_checked(name,json.loads(raw),timeout=timeout)
+
+    async def call_pinned(self,name,arguments,*,fingerprint,timeout=None,require_structured=False):
+        """Check the selected tool contract before invoking it; no atomic remote guarantee."""
+        if not isinstance(name,str) or name not in self.allowed:
+            raise PermissionError("Tool not allowed")
+        if type(arguments) is not dict or type(require_structured) is not bool:
+            raise ValueError("Invalid invocation policy")
+        seconds=self.call_timeout if timeout is None else timeout
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=self.call_timeout:
+            raise ValueError("Invalid deadline")
+        snapshot=canonical_cache_bytes(arguments,maximum=self.max_arguments)
+        async with asyncio.timeout(seconds):
+            await self.require_inventory_fingerprint(fingerprint,required=[name])
+            return await self.call_checked(name,json.loads(snapshot),timeout=seconds,require_structured=require_structured)
+
     @property
     def pending(self):
         return self._pending

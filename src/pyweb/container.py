@@ -44,6 +44,10 @@ class Container:
         with self._lock:
             if any(k==key for k,_ in self._resolving.get()):
                 raise RuntimeError("Cannot replace an actively resolving dependency")
+            self._bindings.pop(key, None)
+            scope = self._active_scope()
+            if scope is not None:
+                scope.pop(key, None)
             self._instances[key] = value
 
     def instance_if(self,key,value):

@@ -210,3 +210,68 @@ def timing_policy_verify(policy,digest):
 def timing_checked_response(response,metrics,policy):
     timing_slo_require(metrics,policy)
     return timed_response(response,timing_metrics_from_mapping(metrics))
+
+from contextvars import ContextVar
+from contextlib import contextmanager,asynccontextmanager
+_timing_scope=ContextVar("pyweb_timing_scope",default=None)
+
+class RequestTimings:
+    def __init__(self,*,maximum=100):
+        if type(maximum) is not int or not 1<=maximum<=100:raise ValueError("Invalid timing capacity")
+        self.maximum=maximum
+        self._metrics={}
+        self._closed=False
+    def add(self,name,duration):
+        if self._closed:raise RuntimeError("Timing scope closed")
+        timing_metric(name,duration)
+        if name in self._metrics or len(self._metrics)>=self.maximum:raise ValueError("Duplicate metric or capacity exceeded")
+        self._metrics[name]=duration
+    def snapshot(self):
+        return dict(self._metrics)
+    def close(self):
+        self._closed=True
+
+def current_timings():
+    collector=_timing_scope.get()
+    if collector is None or collector._closed:raise RuntimeError("No active timing scope")
+    return collector
+
+@contextmanager
+def request_timing_scope(*,maximum=100):
+    collector=RequestTimings(maximum=maximum)
+    token=_timing_scope.set(collector)
+    try:yield collector
+    finally:
+        collector.close()
+        _timing_scope.reset(token)
+
+def record_timing(name,duration):
+    current_timings().add(name,duration)
+
+@contextmanager
+def measure_timing(name,*,clock=perf_counter):
+    collector=current_timings()
+    timing_metric(name,0)
+    start=clock()
+    try:yield
+    finally:collector.add(name,elapsed_ms(start,clock()))
+
+@asynccontextmanager
+async def measure_async_timing(name,*,clock=perf_counter):
+    with measure_timing(name,clock=clock):yield
+
+class RequestTimingCollectorMiddleware:
+    def __init__(self,app,*,maximum=100,enabled=True):
+        if not callable(app) or type(enabled) is not bool:raise ValueError("Invalid timing policy")
+        RequestTimings(maximum=maximum)
+        self.app,self.maximum,self.enabled=app,maximum,enabled
+    async def __call__(self,scope,receive,send):
+        if not self.enabled or scope.get("type")!="http":return await self.app(scope,receive,send)
+        with request_timing_scope(maximum=self.maximum) as collector:
+            async def wrapped(message):
+                await send(timing_message(message,collector.snapshot()))
+            return await self.app(scope,receive,wrapped)
+
+def install_request_timing_collector(app,**options):
+    app.add_middleware(RequestTimingCollectorMiddleware,**options)
+    return app
