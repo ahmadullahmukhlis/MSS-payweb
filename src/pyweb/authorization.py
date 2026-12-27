@@ -172,6 +172,17 @@ class Authorization:
             return user
         return dependency
 
+    def require_access(self,auth,*,roles,permissions):
+        if not isinstance(roles,(list,tuple)) or not isinstance(permissions,(list,tuple)) or not 1<=len(roles)<=100 or not 1<=len(permissions)<=100:raise ValueError("Invalid access policy")
+        r=tuple(map(_name,roles));p=tuple(map(_name,permissions))
+        if len(set(r))!=len(r) or len(set(p))!=len(p):raise ValueError("Duplicate access policy")
+        def dependency(user=Depends(auth.current_user)):
+            report=self.user_access_report(user["id"])
+            if not set(r)<=set(report["roles"]) or not set(p)<=set(report["permissions"]):
+                raise HTTPException(403,"Forbidden")
+            return user
+        return dependency
+
     def create_roles(self,names):
         if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100:
             raise ValueError("Invalid role selection")
