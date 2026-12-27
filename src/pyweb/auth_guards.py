@@ -210,6 +210,27 @@ class AuthManager:
             return principal_project(first,fields)
         return dependency
 
+    def require_attributes(self,expected,*names):
+        if not isinstance(expected,dict) or not 1<=len(expected)<=64:
+            raise ValueError("Invalid attribute policy")
+        fields=principal_field_policy(list(expected))
+        # Scalar-only policy avoids ambiguous nested equality and mutable policy values.
+        import math
+        if any(type(v) not in (str,int,float,bool,type(None)) or (type(v) is float and not math.isfinite(v)) for v in expected.values()):
+            raise ValueError("Expected scalar attribute values")
+        policy=dict(expected)
+        resolve=self.require_principal(*names)
+        def dependency(request:Request):
+            principal=resolve(request)
+            for key in fields:
+                if key not in principal.attributes:
+                    raise HTTPException(403,"Forbidden")
+                actual=principal.attributes[key]
+                if type(actual) is not type(policy[key]) or actual!=policy[key]:
+                    raise HTTPException(403,"Forbidden")
+            return principal
+        return dependency
+
     def checked_guest(self,*names):
         selected=self.require_names(*names)
         def dependency(request:Request):
