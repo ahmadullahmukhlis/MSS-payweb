@@ -6,6 +6,7 @@ from .page_routes import discover_pages, page_router
 def policy_page_router(root, *, authorize, context=None, policies=None, shared_dependencies=()):
     if not isinstance(shared_dependencies, (tuple, list)) or len(shared_dependencies) > 16 or not all(callable(cb) for cb in shared_dependencies):
         raise ValueError('Invalid shared page dependencies')
+    if len({id(cb) for cb in shared_dependencies})!=len(shared_dependencies):raise ValueError('Duplicate shared dependency')
     shared = [Depends(cb) for cb in shared_dependencies]
     policies = {} if policies is None else policies
     if not isinstance(policies, Mapping):
@@ -18,7 +19,7 @@ def policy_page_router(root, *, authorize, context=None, policies=None, shared_d
     for name, callbacks in policies.items():
         if not isinstance(callbacks, (list, tuple)) or len(callbacks) > 16 or not all(callable(cb) for cb in callbacks):
             raise ValueError("Invalid page dependencies")
-        checked[name] = [Depends(cb) for cb in callbacks]
+        checked[name] = [Depends(cb) for cb in page_policy_callbacks(callbacks)]
     # Preserve the existing route discovery, rendering and page access policy.
     original = page_router(root, authorize=authorize, context=context)
     from fastapi import APIRouter
@@ -37,6 +38,7 @@ def page_policy_catalog(root):
 def page_policy_callbacks(callbacks):
     if not isinstance(callbacks,(tuple,list)) or len(callbacks)>16 or any(not callable(cb) for cb in callbacks):
         raise ValueError("Invalid page dependencies")
+    if len({id(cb) for cb in callbacks})!=len(callbacks):raise ValueError('Duplicate page dependency')
     return tuple(callbacks)
 
 def page_policy_registry(root,policies):
@@ -52,7 +54,7 @@ def page_policy_uncovered(root,policies):
 def page_policy_require(root,policies,*,public=()):
     rows=page_policy_registry(root,policies)
     names=page_policy_catalog(root)
-    if not isinstance(public,(tuple,list)) or len(set(public))!=len(public) or not set(public)<=names.keys():
+    if not isinstance(public,(tuple,list)) or any(not isinstance(name,str) for name in public) or len(set(public))!=len(public) or not set(public)<=names.keys():
         raise ValueError("Invalid public page selection")
     uncovered=set(page_policy_uncovered(root,rows))-set(public)
     if uncovered: raise ValueError("Page policy coverage incomplete")
@@ -67,7 +69,7 @@ def page_policy_merge(root,*policies):
     return result
 
 def page_policy_prefix(root,prefix,callbacks):
-    if not isinstance(prefix,str) or not prefix.startswith("/") or "//" in prefix or any(v in (".","..") for v in prefix.split("/")):
+    if not isinstance(prefix,str) or not prefix.startswith("/") or len(prefix)>512 or any(ord(c)<32 or ord(c)==127 for c in prefix) or "//" in prefix or any(v in (".","..") for v in prefix.split("/")):
         raise ValueError("Invalid page prefix")
     callbacks=page_policy_callbacks(callbacks);prefix=prefix.rstrip("/")
     return {name:callbacks for name,path in page_policy_catalog(root).items() if path==prefix or path.startswith(prefix+"/")}
