@@ -31,6 +31,19 @@ class OpenAICompatible:
     def _post(self,path,data):
         r=self.client.post(self.base+path,json=data,headers={'Authorization':'Bearer '+self.key},follow_redirects=False); r.raise_for_status(); return r.json()
     def complete(self,messages):
+        if not isinstance(messages,list) or not 1<=len(messages)<=256:
+            raise ValueError("Invalid completion message count")
+        total=0
+        for message in messages:
+            if not isinstance(message,dict) or set(message)!={"role","content"}:
+                raise ValueError("Invalid completion message fields")
+            if message["role"] not in ("system","user","assistant","developer"):
+                raise ValueError("Invalid completion message role")
+            if not isinstance(message["content"],str):
+                raise ValueError("Invalid completion message content")
+            total+=len(message["content"].encode("utf-8"))
+            if total>1048576:
+                raise ValueError("Completion message budget exceeded")
         result=self._post('/chat/completions',{'model':self.model,'messages':messages})
         try:content=result['choices'][0]['message']['content']
         except (TypeError,KeyError,IndexError):raise ValueError("Invalid completion response") from None
