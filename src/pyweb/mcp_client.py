@@ -145,6 +145,17 @@ class Tools:
         projected={f:data[f] for f in fields}
         return json.loads(canonical_cache_bytes(projected,maximum=self.max_bytes))
 
+    async def call_authorized(self,name,arguments,*,authorize,context=None,timeout=None):
+        from inspect import isawaitable
+        if not callable(authorize):raise TypeError("Expected authorization policy")
+        if not isinstance(name,str) or name not in self.allowed:raise PermissionError("Tool not allowed")
+        if type(arguments) is not dict:raise ValueError("Invalid arguments")
+        raw=canonical_cache_bytes(arguments,maximum=self.max_arguments)
+        decision=authorize(context,name,json.loads(raw))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Tool execution denied")
+        return await self.call_checked(name,json.loads(raw),timeout=timeout)
+
     @property
     def pending(self):
         return self._pending
