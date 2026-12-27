@@ -78,5 +78,23 @@ class PersonalTokens:
                 if changed!=1:raise HTTPException(401,"Invalid token")
                 return principal
         return dependency
+    def inventory(self,user):
+        from sqlalchemy import func,case
+        uid=_owner(user)
+        if sync_call(self.authorize,user,"list",frozenset()) is not True:
+            raise PermissionError("Listing denied")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            total,active,unused=s.execute(select(func.count(),func.coalesce(func.sum(case((PersonalToken.expires>now,1),else_=0)),0),func.coalesce(func.sum(case((PersonalToken.last_used.is_(None),1),else_=0)),0)).select_from(PersonalToken).where(PersonalToken.owner==uid)).one()
+        return {"total":total,"active":active,"expired":total-active,"unused":unused}
+
+    def prune_batch(self,*,limit=500):
+        if type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError("Invalid prune limit")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            ids=select(PersonalToken.id).where(PersonalToken.expires<=now).order_by(PersonalToken.expires,PersonalToken.id).limit(limit)
+            return s.execute(delete(PersonalToken).where(PersonalToken.id.in_(ids),PersonalToken.expires<=now)).rowcount
+
     def prune(self):
         with self.db.transaction() as s:return s.execute(delete(PersonalToken).where(PersonalToken.expires<=int(time.time()))).rowcount
