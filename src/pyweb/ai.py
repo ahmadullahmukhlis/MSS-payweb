@@ -61,6 +61,40 @@ class OpenAICompatible:
             if any(type(v) not in (int,float) or not math.isfinite(v) for v in vector):raise ValueError("Invalid embedding response")
         except OverflowError:raise ValueError("Invalid embedding response") from None
         return vector
+    def embed_many(self,texts):
+        if not self.embedding_model:
+            raise ValueError("Configure an embedding model")
+        if not isinstance(texts,(list,tuple)) or not 1<=len(texts)<=100:
+            raise ValueError("Invalid embedding batch")
+        if any(not isinstance(t,str) or not t.strip() for t in texts):
+            raise ValueError("Invalid embedding input")
+        if sum(len(t.encode("utf-8")) for t in texts)>1048576:
+            raise ValueError("Embedding batch exceeds byte budget")
+        result=self._post("/embeddings",{"model":self.embedding_model,"input":list(texts)})
+        rows=result.get("data") if isinstance(result,dict) else None
+        if not isinstance(rows,list) or len(rows)!=len(texts):
+            raise ValueError("Invalid embedding response")
+        ordered={}
+        dimensions=None
+        for row in rows:
+            if not isinstance(row,dict):
+                raise ValueError("Invalid embedding response")
+            i,vector=row.get("index"),row.get("embedding")
+            if type(i) is not int or not 0<=i<len(texts) or i in ordered:
+                raise ValueError("Invalid embedding index")
+            if not isinstance(vector,list) or not 1<=len(vector)<=65536:
+                raise ValueError("Invalid embedding response")
+            try:
+                if any(type(v) not in (int,float) or not math.isfinite(v) for v in vector):
+                    raise ValueError("Invalid embedding response")
+            except OverflowError:
+                raise ValueError("Invalid embedding response") from None
+            if dimensions is not None and len(vector)!=dimensions:
+                raise ValueError("Inconsistent embedding dimensions")
+            dimensions=len(vector)
+            ordered[i]=vector
+        return [ordered[i] for i in range(len(texts))]
+
     def close(self):
         if self._owned_client:self.client.close()
     def __enter__(self):return self
