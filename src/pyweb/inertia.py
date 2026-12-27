@@ -14,7 +14,7 @@ from jinja2 import Environment, select_autoescape
 SAFE={'Vary':'X-Inertia','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}
 KEY=re.compile(r'[A-Za-z_][A-Za-z0-9_-]{0,79}\Z')
 RESERVED={'__proto__','constructor','prototype'}
-CONTROL_HEADERS=('x-inertia','x-inertia-version','x-inertia-partial-component',
+CONTROL_HEADERS=('x-inertia','x-inertia-version','x-inertia-error-bag','x-inertia-partial-component',
                  'x-inertia-partial-data','x-inertia-partial-except','x-inertia-reset',
                  'x-inertia-except-once-props','x-inertia-infinite-scroll-merge-intent')
 
@@ -83,7 +83,7 @@ class Inertia:
 
     def location(self,request,target):
         target=local_url(target)
-        if request.headers.get('X-Inertia')=='true':return Response(status_code=409,headers={**SAFE,'X-Inertia-Location':target})
+        if self.is_inertia_request(request):return Response(status_code=409,headers={**SAFE,'X-Inertia-Location':target})
         return self.redirect(request,target)
 
     def render(self,request,component,props=None,*,errors=None,clear_history=False,encrypt_history=None,status_code=200):
@@ -97,6 +97,8 @@ class Inertia:
             if len(values)>1 or any(len(value)>8192 or any(ord(c)<32 or ord(c)==127 for c in value) for value in values):
                 return Response(status_code=400,headers=SAFE)
         inertia=request.headers.get('X-Inertia')=='true'
+        if inertia and request.headers.get('X-Inertia-Infinite-Scroll-Merge-Intent') not in (None,'append','prepend'):
+            return Response(status_code=400,headers=SAFE)
         if inertia and request.method=='GET' and request.headers.get('X-Inertia-Version') not in (None,self.version):return self.location(request,url)
         partial=inertia and request.headers.get('X-Inertia-Partial-Component')==component
         try:
@@ -193,9 +195,10 @@ class Inertia:
         return not values or values==[self.version]
 
     def partial_selection(self,request,component):
+        if not isinstance(component,str) or not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*',component) or len(component)>200:raise ValueError('Invalid page component')
         if not self.is_inertia_request(request) or request.headers.getlist('x-inertia-partial-component')!=[component]:return None
         headers=('x-inertia-partial-data','x-inertia-partial-except','x-inertia-reset')
-        if any(len(request.headers.getlist(h))>1 for h in headers):raise ValueError('Ambiguous selection')
+        if any(len(request.headers.getlist(h))>1 or any(len(v)>8192 or any(ord(c)<32 or ord(c)==127 for c in v) for v in request.headers.getlist(h)) for h in headers):raise ValueError('Ambiguous or invalid selection')
         return {h:tuple(sorted(_keys(request,h))) for h in headers}
 
     def render_validation(self,request,component,errors,props=None):
