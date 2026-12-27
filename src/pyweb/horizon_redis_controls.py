@@ -27,7 +27,9 @@ class Purge(Recovery):
     older_than:int=Field(default=86400,ge=0,le=365*86400)
 
 
-def redis_controls_router(queues,current_user,authorize):
+def redis_controls_router(queues,current_user,authorize,*,max_recovery=1000,max_purge=1000,max_retry_delay=365*86400,min_retention=0):
+    for value,low,high in ((max_recovery,1,1000),(max_purge,1,1000),(max_retry_delay,0,365*86400),(min_retention,0,365*86400)):
+        if type(value) is not int or not low<=value<=high:raise ValueError('Invalid control policy')
     registry=_registry(queues)
     if not callable(current_user) or not callable(authorize):raise TypeError("Authorization required")
     router=APIRouter(prefix="/horizon/redis")
@@ -37,8 +39,11 @@ def redis_controls_router(queues,current_user,authorize):
             if data.confirmed is not True:raise PermissionError("Confirmation required")
             if user is None or name not in registry or sync_call(authorize,user,action,name,identity) is not True:
                 raise PermissionError("Control denied")
+            if action=='recover' and data.limit>max_recovery or action=='purge' and (data.limit>max_purge or data.older_than<min_retention) or action=='retry' and data.delay>max_retry_delay:
+                raise ValueError('Control exceeds configured policy')
             result=callback(registry[name])
             return result
+        except ValueError:raise HTTPException(422,'Invalid control options',headers=HEADERS) from None
         except PermissionError:raise HTTPException(403,"Control denied",headers=HEADERS) from None
         except Exception:raise HTTPException(503,"Redis control outcome uncertain",headers=HEADERS) from None
 
