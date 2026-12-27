@@ -19,7 +19,7 @@ export function invitationView(token,user,getToken,onAccepted,onCancel){
  if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid invitation token');
  if(!user||typeof user.email!=='string'||!user.email||user.email.length>254||typeof getToken!=='function'||typeof onAccepted!=='function'||typeof onCancel!=='function')throw Error('Invalid invitation context');
  const host=el('section');host.className='mss-settings-card mss-team-invitation';
- const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');
+ const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');status.setAttribute('aria-atomic','true');
  let busy=false;
  const initial=getToken();
  const cancel=action('Discard invitation',()=>{if(!busy){token='';cancel.disabled=true;accept.disabled=true;onCancel();}});
