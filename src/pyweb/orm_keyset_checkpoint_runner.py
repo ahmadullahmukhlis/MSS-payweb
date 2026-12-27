@@ -208,7 +208,9 @@ def checkpoint_page_complete(result,*,size,max_pages):
 async def checkpoint_async_page(session,model,handler,load,save,*,size=100,predicates=()):
     """Process and checkpoint a page inside the caller's active AsyncSession transaction."""
     from sqlalchemy.ext.asyncio import AsyncSession
-    from sqlalchemy import select
+    from .orm_async_query import AsyncQuery
+    from .database_async_session import async_savepoint_scope
+    from itertools import islice
     from inspect import isawaitable
     if not isinstance(session,AsyncSession) or not session.in_transaction():
         raise RuntimeError("Active AsyncSession transaction required")
@@ -218,14 +220,17 @@ async def checkpoint_async_page(session,model,handler,load,save,*,size=100,predi
     async def invoke(fn,*args):
         value=fn(*args)
         return await value if isawaitable(value) else value
+    if isinstance(predicates,(str,bytes)):raise ValueError("Invalid predicates")
+    predicates=tuple(islice(predicates,101))
+    if len(predicates)>100:raise ValueError("Too many predicates")
     attr=getattr(model,checkpoint_primary_key(model))
     after=await invoke(load,session)
-    stmt=select(model).where(*predicates).order_by(attr.asc()).limit(size)
+    stmt=AsyncQuery(model,session).where(*predicates)._scoped().order_by(attr.asc()).limit(size)
     if after is not None:stmt=stmt.where(attr>after)
     rows=tuple((await session.scalars(stmt)).all())
     if not rows:return CheckpointResult(0,0,after)
-    key=checkpoint_page_key(model,rows,after)
-    async with session.begin_nested():
+    key=checkpoint_page_validate(model,rows,after,size=size)
+    async with async_savepoint_scope(session):
         await invoke(handler,session,rows)
         if await invoke(save,session,after,key) is not True:
             raise RuntimeError("Checkpoint conflict")
