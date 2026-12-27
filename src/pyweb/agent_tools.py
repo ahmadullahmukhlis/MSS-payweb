@@ -216,6 +216,16 @@ class Agent:
             raise PermissionError("Agent execution denied")
         return self.restricted(selected).run(question,context=context,observer=observer)
 
+    def invoke_typed(self,name,arguments,*,context=None):
+        """Invoke a registered typed tool without contacting a language model."""
+        self.require_typed_tools([name])
+        if not isinstance(arguments,dict):raise ValueError("Invalid arguments")
+        if _size(_json(arguments))>self.max_context_bytes:raise ValueError("Argument budget exceeded")
+        output=self.tools[name].invoke(arguments,context)
+        encoded=_json(output)
+        if _size(encoded)>self.max_tool_bytes:raise ValueError("Tool output budget exceeded")
+        return json.loads(encoded)
+
     def capability_report(self):
         sizes=self.schema_sizes()
         return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}
