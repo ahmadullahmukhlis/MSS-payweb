@@ -19,8 +19,12 @@ def audit_sources(ledger,root):
         references=tuple(dict.fromkeys(REFERENCE.findall(item["evidence"])))
         missing=[]
         for ref in references:
-            path=(root/ref).resolve()
-            if not path.is_relative_to(root) or not path.is_file():
+            try:
+                path=(root/ref).resolve(strict=True)
+                present=path.is_relative_to(root) and path.is_file()
+            except (OSError,RuntimeError,ValueError):
+                present=False
+            if not present:
                 missing.append(ref)
         rows.append({"id":item["id"],"references":list(references),"missing":missing,
                      "state":"missing" if missing else "present" if references else "not-explicit"})
