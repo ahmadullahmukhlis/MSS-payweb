@@ -894,7 +894,16 @@ class Gate:
 
 
 class RateLimiter:
-    def __init__(self,limit,seconds,max_keys=10000): self.limit=limit; self.seconds=seconds; self.max_keys=max_keys; self.hits={}; self.lock=threading.Lock()
+    def __init__(self,limit,seconds,max_keys=10000):
+        import math
+        if type(limit) is not int or limit < 1:
+            raise ValueError("Invalid permit limit")
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Invalid rate limit window")
+        if type(max_keys) is not int or max_keys < 1:
+            raise ValueError("Invalid key capacity")
+        self.limit=limit; self.seconds=seconds; self.max_keys=max_keys
+        self.hits={}; self.lock=threading.Lock()
     def clear(self,key):
         """Remove a trusted caller's rate-limit history for one key."""
         with self.lock:
