@@ -191,7 +191,7 @@ class AsyncQuery:
     async def distinct_values(self,name,*,maximum=1000):
         from .database_async_session import async_pluck
         self._require_unwindowed()
-        key=column(self.model,name)
+        key=self._visible_column(name)
         stmt=self._scoped().with_only_columns(key,maintain_column_froms=True).order_by(None).distinct().order_by(key)
         return await async_pluck(self.session,stmt,limit=maximum)
 
