@@ -9,7 +9,13 @@ BASE = template_files('application')
 
 
 def write(root, name, content):
-    path = root / name
+    root = Path(root).resolve()
+    relative = Path(name)
+    if relative.is_absolute() or '..' in relative.parts or not relative.parts:
+        raise ValueError('Invalid starter output path')
+    path = root / relative
+    if not path.resolve().is_relative_to(root):
+        raise ValueError('Starter output escapes destination')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding='utf-8')
 
@@ -27,7 +33,7 @@ def frontend(root, kind, install=False):
             write(root, name, content)
         return
     target = root / 'frontend'
-    if target.exists():
+    if target.exists() or target.is_symlink():
         raise ValueError('frontend already exists')
     for name, content in template_files('frontends', kind).items():
         if '__MSS_LOGO_DATA__' in content:
@@ -44,7 +50,7 @@ def frontend(root, kind, install=False):
 
 
 def new_project(name, kind='html', install=False):
-    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', name):
+    if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', name):
         raise ValueError('Invalid project name')
     if kind not in FRONTENDS:
         raise ValueError('Unknown frontend')
