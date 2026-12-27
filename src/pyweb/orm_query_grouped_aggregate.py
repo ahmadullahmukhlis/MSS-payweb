@@ -74,3 +74,25 @@ def aggregate_metric_select(rows,metric,*,descending=True,maximum=10):
 def aggregate_metric_changes(previous,current,groups,metric):
     a,b=(aggregate_metric_index(rows,groups) for rows in (previous,current))
     return {k:b[k][metric]-a[k][metric] for k in a.keys()&b.keys() if a[k][metric] is not None and b[k][metric] is not None}
+
+
+def aggregate_metric_page(query,groups,metrics,*,order_metric,descending=True,page=1,per_page=50):
+    """Page grouped metrics, retaining the original scoped query."""
+    from sqlalchemy import case
+    if type(descending) is not bool or type(page) is not int or page<1 or type(per_page) is not int or not 1<=per_page<=1000:
+        raise ValueError("Invalid page")
+    offset=(page-1)*per_page
+    if offset>1000000:raise ValueError("Offset budget exceeded")
+    groups,metrics=aggregate_metric_specs(query.model,groups,metrics)
+    if order_metric not in metrics:raise ValueError("Unknown metric")
+    base=aggregate_metric_statement(query,groups,metrics).subquery()
+    value=base.c[order_metric]
+    ordering=[case((value.is_(None),1),else_=0),value.desc() if descending else value.asc()]
+    for name in groups:
+        col=base.c[name]
+        ordering.extend([case((col.is_(None),1),else_=0),col.asc()])
+    total=query.session.scalar(select(func.count()).select_from(base))
+    result=query.session.execute(select(base).order_by(*ordering).offset(offset).limit(per_page)).mappings()
+    try:rows=tuple(dict(row) for row in result)
+    finally:result.close()
+    return {"data":rows,"total":total,"page":page,"per_page":per_page,"has_more":offset+len(rows)<total}
