@@ -551,6 +551,17 @@ class RequestInput:
 
 
 
+    def select_pointers(self, pointers, *, maximum=100):
+        """Project exact JSON Pointer paths into an isolated mapping."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid projection budget")
+        if not isinstance(pointers, (list, tuple)) or len(pointers)>maximum or any(
+                not isinstance(p,str) for p in pointers) or len(set(pointers)) != len(pointers):
+            raise ValueError("Invalid pointer selection")
+        return {pointer:self.json_pointer(pointer) for pointer in pointers}
+
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
