@@ -121,3 +121,21 @@ class AttributeCasts:
         if original.keys()!=encoded.keys() or any(type(original[k]) is not type(encoded[k]) or original[k]!=encoded[k] for k in original):
             raise ValueError("Attribute cast round trip mismatch")
         return decoded
+
+
+async def decode_authorized_attributes(casts,attributes,*,actor,authorize,required=()):
+    """Authorize a frozen external attribute inventory before synchronous casting."""
+    from copy import deepcopy
+    from inspect import isawaitable
+    if not isinstance(casts,AttributeCasts) or not isinstance(attributes,Mapping) or len(attributes)>1000:
+        raise ValueError("Invalid attribute inventory")
+    rows=deepcopy(dict(attributes))
+    if not isinstance(required,(list,tuple)) or len(required)>1000 or not set(required)<=rows.keys() or not rows.keys()<=set(casts.inbound.fields()):
+        raise ValueError("Invalid cast fields")
+    required=tuple(required)
+    if actor is None or not callable(authorize):raise PermissionError("Attribute denied")
+    for key in rows:
+        decision=authorize(actor,key,deepcopy(rows[key]))
+        if isawaitable(decision):decision=await decision
+        if decision is not True:raise PermissionError("Attribute denied")
+    return casts.decode(rows,required=required)
