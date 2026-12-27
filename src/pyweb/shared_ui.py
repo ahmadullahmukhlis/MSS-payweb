@@ -33,19 +33,32 @@ def angular_public_assets(data):
     return changed
 
 def install_shared_ui(target, kind):
-    target = Path(target)
+    target = Path(target).resolve()
     files = template_files('frontends', 'shared-ui')
     public = target / 'public'
-    public.mkdir(exist_ok=True)
+    if not public.resolve().is_relative_to(target):
+        raise ValueError('Public directory escapes frontend')
     logo_data = files.pop('mss-reference-logo.b64')
+    logo = base64.b64decode(''.join(logo_data.split()), validate=True)
+    if not logo.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise ValueError('Invalid MSS logo')
+    for name in (*files, 'mss-logo.png'):
+        if not (public / name).resolve().is_relative_to(public.resolve()):
+            raise ValueError('Shared UI asset escapes public directory')
+    config = None
+    changed = False
+    if kind == 'angular':
+        import json
+        config = target / 'angular.json'
+        if not config.resolve().is_relative_to(target):
+            raise ValueError('Angular configuration escapes frontend')
+        data = json.loads(config.read_text(encoding='utf-8'))
+        changed = angular_public_assets(data)
+    public.mkdir(exist_ok=True)
     for name, content in files.items():
         destination = public / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(content, encoding='utf-8')
-    (public / 'mss-logo.png').write_bytes(base64.b64decode(logo_data))
-    if kind == 'angular':
-        import json
-        config = target / 'angular.json'
-        data = json.loads(config.read_text())
-        if angular_public_assets(data):
-            config.write_text(json.dumps(data, indent=2) + '\n')
+    (public / 'mss-logo.png').write_bytes(logo)
+    if changed:
+        config.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
