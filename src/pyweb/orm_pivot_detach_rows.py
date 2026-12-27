@@ -34,6 +34,8 @@ def detachment_atomic(connection,table,parent_column,related_column,parent_id,id
     if not connection.in_transaction():raise RuntimeError("Active transaction required")
     p,k=detachment_columns(table,parent_column,related_column,parent_id)
     ids=detachment_selection(ids)
+    if connection.dialect.name=="sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN")
     with connection.begin_nested():
         n=connection.execute(delete(table).where(p==parent_id,k.in_(ids))).rowcount if ids else 0
         if n!=len(ids):raise LookupError("Pivot selection changed")
@@ -80,6 +82,10 @@ async def detachment_async_authorized(connection,table,parent_column,related_col
         decision=authorize(actor,parent_id,key)
         if isawaitable(decision):decision=await decision
         if decision is not True:raise PermissionError("Detachment denied")
+    if connection.dialect.name=="sqlite":
+        def ensure_outer(sync):
+            if not sync.connection.driver_connection.in_transaction:sync.exec_driver_sql("BEGIN")
+        await connection.run_sync(ensure_outer)
     async with connection.begin_nested():
         count=(await connection.execute(delete(table).where(p==parent_id,k.in_(ids)))).rowcount if ids else 0
         if count!=len(ids):raise LookupError("Pivot selection changed")
