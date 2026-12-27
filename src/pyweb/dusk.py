@@ -58,6 +58,26 @@ class Browser:
     def assert_text_contains(self,selector,text):
         if not isinstance(text,str):raise TypeError('Expected text')
         self.expect(self.page.locator(selector)).to_contain_text(text);return self
+ 
+    def check(self, selector):
+        self.page.locator(selector).check()
+        return self
+
+    def uncheck(self, selector):
+        self.page.locator(selector).uncheck()
+        return self
+
+    def press(self, selector, key):
+        self.page.locator(selector).press(key)
+        return self
+
+    def hover(self, selector):
+        self.page.locator(selector).hover()
+        return self
+
+    def assert_hidden(self, selector):
+        self.expect(self.page.locator(selector)).to_be_hidden()
+        return self
 
 @contextmanager
 def browser_session(base_url, *, headless=True, timeout_ms=10000):
