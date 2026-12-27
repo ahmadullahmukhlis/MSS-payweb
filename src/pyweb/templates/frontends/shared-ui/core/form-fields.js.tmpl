@@ -9,13 +9,15 @@ export function fileField(input,field,initial){
  if(profile){input.accept='image/png,image/jpeg,image/webp';input.multiple=false;}
  const existing=()=>field.privateUpload&&Array.isArray(initial)?initial.filter(r=>r&&typeof r.key==='string'&&typeof r.signature==='string'):[];
  let retained=existing();let disabled=false;
- const clear=button('Remove files',()=>{input.value='';retained=[];error='';draw();notify(input);});
- const limit=Number(field.maxBytes)||10*1024*1024;
- const allowed=file=>!input.accept||input.accept.split(',').some(raw=>{const rule=raw.trim().toLowerCase();return rule.startsWith('.')?file.name.toLowerCase().endsWith(rule):rule.endsWith('/*')?file.type.startsWith(rule.slice(0,-1)):file.type===rule;});
+ const clear=button('Remove files',()=>{if(disabled||input.disabled)return;input.value='';retained=[];error='';draw();notify(input);});
+ const limit=field.maxBytes??10*1024*1024;
+ const maxFiles=field.maxFiles??(input.multiple?20:1);
+ if(!Number.isSafeInteger(limit)||limit<1||!Number.isSafeInteger(maxFiles)||maxFiles<1||maxFiles>100)throw Error('Invalid upload limits');
+ const allowed=file=>!input.accept||input.accept.split(',').some(raw=>{const rule=raw.trim().toLowerCase();return rule.startsWith('.')?file.name.toLowerCase().endsWith(rule):rule.endsWith('/*')?file.type.toLowerCase().startsWith(rule.slice(0,-1)):file.type.toLowerCase()===rule;});
  let error='';
  function draw(){
   list.replaceChildren();const files=Array.from(input.files||[]);
-  const invalid=files.find(f=>f.size>limit||!allowed(f));const tooMany=retained.length+files.length>(Number(field.maxFiles)|| (input.multiple?20:1));
+  const invalid=files.find(f=>f.size>limit||!allowed(f));const tooMany=retained.length+files.length>maxFiles;
   input.required=!!field.required&&!retained.length;input.setCustomValidity(error||(tooMany?'Too many files.':invalid?'File type or size is not permitted.':''));
   status.textContent=input.validationMessage&&input.validity.customError?input.validationMessage:files.length+' file(s) selected';
   clear.hidden=!files.length&&!retained.length;
@@ -29,7 +31,7 @@ export function fileField(input,field,initial){
  root.addEventListener('dragleave',()=>root.classList.remove('dfb-drag-over'));
  root.addEventListener('drop',e=>{e.preventDefault();root.classList.remove('dfb-drag-over');if(input.disabled)return;
   const files=Array.from(e.dataTransfer?.files||[]);if(!files.length)return;
-  if((!input.multiple&&files.length>1)||files.some(f=>!allowed(f)||f.size>limit)){error='File type, size or count is not permitted.';draw();return;}
+  if((!input.multiple&&files.length>1)||(profile?0:retained.length)+files.length>maxFiles||files.some(f=>!allowed(f)||f.size>limit)){error='File type, size or count is not permitted.';draw();return;}
   const transfer=new DataTransfer();for(const file of files)transfer.items.add(file);input.files=transfer.files;notify(input);
  });
  queueMicrotask(()=>input.form?.addEventListener('reset',()=>queueMicrotask(()=>{error='';retained=existing();draw();notify(input);})));
