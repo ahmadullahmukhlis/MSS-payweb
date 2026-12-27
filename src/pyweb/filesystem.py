@@ -634,3 +634,13 @@ class Storage:
                 total += len(chunk)
                 tail = combined[-(len(needle)-1):] if len(needle) > 1 else b""
         return -1
+
+    def transform_json(self, name, callback, *, max_bytes=1048576):
+        """Read, transform, and atomically publish JSON; coordinate concurrent writers externally."""
+        from .orm_tools import sync_call
+        if not callable(callback) or type(max_bytes) is not int or not 1<=max_bytes<=16777216:
+            raise ValueError("Invalid JSON transformation")
+        original = self.get_json(name,max_bytes=max_bytes)
+        updated = sync_call(callback,original)
+        self.put_json(name,updated,max_bytes=max_bytes)
+        return updated
