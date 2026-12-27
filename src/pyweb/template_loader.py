@@ -63,8 +63,9 @@ def template_release_changes(previous,current):
     return {"added":tuple(sorted(current.keys()-previous.keys())),"removed":tuple(sorted(previous.keys()-current.keys())),"changed":tuple(sorted(k for k in previous.keys()&current.keys() if previous[k]!=current[k]))}
 
 def select_templates(group,paths,kind=None,**limits):
+    if not isinstance(paths,(tuple,list)) or not 1<=len(paths)<=10000 or any(not isinstance(p,str) or not p for p in paths) or len(set(paths))!=len(paths):raise ValueError("Unknown template selection")
     rows=checked_templates(group,kind,**limits)
-    if not isinstance(paths,(tuple,list)) or not paths or len(set(paths))!=len(paths) or any(p not in rows for p in paths):raise ValueError("Unknown template selection")
+    if any(p not in rows for p in paths):raise ValueError("Unknown template selection")
     return {p:rows[p] for p in paths}
 
 def require_template_files(group,paths,kind=None,**limits):
