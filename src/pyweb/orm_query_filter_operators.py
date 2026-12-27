@@ -7,6 +7,8 @@ def apply_filters(statement, columns, filters):
         c=columns[field]
         if operator=="eq": expr=c==value
         elif operator=="ne": expr=c!=value
+        elif operator=="null_safe_eq": expr=c.is_not_distinct_from(value)
+        elif operator=="null_safe_ne": expr=c.is_distinct_from(value)
         elif operator=="gt": expr=c>value
         elif operator=="lt": expr=c<value
         elif operator=="gte": expr=c>=value
@@ -26,7 +28,7 @@ def apply_filters(statement, columns, filters):
 
 
 def filter_operators():
-    return ('eq','ne','gt','lt','gte','lte','is_null','in','not_in')
+    return ('eq','ne','gt','lt','gte','lte','is_null','in','not_in','null_safe_eq','null_safe_ne')
 
 
 def filter_inventory(columns,filters,*,maximum=50):
