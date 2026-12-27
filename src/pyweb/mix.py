@@ -57,15 +57,22 @@ class AssetBuild:
             raise ValueError("Unsupported asset script")
         if type(timeout) is not int or not 1 <= timeout <= 3600:
             raise ValueError("Invalid execution timeout")
+        if not callable(runner):
+            raise TypeError("Expected build runner")
         workspace = self.workspace
         package = _child(workspace, "package.json", file=True)
         if package.stat().st_size > 1_000_000:
             raise ValueError("Package manifest too large")
-        config = json.loads(package.read_text(encoding="utf-8"))
+        from .http_json_body_strict import decode_strict_json
+        with package.open("rb") as stream:
+            config = decode_strict_json(stream.read(1000001),max_bytes=1000000)
         scripts = config.get("scripts") if isinstance(config, dict) else None
         if not isinstance(scripts, dict) or not isinstance(scripts.get(mode), str) or not scripts[mode].strip():
             raise ValueError("Requested npm script is not configured")
-        return runner(["npm", "run", mode], cwd=workspace, check=True, timeout=timeout)
+        result=runner(["npm", "run", mode], cwd=workspace, check=True, timeout=timeout)
+        if result.returncode!=0:
+            raise subprocess.CalledProcessError(result.returncode,["npm","run",mode])
+        return result
 
     def manifest(self, assets, *, max_bytes=64 * 1024 * 1024):
         """Hash explicitly selected output files; never enumerate or expose secrets."""
@@ -76,6 +83,10 @@ class AssetBuild:
         output = _child(self.workspace, self.output)
         if not output.is_dir():
             raise ValueError("Build output directory not found")
+        for asset in assets:
+            _relative(asset)
+        if len(set(assets))!=len(assets):
+            raise ValueError("Duplicate asset")
         result = {}
         total = 0
         for asset in assets:
@@ -85,6 +96,8 @@ class AssetBuild:
             if asset in result or Path(asset).suffix.lower() not in _ALLOWED:
                 raise ValueError("Duplicate or unsupported asset")
             path = _child(output, asset, file=True)
+            if path.stat().st_size>max_bytes-total:
+                raise ValueError("Asset size budget exceeded")
             digest = hashlib.sha256()
             with path.open("rb") as stream:
                 while True:
