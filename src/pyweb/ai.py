@@ -269,6 +269,31 @@ class VectorIndex:
             raise KeyError(key)
         return [hit for hit in self.search(row["vector"],limit+1,min_score=min_score) if hit["id"]!=key][:limit]
 
+    def insert_if_absent(self,key,vector,text):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        if key in self.items:return False
+        self.items[key]=(normalized,text)
+        return True
+
+    def replace_if_text(self,key,expected_text,vector,text):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if any(not isinstance(v,str) or len(v.encode("utf-8"))>65536 for v in (expected_text,text)):
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        row=self.items.get(key)
+        if row is None or row[1]!=expected_text:return False
+        self.items[key]=(normalized,text)
+        return True
+
     def local_clone(self):
         if type(self) is not VectorIndex:
             raise TypeError("Local index operation requires VectorIndex")
