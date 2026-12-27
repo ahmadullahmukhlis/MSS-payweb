@@ -63,6 +63,46 @@ class Storage:
             Path(temporary).unlink(missing_ok=True)
         return total
 
+    def append_stream(self, name, chunks, *, max_bytes=10485760):
+        """Atomically replace a file with its old bytes followed by new chunks.
+
+        Concurrent writers require external coordination.
+        """
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 2**31-2:
+            raise ValueError("Invalid append budget")
+        def combined():
+            if self.exists(name):
+                yield from self.iter_chunks(name)
+            yield from chunks
+        return self.put_stream(name, combined(), max_bytes=max_bytes)
+
+    def append(self, name, data, *, max_bytes=10485760):
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("Expected bytes")
+        return self.append_stream(name, (data,), max_bytes=max_bytes)
+
+    def prepend(self, name, data, *, max_bytes=10485760):
+        """Atomically prepend bytes within a total output budget."""
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError("Expected bytes")
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 2**31-2:
+            raise ValueError("Invalid prepend budget")
+        def combined():
+            yield data
+            if self.exists(name):
+                yield from self.iter_chunks(name)
+        return self.put_stream(name, combined(), max_bytes=max_bytes)
+
+    def append_text(self, name, text, *, max_bytes=10485760):
+        if not isinstance(text, str):
+            raise TypeError("Expected text")
+        return self.append(name, text.encode("utf-8"), max_bytes=max_bytes)
+
+    def prepend_text(self, name, text, *, max_bytes=10485760):
+        if not isinstance(text, str):
+            raise TypeError("Expected text")
+        return self.prepend(name, text.encode("utf-8"), max_bytes=max_bytes)
+
     def get(self, name):
         with self.open_read(name) as stream:
             return stream.read()
