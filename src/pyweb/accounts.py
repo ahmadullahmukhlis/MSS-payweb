@@ -209,6 +209,16 @@ class Accounts:
             if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return False
             return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.digest==digest(raw))).rowcount==1
 
+    def action_token_status(self,user_id,purpose,raw):
+        import re
+        if type(user_id) is not int or not 1<=user_id<2**63 or purpose not in ("verify-email","reset-password","mfa-enroll") or not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
+            raise ValueError("Invalid action selection")
+        with self.db.transaction() as s:
+            expires=s.scalar(select(AccountAction.expires).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.digest==digest(raw)))
+            if expires is None:return None
+            remaining=max(0,expires-int(time.time()))
+            return {"purpose":purpose,"active":remaining>0,"expires":expires,"remaining":remaining}
+
     def action_expirations(self,user_id,purpose,*,limit=100):
         from sqlalchemy import select
         if type(user_id) is not int or not 1<=user_id<2**63 or purpose not in ('verify-email','reset-password','mfa-enroll') or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid action selection')
