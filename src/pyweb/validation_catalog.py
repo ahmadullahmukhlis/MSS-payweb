@@ -219,7 +219,20 @@ def _canonical_integer_text(value):
     ) is not None
 
 
+
+def _min_utf8_bytes(value, bound):
+    if not isinstance(value, str) or len(value) > 1048576:
+        return False
+    return len(value.encode("utf-8")) >= bound
+
+
+def _exact_utf8_bytes(value, bound):
+    return isinstance(value, str) and len(value) <= bound and len(value.encode("utf-8")) == bound
+
+
 RULES={
+    'min_utf8_bytes': (True, lambda v,d,p: _min_utf8_bytes(v,_positive(p))),
+    'exact_utf8_bytes': (True, lambda v,d,p: _exact_utf8_bytes(v,_positive(p))),
     'ipv6_unscoped': (False, lambda v,d,p: _ipv6_unscoped(v)),
     'http_header_value': (False, lambda v,d,p: _http_header_value(v)),
     'hostname_syntax': (False, lambda v,d,p: _hostname_syntax(v)),
@@ -346,7 +359,7 @@ def compile_extra(spec):
     takes_parameter,check=RULES[name]
     if takes_parameter!=bool(sep) or (sep and not param):raise ValueError('Invalid validation rule: '+name)
     if name in ('starts_with','ends_with','doesnt_start_with','doesnt_end_with','not_in','missing_with','prohibits','required_array_keys','allowed_array_keys','contains','doesnt_contain','exact_array_keys'):_choices(param)
-    if name in ('digits','min_digits','max_digits','size','max_utf8_bytes'):_positive(param)
+    if name in ('digits','min_digits','max_digits','size','max_utf8_bytes','min_utf8_bytes','exact_utf8_bytes'):_positive(param)
     if name in ('digits_between','between','decimal_places'):_bounds(param)
     if name=='multiple_of':_step(param)
     if name=='uuid_version' and param not in ('1','3','4','5','6','7','8'):raise ValueError('Invalid UUID version')
