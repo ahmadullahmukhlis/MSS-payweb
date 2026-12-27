@@ -51,6 +51,26 @@ class PersonalTokens:
         if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):raise ValueError("Invalid ID")
         if sync_call(self.authorize,user,"revoke",frozenset()) is not True:raise PermissionError("Revocation denied")
         with self.db.transaction() as s:return s.execute(delete(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid)).rowcount==1
+    def revoke_selected(self,user,identities,*,confirmed=False):
+        uid=_owner(user)
+        if confirmed is not True:
+            raise PermissionError("Confirmation required")
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100:
+            raise ValueError("Invalid token selection")
+        ids=tuple(identities)
+        if any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i) for i in ids) or len(set(ids))!=len(ids):
+            raise ValueError("Invalid token identities")
+        if sync_call(self.authorize,user,"revoke",frozenset()) is not True:
+            raise PermissionError("Revocation denied")
+        class SelectionConflict(Exception):pass
+        try:
+            with self.db.transaction() as s:
+                count=s.execute(delete(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id.in_(ids))).rowcount
+                if count!=len(ids):raise SelectionConflict()
+            return True
+        except SelectionConflict:
+            return False
+
     def require(self,*abilities):
         return self._guard(abilities,mode="all")
     def require_any(self,*abilities):
