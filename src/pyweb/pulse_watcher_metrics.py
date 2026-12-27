@@ -54,7 +54,7 @@ class WatcherMetrics:
         start,end,width,now=_window(minutes,bucket_minutes,now)
         e=WatcherEntry
         # Restrict to framework-defined pairs; never expose arbitrary labels.
-        known={a for k in kinds for a in selected[k]}
+        known={a for k in kinds for a in ACTIONS[k]}
         if actions is not None and (not isinstance(actions,(list,tuple)) or not 1<=len(actions)<=len(known) or any(not isinstance(a,str) or a not in known for a in actions) or len(set(actions))!=len(actions)):raise ValueError('Invalid action selection')
         if outcome is not None and outcome not in ('ok','error'):raise ValueError('Invalid outcome')
         if type(slow_only) is not bool or type(include_series) is not bool:raise ValueError('Invalid report options')
@@ -74,7 +74,7 @@ class WatcherMetrics:
         buckets={(int(stamp)*width,kind):_row(row) for stamp,kind,*row in series}
         return {"start":start,"end":end,"as_of":now,"bucket_minutes":bucket_minutes,
                 "actions":[{"kind":k,"action":a,**grouped.get((k,a),empty)}
-                           for k in kinds for a in ACTIONS[k]],
+                           for k in kinds for a in selected[k]],
                 "series":[{"start":stamp,"kind":k,**buckets.get((stamp,k),empty)}
                           for stamp in range(start,end,width) for k in kinds] if include_series else [],
                 "basis":"captured_watcher_observations"}
