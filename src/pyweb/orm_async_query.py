@@ -85,6 +85,22 @@ class AsyncQuery:
         from sqlalchemy.orm import raiseload
         return self._new(self.statement.options(raiseload("*")))
 
+    def lock_for_update(self,*,nowait=False,skip_locked=False):
+        """Request an exclusive row lock on a supported transaction backend."""
+        return self._row_lock(read=False,nowait=nowait,skip_locked=skip_locked)
+
+    def shared_lock(self,*,nowait=False,skip_locked=False):
+        return self._row_lock(read=True,nowait=nowait,skip_locked=skip_locked)
+
+    def _row_lock(self,*,read,nowait,skip_locked):
+        if type(nowait) is not bool or type(skip_locked) is not bool or (nowait and skip_locked):
+            raise ValueError("Invalid lock options")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        if self.session.sync_session.get_bind(mapper=self.model).dialect.name != "postgresql":
+            raise NotImplementedError("Row locking currently supported on PostgreSQL only")
+        return self._new(self.statement.with_for_update(read=read,nowait=nowait,skip_locked=skip_locked))
+
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
     async def find(self,identity):
