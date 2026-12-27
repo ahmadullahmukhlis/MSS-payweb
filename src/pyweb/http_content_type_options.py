@@ -49,3 +49,30 @@ def options_report(headers):
 def enforce_options(headers,*,enabled=True):
     if type(enabled) is not bool: raise ValueError("Invalid policy")
     return set_nosniff(headers) if enabled else _headers(headers)
+
+def nosniff_raw_headers(headers):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    return [(k,v) for k,v in rows if k.lower()!=b"x-content-type-options"]+[(b"x-content-type-options",b"nosniff")]
+
+def nosniff_response(response):
+    response.raw_headers=nosniff_raw_headers(response.raw_headers)
+    return response
+
+class NosniffMiddleware:
+    def __init__(self,app,*,enabled=True):
+        if not callable(app) or type(enabled) is not bool:raise ValueError("Invalid policy")
+        self.app,self.enabled=app,enabled
+    async def __call__(self,scope,receive,send):
+        if not self.enabled or scope.get("type")!="http":
+            return await self.app(scope,receive,send)
+        async def wrapped(message):
+            if message["type"]=="http.response.start":
+                message={**message,"headers":nosniff_raw_headers(message.get("headers",()))}
+            await send(message)
+        return await self.app(scope,receive,wrapped)
+
+def install_nosniff(app,**options):
+    app.add_middleware(NosniffMiddleware,**options)
+    return app
