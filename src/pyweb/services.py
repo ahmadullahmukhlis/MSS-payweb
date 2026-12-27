@@ -1103,6 +1103,25 @@ class RateLimiter:
             return {"active_keys":active,"available_keys":max(0,self.max_keys-active),"recorded_attempts":sum(counts),"saturated_keys":sum(c>=self.limit for c in counts if c)}
 
 
+    def preview_permits(self, permits):
+        """Report whether an atomic permit batch would fit at the current instant."""
+        if not isinstance(permits, dict) or not 1 <= len(permits) <= 500 or any(
+                not isinstance(key, str) or not key or type(count) is not int
+                or not 1 <= count <= 10000 for key, count in permits.items()):
+            raise ValueError("Invalid permit mapping")
+        with self.lock:
+            cutoff = time.monotonic() - self.seconds
+            live = {key: sum(t > cutoff for t in queue) for key, queue in self.hits.items()
+                    if queue and queue[-1] > cutoff}
+            remaining = {key: max(0, self.limit - live.get(key, 0)) for key in permits}
+            denied = tuple(key for key, count in permits.items() if count > remaining[key])
+            capacity_exceeded = len(live.keys() | permits.keys()) > self.max_keys
+            return {"allowed": not denied and not capacity_exceeded,
+                    "denied_keys": denied, "capacity_exceeded": capacity_exceeded,
+                    "remaining": remaining}
+
+
+
 class Scheduler:
     def __init__(self): self.jobs=[]
     def every(self,seconds,callback):
