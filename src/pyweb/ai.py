@@ -375,6 +375,17 @@ class RAG:
         if not isinstance(vectors,(list,tuple)) or len(vectors)!=len(rows):raise ValueError("Invalid embedding batch response")
         return self.index.put_many([(key,vector,text) for (key,text),vector in zip(rows,vectors)])
 
+    def refresh_reference(self,key,expected_text,new_text):
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid reference key")
+        for value in (expected_text,new_text):
+            if not isinstance(value,str) or not value.strip() or len(value.encode("utf-8"))>65536:
+                raise ValueError("Invalid reference content")
+        replace=getattr(self.index,"replace_if_text",None)
+        if not callable(replace):
+            raise TypeError("Index does not support conditional refresh")
+        return replace(key,expected_text,self.provider.embed(new_text),new_text)
+
     def retrieve_selected(self,question,keys,*,limit=5,min_score=None):
         """Search only references selected by the trusted application."""
         if not isinstance(question,str) or not question.strip() or len(question.encode("utf-8"))>16384:
