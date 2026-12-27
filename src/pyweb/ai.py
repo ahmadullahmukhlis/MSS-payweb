@@ -48,6 +48,12 @@ class OpenAICompatible:
         try:content=result['choices'][0]['message']['content']
         except (TypeError,KeyError,IndexError):raise ValueError("Invalid completion response") from None
         if not isinstance(content,str):raise ValueError("Invalid completion response")
+        try:
+            size=len(content.encode("utf-8"))
+        except UnicodeError:
+            raise ValueError("Invalid completion response encoding") from None
+        if size>1048576:raise ValueError("Completion response exceeds byte budget")
+        if not content.strip():raise ValueError("Empty completion response")
         return content
     def embed(self,text):
         if not self.embedding_model: raise ValueError('Configure an embedding model')
