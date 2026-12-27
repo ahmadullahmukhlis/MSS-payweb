@@ -22,7 +22,7 @@ def selection_validate(report):
     if not isinstance(report,dict) or set(report)!={'workers','missing'} or not isinstance(report['workers'],list) or not isinstance(report['missing'],list) or len(report['workers'])+len(report['missing'])>100:raise ValueError('Invalid worker report')
     ids=[]
     for row in report['workers']:
-        if not isinstance(row,dict) or row.get('state') not in ('idle','busy','running','paused','stale','stopped') or type(row.get('pause_requested')) is not bool or any(type(row.get(k)) is not int or row[k]<0 for k in ('last_seen','expires')):raise ValueError('Invalid worker row')
+        if not isinstance(row,dict) or set(row)!={'id','state','pause_requested','last_seen','expires'} or row.get('state') not in ('idle','busy','running','paused','stale','stopped') or type(row.get('pause_requested')) is not bool or any(type(row.get(k)) is not int or not 0<=row[k]<2**63 for k in ('last_seen','expires')):raise ValueError('Invalid worker row')
         ids.append(row.get('id'))
     ids+=report['missing']
     if any(not isinstance(i,str) or not re.fullmatch(r'[a-f0-9]{32}',i) for i in ids) or len(set(ids))!=len(ids):raise ValueError('Invalid worker identities')
@@ -51,11 +51,11 @@ def selection_require_capacity(report,minimum):
     return workers
 
 def selection_heartbeat_ages(report,*,now):
-    if type(now) is not int or now<0:raise ValueError('Invalid time')
+    if type(now) is not int or not 0<=now<2**63:raise ValueError('Invalid time')
     return {r['id']:max(0,now-r['last_seen']) for r in selection_validate(report)['workers']}
 
 def selection_expiring(report,*,now,within=30):
-    if type(now) is not int or now<0 or type(within) is not int or within<0:raise ValueError('Invalid time')
+    if type(now) is not int or not 0<=now<2**63 or type(within) is not int or not 0<=within<=86400:raise ValueError('Invalid time')
     return tuple(r['id'] for r in selection_validate(report)['workers'] if r['state'] not in ('stopped','stale') and now<r['expires']<=now+within)
 
 def selection_report(report):
@@ -109,3 +109,9 @@ def selection_ranked_admission(report,*,now,limit=10,**policy):
     return {**result,"selected":ranked[:limit],"deferred":ranked[limit:],
             "ready":len(ranked[:limit])>=result["required"],
             "shortfall":max(0,result["required"]-len(ranked[:limit]))}
+
+def selection_health(report,*,now,within=30):
+    rows=selection_validate(report)
+    ages=selection_heartbeat_ages(rows,now=now)
+    expiring=selection_expiring(rows,now=now,within=within)
+    return {'ages':ages,'expiring':expiring,'future_heartbeats':tuple(r['id'] for r in rows['workers'] if r['last_seen']>now),'missing':tuple(rows['missing']),'available':selection_available(rows)}
