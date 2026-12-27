@@ -158,21 +158,21 @@ class MeiliEngine:
         if len(set(ids))!=len(ids): raise ValueError('Duplicate identities')
         return {i:self.get_document(i,fields=fields) for i in ids}
 
-    def search_ids(self,term,*,limit=20,offset=0):
-        return tuple(_key(row['id']) for row in self.search(term,limit=limit,offset=offset,fields=['id']))
+    def search_ids(self,term,*,limit=20,offset=0,filters=(),sort=()):
+        return tuple(_key(row['id']) for row in self.search(term,limit=limit,offset=offset,fields=['id'],filters=filters,sort=sort))
 
-    def search_first(self,term,*,fields=None):
-        return next(iter(self.search(term,limit=1,fields=fields)),None)
+    def search_first(self,term,*,fields=None,filters=(),sort=()):
+        return next(iter(self.search(term,limit=1,fields=fields,filters=filters,sort=sort)),None)
 
-    def search_count_estimate(self,term):
-        return self.search_page(term,limit=1,fields=['id'])['estimated_total']
+    def search_count_estimate(self,term,*,filters=()):
+        return self.search_page(term,limit=1,fields=['id'],filters=filters)['estimated_total']
 
-    def search_exists(self,term):
-        return self.search_first(term,fields=['id']) is not None
+    def search_exists(self,term,*,filters=()):
+        return self.search_first(term,fields=['id'],filters=filters) is not None
 
-    def search_batches(self,terms,*,limit=20,fields=None):
+    def search_batches(self,terms,*,limit=20,fields=None,filters=(),sort=()):
         if not isinstance(terms,(list,tuple)) or not 1<=len(terms)<=20 or any(not isinstance(t,str) or not t.strip() or len(t.encode())>1024 for t in terms): raise ValueError('Invalid search batch')
-        return tuple(self.search(t,limit=limit,fields=fields) for t in terms)
+        return tuple(self.search(t,limit=limit,fields=fields,filters=filters,sort=sort) for t in terms)
 
     def index_document(self,document):
         return self.index_documents([document])
