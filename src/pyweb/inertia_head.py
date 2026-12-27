@@ -116,7 +116,8 @@ class HeadInertia(Inertia):
         response=super().render(request,component,props,**kwargs)
         if response.media_type!="text/html" or response.status_code>=400: return response
         if request.headers.get("X-Inertia")=="true": return response
-        metadata=self.head(request,component)
+        from .orm_tools import sync_call
+        metadata=sync_call(self.head,request,component)
         if not isinstance(metadata,PageHead):raise TypeError("Expected PageHead")
         marker=b"</head>"
         body=response.body

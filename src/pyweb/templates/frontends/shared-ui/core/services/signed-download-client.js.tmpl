@@ -6,7 +6,7 @@ function path(value){
  return value;
 }
 function entry(value){
- if(!value||typeof value.object!=='string'||!value.object||value.object.length>1024||/[\x00-\x1f\x7f\\]/.test(value.object)||value.object.split('/').some(v=>!(/^[A-Za-z0-9_.-]+$/).test(v)||v==='.'||v==='..'))throw Error('Invalid download object');
+ if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.object!=='string'||!value.object||value.object.length>1024||/[\x00-\x1f\x7f\\]/.test(value.object)||value.object.split('/').some(v=>!(/^[A-Za-z0-9_.-]+$/).test(v)||v==='.'||v==='..'))throw Error('Invalid download object');
  if(value.filename!=null&&(typeof value.filename!=='string'||!value.filename||new TextEncoder().encode(value.filename).length>255||/[\x00-\x1f\x7f/\\]/.test(value.filename)||['.','..'].includes(value.filename)))throw Error('Invalid filename');
  return {object:value.object,...(value.filename==null?{}:{filename:value.filename})};
 }
@@ -43,16 +43,17 @@ export function signedDownloadClient(getToken,{downloadPath='/downloads/temporar
   const expires=started+result.expires_in*1000;if(Date.now()>=expires)throw Error('Download link expired');return expires;
  }
  return Object.freeze({
+  get pending(){return active!==null;},
   issue:(value,ttl=300)=>run(async(token,signal)=>{
    const row=entry(value),started=Date.now(),result=await call(issuePath,{...row,ttl:ttlValue(ttl)},token,signal);
-   return Object.freeze({...validateDownloadLink(result?.url,downloadPath,row.object),expires:expiration(result,ttl,started)});
+   const link=validateDownloadLink(result?.url,downloadPath,row.object);if(row.filename!==undefined&&link.filename!==row.filename)throw Error('Download filename changed');return Object.freeze({...link,expires:expiration(result,ttl,started)});
   }),
   issueMany:(values,ttl=300)=>run(async(token,signal)=>{
    if(!Array.isArray(values)||!values.length||values.length>50)throw Error('Invalid download batch');
    const entries=values.map(entry);if(new Set(entries.map(v=>v.object)).size!==entries.length)throw Error('Duplicate download object');
    const started=Date.now(),result=await call(issuePath+'/batch',{entries,ttl:ttlValue(ttl)},token,signal),expires=expiration(result,ttl,started);
    if(!Array.isArray(result.data)||result.data.length!==entries.length)throw Error('Invalid download batch response');
-   const rows=result.data.map((row,i)=>{const value=validateDownloadLink(row?.url,downloadPath,entries[i].object);if(row.object!==value.object||row.bytes!==value.bytes)throw Error('Invalid download batch entry');return Object.freeze({...value,expires});});
+   const rows=result.data.map((row,i)=>{const value=validateDownloadLink(row?.url,downloadPath,entries[i].object);if(row.object!==value.object||row.bytes!==value.bytes||(entries[i].filename!==undefined&&value.filename!==entries[i].filename))throw Error('Invalid download batch entry');return Object.freeze({...value,expires});});
    const total=rows.reduce((sum,row)=>sum+row.bytes,0);if(total!==result.total_bytes||total>16777216)throw Error('Invalid download batch size');
    return Object.freeze(rows);
   }),
@@ -68,6 +69,7 @@ export function signedDownloadClient(getToken,{downloadPath='/downloads/temporar
    if(offset!==data.length)throw Error('Download size mismatch');
    if(!globalThis.crypto?.subtle)throw Error('Secure browser context required');
    const digest=Array.from(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
+   if(Date.now()>=link.expires)throw Error('Download link expired');
    if(digest!==value.sha256)throw Error('Download integrity mismatch');
    return {blob:new Blob([data],{type:'application/octet-stream'}),filename:value.filename,bytes:value.bytes};
   }),clear

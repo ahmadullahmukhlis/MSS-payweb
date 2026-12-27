@@ -26,11 +26,18 @@ class BodyAdmissionCapacity:
         self._active=0
         self._reserved=0
         self._rejected=0
+        self._admitted=0
+        self._completed=0
+        self._peak_active=0
+        self._peak_reserved=0
         self._loop=None
 
     def statistics(self):
         return {"active":self._active,"reserved_bytes":self._reserved,
-                "rejected":self._rejected,"max_active":self.max_active,
+                "rejected":self._rejected,"admitted":self._admitted,"completed":self._completed,
+                "peak_active":self._peak_active,"peak_reserved_bytes":self._peak_reserved,
+                "remaining_active":self.max_active-self._active,
+                "remaining_bytes":self.max_reserved_bytes-self._reserved,"max_active":self.max_active,
                 "max_reserved_bytes":self.max_reserved_bytes}
 
     async def __call__(self,scope,receive,send):
@@ -52,6 +59,9 @@ class BodyAdmissionCapacity:
         # Reserve worst-case body size until the application finishes using it.
         self._active+=1
         self._reserved+=reserved
+        self._admitted+=1
+        self._peak_active=max(self._peak_active,self._active)
+        self._peak_reserved=max(self._peak_reserved,self._reserved)
         try:
             body,error=await intake_admission(scope,receive,policy)
             if error is not None:
@@ -61,6 +71,7 @@ class BodyAdmissionCapacity:
         finally:
             self._active-=1
             self._reserved-=reserved
+            self._completed+=1
 
 
 def install_body_admission_capacity(app, **policy):

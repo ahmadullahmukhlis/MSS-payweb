@@ -68,3 +68,31 @@ def assert_response_schema_list(response,schema,*,status=200,maximum=1000):
     if not isinstance(schema,type) or not issubclass(schema,BaseModel) or type(maximum) is not int or not 0<=maximum<=10000: raise ValueError('Invalid list contract')
     values=response.json();assert isinstance(values,list) and len(values)<=maximum,'Unexpected collection'
     return tuple(schema.model_validate(v,strict=True) for v in values)
+
+def assert_response_json_exact(response,expected):
+    value=assert_response_json_object(response)
+    from .storage_atomic_json_document import document_bytes
+    if document_bytes(value)!=document_bytes(expected):raise AssertionError("Unexpected JSON document")
+    return value
+
+def assert_response_json_count(response,count):
+    if type(count) is not int or count<0:raise ValueError("Invalid count")
+    value=response.json()
+    if not isinstance(value,list) or len(value)!=count:raise AssertionError("Unexpected collection count")
+    return value
+
+def assert_response_content_length(response):
+    rows=response.headers.get_list("content-length")
+    if len(rows)!=1 or not rows[0].isascii() or not rows[0].isdigit() or len(rows[0])>20 or int(rows[0])!=len(response.content):raise AssertionError("Content-Length mismatch")
+    return response
+
+def assert_response_digest(response):
+    from .http_content_digest_sha256 import digest_matches
+    rows=response.headers.get_list("content-digest")
+    if len(rows)!=1 or not digest_matches(response.content,rows[0]):raise AssertionError("Content digest mismatch")
+    return response
+
+def assert_response_status_in(response,statuses):
+    if not isinstance(statuses,(tuple,list,set,frozenset)) or not 1<=len(statuses)<=500 or any(type(v) is not int or not 100<=v<=599 for v in statuses):raise ValueError("Invalid statuses")
+    if response.status_code not in statuses:raise AssertionError("Unexpected status")
+    return response

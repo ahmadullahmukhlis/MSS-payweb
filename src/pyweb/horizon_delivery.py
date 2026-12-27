@@ -70,7 +70,7 @@ def alert_state_missing(states,*,codes=CODES):
     return tuple(c for c in alert_code_selection(codes) if c not in known)
 
 def alert_state_staleness(states,*,now,maximum_age):
-    if any(type(v) is not int or v<0 for v in (now,maximum_age)):raise ValueError('Invalid observation budget')
+    if any(type(v) is not int or not 0<=v<2**63 for v in (now,maximum_age)):raise ValueError('Invalid observation budget')
     rows=validate_alert_states(states)
     if any(r['observed_at']>now for r in rows):raise ValueError('Future observation')
     return tuple(r['code'] for r in rows if now-r['observed_at']>maximum_age)

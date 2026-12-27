@@ -1,12 +1,12 @@
 from itertools import islice
 class BulkCache:
-    def __init__(self,cache): self.cache=cache
+    def __init__(self,cache):
+        if any(not callable(getattr(cache,n,None)) for n in ("get","put")):raise TypeError("Expected cache backend")
+        self.cache=cache
     def get_many(self,keys,loader,*,ttl=60):
-        if isinstance(keys,(str,bytes)) or not callable(loader) or type(ttl) is not int or ttl<1: raise ValueError("Invalid bulk request")
-        rows=list(islice(keys,1001))
-        if len(rows)>1000 or any(not isinstance(k,str) or not 1<=len(k)<=512 for k in rows): raise ValueError("Invalid bulk keys")
-        keys=tuple(dict.fromkeys(rows))
-        if len(keys)>500: raise ValueError("Invalid bulk request")
+        if not callable(loader):raise ValueError('Invalid loader')
+        self._ttl(ttl)
+        keys=self.validate_keys(keys)
         missing=object()
         values={k:self.cache.get(k,missing) for k in keys}
         absent=[k for k in keys if values[k] is missing]
@@ -19,11 +19,16 @@ class BulkCache:
                 values[key]=loaded[key]
         return values
 
+    @staticmethod
+    def _ttl(ttl):
+        if type(ttl) is not int or not 1<=ttl<=2592000:raise ValueError("Invalid TTL")
+        return ttl
+
     def validate_keys(self,keys):
         from itertools import islice
         if isinstance(keys,(str,bytes)):raise ValueError("Expected keys")
         keys=tuple(islice(keys,501))
-        if len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 for k in keys):raise ValueError("Invalid keys")
+        if len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 or any(ord(c)<32 or ord(c)==127 for c in k) for k in keys):raise ValueError("Invalid keys")
         return tuple(dict.fromkeys(keys))
 
     def cached_entries(self,keys):
@@ -50,7 +55,8 @@ class BulkCache:
         return report["hits"]
 
     def put_many(self,values,*,ttl=60):
-        if not isinstance(values,dict) or type(ttl) is not int or ttl<1:raise ValueError("Invalid cache write")
+        if not isinstance(values,dict):raise ValueError("Invalid cache write")
+        self._ttl(ttl)
         for k in self.validate_keys(values):self.cache.put(k,values[k],ttl)
         return len(values)
 
@@ -59,7 +65,9 @@ class BulkCache:
 
     def refresh_many(self,keys,loader,*,ttl=60):
         keys=self.validate_keys(keys)
-        if type(ttl) is not int or ttl<1:raise ValueError("Invalid TTL")
+        self._ttl(ttl)
+        if not callable(loader):raise TypeError("Expected loader")
+        if not keys:return {}
         from .orm_tools import sync_call
         values=sync_call(loader,keys)
         if not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid loaded keys")
@@ -85,13 +93,16 @@ class BulkCache:
 
     def load_in_chunks(self,keys,loader,*,chunk_size=100,ttl=60):
         keys=self.validate_keys(keys)
-        if type(chunk_size) is not int or chunk_size<1: raise ValueError('invalid chunk size')
+        if type(chunk_size) is not int or not 1<=chunk_size<=500: raise ValueError('invalid chunk size')
+        self._ttl(ttl)
+        if not callable(loader):raise TypeError('Expected loader')
         result={}
         for start in range(0,len(keys),chunk_size):
             result.update(self.get_many(keys[start:start+chunk_size],loader,ttl=ttl))
         return result
 
     def touch_many(self,keys,ttl=60):
+        self._ttl(ttl)
         return {k:self.cache.touch(k,ttl) for k in self.validate_keys(keys)}
 
     def pull_many(self,keys,default=None):
@@ -101,10 +112,14 @@ class BulkCache:
         return {k:self.cache.ttl(k) for k in self.validate_keys(keys)}
 
     def add_many(self,values,ttl=60):
+        self._ttl(ttl)
+        if not isinstance(values,dict):raise ValueError('Expected mapping')
         keys=self.validate_keys(list(values))
         return {k:self.cache.add(k,values[k],ttl) for k in keys}
 
     def replace_many(self,values,ttl=60):
+        self._ttl(ttl)
+        if not isinstance(values,dict):raise ValueError('Expected mapping')
         keys=self.validate_keys(list(values))
         return {k:self.cache.replace(k,values[k],ttl) for k in keys}
 
