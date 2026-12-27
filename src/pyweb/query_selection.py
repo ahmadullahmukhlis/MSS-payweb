@@ -82,19 +82,15 @@ def doesnt_exist(query):
 
 
 def find_many(query, identities):
-    mapper = inspect(query.model)
-    if not isinstance(identities, (list, tuple)) or len(identities) > 500:
-        raise ValueError("Expected up to 500 identities")
-    keys = [mapper.get_property_by_column(pk).key for pk in mapper.primary_key]
-    if len(keys) == 1:
-        return query.where_in(keys[0], identities).get()
-    if len(identities) * len(keys) > 500:
-        raise ValueError("Composite identity parameter budget exceeded")
-    if any(not isinstance(identity, (list, tuple)) or len(identity) != len(keys)
-           or any(value is None for value in identity) for identity in identities):
-        raise ValueError("Invalid composite identity")
-    attrs = [column(query.model, key) for key in keys]
-    return query.filter(tuple_(*attrs).in_([tuple(identity) for identity in identities])).get()
+    if not isinstance(identities,(list,tuple)):raise ValueError("Expected identity selection")
+    keys=inspect(query.model).primary_key
+    if not keys or len(identities)*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
+    normalized=[]
+    for identity in identities:
+        values=tuple(identity) if len(keys)>1 and isinstance(identity,(tuple,list)) else (identity,)
+        if len(values)!=len(keys) or any(value is None for value in values):raise ValueError("Invalid identity")
+        normalized.append(values[0] if len(keys)==1 else values)
+    return query.where_keys(normalized).get()
 
 
 def simple_page(query, page=1, per_page=20):
