@@ -7,10 +7,11 @@ def refund_detail(billing,principal,customer,payment,refund):
     identifier(payment,"pi");identifier(refund,"re")
     billing._owned("/payment_intents",payment,"pi",customer)
     row=billing._call("GET","/refunds/"+refund)
+    if not isinstance(row,dict):raise BillingError('Invalid refund response')
     if row.get("id")!=refund or row.get("payment_intent")!=payment:
         raise PermissionError("Refund ownership mismatch")
     if type(row.get("amount")) is not int or row["amount"]<0:raise BillingError("Invalid refund amount")
-    return summary(row,billing.REFUND_FIELDS)
+    return refund_summary_checked(summary(row,billing.REFUND_FIELDS),payment=payment)
 
 def refund_selection(refunds):
     if not isinstance(refunds,(tuple,list)) or not 1<=len(refunds)<=100 or any(not isinstance(v,str) for v in refunds) or len(set(refunds))!=len(refunds):raise ValueError('Invalid refund selection')
@@ -18,7 +19,7 @@ def refund_selection(refunds):
 
 def refund_summary_checked(row,*,payment=None):
     import re
-    if not isinstance(row,dict) or set(row)!=set(StripeBilling.REFUND_FIELDS) or type(row['amount']) is not int or not 0<=row['amount']<2**63 or type(row['created']) is not int or row['created']<0 or not isinstance(row['currency'],str) or not re.fullmatch(r'[a-z]{3}',row['currency']) or row['status'] not in ('pending','requires_action','succeeded','failed','canceled'):raise BillingError('Invalid refund summary')
+    if not isinstance(row,dict) or set(row)!=set(StripeBilling.REFUND_FIELDS) or type(row['amount']) is not int or not 0<=row['amount']<2**63 or type(row['created']) is not int or not 0<=row['created']<2**63 or not isinstance(row['currency'],str) or not re.fullmatch(r'[a-z]{3}',row['currency']) or row['status'] not in ('pending','requires_action','succeeded','failed','canceled'):raise BillingError('Invalid refund summary')
     identifier(row['id'],'re');identifier(row['payment_intent'],'pi')
     if payment is not None and row['payment_intent']!=identifier(payment,'pi'):raise PermissionError('Refund payment mismatch')
     return dict(row)
@@ -29,12 +30,14 @@ def refund_detail_batch(billing,principal,customer,payment,refunds):
     result=[]
     for refund in ids:
         billing._permit(principal,customer,'refund_detail');record=billing._call('GET','/refunds/'+refund)
+        if not isinstance(record,dict):raise BillingError('Invalid refund response')
         if record.get('id')!=refund or record.get('payment_intent')!=payment:raise PermissionError('Refund ownership mismatch')
         result.append(refund_summary_checked(summary(record,billing.REFUND_FIELDS),payment=payment))
     return tuple(result)
 
 def refund_checked_inventory(rows):
     from itertools import islice
+    if isinstance(rows,(str,bytes)):raise ValueError('Expected refund inventory')
     rows=tuple(islice(rows,101))
     if len(rows)>100:raise ValueError('Refund inventory exceeds budget')
     result={}
