@@ -59,6 +59,27 @@ class RecoveryCodes:
         return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id,RecoveryCode.digest.in_([digest(code) for code in codes]))).rowcount
 
     @staticmethod
+    def counts(s,user_ids):
+        from sqlalchemy import func
+        if not isinstance(user_ids,(list,tuple)) or not 1<=len(user_ids)<=100:
+            raise ValueError("Invalid recovery identity selection")
+        if any(type(uid) is not int or not 1<=uid<2**63 for uid in user_ids):
+            raise ValueError("Invalid recovery identity")
+        if len(set(user_ids))!=len(user_ids):
+            raise ValueError("Duplicate recovery identity")
+        result=dict.fromkeys(user_ids,0)
+        rows=s.execute(select(RecoveryCode.user_id,func.count()).where(RecoveryCode.user_id.in_(user_ids)).group_by(RecoveryCode.user_id))
+        for uid,count in rows:result[uid]=count
+        return result
+
+    @staticmethod
+    def health(s,user_id,*,minimum=3):
+        if type(minimum) is not int or not 1<=minimum<=20:
+            raise ValueError("Invalid recovery threshold")
+        remaining=RecoveryCodes.count(s,user_id)
+        return {"remaining":remaining,"depleted":remaining==0,"rotation_recommended":remaining<minimum}
+
+    @staticmethod
     def count(s, user_id):
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid recovery identity")
