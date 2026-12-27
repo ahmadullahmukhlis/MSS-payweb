@@ -2,21 +2,28 @@
 import re
 from sqlalchemy import select
 from .queue import Queue,Job
+from .orm_tools import sync_call
 
-def job_page(queue,actor,names,authorize,*,state="failed",after=0,limit=50,available_before=None,group_id=None,min_attempts=None):
+def job_page(queue,actor,names,authorize,*,state="failed",after=0,limit=50,available_before=None,group_id=None,min_attempts=None,max_attempts=None,available_after=None,standalone_only=False):
     if not isinstance(queue,Queue) or not callable(authorize):raise TypeError("Queue and policy required")
     if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100 or any(not isinstance(n,str) or n not in queue.handlers for n in names) or len(set(names))!=len(names):
         raise ValueError("Invalid job names")
     if state not in ("pending","waiting","running","failed","done","cancelled"):raise ValueError("Invalid state")
     if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid page")
-    if actor is None or any(authorize(actor,n) is not True for n in names):raise PermissionError("Inventory denied")
+    if actor is None or any(sync_call(authorize,actor,n) is not True for n in names):raise PermissionError("Inventory denied")
     if available_before is not None and (type(available_before) is not int or not 0<=available_before<2**63):raise ValueError("Invalid availability cutoff")
     if group_id is not None and (not isinstance(group_id,str) or not re.fullmatch(r"[a-f0-9]{32}",group_id)):raise ValueError("Invalid group identity")
     if min_attempts is not None and (type(min_attempts) is not int or not 0<=min_attempts<2**31):raise ValueError("Invalid minimum attempts")
+    if type(standalone_only) is not bool or standalone_only and group_id is not None:raise ValueError('Invalid group filter')
+    if max_attempts is not None and (type(max_attempts) is not int or not 0<=max_attempts<2**31 or min_attempts is not None and max_attempts<min_attempts):raise ValueError('Invalid maximum attempts')
+    if available_after is not None and (type(available_after) is not int or not 0<=available_after<2**63 or available_before is not None and available_after>available_before):raise ValueError('Invalid availability range')
     stmt=select(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id).where(Job.id>after,Job.name.in_(names),Job.state==state)
     if available_before is not None:stmt=stmt.where(Job.available<=available_before)
     if group_id is not None:stmt=stmt.where(Job.group_id==group_id)
     if min_attempts is not None:stmt=stmt.where(Job.attempts>=min_attempts)
+    if max_attempts is not None:stmt=stmt.where(Job.attempts<=max_attempts)
+    if available_after is not None:stmt=stmt.where(Job.available>=available_after)
+    if standalone_only:stmt=stmt.where(Job.group_id.is_(None))
     stmt=stmt.order_by(Job.id).limit(limit+1)
     with queue.db.transaction() as s:rows=s.execute(stmt).all()
     return {"jobs":[dict(zip(("id","name","state","attempts","available","group_id"),row)) for row in rows[:limit]],
@@ -26,7 +33,7 @@ def validate_job_page(page):
     if not isinstance(page,dict) or set(page)!={"jobs","next_after"} or not isinstance(page["jobs"],list) or len(page["jobs"])>100: raise ValueError("Invalid page")
     last=0;result=[]
     for row in page["jobs"]:
-        if not isinstance(row,dict) or set(row)!={"id","name","state","attempts","available","group_id"} or type(row["id"]) is not int or row["id"]<=last or not isinstance(row["name"],str) or not row["name"] or row["state"] not in ("pending","waiting","running","failed","done","cancelled") or type(row["attempts"]) is not int or row["attempts"]<0 or type(row["available"]) is not int or row["available"]<0 or row["group_id"] is not None and (not isinstance(row["group_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",row["group_id"])): raise ValueError("Invalid job metadata")
+        if not isinstance(row,dict) or set(row)!={"id","name","state","attempts","available","group_id"} or type(row["id"]) is not int or not last<row["id"]<2**63 or not isinstance(row["name"],str) or not row["name"] or row["state"] not in ("pending","waiting","running","failed","done","cancelled") or type(row["attempts"]) is not int or row["attempts"]<0 or type(row["available"]) is not int or row["available"]<0 or row["group_id"] is not None and (not isinstance(row["group_id"],str) or not re.fullmatch(r"[a-f0-9]{32}",row["group_id"])): raise ValueError("Invalid job metadata")
         last=row["id"];result.append(dict(row))
     cursor=page["next_after"]
     if cursor is not None and (not result or type(cursor) is not int or cursor!=last): raise ValueError("Invalid cursor")
