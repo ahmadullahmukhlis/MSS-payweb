@@ -2,17 +2,22 @@
 from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
 import re
+from itertools import islice
 from .frontend_route_map_export import frontend_routes
 
 class ProjectContext:
     def __init__(self, root, *, packages=(), documents=()):
         self.root = Path(root).resolve()
-        self.packages = tuple(packages)
-        self.documents = tuple(documents)
+        if isinstance(packages,(str,bytes)) or isinstance(documents,(str,bytes)):
+            raise ValueError('Expected context inventories')
+        self.packages = tuple(islice(packages,65))
+        self.documents = tuple(islice(documents,33))
         if len(self.packages) > 64 or len(self.documents) > 32:
             raise ValueError("Context inventory too large")
         if any(not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", name) for name in self.packages):
             raise ValueError("Invalid distribution name")
+        if any(not isinstance(name,str) or not re.fullmatch(r'docs/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.md',name) for name in self.documents):
+            raise ValueError('Invalid documentation inventory')
 
     def roster(self):
         result = {}
@@ -68,17 +73,18 @@ class ProjectContext:
         return roster
 
     def select_documents(self,names):
-        if not isinstance(names,(tuple,list)) or len(names)>32 or len(set(names))!=len(names) or not set(names)<=set(self.documents):raise ValueError('Document selection outside allowlist')
+        if not isinstance(names,(tuple,list)) or len(names)>32 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names) or not set(names)<=set(self.documents):raise ValueError('Document selection outside allowlist')
         return ProjectContext(self.root,packages=self.packages,documents=names)
 
     def select_packages(self,names):
-        if not isinstance(names,(tuple,list)) or len(names)>64 or len(set(names))!=len(names) or not set(names)<=set(self.packages):raise ValueError('Package selection outside allowlist')
+        if not isinstance(names,(tuple,list)) or len(names)>64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names) or not set(names)<=set(self.packages):raise ValueError('Package selection outside allowlist')
         return ProjectContext(self.root,packages=names,documents=self.documents)
 
     def snapshot_bytes(self,app,*,route_names=(),maximum=262144):
         import json
         if type(maximum) is not int or not 1<=maximum<=1048576:raise ValueError('Invalid context budget')
         from itertools import islice
+        if isinstance(route_names,(str,bytes)):raise ValueError('Expected route name sequence')
         names=tuple(islice(route_names,101))
         if len(names)>100:raise ValueError('Too many routes')
         rows={'packages':self.roster(),'routes':frontend_routes(app,names=names) if names else {},'documentation':self.docs()}
