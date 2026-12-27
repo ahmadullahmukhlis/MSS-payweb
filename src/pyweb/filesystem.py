@@ -297,6 +297,8 @@ class Storage:
         destination = self.path(destination)
         if not source.is_file():
             raise FileNotFoundError(source)
+        if source == destination:
+            return
         destination.parent.mkdir(parents=True, exist_ok=True)
         if overwrite:os.replace(source,destination)
         else:
