@@ -191,6 +191,22 @@ class AuthManager:
             return principals[0]
         return dependency
 
+    def require_agreement_fields(self,fields,*names):
+        fields=principal_field_policy(fields)
+        selected=self.require_names(*names)
+        if len(selected)<2 or not fields:raise ValueError("Multiple guards and fields required")
+        def dependency(request:Request):
+            principals=[self.resolve_checked(request,name) for name in selected]
+            if any(p is None for p in principals):raise HTTPException(401,"Authentication required")
+            first=principals[0]
+            from .json_serialization import json_equal
+            for principal in principals:
+                if type(principal.id) is not type(first.id) or principal.id!=first.id:raise HTTPException(403,"Conflicting credentials")
+                if any(k not in principal.attributes or k not in first.attributes or not json_equal(principal.attributes[k],first.attributes[k]) for k in fields):
+                    raise HTTPException(403,"Conflicting attributes")
+            return principal_project(first,fields)
+        return dependency
+
     def checked_guest(self,*names):
         selected=self.require_names(*names)
         def dependency(request:Request):
