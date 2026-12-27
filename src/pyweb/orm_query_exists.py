@@ -4,13 +4,17 @@ def query_exists(session,statement):
     return bool(session.execute(select(exists(statement))).scalar_one())
 
 def query_count(session,statement):
-    return session.execute(select(func.count()).select_from((statement if statement._limit_clause is not None or statement._offset_clause is not None else statement.order_by(None)).subquery())).scalar_one()
+    return session.execute(select(func.count()).select_from((statement if statement._limit_clause is not None or statement._offset_clause is not None or statement._fetch_clause is not None else statement.order_by(None)).subquery())).scalar_one()
 
 def require_one(session,statement):
-    return session.execute(statement).scalar_one()
+    result=session.execute(statement)
+    try:return result.scalar_one()
+    finally:result.close()
 
 def optional_one(session,statement):
-    return session.execute(statement).scalar_one_or_none()
+    result=session.execute(statement)
+    try:return result.scalar_one_or_none()
+    finally:result.close()
 
 def statement_rows(session,statement,*,maximum=1000):
     if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid row budget")
