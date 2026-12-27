@@ -194,3 +194,38 @@ class EventRecorder:
     def assert_prefix_since(self,checkpoint,*names):
         if self.names_since(checkpoint)[:len(names)]!=names:
             raise AssertionError("Unexpected event prefix")
+
+    def window(self, start, stop=None):
+        """Return a bounded checkpoint interval, excluding its end."""
+        stop = len(self.events) if stop is None else stop
+        if type(start) is not int or type(stop) is not int or not 0 <= start <= stop <= len(self.events):
+            raise ValueError("Invalid checkpoint interval")
+        rows = self.events[start:stop]
+        return tuple(deepcopy(rows) if self.copy_payload else rows)
+
+    def assert_window_sequence(self, start, stop, *names):
+        if tuple(event.name for event in self.window(start, stop)) != names:
+            raise AssertionError("Unexpected event window sequence")
+
+    def assert_window_counts(self, start, stop, expected):
+        if not isinstance(expected, dict) or any(not isinstance(k, str) or type(v) is not int or v < 0 for k, v in expected.items()):
+            raise ValueError("Invalid expected counts")
+        actual = Counter(event.name for event in self.window(start, stop))
+        if dict(actual) != {k: v for k, v in expected.items() if v}:
+            raise AssertionError("Unexpected event window counts")
+
+    def assert_window_payload(self, start, stop, name, predicate):
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected predicate")
+        for event in self.window(start, stop):
+            if event.name == name and sync_call(predicate, deepcopy(event.payload)) is True:
+                return
+        raise AssertionError("No matching payload in event window")
+
+    def assert_window_duration(self, start, stop, maximum):
+        if type(maximum) not in (int, float) or not math.isfinite(maximum) or maximum < 0:
+            raise ValueError("Invalid duration")
+        rows = self.window(start, stop)
+        if not rows or any(a.timestamp > b.timestamp for a, b in zip(rows, rows[1:])) or rows[-1].timestamp - rows[0].timestamp > maximum:
+            raise AssertionError("Unexpected event window duration")
