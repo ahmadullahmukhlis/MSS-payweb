@@ -276,3 +276,11 @@ def merge_query_profiles(profiles):
         result.total_ms += profile.total_ms
     query_profile_budget(result,max_queries=0)
     return result
+
+def query_profile_summary(profile):
+    """Calculate aggregate latency and failure ratios without retaining queries."""
+    query_profile_budget(profile, max_queries=0)
+    return {"queries": profile.count,
+            "average_ms": profile.total_ms / profile.count if profile.count else 0.0,
+            "failure_rate": profile.failed / profile.count if profile.count else 0.0,
+            "slow_rate": profile.slow / profile.count if profile.count else 0.0}
