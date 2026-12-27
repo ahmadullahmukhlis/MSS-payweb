@@ -14,15 +14,16 @@ function entries(record,prefix='',depth=0){
 export function detailTabs(record,labels={}){
  if(!object(record))return [];
  const tabs=[{key:'general',title:'General',entries:entries(Object.fromEntries(Object.entries(record).filter(([,v])=>!object(v)&&!Array.isArray(v))))}];
+ if(!object(labels))labels={};
  const keys=Object.keys(record).filter(k=>!sensitive(k)&&(object(record[k])||Array.isArray(record[k])&&record[k].length));
  keys.sort((a,b)=>{const order=Object.keys(labels);return (order.includes(a)?order.indexOf(a):Infinity)-(order.includes(b)?order.indexOf(b):Infinity);});
  for(const key of keys.slice(0,50)){
-  const v=record[key],title=labels[key]||label(key);
+  const v=record[key],title=typeof labels[key]==='string'&&labels[key].trim()?labels[key]:label(key),tabKey=key==='general'?'record-general':key;
   if(Array.isArray(v)){
    const rows=v.slice(0,500).map(item=>object(item)?Object.fromEntries(Object.entries(item).filter(([k])=>!sensitive(k))):{value:item});
    const columns=[...new Set(rows.flatMap(Object.keys))].slice(0,50);
-   tabs.push({key,title:title+' ('+v.length+')',rows,columns,truncated:v.length>rows.length});
-  }else tabs.push({key,title,entries:entries(v)});
+   tabs.push({key:tabKey,title:title+' ('+v.length+')',rows,columns,truncated:v.length>rows.length});
+  }else tabs.push({key:tabKey,title,entries:entries(v)});
  }
  return tabs;
 }
@@ -53,7 +54,7 @@ export class RecordDetails {
  }
  open(row,trigger){if(!this.enabled)return;this.row=row;this.trigger=trigger;this.active='general';this.extra=null;this.paint();this.host.dispatchEvent(new CustomEvent('mss-detail-open',{detail:row,bubbles:true}));}
  update(row,details,replace=false){if(!this.row||!this.same(this.row,row)||!object(details))return;this.extra={details,replace};this.paint();}
- close(restore=true){const trigger=this.trigger;this.row=null;this.extra=null;this.active='general';this.panel?.remove();this.panel=null;this.mark();if(restore&&trigger?.isConnected)trigger.focus();}
+ close(restore=true){const trigger=this.trigger;this.row=null;this.trigger=null;this.extra=null;this.active='general';this.panel?.remove();this.panel=null;this.mark();if(restore&&trigger?.isConnected)trigger.focus();}
  mark(){for(const item of this.rows){const active=!!this.row&&this.same(item.row,this.row);item.line.classList.toggle('mss-detail-selected',active);item.trigger.setAttribute('aria-expanded',String(active));}}
  paint(){
   if(!this.row||!this.enabled||!this.host.isConnected)return;
@@ -66,6 +67,7 @@ export class RecordDetails {
   if(!this.panel||this.panel.tagName!==(drawer?'DIALOG':'SECTION')||!this.panel.isConnected){
    this.panel?.remove();this.panel=el(drawer?'dialog':'section');this.panel.className='mss-record-details '+(drawer?'mss-record-drawer':'mss-record-below');
    if(drawer){this.panel.addEventListener('cancel',e=>{e.preventDefault();this.close();});this.panel.addEventListener('click',e=>{if(e.target===this.panel){const r=this.panel.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)this.close();}});}
+   if(!drawer){this.panel.setAttribute('role','region');this.panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();this.close();}});}
    this.host.append(this.panel);
   }
   const panel=this.panel,header=el('div');header.className='mss-record-details-header';const title=el('h3',this.config.detailTitle||'Record Details');title.id='mss-detail-'+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2));panel.setAttribute('aria-labelledby',title.id);
