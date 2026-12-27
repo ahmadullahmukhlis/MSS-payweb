@@ -29,12 +29,12 @@ def prop_groups(groups):
 
 def select_groups(groups,names):
     groups=validate_groups(groups)
-    if not isinstance(names,(tuple,list)) or not names or len(set(names))!=len(names) or not set(names)<=groups.keys():raise ValueError("Invalid group selection")
+    if not isinstance(names,(tuple,list)) or not names or len(names)>1000 or any(not isinstance(n,str) or not key(n) for n in names) or len(set(names))!=len(names) or not set(names)<=groups.keys():raise ValueError("Invalid group selection")
     return {name:groups[name] for name in names}
 
 def select_props(groups,names):
     groups=validate_groups(groups)
-    if not isinstance(names,(tuple,list)) or not names or len(set(names))!=len(names) or not set(names)<=prop_groups(groups).keys():raise ValueError("Invalid prop selection")
+    if not isinstance(names,(tuple,list)) or not names or len(names)>1000 or any(not isinstance(n,str) or not key(n) for n in names) or len(set(names))!=len(names) or not set(names)<=prop_groups(groups).keys():raise ValueError("Invalid prop selection")
     selected={g:{n:loaders[n] for n in names if n in loaders} for g,loaders in groups.items()}
     return {g:loaders for g,loaders in selected.items() if loaders}
 
@@ -57,6 +57,7 @@ def require_group_props(groups,required):
 
 
 def add_deferred_prop(groups,group,name,loader):
+    if not isinstance(group,str) or not key(group) or not isinstance(name,str) or not key(name) or not callable(loader):raise ValueError('Invalid deferred loader')
     rows=validate_groups(groups)
     if name in prop_groups(rows): raise ValueError('Duplicate deferred prop')
     rows.setdefault(group,{})[name]=loader
@@ -72,6 +73,7 @@ def remove_deferred_prop(groups,name):
 
 
 def move_deferred_prop(groups,name,target):
+    if not isinstance(target,str) or not key(target):raise ValueError('Invalid group')
     rows=validate_groups(groups);source=prop_groups(rows).get(name)
     if source is None: raise KeyError(name)
     if source==target: return rows
@@ -82,6 +84,7 @@ def move_deferred_prop(groups,name,target):
 
 
 def rename_deferred_group(groups,old,new):
+    if not isinstance(new,str) or not key(new):raise ValueError('Invalid group')
     rows=validate_groups(groups)
     if old not in rows: raise KeyError(old)
     if old!=new and new in rows: raise ValueError('Duplicate group')

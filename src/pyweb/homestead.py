@@ -60,3 +60,51 @@ def run(directory, action, *, runner=subprocess.run, timeout=None):
     if result.returncode!=0:
         raise subprocess.CalledProcessError(result.returncode,["vagrant",action])
     return result.returncode
+
+
+def vm_review(vm,directory):
+    import hashlib
+    if not isinstance(vm,VM):raise TypeError("Expected VM")
+    root=Path(directory).resolve(strict=True)
+    if not root.is_dir():raise NotADirectoryError(root)
+    path=root/"Vagrantfile"
+    expected=vm.render().encode("utf-8")
+    digest=hashlib.sha256(expected).hexdigest()
+    if path.is_symlink():raise ValueError("Symlinked configuration")
+    if not path.exists():return {"state":"missing","expected_sha256":digest,"actual_sha256":None}
+    if not path.is_file():raise ValueError("Invalid configuration")
+    with path.open("rb") as stream:actual=stream.read(1048577)
+    if len(actual)>1048576:raise ValueError("Configuration exceeds review budget")
+    return {"state":"matching" if actual==expected else "changed","expected_sha256":digest,"actual_sha256":hashlib.sha256(actual).hexdigest()}
+
+def run_reviewed(vm,directory,action,**options):
+    if vm_review(vm,directory)["state"]!="matching":raise ValueError("VM configuration differs from review")
+    return run(directory,action,**options)
+
+
+def vm_fleet_plan(machines,*,max_memory=32768,max_cpus=16):
+    """Review independent local Vagrant machines before writing configurations."""
+    import hashlib
+    if not isinstance(machines,dict) or not 1<=len(machines)<=16:
+        raise ValueError("Invalid machine inventory")
+    if type(max_memory) is not int or not 1024<=max_memory<=524288 or type(max_cpus) is not int or not 1<=max_cpus<=256:
+        raise ValueError("Invalid fleet resource budget")
+    for name,vm in machines.items():
+        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}",name) or not isinstance(vm,VM):
+            raise ValueError("Invalid machine")
+    ports=[vm.host_port for vm in machines.values()]
+    if len(set(ports))!=len(ports):raise ValueError("Duplicate host port")
+    memory=sum(vm.memory for vm in machines.values())
+    cpus=sum(vm.cpus for vm in machines.values())
+    if memory>max_memory or cpus>max_cpus:raise ValueError("Fleet resource budget exceeded")
+    rows={name:{"host_port":vm.host_port,"guest_port":vm.guest_port,"memory":vm.memory,"cpus":vm.cpus,
+                "sha256":hashlib.sha256(vm.render().encode("utf-8")).hexdigest()}
+          for name,vm in sorted(machines.items())}
+    return {"machines":rows,"memory":memory,"cpus":cpus,"memory_remaining":max_memory-memory,"cpus_remaining":max_cpus-cpus}
+
+def vm_fleet_diff(before,after,**budgets):
+    a=vm_fleet_plan(before,**budgets)["machines"]
+    b=vm_fleet_plan(after,**budgets)["machines"]
+    return {"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),
+            "changed":tuple(sorted(k for k in a.keys()&b.keys() if a[k]!=b[k])),
+            "unchanged":tuple(sorted(k for k in a.keys()&b.keys() if a[k]==b[k]))}

@@ -65,3 +65,28 @@ def authorized_multipart(parts,actor,authorize,**options):
     rows=part_inventory(parts,**options)
     if actor is None or any(sync_call(authorize,actor,p.identity) is not True for p in rows):raise PermissionError("Document batch denied")
     return multipart_response(rows,**options)
+
+def multipart_wire_size(parts,boundary):
+    return sum(len(chunk) for chunk in multipart_chunks(parts,boundary))
+
+def prepare_multipart(parts,*,max_wire_bytes=16777216,**options):
+    if type(max_wire_bytes) is not int or not 1<=max_wire_bytes<=100663296:raise ValueError("Invalid wire budget")
+    rows=part_inventory(parts,**options)
+    boundary=multipart_boundary(rows)
+    size=multipart_wire_size(rows,boundary)
+    if size>max_wire_bytes:raise ValueError("Multipart wire budget exceeded")
+    return rows,boundary,size
+
+def multipart_stream_response(parts,**options):
+    from starlette.responses import StreamingResponse
+    rows,boundary,size=prepare_multipart(parts,**options)
+    return StreamingResponse(multipart_chunks(rows,boundary),media_type=f'multipart/mixed; boundary="{boundary}"',headers={"Content-Length":str(size),"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
+
+def multipart_manifest(parts,**options):
+    import hashlib
+    return tuple({"identity":p.identity,"media_type":p.media_type,"bytes":len(p.body),"sha256":hashlib.sha256(p.body).hexdigest()} for p in part_inventory(parts,**options))
+
+def multipart_select(parts,identities,**options):
+    if not isinstance(identities,(tuple,list)) or len(identities)>1000 or any(not isinstance(k,str) for k in identities) or len(set(identities))!=len(identities):raise ValueError("Invalid selection")
+    index={p.identity:p for p in part_inventory(parts,**options)}
+    return tuple(index[part_identity(k)] for k in identities)

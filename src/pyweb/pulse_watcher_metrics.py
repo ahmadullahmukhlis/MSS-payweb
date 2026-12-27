@@ -76,7 +76,7 @@ class WatcherMetrics:
                 "actions":[{"kind":k,"action":a,**grouped.get((k,a),empty)}
                            for k in kinds for a in selected[k]],
                 "series":[{"start":stamp,"kind":k,**buckets.get((stamp,k),empty)}
-                          for stamp in range(start,end,width) for k in kinds] if include_series else [],
+                          for stamp in range(start,end,width) for k in kinds if selected[k]] if include_series else [],
                 "basis":"captured_watcher_observations"}
 
 

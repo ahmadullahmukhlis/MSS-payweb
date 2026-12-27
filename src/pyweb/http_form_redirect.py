@@ -67,3 +67,30 @@ def form_redirect_with_flash(request,flash,path,values,*,query=None):
     if not isinstance(values,Mapping) or not values:raise ValueError("Expected flash values")
     flash.put_many(request,values)
     return response
+
+def form_redirect_query_mapping(values):
+    if not isinstance(values,Mapping) or len(values)>100:raise ValueError("Invalid query mapping")
+    rows=[]
+    for key,value in values.items():
+        selected=value if isinstance(value,(list,tuple)) else (value,)
+        if len(rows)+len(selected)>100:raise ValueError("Query pair budget exceeded")
+        rows.extend((key,item) for item in selected)
+    return form_redirect_query(rows)
+
+def form_redirect_merge_query(original,updates):
+    before=form_redirect_query(original)
+    after=form_redirect_query_mapping(updates)
+    return form_redirect_query([r for r in before if r[0] not in updates]+list(after))
+
+def form_redirect_mapping_response(path,values,*,method="POST"):
+    return form_redirect_response(path,method=method,query=form_redirect_query_mapping(values))
+
+def form_redirect_remove_query(query,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) for k in keys):raise ValueError("Invalid query selection")
+    return tuple(r for r in form_redirect_query(query) if r[0] not in keys)
+
+def form_redirect_require_query(query,keys):
+    if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) for k in keys):raise ValueError("Invalid query selection")
+    rows=form_redirect_query(query)
+    if not set(keys)<={k for k,v in rows}:raise ValueError("Missing query keys")
+    return rows

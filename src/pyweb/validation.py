@@ -384,6 +384,30 @@ class Validator:
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
 
+    def validate_array_at(self, payload, key, *, maximum=100):
+        """Validate nested object arrays and report errors at indexed field paths."""
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid array validation budget")
+        if not isinstance(key, str) or not key or "." in key:
+            raise ValueError("Expected a single array field name")
+        if not isinstance(payload, Mapping):
+            raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
+        if key not in payload:
+            raise ValidationError({key: ["Field is required."]})
+        rows = payload[key]
+        if not isinstance(rows, list):
+            raise ValidationError({key: ["Must be array."]})
+        if len(rows) > maximum:
+            raise ValidationError({key: ["Array exceeds limit."]})
+        report = self.batch_report(rows, maximum=maximum)
+        if report["errors"]:
+            raise ValidationError({
+                f"{key}.{index}" + ("" if field == "_payload" else f".{field}"): messages
+                for index, errors in report["errors"].items()
+                for field, messages in errors.items()
+            })
+        return list(report["valid"].values())
+
     def validate_with_defaults(self, data, defaults):
         if not isinstance(data, Mapping) or not isinstance(defaults, Mapping) or any(k not in self.fields for k in defaults):
             raise ValueError("Invalid validation defaults")

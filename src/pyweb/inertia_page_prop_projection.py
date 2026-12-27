@@ -37,7 +37,7 @@ def rename_projection(record,aliases):
 def project_records(records,fields,*,limit=1000):
     from itertools import islice
     names=validate_fields(fields)
-    if type(limit) is not int or not 1<=limit<=10000:raise ValueError("Invalid record limit")
+    if type(limit) is not int or not 1<=limit<=10000 or isinstance(records,(str,bytes,Mapping)):raise ValueError("Invalid record limit")
     rows=tuple(islice(records,limit+1))
     if len(rows)>limit:raise ValueError("Too many records")
     return [checked_projection(row,names) for row in rows]
@@ -49,14 +49,16 @@ def projection_report(record,fields):
 def merge_projections(*projections):
     result={}
     for row in projections:
-        if not isinstance(row,Mapping) or any(not key(n) for n in row) or result.keys()&row.keys():raise ValueError("Invalid projection merge")
+        if not isinstance(row,Mapping) or len(row)>100-len(result) or any(not key(n) for n in row) or result.keys()&row.keys():raise ValueError("Invalid projection merge")
         result.update(row)
         if len(result)>100:raise ValueError("Projection budget exceeded")
     return result
 
 def project_groups(record,groups):
     if not isinstance(groups,dict) or not 1<=len(groups)<=32 or any(not key(g) for g in groups):raise ValueError("Invalid groups")
-    return {g:checked_projection(record,names) for g,names in groups.items()}
+    prepared={g:validate_fields(names) for g,names in groups.items()}
+    if sum(map(len,prepared.values()))>1024:raise ValueError("Group projection budget exceeded")
+    return {g:checked_projection(record,names) for g,names in prepared.items()}
 
 def projection_json(record,fields,*,max_bytes=65536):
     import json

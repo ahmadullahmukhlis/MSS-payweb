@@ -44,17 +44,22 @@ def exclusive_interval(value,lower,upper):
     if a>=b:raise ValueError("Invalid interval")
     return a<number(value)<b
 
-def within_tolerance(value,reference,tolerance):
+def _bounded_fraction(value):
     from fractions import Fraction
-    t=Fraction(number(tolerance))
+    d=number(value)
+    if len(d.as_tuple().digits)>10000 or abs(d.as_tuple().exponent)>10000:
+        raise ValueError("Exact number exceeds arithmetic budget")
+    return Fraction(d)
+
+def within_tolerance(value,reference,tolerance):
+    t=_bounded_fraction(tolerance)
     if t<0:raise ValueError("Invalid tolerance")
-    return abs(Fraction(number(value))-Fraction(number(reference)))<=t
+    return abs(_bounded_fraction(value)-_bounded_fraction(reference))<=t
 
 def step_from(value,origin,step):
-    from fractions import Fraction
-    s=Fraction(number(step))
+    s=_bounded_fraction(step)
     if s<=0:raise ValueError("Invalid step")
-    return ((Fraction(number(value))-Fraction(number(origin)))/s).denominator==1
+    return ((_bounded_fraction(value)-_bounded_fraction(origin))/s).denominator==1
 
 def significant_digits(value,maximum):
     if type(maximum) is not int or maximum<1:raise ValueError("Invalid precision")

@@ -12,8 +12,10 @@ def _active(model, session):
 
 def _allowed_fields(allowed):
     from itertools import islice
-    if isinstance(allowed,(str,bytes)):raise ValueError("Invalid allowed fields")
-    fields=tuple(islice(allowed,101))
+    from collections.abc import Mapping
+    if isinstance(allowed,(str,bytes,Mapping)):raise ValueError("Invalid allowed fields")
+    try:fields=tuple(islice(iter(allowed),101))
+    except TypeError:raise ValueError("Invalid allowed fields") from None
     if len(fields)>100 or any(not isinstance(k,str) for k in fields):raise ValueError("Invalid allowed fields")
     return frozenset(fields)
 

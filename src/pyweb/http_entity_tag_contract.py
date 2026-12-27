@@ -64,3 +64,33 @@ def etag_precondition_status(method,current,if_match=None,if_none_match=None):
     if if_match is not None and not etag_if_match(if_match,current): return 412
     if if_none_match is not None and not etag_if_none_match(if_none_match,current): return 304 if method.upper() in {'GET','HEAD'} else 412
     return None
+
+def etag_bytes(content,*,weak=False):
+    import hashlib
+    if not isinstance(content,bytes):raise TypeError("Expected bytes")
+    return etag_format(hashlib.sha256(content).hexdigest(),weak)
+
+def etag_response(response,tag):
+    etag_parse(tag)
+    response.headers["ETag"]=tag
+    return response
+
+def etag_from_headers(headers):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    values=[v.decode("latin-1") for k,v in rows if k.lower()==b"etag"]
+    if len(values)>1:raise ValueError("Ambiguous ETag")
+    if not values:return None
+    etag_parse(values[0])
+    return values[0]
+
+def etag_conditional_response(method,tag,*,if_match=None,if_none_match=None):
+    from starlette.responses import Response
+    etag_parse(tag)
+    status=etag_precondition_status(method,tag,if_match,if_none_match)
+    return None if status is None else Response(status_code=status,headers={"ETag":tag})
+
+def etag_require_strong(tag):
+    if etag_is_weak(tag):raise ValueError("Strong ETag required")
+    return tag

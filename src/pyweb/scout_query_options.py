@@ -48,7 +48,7 @@ def _literal(value):
 
 
 def _expression(row,allowed):
-    if not isinstance(row,Filter) or not isinstance(row.field,str) or row.field not in allowed:
+    if not isinstance(row,Filter) or not isinstance(row.field,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}",row.field) or row.field not in allowed:
         raise ValueError("Unexpected filter field")
     if row.operator in ("IS NULL","IS NOT NULL","EXISTS","NOT EXISTS"):
         if row.value is not None:raise ValueError("Unary filter does not accept a value")
@@ -89,7 +89,7 @@ def query_options(filterable,sortable,*,filters=(),sort=()):
         raise ValueError("Invalid sort selection")
     ordered=[];seen=set()
     for item in sort:
-        if (not isinstance(item,Sort) or not isinstance(item.field,str) or item.field not in sortable
+        if (not isinstance(item,Sort) or not isinstance(item.field,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,119}",item.field) or item.field not in sortable
                 or item.field in seen or item.direction not in ("asc","desc")):
             raise ValueError("Invalid sort field")
         seen.add(item.field);ordered.append(item.field+":"+item.direction)

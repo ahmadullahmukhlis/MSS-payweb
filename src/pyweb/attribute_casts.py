@@ -15,6 +15,8 @@ def unsigned(value):
     return result
 
 def bounded_integer(value, minimum, maximum):
+    if type(minimum) is not int or type(maximum) is not int or minimum>maximum:
+        raise ValueError("Invalid integer bounds")
     result=integer(value)
     if not minimum<=result<=maximum: raise ValueError("Integer outside range")
     return result
