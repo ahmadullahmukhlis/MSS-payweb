@@ -41,14 +41,7 @@ def fetch_csv(service, path, policy, *, params=None, parsers=None, validator=Non
     if not isinstance(policy, CsvImportPolicy):
         raise TypeError("Expected CSV import policy")
     _path(path)
-    if parsers is None:
-        parsers = {}
-    if (not isinstance(parsers, dict) or not parsers.keys() <= set(policy.header)
-            or any(not callable(p) for p in parsers.values())):
-        raise ValueError("Invalid CSV parser mapping")
-    parsers = dict(parsers)
-    if validator is not None and not callable(validator):
-        raise TypeError("Expected row validator")
+    parsers,validator=csv_import_callbacks(policy,parsers,validator)
     with service.accept_csv().without_retry().stream(
         path, params=params, max_bytes=policy.max_bytes
     ) as (response, chunks):
@@ -65,6 +58,25 @@ def fetch_csv(service, path, policy, *, params=None, parsers=None, validator=Non
             raise ValueError("Expected UTF-8 CSV")
         raw = collect_chunks(chunks, max_bytes=policy.max_bytes)
         validate_csv_length(response.headers.get_list("content-length"),len(raw))
+    return parse_csv_import(raw,policy,parsers=parsers,validator=validator)
+
+
+def csv_import_callbacks(policy,parsers,validator):
+    if not isinstance(policy,CsvImportPolicy):raise TypeError('Expected CSV import policy')
+    if parsers is None:
+        parsers = {}
+    if (not isinstance(parsers, dict) or not parsers.keys() <= set(policy.header)
+            or any(not callable(p) for p in parsers.values())):
+        raise ValueError("Invalid CSV parser mapping")
+    parsers = dict(parsers)
+    if validator is not None and not callable(validator):
+        raise TypeError("Expected row validator")
+    return parsers,validator
+
+
+def parse_csv_import(raw,policy,*,parsers=None,validator=None):
+    parsers,validator=csv_import_callbacks(policy,parsers,validator)
+    if not isinstance(raw,bytes):raise TypeError('Expected bytes')
     records = admit_csv_bytes(raw, header=policy.header, max_bytes=policy.max_bytes,
                               max_rows=policy.max_rows, max_cell_bytes=policy.max_cell_bytes,
                               delimiter=policy.delimiter, allow_blank=policy.allow_blank)
@@ -92,3 +104,23 @@ def validate_csv_length(values,actual):
         if not isinstance(value,str) or not 1<=len(value)<=20 or not value.isascii() or not value.isdigit():raise ValueError("Invalid Content-Length")
         if int(value)!=actual:raise ValueError("CSV response length mismatch")
     return actual
+
+
+def parse_csv_chunks(chunks,policy,**options):
+    if not isinstance(policy,CsvImportPolicy):raise TypeError("Expected CSV import policy")
+    return parse_csv_import(collect_chunks(chunks,max_bytes=policy.max_bytes),policy,**options)
+
+def csv_import_index(rows,policy):
+    from itertools import islice
+    if not isinstance(policy,CsvImportPolicy) or not policy.unique_keys:raise ValueError("Unique keys required")
+    values=tuple(islice(rows,policy.max_rows+1))
+    if len(values)>policy.max_rows:raise ValueError("Row budget exceeded")
+    index={}
+    for row in values:
+        if not isinstance(row,dict) or set(row)!=set(policy.header):raise ValueError("Invalid row")
+        key=tuple(row[k] for k in policy.unique_keys)
+        try:
+            if key in index:raise ValueError("Duplicate CSV record")
+            index[key]=dict(row)
+        except TypeError:raise ValueError("Unhashable CSV unique key") from None
+    return index
