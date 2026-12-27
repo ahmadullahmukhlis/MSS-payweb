@@ -903,6 +903,21 @@ class Gate:
         return tuple(a for a in abilities if self.forget(a))
 
 
+    def partition_resources(self, ability, user, resources):
+        """Evaluate each resource once and retain original order in both partitions."""
+        if not isinstance(ability, str) or not ability:
+            raise ValueError("Invalid ability")
+        if not isinstance(resources, (list, tuple)) or len(resources) > 100:
+            raise ValueError("Invalid resource selection")
+        snapshot = tuple(resources)
+        decisions = self.decisions_for_resources(ability, user, snapshot)
+        return {
+            "allowed": tuple(item for item, decision in zip(snapshot, decisions) if decision),
+            "denied": tuple(item for item, decision in zip(snapshot, decisions) if not decision),
+        }
+
+
+
 class RateLimiter:
     def __init__(self,limit,seconds,max_keys=10000):
         import math
