@@ -5,10 +5,12 @@ const roleNames=['owner','admin','member'];
 const id=value=>Number.isSafeInteger(value)&&value>0;
 export function validateRoster(page,after=0){
  if(!Number.isSafeInteger(after)||after<0)throw Error('Invalid roster cursor');
+ if(!Number.isSafeInteger(after)||after<0)throw Error('Invalid roster cursor');
  if(!page||typeof page!=='object'||Array.isArray(page)||!Array.isArray(page.members)||page.members.length>100||page.members.some(row=>!row||!id(row.user_id)||row.user_id<=after||!roleNames.includes(row.role))||new Set(page.members.map(row=>row.user_id)).size!==page.members.length|| (page.next_after!==null&&(!id(page.next_after)||page.next_after!==page.members.at(-1)?.user_id)))throw Error('Invalid roster page');
  return page;
 }
 export function validateInvitePage(page,after=''){
+ if(typeof after!=='string'||after.length>254)throw Error('Invalid invitation cursor');
  if(typeof after!=='string'||after.length>254)throw Error('Invalid invitation cursor');
  if(!page||typeof page!=='object'||Array.isArray(page)||!Array.isArray(page.invitations)||page.invitations.length>100||page.invitations.some(row=>!row||typeof row.email!=='string'||row.email.length>254||row.email<=after||!['member','admin'].includes(row.role)||!Number.isSafeInteger(row.expires)||row.expires<0)||new Set(page.invitations.map(row=>row.email)).size!==page.invitations.length||(page.next_after!==null&&page.next_after!==page.invitations.at(-1)?.email))throw Error('Invalid invitation page');
  return page;
