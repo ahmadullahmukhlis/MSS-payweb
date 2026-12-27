@@ -4,7 +4,7 @@ from .orm_tools import sync_call
 from sqlalchemy import select
 from .queue import Queue,Job
 
-def expired_leases(queue,actor,names,authorize,*,after=0,limit=100,now=None):
+def expired_leases(queue,actor,names,authorize,*,after=0,limit=100,now=None,minimum_age=0,minimum_attempts=0):
     if not isinstance(queue,Queue) or not callable(authorize):
         raise TypeError("Queue and explicit policy required")
     if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100:
@@ -13,13 +13,14 @@ def expired_leases(queue,actor,names,authorize,*,after=0,limit=100,now=None):
         raise ValueError("Invalid job names")
     if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
         raise ValueError("Invalid pagination")
+    if type(minimum_age) is not int or not 0<=minimum_age<2**63 or type(minimum_attempts) is not int or not 0<=minimum_attempts<2**31:raise ValueError('Invalid lease filters')
     names=tuple(names)
     if actor is None or any(sync_call(authorize,actor,n) is not True for n in names):
         raise PermissionError("Lease inventory denied")
     stamp=int(time.time()) if now is None else now
     if type(stamp) is not int or not 0<=stamp<2**63:raise ValueError("Invalid time")
     stmt=select(Job.id,Job.name,Job.attempts,Job.lease_until).where(Job.id>after,
-         Job.name.in_(names),Job.state=="running",Job.lease_until<=stamp).order_by(Job.id).limit(limit+1)
+         Job.name.in_(names),Job.state=="running",Job.lease_until<=stamp-minimum_age,Job.attempts>=minimum_attempts).order_by(Job.id).limit(limit+1)
     with queue.db.transaction() as s:rows=s.execute(stmt).all()
     return {"jobs":[{"id":i,"name":n,"attempts":a,"expired_seconds":stamp-e} for i,n,a,e in rows[:limit]],
             "next_after":rows[limit-1][0] if len(rows)>limit else None}
@@ -28,7 +29,7 @@ def lease_page_validate(page):
     if not isinstance(page,dict) or set(page)!={'jobs','next_after'} or not isinstance(page['jobs'],list) or len(page['jobs'])>500:raise ValueError('Invalid lease page')
     ids=[]
     for row in page['jobs']:
-        if not isinstance(row,dict) or set(row)!={'id','name','attempts','expired_seconds'} or type(row['id']) is not int or row['id']<=0 or not isinstance(row['name'],str) or not row['name'] or any(type(row[k]) is not int or row[k]<0 for k in ('attempts','expired_seconds')):raise ValueError('Invalid lease row')
+        if not isinstance(row,dict) or set(row)!={'id','name','attempts','expired_seconds'} or type(row['id']) is not int or not 1<=row['id']<2**63 or not isinstance(row['name'],str) or not row['name'] or any(type(row[k]) is not int or row[k]<0 for k in ('attempts','expired_seconds')):raise ValueError('Invalid lease row')
         ids.append(row['id'])
     if ids!=sorted(set(ids)) or page['next_after'] is not None and (not ids or type(page['next_after']) is not int or page['next_after']!=ids[-1]):raise ValueError('Invalid lease cursor')
     return page
@@ -48,11 +49,11 @@ def lease_page_attempts(page,minimum):
     if type(minimum) is not int or minimum<0:raise ValueError('Invalid attempt count')
     return tuple(dict(r) for r in lease_page_validate(page)['jobs'] if r['attempts']>=minimum)
 
-def lease_pages(queue,actor,names,authorize,*,after=0,limit=100,now=None,max_pages=10):
+def lease_pages(queue,actor,names,authorize,*,after=0,limit=100,now=None,max_pages=10,minimum_age=0,minimum_attempts=0):
     if type(max_pages) is not int or not 1<=max_pages<=100:raise ValueError('Invalid page budget')
     stamp=int(time.time()) if now is None else now
     for _ in range(max_pages):
-        page=lease_page_validate(expired_leases(queue,actor,names,authorize,after=after,limit=limit,now=stamp))
+        page=lease_page_validate(expired_leases(queue,actor,names,authorize,after=after,limit=limit,now=stamp,minimum_age=minimum_age,minimum_attempts=minimum_attempts))
         if any(r['id']<=after for r in page['jobs']):raise RuntimeError('Nonadvancing lease page')
         yield page
         if page['next_after'] is None:return
