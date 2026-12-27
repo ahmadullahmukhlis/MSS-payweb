@@ -69,14 +69,16 @@ def _keys(request,header):
 
 
 class Inertia:
-    def __init__(self,asset_url='/assets/app.js',version='1',*,shared=None,encrypt_history=False,ssr=None):
+    def __init__(self,asset_url='/assets/app.js',version='1',*,shared=None,encrypt_history=False,ssr=None,root_template=None):
         if shared is not None and not callable(shared):raise TypeError('Shared props must be request-scoped callback')
         if type(encrypt_history) is not bool:raise ValueError('Invalid history setting')
         if ssr is not None and not callable(ssr):raise TypeError('SSR must be a trusted callable')
+        if root_template is not None and (not isinstance(root_template,str) or not root_template.strip()):raise ValueError('Expected a nonempty trusted root template')
+        self.root_template=root_template
         self.ssr=ssr
         self.asset_url=local_url(asset_url);self.version=str(version);self.shared=shared;self.encrypt_history=encrypt_history
         self.env=Environment(autoescape=select_autoescape(default=True))
-        self.template=self.env.from_string('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="{{ asset }}"></script></head><body><div id="app" data-page="{{ page }}">{{ ssr }}</div></body></html>')
+        self.template=self.env.from_string(root_template if root_template is not None else '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="{{ asset }}"></script></head><body><div id="app" data-page="{{ page }}">{{ ssr }}</div></body></html>')
 
     def redirect(self,request,target):
         return RedirectResponse(local_url(target),status_code=303 if request.method not in ('GET','HEAD') else 302,headers=SAFE)
@@ -166,16 +168,16 @@ class Inertia:
         return HTMLResponse(self.template.render(asset=self.asset_url,page=encoded,ssr=markup),status_code=status_code,headers=SAFE)
 
     def with_version(self,version):
-        return Inertia(self.asset_url,version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr)
+        return Inertia(self.asset_url,version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr,root_template=self.root_template)
 
     def with_asset(self,asset_url):
-        return Inertia(asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr)
+        return Inertia(asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr,root_template=self.root_template)
 
     def with_history_encryption(self,enabled=True):
-        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=enabled,ssr=self.ssr)
+        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=enabled,ssr=self.ssr,root_template=self.root_template)
 
     def with_renderer(self,renderer):
-        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=renderer)
+        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=renderer,root_template=self.root_template)
 
     def with_shared(self,callback):
         if not callable(callback):raise TypeError('Shared callback required')
@@ -185,7 +187,7 @@ class Inertia:
             new=callback(request)
             if not isinstance(old,dict) or not isinstance(new,dict):raise TypeError('Shared props must be dictionaries')
             return {**old,**new}
-        return Inertia(self.asset_url,self.version,shared=combined,encrypt_history=self.encrypt_history,ssr=self.ssr)
+        return Inertia(self.asset_url,self.version,shared=combined,encrypt_history=self.encrypt_history,ssr=self.ssr,root_template=self.root_template)
 
     def is_inertia_request(self,request):
         return request.headers.getlist('x-inertia')==['true']
@@ -207,3 +209,7 @@ class Inertia:
 
     def render_logout(self,request,component,props=None):
         return self.render(request,component,props,clear_history=True,encrypt_history=True)
+
+    def with_root_template(self,template):
+        """Use trusted application-owned Jinja markup with asset, page and ssr context."""
+        return Inertia(self.asset_url,self.version,shared=self.shared,encrypt_history=self.encrypt_history,ssr=self.ssr,root_template=template)

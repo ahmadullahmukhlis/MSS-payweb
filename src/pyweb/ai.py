@@ -80,15 +80,31 @@ class VectorIndex:
         except OverflowError: raise ValueError('Invalid vector') from None
         if not norm or not math.isfinite(norm): raise ValueError('Invalid vector norm')
         return [x/norm for x in vector]
-    def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
+    def put(self,key,vector,text):
+        if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip():
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        self.items[key]=(normalized,text)
     def put_many(self,items):
         """Validate every vector before updating the local index."""
         if not isinstance(items,(list,tuple)) or not 1<=len(items)<=500:raise ValueError('Invalid vector batch')
         pending={}
+        total_bytes=0
+        if len(items)*self.dimensions>2000000:
+            raise ValueError('Vector batch exceeds dimension budget')
         for item in items:
             if not isinstance(item,(tuple,list)) or len(item)!=3:raise ValueError('Invalid vector item')
             key,vector,text=item
-            if not isinstance(key,str) or not key or key in pending or not isinstance(text,str):raise ValueError('Invalid vector item')
+            if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip() or key in pending or not isinstance(text,str):
+                raise ValueError('Invalid vector item')
+            size=len(text.encode('utf-8'))
+            if size>65536:
+                raise ValueError('Vector record exceeds byte budget')
+            total_bytes+=size+len(key.encode('utf-8'))
+            if total_bytes>1048576:
+                raise ValueError('Vector batch exceeds byte budget')
             pending[key]=(self.normalize(vector),text)
         self.items.update(pending)
         return len(pending)

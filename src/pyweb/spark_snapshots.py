@@ -1,5 +1,5 @@
 """Fail-closed cached entitlement decisions scoped to a verified billing identity."""
-import json,time
+import json,time,math
 from sqlalchemy import String,Text,BigInteger,select
 from sqlalchemy.orm import Mapped,mapped_column
 from sqlalchemy.exc import IntegrityError
@@ -15,11 +15,16 @@ class Snapshot(Model):
     expires:Mapped[int]=mapped_column(BigInteger)
 class CachedPlans:
     def __init__(self,db,plans,*,ttl=60,clock=time.time):
-        if not isinstance(plans,SaaSPlans) or type(ttl) is not int or not 1<=ttl<=300:raise ValueError("Invalid cache configuration")
+        if not isinstance(plans,SaaSPlans) or type(ttl) is not int or not 1<=ttl<=300 or not callable(clock):raise ValueError("Invalid cache configuration")
         self.db,self.plans,self.ttl,self.clock=db,plans,ttl,clock
+    def _stamp(self):
+        value=self.clock()
+        if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=253402300799:
+            raise ValueError('Invalid snapshot clock')
+        return int(value*1000000)
     def refresh(self,principal,customer,subscription):
         identifier(customer,"cus");identifier(subscription,"sub")
-        stamp=int(self.clock()*1000000)
+        stamp=self._stamp()
         # Provider result is not trusted until SaaSPlans verifies customer and policy.
         granted=self.plans.capabilities(principal,customer,subscription)
         raw=json.dumps(sorted(granted))
@@ -34,12 +39,14 @@ class CachedPlans:
                 if attempt:raise
     def capabilities(self,principal,customer,subscription):
         self.plans.billing._permit(principal,customer,"subscription_entitlements")
-        identifier(subscription,"sub")
+        identifier(customer,"cus");identifier(subscription,"sub")
         with self.db.transaction() as s:
             row=s.get(Snapshot,(customer,subscription))
-            if row is None or row.expires<=int(self.clock()*1000000):return frozenset()
+            stamp=self._stamp()
+            if row is None or row.expires<=stamp or row.observed>stamp or row.expires<=row.observed:return frozenset()
             current=frozenset().union(*self.plans.plans.values())
             try:
+                if not isinstance(row.capabilities,str) or len(row.capabilities)>1100000:return frozenset()
                 values=json.loads(row.capabilities)
             except (TypeError,ValueError,RecursionError):
                 return frozenset()
@@ -48,8 +55,8 @@ class CachedPlans:
             return frozenset(values)&current
     def invalidate(self,principal,customer,subscription):
         self.plans.billing._permit(principal,customer,"subscription_entitlements:invalidate")
-        identifier(subscription,"sub")
-        stamp=int(self.clock()*1000000)
+        identifier(customer,"cus");identifier(subscription,"sub")
+        stamp=self._stamp()
         for attempt in range(2):
             try:
                 with self.db.transaction() as s:

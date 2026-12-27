@@ -172,6 +172,27 @@ class AsyncQuery:
         if value is None:return self.where_not_null(name)
         return self.where(column(self.model,name)!=value)
 
+    def where_greater_than(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) > value)
+
+    def where_greater_or_equal(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) >= value)
+
+    def where_less_than(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) < value)
+
+    def where_less_or_equal(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) <= value)
+
+    def where_half_open(self,name,lower,upper):
+        if lower is None or upper is None:raise ValueError("Invalid range")
+        key=column(self.model,name)
+        return self.where(key>=lower,key<upper)
+
     def where_not_between(self,name,lower,upper):
         if lower is None or upper is None:raise ValueError("Invalid range")
         return self.where(~column(self.model,name).between(lower,upper))
@@ -239,6 +260,25 @@ class AsyncQuery:
     def where_null_any(self,names):
         if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid column selection")
         return self.where_any(*(column(self.model,n).is_(None) for n in names))
+
+    def where_not_null_all(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid column selection")
+        return self.where(*(column(self.model,n).is_not(None) for n in names))
+
+    def where_not_null_any(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid column selection")
+        return self.where_any(*(column(self.model,n).is_not(None) for n in names))
+
+    def where_true(self,name):
+        return self.where(column(self.model,name).is_(True))
+
+    def where_false(self,name):
+        return self.where(column(self.model,name).is_(False))
+
+    def where_distinct_from(self,name,value):
+        return self.where(column(self.model,name).is_distinct_from(value))
 
     def reorder(self,name,*,descending=False):
         return self._new(self.statement.order_by(None)).order(name,descending=descending)

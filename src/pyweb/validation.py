@@ -115,11 +115,14 @@ class Validator:
             raise ValueError("Invalid validation field name")
         if len(schema)>1000:raise ValueError('Too many validation fields')
         self.stop_on_first=stop_on_first
+        self._custom_messages = {}
+        self._field_labels = {}
         self.fields = {}
         self.reject_unknown = reject_unknown
         self.presence = {}
         self.bail_fields=set()
         self.missing_fields=set()
+        self.conditional_missing = {}
         for field, specs in schema.items():
             from itertools import islice
             if isinstance(specs,str) and len(specs)>32768:raise ValueError('Rule text exceeds budget')
@@ -127,10 +130,32 @@ class Validator:
             if len(specs)>100:raise ValueError('Too many rules for field')
             flags=[s for s in specs if isinstance(s,str) and s in ("required","nullable","sometimes","present","bail","missing")]
             if len(set(flags))!=len(flags):raise ValueError("Duplicate presence rule")
-            conditions, ordinary = _presence_rules(specs)
+            # Missing rules apply to key presence, including explicit nulls.
+            missing_conditions = []
+            remaining = []
+            for spec in specs:
+                name, sep, parameter = spec.partition(":") if isinstance(spec, str) else ("", "", "")
+                if name not in ("missing_if", "missing_unless", "missing_with", "missing_with_all"):
+                    remaining.append(spec)
+                    continue
+                parts = parameter.split(",")
+                if not sep or not all(parts) or len(set(parts)) != len(parts):
+                    raise ValueError("Invalid conditional missing rule")
+                if name in ("missing_if", "missing_unless"):
+                    if len(parts) < 2:
+                        raise ValueError("Invalid conditional missing rule")
+                    other, choices = parts[0], frozenset(parts[1:])
+                    missing_conditions.append(lambda data, other=other, choices=choices, invert=name=="missing_unless":
+                        (isinstance(data.get(other), str) and data[other] in choices) != invert)
+                else:
+                    combine = all if name == "missing_with_all" else any
+                    missing_conditions.append(lambda data, parts=tuple(parts), combine=combine:
+                        combine(key in data for key in parts))
+            self.conditional_missing[field] = tuple(missing_conditions)
+            conditions, ordinary = _presence_rules(remaining)
             if 'bail' in ordinary:self.bail_fields.add(field)
             if 'missing' in ordinary:
-                if len(ordinary)!=1 or conditions:raise ValueError("missing cannot be combined with other rules")
+                if len(ordinary)!=1 or conditions or missing_conditions:raise ValueError("missing cannot be combined with other rules")
                 self.missing_fields.add(field)
             required = 'required' in ordinary
             nullable = 'nullable' in ordinary
@@ -143,12 +168,12 @@ class Validator:
 
     def validate(self, data):
         if not isinstance(data, Mapping):
-            raise ValidationError({'_payload': ['Must be an object.']})
+            raise ValidationError(self._format_errors({'_payload': ['Must be an object.']}))
         errors, result = {}, {}
         if self.reject_unknown and any(key not in self.fields for key in data):
             errors['_payload'] = ['Unknown fields are not allowed.']
         for field, (required, nullable, sometimes, rules) in self.fields.items():
-            if field in self.missing_fields:
+            if field in self.missing_fields or any(condition(data) for condition in self.conditional_missing[field]):
                 if field in data:errors[field]=["Field must be missing."]
                 continue
             present, conditions = self.presence[field]
@@ -179,8 +204,46 @@ class Validator:
             if field not in errors:
                 result[field] = value
         if errors:
-            raise ValidationError(errors)
+            raise ValidationError(self._format_errors(errors))
         return result
+
+    def with_messages(self, messages):
+        """Return a validator variant with field-specific or wildcard messages.
+
+        Keys are (field, original_message) pairs; "*" selects any field.
+        """
+        from copy import copy
+        if not isinstance(messages, Mapping) or len(messages) > 1000:
+            raise ValueError("Invalid custom messages")
+        for key, value in messages.items():
+            if (not isinstance(key, tuple) or len(key) != 2 or
+                    any(not isinstance(part, str) or not part for part in key) or
+                    (key[0] not in self.fields and key[0] not in ("*", "_payload")) or
+                    not isinstance(value, str) or not value or len(value) > 1000):
+                raise ValueError("Invalid custom message")
+        variant = copy(self)
+        variant._custom_messages = {**self._custom_messages, **messages}
+        return variant
+
+    def with_attributes(self, labels):
+        """Assign human-readable labels to the :attribute placeholder."""
+        from copy import copy
+        if not isinstance(labels, Mapping) or any(
+                key not in self.fields or not isinstance(label, str) or
+                not label.strip() or len(label) > 200 for key, label in labels.items()):
+            raise ValueError("Invalid field labels")
+        variant = copy(self)
+        variant._field_labels = {**self._field_labels, **labels}
+        return variant
+
+    def _format_errors(self, errors):
+        return {field: [
+            self._custom_messages.get((field, message),
+                self._custom_messages.get(("*", message), message))
+                .replace(":attribute", self._field_labels.get(field, field))
+            if (field, message) in self._custom_messages or ("*", message) in self._custom_messages
+            else message
+            for message in messages] for field, messages in errors.items()}
 
     def field_names(self):
         """Return declared input field names in schema order."""
@@ -221,6 +284,9 @@ class Validator:
 
     def present_fields(self):
         return tuple(field for field,(present,_) in self.presence.items() if present)
+
+    def conditionally_missing_fields(self):
+        return tuple(field for field, conditions in self.conditional_missing.items() if conditions)
 
     def prohibited_fields(self):
         return tuple(field for field in self.fields if field in self.missing_fields)

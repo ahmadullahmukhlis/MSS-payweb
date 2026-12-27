@@ -32,8 +32,13 @@ def registration_plan(name, *, tools=(), resources=(), prompts=()):
     remaining=100
     rows=[]
     for collection in (tools,resources,prompts):
-        if isinstance(collection,(str,bytes)):raise ValueError("Invalid registration inventory")
-        entries=tuple(islice(collection,remaining+1))
+        from collections.abc import Mapping
+        if isinstance(collection,(str,bytes,Mapping)):
+            raise ValueError("Invalid registration inventory")
+        try:
+            entries=tuple(islice(iter(collection),remaining+1))
+        except TypeError:
+            raise ValueError("Invalid registration inventory") from None
         if len(entries)>remaining:raise ValueError("MCP registration limit exceeded")
         rows.append(entries)
         remaining-=len(entries)
@@ -48,11 +53,13 @@ def registration_plan(name, *, tools=(), resources=(), prompts=()):
                 _name(value)
             elif not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9+.-]{0,20}://[^\s]{1,512}", value):
                 raise ValueError("Invalid MCP resource URI")
+            if any(ord(c)<32 or ord(c)==127 for c in value):
+                raise ValueError("Invalid MCP registration identifier")
             if value in seen:
                 raise ValueError("Duplicate MCP registration")
             seen.add(value)
             if isinstance(entry,Tool) and (not isinstance(entry.description,str)
-                    or len(entry.description)>4096 or any(ord(c)<32 and c not in "\n\t" for c in entry.description)):
+                    or len(entry.description.encode("utf-8"))>4096 or any((ord(c)<32 and c not in "\n\t") or ord(c)==127 for c in entry.description)):
                 raise ValueError("Invalid tool description")
     return MappingProxyType({"name":name,"tools":tools,"resources":resources,"prompts":prompts})
 
@@ -62,6 +69,22 @@ def registration_inventory(plan):
     return {"name":plan["name"],"tools":tuple({"name":t.name,"description":t.description}
             for t in plan["tools"]),"resources":tuple(r.uri for r in plan["resources"]),
             "prompts":tuple(p.name for p in plan["prompts"])}
+
+
+def restrict_registration(plan, *, tools=(), resources=(), prompts=()):
+    """Build a new validated registry containing only explicitly selected capabilities."""
+    original=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+    selected={}
+    for kind,names,key in (("tools",tools,"name"),("resources",resources,"uri"),("prompts",prompts,"name")):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) for n in names):
+            raise ValueError("Invalid capability selection")
+        if len(set(names))!=len(names):
+            raise ValueError("Duplicate capability selection")
+        index={getattr(item,key):item for item in original[kind]}
+        if any(name not in index for name in names):
+            raise LookupError("Unknown MCP capability")
+        selected[kind]=tuple(index[name] for name in names)
+    return registration_plan(original["name"],**selected)
 
 
 def create_server(name, *, tools=(), resources=(), prompts=()):

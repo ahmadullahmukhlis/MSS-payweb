@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from itertools import islice
 
 @dataclass(frozen=True)
 class Site:
@@ -19,7 +20,9 @@ class Site:
             raise TypeError("Expected HTTPS flag")
 
 def configuration(sites, *, https_port=8443, http_port=8080):
-    sites = tuple(sites)
+    if isinstance(sites, (str, bytes)):
+        raise ValueError("Expected site inventory")
+    sites = tuple(islice(sites, 65))
     if not 1 <= len(sites) <= 64 or any(not isinstance(site, Site) for site in sites):
         raise ValueError("Invalid site inventory")
     if len({site.domain for site in sites}) != len(sites):
@@ -39,14 +42,23 @@ def configuration(sites, *, https_port=8443, http_port=8080):
     return "\n\n".join(blocks) + "\n"
 
 def hosts_entries(sites):
-    values = tuple(sites)
+    if isinstance(sites, (str, bytes)):
+        raise ValueError("Expected site inventory")
+    values = tuple(islice(sites, 65))
+    if not 1 <= len(values) <= 64:
+        raise ValueError("Invalid site inventory")
     if any(not isinstance(site, Site) for site in values):
         raise TypeError("Expected local sites")
+    if len({site.domain for site in values}) != len(values):
+        raise ValueError("Duplicate local domain")
     return "\n".join("127.0.0.1 " + name for name in sorted({site.domain for site in values})) + "\n"
 
 def write_configuration(directory, sites, **ports):
     content = configuration(sites, **ports)
-    path = Path(directory).resolve() / "Caddyfile"
+    root = Path(directory).resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    path = root / "Caddyfile"
     with path.open("x", encoding="utf-8") as file:
         file.write(content)
     return path

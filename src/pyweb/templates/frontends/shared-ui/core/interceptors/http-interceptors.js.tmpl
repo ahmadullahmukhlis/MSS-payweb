@@ -30,10 +30,14 @@ export async function unwrapResponse(response){
  if(!response.ok){
   const data=await response.json().catch(()=>null);
   const retry=response.headers?.get?.('Retry-After');
-  const retryAfter=typeof retry==='string'&&/^[0-9]{1,8}$/.test(retry)?Number(retry):null;
+  let retryAfter=typeof retry==='string'&&/^[0-9]{1,8}$/.test(retry)?Number(retry):null;
+  if(retryAfter===null&&typeof retry==='string'&&/^[A-Za-z]{3}, /.test(retry)){const date=Date.parse(retry);if(Number.isFinite(date))retryAfter=Math.max(0,Math.ceil((date-Date.now())/1000));}
   const detail=data?.detail,fields=validationFields(detail);
   const message=typeof detail==='string'?detail:typeof detail?.message==='string'?detail.message:response.status===422?'Check the highlighted fields.':'Request failed ('+response.status+')';
-  throw new HttpError(response.status,message,detail?.code,{fieldErrors:fields,retryAfter});
+  throw new HttpError(response.status,message.slice(0,500),detail?.code,{fieldErrors:fields,retryAfter});
  }
- return response.status===204?undefined:response.json();
+ if([204,205].includes(response.status))return undefined;
+ const raw=await response.text();
+ if(!raw.trim())return undefined;
+ try{return JSON.parse(raw);}catch{throw new HttpError(response.status,'Invalid JSON response','invalid_json');}
 }

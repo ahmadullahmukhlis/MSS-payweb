@@ -1,1 +1,12 @@
-export function guardRoute(route,{authenticated=false,componentGallery=false,resourceKeys=[],teams=false}={}){if(!authenticated)return ['register','forgot','reset','verify','recovery'].includes(route)?route:'login';if(route==='settings'||route==='teams'&&teams)return route;if(resourceKeys.includes(route))return route;return route==='components'&&componentGallery?'components':'dashboard';}
+export function guardRoute(route,{authenticated=false,componentGallery=false,resourceKeys=[],teams=false,registration=true,passwordRecovery=true,verification=true,recoveryCodes=true}={}){
+ if(!authenticated){
+  if(route==='register'&&registration)return route;
+  if(['forgot','reset'].includes(route)&&passwordRecovery)return route;
+  if(route==='verify'&&verification)return route;
+  if(route==='recovery'&&recoveryCodes)return route;
+  return 'login';
+ }
+ if(route==='settings'||route==='teams'&&teams)return route;
+ if(Array.isArray(resourceKeys)&&typeof route==='string'&&resourceKeys.includes(route))return route;
+ return route==='components'&&componentGallery?'components':'dashboard';
+}
