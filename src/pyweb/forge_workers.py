@@ -75,4 +75,5 @@ def worker_unit_compare_installed(site,installed,**options):
     import hashlib
     rows=worker_unit_inventory(site,**options)
     if not isinstance(installed,dict) or len(installed)>100 or any(not isinstance(k,str) or not isinstance(v,str) for k,v in installed.items()):raise ValueError('Invalid installed unit inventory')
+    if any(len(k)>255 or len(v.encode('utf-8'))>262144 for k,v in installed.items()) or sum(len(v.encode('utf-8')) for v in installed.values())>1048576:raise ValueError('Installed unit inventory exceeds budget')
     return {'missing':tuple(k for k in rows if k not in installed),'changed':tuple(k for k in rows if k in installed and hashlib.sha256(installed[k].encode()).hexdigest()!=rows[k]['sha256']),'matching':tuple(k for k in rows if k in installed and hashlib.sha256(installed[k].encode()).hexdigest()==rows[k]['sha256'])}
