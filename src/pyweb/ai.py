@@ -206,14 +206,27 @@ class RAG:
         if not isinstance(references,(list,tuple)) or not 1<=len(references)<=100:
             raise ValueError("Invalid reference batch")
         seen=set()
+        total_bytes=0
+        validated=[]
         for item in references:
             if not isinstance(item,(list,tuple)) or len(item)!=2:
                 raise ValueError("Invalid reference")
             key,text=item
-            if not isinstance(key,str) or not 1<=len(key)<=180 or key in seen or not isinstance(text,str) or not text.strip() or len(text.encode("utf-8"))>65536:
+            if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip() or key in seen or not isinstance(text,str) or not text.strip():
                 raise ValueError("Invalid reference")
+            try:
+                size=len(text.encode("utf-8"))
+                key_size=len(key.encode("utf-8"))
+            except UnicodeError:
+                raise ValueError("Invalid reference encoding") from None
+            if size>65536 or key_size>720:
+                raise ValueError("Invalid reference size")
+            total_bytes+=size+key_size
+            if total_bytes>1048576:
+                raise ValueError("Reference batch exceeds byte budget")
             seen.add(key)
-        return self.index.put_many([(key,self.provider.embed(text),text) for key,text in references])
+            validated.append((key,text))
+        return self.index.put_many([(key,self.provider.embed(text),text) for key,text in validated])
 
     def remove(self,key):
         """Remove an indexed reference without calling the embedding provider."""
