@@ -245,5 +245,18 @@ class Accounts:
                 result[purpose]={"active":count,"expired":total-count,"next_expiry":next_expiry}
         return result
 
+    def prune_account_action_batch(self,user_id,*,purpose=None,limit=100):
+        from .auth import User
+        if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid account")
+        if purpose is not None and purpose not in ("verify-email","reset-password","mfa-enroll"):raise ValueError("Invalid purpose")
+        if type(limit) is not int or not 1<=limit<=500:raise ValueError("Invalid limit")
+        now=int(time.time())
+        conditions=[AccountAction.user_id==user_id,AccountAction.expires<=now]
+        if purpose is not None:conditions.append(AccountAction.purpose==purpose)
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
+            ids=select(AccountAction.digest).where(*conditions).order_by(AccountAction.expires,AccountAction.digest).limit(limit)
+            return s.execute(delete(AccountAction).where(*conditions,AccountAction.digest.in_(ids))).rowcount
+
     def account_security_report(self,user_id):
         return {**self.account_status(user_id),'pending_actions':self.action_counts(user_id)}
