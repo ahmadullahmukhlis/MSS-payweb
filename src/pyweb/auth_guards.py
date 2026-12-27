@@ -265,6 +265,15 @@ def principal_optional_project(manager,fields,*names):
         return None if result is None else principal_project(result,fields)
     return dependency
 
+def principal_optional_checked(manager,fields,*names):
+    fields=principal_field_policy(fields)
+    resolve=manager.optional_principal(*names)
+    def dependency(request:Request):
+        principal=resolve(request)
+        if principal is None:return None
+        return principal_required_fields(principal,fields)
+    return dependency
+
 def principal_private_response(principal,fields):
     from starlette.responses import JSONResponse
     return JSONResponse(principal_project(principal,fields),headers={"Cache-Control":"no-store","Vary":"Authorization, Cookie"})
