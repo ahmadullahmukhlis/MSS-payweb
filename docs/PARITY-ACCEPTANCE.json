@@ -1138,7 +1138,7 @@
       "kind": "core",
       "criterion": "Model serialization, hidden fields, API resources and pagination",
       "status": "unassessed",
-      "evidence": "Compare response semantics"
+      "evidence": "Partial evidence in tests/test_orm_resource_conditional.py for loaded-only and hidden fields, conditional attributes, computed fields and merges. Pagination and full response semantics still require verification."
     },
     {
       "id": "core-queue.jobs",
