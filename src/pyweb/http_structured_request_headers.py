@@ -74,3 +74,44 @@ def sha256_header(name):
 
 def bounded_ascii_header(name,*,max_length=256):
     return required_header(name,max_length=max_length,validate=lambda v:v.isascii() and all(32<=ord(c)<=126 for c in v))
+
+def optional_integer_header(name,*,minimum=0,maximum=2147483647):
+    if type(minimum) is not int or type(maximum) is not int or minimum>maximum:raise ValueError("Invalid bounds")
+    read=integer_header(name,minimum=minimum,maximum=maximum)
+    async def dependency(request:Request):
+        return None if not request.headers.getlist(name) else await read(request)
+    return dependency
+
+def optional_boolean_header(name):
+    read=boolean_header(name)
+    async def dependency(request:Request):
+        return None if not request.headers.getlist(name) else await read(request)
+    return dependency
+
+def enum_header(name,enum):
+    from enum import Enum
+    if not isinstance(enum,type) or not issubclass(enum,Enum) or any(not isinstance(v.value,str) for v in enum):raise TypeError("Expected string enum")
+    read=choice_header(name,[v.value for v in enum])
+    async def dependency(request:Request):return enum(await read(request))
+    return dependency
+
+def decimal_header(name,*,minimum=None,maximum=None):
+    from decimal import Decimal
+    import re
+    lower=None if minimum is None else Decimal(str(minimum))
+    upper=None if maximum is None else Decimal(str(maximum))
+    if any(v is not None and not v.is_finite() for v in (lower,upper)) or lower is not None and upper is not None and lower>upper:raise ValueError("Invalid bounds")
+    def valid(value):
+        if not re.fullmatch(r"-?[0-9]{1,18}(?:\.[0-9]{1,12})?",value):return False
+        number=Decimal(value)
+        return (lower is None or number>=lower) and (upper is None or number<=upper)
+    read=required_header(name,max_length=32,validate=valid)
+    async def dependency(request:Request):return Decimal(await read(request))
+    return dependency
+
+def unique_csv_header(name,*,maximum=32):
+    read=csv_header(name,maximum=maximum)
+    async def dependency(request:Request):
+        rows=await read(request)
+        if len(set(rows))!=len(rows):raise HTTPException(400,"Duplicate header items")
+        return rows
