@@ -61,7 +61,13 @@ class VectorIndex:
         except OverflowError: raise ValueError('Invalid vector') from None
         if not norm or not math.isfinite(norm): raise ValueError('Invalid vector norm')
         return [x/norm for x in vector]
-    def put(self,key,vector,text): self.items[key]=(self.normalize(vector),text)
+    def put(self,key,vector,text):
+        if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip():
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        self.items[key]=(normalized,text)
     def put_many(self,items):
         """Validate every vector before updating the local index."""
         if not isinstance(items,(list,tuple)) or not 1<=len(items)<=500:raise ValueError('Invalid vector batch')
