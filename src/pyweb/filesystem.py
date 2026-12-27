@@ -563,3 +563,28 @@ class Storage:
         """Create an independent bounded local disk change observer."""
         from .storage_polling_changes import StorageChanges
         return StorageChanges(self, **options)
+
+    def digest_manifest(self, names, *, max_bytes=10485760):
+        """Hash selected files incrementally under a combined read budget."""
+        import hashlib
+        if type(max_bytes) is not int or max_bytes < 0:
+            raise ValueError("Invalid manifest budget")
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 500:
+            raise ValueError("Invalid file selection")
+        paths = [self.path(name) for name in names]
+        if len(set(paths)) != len(paths):
+            raise ValueError("Duplicate file path")
+        total = 0
+        manifest = {}
+        for name in names:
+            digest = hashlib.sha256()
+            size = 0
+            with self.open_read(name) as stream:
+                while chunk := stream.read(min(65536, max_bytes - total + 1)):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("Manifest byte budget exceeded")
+                    size += len(chunk)
+                    digest.update(chunk)
+            manifest[os.fspath(name)] = {"size": size, "sha256": digest.hexdigest()}
+        return manifest
