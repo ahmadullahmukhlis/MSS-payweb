@@ -31,9 +31,11 @@ def group_count_ordered(statement,fields,*,descending=True,minimum_count=1):
     sub=group_counts(statement,fields,minimum_count=minimum_count).subquery()
     return select(sub).order_by(sub.c.row_count.desc() if descending else sub.c.row_count.asc(),*(column.asc() for column in sub.c if column.key!="row_count"))
 
-def group_count_page(session,statement,fields,*,offset=0,limit=20,minimum_count=1):
+def group_count_page(session,statement,fields,*,offset=0,limit=20,minimum_count=1,descending=True):
     if type(offset) is not int or not 0<=offset<=1000000 or type(limit) is not int or not 1<=limit<=1000: raise ValueError("Invalid page")
-    rows=session.execute(group_count_ordered(statement,fields,minimum_count=minimum_count).offset(offset).limit(limit+1)).mappings().all()
+    result=session.execute(group_count_ordered(statement,fields,minimum_count=minimum_count,descending=descending).offset(offset).limit(limit+1)).mappings()
+    try:rows=result.all()
+    finally:result.close()
     return {"rows":tuple(dict(r) for r in rows[:limit]),"more":len(rows)>limit}
 
 def group_count_between(statement,fields,minimum,maximum):
