@@ -66,3 +66,14 @@ def null_pattern_counts(session,statement,columns,fields):
     result=session.execute(stmt)
     try:return dict(result.mappings().one())
     finally:result.close()
+
+
+def null_pattern_filter(statement,columns,fields,pattern):
+    """Filter for all present, all null or partially populated field sets."""
+    from sqlalchemy import and_,or_
+    selected=null_field_selection(columns,fields)
+    if pattern=="complete":condition=and_(*(c.is_not(None) for c in selected))
+    elif pattern=="empty":condition=and_(*(c.is_(None) for c in selected))
+    elif pattern=="partial":condition=and_(or_(*(c.is_(None) for c in selected)),or_(*(c.is_not(None) for c in selected)))
+    else:raise ValueError("Invalid null pattern")
+    return statement.where(condition)
