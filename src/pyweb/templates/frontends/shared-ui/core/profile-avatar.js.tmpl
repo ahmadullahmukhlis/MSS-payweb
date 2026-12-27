@@ -2,7 +2,7 @@ import {el} from './dom.js';
 import {requestHeaders} from './interceptors/http-interceptors.js';
 
 export function bindProfileAvatar(avatar,{getToken,refreshTarget}){
- if(typeof getToken!=='function'||!refreshTarget)throw Error('Avatar requires authenticated workspace');
+ if(!avatar||typeof avatar.replaceChildren!=='function'||typeof getToken!=='function'||!refreshTarget||typeof refreshTarget.addEventListener!=='function')throw Error('Avatar requires authenticated workspace');
  const fallback=avatar.textContent;
  let url=null,controller=null,revision=0,disposed=false;
  function reset(){
@@ -13,18 +13,20 @@ export function bindProfileAvatar(avatar,{getToken,refreshTarget}){
  async function refresh(){
   if(disposed)return;
   const current=++revision;
+  const token=getToken();
   controller?.abort();controller=new AbortController();
   try{
-   const response=await fetch('/api/account/photo',{method:'GET',headers:requestHeaders(undefined,getToken()),signal:controller.signal,cache:'no-store',credentials:'same-origin',redirect:'error'});
-   if(disposed||current!==revision||!avatar.isConnected)return;
+   if(typeof token!=='string'||!token){reset();return;}
+   const response=await fetch('/api/account/photo',{method:'GET',headers:requestHeaders(undefined,token),signal:controller.signal,cache:'no-store',credentials:'same-origin',redirect:'error'});
+   if(disposed||current!==revision||getToken()!==token||!avatar.isConnected)return;
    if(!response.ok){reset();return;}
    if(response.headers.get('content-type')?.split(';')[0]!=='image/png'){reset();return;}
    const blob=await response.blob();
-   if(disposed||current!==revision||!avatar.isConnected)return;
+   if(disposed||current!==revision||getToken()!==token||!avatar.isConnected)return;
    if(!blob.size||blob.size>1024*1024){reset();return;}
    const next=URL.createObjectURL(blob);
    const image=el('img');image.alt='';image.width=32;image.height=32;
-   image.onload=()=>{if(disposed||current!==revision||!avatar.isConnected){URL.revokeObjectURL(next);return;}reset();url=next;avatar.classList.add('mss-avatar-photo');avatar.replaceChildren(image);};
+   image.onload=()=>{if(disposed||current!==revision||getToken()!==token||!avatar.isConnected){URL.revokeObjectURL(next);return;}reset();url=next;avatar.classList.add('mss-avatar-photo');avatar.replaceChildren(image);};
    image.onerror=()=>{URL.revokeObjectURL(next);if(!disposed&&current===revision)reset();};
    image.src=next;
   }catch(error){if(!disposed&&current===revision&&error.name!=='AbortError')reset();}
