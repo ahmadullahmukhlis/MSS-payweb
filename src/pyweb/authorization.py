@@ -147,6 +147,31 @@ class Authorization:
         return dependency
 
 
+    def require_any(self,auth,*permissions):
+        if not 1<=len(permissions)<=100:
+            raise ValueError("Permissions required")
+        required=tuple(map(_name,permissions))
+        if len(set(required))!=len(required):
+            raise ValueError("Duplicate permission")
+        def dependency(user=Depends(auth.current_user)):
+            if not self.allows_any(user["id"],*required):
+                raise HTTPException(403,"Forbidden")
+            return user
+        return dependency
+
+    def require_roles(self,auth,*roles,any_role=False):
+        if type(any_role) is not bool or not 1<=len(roles)<=100:
+            raise ValueError("Invalid role policy")
+        required=tuple(map(_name,roles))
+        if len(set(required))!=len(required):
+            raise ValueError("Duplicate role")
+        def dependency(user=Depends(auth.current_user)):
+            check=self.has_any_role if any_role else self.has_all_roles
+            if not check(user["id"],*required):
+                raise HTTPException(403,"Forbidden")
+            return user
+        return dependency
+
     def create_roles(self,names):
         if not isinstance(names,(tuple,list)) or not 1<=len(names)<=100:
             raise ValueError("Invalid role selection")
