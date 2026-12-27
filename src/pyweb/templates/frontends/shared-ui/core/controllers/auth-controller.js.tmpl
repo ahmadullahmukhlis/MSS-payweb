@@ -5,6 +5,11 @@ import {restoreCookieSession,validBearerToken,validateSessionUser} from '../serv
 export async function authenticate(mode,credentials){
  if(!['login','register'].includes(mode))throw Error('Invalid authentication mode');
  if(!credentials||typeof credentials!=='object'||Array.isArray(credentials))throw Error('Invalid credentials');
+ if(typeof credentials.email!=='string'||credentials.email.length>254||!credentials.email.trim())throw Error('Invalid email');
+ if(typeof credentials.password!=='string'||!credentials.password||credentials.password.length>512)throw Error('Invalid password');
+ if(credentials.otp&&(typeof credentials.otp!=='string'||!(/^[0-9]{6}$/).test(credentials.otp)))throw Error('Invalid verification code');
+ if(credentials.recovery_code&&(typeof credentials.recovery_code!=='string'||credentials.recovery_code.length>32))throw Error('Invalid recovery code');
+ if(credentials.otp&&credentials.recovery_code)throw Error('Choose one verification method');
  const payload=Object.fromEntries(Object.entries(credentials).filter(([k,v])=>!['otp','recovery_code'].includes(k)||v));
  if(uiConfig.authMode==='cookie'){
   const result=await request('/auth/session/'+mode,payload);
