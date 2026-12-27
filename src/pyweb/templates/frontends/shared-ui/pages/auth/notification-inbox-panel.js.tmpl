@@ -3,11 +3,12 @@ import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interc
 const base='/api/account/notifications';
 const validId=value=>typeof value==='string'&&value.length>=1&&value.length<=128&&!/[\x00-\x1f]/.test(value);
 export function validateInboxPage(page,state){
- if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validId(row.notification_id)||!Number.isSafeInteger(row.created)||row.created<0||row.created>253402300799||(row.read_at!==null&&(!Number.isSafeInteger(row.read_at)||row.read_at<row.created||row.read_at>253402300799))||(state==='read'&&row.read_at===null)||(state==='unread'&&row.read_at!==null))||new Set(page.data.map(row=>row.notification_id)).size!==page.data.length||(page.next!==null&&(!validId(page.next)||page.next!==page.data.at(-1)?.notification_id)))throw Error('Invalid notification inventory');
+ if(!['all','read','unread'].includes(state))throw Error('Invalid notification state');
+ if(!page||typeof page!=='object'||Array.isArray(page)||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validId(row.notification_id)||!Number.isSafeInteger(row.created)||row.created<0||row.created>253402300799||(row.read_at!==null&&(!Number.isSafeInteger(row.read_at)||row.read_at<row.created||row.read_at>253402300799))||(state==='read'&&row.read_at===null)||(state==='unread'&&row.read_at!==null))||new Set(page.data.map(row=>row.notification_id)).size!==page.data.length||(page.next!==null&&(!validId(page.next)||page.next!==page.data.at(-1)?.notification_id)))throw Error('Invalid notification inventory');
  return page;
 }
 export function validateInboxCounts(counts){
- if(!counts||['read','unread','total'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.read+counts.unread)throw Error('Invalid notification counts');
+ if(!counts||typeof counts!=='object'||Array.isArray(counts)||['read','unread','total'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.read+counts.unread)throw Error('Invalid notification counts');
  return counts;
 }
 export function validateInboxSnapshot(result,state){
@@ -35,13 +36,13 @@ export function notificationInboxPanel(getToken){
    if(epoch!==generation||!host.isConnected||getToken()!==token)return;
    validateInboxCounts(counts);validateInboxPage(page,state);
    status.textContent='';render(counts,page);
-  }catch(error){if(epoch===generation&&host.isConnected&&!signal.aborted){status.textContent=error.status===404?'Notification activity API is not enabled.':error.message;body.replaceChildren(action('Retry',load));}}
+  }catch(error){if(epoch===generation&&host.isConnected&&!signal.aborted&&getToken()===token){status.textContent=error.status===404?'Notification activity API is not enabled.':error.message;body.replaceChildren(action('Retry',load));}}
   finally{if(epoch===generation)lock(false);}
  }
  async function mutate(path,ids,confirmed=false){
   if(busy||!ids.length)return;const epoch=generation,token=getToken();lock(true);
   try{
-   const result=await call(path,{ids,...(confirmed?{confirmed:true}:{})},token);
+   const result=await call(path,{ids,...(confirmed?{confirmed:true}:{})},token,controller?.signal);
    if(epoch!==generation||!host.isConnected||getToken()!==token)return;
    const changed=result?.changed??result?.removed;
    if(!Number.isSafeInteger(changed)||changed<0||changed>ids.length)throw Error('Invalid update result');
