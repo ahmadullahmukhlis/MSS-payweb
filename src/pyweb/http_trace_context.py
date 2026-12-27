@@ -71,3 +71,26 @@ def trace_middleware(app,*,trust_incoming=False,sampled=False):
 def trace_log_fields():
     ctx=current_trace()
     return {} if ctx is None else {'trace_id':ctx.trace_id,'span_id':ctx.span_id,'parent_span_id':ctx.parent_id,'sampled':bool(ctx.flags&1)}
+
+def require_trace():
+    value=current_trace()
+    if value is None:raise LookupError("No active trace")
+    return value
+
+def trace_child_scope():
+    return trace_scope(trace_child(require_trace()))
+
+def run_traced(callback,*args,context=None,**kwargs):
+    from .orm_tools import sync_call
+    with trace_scope(context):return sync_call(callback,*args,**kwargs)
+
+async def run_traced_async(callback,*args,context=None,**kwargs):
+    from inspect import isawaitable
+    if not callable(callback):raise TypeError("Expected callback")
+    with trace_scope(context):
+        result=callback(*args,**kwargs)
+        return await result if isawaitable(result) else result
+
+def trace_response(response):
+    response.headers["traceparent"]=trace_format(require_trace())
+    return response
