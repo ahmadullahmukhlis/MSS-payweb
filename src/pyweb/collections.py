@@ -718,6 +718,31 @@ class Collection:
         return {"shortages":dict(b-a),"surpluses":dict(a-b),"matched":dict(a&b)}
 
 
+
+    def when_empty(self, callback, otherwise=None):
+        return self.when(self.is_empty(), callback, otherwise)
+
+    def when_not_empty(self, callback, otherwise=None):
+        return self.when(self.is_not_empty(), callback, otherwise)
+
+    def unless_empty(self, callback, otherwise=None):
+        return self.when_not_empty(callback, otherwise)
+
+    def unless_not_empty(self, callback, otherwise=None):
+        return self.when_empty(callback, otherwise)
+
+    def pipe_through(self, callbacks):
+        """Pass the collection through an ordered chain of synchronous callbacks."""
+        from .orm_tools import sync_call
+        stages = tuple(islice(callbacks, 101))
+        if len(stages) > 100 or any(not callable(stage) for stage in stages):
+            raise ValueError("Invalid pipeline")
+        value = self
+        for stage in stages:
+            value = sync_call(stage, value)
+        return value
+
+
 def collect(items=()):return Collection(items)
 
 
