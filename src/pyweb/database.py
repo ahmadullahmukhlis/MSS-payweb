@@ -85,6 +85,18 @@ class Model(DeclarativeBase):
     def fresh(self,session):
         from .model_lifecycle import fresh
         return fresh(self,session)
+    def refresh_fields(self,session,*names):
+        from .model_lifecycle import refresh_fields
+        return refresh_fields(self,session,names)
+    def expire_fields(self,session,*names):
+        from .model_lifecycle import expire_fields
+        return expire_fields(self,session,names)
+    def loaded_snapshot(self,*names):
+        from .model_lifecycle import loaded_snapshot
+        return loaded_snapshot(self,names)
+    def lifecycle_state(self):
+        from .model_lifecycle import lifecycle_state
+        return lifecycle_state(self)
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
