@@ -156,16 +156,56 @@ class Browser:
         self.expect(self.page.locator(selector)).not_to_be_visible()
         return self
 
+def browser_context_options(*,viewport=None,locale=None,timezone_id=None,color_scheme=None,
+                            reduced_motion=None,device_scale_factor=None,is_mobile=None,has_touch=None):
+    """Build explicit Playwright context settings for reproducible browser tests."""
+    import re
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    result={}
+    if viewport is not None:
+        if not isinstance(viewport,(tuple,list)) or len(viewport)!=2 or any(type(v) is not int or not 200<=v<=7680 for v in viewport):
+            raise ValueError("Invalid viewport")
+        result["viewport"]={"width":viewport[0],"height":viewport[1]}
+    if locale is not None:
+        if not isinstance(locale,str) or not re.fullmatch(r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}",locale):
+            raise ValueError("Invalid locale")
+        result["locale"]=locale
+    if timezone_id is not None:
+        if not isinstance(timezone_id,str) or not 1<=len(timezone_id)<=100:
+            raise ValueError("Invalid timezone")
+        try:ZoneInfo(timezone_id)
+        except (ZoneInfoNotFoundError,ValueError):raise ValueError("Invalid timezone") from None
+        result["timezone_id"]=timezone_id
+    for key,value,allowed in (("color_scheme",color_scheme,("light","dark","no-preference")),
+                              ("reduced_motion",reduced_motion,("reduce","no-preference"))):
+        if value is not None:
+            if value not in allowed:raise ValueError("Invalid media preference")
+            result[key]=value
+    if device_scale_factor is not None:
+        if type(device_scale_factor) not in (int,float) or not 0.5<=device_scale_factor<=4:
+            raise ValueError("Invalid device scale factor")
+        result["device_scale_factor"]=device_scale_factor
+    for key,value in (("is_mobile",is_mobile),("has_touch",has_touch)):
+        if value is not None:
+            if type(value) is not bool:raise ValueError("Invalid device flag")
+            result[key]=value
+    return result
+
 @contextmanager
-def browser_session(base_url, *, headless=True, timeout_ms=10000):
+def browser_session(base_url, *, headless=True, timeout_ms=10000,viewport=None,locale=None,
+                    timezone_id=None,color_scheme=None,reduced_motion=None,device_scale_factor=None,
+                    is_mobile=None,has_touch=None):
     if type(headless) is not bool or type(timeout_ms) is not int or not 100 <= timeout_ms <= 120000:
         raise ValueError("Invalid browser configuration")
+    options=browser_context_options(viewport=viewport,locale=locale,timezone_id=timezone_id,
+                                    color_scheme=color_scheme,reduced_motion=reduced_motion,
+                                    device_scale_factor=device_scale_factor,is_mobile=is_mobile,has_touch=has_touch)
     base = _origin(base_url)
     from playwright.sync_api import sync_playwright
     with sync_playwright() as playwright:
         engine = playwright.chromium.launch(headless=headless)
         try:
-            context = engine.new_context()
+            context = engine.new_context(**options)
             try:
                 context.set_default_timeout(timeout_ms)
                 from .dusk_interactions import InteractiveBrowser
