@@ -13,7 +13,8 @@ class ListenerRegistry:
             if fn is listener: del rows[i]; return True
         return False
     def dispatch(self,event,payload):
-        return tuple(fn(payload) for fn in self.listeners(event))
+        from .orm_tools import sync_call
+        return tuple(sync_call(fn,payload) for fn in self.listeners(event))
 
     def names(self):
         return tuple(k for k,rows in self._listeners.items() if rows)
@@ -159,3 +160,39 @@ class ListenerRegistry:
         if type(maximum) is not int or maximum<0:raise ValueError('Invalid capacity')
         if self.total_count()>maximum:raise RuntimeError('Registry capacity exceeded')
         return maximum-self.total_count()
+
+    def once(self, event, listener, *, priority=0):
+        """Register a listener removed before invocation, including recursive dispatch."""
+        from .orm_tools import sync_call
+        if not callable(listener):
+            raise TypeError("Expected listener")
+        fired = False
+        def wrapper(payload):
+            nonlocal fired
+            if fired:
+                return None
+            fired = True
+            self.remove(event, wrapper)
+            return sync_call(listener, payload)
+        self.add(event, wrapper, priority=priority)
+        return wrapper
+
+    def dispatch_unless(self, condition, event, payload):
+        if type(condition) is not bool:
+            raise TypeError("Expected boolean condition")
+        return self.dispatch_if(not condition, event, payload)
+
+    def dispatch_required(self, event, payload):
+        if not self.has_event(event):
+            raise LookupError("No listeners registered")
+        return self.dispatch(event, payload)
+
+    def dispatch_until_false(self, event, payload):
+        from .orm_tools import sync_call
+        results = []
+        for listener in self.listeners(event):
+            result = sync_call(listener, payload)
+            results.append(result)
+            if result is False:
+                break
+        return tuple(results)
