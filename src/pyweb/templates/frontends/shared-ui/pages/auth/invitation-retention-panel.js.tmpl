@@ -4,10 +4,16 @@ import {recentConfirmation} from '../../core/services/recent-confirmation.js';
 
 const count=value=>Number.isSafeInteger(value)&&value>=0;
 export function validateRetentionPreview(result,limit){
- if(!result||!count(result.selected)||result.selected>limit||!count(result.removed)||result.removed>result.selected||!count(result.cutoff)||typeof result.more!=='boolean'||!result.roles||!count(result.roles.admin)||!count(result.roles.member)||result.selected!==result.roles.admin+result.roles.member)throw Error('Invalid invitation retention response');
+ if(!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('Invalid cleanup limit');
+ if(!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('Invalid cleanup limit');
+ if(!result||typeof result!=='object'||Array.isArray(result)||!count(result.selected)||result.selected>limit||!count(result.removed)||result.removed>result.selected||!count(result.cutoff)||typeof result.more!=='boolean'||!result.roles||typeof result.roles!=='object'||Array.isArray(result.roles)||!count(result.roles.admin)||!count(result.roles.member)||result.selected!==result.roles.admin+result.roles.member)throw Error('Invalid invitation retention response');
  return result;
 }
 export function invitationRetentionPanel(getToken,teamId){
+ if(typeof getToken!=='function')throw Error('Session resolver required');
+ if(!Number.isSafeInteger(teamId)||teamId<1)throw Error('Invalid team identifier');
+ if(typeof getToken!=='function')throw Error('Session resolver required');
+ if(!Number.isSafeInteger(teamId)||teamId<1)throw Error('Invalid team identifier');
  const host=el('section');host.hidden=true;host.className='mss-invitation-retention';
  const status=el('p'),body=el('div');status.setAttribute('role','status');host.append(el('h3','Expired invitation cleanup'),status,body);
  const recent=recentConfirmation(getToken),base='/api/account/team-retention/'+teamId+'/expired';
