@@ -384,3 +384,25 @@ class Authorization:
                 "removed": {p: count_affected(p) for p in sorted(removed)},
                 "unchanged": tuple(sorted(current & set(selected))),
             }
+
+    def role_coverage_report(self, roles):
+        """Return bounded role membership and grant counts, including empty roles."""
+        from sqlalchemy import func
+        if not isinstance(roles, (list, tuple)) or not 1 <= len(roles) <= 100:
+            raise ValueError("Invalid role selection")
+        names = tuple(map(_name, roles))
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate role")
+        members = select(UserRole.role.label("role"), func.count().label("total")).where(
+            UserRole.role.in_(names)).group_by(UserRole.role).subquery()
+        grants = select(RoleGrant.role.label("role"), func.count().label("total")).where(
+            RoleGrant.role.in_(names)).group_by(RoleGrant.role).subquery()
+        stmt = (select(Role.name, func.coalesce(members.c.total, 0),
+                       func.coalesce(grants.c.total, 0))
+                .outerjoin(members, members.c.role == Role.name)
+                .outerjoin(grants, grants.c.role == Role.name)
+                .where(Role.name.in_(names)).order_by(Role.name))
+        with self.db.transaction() as session:
+            rows = session.execute(stmt).all()
+        return {name: {"members": users, "permissions": permissions}
+                for name, users, permissions in rows}
