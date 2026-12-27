@@ -107,6 +107,20 @@ class Tools:
                 raise ValueError("Invalid MCP input schema")
         return selected
 
+    async def call_checked(self,name,arguments,*,timeout=None,require_structured=False):
+        """Reject reported tool errors and optionally require structured output."""
+        if type(require_structured) is not bool:
+            raise ValueError("Invalid structured result policy")
+        result=await self.call(name,arguments,timeout=timeout)
+        error=result.get("isError",False)
+        if type(error) is not bool:
+            raise ValueError("Invalid MCP error flag")
+        if error:
+            raise RuntimeError("MCP tool reported failure")
+        if require_structured and not isinstance(result.get("structuredContent"),dict):
+            raise ValueError("Structured MCP result required")
+        return result
+
     @property
     def pending(self):
         return self._pending
