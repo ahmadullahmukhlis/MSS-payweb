@@ -37,6 +37,17 @@ class Model(DeclarativeBase):
         await session.flush()
         return self
 
+    async def refresh_async(self,session,*names):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        from .model_lifecycle import _selected_columns
+        if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+        state=inspect(self)
+        if state.session is not session.sync_session or not state.persistent or self in session.deleted:
+            raise ValueError("Expected attached persistent model")
+        fields=list(_selected_columns(self,names)) if names else None
+        await session.refresh(self,attribute_names=fields)
+        return self
+
     async def delete_async(self,session,*,force=False):
         from sqlalchemy.ext.asyncio import AsyncSession
         if type(force) is not bool:raise ValueError("Invalid force flag")
