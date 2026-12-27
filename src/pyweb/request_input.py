@@ -542,6 +542,15 @@ class RequestInput:
 
 
 
+    def validated_records(self, key, rules, *, maximum=100, reject_unknown=True):
+        """Validate every record in a required array with indexed error paths."""
+        from .validation import Validator
+        validator = Validator(rules, reject_unknown=reject_unknown)
+        records = validator.validate_array_at(self.all(), key, maximum=maximum)
+        return tuple(RequestInput(record) for record in records)
+
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
