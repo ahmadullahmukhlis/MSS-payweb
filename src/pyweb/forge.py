@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 def _path(value):
     if not isinstance(value,str) or not re.fullmatch(r"/[A-Za-z0-9_./-]{1,240}",value) or ".." in PurePosixPath(value).parts:
         raise ValueError("Invalid deployment path")
-    return value.rstrip("/")
+    return str(PurePosixPath(value))
 
 @dataclass(frozen=True)
 class Site:
@@ -21,7 +21,7 @@ class Site:
         if not isinstance(self.user,str) or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}",self.user) or self.user=="root":raise ValueError("Use an unprivileged account")
         if not isinstance(self.domain,str) or len(self.domain)>253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",self.domain):raise ValueError("Invalid DNS hostname")
         if type(self.port) is not int or not 1024<=self.port<=65535 or type(self.workers) is not int or not 1<=self.workers<=32:raise ValueError("Invalid worker or port")
-        if _path(self.root)!=self.root:raise ValueError("Use a normalized absolute deployment root")
+        if _path(self.root)!=self.root or self.root.startswith('//'):raise ValueError("Use a normalized absolute deployment root")
 
     def systemd(self):
         return f"""[Unit]
@@ -87,6 +87,17 @@ WantedBy=multi-user.target
         old,new=self.files(),other.files()
         return {'added':tuple(sorted(new.keys()-old.keys())),'removed':tuple(sorted(old.keys()-new.keys())),'changed':tuple(k for k in sorted(old.keys()&new.keys()) if old[k]!=new[k])}
 
+    def with_user(self,user):
+        from dataclasses import replace
+        return replace(self,user=user)
+
+    def with_name(self,name):
+        from dataclasses import replace
+        return replace(self,name=name)
+
+    def configuration_matches(self,expected):
+        return isinstance(expected,dict) and expected==self.config_digests()
+
     def verify_config(self,expected):
-        if not isinstance(expected,dict) or expected!=self.config_digests():raise ValueError('Configuration changed')
+        if not self.configuration_matches(expected):raise ValueError('Configuration changed')
         return True
