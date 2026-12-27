@@ -1,7 +1,8 @@
 """Generate reviewed service units without installing or starting them."""
 from .forge import Site
-def services(site,*,workers=1,scheduler=False):
+def services(site,*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90):
     if not isinstance(site,Site) or type(workers) is not int or not 1<=workers<=16 or type(scheduler) is not bool:raise ValueError("Invalid service configuration")
+    if type(restart_seconds) is not int or not 1<=restart_seconds<=300 or type(stop_seconds) is not int or not 1<=stop_seconds<=3600:raise ValueError('Invalid service timing')
     def unit(name,command):
         return f"""[Unit]
 Description=PyWeb {site.name} {name}
@@ -16,8 +17,8 @@ EnvironmentFile={site.root}/.env
 Environment=APP_ENV=production APP_DEBUG=false
 ExecStart={site.root}/.venv/bin/pyweb {command}
 Restart=on-failure
-RestartSec=5
-TimeoutStopSec=90
+RestartSec={restart_seconds}
+TimeoutStopSec={stop_seconds}
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
@@ -30,9 +31,10 @@ WantedBy=multi-user.target
     if scheduler:result[f"{site.name}-scheduler.service"]=unit("scheduler","schedule:work")
     return result
 
-def worker_service_policy(*,workers=1,scheduler=False):
+def worker_service_policy(*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90):
     if type(workers) is not int or not 1<=workers<=16 or type(scheduler) is not bool:raise ValueError('Invalid worker policy')
-    return {'workers':workers,'scheduler':scheduler}
+    if type(restart_seconds) is not int or not 1<=restart_seconds<=300 or type(stop_seconds) is not int or not 1<=stop_seconds<=3600:raise ValueError('Invalid service timing')
+    return {'workers':workers,'scheduler':scheduler,**({'restart_seconds':restart_seconds} if restart_seconds!=5 else {}),**({'stop_seconds':stop_seconds} if stop_seconds!=90 else {})}
 
 def worker_unit_names(site,**options):
     return tuple(services(site,**worker_service_policy(**options)))
@@ -51,7 +53,7 @@ def worker_unit_plan_diff(site,before,after):
 
 def worker_unit_select(site,names,**options):
     rows=services(site,**worker_service_policy(**options))
-    if not isinstance(names,(tuple,list)) or not names or len(set(names))!=len(names) or not set(names)<=rows.keys():raise ValueError('Invalid service selection')
+    if not isinstance(names,(tuple,list)) or not names or len(names)>len(rows) or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names) or not set(names)<=rows.keys():raise ValueError('Invalid service selection')
     return {k:rows[k] for k in names}
 
 def worker_unit_require_digest(site,expected,**options):
