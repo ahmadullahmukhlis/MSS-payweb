@@ -59,7 +59,9 @@ class LiveForm:
         # Validate selected fields only; cross-field rules can still inspect submitted siblings.
         Validator({key: self.schema[key] for key in fields}).validate(data)
 
-    def router(self, current_user, authorize, *, path='/validate', max_bytes=32768, max_messages=1024, intake_timeout=10):
+    def router(self, current_user, authorize, *, path='/validate', max_bytes=32768, max_messages=1024, intake_timeout=10,allow_full_preview=False,require_user=False):
+        if type(allow_full_preview) is not bool or type(require_user) is not bool:
+            raise ValueError('Invalid preview options')
         if not callable(current_user) or not callable(authorize):
             raise TypeError('Authentication and authorization callbacks required')
         if type(max_bytes) is not int or not 1 <= max_bytes <= 1048576:
@@ -72,15 +74,18 @@ class LiveForm:
 
         @router.post(path, include_in_schema=False)
         async def check(request: Request, user=Depends(current_user)):
-            if not await _authorized(authorize, user, request):
+            if (require_user and user is None) or not await _authorized(authorize, user, request):
                 raise HTTPException(403, 'Forbidden', headers=SAFE)
             headers = request.headers
             if headers.getlist('precognition') != ['true']:
                 raise HTTPException(400, 'Preview header required', headers=SAFE)
             selected = headers.getlist('precognition-validate-only')
-            if len(selected) != 1 or len(selected[0]) > 8192:
+            if not selected and allow_full_preview:
+                fields=list(self.schema)
+            elif len(selected)==1 and len(selected[0])<=8192:
+                fields=[key.strip() for key in selected[0].split(',')]
+            else:
                 raise HTTPException(400, 'Invalid field selection', headers=SAFE)
-            fields = [key.strip() for key in selected[0].split(',')]
             if not self.valid_selection(fields):
                 raise HTTPException(400, 'Invalid field selection', headers=SAFE)
             try:
