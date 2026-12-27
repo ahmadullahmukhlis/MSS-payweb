@@ -301,6 +301,29 @@ class Model(DeclarativeBase):
         from .model_serialization import resource_dict
         return resource_dict(self,fields=fields,relations=relations)
 
+    def discard_changes(self,session,*names):
+        """Discard unflushed changes to selected mapped columns."""
+        from .model_lifecycle import _active,_selected_columns
+        _active(self,session)
+        fields=list(_selected_columns(self,names)) if names else list(self.changed_fields())
+        if fields:session.expire(self,fields)
+        return self
+
+    async def discard_changes_async(self,session,*names):
+        self._require_async_transaction(session)
+        return await session.run_sync(lambda sync:self.discard_changes(sync,*names))
+
+    def relation_history(self,name):
+        """Inspect relationship changes without triggering a lazy load."""
+        if not self.relation_is_loaded(name):
+            raise ValueError("Relationship is not loaded")
+        history=inspect(self).attrs[name].history
+        return {"added":tuple(history.added),"deleted":tuple(history.deleted),"unchanged":tuple(history.unchanged)}
+
+    def relation_is_dirty(self,name):
+        history=self.relation_history(name)
+        return bool(history["added"] or history["deleted"])
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
