@@ -58,7 +58,10 @@ class JobTransition:
     delay:int=0
 
 
-def _plan(queue,changes):
+def _plan(queue,changes,*,maximum_retry_delay=365*86400,maximum_cancellations=100,maximum_retries=100):
+    _integer(maximum_retry_delay,0,365*86400)
+    _integer(maximum_cancellations,0,100)
+    _integer(maximum_retries,0,100)
     if not isinstance(queue,RedisQueue):raise TypeError("Expected RedisQueue")
     if not isinstance(changes,(tuple,list)) or not 1<=len(changes)<=100:
         raise ValueError("Invalid transition inventory")
@@ -70,10 +73,11 @@ def _plan(queue,changes):
         if identity in seen:raise ValueError("Duplicate job")
         seen.add(identity)
         attempt=_integer(row.expected_attempt,0,100)
-        delay=_integer(row.delay,0,365*86400)
+        delay=_integer(row.delay,0,maximum_retry_delay)
         if row.action=="cancel" and delay!=0:raise ValueError("Cancellation has no delay")
         if row.action=="retry" and attempt==0:raise ValueError("Failed job requires an attempt")
         rows.append((identity,row.action,attempt,delay*1000))
+    if sum(r[1]=='cancel' for r in rows)>maximum_cancellations or sum(r[1]=='retry' for r in rows)>maximum_retries:raise ValueError('Transition budget exceeded')
     return tuple(sorted(rows))
 
 
@@ -87,15 +91,15 @@ def _run(queue,rows,mode):
     return result==1
 
 
-def review_transitions(queue,changes):
-    rows=_plan(queue,changes)
+def review_transitions(queue,changes,**policy):
+    rows=_plan(queue,changes,**policy)
     return {"ready":_run(queue,rows,"preview"),"digest":_digest(queue,rows),
             "cancel":sum(r[1]=="cancel" for r in rows),"retry":sum(r[1]=="retry" for r in rows)}
 
 
-def apply_transitions(queue,changes,*,digest,confirmed=False):
+def apply_transitions(queue,changes,*,digest,confirmed=False,**policy):
     if confirmed is not True:raise PermissionError("Transition confirmation required")
-    rows=_plan(queue,changes)
+    rows=_plan(queue,changes,**policy)
     if not isinstance(digest,str) or not digest.isascii() or not hmac.compare_digest(digest,_digest(queue,rows)):
         raise ValueError("Transition review mismatch")
     return _run(queue,rows,"apply")
