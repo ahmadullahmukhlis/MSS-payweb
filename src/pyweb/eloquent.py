@@ -52,6 +52,27 @@ class EloquentModel(Model):
         return super().query(_session(session))
 
     @classmethod
+    def new_collection(cls, models=(), *, maximum=100000):
+        from .eloquent_collection import EloquentCollection
+        return EloquentCollection(models, model=cls, maximum=maximum)
+
+    @classmethod
+    def collect(cls, *, maximum=10000, session=None):
+        return cls.query(session).collect(maximum=maximum)
+
+    @classmethod
+    def find_collection(cls, identities, *, session=None):
+        return cls.query(session).where_keys(identities).collect()
+
+    @classmethod
+    def paginate_collection(cls, page=1, per_page=20, *, session=None):
+        return cls.query(session).collection_page(page=page, per_page=per_page)
+
+    @classmethod
+    def chunk_collections(cls, size=100, *, session=None):
+        return cls.query(session).collection_chunks(size)
+
+    @classmethod
     def all(cls,session=None):
         return cls.query(session).get()
 
