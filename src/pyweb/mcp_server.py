@@ -71,6 +71,22 @@ def registration_inventory(plan):
             "prompts":tuple(p.name for p in plan["prompts"])}
 
 
+def restrict_registration(plan, *, tools=(), resources=(), prompts=()):
+    """Build a new validated registry containing only explicitly selected capabilities."""
+    original=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+    selected={}
+    for kind,names,key in (("tools",tools,"name"),("resources",resources,"uri"),("prompts",prompts,"name")):
+        if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) for n in names):
+            raise ValueError("Invalid capability selection")
+        if len(set(names))!=len(names):
+            raise ValueError("Duplicate capability selection")
+        index={getattr(item,key):item for item in original[kind]}
+        if any(name not in index for name in names):
+            raise LookupError("Unknown MCP capability")
+        selected[kind]=tuple(index[name] for name in names)
+    return registration_plan(original["name"],**selected)
+
+
 def create_server(name, *, tools=(), resources=(), prompts=()):
     plan=registration_plan(name,tools=tools,resources=resources,prompts=prompts)
     tools,resources,prompts=(plan[k] for k in ("tools","resources","prompts"))
