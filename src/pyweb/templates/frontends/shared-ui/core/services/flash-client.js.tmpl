@@ -7,7 +7,7 @@ function selection(names){
 }
 export function validateFlashData(response,names){
  const keys=new Set(selection(names)),data=response?.data;
- if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(k=>!keys.has(k)))throw Error('Invalid flash response');
+ if(!response||typeof response!=='object'||!Object.hasOwn(response,'data')||!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(k=>!keys.has(k)))throw Error('Invalid flash response');
  return Object.freeze(Object.assign(Object.create(null),data));
 }
 export function flashClient(getToken){
@@ -42,10 +42,10 @@ export function flashClient(getToken){
    if(operation==='presence'){
     const present=result?.present,missing=result?.missing;
     if(!Array.isArray(present)||!Array.isArray(missing)||present.length+missing.length!==keys.length||new Set([...present,...missing]).size!==keys.length||[...present,...missing].some(k=>!keys.includes(k)))throw Error('Invalid flash presence result');
-    return {present:[...present],missing:[...missing]};
+    return Object.freeze({present:Object.freeze([...present]),missing:Object.freeze([...missing])});
    }
    return validateFlashData(result,keys);
   }finally{if(active===controller)active=null;}
  }
- return Object.freeze({review:names=>call('review',names),consumeReviewed:(review,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');if(!review||!reviews.has(review))throw Error('Review required');return call('consume-reviewed',review.names,true,review);},peek:names=>call('peek',names),consume:names=>call('consume',names),presence:names=>call('presence',names),forget:(names,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');return call('forget',names,true);},clear});
+ return Object.freeze({get pending(){return active!==null;},discardReview:review=>{if(!review||typeof review!=='object')return false;return reviews.delete(review);},review:names=>call('review',names),consumeReviewed:(review,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');if(!review||typeof review!=='object'||!reviews.has(review))throw Error('Review required');return call('consume-reviewed',review.names,true,review);},peek:names=>call('peek',names),consume:names=>call('consume',names),presence:names=>call('presence',names),forget:(names,confirmed)=>{if(confirmed!==true)throw Error('Confirmation required');return call('forget',names,true);},clear});
 }
