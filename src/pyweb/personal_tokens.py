@@ -88,6 +88,15 @@ class PersonalTokens:
                 raise PermissionError("Cannot expand token abilities")
             return s.execute(update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.abilities==token.abilities,PersonalToken.expires>int(time.time())).values(abilities=json.dumps(sorted(requested)))).rowcount==1
 
+    def shorten_lifetime(self,user,identity,*,ttl):
+        uid=_owner(user)
+        if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):raise ValueError("Invalid ID")
+        if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid lifetime")
+        if sync_call(self.authorize,user,"shorten",frozenset()) is not True:raise PermissionError("Lifetime change denied")
+        now=int(time.time());expires=now+ttl
+        with self.db.transaction() as s:
+            return s.execute(update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.expires>expires).values(expires=expires)).rowcount==1
+
     def require(self,*abilities):
         return self._guard(abilities,mode="all")
     def require_any(self,*abilities):
