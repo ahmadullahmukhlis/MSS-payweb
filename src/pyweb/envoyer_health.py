@@ -39,10 +39,13 @@ def all_release_checks(*checks):
 
 def release_file_check(required):
     if not isinstance(required,(list,tuple)) or not 1<=len(required)<=100 or any(not isinstance(v,str) or not v or Path(v).is_absolute() or ".." in Path(v).parts or "\\" in v for v in required): raise ValueError("Invalid release file list")
+    required=tuple(required)
+    if len(set(required))!=len(required):raise ValueError('Duplicate release file')
     def check(target):
         target=Path(target).resolve(strict=True)
         for name in required:
             path=target/name
+            if any((target.joinpath(*Path(name).parts[:i])).is_symlink() for i in range(1,len(Path(name).parts)+1)):return False
             if not path.is_file() or path.is_symlink() or target not in path.resolve().parents: return False
         return True
     return check
