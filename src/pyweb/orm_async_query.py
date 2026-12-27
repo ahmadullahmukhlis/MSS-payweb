@@ -19,6 +19,20 @@ class AsyncQuery:
 
     def only_trashed(self):
         return self.with_trashed().where(self.model.deleted_at.is_not(None))
+
+    async def count_trashed(self):
+        """Count deleted rows under the original query predicates."""
+        return await self.only_trashed().count()
+
+    async def get_trashed(self,*,maximum=1000):
+        return await self.only_trashed().all(maximum=maximum)
+
+    async def find_trashed(self,identity):
+        return await self.only_trashed().find(identity)
+
+    async def trashed_exists(self):
+        return await self.only_trashed().exists()
+
     def _scoped(self):
         stmt=self.statement.where(*global_predicates(self.model,self.session.sync_session))
         if issubclass(self.model,SoftDeletes) and not self.include_deleted:stmt=stmt.where(self.model.deleted_at.is_(None))
