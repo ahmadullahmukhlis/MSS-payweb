@@ -743,6 +743,26 @@ class Collection:
         return value
 
 
+
+    def group_reduce(self, key, reducer, initial_factory, *, max_groups=10000):
+        """Aggregate each group independently without materializing grouped lists."""
+        from .orm_tools import sync_call
+        if not callable(reducer) or not callable(initial_factory):
+            raise TypeError("Expected reducer and initial factory")
+        if type(max_groups) is not int or not 1 <= max_groups <= 100000:
+            raise ValueError("Invalid group budget")
+        select = _selector(key)
+        groups = {}
+        for item in self:
+            group = sync_call(select, item)
+            if group not in groups:
+                if len(groups) >= max_groups:
+                    raise ValueError("Group budget exceeded")
+                groups[group] = sync_call(initial_factory)
+            groups[group] = sync_call(reducer, groups[group], item)
+        return groups
+
+
 def collect(items=()):return Collection(items)
 
 
