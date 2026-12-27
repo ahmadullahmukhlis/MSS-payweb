@@ -769,6 +769,18 @@ class Events:
         return sum(self.forget(event, listener) for event in self.event_names())
 
 
+    def dispatch_many_settled(self, items):
+        """Dispatch a validated batch, preserving individual listener failures."""
+        if not isinstance(items, (list, tuple)) or not 1 <= len(items) <= 100:
+            raise ValueError("Invalid event batch")
+        if any(not isinstance(item, (list, tuple)) or len(item) != 2
+               or not isinstance(item[0], str) or not item[0].strip() for item in items):
+            raise ValueError("Invalid event item")
+        return tuple({"event": event, **self.dispatch_settled(event, payload)}
+                     for event, payload in items)
+
+
+
 class Gate:
     def __init__(self):
         from contextvars import ContextVar
