@@ -115,6 +115,8 @@ class Validator:
             raise ValueError("Invalid validation field name")
         if len(schema)>1000:raise ValueError('Too many validation fields')
         self.stop_on_first=stop_on_first
+        self._custom_messages = {}
+        self._field_labels = {}
         self.fields = {}
         self.reject_unknown = reject_unknown
         self.presence = {}
@@ -143,7 +145,7 @@ class Validator:
 
     def validate(self, data):
         if not isinstance(data, Mapping):
-            raise ValidationError({'_payload': ['Must be an object.']})
+            raise ValidationError(self._format_errors({'_payload': ['Must be an object.']}))
         errors, result = {}, {}
         if self.reject_unknown and any(key not in self.fields for key in data):
             errors['_payload'] = ['Unknown fields are not allowed.']
@@ -179,8 +181,46 @@ class Validator:
             if field not in errors:
                 result[field] = value
         if errors:
-            raise ValidationError(errors)
+            raise ValidationError(self._format_errors(errors))
         return result
+
+    def with_messages(self, messages):
+        """Return a validator variant with field-specific or wildcard messages.
+
+        Keys are (field, original_message) pairs; "*" selects any field.
+        """
+        from copy import copy
+        if not isinstance(messages, Mapping) or len(messages) > 1000:
+            raise ValueError("Invalid custom messages")
+        for key, value in messages.items():
+            if (not isinstance(key, tuple) or len(key) != 2 or
+                    any(not isinstance(part, str) or not part for part in key) or
+                    (key[0] not in self.fields and key[0] not in ("*", "_payload")) or
+                    not isinstance(value, str) or not value or len(value) > 1000):
+                raise ValueError("Invalid custom message")
+        variant = copy(self)
+        variant._custom_messages = {**self._custom_messages, **messages}
+        return variant
+
+    def with_attributes(self, labels):
+        """Assign human-readable labels to the :attribute placeholder."""
+        from copy import copy
+        if not isinstance(labels, Mapping) or any(
+                key not in self.fields or not isinstance(label, str) or
+                not label.strip() or len(label) > 200 for key, label in labels.items()):
+            raise ValueError("Invalid field labels")
+        variant = copy(self)
+        variant._field_labels = {**self._field_labels, **labels}
+        return variant
+
+    def _format_errors(self, errors):
+        return {field: [
+            self._custom_messages.get((field, message),
+                self._custom_messages.get(("*", message), message))
+                .replace(":attribute", self._field_labels.get(field, field))
+            if (field, message) in self._custom_messages or ("*", message) in self._custom_messages
+            else message
+            for message in messages] for field, messages in errors.items()}
 
     def field_names(self):
         """Return declared input field names in schema order."""
