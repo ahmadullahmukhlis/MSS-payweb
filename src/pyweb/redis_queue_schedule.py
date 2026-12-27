@@ -67,16 +67,18 @@ def pending_schedule(queue,identities):
     return {i:None if v==-1 else v for i,v in zip(ids,result)}
 
 
-def _plan(queue,changes,maximum_shift,maximum_total):
+def _plan(queue,changes,maximum_shift,maximum_total,direction='either'):
+    if direction not in ('either','earlier','later'):raise ValueError('Invalid schedule direction')
     _integer(maximum_shift,0,365*86400000)
     _integer(maximum_total,0,100*365*86400000)
-    if not isinstance(changes,(tuple,list)) or any(not isinstance(c,ScheduleChange) for c in changes):
+    if not isinstance(changes,(tuple,list)) or not 1<=len(changes)<=100 or any(not isinstance(c,ScheduleChange) for c in changes):
         raise ValueError("Invalid schedule plan")
     _ids(queue,[c.id for c in changes])
     total=0;rows=[]
     for c in changes:
         before=_integer(c.expected_ms,0,2**53-1)
         after=_integer(c.available_ms,0,2**53-1)
+        if direction=='earlier' and after>before or direction=='later' and after<before:raise ValueError('Schedule direction denied')
         shift=abs(after-before);total+=shift
         if shift>maximum_shift or total>maximum_total:raise ValueError("Schedule shift exceeds budget")
         rows.append((c.id,before,after))
@@ -93,14 +95,14 @@ def _run(queue,rows,mode):
     return result==1
 
 
-def review_schedule(queue,changes,*,maximum_shift=86400000,maximum_total=864000000):
-    rows=_plan(queue,changes,maximum_shift,maximum_total)
+def review_schedule(queue,changes,*,maximum_shift=86400000,maximum_total=864000000,direction='either'):
+    rows=_plan(queue,changes,maximum_shift,maximum_total,direction)
     return {"ready":_run(queue,rows,"preview"),"digest":_digest(queue,rows),"jobs":len(rows)}
 
 
-def apply_schedule(queue,changes,*,digest,confirmed=False,maximum_shift=86400000,maximum_total=864000000):
+def apply_schedule(queue,changes,*,digest,confirmed=False,maximum_shift=86400000,maximum_total=864000000,direction='either'):
     if confirmed is not True:raise PermissionError("Schedule confirmation required")
-    rows=_plan(queue,changes,maximum_shift,maximum_total)
-    if not isinstance(digest,str) or not digest.isascii() or not hmac.compare_digest(digest,_digest(queue,rows)):
+    rows=_plan(queue,changes,maximum_shift,maximum_total,direction)
+    if not isinstance(digest,str) or len(digest)!=64 or not digest.isascii() or not hmac.compare_digest(digest,_digest(queue,rows)):
         raise ValueError("Schedule review mismatch")
     return _run(queue,rows,"apply")
