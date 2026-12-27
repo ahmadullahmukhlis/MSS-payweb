@@ -6,21 +6,31 @@ class HttpFake:
     def __init__(self,base_url):
         self.routes=defaultdict(deque)
         self.requests=[]
-        self.client=httpx.Client(transport=httpx.MockTransport(self._handle),follow_redirects=False)
+        self.client=httpx.Client(transport=httpx.MockTransport(lambda request:fake_handle_fixture(self,request)),follow_redirects=False)
         self.service=ServiceHttp(base_url,client=self.client)
     def respond(self,method,path,status=200,*,json=None):
-        self.routes[(method.upper(),self.service.base+path)].append((status,json))
+        if type(status) is not int or not 100<=status<=599:raise ValueError('Invalid status')
+        self.routes[fake_route_key(self,method,path)].append((status,json))
     def _handle(self,request):
         self.requests.append(request)
         key=(request.method,str(request.url))
         if not self.routes.get(key):raise AssertionError("Unexpected HTTP request")
         status,body=self.routes[key].popleft()
+        if status is None:raise body
         return httpx.Response(status,json=body) if body is not None else httpx.Response(status)
     def assert_consumed(self):
         assert not any(self.routes.values()),"Unused HTTP responses"
     def close(self):self.client.close()
     def __enter__(self):return self
     def __exit__(self,*exc):self.close()
+
+    def respond_raw(self,method,path,*,status=200,content=b'',headers=None):
+        return fake_respond_raw(self,method,path,status=status,content=content,headers=headers)
+
+    def respond_error(self,method,path,exception):
+        if not isinstance(exception,httpx.TransportError):
+            raise TypeError("Expected HTTP transport error")
+        self.routes[fake_route_key(self,method,path)].append((None,exception))
 
     def request_count(self,method=None,path=None):
         return len(self.matching_requests(method,path))
@@ -92,6 +102,7 @@ class HttpFake:
     def clear_responses(self):
         count=self.pending_count()
         self.routes.clear()
+        getattr(self,'_raw_fixtures',{}).clear()
         return count
 
 def fake_route_key(fake,method,path):
@@ -101,6 +112,7 @@ def fake_route_key(fake,method,path):
 def fake_respond_raw(fake,method,path,*,status=200,content=b'',headers=None):
     if type(status) is not int or not 100<=status<=599 or not isinstance(content,bytes): raise ValueError('Invalid fixture')
     key=fake_route_key(fake,method,path)
+    headers=httpx.Headers(headers or {})
     fake.routes[key].append((status,None))
     queue=getattr(fake,'_raw_fixtures',None)
     if queue is None: queue={};fake._raw_fixtures=queue
@@ -109,13 +121,17 @@ def fake_respond_raw(fake,method,path,*,status=200,content=b'',headers=None):
 
 def fake_handle_fixture(fake,request):
     key=(request.method,str(request.url));raw=getattr(fake,'_raw_fixtures',{}).get(key,{})
-    if not raw or 0 not in raw:
-        response=fake._handle(request)
-    else:
-        fake.requests.append(request);status,_=fake.routes[key].popleft();content,headers=raw[0];response=httpx.Response(status,content=content,headers=headers)
+    if not fake.routes.get(key):
+        return fake._handle(request)
+    # Advance raw fixture positions even when a queued transport error raises.
     if raw:
         fake._raw_fixtures[key]={i-1:v for i,v in raw.items() if i>0}
-    return response
+    if 0 not in raw:
+        return fake._handle(request)
+    fake.requests.append(request)
+    status,_=fake.routes[key].popleft()
+    content,headers=raw[0]
+    return httpx.Response(status,content=content,headers=headers)
 
 def fake_fixture_transport(fake):
     return httpx.MockTransport(lambda request:fake_handle_fixture(fake,request))
