@@ -375,6 +375,16 @@ class RAG:
         if not isinstance(vectors,(list,tuple)) or len(vectors)!=len(rows):raise ValueError("Invalid embedding batch response")
         return self.index.put_many([(key,vector,text) for (key,text),vector in zip(rows,vectors)])
 
+    def reference_status(self,keys):
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid reference selection")
+        return {key:bool(self.index.contains(key)) for key in keys}
+
+    def require_references(self,keys):
+        status=self.reference_status(keys)
+        if not all(status.values()):raise LookupError("Required reference unavailable")
+        return tuple(status)
+
     def retrieve_selected(self,question,keys,*,limit=5,min_score=None):
         """Search only references selected by the trusted application."""
         if not isinstance(question,str) or not question.strip() or len(question.encode("utf-8"))>16384:
