@@ -124,6 +124,7 @@ class AsyncHttpClients:
             return True
 
     async def shutdown(self):
+        self._reject_factory_reentry()
         loop=asyncio.get_running_loop()
         if self._loop is None:self._loop=loop
         if self._loop is not loop:raise RuntimeError("Registry belongs to another event loop")

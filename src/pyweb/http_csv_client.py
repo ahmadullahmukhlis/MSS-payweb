@@ -64,9 +64,7 @@ def fetch_csv(service, path, policy, *, params=None, parsers=None, validator=Non
         ):
             raise ValueError("Expected UTF-8 CSV")
         raw = collect_chunks(chunks, max_bytes=policy.max_bytes)
-        declared = response.headers.get("content-length")
-        if declared is not None and int(declared) != len(raw):
-            raise ValueError("CSV response length mismatch")
+        validate_csv_length(response.headers.get_list("content-length"),len(raw))
     records = admit_csv_bytes(raw, header=policy.header, max_bytes=policy.max_bytes,
                               max_rows=policy.max_rows, max_cell_bytes=policy.max_cell_bytes,
                               delimiter=policy.delimiter, allow_blank=policy.allow_blank)
@@ -76,10 +74,21 @@ def fetch_csv(service, path, policy, *, params=None, parsers=None, validator=Non
         row = {k: sync_call(parsers[k], v) if k in parsers else v for k, v in record.items()}
         if policy.unique_keys:
             key = tuple(row[k] for k in policy.unique_keys)
-            if key in seen:
-                raise ValueError("Duplicate CSV record")
-            seen.add(key)
+            try:
+                if key in seen:raise ValueError('Duplicate CSV record')
+                seen.add(key)
+            except TypeError:raise ValueError('Unhashable CSV unique key') from None
         if validator is not None and sync_call(validator, MappingProxyType(row)) is not True:
             raise ValueError("CSV record rejected")
         rows.append(row)
     return tuple(rows)
+
+
+def validate_csv_length(values,actual):
+    if type(actual) is not int or actual<0:raise ValueError("Invalid actual size")
+    if len(values)>1:raise ValueError("Ambiguous Content-Length")
+    if values:
+        value=values[0]
+        if not isinstance(value,str) or not 1<=len(value)<=20 or not value.isascii() or not value.isdigit():raise ValueError("Invalid Content-Length")
+        if int(value)!=actual:raise ValueError("CSV response length mismatch")
+    return actual

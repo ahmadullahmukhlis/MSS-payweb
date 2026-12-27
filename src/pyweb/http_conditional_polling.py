@@ -93,3 +93,23 @@ class ConditionalPoller:
             changed, current = self.poll()
             if changed:
                 yield current
+
+    def restore(self,snapshot):
+        if not isinstance(snapshot,PollSnapshot) or not isinstance(snapshot.body,bytes) or len(snapshot.body)>self._max_bytes:raise ValueError("Invalid snapshot")
+        self._snapshot=PollSnapshot(_tag(snapshot.etag),snapshot.body)
+        return self._snapshot
+
+    def has_snapshot(self):
+        return self._snapshot is not None
+
+    def snapshot_digest(self):
+        import hashlib
+        return None if self._snapshot is None else hashlib.sha256(self._snapshot.body).hexdigest()
+
+    def snapshot_json(self):
+        from .http_json_body_strict import decode_strict_json
+        if self._snapshot is None:raise LookupError("No snapshot")
+        return decode_strict_json(self._snapshot.body,max_bytes=self._max_bytes)
+
+    def poll_until_change(self,**options):
+        return next(self.changes(**options),None)

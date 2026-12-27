@@ -104,3 +104,22 @@ def webhook_router(service):
         except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(400,"Invalid event") from None
         return {"received":True,"processed":processed}
     return router
+
+
+def subscription_status_summary(service,customer,*,observed_after=None):
+    from sqlalchemy import func
+    if not isinstance(service,PaddleSubscriptions):raise TypeError("Expected subscription service")
+    _id(customer,"ctm")
+    states=("active","trialing","paused","past_due","canceled")
+    stmt=select(PaddleSubscription.status,func.count(),func.max(PaddleSubscription.event_us)).where(PaddleSubscription.customer==customer)
+    if observed_after is not None:
+        if type(observed_after) is not int or not 0<=observed_after<2**63:raise ValueError("Invalid observation boundary")
+        stmt=stmt.where(PaddleSubscription.event_us>observed_after)
+    counts=dict.fromkeys(states,0)
+    latest=None
+    with service.db.transaction() as session:
+        for state,count,stamp in session.execute(stmt.group_by(PaddleSubscription.status)):
+            if state not in counts:raise ValueError("Unknown subscription status")
+            counts[state]=count
+            latest=stamp if latest is None else max(latest,stamp)
+    return {"counts":counts,"total":sum(counts.values()),"active_or_trialing":counts["active"]+counts["trialing"],"latest_event_us":latest}

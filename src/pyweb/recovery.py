@@ -17,11 +17,13 @@ class RecoveryCodes:
             raise ValueError("Invalid recovery identity")
         if type(count) is not int or not 1 <= count <= 20:
             raise ValueError('Invalid recovery code count')
-        s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
         codes = []
-        while len(codes)<count:
+        for _ in range(count*4):
             candidate=secrets.token_hex(16)
             if candidate not in codes:codes.append(candidate)
+            if len(codes)==count:break
+        if len(codes)!=count:raise RuntimeError("Recovery code generation failed")
+        s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
         s.add_all([RecoveryCode(user_id=user_id, digest=digest(code)) for code in codes])
         return codes
 

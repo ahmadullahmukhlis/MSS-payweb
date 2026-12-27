@@ -47,7 +47,7 @@ class ModelImport:
                 if wait:wait_task(self.engine,page['task'])
             cursor=page['next_after']
             if cursor is None:return {'count':total,'tasks':tuple(tasks),'batches':batches,'complete':True,'next_after':None}
-            if type(cursor) is not int or cursor<=after or through is not None and cursor>=through:raise RuntimeError('Import cursor did not advance')
+            if type(cursor) is not int or not after<cursor<2**63 or through is not None and cursor>=through:raise RuntimeError('Import cursor did not advance')
             after=cursor
         return {'count':total,'tasks':tuple(tasks),'batches':batches,'complete':False,'next_after':after}
 

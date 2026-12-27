@@ -22,21 +22,21 @@ export function bindWidgetPersistence(widget,{path,getToken,recordId,field,seria
  };
  const save=async()=>{
   if(disposed||busy||!dirty)return;
-  const revision=version;busy=true;sync();status.textContent='Saving…';
+  const token=getToken(),revision=version;busy=true;sync();status.textContent='Saving…';
   try{
-   if(!getToken())throw Error('Authentication required');
+   if(!token)throw Error('Authentication required');
    let payload=serialize?serialize(value):value;
    if(widget.localName==='mss-rich-editor')payload=cleanRichText(payload);
    const body={[field]:payload};
    if(recordId==null)throw Error('Existing record ID required');
-   await api.update(recordId,body);
+   if(getToken()!==token)throw Error('Session changed');await api.update(recordId,body);if(getToken()!==token)throw Error('Session changed');
    if(!disposed){dirty=version!==revision;status.textContent=dirty?'Unsaved changes':'Saved';}
   }catch(error){if(!disposed)status.textContent=error.message;}
   finally{busy=false;sync();}
  };
  status.setAttribute('role','status');widget.addEventListener(events[widget.localName],change);
  saveButton.type='button';saveButton.addEventListener('click',save);sync();
- return {save,dispose(){disposed=true;widget.removeEventListener(events[widget.localName],change);saveButton.removeEventListener('click',save);saveButton.disabled=true;}};
+ return {save,get dirty(){return dirty;},dispose(){disposed=true;widget.removeEventListener(events[widget.localName],change);saveButton.removeEventListener('click',save);saveButton.disabled=true;}};
 }
 
 export function bindFilePreviewUpload(widget,{path,getToken,field='files',saveButton,status,onUploaded=()=>{}}={}){
@@ -47,11 +47,11 @@ export function bindFilePreviewUpload(widget,{path,getToken,field='files',saveBu
  const change=event=>{if(event.target!==widget||disposed)return;files=Array.from(event.detail||[]);version++;status.textContent=files.length+' files selected';sync();};
  const save=async()=>{
   if(disposed||controller||!files.length)return;
-  const revision=version;controller=new AbortController();sync();
+  const token=getToken(),revision=version;controller=new AbortController();sync();
   try{
    if(!getToken())throw Error('Authentication required');
-   const result=await uploadFiles(path,files,{getToken,field,signal:controller.signal,onProgress:ratio=>{if(!disposed)status.textContent='Uploading '+Math.round(ratio*100)+'%';}});
-   if(!disposed){if(version===revision)files=[];status.textContent='Upload completed';onUploaded(result);}
+   const result=await uploadFiles(path,files,{getToken:()=>token,field,signal:controller.signal,onProgress:ratio=>{if(!disposed)status.textContent='Uploading '+Math.round(ratio*100)+'%';}});
+   if(getToken()!==token)throw Error('Session changed');if(!disposed){if(version===revision)files=[];status.textContent='Upload completed';onUploaded(result);}
   }catch(error){if(!disposed)status.textContent=error.message;}
   finally{controller=null;sync();}
  };

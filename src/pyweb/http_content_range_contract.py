@@ -97,3 +97,32 @@ def range_transfer_plan(ranges, total, *, maximum=1000):
     return {"covered":tuple(covered),"missing":tuple(gaps),"received":received,
             "remaining":total-received,"complete":not gaps,
             "resume_at":gaps[0].start if gaps else total}
+
+def content_range_from_headers(headers):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    values=[v.decode("ascii") for k,v in rows if k.lower()==b"content-range"]
+    if len(values)!=1:raise ValueError("Expected one Content-Range")
+    return parse_content_range(values[0])
+
+def partial_response_headers(value):
+    if value.start is None:raise ValueError("Satisfied range required")
+    return {"Content-Range":format_content_range(value),"Content-Length":str(range_length(value))}
+
+def partial_response(body,value,*,media_type="application/octet-stream"):
+    from starlette.responses import Response
+    if not isinstance(body,bytes):raise TypeError("Expected bytes")
+    validate_payload_length(value,len(body))
+    return Response(body,status_code=206,media_type=media_type,headers=partial_response_headers(value))
+
+def range_unsatisfied_response(total):
+    from starlette.responses import Response
+    return Response(status_code=416,headers={"Content-Range":format_content_range(unsatisfied_range(total))})
+
+def validate_partial_response(response,*,offset=None):
+    if response.status_code!=206:raise ValueError("Expected partial response")
+    value=content_range_from_headers(response.headers.raw)
+    validate_payload_length(value,len(response.content))
+    if offset is not None:validate_resume(value,offset)
+    return value
