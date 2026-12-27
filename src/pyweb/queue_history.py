@@ -33,7 +33,7 @@ def history(db,minutes=60,*,worker=None,outcome=None,end_minute=None,worker_limi
         raise ValueError("Invalid history end minute")
     end=now if end_minute is None else end_minute
     start=max(0,end-minutes+1)
-    valid=QueueAttempt.minute.between(start,end)
+    valid=QueueAttempt.minute.between(start,end) & QueueAttempt.outcome.in_(("done","failed","retried"))
     if worker is not None:valid=valid & (QueueAttempt.worker==worker)
     if outcome is not None:valid=valid & (QueueAttempt.outcome==outcome)
     points={minute:{'minute':minute*60,'done':0,'failed':0,'retried':0,'runtime_ms':0}
