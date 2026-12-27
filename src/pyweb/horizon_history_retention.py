@@ -22,7 +22,7 @@ def retention_cutoff(days,now):
 def retention_scope(workers,outcomes):
     import re
     if not isinstance(workers,(tuple,list)) or not 1<=len(workers)<=100 or any(not isinstance(w,str) or not re.fullmatch(r'[a-f0-9]{32}',w) for w in workers) or len(set(workers))!=len(workers):raise ValueError('Invalid workers')
-    if not isinstance(outcomes,(tuple,list)) or not outcomes or any(v not in ('done','failed','retried') for v in outcomes) or len(set(outcomes))!=len(outcomes):raise ValueError('Invalid outcomes')
+    if not isinstance(outcomes,(tuple,list)) or not 1<=len(outcomes)<=3 or any(v not in ('done','failed','retried') for v in outcomes) or len(set(outcomes))!=len(outcomes):raise ValueError('Invalid outcomes')
     return tuple(workers),tuple(outcomes)
 
 def retention_preview(db,actor,authorize,*,workers,outcomes=('done','failed','retried'),days=30,limit=1000,now=None):
@@ -36,7 +36,7 @@ def retention_preview(db,actor,authorize,*,workers,outcomes=('done','failed','re
 
 def validate_retention_plan(plan):
     import re
-    if not isinstance(plan,dict) or set(plan)!={'cutoff','items','more'} or type(plan['cutoff']) is not int or type(plan['more']) is not bool or not isinstance(plan['items'],(list,tuple)) or len(plan['items'])>10000:raise ValueError('Invalid retention plan')
+    if not isinstance(plan,dict) or set(plan)!={'cutoff','items','more'} or type(plan['cutoff']) is not int or not -(365*1440)<=plan['cutoff']<2**63 or type(plan['more']) is not bool or not isinstance(plan['items'],(list,tuple)) or len(plan['items'])>10000:raise ValueError('Invalid retention plan')
     seen=set()
     for r in plan['items']:
         if not isinstance(r,dict) or set(r)!={'id','minute','worker','outcome'} or type(r['id']) is not int or not 1<=r['id']<2**63 or r['id'] in seen or type(r['minute']) is not int or not 0<=r['minute']<plan['cutoff']:raise ValueError('Invalid attempt')
@@ -54,8 +54,9 @@ def retention_plan_report(plan):
 
 def retention_exclude(plan,identities):
     p=validate_retention_plan(plan)
-    if not isinstance(identities,(list,tuple)) or len(identities)>10000 or any(type(i) is not int or i<1 for i in identities):raise ValueError('Invalid exclusions')
-    return {**p,'items':tuple(r for r in p['items'] if r['id'] not in identities)}
+    if not isinstance(identities,(list,tuple)) or len(identities)>10000 or any(type(i) is not int or not 1<=i<2**63 for i in identities) or len(set(identities))!=len(identities):raise ValueError('Invalid exclusions')
+    excluded=set(identities)
+    return {**p,'items':tuple(r for r in p['items'] if r['id'] not in excluded)}
 
 def retention_apply(db,actor,authorize,plan,*,expected):
     import hmac
@@ -82,7 +83,7 @@ def prune_authorized_attempts(db,actor,authorize,**options):
     return retention_apply(db,actor,authorize,plan,expected=retention_digest(plan))
 
 def retention_require_complete(result):
-    if not isinstance(result,dict) or type(result.get('more')) is not bool or type(result.get('removed')) is not int:raise ValueError('Invalid retention result')
+    if not isinstance(result,dict) or type(result.get('more')) is not bool or type(result.get('removed')) is not int or result['removed']<0:raise ValueError('Invalid retention result')
     if result['more']:raise RuntimeError('Further telemetry remains')
     return result
 
