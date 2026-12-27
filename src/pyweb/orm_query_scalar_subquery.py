@@ -6,6 +6,7 @@ def scalar_subquery(query,field,*,single_row=False,correlate=None):
     if type(single_row) is not bool:raise ValueError("Invalid scalar policy")
     stmt=query._select().with_only_columns(getattr(query.model,field),maintain_column_froms=True)
     if single_row:
+        if stmt._fetch_clause is not None:raise ValueError("Explicit FETCH window cannot be replaced")
         old=stmt._limit_clause
         value=getattr(old,"value",None)
         if old is not None and (type(value) is not int or value<0):raise ValueError("Unsupported query limit")
