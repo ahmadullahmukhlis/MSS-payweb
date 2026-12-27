@@ -1353,6 +1353,38 @@ class Views:
         return {name: {"variables": self.variables(name), "blocks": self.template_blocks(name), "references": self.template_references(name)} for name in names}
 
 
+    def dependency_report(self, name, *, maximum=100):
+        """Inspect static dependencies without rendering; flag dynamic references."""
+        from jinja2 import TemplateNotFound
+        if not isinstance(name, str) or not name or type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid dependency inspection")
+        pending = [name]
+        seen = set()
+        references = {}
+        missing = []
+        dynamic = []
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            if len(seen) >= maximum:
+                raise ValueError("Template dependency budget exceeded")
+            seen.add(current)
+            try:
+                refs = self.template_references(current)
+            except TemplateNotFound:
+                missing.append(current)
+                continue
+            static = tuple(dict.fromkeys(ref for ref in refs if ref is not None))
+            references[current] = static
+            if None in refs:
+                dynamic.append(current)
+            pending.extend(reversed(static))
+        return {"references": references, "missing": tuple(missing),
+                "dynamic": tuple(dynamic)}
+
+
+
 class Mailer:
     def __init__(self,host,port=587,username=None,password=None,starttls=True): self.host=host; self.port=port; self.username=username; self.password=password; self.starttls=starttls
     def send(self,sender,to,subject,body):
