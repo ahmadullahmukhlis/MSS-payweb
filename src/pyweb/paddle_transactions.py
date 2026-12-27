@@ -1,6 +1,8 @@
 """Bounded transaction history and temporary invoice download links."""
 from urllib.parse import urlsplit
 from .cashier_paddle import PaddleBilling,_id
+from .orm_tools import sync_call
+
 class Transactions(PaddleBilling):
     def __init__(self,*args,authorize,**kwargs):
         if not callable(authorize):raise TypeError("Policy required")
@@ -8,7 +10,7 @@ class Transactions(PaddleBilling):
         self.authorize=authorize
     def _permit(self,user,customer,action):
         _id(customer,"ctm")
-        if user is None or self.authorize(user,customer,action) is not True:raise PermissionError("Transaction access denied")
+        if user is None or sync_call(self.authorize,user,customer,action) is not True:raise PermissionError("Transaction access denied")
     @staticmethod
     def _summary(row,customer):
         if not isinstance(row,dict):raise ValueError('Invalid transaction row')

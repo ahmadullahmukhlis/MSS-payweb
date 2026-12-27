@@ -4,10 +4,10 @@ import {recentConfirmation} from '../../core/services/recent-confirmation.js';
 const base='/api/account/passkeys',legacy='/api/auth/passkeys';
 const validKey=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,1024}$/.test(value);
 export function supportsEnrollment(){
- return !!(globalThis.isSecureContext&&globalThis.navigator?.credentials&&globalThis.PublicKeyCredential&&typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function');
+ return !!(globalThis.isSecureContext&&typeof globalThis.navigator?.credentials?.create==='function'&&globalThis.PublicKeyCredential&&typeof PublicKeyCredential.parseCreationOptionsFromJSON==='function');
 }
 export function validatePasskeyPage(page){
- if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!validKey(row.id))||new Set(page.data.map(row=>row.id)).size!==page.data.length|| (page.next_after!==null&&(!validKey(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid passkey inventory');
+ if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validKey(row.id))||new Set(page.data.map(row=>row.id)).size!==page.data.length|| (page.next_after!==null&&(!validKey(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid passkey inventory');
  return page;
 }
 function validCurrentPassword(value){
@@ -19,12 +19,13 @@ export function validatePasskeyCredentials(values,mfa){
  if(!validCurrentPassword(values?.password))throw Error('Enter your current password');
  const otp=values.otp||'',recovery=values.recovery_code||'';
  if(otp&&recovery)throw Error('Choose one verification method');
- if(otp&&!/^[0-9]{6}$/.test(otp))throw Error('Enter a six-digit authenticator code');
- if(recovery&&!/^[a-f0-9]{32}$/.test(recovery))throw Error('Enter a valid recovery code');
+ if(otp&&(typeof otp!=='string'||!/^[0-9]{6}$/.test(otp)))throw Error('Enter a six-digit authenticator code');
+ if(recovery&&(typeof recovery!=='string'||!/^[a-f0-9]{32}$/.test(recovery)))throw Error('Enter a valid recovery code');
  if(mfa&&!otp&&!recovery)throw Error('Verification code required');
  return {password:values.password,...(otp?{otp}:{}),...(recovery?{recovery_code:recovery}:{})};
 }
 export function passkeyPanel(getToken,security){
+ if(typeof getToken!=='function'||typeof security?.mfa_enabled!=='boolean')throw Error('Invalid passkey context');
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const body=el('div'),status=el('p');status.setAttribute('role','status');host.append(el('h3','Passkeys'),status,body);
  const confirmation=recentConfirmation(getToken);

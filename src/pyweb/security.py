@@ -121,6 +121,22 @@ class Encryption:
             raise ValueError("Plaintext exceeds budget")
         return data
 
+    def encrypt_json_bounded(self,value,*,maximum_bytes=1048576):
+        raw=json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        return self.encrypt_bounded(raw,maximum_bytes=maximum_bytes)
+
+    def decrypt_json_bounded(self,token,*,maximum_bytes=1048576,ttl=None):
+        raw=self.decrypt_bounded(token,maximum_bytes=maximum_bytes,ttl=ttl)
+        def pairs(items):
+            result={}
+            for k,v in items:
+                if k in result:raise ValueError("Duplicate encrypted JSON field")
+                result[k]=v
+            return result
+        value=json.loads(raw,object_pairs_hook=pairs)
+        json.dumps(value,allow_nan=False,ensure_ascii=False).encode("utf-8")
+        return value
+
     def reencrypt_with(self, token, destination, *, ttl=None, maximum_bytes=1048576):
         """Move data to a different key ring after authenticating the original."""
         if not isinstance(destination,Encryption):
@@ -267,6 +283,13 @@ class Signer:
             raise ValueError("Unexpected signed identity")
         return {k:v for k,v in claims.items() if k not in ("iss","sub")}
 
+    def project_verified_fields(self,purpose,token,fields):
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(k,str) or not k or len(k)>128 for k in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid field selection")
+        value=self.verify_object(purpose,token)
+        if any(k not in value for k in fields):raise ValueError("Missing signed field")
+        return {k:value[k] for k in fields}
+
     def verify_required_fields(self, purpose, token, fields):
         if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields):
             raise ValueError("Invalid required fields")
@@ -331,6 +354,32 @@ class Signer:
         if sync_call(predicate,value) is not True:
             raise ValueError("Signed value rejected")
         return value
+
+
+class SigningKeyRing:
+    """Sign with the active key and verify using explicitly identified retained keys."""
+    def __init__(self,keys,active):
+        from collections.abc import Mapping
+        if not isinstance(keys,Mapping) or not 1<=len(keys)<=32 or not isinstance(active,str) or active not in keys:
+            raise ValueError("Invalid signing key ring")
+        if any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",k) for k in keys):
+            raise ValueError("Invalid signing key identity")
+        self._signers={k:Signer(v) for k,v in keys.items()}
+        self.active=active
+
+    def sign_for(self,purpose,value,*,ttl=300):
+        return self.active+"."+self._signers[self.active].sign_for(purpose,{"kid":self.active,"data":value},ttl=ttl)
+
+    def verify_for(self,purpose,token):
+        if not isinstance(token,str) or len(token)>1048610:
+            raise ValueError("Invalid signed token")
+        kid,separator,payload=token.partition(".")
+        if not separator or kid not in self._signers:
+            raise ValueError("Unknown signing key")
+        value=self._signers[kid].verify_for(purpose,payload)
+        if not isinstance(value,dict) or set(value)!={"kid","data"} or value["kid"]!=kid:
+            raise ValueError("Invalid signed key binding")
+        return value["data"]
 
 
 class BrowserSession(Model):

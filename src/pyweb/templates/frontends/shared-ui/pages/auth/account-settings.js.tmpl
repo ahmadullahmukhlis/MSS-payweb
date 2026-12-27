@@ -8,9 +8,9 @@ import {el,action} from '../../core/dom.js';
 import {request} from '../../core/services/http.js';
 
 export function validateAccountSettings(user,security,sessions){
- if(!user||!Number.isSafeInteger(user.id)||user.id<=0||typeof user.email!=='string'||!user.email||user.email.length>254)throw Error('Invalid account response');
- if(!security||typeof security.verified!=='boolean'||typeof security.mfa_enabled!=='boolean'||!Number.isSafeInteger(security.recovery_codes)||security.recovery_codes<0)throw Error('Invalid security response');
- if(!sessions||!Number.isSafeInteger(sessions.active)||sessions.active<0||!Array.isArray(sessions.expirations)||sessions.expirations.length>1000||sessions.expirations.some(value=>!Number.isSafeInteger(value)||value<0||value>253402300799))throw Error('Invalid session summary');
+ if(!user||typeof user!=='object'||Array.isArray(user)||!Number.isSafeInteger(user.id)||user.id<=0||typeof user.email!=='string'||!user.email||user.email.length>254)throw Error('Invalid account response');
+ if(!security||typeof security!=='object'||Array.isArray(security)||typeof security.verified!=='boolean'||typeof security.mfa_enabled!=='boolean'||!Number.isSafeInteger(security.recovery_codes)||security.recovery_codes<0)throw Error('Invalid security response');
+ if(!sessions||typeof sessions!=='object'||Array.isArray(sessions)||!Number.isSafeInteger(sessions.active)||sessions.active<0||!Array.isArray(sessions.expirations)||sessions.expirations.length>1000||sessions.expirations.some(value=>!Number.isSafeInteger(value)||value<0||value>253402300799))throw Error('Invalid session summary');
  return {user,security,sessions};
 }
 function validCurrentPassword(value){
@@ -29,6 +29,7 @@ export function normalizeAccountCredentials(data,mfa){
  return {...rest,...(otp?{otp}:{}),...(recovery?{recovery_code:recovery}:{})};
 }
 export function accountSettings(getToken,onReauthenticate){
+ if(typeof getToken!=='function'||typeof onReauthenticate!=='function')throw Error('Account settings callbacks required');
  const box=el('section');box.className='mss-settings-page';
  const body=el('div');body.className='mss-account-settings';box.append(body);
  let epoch=0,busy=false;

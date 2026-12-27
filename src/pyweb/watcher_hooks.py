@@ -27,8 +27,14 @@ class Buffer:
     lock: Lock = field(default_factory=Lock)
 
     def add(self, kind, action, outcome='ok', duration_ms=0, status=None, count=1):
-        if action not in ACTIONS.get(kind, ()) or outcome not in ('ok','error'):
+        if not isinstance(kind,str) or not isinstance(action,str) or not isinstance(outcome,str) or action not in ACTIONS.get(kind, ()) or outcome not in ('ok','error'):
             return
+        import math
+        if type(duration_ms) not in (int,float) or (type(duration_ms) is float and not math.isfinite(duration_ms)):
+            return
+        if type(count) is not int:
+            return
+        duration_ms=min(max(0,duration_ms),2**63-1)
         with self.lock:
             if self.closed:return
             if len(self.events)>=self.cap:

@@ -73,3 +73,38 @@ def mail_message_digest(message,**limits):
 
 def mail_attachment_total(message):
     return sum(row["size"] for row in mail_attachment_inventory(message))
+
+def mail_attachment_plan(entries,*,maximum=20,max_bytes=10485760):
+    from itertools import islice
+    if type(maximum) is not int or not 1<=maximum<=100 or type(max_bytes) is not int or not 1<=max_bytes<=52428800:raise ValueError("Invalid budget")
+    rows=tuple(islice(entries,maximum+1))
+    if len(rows)>maximum:raise ValueError("Attachment count exceeded")
+    seen=set();total=0
+    for name,data,media in rows:
+        mail_attachment_name(name)
+        if name in seen:raise ValueError("Duplicate attachment")
+        seen.add(name)
+        mail_add_attachment(EmailMessage(),data,name,media_type=media,maximum=max_bytes)
+        total+=len(data)
+        if total>max_bytes:raise ValueError("Attachment budget exceeded")
+    return rows
+
+def mail_add_attachments(message,entries,**options):
+    rows=mail_attachment_plan(entries,**options)
+    existing={r["name"] for r in mail_attachment_inventory(message)}
+    if any(name in existing for name,_,_ in rows):raise ValueError("Duplicate attachment")
+    for name,data,media in rows:mail_add_attachment(message,data,name,media_type=media,maximum=options.get("max_bytes",10485760))
+    return message
+
+def mail_attachment_manifest(message):
+    import hashlib
+    return tuple({**r,"sha256":hashlib.sha256(p.get_payload(decode=True) or b"").hexdigest()} for r,p in zip(mail_attachment_inventory(message),message.iter_attachments()))
+
+def mail_require_attachment_budget(message,maximum):
+    if type(maximum) is not int or maximum<0:raise ValueError("Invalid budget")
+    total=mail_attachment_total(message)
+    if total>maximum:raise ValueError("Attachment budget exceeded")
+    return total
+
+def mail_has_attachment(message,name):
+    return any(r["name"]==mail_attachment_name(name) for r in mail_attachment_inventory(message))

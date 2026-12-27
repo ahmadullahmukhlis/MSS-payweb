@@ -73,6 +73,34 @@ class AsyncQuery:
         rows=result.unique().all()
         if len(rows)>maximum:raise ValueError("Row budget exceeded")
         return rows
+    def select_only(self,*names):
+        """Load only explicitly visible model fields; forbid deferred lazy SQL."""
+        from sqlalchemy.orm import load_only
+        if not 1<=len(names)<=64 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid projection")
+        return self._new(self.statement.options(load_only(*(self._visible_column(name) for name in names),raiseload=True)))
+
+    def without_lazy_relationships(self):
+        """Reject implicit relationship loads unless explicitly eager loaded."""
+        from sqlalchemy.orm import raiseload
+        return self._new(self.statement.options(raiseload("*")))
+
+    def lock_for_update(self,*,nowait=False,skip_locked=False):
+        """Request an exclusive row lock on a supported transaction backend."""
+        return self._row_lock(read=False,nowait=nowait,skip_locked=skip_locked)
+
+    def shared_lock(self,*,nowait=False,skip_locked=False):
+        return self._row_lock(read=True,nowait=nowait,skip_locked=skip_locked)
+
+    def _row_lock(self,*,read,nowait,skip_locked):
+        if type(nowait) is not bool or type(skip_locked) is not bool or (nowait and skip_locked):
+            raise ValueError("Invalid lock options")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        if self.session.sync_session.get_bind(mapper=self.model).dialect.name != "postgresql":
+            raise NotImplementedError("Row locking currently supported on PostgreSQL only")
+        return self._new(self.statement.with_for_update(read=read,nowait=nowait,skip_locked=skip_locked))
+
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
     async def find(self,identity):
@@ -119,6 +147,13 @@ class AsyncQuery:
         if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
         return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
 
+    def with_related_trashed(self,*names):
+        """Include deleted related rows without changing the parent deletion scope."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name,include_deleted=True) for name in names)))
+
     def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
         from .relation_stats import count_predicate
         return self.where(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
@@ -154,6 +189,34 @@ class AsyncQuery:
     async def related_exists(self,name,*criteria,include_deleted=False):
         return await self.where_has(name,*criteria,include_deleted=include_deleted).exists()
 
+    def where_has_mapped(self,criteria,*,include_deleted=False,match_all=True):
+        """Combine explicit predicates across mapped relationship paths."""
+        from collections.abc import Mapping
+        from sqlalchemy import and_,or_
+        from .relationships import related_predicate
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16 or type(match_all) is not bool:
+            raise ValueError("Invalid relationship criteria")
+        if type(include_deleted) is not bool:
+            raise ValueError("Invalid deletion scope")
+        expressions=[]
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:
+                raise ValueError("Invalid relationship predicates")
+            expressions.append(related_predicate(self.model,name,tuple(predicate(c) for c in conditions),include_deleted=include_deleted))
+        return self.where((and_ if match_all else or_)(*expressions))
+
+    def where_lacks_mapped(self,criteria,*,include_deleted=False):
+        """Require absence of each independently constrained relationship."""
+        from collections.abc import Mapping
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16:
+            raise ValueError("Invalid relationship criteria")
+        result=self
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:
+                raise ValueError("Invalid relationship predicates")
+            result=result.where_doesnt_have(name,*(predicate(c) for c in conditions),include_deleted=include_deleted)
+        return result
+
     def when(self,condition,callback,otherwise=None):
         from .orm_tools import sync_call
         fn=callback if condition else otherwise
@@ -185,6 +248,23 @@ class AsyncQuery:
         from .database import Query
         if not self.session.in_transaction():raise RuntimeError("Active transaction required")
         return await self.session.run_sync(lambda session:Query(self.model,session,self.statement,include_deleted=self.include_deleted).bulk_update(values,allowed=allowed))
+
+    async def bulk_restore(self):
+        """Restore scoped deleted records within the caller's transaction."""
+        from sqlalchemy import update
+        from .database import Query
+        from .query_extensions import _mutation_predicate
+        if not issubclass(self.model,SoftDeletes):
+            raise ValueError("Soft-deletable model required")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        def restore(sync):
+            query=Query(self.model,sync,self.statement,include_deleted=True).only_trashed()
+            condition=_mutation_predicate(query)
+            result=sync.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+            sync.expire_all()
+            return result.rowcount
+        return await self.session.run_sync(restore)
 
     async def bulk_delete(self,*,force=False):
         from .database import Query

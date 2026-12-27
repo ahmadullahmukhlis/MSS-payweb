@@ -20,13 +20,18 @@ class Page:
     segments:tuple
 
 
-def discover_pages(root):
+def discover_pages(root,*,maximum_pages=1000,maximum_files=10000):
+    if type(maximum_pages) is not int or not 1<=maximum_pages<=1000 or type(maximum_files) is not int or not 1<=maximum_files<=100000:
+        raise ValueError('Invalid discovery budget')
     root=Path(root)
     if not root.is_dir() or root.is_symlink():
         raise ValueError('Expected a trusted pages directory')
     pages=[]
     shapes=set()
-    for file in sorted(root.rglob('*.html')):
+    from itertools import islice
+    files=list(islice(root.rglob('*.html'),maximum_files+1))
+    if len(files)>maximum_files:raise ValueError('Page file budget exceeded')
+    for file in sorted(files):
         relative=file.relative_to(root)
         if any(part.startswith(('_','.')) for part in relative.parts):
             continue
@@ -52,16 +57,16 @@ def discover_pages(root):
         route='/'+ '/'.join(path)
         name='pages.'+('.'.join(segments) if segments else 'index')
         pages.append(Page(relative.as_posix(),route,name,tuple(priority)))
-        if len(pages)>1000:raise ValueError('Page route limit exceeded')
+        if len(pages)>maximum_pages:raise ValueError('Page route limit exceeded')
     # Static segments win over parameters at the earliest differing position.
     return sorted(pages,key=lambda page:(page.segments,page.path))
 
 
-def page_router(root,*,authorize,context=None):
+def page_router(root,*,authorize,context=None,maximum_pages=1000,maximum_files=10000):
     """Mount trusted templates at startup; require an explicit access policy."""
     if not callable(authorize) or (context is not None and not callable(context)):
         raise TypeError('Expected page authorization and optional context callbacks')
-    pages=discover_pages(root)
+    pages=discover_pages(root,maximum_pages=maximum_pages,maximum_files=maximum_files)
     env=Environment(loader=FileSystemLoader(str(Path(root).resolve())),autoescape=select_autoescape(['html','xml'],default=True))
     router=APIRouter()
     def endpoint(page,template):
