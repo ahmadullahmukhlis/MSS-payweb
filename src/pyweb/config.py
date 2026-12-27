@@ -1,6 +1,5 @@
 import os
 from dataclasses import dataclass
-from dotenv import load_dotenv
 
 @dataclass(frozen=True)
 class Settings:
@@ -11,16 +10,8 @@ class Settings:
     cors_origins: tuple[str,...] = ()
     @classmethod
     def load(cls, *, env_file=".env"):
-        """Load an explicitly selected dotenv file without overriding process variables."""
-        if env_file is not None:
-            load_dotenv(dotenv_path=env_file,override=False)
-        raw_debug=os.getenv("APP_DEBUG","false").strip().lower()
-        if raw_debug not in ("true","false","1","0"):
-            raise ValueError("APP_DEBUG must be true, false, 1 or 0")
-        return cls(os.getenv('APP_NAME','PyWeb'), os.getenv('APP_ENV','local'),
-                   raw_debug in ("true","1"),
-                   os.getenv('DATABASE_URL','sqlite:///database/app.sqlite3'),
-                   tuple(dict.fromkeys(s.strip() for s in os.getenv('CORS_ORIGINS','').split(',') if s.strip())))
+        """Read configuration without mutating process-wide environment."""
+        return cls.from_sources(env_files=() if env_file is None else (env_file,))
 
     @classmethod
     def from_mapping(cls, values):
@@ -44,7 +35,8 @@ class Settings:
         """Merge dotenv files in order, then the selected environment; never mutate os.environ."""
         from collections.abc import Mapping
         from dotenv import dotenv_values
-        if not isinstance(env_files, (list, tuple)) or len(env_files) > 32:
+        from os import PathLike
+        if not isinstance(env_files, (list, tuple)) or len(env_files) > 32 or any(not isinstance(path, (str, PathLike)) for path in env_files):
             raise ValueError("Invalid environment file selection")
         if environment is not None and not isinstance(environment, Mapping):
             raise TypeError("Expected environment mapping")
@@ -62,7 +54,7 @@ class Settings:
     def is_environment(self, *names):
         if not names or any(not isinstance(n, str) or not n for n in names):
             raise ValueError("Expected environment names")
-        return self.environment in names
+        return self.environment.casefold() in {name.casefold() for name in names}
 
     def database_driver(self):
         from sqlalchemy.engine import make_url
@@ -87,11 +79,15 @@ class Settings:
         for value in (self.name, self.environment):
             if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 or ord(c) == 127 for c in value):
                 raise ValueError("Invalid application identity")
-        if type(self.debug) is not bool or not isinstance(self.database_url, str):
+        if type(self.debug) is not bool or not isinstance(self.database_url, str) or not self.database_url.strip() or any(ord(c) < 32 or ord(c) == 127 for c in self.database_url):
             raise ValueError("Invalid debug or database configuration")
         self.database_driver()
         if not isinstance(self.cors_origins, tuple) or len(self.cors_origins) > 100:
             raise ValueError("Invalid CORS configuration")
+        if any(not isinstance(origin, str) for origin in self.cors_origins):
+            raise ValueError("Invalid CORS origin")
+        if "*" in self.cors_origins and len(self.cors_origins) != 1:
+            raise ValueError("Wildcard CORS cannot be mixed with explicit origins")
         for origin in self.cors_origins:
             if not isinstance(origin, str) or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in origin):
                 raise ValueError("Invalid CORS origin")
