@@ -70,6 +70,29 @@ def summary(ledger,group=None, *, kind=None, statuses=(), ids=()):
             "remaining_acceptance":len(items)-counts["verified"],"states":{s:counts[s] for s in STATUSES},
             "groups":len({x["group"] for x in items})}
 
+def progress_by_group(ledger):
+    """Report independent acceptance baselines without treating submissions as verification."""
+    validate(ledger)
+    groups = {}
+    for item in ledger["items"]:
+        counts = groups.setdefault(item["group"], Counter())
+        counts[item["status"]] += 1
+    result = {}
+    for group, counts in sorted(groups.items()):
+        total = sum(counts.values())
+        verified = counts["verified"]
+        remaining = total - verified
+        result[group] = {
+            "criteria": total,
+            "verified": verified,
+            "remaining_acceptance": remaining,
+            "verified_percent": round(100 * verified / total, 2),
+            "next_minimum_verified": (remaining + 9) // 10,
+            "states": {status: counts[status] for status in STATUSES},
+        }
+    return result
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory",type=Path,default=Path(__file__).resolve().parents[1]/"docs/PARITY-ACCEPTANCE.json")
@@ -77,6 +100,7 @@ def main(argv=None):
     parser.add_argument("--kind", choices=("core", "package"))
     parser.add_argument("--status", action="append", choices=STATUSES, default=[])
     parser.add_argument("--id", action="append", default=[])
+    parser.add_argument("--progress-by-group", action="store_true", help="Show independent group baselines and next 10% targets")
     parser.add_argument("--list", action="store_true", help="Include matching criteria")
     parser.add_argument("--repository", help="Reject verification evidence from another repository")
     parser.add_argument("--require-complete",action="store_true")
@@ -85,6 +109,9 @@ def main(argv=None):
         ledger=json.loads(args.inventory.read_text(encoding="utf-8"))
         filters=dict(group=args.group, kind=args.kind, statuses=args.status, ids=args.id)
         result=summary(ledger, **filters)
+        if args.progress_by_group:
+            selected = select_items(ledger, **filters)
+            result["group_progress"] = progress_by_group({**ledger, "items": selected})
         if args.list:
             result["items"]=select_items(ledger, **filters)
         if args.repository:
