@@ -454,6 +454,28 @@ class Validator:
         return sync_call(callback, self.validate(data))
 
 
+    def validate_discriminated(self, data, field, variants):
+        """Validate a discriminator using this schema, then validate the full variant."""
+        if not isinstance(field, str) or field not in self.fields:
+            raise ValueError("Unknown discriminator field")
+        if not isinstance(variants, Mapping) or not 1 <= len(variants) <= 100 or any(
+                not isinstance(key, str) or not key or not isinstance(value, Validator)
+                or field not in value.fields for key, value in variants.items()):
+            raise ValueError("Invalid discriminator variants")
+        if not isinstance(data, Mapping):
+            raise ValidationError({"_payload": ["Must be an object."]})
+        # The discriminator schema may itself enforce other common fields.
+        common = self.validate({key: value for key, value in data.items() if key in self.fields})
+        tag = common.get(field)
+        if not isinstance(tag, str) or tag not in variants:
+            raise ValidationError({field: ["Unknown discriminator."]})
+        result = variants[tag].validate(data)
+        if result.get(field) != tag:
+            raise ValidationError({field: ["Discriminator must be retained."]})
+        return result
+
+
+
 def cross_field_rule(fields,check,message):
     if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields) or not callable(check) or not isinstance(message,str) or not 1<=len(message)<=500:raise ValueError("Invalid cross-field rule")
     return {"fields":tuple(fields),"check":check,"message":message}
