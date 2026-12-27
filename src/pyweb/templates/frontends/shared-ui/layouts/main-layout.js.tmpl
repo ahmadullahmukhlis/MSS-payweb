@@ -2,12 +2,13 @@ import { createSidebar } from './sidebar.js';
 import { uiConfig } from '../mss-config.js';
 import { getLocale, localeControl } from '../mss-locale.js';
 import { el } from '../core/dom.js';
-export function createLayout({authenticated,onLocaleChange}){
+export function createLayout({authenticated=false,onLocaleChange=()=>{}}={}){
+ if(typeof onLocaleChange!=='function')throw Error('Invalid locale callback');
  const shell=el('div');shell.className='mss-shell '+(authenticated?'mss-dashboard':'mss-auth');
  shell.dataset.density=uiConfig.density==='sm'?'sm':'xs';
  const brand=createSidebar();
- const panel=el('section');panel.className='mss-panel';const toast=el('mss-toast');const status=el('p');status.setAttribute('role','status');status.className='mss-status';
+ const panel=el('section');panel.className='mss-panel';panel.setAttribute('aria-label',authenticated?'Workspace':'Authentication');const toast=el('mss-toast');const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');status.className='mss-status';
  const report=message=>{status.textContent=message;toast.show(message);};
  shell.lang=getLocale();shell.dir=['fa','ps','ar'].includes(shell.lang)?'rtl':'ltr';if(uiConfig.multilingual)brand.append(localeControl(onLocaleChange));
- return {shell,brand,panel,toast,status,report};
+ return {shell,brand,panel,toast,status,report,clearStatus:()=>{status.textContent='';}};
 }
