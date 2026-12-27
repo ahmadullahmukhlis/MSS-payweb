@@ -124,6 +124,20 @@ class PersonalTokens:
                 if changed!=1:raise HTTPException(401,"Invalid token")
                 return principal
         return dependency
+    def selected_status(self,user,identities):
+        uid=_owner(user)
+        if not isinstance(identities,(list,tuple)) or not 1<=len(identities)<=100 or any(not isinstance(i,str) or not re.fullmatch(r"[a-f0-9]{32}",i) for i in identities) or len(set(identities))!=len(identities):
+            raise ValueError("Invalid token selection")
+        if sync_call(self.authorize,user,"list",frozenset()) is not True:raise PermissionError("Listing denied")
+        now=int(time.time())
+        with self.db.transaction() as s:
+            rows=s.scalars(select(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id.in_(identities)))
+            found={}
+            for row in rows:
+                abilities=sorted(_stored_abilities(row.abilities,self.allowed))
+                found[row.id]={"id":row.id,"name":row.name,"active":row.expires>now and bool(abilities),"expires":row.expires,"abilities":abilities,"last_used":row.last_used}
+        return {i:found.get(i) for i in identities}
+
     def inventory(self,user):
         from sqlalchemy import func,case
         uid=_owner(user)
