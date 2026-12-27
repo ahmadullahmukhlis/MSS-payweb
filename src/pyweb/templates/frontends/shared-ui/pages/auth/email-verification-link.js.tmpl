@@ -15,15 +15,15 @@ export function verificationView(token,onVerified,onCancel){
  if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid verification token');
  if(typeof onVerified!=='function'||typeof onCancel!=='function')throw Error('Verification callbacks required');
  const host=el('section');host.className='mss-settings-card mss-email-verification-link';
- const status=el('p');status.setAttribute('role','status');
+ const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');
  let busy=false;
- const cancel=action('Cancel',()=>{if(!busy)onCancel();});
+ const cancel=action('Cancel',()=>{if(!busy){token='';onCancel();}});
  const verify=action('Verify email',async()=>{
-  if(busy||!host.isConnected)return;
+  if(busy||!host.isConnected||!token)return;
   busy=true;verify.disabled=true;cancel.disabled=true;host.setAttribute('aria-busy','true');status.textContent='Verifying…';
   try{const result=await request('/account/email/verify',{token});if(!host.isConnected)return;if(result?.verified!==true)throw Error('Invalid verification response');token='';onVerified();}
   catch(error){if(host.isConnected)status.textContent=error.status===400?'This verification link is invalid or expired. Request another email.':error.message;}
-  finally{busy=false;verify.disabled=false;cancel.disabled=false;host.setAttribute('aria-busy','false');}
+  finally{busy=false;verify.disabled=!token;cancel.disabled=!token;host.setAttribute('aria-busy','false');}
  });
  host.append(el('h1','Verify your email'),el('p','Confirm that you want to verify the email address associated with this link.'),verify,cancel,status);
  return host;
