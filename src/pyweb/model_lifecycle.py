@@ -273,3 +273,20 @@ def lifecycle_state(instance):
     if state.detached:
         return "detached"
     raise ValueError("Unknown model lifecycle state")
+
+
+def restore_loaded_changes(instance, names):
+    """Restore selected scalar fields with known original values, without SQL."""
+    state = inspect(instance)
+    selected = _selected_columns(instance, names)
+    prepared = {}
+    for name in selected:
+        history = state.attrs[name].history
+        if not history.has_changes():
+            continue
+        if name in state.unloaded or len(history.deleted) != 1:
+            raise ValueError("Original field value is unavailable")
+        prepared[name] = history.deleted[0]
+    for name, value in prepared.items():
+        setattr(instance, name, value)
+    return tuple(prepared)
