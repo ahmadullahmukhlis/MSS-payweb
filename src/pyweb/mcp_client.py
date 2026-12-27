@@ -79,6 +79,34 @@ class Tools:
                 seen_cursors.add(cursor)
         raise ValueError("Inventory page budget exceeded")
 
+    async def verified_inventory(self,*,required=None,max_pages=20,max_tools=1000,timeout=20):
+        """Require selected advertised tools before enabling a workflow."""
+        from collections.abc import Mapping
+        if required is None:
+            names=self.allowed
+        else:
+            if isinstance(required,(str,bytes,Mapping)):
+                raise ValueError("Invalid required inventory")
+            try:
+                rows=tuple(islice(iter(required),101))
+            except TypeError:
+                raise ValueError("Invalid required inventory") from None
+            if not 1<=len(rows)<=100 or any(not isinstance(n,str) for n in rows) or len(set(rows))!=len(rows):
+                raise ValueError("Invalid required inventory")
+            names=frozenset(rows)
+        if not names<=self.allowed:
+            raise PermissionError("Required tool not allowed")
+        items=await self.inventory(max_pages=max_pages,max_tools=max_tools,timeout=timeout)
+        found={item["name"]:item for item in items}
+        if not names<=found.keys():
+            raise LookupError("Required MCP tool unavailable")
+        selected=[found[n] for n in sorted(names)]
+        for item in selected:
+            schema=item.get("inputSchema")
+            if not isinstance(schema,dict) or schema.get("type")!="object":
+                raise ValueError("Invalid MCP input schema")
+        return selected
+
     @property
     def pending(self):
         return self._pending
