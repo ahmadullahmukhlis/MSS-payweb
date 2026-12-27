@@ -128,11 +128,19 @@ class WorkerRegistry:
         if state not in ('idle','busy','paused','stale','stopped'): raise ValueError('Unknown worker state')
         return self.summary()['states'][state]
 
-    def page(self,*,after=None,limit=100):
+    def page(self,*,after=None,limit=100,state=None,pause_requested=None,seen_after=None):
         if type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid page size')
-        stmt=select(Worker).order_by(Worker.id).limit(limit+1)
-        if after is not None: stmt=stmt.where(Worker.id>_id(after))
+        if state is not None and state not in ('idle','busy','paused','stale','stopped'):raise ValueError('Invalid worker state')
+        if pause_requested is not None and type(pause_requested) is not bool:raise ValueError('Invalid pause selection')
+        if seen_after is not None and (type(seen_after) is not int or not 0<=seen_after<2**63):raise ValueError('Invalid heartbeat boundary')
         now=int(time.time())
+        stmt=select(Worker).order_by(Worker.id).limit(limit+1)
+        if state is not None:
+            effective=case((and_(Worker.state!='stopped',Worker.expires<=now),'stale'),else_=Worker.state)
+            stmt=stmt.where(effective==state)
+        if pause_requested is not None:stmt=stmt.where(Worker.paused.is_(pause_requested))
+        if seen_after is not None:stmt=stmt.where(Worker.seen>=seen_after)
+        if after is not None: stmt=stmt.where(Worker.id>_id(after))
         with self.db.transaction() as s:
             rows=list(s.scalars(stmt));data=[{'id':r.id,'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,'pause_requested':r.paused,'last_seen':r.seen} for r in rows[:limit]]
         return {'data':data,'next_after':data[-1]['id'] if len(rows)>limit else None}
