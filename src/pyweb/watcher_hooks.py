@@ -60,6 +60,27 @@ def muted():
 
 def observed(kind, action, *, http=False, also_redis=False):
     def decorate(fn):
+        from inspect import iscoroutinefunction
+        if iscoroutinefunction(fn):
+            @wraps(fn)
+            async def async_wrapped(*args, **kwargs):
+                buffer = CURRENT.get()
+                if buffer is None:
+                    return await fn(*args, **kwargs)
+                start = time.monotonic()
+                outcome, status = 'error', None
+                try:
+                    result = await fn(*args, **kwargs)
+                    if http:
+                        status = result.status_code
+                    outcome = 'ok' if not http or status < 400 else 'error'
+                    return result
+                finally:
+                    duration = (time.monotonic() - start) * 1000
+                    buffer.add(kind, action, outcome, duration, status)
+                    if also_redis:
+                        buffer.add('redis', action, outcome, duration)
+            return async_wrapped
         @wraps(fn)
         def wrapped(*args,**kwargs):
             buffer=CURRENT.get()
