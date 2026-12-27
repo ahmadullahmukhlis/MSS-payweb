@@ -50,22 +50,18 @@ class QueuedInvalidation:
                 or not session.in_transaction()
                 or session.get_bind(mapper=Job) is not self.queue.db.engine):
             raise RuntimeError("Active transaction on the queue database required")
-        if self.queue.handlers.get(self.job_name) is not self.handler or self.job_name in self.queue.context_handlers:
+        if not self.registered():
             raise RuntimeError("Invalidation handler unavailable")
         root=session.get_transaction()
         nested=session.get_nested_transaction()
-        keys=self._plan(cache,keys)
-        if actor is None or not callable(authorize) or any(
-            sync_call(authorize,actor,cache,key) is not True for key in keys
-        ):raise PermissionError("Cache invalidation denied")
+        payload=self.preview(cache,keys,actor=actor,authorize=authorize)
         if session.get_transaction() is not root or session.get_nested_transaction() is not nested or not session.is_active:
             raise RuntimeError("Invalidation transaction changed")
-        return self.queue.dispatch(self.job_name,{"cache":cache,"keys":list(keys)},session=session)
+        return self.queue.dispatch(self.job_name,payload,session=session)
 
     def _handle(self,payload):
-        if not isinstance(payload,dict) or set(payload)!={"cache","keys"} or not isinstance(payload["keys"],list):
-            raise ValueError("Invalid invalidation payload")
-        keys=self._plan(payload["cache"],payload["keys"])
+        payload=self.validate_payload(payload)
+        keys=payload["keys"]
         cache=self.caches[payload["cache"]]
         failed=0
         for key in keys:
@@ -73,3 +69,20 @@ class QueuedInvalidation:
             except Exception:failed+=1
         if failed:raise QueuedInvalidationError("Cache invalidation incomplete")
         return {"invalidated":len(keys)}
+
+    def registered(self):
+        return self.queue.handlers.get(self.job_name) is self.handler and self.job_name not in self.queue.context_handlers
+
+    def preview(self,cache,keys,*,actor,authorize):
+        keys=self._plan(cache,keys)
+        if actor is None or not callable(authorize) or any(sync_call(authorize,actor,cache,key) is not True for key in keys):
+            raise PermissionError("Cache invalidation denied")
+        return {"cache":cache,"keys":list(keys)}
+
+    def validate_payload(self,payload):
+        if not isinstance(payload,dict) or set(payload)!={"cache","keys"} or not isinstance(payload["keys"],list):
+            raise ValueError("Invalid invalidation payload")
+        return {"cache":payload["cache"],"keys":list(self._plan(payload["cache"],payload["keys"]))}
+
+    def inventory(self):
+        return {"job_name":self.job_name,"registered":self.registered(),"caches":tuple(sorted(self.caches))}

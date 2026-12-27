@@ -179,6 +179,19 @@ class Accounts:
     def mfa_enabled(self,user_id):
         return self.account_status(user_id)['mfa_enabled']
 
+    def issue_exclusive(self,user_id,purpose,*,ttl=900):
+        from .auth import User
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid account")
+        if purpose not in ("verify-email","reset-password","mfa-enroll") or type(ttl) is not int or not 1<=ttl<=86400:
+            raise ValueError("Invalid account action")
+        with self.db.transaction() as s:
+            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
+                raise ValueError("Unknown account")
+            s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose))
+            _,raw=self._issue_locked(s,s.get(User,user_id),purpose,ttl)
+            return raw
+
     def action_counts(self,user_id):
         from sqlalchemy import select,func
         if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
@@ -267,6 +280,14 @@ class Accounts:
             if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
             ids=select(AccountAction.digest).where(*conditions).order_by(AccountAction.expires,AccountAction.digest).limit(limit)
             return s.execute(delete(AccountAction).where(*conditions,AccountAction.digest.in_(ids))).rowcount
+
+    def recovery_inventory(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid account")
+        with self.db.transaction() as s:
+            row=s.get(AccountState,user_id)
+            enabled=bool(row and row.mfa_secret)
+            return {"enabled":enabled,"remaining":RecoveryCodes.count(s,user_id) if enabled else 0}
 
     def account_security_report(self,user_id):
         return {**self.account_status(user_id),'pending_actions':self.action_counts(user_id)}

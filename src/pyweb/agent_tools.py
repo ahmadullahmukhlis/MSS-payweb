@@ -241,6 +241,21 @@ class Agent:
         if not hmac.compare_digest(actual,expected):raise PermissionError("Tool schema changed")
         return actual
 
+    def require_catalog_headroom(self,minimum):
+        if type(minimum) is not int or not 0<=minimum<=self.max_context_bytes:
+            raise ValueError("Invalid catalog headroom requirement")
+        available=self.catalog_headroom()
+        if available<minimum:raise ValueError("Insufficient agent context headroom")
+        return available
+
+    def selected_budget_report(self,names,**limits):
+        """Inspect the actual restricted execution configuration without invoking tools."""
+        allowed={"max_steps","max_tool_calls","max_context_bytes","max_tool_bytes","max_answer_bytes"}
+        if not set(limits)<=allowed:
+            raise ValueError("Unknown execution budget")
+        selected=self.restricted(names,**limits)
+        return {"tools":selected.tool_names(),"budgets":selected.budgets(),"catalog_bytes":selected.catalog_bytes(),"catalog_headroom":selected.catalog_headroom()}
+
     def capability_report(self):
         sizes=self.schema_sizes()
         return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}

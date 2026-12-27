@@ -79,6 +79,48 @@ class Browser:
         self.expect(self.page.locator(selector)).to_be_hidden()
         return self
 
+    def assert_enabled(self, selector):
+        self.expect(self.page.locator(selector)).to_be_enabled()
+        return self
+
+    def assert_disabled(self, selector):
+        self.expect(self.page.locator(selector)).to_be_disabled()
+        return self
+
+    def assert_checked(self, selector):
+        self.expect(self.page.locator(selector)).to_be_checked()
+        return self
+
+    def assert_unchecked(self, selector):
+        self.expect(self.page.locator(selector)).not_to_be_checked()
+        return self
+
+    def assert_focused(self, selector):
+        self.expect(self.page.locator(selector)).to_be_focused()
+        return self
+
+    def assert_editable(self, selector):
+        self.expect(self.page.locator(selector)).to_be_editable()
+        return self
+
+    def assert_count(self, selector, count):
+        if type(count) is not int or not 0<=count<=100000:
+            raise ValueError("Invalid expected count")
+        self.expect(self.page.locator(selector)).to_have_count(count)
+        return self
+
+    def assert_attribute(self, selector, name, value):
+        self.expect(self.page.locator(selector)).to_have_attribute(name,value)
+        return self
+
+    def focus(self, selector):
+        self.page.locator(selector).focus()
+        return self
+
+    def double_click(self, selector):
+        self.page.locator(selector).dblclick()
+        return self
+
 @contextmanager
 def browser_session(base_url, *, headless=True, timeout_ms=10000):
     if type(headless) is not bool or type(timeout_ms) is not int or not 100 <= timeout_ms <= 120000:

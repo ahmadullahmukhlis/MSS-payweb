@@ -1,8 +1,9 @@
 """Generate reviewed service units without installing or starting them."""
 from .forge import Site
-def services(site,*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90):
+def services(site,*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90,memory_mb=None,cpu_percent=None,tasks_max=None):
     if not isinstance(site,Site) or type(workers) is not int or not 1<=workers<=16 or type(scheduler) is not bool:raise ValueError("Invalid service configuration")
     if type(restart_seconds) is not int or not 1<=restart_seconds<=300 or type(stop_seconds) is not int or not 1<=stop_seconds<=3600:raise ValueError('Invalid service timing')
+    resource_lines=_resource_policy(memory_mb,cpu_percent,tasks_max)
     def unit(name,command):
         return f"""[Unit]
 Description=PyWeb {site.name} {name}
@@ -23,7 +24,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 UMask=0077
-
+{resource_lines}
 [Install]
 WantedBy=multi-user.target
 """
@@ -31,10 +32,19 @@ WantedBy=multi-user.target
     if scheduler:result[f"{site.name}-scheduler.service"]=unit("scheduler","schedule:work")
     return result
 
-def worker_service_policy(*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90):
+def _resource_policy(memory_mb,cpu_percent,tasks_max):
+    lines=[]
+    for name,value,minimum,maximum,suffix in (('MemoryMax',memory_mb,64,65536,'M'),('CPUQuota',cpu_percent,1,3200,'%'),('TasksMax',tasks_max,1,65536,'')):
+        if value is None:continue
+        if type(value) is not int or not minimum<=value<=maximum:raise ValueError('Invalid worker resource limit')
+        lines.append(f'{name}={value}{suffix}')
+    return '\n'.join(lines)+'\n' if lines else ''
+
+def worker_service_policy(*,workers=1,scheduler=False,restart_seconds=5,stop_seconds=90,memory_mb=None,cpu_percent=None,tasks_max=None):
     if type(workers) is not int or not 1<=workers<=16 or type(scheduler) is not bool:raise ValueError('Invalid worker policy')
     if type(restart_seconds) is not int or not 1<=restart_seconds<=300 or type(stop_seconds) is not int or not 1<=stop_seconds<=3600:raise ValueError('Invalid service timing')
-    return {'workers':workers,'scheduler':scheduler,**({'restart_seconds':restart_seconds} if restart_seconds!=5 else {}),**({'stop_seconds':stop_seconds} if stop_seconds!=90 else {})}
+    _resource_policy(memory_mb,cpu_percent,tasks_max)
+    return {**{k:v for k,v in (('memory_mb',memory_mb),('cpu_percent',cpu_percent),('tasks_max',tasks_max)) if v is not None},'workers':workers,'scheduler':scheduler,**({'restart_seconds':restart_seconds} if restart_seconds!=5 else {}),**({'stop_seconds':stop_seconds} if stop_seconds!=90 else {})}
 
 def worker_unit_names(site,**options):
     return tuple(services(site,**worker_service_policy(**options)))
