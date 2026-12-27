@@ -148,6 +148,20 @@ class RequestInput:
     def nested(self,key):
         return RequestInput(self.mapping(key))
 
+    def required_nested(self, key):
+        """Return an isolated nested input object, rejecting absent or non-object values."""
+        return RequestInput(self.required_object(key))
+
+    def validated_nested(self, key, rules, *, reject_unknown=True):
+        """Validate a required nested object using the shared Validator contract."""
+        from .validation import Validator, ValidationError
+        nested = self.required_nested(key)
+        try:
+            return RequestInput(Validator(rules, reject_unknown=reject_unknown).validate(nested.all()))
+        except ValidationError as exc:
+            raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
+
+
     def strict_integer(self,key):
         value=self.required(key)
         if type(value) is not int: raise ValueError('Expected integer')
