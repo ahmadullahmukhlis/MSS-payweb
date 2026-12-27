@@ -1,15 +1,25 @@
 """Provider-verified SaaS feature decisions using existing billing authorization."""
 import re
+from itertools import islice
 from .billing_advanced import StripeBilling,identifier,BillingError
 
 class SaaSPlans:
     def __init__(self,billing,plans):
         if not isinstance(billing,StripeBilling):raise TypeError("StripeBilling required")
         self.billing=billing
+        if not isinstance(plans,dict) or not 1<=len(plans)<=100:
+            raise ValueError("Invalid plan catalog")
         self.plans={}
         for price,capabilities in plans.items():
             identifier(price,"price")
-            values=frozenset(capabilities)
+            if isinstance(capabilities,(str,bytes)):
+                raise ValueError("Expected capability sequence")
+            rows=tuple(islice(capabilities,101))
+            if not 1<=len(rows)<=100 or any(not isinstance(c,str) for c in rows):
+                raise ValueError("Invalid capability catalog")
+            values=frozenset(rows)
+            if len(values)!=len(rows):
+                raise ValueError("Duplicate capability")
             if not values or len(values)>100 or any(not isinstance(c,str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{0,99}",c) for c in values):raise ValueError("Invalid capability catalog")
             self.plans[price]=values
         if not 1<=len(self.plans)<=100:raise ValueError("Invalid plan catalog")
@@ -31,8 +41,6 @@ class SaaSPlans:
 
     def allows(self,principal,customer,subscription,capability):
         return capability in self.capabilities(principal,customer,subscription)
-
-from itertools import islice
 
 def capability_selection(values,*,maximum=100):
     if isinstance(values,(str,bytes)) or type(maximum) is not int or not 1<=maximum<=100:
