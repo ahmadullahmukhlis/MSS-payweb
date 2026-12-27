@@ -283,6 +283,13 @@ class Signer:
             raise ValueError("Unexpected signed identity")
         return {k:v for k,v in claims.items() if k not in ("iss","sub")}
 
+    def project_verified_fields(self,purpose,token,fields):
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=64 or any(not isinstance(k,str) or not k or len(k)>128 for k in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid field selection")
+        value=self.verify_object(purpose,token)
+        if any(k not in value for k in fields):raise ValueError("Missing signed field")
+        return {k:value[k] for k in fields}
+
     def verify_required_fields(self, purpose, token, fields):
         if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields):
             raise ValueError("Invalid required fields")
