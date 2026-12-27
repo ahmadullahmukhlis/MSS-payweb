@@ -130,7 +130,8 @@ def assignment_create_batch(session,model,records,contract,*,actor,authorize,max
     if len(rows)>maximum:raise ValueError("Batch limit exceeded")
     assignment_model_policy(model,contract["policy"])
     prepared=[assignment_authorize_values(assignment_validate_values(row,contract),actor=actor,authorize=authorize) for row in rows]
-    with session.begin_nested():
+    from .orm_tools import savepoint
+    with savepoint(session):
         instances=[model(**row) for row in prepared];session.add_all(instances);session.flush()
     return tuple(instances)
 
@@ -167,7 +168,8 @@ async def assignment_create_async_batch(session,model,records,contract,*,actor,a
             decision=authorize(actor,key,deepcopy(value))
             if isawaitable(decision):decision=await decision
             if decision is not True:raise PermissionError("Assignment denied")
-    async with session.begin_nested():
+    from .database_async_session import async_savepoint_scope
+    async with async_savepoint_scope(session):
         instances=[model(**row) for row in prepared]
         session.add_all(instances)
         await session.flush()
