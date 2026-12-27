@@ -177,6 +177,20 @@ class PersistentVectorIndex(VectorIndex):
             stmt=update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key,VectorRecord.text==expected_text).values(text=text,vector=encoded)
             return s.execute(stmt).rowcount==1
 
+    def rename_record(self,key,new_key):
+        from sqlalchemy import update
+        for value in (key,new_key):
+            if not isinstance(value,str) or not value.strip() or len(value)>180:
+                raise ValueError("Invalid record key")
+        if key==new_key:return self.contains(key)
+        from sqlalchemy.exc import IntegrityError
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,new_key)) is not None:return False
+                return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(key=new_key)).rowcount==1
+        except IntegrityError:
+            return False
+
     def score_record(self,key,vector):
         v=self.normalize(vector)
         row=self.record(key)
