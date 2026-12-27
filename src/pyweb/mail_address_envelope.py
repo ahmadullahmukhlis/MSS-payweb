@@ -1,12 +1,27 @@
 from email.headerregistry import Address
 from dataclasses import dataclass
+from collections.abc import Mapping
+from itertools import islice
+from email.errors import HeaderParseError
 
 def mailbox(value):
     if not isinstance(value,str) or not value or len(value)>254 or any(ord(c)<32 or ord(c)==127 for c in value):
         raise ValueError("Invalid mailbox")
-    address=Address(addr_spec=value)
-    if not address.username or not address.domain: raise ValueError("Invalid mailbox")
-    return address.addr_spec
+    try:
+        address=Address(addr_spec=value)
+        rendered=address.addr_spec
+        if not address.username or not address.domain or len(rendered.encode("utf-8"))>254:
+            raise ValueError("Invalid mailbox")
+    except (ValueError,HeaderParseError,UnicodeError):
+        raise ValueError("Invalid mailbox") from None
+    return rendered
+
+def _bounded_addresses(values):
+    if isinstance(values,(str,bytes,Mapping)):raise ValueError("Expected recipients")
+    try:rows=tuple(islice(iter(values),101))
+    except TypeError:raise ValueError("Expected recipients") from None
+    if not rows or len(rows)>100:raise ValueError("Invalid recipient count")
+    return rows
 
 @dataclass(frozen=True)
 class MailEnvelope:
@@ -14,20 +29,14 @@ class MailEnvelope:
     recipients:tuple
     def __post_init__(self):
         object.__setattr__(self,"sender",mailbox(self.sender))
-        if isinstance(self.recipients,str): raise ValueError("Expected recipients")
-        recipients=tuple(dict.fromkeys(mailbox(v) for v in self.recipients))
-        if not recipients or len(recipients)>100: raise ValueError("Invalid recipient count")
+        recipients=tuple(dict.fromkeys(mailbox(v) for v in _bounded_addresses(self.recipients)))
         object.__setattr__(self,"recipients",recipients)
 
     def with_sender(self,sender):
         return MailEnvelope(sender,self.recipients)
 
     def with_recipients(self,recipients):
-        from itertools import islice
-        if isinstance(recipients,(str,bytes)): raise ValueError('Expected recipients')
-        rows=tuple(islice(recipients,101))
-        if len(rows)>100: raise ValueError('Recipient budget exceeded')
-        return MailEnvelope(self.sender,rows)
+        return MailEnvelope(self.sender,_bounded_addresses(recipients))
 
     def add_recipients(self,*recipients):
         return self.with_recipients((*self.recipients,*recipients))
@@ -67,7 +76,7 @@ def mailbox_domain(value):
 def mail_domain_inventory(domains):
     from itertools import islice
     import re
-    if isinstance(domains,(str,bytes)): raise ValueError('Expected domains')
+    if isinstance(domains,(str,bytes,Mapping)): raise ValueError('Expected domains')
     rows=tuple(islice(domains,101))
     if not 1<=len(rows)<=100 or any(not isinstance(v,str) or len(v)>253 or any(not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',label) for label in v.split('.')) for v in rows): raise ValueError('Invalid domains')
     return tuple(dict.fromkeys(v.lower() for v in rows))
@@ -110,24 +119,33 @@ def envelope_authorized(envelope,*,actor,authorize,domains):
 
 def canonical_idna_mailbox(value):
     address=Address(addr_spec=mailbox(value))
-    return Address(username=address.username,domain=address.domain.encode("idna").decode("ascii").lower()).addr_spec
+    try:
+        domain=address.domain.encode("idna").decode("ascii").lower()
+        result=Address(username=address.username,domain=domain).addr_spec
+        if len(domain)>253 or len(result.encode("utf-8"))>254:raise ValueError("Invalid mailbox")
+    except (UnicodeError,ValueError,HeaderParseError):
+        raise ValueError("Invalid mailbox") from None
+    return result
 
 def idna_mailbox_domain(value):
     return Address(addr_spec=canonical_idna_mailbox(value)).domain
 
 def envelope_idna_canonical(envelope):
+    if not isinstance(envelope,MailEnvelope):raise TypeError("Expected envelope")
     return MailEnvelope(canonical_idna_mailbox(envelope.sender),tuple(canonical_idna_mailbox(v) for v in envelope.recipients))
 
 def domain_policy(domains):
     from itertools import islice
-    if isinstance(domains,(str,bytes)):raise ValueError("Expected domains")
+    if isinstance(domains,(str,bytes,Mapping)):raise ValueError("Expected domains")
     rows=tuple(islice(domains,101))
     if not rows or len(rows)>100:raise ValueError("Invalid domain inventory")
     import re
     result=set()
     for domain in rows:
         if not isinstance(domain,str) or not domain or len(domain)>253:raise ValueError("Invalid domain")
-        domain=domain.encode("idna").decode("ascii").lower()
+        try:domain=domain.encode("idna").decode("ascii").lower()
+        except UnicodeError:raise ValueError("Invalid domain") from None
+        if len(domain)>253:raise ValueError("Invalid domain")
         if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*",domain):raise ValueError("Invalid domain")
         result.add(domain)
     return frozenset(result)
