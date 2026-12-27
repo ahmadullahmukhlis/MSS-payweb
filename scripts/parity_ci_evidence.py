@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 from parity_acceptance import validate, evidence_issues
 
-def audit(ledger, repository, runs):
+def audit(ledger, repository, runs, *, workflow_paths=()):
+    if not isinstance(workflow_paths,(tuple,list)) or len(workflow_paths)>100 or any(not isinstance(p,str) or not p.startswith(".github/workflows/") or "/" in p.removeprefix(".github/workflows/") or not p.endswith((".yml",".yaml")) for p in workflow_paths):
+        raise ValueError("Invalid workflow allowlist")
+    approved=frozenset(workflow_paths)
     validate(ledger)
     issues=evidence_issues(ledger,repository)
     if not isinstance(runs,list) or len(runs)>10000:
@@ -23,6 +26,7 @@ def audit(ledger, repository, runs):
         elif run.get("html_url")!=proof["run"]:reason="Workflow URL mismatch"
         elif run.get("head_sha")!=proof["commit"]:reason="Workflow commit mismatch"
         elif run.get("status")!="completed" or run.get("conclusion")!="success":reason="Workflow not successfully completed"
+        elif approved and run.get("path") not in approved:reason="Workflow not approved"
         if reason:issues.append({"id":item["id"],"reason":reason})
     return issues
 
@@ -31,11 +35,12 @@ def main(argv=None):
     parser.add_argument("inventory",type=Path)
     parser.add_argument("runs",type=Path)
     parser.add_argument("--repository",required=True)
+    parser.add_argument("--workflow",action="append",default=[],help="Approved workflow path; repeat to allow multiple")
     args=parser.parse_args(argv)
     try:
         ledger=json.loads(args.inventory.read_text(encoding="utf-8"))
         runs=json.loads(args.runs.read_text(encoding="utf-8"))
-        issues=audit(ledger,args.repository,runs)
+        issues=audit(ledger,args.repository,runs,workflow_paths=args.workflow)
     except (OSError,ValueError) as exc:parser.error(str(exc))
     print(json.dumps({"issues":issues,"valid":not issues},indent=2))
     return int(bool(issues))
