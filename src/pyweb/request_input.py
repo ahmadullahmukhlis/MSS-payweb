@@ -574,6 +574,25 @@ class RequestInput:
 
 
 
+    def pointer_states(self, pointers, *, maximum=100):
+        """Distinguish absent, null and supplied nested values."""
+        if type(maximum) is not int or not 1<=maximum<=1000:
+            raise ValueError("Invalid pointer budget")
+        if not isinstance(pointers,(tuple,list)) or len(pointers)>maximum or any(
+                not isinstance(p,str) for p in pointers) or len(set(pointers))!=len(pointers):
+            raise ValueError("Invalid pointer selection")
+        result={}
+        for pointer in pointers:
+            try:
+                value=self.json_pointer(pointer)
+            except KeyError:
+                result[pointer]="missing"
+            else:
+                result[pointer]="null" if value is None else "present"
+        return result
+
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
