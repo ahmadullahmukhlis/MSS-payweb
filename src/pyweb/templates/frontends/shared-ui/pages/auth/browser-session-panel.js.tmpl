@@ -7,8 +7,9 @@ const states=['active','expired','all'];
 function validHandle(value){return typeof value==='string'&&value.length>0&&value.length<=2048;}
 export function validateSessionInventory(counts,result,state){
  if(!states.includes(state))throw Error('Invalid session state');
+ if(!states.includes(state))throw Error('Invalid session state');
  if(!counts||typeof counts!=='object'||Array.isArray(counts)||['total','active','expired','other_active'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.active+counts.expired||counts.other_active!==Math.max(0,counts.active-1))throw Error('Invalid session counts');
- if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>!row||!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||row.expires>253402300799||(row.current&&!row.active)||(state==='active'&&!row.active)||(state==='expired'&&row.active))||new Set(result.data.map(row=>row.handle)).size!==result.data.length||result.data.filter(row=>row.current).length>1)throw Error('Invalid session inventory response');
+ if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>!row||!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||row.expires>253402300799||row.expires>253402300799||(row.current&&!row.active)||(state==='active'&&!row.active)||(state==='expired'&&row.active))||new Set(result.data.map(row=>row.handle)).size!==result.data.length||result.data.filter(row=>row.current).length>1)throw Error('Invalid session inventory response');
  if(result.next_after!==null&&(!validHandle(result.next_after)||!result.data.length))throw Error('Invalid session cursor');
  return result;
 }
