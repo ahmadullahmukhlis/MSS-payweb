@@ -540,6 +540,7 @@ def patch_input_nulls(data,schema):
 
 def patch_input_restrict(data,schema,allowed):
     changes=patch_input_validate(data,schema)
+    if not isinstance(allowed,(list,tuple,set,frozenset)) or len(allowed)>1000 or any(not isinstance(k,str) or not k for k in allowed): raise ValueError('Invalid patch allowlist')
     if set(changes)-set(allowed): raise PermissionError('Patch field denied')
     return changes
 
