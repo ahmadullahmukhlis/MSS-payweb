@@ -18,7 +18,7 @@ class PromptUnavailable(RuntimeError):
 
 
 def _label(value):
-    if not isinstance(value, str) or not value or len(value) > 200 or any(ord(c) < 32 or ord(c) == 127 for c in value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 200 or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise ValueError('Invalid prompt label')
     return value
 
@@ -31,6 +31,8 @@ class Prompts:
         if type(self.interactive) is not bool or type(attempts) is not int or not 1 <= attempts <= 20:
             raise ValueError('Invalid prompt options')
         self.attempts = attempts
+        if secret_reader is not None and not callable(secret_reader):
+            raise TypeError('Expected secret reader')
         self.secret_reader = secret_reader
 
     def _write(self, text):
@@ -43,6 +45,8 @@ class Prompts:
             value = self.input.readline(4097)
         except KeyboardInterrupt:
             raise PromptCancelled('Prompt cancelled') from None
+        if not isinstance(value,str):
+            raise PromptCancelled('Expected text input')
         if value == '':
             raise PromptCancelled('Input ended')
         if len(value.rstrip('\r\n')) > 4096 or (len(value) == 4097 and not value.endswith('\n')):
@@ -83,6 +87,7 @@ class Prompts:
             if isinstance(value, str) and value.strip().lower() in ('y', 'yes', 'n', 'no'):
                 return value.strip().lower() in ('y', 'yes')
             raise ValueError('Expected yes or no')
+        _label(label)
         return self._ask(label + ' (yes/no)', parse, default)
 
     def _options(self, options):
@@ -139,7 +144,7 @@ class Prompts:
             if not isinstance(key,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",key):
                 raise ValueError("Invalid option key")
             _label(value)
-        if default is not _MISSING and default not in snapshot:
+        if default is not _MISSING and (not isinstance(default,str) or default not in snapshot):
             raise ValueError("Invalid default option")
         if not self.interactive:
             if default is _MISSING:raise PromptUnavailable("Interactive input required")
