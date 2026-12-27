@@ -351,6 +351,12 @@ class AsyncQuery:
         result=await self.page(page,per_page)
         return {"data":result["items"],"total":total,"page":page,"per_page":per_page,"last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
 
+    async def resource_page(self,page=1,per_page=20,*,fields,relations=None):
+        """Return a paginated resource envelope without implicit lazy reads."""
+        result=await self.paginate(page,per_page)
+        result["data"]=[row.to_resource_dict(fields=fields,relations=relations) for row in result["data"]]
+        return result
+
     def where_between(self,name,lower,upper):
         if lower is None or upper is None:raise ValueError("Invalid range")
         return self.where(column(self.model,name).between(lower,upper))
