@@ -15,10 +15,14 @@ class VectorRecord(Model):
 class PersistentVectorIndex(VectorIndex):
     def __init__(self,db,collection,dimensions,max_records=10000):
         super().__init__(dimensions)
-        if not collection or len(collection)>120 or max_records<1: raise ValueError('Invalid collection')
+        if not isinstance(collection,str) or not collection.strip() or len(collection)>120:
+            raise ValueError('Invalid collection')
+        if type(max_records) is not int or not 1<=max_records<=1000000:
+            raise ValueError('Invalid search capacity')
         self.db,self.collection,self.max_records=db,collection,max_records
     def put(self,key,vector,text):
-        if not key or len(key)>180 or len(text)>100000: raise ValueError('Invalid record')
+        if not isinstance(key,str) or not key.strip() or len(key)>180 or not isinstance(text,str) or len(text)>100000:
+            raise ValueError('Invalid record')
         v=self.normalize(vector)
         with self.db.transaction() as s: s.merge(VectorRecord(collection=self.collection,key=key,vector=json.dumps(v),text=text))
     def put_many(self,items):
@@ -27,7 +31,7 @@ class PersistentVectorIndex(VectorIndex):
         for item in items:
             if not isinstance(item,(list,tuple)) or len(item)!=3:raise ValueError("Invalid vector item")
             key,vector,text=item
-            if not isinstance(key,str) or not 1<=len(key)<=180 or key in keys or not isinstance(text,str) or len(text)>100000:
+            if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip() or key in keys or not isinstance(text,str) or len(text)>100000:
                 raise ValueError("Invalid vector record")
             keys.add(key)
             rows.append(VectorRecord(collection=self.collection,key=key,vector=json.dumps(self.normalize(vector)),text=text))
@@ -62,6 +66,8 @@ class PersistentVectorIndex(VectorIndex):
             return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection)).rowcount
 
     def remove(self,key):
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError('Invalid record key')
         with self.db.transaction() as s: return bool(s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key)).rowcount)
 
 
