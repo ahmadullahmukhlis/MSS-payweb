@@ -11,6 +11,7 @@ class HttpClients:
     def __init__(self):
         self._factories={}
         self._clients={}
+        self._resolving=set()
         self._lock=RLock()
 
     def register(self,name,factory):
@@ -34,9 +35,18 @@ class HttpClients:
         name=_name(name)
         with self._lock:
             if name not in self._clients:
-                client=self._factories[name]()
-                if not isinstance(client,ServiceHttp): raise TypeError('Expected ServiceHttp')
-                self._clients[name]=client
+                if name in self._resolving:
+                    raise RuntimeError("Circular HTTP service factory")
+                factory = self._factories[name]
+                self._resolving.add(name)
+                try:
+                    from .orm_tools import sync_call
+                    client = sync_call(factory)
+                    if not isinstance(client, ServiceHttp):
+                        raise TypeError("Expected ServiceHttp")
+                    self._clients[name] = client
+                finally:
+                    self._resolving.remove(name)
             return self._clients[name]
 
     def warm(self,names):
@@ -47,7 +57,10 @@ class HttpClients:
 
     def close(self,name):
         with self._lock:
-            client=self._clients.pop(_name(name),None)
+            name = _name(name)
+            if name in self._resolving:
+                raise RuntimeError("Cannot close an actively resolving HTTP service")
+            client=self._clients.pop(name,None)
             if client is None: return False
             client.close()
             return True
@@ -124,6 +137,8 @@ class HttpClients:
 
     def clear(self):
         with self._lock:
+            if self._resolving:
+                raise RuntimeError('Cannot clear actively resolving HTTP services')
             self.close_all()
             self._factories.clear()
 
@@ -164,6 +179,17 @@ class HttpClients:
 
     def registered_factory(self,name):
         with self._lock: return self._factories[_name(name)]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        self.close_all()
+
+    def resolving_names(self):
+        with self._lock:
+            return tuple(name for name in self._factories if name in self._resolving)
+
 
 def http_service_selection(registry,names):
     return registry.require_names(names)
