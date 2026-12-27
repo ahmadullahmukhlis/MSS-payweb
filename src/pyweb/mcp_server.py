@@ -109,6 +109,17 @@ def require_no_new_capabilities(previous,current):
         raise PermissionError("MCP capability expansion requires review")
     return report
 
+def require_unchanged_capabilities(previous,current,*,allow_removal=False):
+    if type(allow_removal) is not bool:raise ValueError("Invalid removal policy")
+    report=registration_changes(previous,current)
+    if any(entry["added"] for entry in report.values()):
+        raise PermissionError("MCP capability expansion requires review")
+    if not allow_removal and any(entry["removed"] for entry in report.values()):
+        raise PermissionError("MCP capability removal requires review")
+    if report["tools"]["description_changed"]:
+        raise PermissionError("MCP tool description changed")
+    return report
+
 def registration_fingerprint(plan):
     import hashlib,json
     checked=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
