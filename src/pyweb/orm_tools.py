@@ -91,7 +91,7 @@ def chunks(query, size=100):
     if type(size) is not int or not 1<=size<=1000:raise ValueError('Invalid chunk size')
     pk=_integer_pk(query.model)
     stmt=query._select()
-    if stmt._limit_clause is not None or stmt._offset_clause is not None:raise ValueError('Chunk query must not have limit or offset')
+    if stmt._limit_clause is not None or stmt._offset_clause is not None or stmt._fetch_clause is not None:raise ValueError('Chunk query must not have limit or offset')
     stmt=stmt.order_by(None)
     high=query.session.scalar(select(func.max(pk)).select_from(query.model).where(pk.in_(stmt.with_only_columns(pk))))
     if high is None:return
@@ -99,11 +99,14 @@ def chunks(query, size=100):
     while True:
         page=stmt.where(pk<=high)
         if last is not None:page=page.where(pk>last)
-        rows=list(query.session.scalars(page.order_by(pk.asc()).limit(size)).unique())
-        if not rows:return
-        last=getattr(rows[-1],pk.key)
-        yield rows
-        if len(rows)<size:return
+        keys=list(query.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk.asc()).limit(size)))
+        if not keys:return
+        result=query.session.scalars(stmt.where(pk.in_(keys)).order_by(pk.asc()))
+        try:rows=list(result.unique())
+        finally:result.close()
+        last=keys[-1]
+        if rows:yield rows
+        if len(keys)<size:return
 
 
 def lazy_rows(query,size=100):
