@@ -353,3 +353,19 @@ def base64url_bytes(value, *, maximum=1048576):
     if len(raw) > maximum or base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != value:
         raise ValueError("Invalid canonical base64url")
     return raw
+
+def record_cast(value, casts, *, required=(), reject_unknown=True):
+    """Cast a named record using a bounded explicit field schema."""
+    from .orm_tools import sync_call
+    if not isinstance(casts, dict) or len(casts)>100 or any(
+            not isinstance(k,str) or not k or not callable(fn) for k,fn in casts.items()):
+        raise ValueError("Invalid cast schema")
+    if not isinstance(required,(list,tuple)) or any(not isinstance(k,str) or k not in casts for k in required):
+        raise ValueError("Invalid required fields")
+    if type(reject_unknown) is not bool or not isinstance(value,dict) or len(value)>100:
+        raise ValueError("Invalid record")
+    if any(not isinstance(k,str) for k in value) or any(k not in value for k in required):
+        raise ValueError("Invalid record fields")
+    if reject_unknown and set(value)-set(casts):
+        raise ValueError("Unknown record field")
+    return {k:sync_call(fn,value[k]) for k,fn in casts.items() if k in value}
