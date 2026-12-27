@@ -36,7 +36,9 @@ def strict_loads(value,*,max_bytes=1048576,max_depth=64):
     import math
     if type(max_bytes) is not int or max_bytes<1 or type(max_depth) is not int or not 1<=max_depth<=128:
         raise ValueError("Invalid JSON budget")
-    if isinstance(value,bytes):value=value.decode("utf-8")
+    if isinstance(value,bytes):
+        if len(value)>max_bytes:raise ValueError("JSON exceeds byte budget")
+        value=value.decode("utf-8")
     if not isinstance(value,str) or len(value.encode("utf-8"))>max_bytes:raise ValueError("JSON exceeds byte budget")
     result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject)
     stack=[(result,0)]
