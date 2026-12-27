@@ -308,3 +308,33 @@ def pointer_assert_paths(document,pointers):
     missing=pointer_missing(document,pointers)
     if missing: raise ValueError("Required JSON paths missing")
     return pointer_select(document,pointers,maximum=1000)
+
+def structural_diff(before, after, *, maximum=1000):
+    """Return changed JSON paths without exposing their values."""
+    if type(maximum) is not int or not 1 <= maximum <= 100000:
+        raise ValueError("Invalid diff budget")
+    stack = [("", before, after)]
+    missing = object()
+    changes = {}
+    visited = 0
+    while stack:
+        path, left, right = stack.pop()
+        visited += 1
+        if visited > maximum:
+            raise ValueError("JSON diff budget exceeded")
+        if left is missing or right is missing:
+            changes[path] = "added" if left is missing else "removed"
+        elif type(left) is dict and type(right) is dict:
+            keys = list(dict.fromkeys((*left, *right)))
+            if len(keys) > maximum - visited - len(stack):
+                raise ValueError("JSON diff budget exceeded")
+            stack.extend((pointer_child(path,k), left.get(k,missing), right.get(k,missing)) for k in reversed(keys))
+        elif type(left) is list and type(right) is list:
+            count = max(len(left),len(right))
+            if count > maximum - visited - len(stack):
+                raise ValueError("JSON diff budget exceeded")
+            stack.extend((pointer_child(path,str(i)), left[i] if i<len(left) else missing,
+                          right[i] if i<len(right) else missing) for i in reversed(range(count)))
+        elif not json_equal(left,right):
+            changes[path] = "modified"
+    return changes
