@@ -52,3 +52,28 @@ def location_headers(base,value):
 def optional_location(base,value):
     location_origin(base)
     return None if value is None else resolve_location(base,value)
+
+def content_location_from_headers(base,headers):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    values=[v.decode("ascii") for k,v in rows if k.lower()==b"content-location"]
+    if len(values)>1:raise ValueError("Ambiguous Content-Location")
+    return optional_location(base,values[0] if values else None)
+
+def content_location_response(response,base,value):
+    response.headers["Content-Location"]=location_headers(base,value)["Content-Location"]
+    return response
+
+def content_location_require(base,headers):
+    value=content_location_from_headers(base,headers)
+    if value is None:raise ValueError("Content-Location required")
+    return value
+
+def content_location_matches(base,headers,resource):
+    value=content_location_from_headers(base,headers)
+    return value is not None and location_same_resource(base,value,resource)
+
+def content_location_remove(response):
+    if "Content-Location" in response.headers:del response.headers["Content-Location"]
+    return response
