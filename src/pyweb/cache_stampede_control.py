@@ -1,19 +1,28 @@
 import time
+import hashlib
+from .orm_tools import sync_call
 _MISSING=object()
 
 class CachedLoader:
     def __init__(self,cache,leases,namespace="loader",*,clock=time.monotonic,pause=time.sleep):
         if not isinstance(namespace,str) or not 1<=len(namespace)<=200 or not callable(clock) or not callable(pause):raise ValueError("Invalid loader configuration")
+        if any(not callable(getattr(cache,n,None)) for n in ("get","put")) or any(not callable(getattr(leases,n,None)) for n in ("acquire","release")):raise TypeError("Invalid cache or lease backend")
+        if any(ord(c)<32 or ord(c)==127 for c in namespace):raise ValueError("Invalid namespace")
         self.cache,self.leases,self.namespace=cache,leases,namespace
         self.clock,self.pause=clock,pause
+    def lock_key(self,key):
+        if not isinstance(key,str) or not 1<=len(key)<=1024 or any(ord(c)<32 or ord(c)==127 for c in key):raise ValueError("Invalid cache key")
+        prefix=self.namespace.encode("utf-8")
+        return "loader:"+hashlib.sha256(len(prefix).to_bytes(4,"big")+prefix+key.encode("utf-8")).hexdigest()
     def _now(self):
-        value=self.clock()
+        value=sync_call(self.clock)
         if type(value) not in (int,float) or not 0<=value<2**53:raise ValueError("Invalid monotonic clock")
         return value
     def get(self,key,load,*,ttl=60,lease=30,wait=2,max_attempts=1000):
         if not isinstance(key,str) or not 1<=len(key)<=1024 or not callable(load) or type(ttl) is not int or not 1<=ttl<=2592000 or type(lease) is not int or not 1<=lease<=2592000 or type(wait) not in (int,float) or not 0<=wait<=30 or type(max_attempts) is not int or not 1<=max_attempts<=10000:raise ValueError("Invalid loader configuration")
+        if any(ord(c)<32 or ord(c)==127 for c in key):raise ValueError("Invalid cache key")
         deadline=self._now()+wait
-        lock=f"{self.namespace}:{key}"
+        lock=self.lock_key(key)
         for attempt in range(max_attempts):
             value=self.cache.get(key,_MISSING)
             if value is not _MISSING:return value
@@ -22,13 +31,13 @@ class CachedLoader:
                 try:
                     value=self.cache.get(key,_MISSING)
                     if value is _MISSING:
-                        value=load()
+                        value=sync_call(load)
                         self.cache.put(key,value,ttl)
                     return value
                 finally:self.leases.release(lock,owner)
             remaining=deadline-self._now()
             if remaining<=0 or attempt+1>=max_attempts:break
-            self.pause(min(.05,remaining))
+            sync_call(self.pause,min(.05,remaining))
         raise TimeoutError("Cache regeneration busy")
 
 def validate_key(key):
@@ -46,7 +55,7 @@ def load_checked(loader,key,callback,*,ttl=60,lease=30,wait=2):
 
 def load_authorized(loader,key,callback,*,actor,authorize,**options):
     validate_key(key)
-    if actor is None or not callable(authorize) or authorize(actor,key) is not True:raise PermissionError("Cache denied")
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,key) is not True:raise PermissionError("Cache denied")
     return load_checked(loader,key,callback,**options)
 
 def prepare_loads(entries):
@@ -61,11 +70,11 @@ def warm_many(loader,entries,*,ttl=60,lease=30,wait=2):
 
 def warm_authorized(loader,entries,*,actor,authorize,**options):
     rows=prepare_loads(entries)
-    if actor is None or not callable(authorize) or any(authorize(actor,k) is not True for k,f in rows):raise PermissionError("Cache denied")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k,f in rows):raise PermissionError("Cache denied")
     return warm_many(loader,rows,**options)
 
 def warm_report(loader,entries,**options):
-    rows=prepare_loads(entries);completed=[];busy=[]
+    rows=prepare_loads(entries);options=validate_options(**{**{'ttl':60,'lease':30,'wait':2},**options});completed=[];busy=[]
     for k,f in rows:
         try:load_checked(loader,k,f,**options)
         except TimeoutError:busy.append(k)

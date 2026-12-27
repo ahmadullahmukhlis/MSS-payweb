@@ -123,3 +123,30 @@ def subscription_status_summary(service,customer,*,observed_after=None):
             counts[state]=count
             latest=stamp if latest is None else max(latest,stamp)
     return {"counts":counts,"total":sum(counts.values()),"active_or_trialing":counts["active"]+counts["trialing"],"latest_event_us":latest}
+
+
+def subscription_entitlement(service,customer,subscription,*,allow_trial=True,observed_since=None):
+    """Inspect a local webhook projection; this is not a live provider check."""
+    if not isinstance(service,PaddleSubscriptions):raise TypeError("Expected subscription service")
+    if type(allow_trial) is not bool:raise ValueError("Invalid trial policy")
+    if observed_since is not None and (type(observed_since) is not int or not 0<=observed_since<2**63):
+        raise ValueError("Invalid observation boundary")
+    row=service.get(customer,subscription)
+    if row is None:return {"allowed":False,"reason":"missing","subscription":None}
+    state=row["status"]
+    if state not in ("active","trialing","paused","past_due","canceled"):
+        raise ValueError("Unknown subscription status")
+    if observed_since is not None and row["event_us"]<observed_since:
+        reason="stale"
+    elif state=="active" or state=="trialing" and allow_trial:
+        reason="eligible"
+    elif state=="trialing":
+        reason="trial_disabled"
+    else:
+        reason=state
+    return {"allowed":reason=="eligible","reason":reason,"subscription":row}
+
+def require_subscription_entitlement(service,customer,subscription,**policy):
+    result=subscription_entitlement(service,customer,subscription,**policy)
+    if not result["allowed"]:raise PermissionError("Subscription entitlement unavailable")
+    return result["subscription"]

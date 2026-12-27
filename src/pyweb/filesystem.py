@@ -310,7 +310,7 @@ class Storage:
             raise NotADirectoryError(root)
         result = []
         for parent, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = [name for name in dirs if not (Path(parent) / name).is_symlink()] if recursive else []
+            dirs[:] = [name for name in dirs if not name.startswith(".pyweb-upload-") and not (Path(parent) / name).is_symlink()] if recursive else []
             for name in files:
                 path = Path(parent) / name
                 if not name.startswith('.pyweb-upload-') and not path.is_symlink() and path.is_file():
@@ -337,7 +337,7 @@ class Storage:
         if not root.is_dir():raise NotADirectoryError(root)
         result=[]
         for parent,dirs,_ in os.walk(root,followlinks=False):
-            dirs[:]=[name for name in dirs if not (Path(parent)/name).is_symlink()]
+            dirs[:]=[name for name in dirs if not name.startswith(".pyweb-upload-") and not (Path(parent)/name).is_symlink()]
             result.extend((Path(parent)/name).relative_to(self.root).as_posix() for name in dirs)
             if not recursive:break
         return sorted(result)

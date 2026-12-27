@@ -76,7 +76,10 @@ async def collect_body(receive,*,max_bytes,max_messages=10000,expected_length=No
         if len(body)+len(chunk)>max_bytes:raise OverflowError("Request body too large")
         if expected_length is not None and len(body)+len(chunk)>expected_length:raise ValueError("Content-Length mismatch")
         body.extend(chunk)
-        if not message.get("more_body",False):return bytes(body)
+        if not message.get("more_body",False):
+            if expected_length is not None and len(body)!=expected_length:
+                raise ValueError("Content-Length mismatch")
+            return bytes(body)
     raise OverflowError("Request message budget exceeded")
 
 def replay_body(body,receive):

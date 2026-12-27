@@ -4,13 +4,14 @@ import {recentConfirmation} from '../../core/services/recent-confirmation.js';
 const prefix='/api/account/security';
 const purposes={'reset-password':'Password reset','verify-email':'Email verification','mfa-enroll':'MFA enrollment'};
 export function validateActionCounts(value){
- if(!value||typeof value!=='object'||Object.keys(value).length!==3)throw Error('Invalid action inventory');
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==3)throw Error('Invalid action inventory');
  for(const key of Object.keys(purposes)){
   const row=value[key];if(!row||!Number.isSafeInteger(row.pending)||row.pending<0||!Number.isSafeInteger(row.expired)||row.expired<0)throw Error('Invalid action counts');
  }
  return value;
 }
 export function validatePrunePreview(value,purpose,limit){
+ if(!Object.hasOwn(purposes,purpose)||!Number.isSafeInteger(limit)||limit<1||limit>500)throw Error('Invalid cleanup selection');
  if(!value||value.purpose!==purpose||!Number.isSafeInteger(value.total)||value.total<0||value.selected!==Math.min(value.total,limit)||value.more!==(value.total>limit))throw Error('Invalid cleanup preview');
  return value;
 }
@@ -20,10 +21,12 @@ export function expectedActionCounts(counts,selected){
  return Object.fromEntries(selected.map(key=>[key,counts[key].pending]));
 }
 export function validateExactActionReview(value,keys){
+ if(!Array.isArray(keys)||!keys.length||keys.length>3||new Set(keys).size!==keys.length||keys.some(k=>!Object.hasOwn(purposes,k)))throw Error('Invalid review selection');
  if(!value||typeof value.review!=='string'||value.review.length>4096||!(/^[A-Za-z0-9_=-]+\.[0-9a-f]{64}$/).test(value.review)||!Number.isInteger(value.expires_in)||value.expires_in<1||value.expires_in>120||!Number.isSafeInteger(value.total)||value.total<0||value.total>500||!value.counts||Object.keys(value.counts).length!==keys.length||keys.some(key=>!Object.hasOwn(value.counts,key)||!Number.isSafeInteger(value.counts[key])||value.counts[key]<0)||keys.reduce((total,key)=>total+value.counts[key],0)!==value.total)throw Error('Invalid cancellation review');
  return value;
 }
 export function accountActionPanel(getToken){
+ if(typeof getToken!=='function')throw Error('Session resolver required');
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const body=el('div'),status=el('p');status.setAttribute('role','status');
  host.append(el('h3','Account security activity'),status,body);

@@ -23,12 +23,27 @@ class PriorityEvents:
         with self._lock:
             rows=sorted(((t,e) for t,e in self._listeners.items() if e[0]==event),key=lambda p:(-p[1][2],p[0]))
             return [{"token":t,"priority":e[2],"once":e[3]} for t,e in rows]
-    def dispatch(self,event,payload=None):
+    def _dispatch_snapshot(self,event):
+        if not isinstance(event,str) or not 1<=len(event)<=200:
+            raise ValueError("Invalid event")
         with self._lock:
-            listeners=sorted(((token,entry) for token,entry in self._listeners.items() if entry[0]==event),key=lambda item:(-item[1][2],item[0]))
-            for token,entry in listeners:
-                if entry[3]:self._listeners.pop(token,None)
-        return [entry[1](payload) for _,entry in listeners]
+            return tuple(sorted(((t,v) for t,v in self._listeners.items() if v[0]==event),key=lambda row:(-row[1][2],row[0])))
+
+    def _claim_listener(self,token,entry):
+        with self._lock:
+            if self._listeners.get(token) is not entry:
+                return False
+            if entry[3]:
+                del self._listeners[token]
+            return True
+
+    def dispatch(self,event,payload=None):
+        from .orm_tools import sync_call
+        results=[]
+        for token,entry in self._dispatch_snapshot(event):
+            if self._claim_listener(token,entry):
+                results.append(sync_call(entry[1],payload))
+        return results
 
     def has_token(self,token):
         with self._lock: return type(token) is int and token in self._listeners
@@ -69,26 +84,26 @@ class PriorityEvents:
 
     def dispatch_settled(self,event,payload=None):
         from .orm_tools import sync_call
-        with self._lock:
-            entries=sorted(((t,v) for t,v in self._listeners.items() if v[0]==event),key=lambda row:(-row[1][2],row[0]))
-            for t,v in entries:
-                if v[3]: self._listeners.pop(t,None)
         results=[];errors={}
-        for t,v in entries:
-            try: results.append((t,sync_call(v[1],payload)))
-            except Exception as exc: errors[t]=type(exc).__name__
+        for token,entry in self._dispatch_snapshot(event):
+            if not self._claim_listener(token,entry):
+                continue
+            try:
+                results.append((token,sync_call(entry[1],payload)))
+            except Exception as exc:
+                errors[token]=type(exc).__name__
         return {'results':tuple(results),'errors':errors}
 
     def dispatch_until(self,event,payload=None):
         from .orm_tools import sync_call
-        with self._lock: entries=sorted(((t,v) for t,v in self._listeners.items() if v[0]==event),key=lambda row:(-row[1][2],row[0]))
-        for t,v in entries:
-            with self._lock:
-                if self._listeners.get(t) is not v: continue
-                if v[3]: self._listeners.pop(t,None)
-            result=sync_call(v[1],payload)
-            if result is not None: return result
+        for token,entry in self._dispatch_snapshot(event):
+            if not self._claim_listener(token,entry):
+                continue
+            result=sync_call(entry[1],payload)
+            if result is not None:
+                return result
         return None
+
 
 def validate_registration(event,listener,priority,once):
     if not isinstance(event,str) or not 1<=len(event)<=160 or not callable(listener) or type(priority) is not int or not -10000<=priority<=10000 or type(once) is not bool:raise ValueError("Invalid registration")

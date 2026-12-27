@@ -150,6 +150,19 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
 
+    def remove_selected(self,keys,*,confirmed=False):
+        if confirmed is not True:raise PermissionError("Removal confirmation required")
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        class MissingRecord(Exception):pass
+        try:
+            with self.db.transaction() as s:
+                count=s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
+                if count!=len(keys):raise MissingRecord()
+            return True
+        except MissingRecord:
+            return False
+
     def replace_text(self,key,text):
         from sqlalchemy import update
         if not isinstance(key,str) or not 1<=len(key)<=180 or not isinstance(text,str) or len(text)>100000:
@@ -165,6 +178,27 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(vector=value)).rowcount==1
 
+    def insert_if_absent(self,key,vector,text):
+        """Insert without replacing existing evidence, including concurrent inserts."""
+        from sqlalchemy.exc import IntegrityError
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        encoded=json.dumps(self.normalize(vector),allow_nan=False)
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,key)) is not None:
+                    return False
+                s.add(VectorRecord(collection=self.collection,key=key,vector=encoded,text=text))
+                s.flush()
+            return True
+        except IntegrityError:
+            # Only treat an actual existing record as a duplicate.
+            if self.contains(key):
+                return False
+            raise
+
     def replace_if_text(self,key,expected_text,vector,text):
         """Update both content and embedding only if the expected content is current."""
         from sqlalchemy import update
@@ -176,6 +210,20 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             stmt=update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key,VectorRecord.text==expected_text).values(text=text,vector=encoded)
             return s.execute(stmt).rowcount==1
+
+    def rename_record(self,key,new_key):
+        from sqlalchemy import update
+        for value in (key,new_key):
+            if not isinstance(value,str) or not value.strip() or len(value)>180:
+                raise ValueError("Invalid record key")
+        if key==new_key:return self.contains(key)
+        from sqlalchemy.exc import IntegrityError
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,new_key)) is not None:return False
+                return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(key=new_key)).rowcount==1
+        except IntegrityError:
+            return False
 
     def score_record(self,key,vector):
         v=self.normalize(vector)
