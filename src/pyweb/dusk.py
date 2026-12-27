@@ -42,6 +42,23 @@ class Browser:
         self.expect(self.page).to_have_url(self.base_url + _path(path))
         return self
 
+    def back(self):
+        self.page.go_back(wait_until='domcontentloaded');return self
+
+    def forward(self):
+        self.page.go_forward(wait_until='domcontentloaded');return self
+
+    def refresh(self):
+        self.page.reload(wait_until='domcontentloaded');return self
+
+    def assert_title(self,title):
+        if not isinstance(title,str):raise TypeError('Expected title')
+        self.expect(self.page).to_have_title(title);return self
+
+    def assert_text_contains(self,selector,text):
+        if not isinstance(text,str):raise TypeError('Expected text')
+        self.expect(self.page.locator(selector)).to_contain_text(text);return self
+
 @contextmanager
 def browser_session(base_url, *, headless=True, timeout_ms=10000):
     if type(headless) is not bool or type(timeout_ms) is not int or not 100 <= timeout_ms <= 120000:
