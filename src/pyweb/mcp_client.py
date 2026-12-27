@@ -136,6 +136,15 @@ class Tools:
             raise ValueError("Structured MCP result required")
         return result
 
+    async def call_projected(self,name,arguments,fields,*,timeout=None):
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(f,str) or not f or len(f)>128 for f in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid result projection")
+        result=await self.call_checked(name,arguments,timeout=timeout,require_structured=True)
+        data=result["structuredContent"]
+        if any(f not in data for f in fields):raise ValueError("Missing structured result field")
+        projected={f:data[f] for f in fields}
+        return json.loads(canonical_cache_bytes(projected,maximum=self.max_bytes))
+
     @property
     def pending(self):
         return self._pending
