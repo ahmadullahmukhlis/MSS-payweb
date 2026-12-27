@@ -72,10 +72,20 @@ class VectorIndex:
         """Validate every vector before updating the local index."""
         if not isinstance(items,(list,tuple)) or not 1<=len(items)<=500:raise ValueError('Invalid vector batch')
         pending={}
+        total_bytes=0
+        if len(items)*self.dimensions>2000000:
+            raise ValueError('Vector batch exceeds dimension budget')
         for item in items:
             if not isinstance(item,(tuple,list)) or len(item)!=3:raise ValueError('Invalid vector item')
             key,vector,text=item
-            if not isinstance(key,str) or not key or key in pending or not isinstance(text,str):raise ValueError('Invalid vector item')
+            if not isinstance(key,str) or not 1<=len(key)<=180 or not key.strip() or key in pending or not isinstance(text,str):
+                raise ValueError('Invalid vector item')
+            size=len(text.encode('utf-8'))
+            if size>65536:
+                raise ValueError('Vector record exceeds byte budget')
+            total_bytes+=size+len(key.encode('utf-8'))
+            if total_bytes>1048576:
+                raise ValueError('Vector batch exceeds byte budget')
             pending[key]=(self.normalize(vector),text)
         self.items.update(pending)
         return len(pending)
