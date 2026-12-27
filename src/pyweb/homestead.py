@@ -14,9 +14,9 @@ class VM:
     cpus: int = 2
 
     def __post_init__(self):
-        if not isinstance(self.box, str) or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", self.box):
+        if not isinstance(self.box, str) or len(self.box)>160 or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", self.box):
             raise ValueError("Expected trusted Vagrant box name")
-        if not isinstance(self.box_version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", self.box_version):
+        if not isinstance(self.box_version, str) or len(self.box_version)>64 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", self.box_version):
             raise ValueError("An exact reviewed box version is required")
         if any(type(v) is not int for v in (self.host_port, self.guest_port, self.memory, self.cpus)) or not (
             1024 <= self.host_port <= 65535 and 1024 <= self.guest_port <= 65535 and
@@ -39,16 +39,24 @@ class VM:
         )
 
     def write(self, directory):
-        target = Path(directory).resolve() / "Vagrantfile"
+        root = Path(directory).resolve(strict=True)
+        if not root.is_dir():raise NotADirectoryError(root)
+        target = root / "Vagrantfile"
         with target.open("x", encoding="utf-8") as stream:
             stream.write(self.render())
         return target
 
-def run(directory, action, *, runner=subprocess.run):
+def run(directory, action, *, runner=subprocess.run, timeout=None):
+    if timeout is not None and (type(timeout) is not int or not 1<=timeout<=86400):
+        raise ValueError("Invalid VM operation timeout")
     if action not in ("up", "halt", "status", "ssh", "reload"):
         raise ValueError("Unsupported VM operation")
     root = Path(directory).resolve()
     config = root / "Vagrantfile"
     if not config.is_file() or config.is_symlink():
         raise ValueError("Expected trusted local Vagrantfile")
-    return runner(["vagrant", action], cwd=root, shell=False, check=True).returncode
+    options={} if timeout is None else {"timeout":timeout}
+    result=runner(["vagrant", action], cwd=root, shell=False, check=True, **options)
+    if result.returncode!=0:
+        raise subprocess.CalledProcessError(result.returncode,["vagrant",action])
+    return result.returncode
