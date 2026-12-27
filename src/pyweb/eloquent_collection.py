@@ -50,7 +50,7 @@ class EloquentCollection(Collection):
                     detached = True
                 else:
                     sessions.add(state.session)
-        if len(sessions) > 1 or (detached and sessions):
+        if len(sessions) > 1 or (detached and len(rows) > 1):
             raise ValueError("Ambiguous model identity context")
 
     def _keys(self, keys):
@@ -215,3 +215,123 @@ class EloquentCollection(Collection):
         if type(size) is not int or size < 1:
             raise ValueError("Invalid chunk size")
         return Collection(self._new(self._items[i:i+size]) for i in range(0, len(self), size))
+
+    def _active_rows(self, session):
+        from sqlalchemy.orm import Session
+        if not isinstance(session, Session) or not session.in_transaction():
+            raise RuntimeError("Active ORM session required")
+        for row in self:
+            state = inspect(row)
+            if state.session is not session or not state.persistent or row in session.deleted:
+                raise RuntimeError("Collection requires attached persistent rows")
+        return self.model_keys()
+
+    def _batches(self, keys):
+        for start in range(0, len(keys), 500):
+            yield list(dict.fromkeys(keys[start:start + 500]))
+
+    def _reload(self, session, relations=(), *, missing_only=False, include_deleted=False):
+        from .relationships import related_loader
+        from .database import SoftDeletes
+        keys = self._active_rows(session)
+        if not isinstance(relations, (tuple, list)) or len(relations) > 32:
+            raise ValueError("Invalid relationship selection")
+        if any(not isinstance(name, str) for name in relations):
+            raise ValueError("Invalid relationship selection")
+        if type(include_deleted) is not bool:
+            raise ValueError("Invalid soft-delete policy")
+        if self.model is None:
+            return self._new(())
+        for name in relations:
+            related_loader(self.model, name, include_deleted=include_deleted)
+            if missing_only and "." in name:
+                raise ValueError("load_missing accepts direct relationships only")
+        found = {}
+        for batch in self._batches(keys):
+            query = self.model.query(session).where_keys(batch)
+            if include_deleted and issubclass(self.model, SoftDeletes):
+                query = query.with_trashed()
+            if not missing_only:
+                for name in relations:
+                    query = query.with_scoped_related(name, include_deleted=include_deleted)
+                statement = query._select().execution_options(populate_existing=True)
+                result = session.scalars(statement).unique()
+                try:
+                    found.update((self._identity(row), row) for row in result)
+                finally:
+                    result.close()
+            else:
+                result = session.scalars(query._select()).unique()
+                try:
+                    found.update((self._identity(row), row) for row in result)
+                finally:
+                    result.close()
+        if missing_only:
+            for name in relations:
+                pending = [key for key, row in found.items() if name in inspect(row).unloaded]
+                for batch in self._batches(pending):
+                    query = self.model.query(session).where_keys(batch)
+                    if include_deleted and issubclass(self.model, SoftDeletes):
+                        query = query.with_trashed()
+                    query = query.with_scoped_related(name, include_deleted=include_deleted)
+                    result = session.scalars(query._select()).unique()
+                    try:
+                        list(result)
+                    finally:
+                        result.close()
+        return self._new(found[key] for key in keys if key in found)
+
+    def load(self, *relations, session, include_deleted=False):
+        """Refresh selected relationships in bounded scoped queries."""
+        return self._reload(session, relations, include_deleted=include_deleted)
+
+    def load_missing(self, *relations, session, include_deleted=False):
+        """Eager-load only unloaded direct relationships."""
+        return self._reload(session, relations, missing_only=True, include_deleted=include_deleted)
+
+    def fresh(self, *, session, relations=(), include_deleted=False):
+        """Return current visible rows in their original order."""
+        return self._reload(session, relations, include_deleted=include_deleted)
+
+    def refresh(self, *, session, relations=(), include_deleted=False):
+        """Refresh in place; raise if any row is no longer in scope."""
+        result = self.fresh(session=session, relations=relations, include_deleted=include_deleted)
+        if len(result) != len(self):
+            raise LookupError("Collection contains missing or out-of-scope rows")
+        return self
+
+    def to_query(self, *, session):
+        """Build an identity-scoped query; large sets must be chunked first."""
+        keys = self._active_rows(session)
+        if self.model is None:
+            raise ValueError("Collection model required")
+        if len(keys) > 500:
+            raise ValueError("Chunk collection before building query")
+        return self.model.query(session).where_keys(list(dict.fromkeys(keys)))
+
+    def only_attributes(self, fields):
+        return Collection(self.to_dicts(include=fields))
+
+    def except_attributes(self, fields):
+        if not isinstance(fields, (list, tuple)) or any(not isinstance(x, str) for x in fields):
+            raise ValueError("Invalid field selection")
+        excluded = set(fields)
+        return Collection({k: v for k, v in row.items() if k not in excluded} for row in self.to_dicts())
+
+    def model_count(self):
+        return len(self.get_dictionary())
+
+    def key_by_identity(self):
+        return self.get_dictionary()
+
+    def partition_models(self, callback):
+        yes, no = [], []
+        for row in self:
+            (yes if sync_call(callback, row) else no).append(row)
+        return self._new(yes), self._new(no)
+
+    def group_by_attribute(self, field):
+        groups = {}
+        for row in self:
+            groups.setdefault(self._loaded(row, field), []).append(row)
+        return {key: self._new(rows) for key, rows in groups.items()}
