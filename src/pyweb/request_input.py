@@ -453,6 +453,56 @@ class RequestInput:
             raise TypeError("Expected synchronous input callback")
         return result
 
+    def rename_fields(self, aliases):
+        """Rename top-level keys simultaneously, rejecting collisions."""
+        if not isinstance(aliases, Mapping) or len(aliases) > 1000 or any(
+                not isinstance(k, str) or not k or not isinstance(v, str) or not v
+                for k, v in aliases.items()):
+            raise ValueError("Invalid field aliases")
+        result = {}
+        for key, value in self._values.items():
+            target = aliases.get(key, key)
+            if target in result:
+                raise ValueError("Input field collision")
+            result[target] = value
+        return RequestInput(result)
+
+    def transform_fields(self, callbacks):
+        """Transform explicitly supplied fields with synchronous callbacks."""
+        from .orm_tools import sync_call
+        if not isinstance(callbacks, Mapping) or len(callbacks) > 1000 or any(
+                not isinstance(k, str) or not k or not callable(fn)
+                for k, fn in callbacks.items()):
+            raise ValueError("Invalid field transformations")
+        result = self.all()
+        for key, callback in callbacks.items():
+            if key in result:
+                result[key] = sync_call(callback, result[key])
+        return RequestInput(result)
+
+    def without_fields(self, *keys):
+        """Return an independent request snapshot excluding selected fields."""
+        return RequestInput(self.except_keys(*self._checked_field_group(keys)))
+
+    def filter_fields(self, predicate):
+        """Select fields using a synchronous boolean predicate on key and value."""
+        from .orm_tools import sync_call
+        if not callable(predicate):
+            raise TypeError("Expected field predicate")
+        result = {}
+        for key, value in self.all().items():
+            decision = sync_call(predicate, key, deepcopy(value))
+            if type(decision) is not bool:
+                raise TypeError("Field predicate must return bool")
+            if decision:
+                result[key] = value
+        return RequestInput(result)
+
+    def partition_fields(self, *keys):
+        """Split an input snapshot into selected and remaining fields."""
+        selected = self._checked_field_group(keys)
+        return RequestInput(self.only(*selected)), self.without_fields(*selected)
+
 
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
