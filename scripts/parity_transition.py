@@ -16,7 +16,8 @@ def compare(previous, current):
     regressions=[key for key in shared if before[key]["status"]=="verified" and after[key]["status"]!="verified"]
     removed=sorted(before.keys()-after.keys())
     redefined=[key for key in shared if any(before[key][field]!=after[key][field] for field in ("criterion","kind","group"))]
-    return {"added":sorted(after.keys()-before.keys()),"removed":removed,
+    proof_changes=[key for key in shared if before[key]["status"]==after[key]["status"]=="verified" and before[key]["verification"]!=after[key]["verification"]]
+    return {"verification_changes":[{"id":key,"before":before[key]["verification"],"after":after[key]["verification"]} for key in proof_changes],"added":sorted(after.keys()-before.keys()),"removed":removed,
             "redefined":redefined,"status_changes":[{"id":key,"before":before[key]["status"],"after":after[key]["status"]} for key in changed],
             "newly_verified":[key for key in changed if after[key]["status"]=="verified" and key not in redefined],
             "lost_verification":regressions,
