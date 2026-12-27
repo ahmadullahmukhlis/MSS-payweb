@@ -4,6 +4,7 @@ import hmac
 import json
 import re
 import time
+from collections.abc import Mapping
 from .http_client import ServiceHttp
 
 def _id(value, prefix):
@@ -15,8 +16,10 @@ class PaddleBilling:
     def __init__(self, secret, prices, *, sandbox=True, client=None):
         if type(sandbox) is not bool:
             raise TypeError("Expected sandbox boolean")
-        if not prices or len(prices) > 100:
+        if not isinstance(prices, Mapping) or not prices or len(prices) > 100:
             raise ValueError("Expected trusted price catalog")
+        if any(not isinstance(name,str) or not name.strip() or len(name)>100 for name in prices):
+            raise ValueError("Invalid price catalog name")
         self.prices = {name: _id(value, "pri") for name, value in prices.items()}
         self.transport = ServiceHttp("https://sandbox-api.paddle.com" if sandbox else "https://api.paddle.com", client=client)
         self.http = self.transport.with_token(secret)
@@ -27,14 +30,17 @@ class PaddleBilling:
     def _call(self, method, path, **kwargs):
         response = self.http.request(method, path, **kwargs)
         response.raise_for_status()
-        result = response.json().get("data")
+        envelope = response.json()
+        if not isinstance(envelope,dict):
+            raise ValueError("Invalid Paddle response envelope")
+        result = envelope.get("data")
         if not isinstance(result, dict):
             raise ValueError("Invalid Paddle response")
         return result
 
     def checkout(self, customer, plan, *, quantity=1):
         customer = _id(customer, "ctm")
-        if plan not in self.prices or type(quantity) is not int or not 1 <= quantity <= 100:
+        if not isinstance(plan,str) or plan not in self.prices or type(quantity) is not int or not 1 <= quantity <= 100:
             raise ValueError("Invalid checkout items")
         result = self._call("POST", "/transactions", json={"customer_id": customer,
             "collection_mode": "automatic", "items": [{"price_id": self.prices[plan], "quantity": quantity}]})
@@ -54,9 +60,9 @@ class PaddleBilling:
     def change(self, customer, subscription, action, *, immediately=False):
         if action not in ("cancel", "pause", "resume") or type(immediately) is not bool:
             raise ValueError("Invalid subscription action")
-        self.subscription(customer, subscription)
         if action == "resume" and not immediately:
             raise ValueError("Only immediate resume is supported")
+        self.subscription(customer, subscription)
         result = self._call("POST", "/subscriptions/" + subscription + "/" + action,
                             json={"effective_from": "immediately" if immediately else "next_billing_period"})
         if result.get("id") != subscription or result.get("customer_id") != customer:
