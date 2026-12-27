@@ -711,6 +711,65 @@ class Factory:
         return objects
 
 
+    async def _persist_async(self,session,objects):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        session.add_all(objects)
+        await session.flush()
+        return objects
+
+    async def create_async(self,session,**overrides):
+        objects=await self._persist_async(session,[self.make(**overrides)])
+        return objects[0]
+
+    async def create_many_async(self,session,count,**overrides):
+        objects=await self._persist_async(session,self.make_many(count,**overrides))
+        return objects
+
+    async def create_sequence_async(self,session,states):
+        objects=await self._persist_async(session,self.make_sequence(states))
+        return objects
+
+    async def create_repeating_async(self,session,count,states):
+        objects=await self._persist_async(session,self.make_repeating(count,states))
+        return objects
+
+    async def create_indexed_async(self,session,count,callback):
+        objects=await self._persist_async(session,self.make_indexed(count,callback))
+        return objects
+
+    async def create_for_each_async(self,session,values,callback):
+        objects=await self._persist_async(session,self.make_for_each(values,callback))
+        return objects
+
+    def raw_for_each(self,values,callback):
+        from .orm_tools import sync_call
+        if not isinstance(values,(list,tuple)) or not 1<=len(values)<=500 or not callable(callback):
+            raise ValueError("Invalid fixture source")
+        return self.raw_indexed(len(values),lambda i:sync_call(callback,values[i]))
+
+    def with_defaults(self,**values):
+        return self.state(lambda row:{k:v for k,v in values.items() if k not in row})
+
+    def require_non_null(self,*fields):
+        if not fields or any(not isinstance(k,str) or not k for k in fields):
+            raise ValueError("Invalid required fields")
+        def validate(row):
+            if any(row.get(k) is None for k in fields):raise ValueError("Missing non-null field")
+            return row
+        return self.transform(validate)
+
+    def copy_field(self,source,destination):
+        if not isinstance(source,str) or not source or not isinstance(destination,str) or not destination or source==destination:
+            raise ValueError("Invalid field copy")
+        def transform(row):
+            from copy import deepcopy
+            if source not in row or destination in row:raise ValueError("Invalid field copy")
+            return {**row,destination:deepcopy(row[source])}
+        return self.transform(transform)
+
+
 class Metrics:
     """Bounded local aggregate; no request bodies, tokens or user identifiers stored."""
     def __init__(self,max_routes=1000): self.values={}; self.max_routes=max_routes; self.lock=threading.Lock()
