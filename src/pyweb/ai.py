@@ -352,6 +352,23 @@ class RAG:
         ])
         return {"answer": response, "sources": selected}
 
+    def add_embedded_batch(self,references):
+        if not isinstance(references,(list,tuple)) or not 1<=len(references)<=100:
+            raise ValueError("Invalid reference batch")
+        rows=[];seen=set();size=0
+        for item in references:
+            if not isinstance(item,(list,tuple)) or len(item)!=2:raise ValueError("Invalid reference")
+            key,text=item
+            if not isinstance(key,str) or not key.strip() or len(key)>180 or key in seen or not isinstance(text,str) or not text.strip():raise ValueError("Invalid reference")
+            n=len(text.encode("utf-8"));size+=n
+            if n>65536 or size>1048576:raise ValueError("Reference budget exceeded")
+            seen.add(key);rows.append((key,text))
+        embed=getattr(self.provider,"embed_many",None)
+        if not callable(embed):raise TypeError("Batch embeddings unavailable")
+        vectors=embed([text for _,text in rows])
+        if not isinstance(vectors,(list,tuple)) or len(vectors)!=len(rows):raise ValueError("Invalid embedding batch response")
+        return self.index.put_many([(key,vector,text) for (key,text),vector in zip(rows,vectors)])
+
     def retrieve_selected(self,question,keys,*,limit=5,min_score=None):
         """Search only references selected by the trusted application."""
         if not isinstance(question,str) or not question.strip() or len(question.encode("utf-8"))>16384:
