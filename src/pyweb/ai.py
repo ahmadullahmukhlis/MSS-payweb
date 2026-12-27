@@ -135,7 +135,18 @@ class VectorIndex:
                 score=max(-1.0,min(1.0,sum(a*b for a,b in zip(v,w))))
                 if min_score is None or score>=min_score:
                     yield {'id':key,'text':text,'score':score}
-        return heapq.nlargest(limit,candidates(),key=lambda x:x['score'])
+        return heapq.nsmallest(limit,candidates(),key=lambda x:(-x['score'],x['id']))
+
+    def local_search_excluding(self,vector,excluded,*,limit=5,min_score=None):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(excluded,(list,tuple)) or len(excluded)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in excluded) or len(set(excluded))!=len(excluded):
+            raise ValueError("Invalid exclusion selection")
+        if type(limit) is not int or not 1<=limit<=100:
+            raise ValueError("Invalid limit")
+        blocked=set(excluded)
+        hits=self.search(vector,limit+len(blocked),min_score=min_score)
+        return [hit for hit in hits if hit["id"] not in blocked][:limit]
 
 
     def local_record(self,key):
