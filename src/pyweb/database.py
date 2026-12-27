@@ -851,6 +851,31 @@ class Query:
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
         return bulk_update(self,values,allowed=allowed)
+    def increment(self,name,amount=1,*,allowed):
+        """Adjust a numeric mapped column atomically; bulk hooks are bypassed."""
+        from decimal import Decimal
+        from math import isfinite
+        from sqlalchemy import Integer,Numeric,Float,update
+        from .orm_tools import column
+        from .model_lifecycle import _allowed_fields
+        from .query_extensions import _mutation_predicate
+        if not self.session.in_transaction():raise RuntimeError("Active transaction required")
+        if type(amount) not in (int,float,Decimal) or not isfinite(amount):raise ValueError("Invalid adjustment")
+        attr=column(self.model,name)
+        if name not in _allowed_fields(allowed) or name in set(self.model.primary_key_names())|{"deleted_at"}:
+            raise ValueError("Protected adjustment field")
+        if not isinstance(attr.property.columns[0].type,(Integer,Numeric,Float)):
+            raise ValueError("Expected numeric column")
+        condition=_mutation_predicate(self)
+        result=self.session.execute(update(self.model).where(condition,attr.is_not(None)).values({name:attr+amount}).execution_options(synchronize_session=False))
+        self.session.expire_all()
+        return result.rowcount
+
+    def decrement(self,name,amount=1,*,allowed):
+        from decimal import Decimal
+        if type(amount) not in (int,float,Decimal):raise ValueError("Invalid adjustment")
+        return self.increment(name,-amount,allowed=allowed)
+
     def bulk_restore(self):
         """Restore at most 500 scoped soft-deleted rows without model hooks."""
         from sqlalchemy import update
