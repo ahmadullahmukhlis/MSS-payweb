@@ -123,6 +123,11 @@ class AsyncQuery:
         """Execute this query without automatically flushing pending changes."""
         return self._new(self.statement.execution_options(autoflush=False))
 
+    async def resource_rows(self,*,fields,relations=None,maximum=1000):
+        """Serialize bounded query results without implicit asynchronous lazy loads."""
+        rows=await self.all(maximum=maximum)
+        return [row.to_resource_dict(fields=fields,relations=relations) for row in rows]
+
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
     async def find(self,identity):
