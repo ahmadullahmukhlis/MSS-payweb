@@ -283,6 +283,57 @@ class AsyncQuery:
     def reorder(self,name,*,descending=False):
         return self._new(self.statement.order_by(None)).order(name,descending=descending)
 
+    async def value(self,name):
+        from .database_async_session import async_first_row
+        key=self._visible_column(name).label("value")
+        row=await async_first_row(self.session,self._scoped().with_only_columns(key,maintain_column_froms=True))
+        return None if row is None else row["value"]
+
+    async def value_or_fail(self,name):
+        from .database_async_session import async_first_row
+        key=self._visible_column(name).label("value")
+        row=await async_first_row(self.session,self._scoped().with_only_columns(key,maintain_column_froms=True))
+        if row is None:raise LookupError("Model not found")
+        return row["value"]
+
+    async def sole_value(self,name):
+        from .database_async_session import async_scalar_value
+        key=self._visible_column(name).label("value")
+        return await async_scalar_value(self.session,self._scoped().with_only_columns(key,maintain_column_froms=True))
+
+    async def pluck_tuples(self,names,*,maximum=1000):
+        if not isinstance(names,(list,tuple)):raise ValueError("Invalid projection")
+        rows=await self.select_fields(*names,maximum=maximum)
+        return [tuple(row[name] for name in names) for row in rows]
+
+    async def pluck_map(self,value_column,key_column,*,maximum=1000):
+        rows=await self.select_fields(key_column,value_column,maximum=maximum)
+        result={}
+        for row in rows:
+            key=row[key_column]
+            if key is None or key in result:raise ValueError("Duplicate or null key")
+            result[key]=row[value_column]
+        return result
+
+    async def first_n(self,count):
+        if type(count) is not int or not 1<=count<=10000:raise ValueError("Invalid row count")
+        return await self._new(self._cap(self.statement,count).limit(min(count,self._cap(self.statement,count)._limit_clause.value))).all(maximum=count)
+
+    def where_not_distinct_from(self,name,value):
+        return self.where(column(self.model,name).is_not_distinct_from(value))
+
+    def where_key_not(self,identity):
+        return self.where_keys_not([identity])
+
+    def where_all(self,*conditions):
+        if not 1<=len(conditions)<=100:raise ValueError("Invalid predicates")
+        return self.where(*conditions)
+
+    def where_none(self,*conditions):
+        from sqlalchemy import or_
+        if not 1<=len(conditions)<=100:raise ValueError("Invalid predicates")
+        return self.where(~or_(*(predicate(c) for c in conditions)))
+
     async def stream_fields(self,*names,maximum=1000):
         from contextlib import aclosing
         from .database_async_session import async_stream_rows
