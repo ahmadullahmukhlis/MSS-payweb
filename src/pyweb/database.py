@@ -540,6 +540,18 @@ class Query:
     def limit(self,n):
         if type(n) is not int or not 0<=n<2**63: raise ValueError('Invalid limit')
         return self._new(self.statement.limit(n))
+    def select_only(self,*names):
+        from sqlalchemy.orm import load_only
+        from .orm_tools import column
+        hidden=set(getattr(self.model,"__hidden__",())) | {"password_hash","digest","secret"}
+        if not 1<=len(names)<=64 or any(not isinstance(n,str) or n in hidden for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid visible projection")
+        return self._new(self.statement.options(load_only(*(column(self.model,n) for n in names),raiseload=True)))
+
+    def without_lazy_relationships(self):
+        from sqlalchemy.orm import raiseload
+        return self._new(self.statement.options(raiseload("*")))
+
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
         stmt=self._select()
