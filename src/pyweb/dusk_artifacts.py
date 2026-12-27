@@ -2,6 +2,15 @@
 from contextlib import contextmanager
 from pathlib import Path
 import json,re,secrets
+def _private_write(path,data):
+    import os
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    try:
+        with os.fdopen(fd,"wb") as stream:stream.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
 @contextmanager
 def capture_failure(browser,directory,*,label="browser",screenshot=False):
     if not isinstance(label,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",label) or type(screenshot) is not bool:raise ValueError("Invalid capture options")
@@ -18,8 +27,11 @@ def capture_failure(browser,directory,*,label="browser",screenshot=False):
     except Exception:
         name=label+"-"+secrets.token_hex(8)
         try:
-            with (root/(name+".json")).open("x",encoding="utf-8") as f:json.dump({"console_types":events},f)
-            if screenshot:page.screenshot(path=str(root/(name+".png")),full_page=False,timeout=5000)
+            _private_write(root/(name+".json"),json.dumps({"console_types":events}).encode("utf-8"))
+            if screenshot:
+                image=page.screenshot(full_page=False,timeout=5000)
+                if isinstance(image,bytes) and len(image)<=8388608:
+                    _private_write(root/(name+".png"),image)
         except Exception:pass
         raise
     finally:
