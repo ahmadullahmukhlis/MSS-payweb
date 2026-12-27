@@ -89,8 +89,9 @@ class Auth:
             return {"minimum_characters":max(12,policy.min_length),
                     "maximum_characters":256,"maximum_utf8_bytes":policy.max_bytes}
         @self.router.post('/register',status_code=201,dependencies=[Depends(limited)])
-        def register(data:Credentials):
-            previous=self.sessions.request_token(request)
+        def register(data:Credentials,request:Request):
+            require_json(request)
+            if request.headers.getlist('authorization'):raise HTTPException(400,'Anonymous registration required')
             account_limit('register',data.email.casefold())
             validate_new_password(data.password)
             try:
@@ -111,7 +112,8 @@ class Auth:
             if self.hasher.check_needs_rehash(user.password_hash): user.password_hash=self.hasher.hash(data.password)
             return user
         @self.router.post('/login',dependencies=[Depends(limited)])
-        def login(data:Credentials):
+        def login(data:Credentials,request:Request):
+            require_json(request)
             account_limit('login',data.email.casefold())
             with db.transaction() as session: return issue(session,authenticate(session,data))
         @self.router.post('/session/login',dependencies=[Depends(limited)])
@@ -128,6 +130,7 @@ class Auth:
             if not spa_sessions:raise HTTPException(404,'SPA authentication disabled')
             require_json(request)
             if request.headers.getlist('authorization'):raise HTTPException(400,'Cookie registration required')
+            previous=self.sessions.request_token(request)
             account_limit('register',data.email.casefold())
             validate_new_password(data.password)
             try:
