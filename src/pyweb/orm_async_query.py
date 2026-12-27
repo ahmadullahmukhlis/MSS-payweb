@@ -131,6 +131,13 @@ class AsyncQuery:
         if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
         return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
 
+    def with_related_trashed(self,*names):
+        """Include deleted related rows without changing the parent deletion scope."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name,include_deleted=True) for name in names)))
+
     def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
         from .relation_stats import count_predicate
         return self.where(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
