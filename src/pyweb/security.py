@@ -314,6 +314,19 @@ class Sessions:
             raise ValueError("Invalid session cookie name")
         if type(remember_ttl) is not int or not ttl<=remember_ttl<=365*86400:
             raise ValueError('Invalid remember session lifetime')
+        lower=cookie.lower()
+        prefixes=("__host-","__secure-","__http-","__host-http-")
+        if lower.startswith(prefixes):
+            if not secure:
+                raise ValueError("Prefixed session cookies require secure transport")
+            canonical=("__Host-Http-","__Host-","__Secure-","__Http-")
+            if not cookie.startswith(canonical):
+                raise ValueError("Use canonical secure cookie prefix")
+            prefix=next(p for p in canonical if cookie.startswith(p))
+            if len(cookie)==len(prefix):
+                raise ValueError("Missing session cookie suffix")
+        if lower in ("path","domain","secure","httponly","samesite","expires","max-age","partitioned"):
+            raise ValueError("Reserved session cookie name")
         self.db=db; self.secure=secure; self.ttl=ttl; self.cookie=cookie; self.remember_ttl=remember_ttl
     def request_token(self,request):
         """Reject ambiguous authentication cookies without rejecting unrelated duplicates."""
