@@ -79,7 +79,14 @@ def observed(kind, action, *, http=False, also_redis=False):
 
 
 @observed('schedule','run')
-def _run(callback):return callback()
+def _run(callback):
+    from inspect import isawaitable, iscoroutine
+    result = callback()
+    if isawaitable(result):
+        if iscoroutine(result):
+            result.close()
+        raise TypeError("Expected synchronous scheduled callback")
+    return result
 
 
 def run_scheduled(owner, callback):
