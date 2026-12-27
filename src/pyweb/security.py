@@ -333,6 +333,32 @@ class Signer:
         return value
 
 
+class SigningKeyRing:
+    """Sign with the active key and verify using explicitly identified retained keys."""
+    def __init__(self,keys,active):
+        from collections.abc import Mapping
+        if not isinstance(keys,Mapping) or not 1<=len(keys)<=32 or not isinstance(active,str) or active not in keys:
+            raise ValueError("Invalid signing key ring")
+        if any(not isinstance(k,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}",k) for k in keys):
+            raise ValueError("Invalid signing key identity")
+        self._signers={k:Signer(v) for k,v in keys.items()}
+        self.active=active
+
+    def sign_for(self,purpose,value,*,ttl=300):
+        return self.active+"."+self._signers[self.active].sign_for(purpose,{"kid":self.active,"data":value},ttl=ttl)
+
+    def verify_for(self,purpose,token):
+        if not isinstance(token,str) or len(token)>1048610:
+            raise ValueError("Invalid signed token")
+        kid,separator,payload=token.partition(".")
+        if not separator or kid not in self._signers:
+            raise ValueError("Unknown signing key")
+        value=self._signers[kid].verify_for(purpose,payload)
+        if not isinstance(value,dict) or set(value)!={"kid","data"} or value["kid"]!=kid:
+            raise ValueError("Invalid signed key binding")
+        return value["data"]
+
+
 class BrowserSession(Model):
     __tablename__='browser_sessions'
     digest:Mapped[str]=mapped_column(String(64),primary_key=True)
