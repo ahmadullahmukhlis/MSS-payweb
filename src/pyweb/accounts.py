@@ -230,5 +230,20 @@ class Accounts:
             if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
             return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.expires<=int(time.time()))).rowcount
 
+    def action_lifecycle(self,user_id):
+        """Report active and expired actions from one account-scoped query."""
+        from sqlalchemy import func,case
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid account")
+        now=int(time.time())
+        result={p:{"active":0,"expired":0,"next_expiry":None} for p in ("verify-email","reset-password","mfa-enroll")}
+        with self.db.transaction() as s:
+            active=case((AccountAction.expires>now,1),else_=0)
+            expiry=case((AccountAction.expires>now,AccountAction.expires),else_=None)
+            rows=s.execute(select(AccountAction.purpose,func.count(),func.sum(active),func.min(expiry)).where(AccountAction.user_id==user_id,AccountAction.purpose.in_(tuple(result))).group_by(AccountAction.purpose))
+            for purpose,total,count,next_expiry in rows:
+                result[purpose]={"active":count,"expired":total-count,"next_expiry":next_expiry}
+        return result
+
     def account_security_report(self,user_id):
         return {**self.account_status(user_id),'pending_actions':self.action_counts(user_id)}
