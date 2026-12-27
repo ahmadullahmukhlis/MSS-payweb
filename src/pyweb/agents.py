@@ -150,6 +150,19 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
 
+    def remove_selected(self,keys,*,confirmed=False):
+        if confirmed is not True:raise PermissionError("Removal confirmation required")
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        class MissingRecord(Exception):pass
+        try:
+            with self.db.transaction() as s:
+                count=s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
+                if count!=len(keys):raise MissingRecord()
+            return True
+        except MissingRecord:
+            return False
+
     def replace_text(self,key,text):
         from sqlalchemy import update
         if not isinstance(key,str) or not 1<=len(key)<=180 or not isinstance(text,str) or len(text)>100000:
