@@ -406,3 +406,23 @@ class Authorization:
             rows = session.execute(stmt).all()
         return {name: {"members": users, "permissions": permissions}
                 for name, users, permissions in rows}
+
+
+    def permission_matrix(self, user_ids, permissions):
+        """Evaluate explicit permissions for selected users in one database query."""
+        if not isinstance(user_ids, (list, tuple)) or not 1 <= len(user_ids) <= 100 or any(
+                type(uid) is not int or not 1 <= uid < 2**63 for uid in user_ids) or len(set(user_ids)) != len(user_ids):
+            raise ValueError("Invalid user selection")
+        if not isinstance(permissions, (list, tuple)) or not 1 <= len(permissions) <= 100:
+            raise ValueError("Invalid permission selection")
+        names = tuple(map(_name, permissions))
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate permission")
+        matrix = {uid: dict.fromkeys(names, False) for uid in user_ids}
+        stmt = (select(UserRole.user_id, RoleGrant.permission)
+                .join(RoleGrant, RoleGrant.role == UserRole.role)
+                .where(UserRole.user_id.in_(user_ids), RoleGrant.permission.in_(names)).distinct())
+        with self.db.transaction() as session:
+            for uid, permission in session.execute(stmt):
+                matrix[uid][permission] = True
+        return matrix
