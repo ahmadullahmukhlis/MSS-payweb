@@ -136,3 +136,27 @@ def method_policy_head_expansion(routes):
 def method_policy_audit(routes):
     table=method_policy_table(routes)
     return {'routes':len(table),'methods':method_policy_inventory(table),'unsafe_routes':tuple(sorted(k for k,v in table.items() if method_unsafe_subset(v))),'non_idempotent_routes':tuple(sorted(k for k,v in table.items() if any(not method_is_idempotent(i) for i in v)))}
+
+class RouteMethodMiddleware:
+    """Exact-path opt-in method restrictions, not a replacement for routing."""
+    def __init__(self,app,*,routes,head_with_get=False,enabled=True):
+        from types import MappingProxyType
+        if not callable(app) or type(enabled) is not bool or type(head_with_get) is not bool:raise ValueError("Invalid middleware policy")
+        table=method_policy_table(routes)
+        if any(len(p)>2048 or p.startswith("//") or any(ord(c)<32 or ord(c)==127 or c in "?#" for c in p) for p in table):raise ValueError("Invalid route path")
+        self.routes=MappingProxyType({p:with_head(m) if head_with_get else m for p,m in table.items()})
+        self.app,self.enabled=app,enabled
+
+    async def __call__(self,scope,receive,send):
+        if not self.enabled or scope.get("type")!="http":
+            return await self.app(scope,receive,send)
+        allowed=self.routes.get(scope.get("path"))
+        if allowed is None or scope.get("method") in allowed:
+            return await self.app(scope,receive,send)
+        from starlette.responses import JSONResponse
+        response=JSONResponse({"detail":"Method not allowed"},status_code=405,headers={"Allow":allow_value(allowed),"Cache-Control":"no-store"})
+        return await response(scope,receive,send)
+
+def install_route_method_policy(app,**options):
+    app.add_middleware(RouteMethodMiddleware,**options)
+    return app

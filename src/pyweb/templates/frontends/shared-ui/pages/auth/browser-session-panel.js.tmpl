@@ -6,9 +6,11 @@ const base='/api/account/session-inventory';
 const states=['active','expired','all'];
 function validHandle(value){return typeof value==='string'&&value.length>0&&value.length<=2048;}
 export function validateSessionInventory(counts,result,state){
- if(!counts||['total','active','expired','other_active'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.active+counts.expired||counts.other_active!==Math.max(0,counts.active-1))throw Error('Invalid session counts');
- if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>!row||!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||(row.current&&!row.active)||(state==='active'&&!row.active)||(state==='expired'&&row.active))||new Set(result.data.map(row=>row.handle)).size!==result.data.length||result.data.filter(row=>row.current).length>1)throw Error('Invalid session inventory response');
- if(result.next_after!==null&&!validHandle(result.next_after))throw Error('Invalid session cursor');
+ if(!states.includes(state))throw Error('Invalid session state');
+ if(!states.includes(state))throw Error('Invalid session state');
+ if(!counts||typeof counts!=='object'||Array.isArray(counts)||['total','active','expired','other_active'].some(key=>!Number.isSafeInteger(counts[key])||counts[key]<0)||counts.total!==counts.active+counts.expired||counts.other_active!==Math.max(0,counts.active-1))throw Error('Invalid session counts');
+ if(!Array.isArray(result?.data)||result.data.length>100||result.data.some(row=>!row||!validHandle(row.handle)||typeof row.current!=='boolean'||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||row.expires>253402300799||row.expires>253402300799||(row.current&&!row.active)||(state==='active'&&!row.active)||(state==='expired'&&row.active))||new Set(result.data.map(row=>row.handle)).size!==result.data.length||result.data.filter(row=>row.current).length>1)throw Error('Invalid session inventory response');
+ if(result.next_after!==null&&(!validHandle(result.next_after)||!result.data.length))throw Error('Invalid session cursor');
  return result;
 }
 export function browserSessionPanel(getToken,security){
@@ -55,7 +57,7 @@ export function browserSessionPanel(getToken,security){
    label.append(check,text);list.append(label);
   }
   if(!result.data.length)list.append(el('p','No matching sessions'));
-  const other=action('Revoke all other sessions',()=>{if(window.confirm('Sign out every other browser session?'))prompt(()=>call('POST','/revoke-others',{confirmed:true}));});other.disabled=counts.total<=1;
+  const other=action('Revoke all other sessions',()=>{if(window.confirm('Sign out every other browser session?'))prompt(()=>call('POST','/revoke-others',{confirmed:true}));});other.disabled=counts.other_active===0;
   const prune=action('Remove expired sessions',()=>{if(window.confirm('Remove up to 100 expired sessions?'))prompt(()=>call('POST','/prune-expired?limit=100',{}));});prune.disabled=counts.expired===0;
   body.replaceChildren(el('p','Active: '+counts.active+' · Expired: '+counts.expired+' · Other active: '+counts.other_active),filter,list,revoke,other,prune,action('Refresh',()=>load()));
   if(after)body.append(action('First page',()=>load()));

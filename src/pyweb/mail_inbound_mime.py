@@ -71,3 +71,33 @@ def publish_attachments(message,storage,*,prefix,**options):
 
 def message_summary(message,**options):
     return {"subject":header_values(message,"Subject"),"from":addresses(message,"From"),"to":addresses(message,"To"),"attachments":attachment_manifest(message,**options)}
+
+def html_body(message,*,maximum=1048576):
+    if type(maximum) is not int or not 1<=maximum<=33554432:raise ValueError("Invalid body budget")
+    part=message.get_body(preferencelist=("html",))
+    if part is None:return None
+    value=part.get_content()
+    if not isinstance(value,str) or len(value.encode())>maximum:raise ValueError("Body exceeds budget")
+    return value
+
+def unique_header(message,name):
+    values=header_values(message,name)
+    if len(values)>1:raise ValueError("Duplicate header")
+    return values[0] if values else None
+
+def attachment_by_name(message,name,**options):
+    name=attachment_name(name)
+    rows=tuple(a for a in attachments(message,**options) if a.filename==name)
+    if len(rows)>1:raise ValueError("Duplicate attachment name")
+    return rows[0] if rows else None
+
+def require_attachment(message,name,**options):
+    value=attachment_by_name(message,name,**options)
+    if value is None:raise LookupError("Attachment missing")
+    return value
+
+def attachment_verify(message,name,digest,**options):
+    import hmac,re
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):raise ValueError("Invalid digest")
+    value=require_attachment(message,name,**options)
+    return hmac.compare_digest(hashlib.sha256(value.data).hexdigest(),digest)

@@ -41,5 +41,17 @@ class CircuitHttp:
         return self.request("PUT",path,**options)
     def delete(self,path,**options):
         return self.request("DELETE",path,**options)
+    def patch(self,path,**options):
+        return self.request("PATCH",path,**options)
+    def head(self,path,**options):
+        return self.request("HEAD",path,**options)
+    def options(self,path,**options):
+        return self.request("OPTIONS",path,**options)
+    def with_failure_statuses(self,statuses):
+        return CircuitHttp(self.client,self.breaker,statuses=statuses)
+    def request_checked(self,method,path,**options):
+        response=self.request(method,path,**options)
+        response.raise_for_status()
+        return response
     def permits(self):
         return self.breaker.permits() is True

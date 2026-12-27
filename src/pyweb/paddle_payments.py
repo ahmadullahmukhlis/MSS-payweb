@@ -51,7 +51,7 @@ class Payments:
         conditions=[PaddlePayment.customer==customer]
         if after is not None:conditions.append(PaddlePayment.id>_id(after,'txn'))
         if status is not None:
-            if status not in ('draft','ready','billed','paid','completed','canceled','past_due'):raise ValueError('Invalid payment status')
+            if not isinstance(status,str) or status not in ('draft','ready','billed','paid','completed','canceled','past_due'):raise ValueError('Invalid payment status')
             conditions.append(PaddlePayment.status==status)
         if currency is not None:
             import re

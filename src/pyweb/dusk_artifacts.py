@@ -22,7 +22,12 @@ def capture_failure(browser,directory,*,label="browser",screenshot=False):
             if screenshot:page.screenshot(path=str(root/(name+".png")),full_page=False,timeout=5000)
         except Exception:pass
         raise
-    finally:page.remove_listener("console",collect)
+    finally:
+        import sys
+        active_error=sys.exc_info()[0] is not None
+        try:page.remove_listener("console",collect)
+        except Exception:
+            if not active_error:raise
 
 def artifact_root(directory):
     root=Path(directory).resolve(strict=True)

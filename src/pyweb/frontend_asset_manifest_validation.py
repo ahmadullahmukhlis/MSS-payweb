@@ -1,4 +1,3 @@
-from pathlib import PurePosixPath
 from itertools import islice
 
 def validate_manifest(manifest,entries,*,maximum=10000,max_edges=100000):
@@ -8,7 +7,7 @@ def validate_manifest(manifest,entries,*,maximum=10000,max_edges=100000):
     def name_ok(name):
         return isinstance(name,str) and 1<=len(name)<=4096 and name.isprintable() and bool(name.strip())
     def asset(path):
-        if not name_ok(path) or any(c in path for c in "\\?#:") or path.startswith("/") or ".." in PurePosixPath(path).parts:raise ValueError("Invalid asset path")
+        if not name_ok(path) or any(c in path for c in "\\?#:") or path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):raise ValueError("Invalid asset path")
         return path
     pending=list(islice(entries,maximum+1))
     if len(pending)>maximum or any(not name_ok(n) for n in pending):raise ValueError("Invalid entry inventory")
