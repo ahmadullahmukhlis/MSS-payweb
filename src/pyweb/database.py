@@ -218,6 +218,72 @@ class Model(DeclarativeBase):
         from .model_lifecycle import update_or_create
         return update_or_create(cls,session,match,values,allowed=allowed)
 
+    @staticmethod
+    def _require_async_transaction(session):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+
+    @classmethod
+    async def first_or_new_async(cls,session,match,defaults=None,*,allowed):
+        cls._require_async_transaction(session)
+        from .model_lifecycle import first_or_new
+        return await session.run_sync(lambda sync: first_or_new(cls,sync,match,defaults,allowed=allowed))
+
+    @classmethod
+    async def first_or_create_async(cls,session,match,defaults=None,*,allowed):
+        cls._require_async_transaction(session)
+        from .model_lifecycle import first_or_create
+        return await session.run_sync(lambda sync: first_or_create(cls,sync,match,defaults,allowed=allowed))
+
+    @classmethod
+    async def update_or_create_async(cls,session,match,values,*,allowed):
+        cls._require_async_transaction(session)
+        from .model_lifecycle import update_or_create
+        return await session.run_sync(lambda sync: update_or_create(cls,sync,match,values,allowed=allowed))
+
+    async def fresh_async(self,session):
+        self._require_async_transaction(session)
+        from .model_lifecycle import fresh
+        return await session.run_sync(lambda sync: fresh(self,sync))
+
+    async def expire_fields_async(self,session,*names):
+        self._require_async_transaction(session)
+        from .model_lifecycle import expire_fields
+        return await session.run_sync(lambda sync: expire_fields(self,sync,names))
+
+    async def fill_and_save_async(self,session,values,*,allowed):
+        self._require_async_transaction(session)
+        from .model_lifecycle import _active
+        _active(self,session.sync_session)
+        self.fill(values,allowed=allowed)
+        await session.flush()
+        return self
+
+    async def save_if_unchanged_async(self,session,expected,values,*,allowed):
+        self._require_async_transaction(session)
+        from .model_lifecycle import _active
+        _active(self,session.sync_session)
+        if not self.fill_if_unchanged(expected,values,allowed=allowed):
+            return False
+        await session.flush()
+        return True
+
+    async def replicate_async(self,session,*,allowed,overrides=None):
+        self._require_async_transaction(session)
+        from .model_lifecycle import _active
+        _active(self,session.sync_session)
+        return await session.run_sync(lambda sync: self.replicate(allowed=allowed,overrides=overrides))
+
+    @classmethod
+    async def find_many_async(cls,session,identities):
+        return await cls.async_query(session).find_many(identities)
+
+    @classmethod
+    async def find_or_fail_async(cls,session,identity):
+        return await cls.async_query(session).find_or_fail(identity)
+
+
 class SoftDeletes:
     deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
     def restore(self,session): self.deleted_at=None; session.flush()
