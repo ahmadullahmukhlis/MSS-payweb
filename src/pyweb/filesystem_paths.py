@@ -173,8 +173,9 @@ def path_at_depth(values,depth):
     return tuple(v for v in path_inventory(values) if relative_depth(v)==depth)
 
 def path_select_names(values,names):
-    if not isinstance(names,(tuple,list)) or any(not isinstance(n,str) or len(_path(n).parts)!=1 for n in names): raise ValueError('Invalid filenames')
-    return tuple(v for v in path_inventory(values) if filename(v) in names)
+    if not isinstance(names,(tuple,list)) or len(names)>1000 or any(not isinstance(n,str) or len(_path(n).parts)!=1 for n in names): raise ValueError('Invalid filenames')
+    selected={filename(n) for n in names}
+    return tuple(v for v in path_inventory(values) if filename(v) in selected)
 
 def path_inventory_diff(before,after):
     a,b=set(path_inventory(before)),set(path_inventory(after))
