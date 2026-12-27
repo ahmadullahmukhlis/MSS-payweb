@@ -83,3 +83,29 @@ async def run_correlated_async(callback,*args,correlation_id=None,**kwargs):
         result=callback(*args,**kwargs)
         return await result if isawaitable(result) else result
 
+def correlation_outbound_headers(headers=None):
+    from collections.abc import Mapping
+    if headers is not None and (not isinstance(headers,Mapping) or len(headers)>1000):raise ValueError("Invalid headers")
+    result={k:v for k,v in (headers or {}).items() if k.lower()!="x-request-id"}
+    value=current_request_id()
+    if value is not None:result["X-Request-ID"]=validate_request_id(value)
+    return result
+
+def correlation_response(response):
+    response.headers["X-Request-ID"]=require_request_id()
+    return response
+
+def correlation_log_fields():
+    value=current_request_id()
+    return {} if value is None else {"request_id":validate_request_id(value)}
+
+def correlation_child_scope():
+    return correlation_scope(require_request_id())
+
+def correlation_callback(callback):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected callback")
+    value=require_request_id()
+    def wrapped(*args,**kwargs):
+        with correlation_scope(value):return sync_call(callback,*args,**kwargs)
+    return wrapped

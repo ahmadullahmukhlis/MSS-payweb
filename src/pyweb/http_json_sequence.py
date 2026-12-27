@@ -139,3 +139,30 @@ def sequence_dependency(limits=SequenceLimits()):
     async def dependency(request: Request):
         return await sequence_request(request, limits)
     return dependency
+
+def decode_sequence(raw,limits=SequenceLimits()):
+    if not isinstance(raw,bytes):raise TypeError("Expected bytes")
+    return tuple(sequence_records((raw,),limits))
+
+def validated_sequence(values,validator,limits=SequenceLimits()):
+    from .orm_tools import sync_call
+    if not callable(validator):raise TypeError("Expected validator")
+    rows=decode_sequence(encode_sequence(values,limits),limits)
+    for row in rows:
+        if sync_call(validator,row) is not True:raise ValueError("Sequence record rejected")
+    return rows
+
+def validated_sequence_response(values,validator,limits=SequenceLimits()):
+    return sequence_response(validated_sequence(values,validator,limits),limits)
+
+async def validated_sequence_request(request,validator,limits=SequenceLimits()):
+    from .orm_tools import sync_call
+    if not callable(validator):raise TypeError("Expected validator")
+    rows=await sequence_request(request,limits)
+    if any(sync_call(validator,row) is not True for row in rows):raise HTTPException(422,"Sequence record rejected")
+    return rows
+
+def validated_sequence_dependency(validator,limits=SequenceLimits()):
+    async def dependency(request:Request):
+        return await validated_sequence_request(request,validator,limits)
+    return dependency

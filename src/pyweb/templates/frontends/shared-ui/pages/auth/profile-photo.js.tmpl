@@ -2,6 +2,7 @@ import {el,action} from '../../core/dom.js';
 import {requestHeaders,unwrapResponse} from '../../core/interceptors/http-interceptors.js';
 import '../../components/reference-controls.js';
 export function profilePhoto(getToken){
+ if(typeof getToken!=='function')throw Error('Session resolver required');
  const host=el('section');host.className='mss-profile-photo-settings';
  const title=el('h3','Profile photo'),preview=el('img'),status=el('p');status.setAttribute('role','status');
  preview.alt='Current profile photo';preview.width=96;preview.height=96;preview.hidden=true;
@@ -11,22 +12,22 @@ export function profilePhoto(getToken){
  function clear(){if(url)URL.revokeObjectURL(url);url=null;preview.removeAttribute('src');preview.hidden=true;}
  function controls(){remove.disabled=busy||!ready||!etag;refresh.disabled=busy;cropper.inert=busy||!ready;host.setAttribute('aria-busy',String(busy));}
  async function load(){
-  const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
+  const token=getToken();const generation=++epoch;controller?.abort();controller=new AbortController();const signal=controller.signal;
   ready=false;controls();
   try{
    const response=await call('GET','/status',undefined,{},signal);
    const result=await unwrapResponse(response);
-   if(generation!==epoch||!host.isConnected)return;
+   if(generation!==epoch||!host.isConnected||getToken()!==token)return;
    const tag=response.headers.get('ETag');
-   if(typeof result.present!=='boolean'||(result.present&&!validTag(tag))||!Number.isSafeInteger(result.max_bytes)||result.max_bytes<1)throw Error('Invalid profile photo status');
+   if(!result||typeof result!=='object'||Array.isArray(result)||typeof result.present!=='boolean'||(result.present&&!validTag(tag))||!Number.isSafeInteger(result.max_bytes)||result.max_bytes<1)throw Error('Invalid profile photo status');
    let blob=null;
    if(result.present){
     const image=await call('GET','',undefined,{'If-Match':tag},signal);
     if(!image.ok)await unwrapResponse(image);
     if(image.headers.get('ETag')!==tag||image.headers.get('Content-Type')?.split(';')[0]!=='image/png')throw Error('Profile photo changed; refresh to retry');
-    blob=await image.blob();
+    blob=await image.blob();if(!blob.size||blob.size>result.max_bytes)throw Error('Invalid profile photo size');
    }
-   if(generation!==epoch||!host.isConnected)return;
+   if(generation!==epoch||!host.isConnected||getToken()!==token)return;
    clear();etag=result.present?tag:null;maxBytes=result.max_bytes;
    if(blob){url=URL.createObjectURL(blob);preview.src=url;preview.hidden=false;}
    ready=true;status.textContent=result.present?'Profile photo saved':'No profile photo';

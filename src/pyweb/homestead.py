@@ -60,3 +60,23 @@ def run(directory, action, *, runner=subprocess.run, timeout=None):
     if result.returncode!=0:
         raise subprocess.CalledProcessError(result.returncode,["vagrant",action])
     return result.returncode
+
+
+def vm_review(vm,directory):
+    import hashlib
+    if not isinstance(vm,VM):raise TypeError("Expected VM")
+    root=Path(directory).resolve(strict=True)
+    if not root.is_dir():raise NotADirectoryError(root)
+    path=root/"Vagrantfile"
+    expected=vm.render().encode("utf-8")
+    digest=hashlib.sha256(expected).hexdigest()
+    if path.is_symlink():raise ValueError("Symlinked configuration")
+    if not path.exists():return {"state":"missing","expected_sha256":digest,"actual_sha256":None}
+    if not path.is_file():raise ValueError("Invalid configuration")
+    with path.open("rb") as stream:actual=stream.read(1048577)
+    if len(actual)>1048576:raise ValueError("Configuration exceeds review budget")
+    return {"state":"matching" if actual==expected else "changed","expected_sha256":digest,"actual_sha256":hashlib.sha256(actual).hexdigest()}
+
+def run_reviewed(vm,directory,action,**options):
+    if vm_review(vm,directory)["state"]!="matching":raise ValueError("VM configuration differs from review")
+    return run(directory,action,**options)

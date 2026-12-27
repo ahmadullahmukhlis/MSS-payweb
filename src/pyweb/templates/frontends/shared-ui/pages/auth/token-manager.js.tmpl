@@ -5,6 +5,7 @@ import {recentConfirmation} from '../../core/services/recent-confirmation.js';
 import {request} from '../../core/services/http.js';
 
 export function tokenManager(getToken,report){
+ if(typeof getToken!=='function'||typeof report!=='function')throw Error('Token manager callbacks required');
  const box=el('section');box.className='mss-settings-card';box.append(el('h2','API tokens'));
  const content=el('section');box.append(content,tokenLifecyclePanel(getToken));
  const confirmation=recentConfirmation(getToken);
@@ -12,13 +13,15 @@ export function tokenManager(getToken,report){
  const call=async(method,path='',data)=>{
   const token=getToken(),headers=confirmation.headers(data,token);
   if(method==='DELETE'&&String(token).startsWith('csrf:'))headers.set('X-CSRF-Token',token.slice(5));
-  return unwrapResponse(await fetch('/api/account/personal-tokens'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));
+  if(!token)throw Error('Session required');
+  const result=await unwrapResponse(await fetch('/api/account/personal-tokens'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',redirect:'error'}));
+  if(getToken()!==token||!box.isConnected)throw Error('Session changed');return result;
  };
  async function guarded(operation,onDone){
-  if(busy)return;busy=true;
+  if(busy)return;busy=true;const credential=getToken();
   try{await onDone(await operation());}
   catch(error){
-   if(error.status===403&&error.code==='password_confirmation_required'&&box.isConnected){confirmation.clear();await prompt(operation,onDone);}
+   if(error.status===403&&error.code==='password_confirmation_required'&&box.isConnected&&getToken()===credential){confirmation.clear();await prompt(operation,onDone);}
    else if(box.isConnected)report(error.message);
   }finally{busy=false;}
  }
@@ -31,7 +34,7 @@ export function tokenManager(getToken,report){
  }
  function reveal(result){
   if(!box.isConnected)return;
-  if(typeof result?.token!=='string')throw Error('Invalid token response');
+  if(typeof result?.token!=='string'||!result.token)throw Error('Invalid token response');
   const secret=el('textarea');secret.readOnly=true;secret.value=result.token;secret.setAttribute('aria-label','New API token');
   content.replaceChildren(el('h3','Copy your API token'),el('p','This secret will not be displayed again.'),secret,action('Copy token',async()=>{try{await navigator.clipboard.writeText(secret.value);}catch{secret.select();}}),action('Done',()=>{secret.value='';load();}));
  }

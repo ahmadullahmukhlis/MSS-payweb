@@ -35,13 +35,14 @@ class Tools:
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid result budget")
         self.max_bytes=max_bytes
 
-    async def inventory(self,*,max_pages=20,max_tools=1000,timeout=20):
+    async def inventory(self,*,max_pages=20,max_tools=1000,timeout=None):
         """Read paginated tool definitions, publishing nothing until validated."""
         import asyncio
+        timeout=self.call_timeout if timeout is None else timeout
         if (type(max_pages) is not int or not 1<=max_pages<=100
                 or type(max_tools) is not int or not 1<=max_tools<=10000
                 or type(timeout) not in (int,float) or not math.isfinite(timeout)
-                or not 0<timeout<=120):
+                or not 0<timeout<=self.call_timeout):
             raise ValueError("Invalid inventory limits")
         items=[]
         seen_names=set()
@@ -79,7 +80,7 @@ class Tools:
                 seen_cursors.add(cursor)
         raise ValueError("Inventory page budget exceeded")
 
-    async def verified_inventory(self,*,required=None,max_pages=20,max_tools=1000,timeout=20):
+    async def verified_inventory(self,*,required=None,max_pages=20,max_tools=1000,timeout=None):
         """Require selected advertised tools before enabling a workflow."""
         from collections.abc import Mapping
         if required is None:
@@ -144,6 +145,30 @@ class Tools:
         if any(f not in data for f in fields):raise ValueError("Missing structured result field")
         projected={f:data[f] for f in fields}
         return json.loads(canonical_cache_bytes(projected,maximum=self.max_bytes))
+
+    async def require_input_fields(self,name,fields):
+        if not isinstance(name,str) or name not in self.allowed:raise PermissionError("Tool not allowed")
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(f,str) or not f or len(f)>128 for f in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid input field selection")
+        rows=await self.verified_inventory(required=[name])
+        schema=rows[0]["inputSchema"]
+        properties=schema.get("properties")
+        if not isinstance(properties,dict) or not set(fields)<=properties.keys():
+            raise ValueError("MCP input contract mismatch")
+        return {f:properties[f] for f in fields}
+
+    def capacity_report(self):
+        return {"pending":self._pending,"max_pending":self._max_pending,
+                "available_admissions":max(0,self._max_pending-self._pending),
+                "max_argument_bytes":self.max_arguments,"max_result_bytes":self.max_bytes,
+                "call_timeout":self.call_timeout,"allowed_tools":tuple(sorted(self.allowed))}
+
+    def require_admission_capacity(self,count=1):
+        if type(count) is not int or not 1<=count<=self._max_pending:
+            raise ValueError("Invalid admission count")
+        if count>self._max_pending-self._pending:
+            raise OverflowError("Tool admission capacity unavailable")
+        return self.capacity_report()
 
     @property
     def pending(self):

@@ -82,3 +82,41 @@ class CompressedJsonCache:
             encoded[key]=raw
         for key,raw in encoded.items():self.cache.put(key,raw,ttl)
         return {"count":len(encoded),"encoded_bytes":size}
+
+    def has(self,key):
+        encoded=self.cache.get(key)
+        if encoded is None:return False
+        self.decode(encoded)
+        return True
+
+    def get_many(self,keys,*,maximum_total=16777216):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=1024 for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+        if type(maximum_total) is not int or not 1<=maximum_total<=67108864:raise ValueError("Invalid budget")
+        rows={};total=0
+        for key in keys:
+            encoded=self.cache.get(key)
+            if encoded is not None:
+                if not isinstance(encoded,str):raise ValueError("Invalid compressed cache entry")
+                total+=len(encoded)
+                if total>maximum_total:raise ValueError("Batch exceeds budget")
+                rows[key]=self.decode(encoded)
+        return rows
+
+    def forget_many(self,keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=1024 for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid keys")
+        return {key:self.forget(key) for key in keys}
+
+    def inspect(self,key):
+        encoded=self.cache.get(key)
+        if encoded is None:return None
+        value=self.decode(encoded)
+        return {"mode":encoded.split(":",2)[1],"encoded_bytes":len(encoded),"decoded_bytes":len(document_bytes(value,maximum=self.max_bytes))}
+
+    def remember(self,key,loader,*,ttl=60):
+        from .orm_tools import sync_call
+        if not callable(loader) or type(ttl) is not int or not 1<=ttl<=2592000:raise ValueError("Invalid loader policy")
+        encoded=self.cache.get(key)
+        if encoded is not None:return self.decode(encoded)
+        value=sync_call(loader)
+        self.put(key,value,ttl)
+        return value

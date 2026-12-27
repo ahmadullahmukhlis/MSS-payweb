@@ -293,6 +293,14 @@ class Model(DeclarativeBase):
         cls._require_async_transaction(session)
         return await session.run_sync(lambda sync:cls.compare_and_update(sync,identity,expected,values,allowed=allowed))
 
+    def to_resource_dict(self,*,fields,relations=None):
+        """Serialize explicit mapped fields and already-loaded relations without implicit SQL.
+
+        Relations map direct names to nested field/relations specifications.
+        """
+        from .model_serialization import resource_dict
+        return resource_dict(self,fields=fields,relations=relations)
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
@@ -459,7 +467,19 @@ class Query:
     def only_trashed(self):
         if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
         return self.with_trashed().filter(self.model.deleted_at.is_not(None))
-    def with_related(self,*names): return self._new(self.statement.options(*(selectinload(getattr(self.model,n)) for n in names)))
+    def with_related(self,*names):
+        """Eager load validated nested paths, excluding soft-deleted targets."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
+
+    def with_related_trashed(self,*names):
+        """Explicitly include soft-deleted related records, not deleted parents."""
+        from .relationships import related_loader
+        if not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
+        return self._new(self.statement.options(*(related_loader(self.model,name,include_deleted=True) for name in names)))
     def where_has(self,name,*criteria,include_deleted=False):
         from .relationships import related_predicate
         return self.filter(related_predicate(self.model,name,criteria,include_deleted=include_deleted))
@@ -475,6 +495,37 @@ class Query:
     def where_not_null(self,column):
         if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
         return self.filter(getattr(self.model,column).is_not(None))
+    def where_any_related(self,*names,include_deleted=False):
+        from sqlalchemy import or_
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(or_(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names)))
+
+    def where_all_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def where_no_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(*(~related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def related_exists(self,name,*criteria,include_deleted=False):
+        return bool(self.where_has(name,*criteria,include_deleted=include_deleted).exists())
+
+    def where_has_mapped(self,criteria,*,include_deleted=False,match_all=True):
+        from collections.abc import Mapping
+        from sqlalchemy import and_,or_
+        from .relationships import related_predicate
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16 or type(match_all) is not bool:
+            raise ValueError("Invalid relationship criteria")
+        expressions=[]
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:raise ValueError("Invalid relationship predicates")
+            expressions.append(related_predicate(self.model,name,conditions,include_deleted=include_deleted))
+        return self.filter((and_ if match_all else or_)(*expressions))
+
     def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
         from .relation_stats import count_predicate
         return self.filter(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
@@ -489,6 +540,18 @@ class Query:
     def limit(self,n):
         if type(n) is not int or not 0<=n<2**63: raise ValueError('Invalid limit')
         return self._new(self.statement.limit(n))
+    def select_only(self,*names):
+        from sqlalchemy.orm import load_only
+        from .orm_tools import column
+        hidden=set(getattr(self.model,"__hidden__",())) | {"password_hash","digest","secret"}
+        if not 1<=len(names)<=64 or any(not isinstance(n,str) or n in hidden for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid visible projection")
+        return self._new(self.statement.options(load_only(*(column(self.model,n) for n in names),raiseload=True)))
+
+    def without_lazy_relationships(self):
+        from sqlalchemy.orm import raiseload
+        return self._new(self.statement.options(raiseload("*")))
+
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
         stmt=self._select()

@@ -17,12 +17,12 @@ export function validateAcceptedTeam(team){
 }
 export function invitationView(token,user,getToken,onAccepted,onCancel){
  if(typeof token!=='string'||!(/^[A-Za-z0-9_-]{43}$/).test(token))throw Error('Invalid invitation token');
- if(!user||typeof user.email!=='string'||!user.email||typeof getToken!=='function'||typeof onAccepted!=='function'||typeof onCancel!=='function')throw Error('Invalid invitation context');
+ if(!user||typeof user.email!=='string'||!user.email||user.email.length>254||typeof getToken!=='function'||typeof onAccepted!=='function'||typeof onCancel!=='function')throw Error('Invalid invitation context');
  const host=el('section');host.className='mss-settings-card mss-team-invitation';
- const status=el('p');status.setAttribute('role','status');
+ const status=el('p');status.setAttribute('role','status');status.setAttribute('aria-atomic','true');status.setAttribute('aria-atomic','true');
  let busy=false;
  const initial=getToken();
- const cancel=action('Discard invitation',()=>{if(!busy){token='';onCancel();}});
+ const cancel=action('Discard invitation',()=>{if(!busy){token='';cancel.disabled=true;accept.disabled=true;onCancel();}});
  const accept=action('Accept team invitation',async()=>{
   if(busy||!host.isConnected||!token)return;
   if(!initial||getToken()!==initial){status.textContent='Your account changed. Reopen the invitation.';return;}
@@ -31,8 +31,8 @@ export function invitationView(token,user,getToken,onAccepted,onCancel){
    const result=validateAcceptedTeam(await request('/teams/accept',{token},initial));
    if(!host.isConnected||getToken()!==initial)return;
    token='';onAccepted(result);
-  }catch(error){if(host.isConnected)status.textContent=error.status===400?'Invitation invalid or expired, or issued to another email address.':error.message;}
-  finally{busy=false;accept.disabled=false;cancel.disabled=false;host.setAttribute('aria-busy','false');}
+  }catch(error){if(host.isConnected&&getToken()===initial)status.textContent=error.status===400?'Invitation invalid or expired, or issued to another email address.':error.message;}
+  finally{busy=false;accept.disabled=!token;cancel.disabled=!token;host.setAttribute('aria-busy','false');}
  });
  host.append(el('h1','Team invitation'),el('p','Signed in as '+user.email+'. Confirm that you want to join the team associated with this invitation.'),accept,cancel,status);
  return host;
