@@ -62,6 +62,46 @@ class DeferredQueue:
         with self._lock:
             self._callbacks.clear()
             self._closed=True
+    def contains(self, name):
+        with self._lock:
+            return name in self._callbacks
+
+    def remaining_capacity(self):
+        with self._lock:
+            return 0 if self._closed else self.maximum - len(self._callbacks)
+
+    def replace(self, name, callback, *, timeout=10):
+        if not inspect.iscoroutinefunction(callback):
+            raise ValueError("Expected async callback")
+        timeout = deferred_timeout(timeout)
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Deferred queue closed")
+            if name not in self._callbacks:
+                raise KeyError(name)
+            self._callbacks[name] = (callback, timeout)
+        return name
+
+    def cancel_many(self, names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or any(not isinstance(name, str) for name in names):
+            raise ValueError("Invalid callback selection")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Deferred queue closed")
+            removed = tuple(name for name in dict.fromkeys(names) if name in self._callbacks)
+            for name in removed:
+                del self._callbacks[name]
+            return removed
+
+    def move_to_end(self, name):
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Deferred queue closed")
+            if name not in self._callbacks:
+                raise KeyError(name)
+            self._callbacks[name] = self._callbacks.pop(name)
+        return name
+
     async def run(self,*,total_timeout=None):
         budget=None if total_timeout is None else deferred_timeout(total_timeout)
         with self._lock:
