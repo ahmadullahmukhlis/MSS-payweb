@@ -340,3 +340,47 @@ class Authorization:
             "user_ids": page,
             "next_cursor": page[-1] if len(ids) > limit else None,
         }
+
+    def preview_role_permission_change(self, role, permissions):
+        """Report grant changes and effective access impact without mutating data.
+
+        Counts are advisory: concurrent changes can invalidate a preview.
+        """
+        from sqlalchemy import func, exists
+        from sqlalchemy.orm import aliased
+        role = _name(role)
+        if not isinstance(permissions, (list, tuple)) or len(permissions) > 100:
+            raise ValueError("Invalid permission selection")
+        selected = tuple(map(_name, permissions))
+        if len(set(selected)) != len(selected):
+            raise ValueError("Duplicate permission")
+        with self.db.transaction() as session:
+            if session.get(Role, role) is None:
+                raise ValueError("Unknown role")
+            if selected:
+                known = set(session.scalars(select(Permission.name).where(Permission.name.in_(selected))))
+                if known != set(selected):
+                    raise ValueError("Unknown permission")
+            current = set(session.scalars(select(RoleGrant.permission).where(RoleGrant.role == role)))
+            added = set(selected) - current
+            removed = current - set(selected)
+            member_count = session.scalar(select(func.count()).select_from(UserRole).where(UserRole.role == role))
+            alternative = aliased(UserRole)
+            grant = aliased(RoleGrant)
+            def count_affected(permission):
+                other_grant = exists(
+                    select(1).select_from(alternative)
+                    .join(grant, grant.role == alternative.role)
+                    .where(alternative.user_id == UserRole.user_id,
+                           alternative.role != role, grant.permission == permission)
+                    .correlate(UserRole)
+                )
+                return session.scalar(select(func.count()).select_from(UserRole)
+                                      .where(UserRole.role == role, ~other_grant))
+            return {
+                "role": role,
+                "member_count": member_count,
+                "added": {p: count_affected(p) for p in sorted(added)},
+                "removed": {p: count_affected(p) for p in sorted(removed)},
+                "unchanged": tuple(sorted(current & set(selected))),
+            }
