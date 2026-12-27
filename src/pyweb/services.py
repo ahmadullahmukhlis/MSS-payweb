@@ -404,6 +404,23 @@ class Cache:
             return value
 
 
+    def compare_and_delete_many(self, expected):
+        """Remove all selected live entries only when every expected value matches."""
+        if not isinstance(expected, dict) or not 1 <= len(expected) <= 500 or any(
+                not isinstance(key, str) or not key for key in expected):
+            raise ValueError("Invalid cache selection")
+        with self._lock:
+            now = time.monotonic()
+            for key, value in expected.items():
+                entry = self._data.get(key)
+                if entry is None or entry[1] <= now or type(entry[0]) is not type(value) or entry[0] != value:
+                    return False
+            for key in expected:
+                del self._data[key]
+            return True
+
+
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
