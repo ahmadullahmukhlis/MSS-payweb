@@ -16,6 +16,8 @@ export function validatePreferenceSnapshot(value){
  return {version:value.version,preferences,effective,channels:names(value.channels,100),topics:names(value.topics,100)};
 }
 export function preferenceChanges(snapshot,channels,topics){
+ if(!channels||typeof channels!=='object'||Array.isArray(channels))throw Error('Invalid channel changes');
+ if(!topics||typeof topics!=='object'||Array.isArray(topics))throw Error('Invalid topic changes');
  const patch={channels:Object.create(null),topics:Object.create(null)};
  for(const [name,value] of Object.entries(channels)){
   if(!snapshot.channels.includes(name)||typeof value!=='boolean')throw Error('Invalid channel change');
@@ -30,8 +32,11 @@ export function preferenceChanges(snapshot,channels,topics){
 export function validatePreferencePreview(value,snapshot){
  if(!value||value.before!==snapshot.version||typeof value.after!=='string'||!versionPattern.test(value.after))throw Error('Preferences changed. Reload before saving.');
  const changes=value.changes;
- if(!changes||typeof changes!=='object')throw Error('Invalid preference preview');
- return {before:value.before,after:value.after,changes:Object.fromEntries(['enabled','disabled','muted','unmuted'].map(key=>[key,names(changes[key],100)])),effective:document(value.effective)};
+ if(!changes||typeof changes!=='object'||Array.isArray(changes))throw Error('Invalid preference preview');
+ const normalized=Object.fromEntries(['enabled','disabled','muted','unmuted'].map(key=>[key,names(changes[key],100)]));
+ if(normalized.enabled.some(name=>normalized.disabled.includes(name)))throw Error('Conflicting channel changes');
+ if(normalized.muted.some(name=>normalized.unmuted.includes(name)))throw Error('Conflicting topic changes');
+ return {before:value.before,after:value.after,changes:normalized,effective:document(value.effective)};
 }
 export function notificationPreferencesPanel(getToken){
  const host=el('section'),status=el('p'),body=el('div');
