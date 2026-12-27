@@ -382,6 +382,31 @@ class SigningKeyRing:
         return value["data"]
 
 
+class PurposeRestrictedSigner:
+    """Expose a fixed set of application signing purposes."""
+    def __init__(self,signer,purposes):
+        if not isinstance(signer,Signer):
+            raise TypeError("Expected Signer")
+        if not isinstance(purposes,(list,tuple)) or not 1<=len(purposes)<=64:
+            raise ValueError("Invalid purpose selection")
+        if any(not isinstance(p,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}",p) for p in purposes) or len(set(purposes))!=len(purposes):
+            raise ValueError("Invalid purpose selection")
+        self._signer=signer
+        self._purposes=frozenset(purposes)
+
+    def _check(self,purpose):
+        if not isinstance(purpose,str) or purpose not in self._purposes:
+            raise PermissionError("Signing purpose denied")
+
+    def sign_for(self,purpose,value,*,ttl=300):
+        self._check(purpose)
+        return self._signer.sign_for(purpose,value,ttl=ttl)
+
+    def verify_for(self,purpose,token):
+        self._check(purpose)
+        return self._signer.verify_for(purpose,token)
+
+
 class BrowserSession(Model):
     __tablename__='browser_sessions'
     digest:Mapped[str]=mapped_column(String(64),primary_key=True)
