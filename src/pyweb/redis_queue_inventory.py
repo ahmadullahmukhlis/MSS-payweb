@@ -75,6 +75,9 @@ def queue_inventory(queue,*,state="pending",offset=0,limit=50):
 def authorized_inventory(queue,actor,authorize,**options):
     if not isinstance(queue,RedisQueue):raise TypeError('Expected RedisQueue')
     if options.get('state','pending') not in ('pending','running','terminal'):raise ValueError('Invalid inventory state')
+    if set(options)-{'state','offset','limit'}:raise ValueError('Invalid inventory options')
+    _integer(options.get('offset',0),0,100000)
+    _integer(options.get('limit',50),1,100)
     if actor is None or not callable(authorize) or sync_call(authorize,actor,queue.keys[0],options.get("state","pending")) is not True:
         raise PermissionError("Queue inventory denied")
     return queue_inventory(queue,**options)
