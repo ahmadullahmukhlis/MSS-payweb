@@ -16,6 +16,9 @@ class NodeRenderer:
         self.timeout=timeout
 
     def __call__(self,page):
+        import os
+        if os.name == 'posix':
+            return render_node_bounded(self,page)
         data=json.dumps(page,ensure_ascii=True,allow_nan=False).encode()
         if len(data)>1048576:raise ValueError('SSR input too large')
         result=subprocess.run([self.node,str(self.script)],input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
