@@ -114,6 +114,22 @@ class PersistentVectorIndex(VectorIndex):
             rows=list(s.scalars(select(VectorRecord.key).where(VectorRecord.collection==self.collection,VectorRecord.key>after).order_by(VectorRecord.key).limit(limit+1)))
         return {"keys":tuple(rows[:limit]),"next_cursor":rows[limit-1] if len(rows)>limit else None}
 
+    def export_page(self,*,after="",limit=100,max_bytes=1048576):
+        if type(max_bytes) is not int or not 2<=max_bytes<=1048576:raise ValueError("Invalid export budget")
+        if type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid export limit")
+        page=self.keys_page(after=after,limit=limit)
+        rows=self.records(list(page["keys"]))
+        result=[];used=2;cursor=after
+        for key in page["keys"]:
+            row=rows[key]
+            if row is None:raise RuntimeError("Collection changed during export")
+            cost=len(json.dumps(row,ensure_ascii=False,allow_nan=False).encode("utf-8"))+bool(result)
+            if used+cost>max_bytes:
+                if not result:raise ValueError("Record exceeds export budget")
+                return {"records":result,"next_cursor":cursor}
+            used+=cost;result.append(row);cursor=key
+        return {"records":result,"next_cursor":page["next_cursor"]}
+
     def remove_many(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid record selection")
