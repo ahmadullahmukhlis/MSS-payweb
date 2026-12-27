@@ -6,7 +6,7 @@ Review digests bind inputs, not historical revisions or operator identity.
 """
 from typing import Literal
 from fastapi import APIRouter,Depends,HTTPException,Query,Response
-from pydantic import BaseModel,ConfigDict,Field,field_validator
+from pydantic import BaseModel,ConfigDict,Field,field_validator,model_validator
 from typing import Annotated
 from .horizon_redis_reports import _registry,HEADERS
 from .redis_queue_inventory import queue_inventory
@@ -56,6 +56,12 @@ class TransitionRow(Strict):
     expected_attempt:int=Field(ge=0,le=100)
     delay:int=Field(default=0,ge=0,le=365*86400)
 
+    @model_validator(mode='after')
+    def check_action(self):
+        if self.action=='cancel' and self.delay:raise ValueError('Cancellation has no delay')
+        if self.action=='retry' and not self.expected_attempt:raise ValueError('Retry requires an attempt')
+        return self
+
 
 class TransitionPlan(Strict):
     changes:list[TransitionRow]=Field(min_length=1,max_length=100)
@@ -79,7 +85,7 @@ def redis_review_router(queues,current_user,authorize):
     def run(name,user,checks,response,callback):
         response.headers.update(HEADERS)
         try:
-            if user is None or name not in registry:raise PermissionError()
+            if user is None or not 1<=len(name)<=100 or name not in registry:raise PermissionError()
             for action,identity in checks:
                 if sync_call(authorize,user,action,name,identity) is not True:raise PermissionError()
             return callback(registry[name])
@@ -110,6 +116,7 @@ def redis_review_router(queues,current_user,authorize):
 
     @router.post("/{name}/schedule/apply")
     def schedule_apply(name:str,data:ScheduleApply,response:Response,user=Depends(current_user)):
+        if data.confirmed is not True:raise HTTPException(403,'Confirmation required',headers=HEADERS)
         rows=[ScheduleChange(**r.model_dump()) for r in data.changes]
         return require_applied(run(name,user,[("schedule-apply",r.id) for r in rows],response,
             lambda q:apply_schedule(q,rows,digest=data.digest,confirmed=data.confirmed)))
@@ -121,6 +128,7 @@ def redis_review_router(queues,current_user,authorize):
 
     @router.post("/{name}/transitions/apply")
     def transition_apply(name:str,data:TransitionApply,response:Response,user=Depends(current_user)):
+        if data.confirmed is not True:raise HTTPException(403,'Confirmation required',headers=HEADERS)
         rows=[JobTransition(**r.model_dump()) for r in data.changes]
         return require_applied(run(name,user,[(r.action,r.id) for r in rows],response,
             lambda q:apply_transitions(q,rows,digest=data.digest,confirmed=data.confirmed)))
