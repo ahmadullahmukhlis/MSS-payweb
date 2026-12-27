@@ -630,13 +630,15 @@ class Events:
 
     def dispatch_until(self,event,payload=None):
         """Stop at the first non-None result."""
-        for fn in tuple(self._listeners.get(event,())):
-            result=fn(payload)
+        from .orm_tools import sync_call
+        for fn in self.listeners(event):
+            result=sync_call(fn,payload)
             if result is not None:return result
         return None
 
     def dispatch(self,event,payload=None):
-        return [fn(payload) for fn in tuple(self._listeners.get(event,()))]
+        from .orm_tools import sync_call
+        return [sync_call(fn,payload) for fn in self.listeners(event)]
     def listen_if_missing(self,event,listener):
         if any(fn is listener for fn in self._listeners.get(event,())): return False
         self.listen(event,listener)
