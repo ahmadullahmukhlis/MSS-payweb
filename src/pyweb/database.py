@@ -216,6 +216,27 @@ class Query:
         if type(n) is not int or not 0<=n<2**63: raise ValueError('Invalid limit')
         return self._new(self.statement.limit(n))
     def get(self): return list(self.session.scalars(self._select()).unique())
+
+    def collect(self, *, maximum=10000):
+        """Materialize a bounded, identity-aware Eloquent collection."""
+        from .eloquent import EloquentModel
+        from .eloquent_collection import EloquentCollection
+        if not issubclass(self.model, EloquentModel):
+            raise TypeError("Model must inherit EloquentModel")
+        return EloquentCollection(self.bounded_get(maximum), model=self.model, maximum=maximum)
+
+    def collection_page(self, page=1, per_page=20):
+        """Keep normal pagination metadata while wrapping model rows."""
+        from .eloquent_collection import EloquentCollection
+        result = self.page(page=page, per_page=per_page)
+        return {**result, "data": EloquentCollection(result["data"], model=self.model)}
+
+    def collection_chunks(self, size=100):
+        """Stream chunks as model collections without changing chunks()."""
+        from .eloquent_collection import EloquentCollection
+        for rows in self.chunks(size):
+            yield EloquentCollection(rows, model=self.model)
+
     def first(self):
         stmt=self._select()
         limit=stmt._limit_clause
