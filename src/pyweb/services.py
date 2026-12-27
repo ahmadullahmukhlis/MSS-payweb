@@ -421,6 +421,28 @@ class Cache:
 
 
 
+    def expiry_snapshot(self, keys):
+        """Inspect selected entries at one monotonic instant without modifying cache."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500 or any(
+                not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid key selection")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key in keys:
+                entry = self._data.get(key)
+                if entry is None:
+                    result[key] = {"state": "missing", "ttl": None}
+                elif entry[1] <= now:
+                    result[key] = {"state": "expired", "ttl": 0}
+                elif entry[1] == float("inf"):
+                    result[key] = {"state": "persistent", "ttl": None}
+                else:
+                    result[key] = {"state": "active", "ttl": entry[1] - now}
+            return result
+
+
+
 class RedisCache:
     def __init__(self,url,prefix='pyweb:'):
         import redis
