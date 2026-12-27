@@ -199,6 +199,62 @@ class Model(DeclarativeBase):
             raise ValueError("Unknown relationship")
         return name not in state.unloaded
 
+    def loaded_relations(self):
+        state=inspect(self)
+        return tuple(k for k in state.mapper.relationships.keys() if k not in state.unloaded)
+
+    def unloaded_relations(self):
+        state=inspect(self)
+        return tuple(k for k in state.mapper.relationships.keys() if k in state.unloaded)
+
+    def get_loaded_relation(self,name):
+        if not self.relation_is_loaded(name):
+            raise ValueError("Relationship is not loaded")
+        return inspect(self).attrs[name].loaded_value
+
+    def require_loaded_relations(self,*names):
+        if not names or len(names)>16:raise ValueError("Invalid relationship selection")
+        for name in names:self.get_loaded_relation(name)
+        return self
+
+    @classmethod
+    def relation_target(cls,name):
+        mapper=inspect(cls)
+        if not isinstance(name,str) or name not in mapper.relationships:raise ValueError("Unknown relationship")
+        return mapper.relationships[name].mapper.class_
+
+    @classmethod
+    def relation_is_collection(cls,name):
+        cls.relation_target(name)
+        return bool(inspect(cls).relationships[name].uselist)
+
+    def load_relations(self,session,*names):
+        from .model_lifecycle import _active
+        from .relationships import related_loader
+        _active(self,session)
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        options=[related_loader(type(self),name) for name in names]
+        query=type(self).query(session).where_key(self.identity()[0] if len(self.identity())==1 else self.identity())
+        session.flush()
+        row=query._new(query.statement.options(*options).execution_options(populate_existing=True)).first()
+        if row is None:raise LookupError("Model is outside active scope")
+        return row
+
+    def load_missing_relations(self,session,*names):
+        from .model_lifecycle import _active
+        _active(self,session)
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        missing=[name for name in names if not self.relation_is_loaded(name)]
+        return self.load_relations(session,*missing) if missing else self
+
+    async def load_relations_async(self,session,*names):
+        self._require_async_transaction(session)
+        return await session.run_sync(lambda sync:self.load_relations(sync,*names))
+
+    async def load_missing_relations_async(self,session,*names):
+        self._require_async_transaction(session)
+        return await session.run_sync(lambda sync:self.load_missing_relations(sync,*names))
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
