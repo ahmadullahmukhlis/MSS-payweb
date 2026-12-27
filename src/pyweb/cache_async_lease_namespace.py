@@ -72,3 +72,22 @@ class NamespacedLeases:
         return {"held":tuple(n for n,v in rows.items() if v["held"]),
                 "available":tuple(n for n,v in rows.items() if not v["held"]),
                 "remaining":{n:v["remaining"] for n,v in rows.items()}}
+
+    async def wait(self,name,**options):
+        rows=await self.wait_many([name],**options)
+        return None if rows is None else rows[name]
+
+    async def renew(self,name,token,*,ttl=60):
+        rows=await self.renew_many({name:token},ttl=ttl)
+        return None if rows is None else rows[name]
+
+    async def release(self,name,token):
+        return await self.release_many({name:token})
+
+    async def inspect(self,name):
+        return (await self.inspect_many([name]))[name]
+
+    @asynccontextmanager
+    async def hold(self,name,**options):
+        async with self.scope([name],**options) as rows:
+            yield rows[name]
