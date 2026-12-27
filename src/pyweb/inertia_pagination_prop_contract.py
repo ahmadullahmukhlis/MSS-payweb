@@ -4,10 +4,10 @@ def page_payload(items,*,page,per_page,total):
     if not isinstance(items,list) or len(items)>per_page or len(items)>max(0,total-(page-1)*per_page):raise ValueError("Invalid page items")
     last=max(1,(total+per_page-1)//per_page)
     if page>last:raise ValueError("Page out of range")
-    return {"data":items,"current_page":page,"per_page":per_page,"total":total,"last_page":last}
+    return {"data":list(items),"current_page":page,"per_page":per_page,"total":total,"last_page":last}
 
 def validate_payload(payload):
-    if not isinstance(payload,dict):raise ValueError("Invalid payload")
+    if not isinstance(payload,dict) or not {"data","current_page","per_page","total","last_page"}<=payload.keys() or type(payload["last_page"]) is not int:raise ValueError("Invalid payload")
     row=page_payload(payload["data"],page=payload["current_page"],per_page=payload["per_page"],total=payload["total"])
     if row["last_page"]!=payload["last_page"]:raise ValueError("Inconsistent last page")
     return row
@@ -40,7 +40,8 @@ def navigation_payload(payload):
 def map_items(payload,transform):
     if not callable(transform):raise TypeError("Transform required")
     row=validate_payload(payload)
-    return page_payload([transform(item) for item in row["data"]],page=row["current_page"],per_page=row["per_page"],total=row["total"])
+    from .orm_tools import sync_call
+    return page_payload([sync_call(transform,item) for item in row["data"]],page=row["current_page"],per_page=row["per_page"],total=row["total"])
 
 def require_full_page(payload):
     row=validate_payload(payload)

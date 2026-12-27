@@ -4,12 +4,26 @@ import json
 from pathlib import Path
 from parity_acceptance import validate, evidence_issues
 
+def normalize_runs(export):
+    """Accept a list or a complete GitHub REST workflow-runs response."""
+    if isinstance(export,dict):
+        total=export.get("total_count")
+        rows=export.get("workflow_runs")
+        if type(total) is not int or not isinstance(rows,list) or total!=len(rows):
+            raise ValueError("Incomplete or invalid workflow export")
+        export=rows
+    if not isinstance(export,list) or len(export)>10000:
+        raise ValueError("Expected bounded workflow run inventory")
+    return export
+
+
 def audit(ledger, repository, runs, *, workflow_paths=()):
     if not isinstance(workflow_paths,(tuple,list)) or len(workflow_paths)>100 or any(not isinstance(p,str) or not p.startswith(".github/workflows/") or "/" in p.removeprefix(".github/workflows/") or not p.endswith((".yml",".yaml")) for p in workflow_paths):
         raise ValueError("Invalid workflow allowlist")
     approved=frozenset(workflow_paths)
     validate(ledger)
     issues=evidence_issues(ledger,repository)
+    runs=normalize_runs(runs)
     if not isinstance(runs,list) or len(runs)>10000:
         raise ValueError("Expected bounded workflow run inventory")
     indexed={}

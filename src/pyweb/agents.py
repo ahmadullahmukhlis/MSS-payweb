@@ -178,6 +178,27 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(vector=value)).rowcount==1
 
+    def insert_if_absent(self,key,vector,text):
+        """Insert without replacing existing evidence, including concurrent inserts."""
+        from sqlalchemy.exc import IntegrityError
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        encoded=json.dumps(self.normalize(vector),allow_nan=False)
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,key)) is not None:
+                    return False
+                s.add(VectorRecord(collection=self.collection,key=key,vector=encoded,text=text))
+                s.flush()
+            return True
+        except IntegrityError:
+            # Only treat an actual existing record as a duplicate.
+            if self.contains(key):
+                return False
+            raise
+
     def replace_if_text(self,key,expected_text,vector,text):
         """Update both content and embedding only if the expected content is current."""
         from sqlalchemy import update

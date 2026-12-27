@@ -93,6 +93,27 @@ def progress_by_group(ledger):
     return result
 
 
+def load_inventory(path):
+    """Read a bounded, unambiguous JSON ledger."""
+    with Path(path).open("rb") as stream:
+        raw=stream.read(4*1024*1024+1)
+    if len(raw)>4*1024*1024:
+        raise ValueError("Acceptance inventory exceeds byte budget")
+    def unique_pairs(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError("Duplicate acceptance JSON field")
+            result[key]=value
+        return result
+    def reject_constant(value):
+        raise ValueError("Invalid JSON constant")
+    try:
+        return validate(json.loads(raw.decode("utf-8"),object_pairs_hook=unique_pairs,parse_constant=reject_constant))
+    except (UnicodeError,RecursionError) as exc:
+        raise ValueError("Invalid acceptance JSON") from exc
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory",type=Path,default=Path(__file__).resolve().parents[1]/"docs/PARITY-ACCEPTANCE.json")
@@ -106,12 +127,15 @@ def main(argv=None):
     parser.add_argument("--require-complete",action="store_true")
     args=parser.parse_args(argv)
     try:
-        ledger=json.loads(args.inventory.read_text(encoding="utf-8"))
+        ledger=load_inventory(args.inventory)
         filters=dict(group=args.group, kind=args.kind, statuses=args.status, ids=args.id)
         result=summary(ledger, **filters)
         if args.progress_by_group:
             selected = select_items(ledger, **filters)
             result["group_progress"] = progress_by_group({**ledger, "items": selected})
+        if args.require_complete:
+            baseline=summary(ledger,group=args.group,kind=args.kind,ids=args.id)
+            result["completion_gate"]={"criteria":baseline["criteria"],"remaining_acceptance":baseline["remaining_acceptance"]}
         if args.list:
             result["items"]=select_items(ledger, **filters)
         if args.repository:
@@ -119,6 +143,6 @@ def main(argv=None):
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result,indent=2))
-    return int(bool(result.get("evidence_issues")) or (args.require_complete and result["remaining_acceptance"]!=0))
+    return int(bool(result.get("evidence_issues")) or (args.require_complete and result["completion_gate"]["remaining_acceptance"]!=0))
 
 if __name__=="__main__":raise SystemExit(main())

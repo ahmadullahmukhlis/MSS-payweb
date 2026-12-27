@@ -301,6 +301,29 @@ class Model(DeclarativeBase):
         from .model_serialization import resource_dict
         return resource_dict(self,fields=fields,relations=relations)
 
+    def discard_changes(self,session,*names):
+        """Discard unflushed changes to selected mapped columns."""
+        from .model_lifecycle import _active,_selected_columns
+        _active(self,session)
+        fields=list(_selected_columns(self,names)) if names else list(self.changed_fields())
+        if fields:session.expire(self,fields)
+        return self
+
+    async def discard_changes_async(self,session,*names):
+        self._require_async_transaction(session)
+        return await session.run_sync(lambda sync:self.discard_changes(sync,*names))
+
+    def relation_history(self,name):
+        """Inspect relationship changes without triggering a lazy load."""
+        if not self.relation_is_loaded(name):
+            raise ValueError("Relationship is not loaded")
+        history=inspect(self).attrs[name].history
+        return {"added":tuple(history.added),"deleted":tuple(history.deleted),"unchanged":tuple(history.unchanged)}
+
+    def relation_is_dirty(self,name):
+        history=self.relation_history(name)
+        return bool(history["added"] or history["deleted"])
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
@@ -551,6 +574,30 @@ class Query:
     def without_lazy_relationships(self):
         from sqlalchemy.orm import raiseload
         return self._new(self.statement.options(raiseload("*")))
+
+    def lock_for_update(self,*,nowait=False,skip_locked=False):
+        """Request an exclusive row lock on a supported transaction backend."""
+        return self._row_lock(read=False,nowait=nowait,skip_locked=skip_locked)
+
+    def shared_lock(self,*,nowait=False,skip_locked=False):
+        return self._row_lock(read=True,nowait=nowait,skip_locked=skip_locked)
+
+    def _row_lock(self,*,read,nowait,skip_locked):
+        if type(nowait) is not bool or type(skip_locked) is not bool or (nowait and skip_locked):
+            raise ValueError("Invalid lock options")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        if self.session.get_bind(mapper=self.model).dialect.name != "postgresql":
+            raise NotImplementedError("Row locking currently supported on PostgreSQL only")
+        return self._new(self.statement.with_for_update(read=read,nowait=nowait,skip_locked=skip_locked))
+
+    def populate_existing(self):
+        """Refresh selected identity-map instances from the query result."""
+        return self._new(self.statement.execution_options(populate_existing=True))
+
+    def without_autoflush(self):
+        """Execute this query without automatically flushing pending changes."""
+        return self._new(self.statement.execution_options(autoflush=False))
 
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
@@ -835,6 +882,44 @@ class Query:
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
         return bulk_update(self,values,allowed=allowed)
+    def increment(self,name,amount=1,*,allowed):
+        """Adjust a numeric mapped column atomically; bulk hooks are bypassed."""
+        from decimal import Decimal
+        from math import isfinite
+        from sqlalchemy import Integer,Numeric,Float,update
+        from .orm_tools import column
+        from .model_lifecycle import _allowed_fields
+        from .query_extensions import _mutation_predicate
+        if not self.session.in_transaction():raise RuntimeError("Active transaction required")
+        if type(amount) not in (int,float,Decimal) or not isfinite(amount):raise ValueError("Invalid adjustment")
+        attr=column(self.model,name)
+        if name not in _allowed_fields(allowed) or name in set(self.model.primary_key_names())|{"deleted_at"}:
+            raise ValueError("Protected adjustment field")
+        if not isinstance(attr.property.columns[0].type,(Integer,Numeric,Float)):
+            raise ValueError("Expected numeric column")
+        condition=_mutation_predicate(self)
+        result=self.session.execute(update(self.model).where(condition,attr.is_not(None)).values({name:attr+amount}).execution_options(synchronize_session=False))
+        self.session.expire_all()
+        return result.rowcount
+
+    def decrement(self,name,amount=1,*,allowed):
+        from decimal import Decimal
+        if type(amount) not in (int,float,Decimal):raise ValueError("Invalid adjustment")
+        return self.increment(name,-amount,allowed=allowed)
+
+    def bulk_restore(self):
+        """Restore at most 500 scoped soft-deleted rows without model hooks."""
+        from sqlalchemy import update
+        from .query_extensions import _mutation_predicate
+        if not issubclass(self.model,SoftDeletes):
+            raise ValueError("Soft-deletable model required")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        condition=_mutation_predicate(self.only_trashed())
+        result=self.session.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+        self.session.expire_all()
+        return result.rowcount
+
     def bulk_delete(self,*,force=False):
         from .query_extensions import bulk_delete
         return bulk_delete(self,force=force)

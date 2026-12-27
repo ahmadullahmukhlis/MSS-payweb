@@ -149,6 +149,17 @@ class PersonalTokens:
             rows=s.scalars(select(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.expires>now,PersonalToken.expires<=now+within).order_by(PersonalToken.expires,PersonalToken.id).limit(limit))
             return tuple({"id":row.id,"name":row.name,"expires":row.expires,"remaining":row.expires-now} for row in rows)
 
+    def rename(self,user,identity,name):
+        uid=_owner(user)
+        if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):
+            raise ValueError("Invalid token ID")
+        if not isinstance(name,str) or not 1<=len(name)<=80 or not name.strip() or any(ord(c)<32 or ord(c)==127 for c in name):
+            raise ValueError("Invalid token name")
+        if sync_call(self.authorize,user,"rename",frozenset()) is not True:
+            raise PermissionError("Rename denied")
+        with self.db.transaction() as s:
+            return s.execute(update(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id==identity).values(name=name)).rowcount==1
+
     def inventory(self,user):
         from sqlalchemy import func,case
         uid=_owner(user)

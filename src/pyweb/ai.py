@@ -269,6 +269,31 @@ class VectorIndex:
             raise KeyError(key)
         return [hit for hit in self.search(row["vector"],limit+1,min_score=min_score) if hit["id"]!=key][:limit]
 
+    def insert_if_absent(self,key,vector,text):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        if key in self.items:return False
+        self.items[key]=(normalized,text)
+        return True
+
+    def replace_if_text(self,key,expected_text,vector,text):
+        if type(self) is not VectorIndex:
+            raise TypeError("Local index operation requires VectorIndex")
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if any(not isinstance(v,str) or len(v.encode("utf-8"))>65536 for v in (expected_text,text)):
+            raise ValueError("Invalid record text")
+        normalized=self.normalize(vector)
+        row=self.items.get(key)
+        if row is None or row[1]!=expected_text:return False
+        self.items[key]=(normalized,text)
+        return True
+
     def local_clone(self):
         if type(self) is not VectorIndex:
             raise TypeError("Local index operation requires VectorIndex")
@@ -385,6 +410,16 @@ class RAG:
         if not callable(replace):
             raise TypeError("Index does not support conditional refresh")
         return replace(key,expected_text,self.provider.embed(new_text),new_text)
+
+    def reference_status(self,keys):
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid reference selection")
+        return {key:bool(self.index.contains(key)) for key in keys}
+
+    def require_references(self,keys):
+        status=self.reference_status(keys)
+        if not all(status.values()):raise LookupError("Required reference unavailable")
+        return tuple(status)
 
     def retrieve_selected(self,question,keys,*,limit=5,min_score=None):
         """Search only references selected by the trusted application."""
