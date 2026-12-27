@@ -56,7 +56,10 @@ class EloquentCollection(Collection):
     def _keys(self, keys):
         from sqlalchemy import inspect
         if self.model is None:
-            return tuple(islice(keys, 100001))
+            result = tuple(islice(keys, 100001))
+            if len(result) > 100000:
+                raise ValueError("Identity budget exceeded")
+            return result
         width = len(inspect(self.model).primary_key)
         result = tuple(islice(keys, 100001))
         if len(result) > 100000:
@@ -335,3 +338,65 @@ class EloquentCollection(Collection):
         for row in self:
             groups.setdefault(self._loaded(row, field), []).append(row)
         return {key: self._new(rows) for key, rows in groups.items()}
+
+    def visible_attributes(self, fields):
+        """Limit output to selected public fields without exposing hidden values."""
+        return self.only_attributes(fields)
+
+    def hidden_attributes(self, fields):
+        """Exclude fields from output without mutating shared model visibility."""
+        return self.except_attributes(fields)
+
+    def unique(self, key=None):
+        if key is None:
+            return self.unique_models()
+        seen = set()
+        rows = []
+        for row in self:
+            value = sync_call(key, row) if callable(key) else self._loaded(row, key)
+            if value not in seen:
+                seen.add(value)
+                rows.append(row)
+        return self._new(rows)
+
+    def diff(self, items, *, key=None):
+        if key is None:
+            return self.diff_models(items)
+        other = self._other(items)
+        select = key if callable(key) else lambda row: self._loaded(row, key)
+        values = {sync_call(select, row) for row in other}
+        return self.filter(lambda row: sync_call(select, row) not in values)
+
+    def intersect(self, items, *, key=None):
+        if key is None:
+            return self.intersect_models(items)
+        other = self._other(items)
+        select = key if callable(key) else lambda row: self._loaded(row, key)
+        values = {sync_call(select, row) for row in other}
+        return self.filter(lambda row: sync_call(select, row) in values)
+
+    def merge(self, items):
+        return self.merge_models(items)
+
+    def contains(self, value):
+        if callable(value):
+            return any(sync_call(value, row) for row in self)
+        if self.model is not None and isinstance(value, self.model):
+            return self.contains_model(value)
+        return self.contains_key(value)
+
+    def slice(self, offset, length=None):
+        if type(offset) is not int or (length is not None and (type(length) is not int or length < 0)):
+            raise ValueError("Invalid slice")
+        start = max(0, len(self) + offset) if offset < 0 else offset
+        return self._new(self._items[start:] if length is None else self._items[start:start + length])
+
+    def take_last(self, n):
+        if type(n) is not int or n < 0:
+            raise ValueError("Invalid count")
+        return self._new(self._items[-n:] if n else ())
+
+    def skip_last(self, n):
+        if type(n) is not int or n < 0:
+            raise ValueError("Invalid count")
+        return self._new(self._items[:-n] if n else self._items)
