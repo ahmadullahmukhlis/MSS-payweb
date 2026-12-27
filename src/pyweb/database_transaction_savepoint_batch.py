@@ -102,9 +102,11 @@ def process_selected_batch(session,items,indices,handler,*,limit=100):
 
 def retry_authorized_batch(session,items,results,handler,*,actor,authorize,limit=100):
     from .orm_tools import sync_call
-    plan=batch_rejected_plan(items,results)
-    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,i,item) is not True for i,item in plan): raise PermissionError("Retry denied")
-    return retry_rejected_batch(session,items,results,handler,limit=limit)
+    from copy import deepcopy
+    plan=deepcopy(batch_rejected_plan(items,results))
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,i,deepcopy(item)) is not True for i,item in plan): raise PermissionError("Retry denied")
+    rows=process_batch(session,[item for _,item in plan],handler,limit=limit)
+    return [{"index":plan[row["index"]][0],"accepted":row["accepted"]} for row in validate_results(rows)]
 
 def process_ratio_batch(session,items,handler,minimum,*,limit=100):
     if not session.in_transaction(): raise RuntimeError("Active transaction required")
