@@ -197,6 +197,25 @@ class AsyncQuery:
         if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid column selection")
         return self.where_any(*(column(self.model,n).is_(None) for n in names))
 
+    def where_not_null_all(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid column selection")
+        return self.where(*(column(self.model,n).is_not(None) for n in names))
+
+    def where_not_null_any(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid column selection")
+        return self.where_any(*(column(self.model,n).is_not(None) for n in names))
+
+    def where_true(self,name):
+        return self.where(column(self.model,name).is_(True))
+
+    def where_false(self,name):
+        return self.where(column(self.model,name).is_(False))
+
+    def where_distinct_from(self,name,value):
+        return self.where(column(self.model,name).is_distinct_from(value))
+
     def reorder(self,name,*,descending=False):
         return self._new(self.statement.order_by(None)).order(name,descending=descending)
 
