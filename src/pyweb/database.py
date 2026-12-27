@@ -420,6 +420,23 @@ class SoftDeletes:
         await session.flush()
 
 class Timestamps:
+    def touch(self,session,*,at=None):
+        """Persist an explicit UTC update timestamp on an attached model."""
+        from .model_lifecycle import _active
+        _active(self,session)
+        if not session.in_transaction():raise RuntimeError("Active transaction required")
+        at=datetime.now(timezone.utc) if at is None else at
+        if not isinstance(at,datetime) or at.utcoffset() is None:raise ValueError("Expected timezone-aware datetime")
+        self.updated_at=at.astimezone(timezone.utc)
+        session.flush()
+        return self
+
+    async def touch_async(self,session,*,at=None):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        return await session.run_sync(lambda sync:self.touch(sync,at=at))
+
     created_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc))
     updated_at:Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda:datetime.now(timezone.utc),onupdate=lambda:datetime.now(timezone.utc))
 
