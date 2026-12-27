@@ -73,6 +73,18 @@ class AsyncQuery:
         rows=result.unique().all()
         if len(rows)>maximum:raise ValueError("Row budget exceeded")
         return rows
+    def select_only(self,*names):
+        """Load only explicitly visible model fields; forbid deferred lazy SQL."""
+        from sqlalchemy.orm import load_only
+        if not 1<=len(names)<=64 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid projection")
+        return self._new(self.statement.options(load_only(*(self._visible_column(name) for name in names),raiseload=True)))
+
+    def without_lazy_relationships(self):
+        """Reject implicit relationship loads unless explicitly eager loaded."""
+        from sqlalchemy.orm import raiseload
+        return self._new(self.statement.options(raiseload("*")))
+
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
     async def find(self,identity):
