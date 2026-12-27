@@ -226,6 +226,28 @@ class Agent:
         if _size(encoded)>self.max_tool_bytes:raise ValueError("Tool output budget exceeded")
         return json.loads(encoded)
 
+    def schema_fingerprint(self,names):
+        import hashlib
+        selected=self.require_typed_tools(names)
+        schemas=self.selected_schemas(selected)
+        encoded=json.dumps(schemas,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf-8")
+        if len(encoded)>self.max_context_bytes:raise ValueError("Schema budget exceeded")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def require_schema_fingerprint(self,names,expected):
+        import hmac
+        if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):raise ValueError("Invalid fingerprint")
+        actual=self.schema_fingerprint(names)
+        if not hmac.compare_digest(actual,expected):raise PermissionError("Tool schema changed")
+        return actual
+
+    def require_catalog_headroom(self,minimum):
+        if type(minimum) is not int or not 0<=minimum<=self.max_context_bytes:
+            raise ValueError("Invalid catalog headroom requirement")
+        available=self.catalog_headroom()
+        if available<minimum:raise ValueError("Insufficient agent context headroom")
+        return available
+
     def capability_report(self):
         sizes=self.schema_sizes()
         return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}

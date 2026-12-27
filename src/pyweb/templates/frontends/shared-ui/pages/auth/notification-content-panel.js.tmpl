@@ -5,11 +5,12 @@ const id=value=>typeof value==='string'&&value.length>=1&&value.length<=128&&!/[
 const topic=value=>typeof value==='string'&&/^[A-Za-z0-9_.:-]{1,80}$/.test(value);
 const timestamp=value=>Number.isSafeInteger(value)&&value>=0&&value<=253402300799;
 function metadata(row,state='all'){
- if(!row||!id(row.notification_id)||!topic(row.topic)||!timestamp(row.created)||(row.read_at!==null&&(!timestamp(row.read_at)||row.read_at<row.created))||(state==='read'&&row.read_at===null)||(state==='unread'&&row.read_at!==null))throw Error('Invalid notification metadata');
+ if(!row||typeof row!=='object'||Array.isArray(row)||!id(row.notification_id)||!topic(row.topic)||!timestamp(row.created)||(row.read_at!==null&&(!timestamp(row.read_at)||row.read_at<row.created))||(state==='read'&&row.read_at===null)||(state==='unread'&&row.read_at!==null))throw Error('Invalid notification metadata');
  return {notification_id:row.notification_id,topic:row.topic,created:row.created,read_at:row.read_at};
 }
-export function validateContentPage(value,state){
- if(!value||!Array.isArray(value.data)||value.data.length>50)throw Error('Invalid notification page');
+export function validateContentPage(value,state='all'){
+ if(!['all','read','unread'].includes(state))throw Error('Invalid notification state');
+ if(!value||typeof value!=='object'||Array.isArray(value)||!Array.isArray(value.data)||value.data.length>50)throw Error('Invalid notification page');
  const data=value.data.map(row=>metadata(row,state));
  if(new Set(data.map(row=>row.notification_id)).size!==data.length||(value.next!==null&&(!id(value.next)||value.next!==data.at(-1)?.notification_id)))throw Error('Invalid notification cursor');
  return {data,next:value.next};
@@ -30,7 +31,7 @@ export function validateContentDetail(value,expected){
  return {...row,text};
 }
 export function validateContentCounts(value){
- if(!value||!['total','read','unread'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0)||value.total!==value.read+value.unread)throw Error('Invalid notification counts');
+ if(!value||typeof value!=='object'||Array.isArray(value)||!['total','read','unread'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0)||value.total!==value.read+value.unread)throw Error('Invalid notification counts');
  return {total:value.total,read:value.read,unread:value.unread};
 }
 export function validateContentBatch(value,ids){
@@ -38,6 +39,7 @@ export function validateContentBatch(value,ids){
  return value.data.map((row,index)=>validateContentDetail(row,ids[index]));
 }
 export function notificationContentPanel(getToken){
+ if(typeof getToken!=='function')throw Error('Session resolver required');
  const host=el('section'),status=el('p'),body=el('div');host.className='mss-settings-card';status.setAttribute('role','status');host.append(el('h3','Notifications'),status,body);
  let epoch=0,controller=null,state='all',after='',selectedTopic='',busy=false;
  const live=(n,token)=>n===epoch&&host.isConnected&&getToken()===token;

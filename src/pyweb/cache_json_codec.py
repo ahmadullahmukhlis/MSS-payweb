@@ -4,6 +4,8 @@ class JsonCacheCodec:
         if type(maximum) is not int or maximum<1: raise ValueError("Invalid limit")
         self.maximum=maximum
     def encode(self,value):
+        from .http_json_body_strict import validate_decoded_json
+        validate_decoded_json(value)
         data=json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode()
         if len(data)>self.maximum: raise ValueError("Cache value too large")
         return data
@@ -167,9 +169,11 @@ def cache_document_upgrade(data,target,migrations,*,maximum=65536):
     return encode_versioned_document(value,target,maximum=maximum)
 
 def cache_array_append(data,values,*,maximum=65536):
+    from collections.abc import Mapping
     from itertools import islice
-    if isinstance(values,(str,bytes,dict)): raise ValueError("Expected array values")
-    values=tuple(islice(values,1001))
+    if isinstance(values,(str,bytes,Mapping)): raise ValueError("Expected array values")
+    try: values=tuple(islice(iter(values),1001))
+    except TypeError: raise ValueError("Expected array values") from None
     if len(values)>1000: raise ValueError("Array append exceeds budget")
     return canonical_cache_bytes([*cache_array(data,maximum=maximum),*values],maximum=maximum)
 

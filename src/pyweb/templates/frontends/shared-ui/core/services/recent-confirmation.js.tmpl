@@ -19,7 +19,7 @@ export function recentConfirmation(getToken){
   clear();
   const token=getToken(),epoch=generation;
   if(!validCredential(token))throw Error('Authentication required');
-  if(!values||typeof values.password!=='string'||!values.password||values.password.length>1024)throw Error('Current password required');
+  if(!values||typeof values!=='object'||Array.isArray(values)||!Object.hasOwn(values,'password')||typeof values.password!=='string'||!values.password||values.password.length>1024)throw Error('Current password required');
   if(values.otp&&values.recovery_code)throw Error('Choose an authenticator or recovery code');
   if(values.otp&&(typeof values.otp!=='string'||!(/^[0-9]{6}$/).test(values.otp)))throw Error('Enter a valid authenticator code');
   if(values.recovery_code&&(typeof values.recovery_code!=='string'||!(/^[a-f0-9]{32}$/).test(values.recovery_code)))throw Error('Enter a valid recovery code');
@@ -28,7 +28,7 @@ export function recentConfirmation(getToken){
   try{
    const result=await unwrapResponse(await fetch('/api/account/password/confirm',{method:'POST',headers:requestHeaders(data,token),body:JSON.stringify(data),credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal}));
    if(epoch!==generation||getToken()!==token||controller.signal.aborted)throw Error('Confirmation cancelled or account changed');
-   if(!validProof(result?.confirmation_token)||!Number.isInteger(result.expires_in)||result.expires_in<=0||result.expires_in>900)throw Error('Invalid confirmation response');
+   if(!result||typeof result!=='object'||Array.isArray(result)||!validProof(result.confirmation_token)||!Number.isInteger(result.expires_in)||result.expires_in<=0||result.expires_in>900)throw Error('Invalid confirmation response');
    const deadline=started+result.expires_in*1000;
    if(Date.now()>=deadline)throw Error('Confirmation expired');
    proof=result.confirmation_token;credential=token;expires=deadline;
@@ -48,5 +48,5 @@ export function recentConfirmation(getToken){
   }catch(error){if(epoch===generation&&!controller.signal.aborted)clear();throw error;}
   finally{if(statusPending===controller)statusPending=null;}
  }
- return {confirm,clear,headers,status,remaining};
+ return {confirm,clear,headers,status,remaining,get pending(){return pending!==null;},get confirmed(){return remaining()>0;}};
 }

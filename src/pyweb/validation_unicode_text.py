@@ -6,6 +6,8 @@ def text_length(value, *, minimum=0, maximum=4096, normalization="NFC"):
     if normalization not in ("NFC","NFD","NFKC","NFKD"):
         raise ValueError("Invalid normalization")
     if not isinstance(value,str): return False
+    try:value.encode("utf-8")
+    except UnicodeError:return False
     return minimum<=len(unicodedata.normalize(normalization,value))<=maximum
 
 def contains_control(value, *, allow_line_breaks=False):

@@ -1,12 +1,13 @@
 import {el,action} from './dom.js';
 
 export function recordEditor({title='Record',schema,save,onSaved=()=>{},onError=()=>{},isBusy=()=>false}){
- if(typeof save!=='function'||!Array.isArray(schema))throw Error('Invalid record editor configuration');
+ if(typeof save!=='function'||typeof onSaved!=='function'||typeof onError!=='function'||typeof isBusy!=='function'||!Array.isArray(schema))throw Error('Invalid record editor configuration');
  const dialog=el('mss-dialog');dialog.setAttribute('title',title);
  const host=el('div');dialog.append(host);
  let pending=false,revision=0;
  function open(record=null){
   if(pending||isBusy()||!dialog.isConnected)return;
+  if(record!==null&&(!record||typeof record!=='object'||Array.isArray(record)))throw Error('Invalid editor record');
   const editing=record!==null,epoch=++revision;
   const form=el('mss-form');form.schema=schema;form.values=editing?{...record}:{};
   form.setAttribute('submit-label',editing?'Update':'Create');form.setAttribute('hide-reset','');
@@ -14,7 +15,7 @@ export function recordEditor({title='Record',schema,save,onSaved=()=>{},onError=
   const cancel=action('Cancel',()=>{if(!pending)dialog.close();});
   host.replaceChildren(el('h3',editing?'Update '+title.toLowerCase():'Create '+title.toLowerCase()),status,form,cancel);
   form.addEventListener('mss-submit',async event=>{
-   if(pending||isBusy()||epoch!==revision)return;
+   if(pending||isBusy()||epoch!==revision||!dialog.isConnected)return;
    pending=true;form.submitting=true;cancel.disabled=true;status.textContent='';
    const native=dialog.querySelector('dialog');const closeButton=native?.querySelector('.mss-dialog-header button');
    if(closeButton)closeButton.disabled=true;

@@ -70,6 +70,7 @@ class FeatureRollout:
     def evaluate_many(self,feature,subjects,*,basis_points,eligible=True):
         if type(eligible) is not bool:raise ValueError('Invalid rollout eligibility')
         self.buckets(feature,subjects)
+        subjects=tuple(self.buckets(feature,subjects))
         return self.decisions_for(feature,dict.fromkeys(subjects,eligible),basis_points=basis_points)
 
     def cohort_change(self,feature,subjects,old,new):

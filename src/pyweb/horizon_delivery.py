@@ -45,9 +45,11 @@ def alert_code_selection(codes):
     if not isinstance(codes,(tuple,list)) or not codes or len(codes)>len(CODES) or any(c not in CODES for c in codes) or len(set(codes))!=len(codes):raise ValueError('Invalid alert codes')
     return tuple(codes)
 
+from .orm_tools import sync_call
+
 def alert_state_inventory(db,namespace,actor,authorize,*,codes=CODES):
     namespace=alert_namespace(namespace);codes=alert_code_selection(codes)
-    if actor is None or not callable(authorize) or authorize(actor,namespace) is not True:raise PermissionError('Alert namespace denied')
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,namespace) is not True:raise PermissionError('Alert namespace denied')
     with db.transaction() as s:
         rows=s.scalars(select(AlertState).where(AlertState.namespace==namespace,AlertState.code.in_(codes))).all()
         return tuple({'code':r.code,'active':r.active,'observed_at':r.observed_at} for r in sorted(rows,key=lambda v:v.code))
@@ -68,7 +70,7 @@ def alert_state_missing(states,*,codes=CODES):
     return tuple(c for c in alert_code_selection(codes) if c not in known)
 
 def alert_state_staleness(states,*,now,maximum_age):
-    if any(type(v) is not int or v<0 for v in (now,maximum_age)):raise ValueError('Invalid observation budget')
+    if any(type(v) is not int or not 0<=v<2**63 for v in (now,maximum_age)):raise ValueError('Invalid observation budget')
     rows=validate_alert_states(states)
     if any(r['observed_at']>now for r in rows):raise ValueError('Future observation')
     return tuple(r['code'] for r in rows if now-r['observed_at']>maximum_age)

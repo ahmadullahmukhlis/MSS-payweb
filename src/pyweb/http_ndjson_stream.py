@@ -71,3 +71,32 @@ def ndjson_validate_batch(records,validator,**limits):
     if not callable(validator):raise TypeError('Validator required')
     rows=tuple(ndjson_lines(records,**limits))
     return tuple(sync_call(validator,ndjson_decode(row[:-1],max_line=limits.get('max_line',65536))) for row in rows)
+
+def ndjson_bytes(records,**limits):
+    return b"".join(ndjson_lines(records,**limits))
+
+def ndjson_from_bytes(raw,**limits):
+    if type(raw) is not bytes:raise TypeError("Expected bytes")
+    return ndjson_collect((raw,),**limits)
+
+def ndjson_require_records(records,validator,**limits):
+    from .orm_tools import sync_call
+    if not callable(validator):raise TypeError("Expected validator")
+    rows=ndjson_from_bytes(ndjson_bytes(records,**limits),**limits)
+    if any(sync_call(validator,row) is not True for row in rows):raise ValueError("Record rejected")
+    return rows
+
+def ndjson_validated_response(records,validator,**limits):
+    return ndjson_response(ndjson_require_records(records,validator,**limits),**limits)
+
+def ndjson_dependency(validator=None,**limits):
+    from fastapi import Request,HTTPException
+    ndjson_limits(**limits)
+    if validator is not None and not callable(validator):raise TypeError("Expected validator")
+    async def dependency(request:Request):
+        try:
+            rows=await ndjson_request(request,**limits)
+            return rows if validator is None else ndjson_require_records(rows,validator,**limits)
+        except (ValueError,UnicodeError,RecursionError):
+            raise HTTPException(400,"Invalid NDJSON request") from None
+    return dependency
