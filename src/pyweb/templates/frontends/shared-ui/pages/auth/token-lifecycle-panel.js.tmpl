@@ -5,7 +5,7 @@ const base='/api/account/personal-token-lifecycle';
 const validId=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
 const validAbility=value=>typeof value==='string'&&/^[a-z][a-z0-9:_-]{0,79}$/.test(value);
 export function validateTokenPage(page){
- if(!page||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validId(row.id)||typeof row.name!=='string'||!Array.isArray(row.abilities)||row.abilities.some(a=>!validAbility(a))||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||(row.last_used!==null&&!Number.isSafeInteger(row.last_used)))||new Set(page.data.map(row=>row.id)).size!==page.data.length||(page.next_after!==null&&(!validId(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid token inventory');
+ if(!page||typeof page!=='object'||Array.isArray(page)||!Array.isArray(page.data)||page.data.length>100||page.data.some(row=>!row||!validId(row.id)||typeof row.name!=='string'||!row.name.trim()||row.name.length>80||!Array.isArray(row.abilities)||row.abilities.some(a=>!validAbility(a))||new Set(row.abilities).size!==row.abilities.length||typeof row.active!=='boolean'||!Number.isSafeInteger(row.expires)||row.expires<0||row.expires>253402300799||(row.last_used!==null&&(!Number.isSafeInteger(row.last_used)||row.last_used<0||row.last_used>253402300799)))||new Set(page.data.map(row=>row.id)).size!==page.data.length||(page.next_after!==null&&(!validId(page.next_after)||page.next_after!==page.data.at(-1)?.id)))throw Error('Invalid token inventory');
  return page;
 }
 export function tokenLifecyclePanel(getToken){
