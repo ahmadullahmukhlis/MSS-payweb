@@ -2,8 +2,8 @@ import {el,action} from '../core/dom.js';
 const emit=(host,name,detail)=>host.dispatchEvent(new CustomEvent(name,{detail,bubbles:true}));
 class OTPInput extends HTMLElement {
  #value='';get value(){return this.#value;}set value(v){this.#value=String(v??'').replace(/[^0-9]/g,'').slice(0,this.length);if(this.input)this.input.value=this.#value;}
- get length(){return Math.min(10,Math.max(4,Number(this.getAttribute('length'))||6));}
- connectedCallback(){const label=el('label',this.getAttribute('label')||'Verification code');const input=el('input');this.input=input;input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.maxLength=this.length;input.pattern='[0-9]{'+this.length+'}';input.required=this.hasAttribute('required');input.value=this.#value;input.className='mss-otp-input';input.oninput=()=>{this.value=input.value;emit(this,'mss-change',this.value);};label.append(input);this.replaceChildren(label);}
+ get length(){const n=Number(this.getAttribute('length'));return Number.isInteger(n)&&n>=4&&n<=10?n:6;}
+ connectedCallback(){const label=el('label',this.getAttribute('label')||'Verification code');const input=el('input');this.input=input;input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.maxLength=this.length;input.pattern='[0-9]{'+this.length+'}';input.required=this.hasAttribute('required');input.disabled=this.hasAttribute('disabled');input.readOnly=this.hasAttribute('readonly');this.value=this.#value;input.className='mss-otp-input';input.oninput=()=>{this.value=input.value;emit(this,'mss-change',this.value);if(this.value.length===this.length)emit(this,'mss-complete',this.value);};label.append(input);this.replaceChildren(label);}
 }
 class PasswordStrength extends HTMLElement{
  #value='';set value(v){this.#value=String(v??'');if(this.isConnected)this.render();}connectedCallback(){this.render();}
