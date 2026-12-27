@@ -487,6 +487,18 @@ class Query:
         return self.filter(mapped_column(self.model,column).is_(None))
     def filter(self,*expressions): return self._new(self.statement.where(*expressions))
     def with_trashed(self): return self._new(self.statement,include_deleted=True)
+    def count_trashed(self):
+        return self.only_trashed().count()
+
+    def get_trashed(self,*,maximum=1000):
+        return self.only_trashed().bounded_get(maximum)
+
+    def find_trashed(self,identity):
+        return self.only_trashed().where_key(identity).first()
+
+    def trashed_exists(self):
+        return bool(self.only_trashed().exists())
+
     def only_trashed(self):
         if not issubclass(self.model,SoftDeletes): raise ValueError('Model does not use SoftDeletes')
         return self.with_trashed().filter(self.model.deleted_at.is_not(None))
