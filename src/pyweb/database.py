@@ -255,6 +255,44 @@ class Model(DeclarativeBase):
         self._require_async_transaction(session)
         return await session.run_sync(lambda sync:self.load_missing_relations(sync,*names))
 
+    @classmethod
+    def compare_and_update(cls,session,identity,expected,values,*,allowed):
+        """Atomically compare database fields and update a single scoped row.
+
+        This bulk operation bypasses model hooks; the caller owns the transaction.
+        """
+        from .model_lifecycle import _allowed_fields,_fields
+        from .orm_tools import column
+        from sqlalchemy import update
+        if not session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        allowed=_allowed_fields(allowed)
+        _fields(cls,expected,allowed)
+        _fields(cls,values,allowed)
+        if not expected or not values:raise ValueError("Expected comparison and update fields")
+        mapper=inspect(cls)
+        if mapper.persist_selectable is not mapper.local_table:
+            raise ValueError("Expected single-table model")
+        protected=set(cls.primary_key_names()) | {"deleted_at"}
+        if protected.intersection(values):raise ValueError("Protected update fields")
+        query=cls.query(session).where_key(identity)
+        keys=mapper.primary_key
+        from sqlalchemy import tuple_
+        key_expression=keys[0] if len(keys)==1 else tuple_(*keys)
+        scoped=query._select().order_by(None).with_only_columns(*keys,maintain_column_froms=True)
+        condition=key_expression.in_(scoped)
+        checks=[column(cls,name).is_not_distinct_from(value) for name,value in expected.items()]
+        session.flush()
+        result=session.execute(update(cls).where(condition,*checks).values(**values).execution_options(synchronize_session=False))
+        if result.rowcount not in (0,1):raise RuntimeError("Unexpected affected row count")
+        session.expire_all()
+        return result.rowcount==1
+
+    @classmethod
+    async def compare_and_update_async(cls,session,identity,expected,values,*,allowed):
+        cls._require_async_transaction(session)
+        return await session.run_sync(lambda sync:cls.compare_and_update(sync,identity,expected,values,allowed=allowed))
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
