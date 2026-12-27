@@ -22,29 +22,29 @@ def reports_router(queue,current_user,authorize):
 
     @router.get("/fleet/history")
     def fleet(response:Response,workers:list[str]=Query(min_length=1,max_length=100),
-              minutes:int=Query(60,ge=1,le=1440),user=Depends(current_user)):
+              minutes:int=Query(60,ge=1,le=1440),now:int|None=Query(None,ge=0,lt=2**63),user=Depends(current_user)):
         def report():
-            rows=history_batch(queue.db,user,workers,lambda u,w:permit(u,"worker_history",w),minutes=minutes)
+            rows=history_batch(queue.db,user,workers,lambda u,w:permit(u,"worker_history",w),minutes=minutes,now=now)
             return {"workers":rows,"summary":history_fleet_summary(rows)}
         return run(response,report)
 
     @router.get("/admission")
     def admission(response:Response,names:list[str]=Query(min_length=1,max_length=100),
-                  user=Depends(current_user)):
-        return run(response,lambda:job_admission_metrics(queue,user,names,lambda u,n:permit(u,"backlog",n)))
+                  now:int|None=Query(None,ge=0,lt=2**63),user=Depends(current_user)):
+        return run(response,lambda:job_admission_metrics(queue,user,names,lambda u,n:permit(u,"backlog",n),now=now))
 
     @router.get("/workers/{worker}")
-    def worker(worker:str,response:Response,minutes:int=Query(60,ge=1,le=1440),user=Depends(current_user)):
-        return run(response,lambda:worker_history(queue.db,user,worker,lambda u,w:permit(u,"worker_history",w),minutes=minutes))
+    def worker(worker:str,response:Response,minutes:int=Query(60,ge=1,le=1440),now:int|None=Query(None,ge=0,lt=2**63),user=Depends(current_user)):
+        return run(response,lambda:worker_history(queue.db,user,worker,lambda u,w:permit(u,"worker_history",w),minutes=minutes,now=now))
     @router.get("/backlog")
     def backlog(response:Response,names:list[str]=Query(min_length=1,max_length=100),user=Depends(current_user)):
         return run(response,lambda:job_backlog(queue,user,names,lambda u,n:permit(u,"backlog",n)))
     @router.get("/expired-leases")
-    def leases(response:Response,names:list[str]=Query(min_length=1,max_length=100),after:int=Query(0,ge=0,lt=2**63),limit:int=Query(100,ge=1,le=500),user=Depends(current_user)):
-        return run(response,lambda:expired_leases(queue,user,names,lambda u,n:permit(u,"expired_leases",n),after=after,limit=limit))
+    def leases(response:Response,names:list[str]=Query(min_length=1,max_length=100),after:int=Query(0,ge=0,lt=2**63),limit:int=Query(100,ge=1,le=500),now:int|None=Query(None,ge=0,lt=2**63),user=Depends(current_user)):
+        return run(response,lambda:expired_leases(queue,user,names,lambda u,n:permit(u,"expired_leases",n),after=after,limit=limit,now=now))
     @router.get("/due-age")
     def due_age(response:Response,names:list[str]=Query(min_length=1,max_length=100),
-                boundaries:list[int]=Query(default=[30,60,300,900,3600]),user=Depends(current_user)):
+                boundaries:list[int]=Query(default=[30,60,300,900,3600]),now:int|None=Query(None,ge=0,lt=2**63),user=Depends(current_user)):
         return run(response,lambda:due_age_histogram(queue,user,names,
-                   lambda u,n:permit(u,"due_age",n),boundaries=boundaries))
+                   lambda u,n:permit(u,"due_age",n),boundaries=boundaries,now=now))
     return router
