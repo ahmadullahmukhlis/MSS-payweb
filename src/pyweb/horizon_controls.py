@@ -23,10 +23,11 @@ def set_paused(db,actor,identities,paused,authorize):
         if changed!=len(identities):raise RuntimeError("Worker fleet changed")
     return {"workers":sorted(identities),"pause_requested":paused}
 def controls_router(db,current_user,authorize):
-    if not callable(authorize):raise TypeError("Policy required")
+    if not callable(authorize) or not callable(current_user):raise TypeError("Authentication and policy required")
     router=APIRouter(prefix="/horizon")
     @router.post("/workers/desired-state")
     def change(data:Selection,response:Response,user=Depends(current_user)):
+        if user is None:raise HTTPException(401,'Authentication required',headers={'Cache-Control':'no-store'})
         response.headers["Cache-Control"]="no-store"
         try:return set_paused(db,user,data.workers,data.paused,authorize)
         except ValueError:raise HTTPException(422,"Invalid worker selection",headers={"Cache-Control":"no-store"}) from None
@@ -43,9 +44,9 @@ def worker_selection(identities):
     return tuple(sorted(identities))
 
 def worker_transition_plan(changes):
-    if not isinstance(changes,dict):
+    if not isinstance(changes,dict) or not 1<=len(changes)<=100:
         raise ValueError("Expected worker changes")
-    ids=worker_selection(list(changes))
+    ids=worker_selection(tuple(changes))
     result=[]
     for identity in ids:
         values=changes[identity]
