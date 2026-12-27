@@ -483,6 +483,37 @@ class Query:
     def where_not_null(self,column):
         if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
         return self.filter(getattr(self.model,column).is_not(None))
+    def where_any_related(self,*names,include_deleted=False):
+        from sqlalchemy import or_
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(or_(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names)))
+
+    def where_all_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(*(related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def where_no_related(self,*names,include_deleted=False):
+        from .relationships import related_predicate
+        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        return self.filter(*(~related_predicate(self.model,name,include_deleted=include_deleted) for name in names))
+
+    def related_exists(self,name,*criteria,include_deleted=False):
+        return bool(self.where_has(name,*criteria,include_deleted=include_deleted).exists())
+
+    def where_has_mapped(self,criteria,*,include_deleted=False,match_all=True):
+        from collections.abc import Mapping
+        from sqlalchemy import and_,or_
+        from .relationships import related_predicate
+        if not isinstance(criteria,Mapping) or not 1<=len(criteria)<=16 or type(match_all) is not bool:
+            raise ValueError("Invalid relationship criteria")
+        expressions=[]
+        for name,conditions in criteria.items():
+            if not isinstance(conditions,(tuple,list)) or len(conditions)>16:raise ValueError("Invalid relationship predicates")
+            expressions.append(related_predicate(self.model,name,conditions,include_deleted=include_deleted))
+        return self.filter((and_ if match_all else or_)(*expressions))
+
     def where_related_count(self,name,comparison,count,*,predicate=None,include_deleted=False):
         from .relation_stats import count_predicate
         return self.filter(count_predicate(self.model,name,comparison,count,predicate=predicate,include_deleted=include_deleted))
