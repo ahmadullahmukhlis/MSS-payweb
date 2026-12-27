@@ -51,6 +51,56 @@ class InteractiveBrowser(Browser):
         if not isinstance(description,str):raise TypeError("Expected accessible description")
         self.expect(self.page.locator(selector)).to_have_accessible_description(description);return self
 
+
+    def within_frame(self,selector,callback):
+        if not callable(callback):raise TypeError("Callback required")
+        from .orm_tools import sync_call
+        sync_call(callback,Scope(self.page.frame_locator(selector),self.expect))
+        return self
+
+    def accept_dialog(self,trigger,*,message=None,prompt_text=None):
+        return self._handle_dialog(trigger,accept=True,message=message,prompt_text=prompt_text)
+
+    def dismiss_dialog(self,trigger,*,message=None):
+        return self._handle_dialog(trigger,accept=False,message=message)
+
+    def _handle_dialog(self,trigger,*,accept,message,prompt_text=None):
+        if not callable(trigger) or message is not None and not isinstance(message,str) or prompt_text is not None and not isinstance(prompt_text,str):
+            raise ValueError("Invalid dialog operation")
+        from .orm_tools import sync_call
+        seen=[]
+        def handle(dialog):
+            seen.append(dialog.message)
+            if accept and (message is None or dialog.message==message):
+                if prompt_text is None:dialog.accept()
+                else:dialog.accept(prompt_text)
+            else:dialog.dismiss()
+        self.page.on("dialog",handle)
+        try:
+            sync_call(trigger,self)
+        finally:
+            self.page.remove_listener("dialog",handle)
+        if len(seen)!=1 or message is not None and seen[0]!=message:
+            raise AssertionError("Expected exactly one matching dialog")
+        return self
+
+    def drag(self,source,target):
+        self.page.locator(source).drag_to(self.page.locator(target))
+        return self
+
+    def select_multiple(self,selector,values):
+        if not isinstance(values,(list,tuple)) or not 1<=len(values)<=100 or any(not isinstance(v,str) for v in values) or len(set(values))!=len(values):
+            raise ValueError("Invalid option selection")
+        self.page.locator(selector).select_option(value=list(values))
+        return self
+
+    def assert_selected_multiple(self,selector,values):
+        if not isinstance(values,(tuple,list)) or len(values)>100 or any(not isinstance(v,str) for v in values):
+            raise ValueError("Invalid expected selection")
+        self.expect(self.page.locator(selector)).to_have_values(list(values))
+        return self
+
+
 class Scope:
     def __init__(self,root,expect):self.root,self.expect=root,expect
     def click(self,selector):self.root.locator(selector).click();return self
