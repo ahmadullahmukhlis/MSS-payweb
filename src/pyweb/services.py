@@ -1090,9 +1090,15 @@ class Scheduler:
             raise ValueError("Invalid schedule interval or callback")
         self.jobs.append([seconds,callback,0]); return callback
     def tick(self,now=None):
+        import math
         now=time.monotonic() if now is None else now
-        for job in self.jobs:
-            if now>=job[2]: job[2]=now+job[0]; run_scheduled(self,job[1])
+        if type(now) not in (int,float) or not math.isfinite(now) or now<0:
+            raise ValueError("Invalid clock")
+        # Callbacks may register or remove jobs. New jobs belong to the next tick.
+        for job in tuple(self.jobs):
+            if any(current is job for current in self.jobs) and now>=job[2]:
+                job[2]=now+job[0]
+                run_scheduled(self,job[1])
     def work(self):
         while True: self.tick(); time.sleep(1)
     def scheduled(self,callback):
@@ -1276,9 +1282,13 @@ class Views:
 
     def render_fragment(self, template, block, **data):
         compiled = self.env.get_template(template)
-        if block not in compiled.blocks:
+        context = compiled.new_context(data)
+        # Rendering the root populates inherited blocks and template variables.
+        for _ in compiled.root_render_func(context):
+            pass
+        if block not in context.blocks:
             raise KeyError(block)
-        return "".join(compiled.blocks[block](compiled.new_context(data)))
+        return "".join(context.blocks[block][0](context))
 
     def template_blocks(self, name):
         return tuple(sorted(self.env.get_template(name).blocks))

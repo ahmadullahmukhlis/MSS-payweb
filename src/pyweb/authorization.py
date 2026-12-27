@@ -289,6 +289,16 @@ class Authorization:
         for permission,role in rows:result[permission].append(role)
         return {p:tuple(roles) for p,roles in result.items()}
 
+    def compare_role_permissions(self,left,right):
+        left,right=_name(left),_name(right)
+        with self.db.transaction() as s:
+            if s.get(Role,left) is None or s.get(Role,right) is None:
+                raise ValueError("Unknown role")
+            rows=s.execute(select(RoleGrant.role,RoleGrant.permission).where(RoleGrant.role.in_((left,right)))).all()
+        a={p for r,p in rows if r==left}
+        b={p for r,p in rows if r==right}
+        return {"shared":tuple(sorted(a&b)),"left_only":tuple(sorted(a-b)),"right_only":tuple(sorted(b-a))}
+
     def user_access_report(self,uid):
         if type(uid) is not int or not 1<=uid<2**63:
             raise ValueError("Invalid user identity")

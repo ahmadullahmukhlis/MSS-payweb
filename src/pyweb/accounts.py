@@ -281,5 +281,13 @@ class Accounts:
             ids=select(AccountAction.digest).where(*conditions).order_by(AccountAction.expires,AccountAction.digest).limit(limit)
             return s.execute(delete(AccountAction).where(*conditions,AccountAction.digest.in_(ids))).rowcount
 
+    def recovery_inventory(self,user_id):
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid account")
+        with self.db.transaction() as s:
+            row=s.get(AccountState,user_id)
+            enabled=bool(row and row.mfa_secret)
+            return {"enabled":enabled,"remaining":RecoveryCodes.count(s,user_id) if enabled else 0}
+
     def account_security_report(self,user_id):
         return {**self.account_status(user_id),'pending_actions':self.action_counts(user_id)}

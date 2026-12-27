@@ -19,6 +19,20 @@ class AsyncQuery:
 
     def only_trashed(self):
         return self.with_trashed().where(self.model.deleted_at.is_not(None))
+
+    async def count_trashed(self):
+        """Count deleted rows under the original query predicates."""
+        return await self.only_trashed().count()
+
+    async def get_trashed(self,*,maximum=1000):
+        return await self.only_trashed().all(maximum=maximum)
+
+    async def find_trashed(self,identity):
+        return await self.only_trashed().find(identity)
+
+    async def trashed_exists(self):
+        return await self.only_trashed().exists()
+
     def _scoped(self):
         stmt=self.statement.where(*global_predicates(self.model,self.session.sync_session))
         if issubclass(self.model,SoftDeletes) and not self.include_deleted:stmt=stmt.where(self.model.deleted_at.is_(None))
@@ -84,6 +98,30 @@ class AsyncQuery:
         """Reject implicit relationship loads unless explicitly eager loaded."""
         from sqlalchemy.orm import raiseload
         return self._new(self.statement.options(raiseload("*")))
+
+    def lock_for_update(self,*,nowait=False,skip_locked=False):
+        """Request an exclusive row lock on a supported transaction backend."""
+        return self._row_lock(read=False,nowait=nowait,skip_locked=skip_locked)
+
+    def shared_lock(self,*,nowait=False,skip_locked=False):
+        return self._row_lock(read=True,nowait=nowait,skip_locked=skip_locked)
+
+    def _row_lock(self,*,read,nowait,skip_locked):
+        if type(nowait) is not bool or type(skip_locked) is not bool or (nowait and skip_locked):
+            raise ValueError("Invalid lock options")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        if self.session.sync_session.get_bind(mapper=self.model).dialect.name != "postgresql":
+            raise NotImplementedError("Row locking currently supported on PostgreSQL only")
+        return self._new(self.statement.with_for_update(read=read,nowait=nowait,skip_locked=skip_locked))
+
+    def populate_existing(self):
+        """Refresh selected identity-map instances from the query result."""
+        return self._new(self.statement.execution_options(populate_existing=True))
+
+    def without_autoflush(self):
+        """Execute this query without automatically flushing pending changes."""
+        return self._new(self.statement.execution_options(autoflush=False))
 
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
@@ -232,6 +270,23 @@ class AsyncQuery:
         from .database import Query
         if not self.session.in_transaction():raise RuntimeError("Active transaction required")
         return await self.session.run_sync(lambda session:Query(self.model,session,self.statement,include_deleted=self.include_deleted).bulk_update(values,allowed=allowed))
+
+    async def bulk_restore(self):
+        """Restore scoped deleted records within the caller's transaction."""
+        from sqlalchemy import update
+        from .database import Query
+        from .query_extensions import _mutation_predicate
+        if not issubclass(self.model,SoftDeletes):
+            raise ValueError("Soft-deletable model required")
+        if not self.session.in_transaction():
+            raise RuntimeError("Active transaction required")
+        def restore(sync):
+            query=Query(self.model,sync,self.statement,include_deleted=True).only_trashed()
+            condition=_mutation_predicate(query)
+            result=sync.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+            sync.expire_all()
+            return result.rowcount
+        return await self.session.run_sync(restore)
 
     async def bulk_delete(self,*,force=False):
         from .database import Query

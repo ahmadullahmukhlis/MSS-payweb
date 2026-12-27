@@ -473,6 +473,33 @@ class ServiceHttp:
         for path in paths: _path(path)
         return tuple(self.get(path) for path in paths)
 
+    def get_pool(self, paths, *, maximum=20, workers=4):
+        """Fetch a bounded batch concurrently, preserving input order."""
+        from concurrent.futures import ThreadPoolExecutor
+        from contextvars import copy_context
+        from itertools import islice
+        if type(maximum) is not int or not 1 <= maximum <= 100:
+            raise ValueError("Invalid request budget")
+        if type(workers) is not int or not 1 <= workers <= 16:
+            raise ValueError("Invalid worker budget")
+        if isinstance(paths, (str, bytes)):
+            raise ValueError("Expected iterable of paths")
+        selected = tuple(islice(paths, maximum + 1))
+        if len(selected) > maximum:
+            raise ValueError("Request budget exceeded")
+        for path in selected:
+            _path(path)
+        if not selected:
+            return ()
+        with ThreadPoolExecutor(max_workers=min(workers, len(selected))) as executor:
+            futures = [executor.submit(copy_context().run, self.get, path) for path in selected]
+            try:
+                return tuple(future.result() for future in futures)
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+
     def get_many_checked(self,paths,*,maximum=20):
         responses=self.get_many(paths,maximum=maximum)
         for response in responses: response.raise_for_status()
