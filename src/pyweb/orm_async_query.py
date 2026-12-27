@@ -172,6 +172,27 @@ class AsyncQuery:
         if value is None:return self.where_not_null(name)
         return self.where(column(self.model,name)!=value)
 
+    def where_greater_than(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) > value)
+
+    def where_greater_or_equal(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) >= value)
+
+    def where_less_than(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) < value)
+
+    def where_less_or_equal(self,name,value):
+        if value is None:raise ValueError("Comparison requires a value")
+        return self.where(column(self.model,name) <= value)
+
+    def where_half_open(self,name,lower,upper):
+        if lower is None or upper is None:raise ValueError("Invalid range")
+        key=column(self.model,name)
+        return self.where(key>=lower,key<upper)
+
     def where_not_between(self,name,lower,upper):
         if lower is None or upper is None:raise ValueError("Invalid range")
         return self.where(~column(self.model,name).between(lower,upper))
