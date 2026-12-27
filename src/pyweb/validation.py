@@ -546,3 +546,20 @@ def cross_field_batch(validator,rows,rules,*,maximum=100):
     rows=tuple(islice(rows,maximum+1))
     if len(rows)>maximum:raise ValueError("Batch too large")
     return tuple(cross_field_validate(validator,r,rules) for r in rows)
+
+def cross_field_batch_report(validator, rows, rules, *, maximum=100):
+    """Collect indexed field and cross-field errors without stopping at the first row."""
+    from itertools import islice
+    if not isinstance(validator,Validator) or type(maximum) is not int or not 1<=maximum<=1000 or isinstance(rows,(str,bytes,Mapping)):
+        raise ValueError("Invalid batch")
+    rules=cross_field_rules(rules)
+    items=tuple(islice(rows,maximum+1))
+    if len(items)>maximum:
+        raise ValueError("Batch too large")
+    valid,errors={},{}
+    for index,row in enumerate(items):
+        try:
+            valid[index]=cross_field_validate(validator,row,rules)
+        except ValidationError as exc:
+            errors[index]=exc.errors
+    return {"valid":valid,"errors":errors}
