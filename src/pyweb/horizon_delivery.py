@@ -45,9 +45,11 @@ def alert_code_selection(codes):
     if not isinstance(codes,(tuple,list)) or not codes or len(codes)>len(CODES) or any(c not in CODES for c in codes) or len(set(codes))!=len(codes):raise ValueError('Invalid alert codes')
     return tuple(codes)
 
+from .orm_tools import sync_call
+
 def alert_state_inventory(db,namespace,actor,authorize,*,codes=CODES):
     namespace=alert_namespace(namespace);codes=alert_code_selection(codes)
-    if actor is None or not callable(authorize) or authorize(actor,namespace) is not True:raise PermissionError('Alert namespace denied')
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,namespace) is not True:raise PermissionError('Alert namespace denied')
     with db.transaction() as s:
         rows=s.scalars(select(AlertState).where(AlertState.namespace==namespace,AlertState.code.in_(codes))).all()
         return tuple({'code':r.code,'active':r.active,'observed_at':r.observed_at} for r in sorted(rows,key=lambda v:v.code))
