@@ -82,10 +82,21 @@ class ActiveTeams:
             self._lock(s,uid)
             s.execute(delete(ActiveTeam).where(ActiveTeam.user_id==uid))
 
+    def clear_stale(self,uid):
+        self._identity(uid)
+        with self.db.transaction() as s:
+            self._lock(s,uid)
+            row=s.get(ActiveTeam,uid)
+            if row is None or self._membership(s,uid,row.team_id) is not None:return False
+            s.delete(row);return True
+
     def require(self,current_user,*roles):
+        if not callable(current_user):raise TypeError('Authentication dependency required')
+        if any(not isinstance(role,str) for role in roles):raise ValueError('Invalid team roles')
         accepted=frozenset(roles or ("owner","admin","member"))
         if not accepted<={"owner","admin","member"}:raise ValueError("Invalid team roles")
         def dependency(user=Depends(current_user)):
+            if not isinstance(user,dict) or type(user.get('id')) is not int or not 1<=user['id']<2**63:raise HTTPException(401,'Authentication required')
             team=self.current(user["id"])
             if team is None or team["role"] not in accepted:raise HTTPException(403,"Team access denied")
             return team
@@ -105,6 +116,10 @@ class ConditionalClear(BaseModel):
 def active_team_router(auth):
     service=ActiveTeams(auth.db)
     router=APIRouter(prefix="/account/active-team",route_class=AccountRoute)
+    @router.post('/clear-stale')
+    def clear_stale(response:Response,user=Depends(auth.current_user)):
+        response.headers['Cache-Control']='no-store'
+        return {'cleared':service.clear_stale(user['id'])}
     @router.get("/status")
     def status(user=Depends(auth.current_user)):
         return service.selection_status(user["id"])
