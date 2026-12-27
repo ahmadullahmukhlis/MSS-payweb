@@ -56,9 +56,12 @@ class SessionGuard:
             return principal
 
 class CallbackGuard:
-    def __init__(self,callback):self.callback=callback
+    def __init__(self,callback):
+        if not callable(callback):raise TypeError("Expected guard callback")
+        self.callback=callback
     def resolve(self,request):
-        result=self.callback(request)
+        from .orm_tools import sync_call
+        result=sync_call(self.callback,request)
         if result is not None and not isinstance(result,Principal):raise TypeError("Guard must return Principal or None")
         return result
 
