@@ -52,6 +52,8 @@ def attachment_plan(connection,table,parent_column,related_column,parent_id,iden
 def attachment_insert(connection,table,parent_column,related_column,parent_id,entries,*,allowed=(),maximum=1000):
     if not connection.in_transaction():raise RuntimeError("Active transaction required")
     rows=attachment_entries(table,parent_column,related_column,parent_id,entries,allowed=allowed,maximum=maximum)
+    if connection.dialect.name=="sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN")
     with connection.begin_nested():
         for row in rows:connection.execute(insert(table).values(**row))
     return len(rows)
@@ -90,6 +92,10 @@ async def attachment_async_authorized(connection,table,parent_column,related_col
         decision=authorize(actor,parent_id,row[related_column],attrs)
         if isawaitable(decision):decision=await decision
         if decision is not True:raise PermissionError("Attachment denied")
+    if connection.dialect.name=="sqlite":
+        def ensure_outer(sync):
+            if not sync.connection.driver_connection.in_transaction:sync.exec_driver_sql("BEGIN")
+        await connection.run_sync(ensure_outer)
     async with connection.begin_nested():
         for row in rows:await connection.execute(insert(table).values(**row))
     return len(rows)
