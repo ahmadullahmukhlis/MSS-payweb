@@ -568,6 +568,14 @@ class Query:
             raise NotImplementedError("Row locking currently supported on PostgreSQL only")
         return self._new(self.statement.with_for_update(read=read,nowait=nowait,skip_locked=skip_locked))
 
+    def populate_existing(self):
+        """Refresh selected identity-map instances from the query result."""
+        return self._new(self.statement.execution_options(populate_existing=True))
+
+    def without_autoflush(self):
+        """Execute this query without automatically flushing pending changes."""
+        return self._new(self.statement.execution_options(autoflush=False))
+
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
         stmt=self._select()
