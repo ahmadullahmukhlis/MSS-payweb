@@ -10,12 +10,14 @@ export function parsePermissionSelection(text){
  return names;
 }
 export function validateAccessPage(result,after=''){
- if(!result||!Array.isArray(result.data)||result.data.length>50||result.data.some(name=>typeof name!=='string'||!namePattern.test(name)||name<=after)||new Set(result.data).size!==result.data.length||
-    (result.next_after!==null&&(!namePattern.test(result.next_after)||result.next_after!==result.data.at(-1))))
+ if(typeof after!=='string'||(after&&!namePattern.test(after)))throw Error('Invalid access cursor');
+ if(!result||typeof result!=='object'||Array.isArray(result)||!Array.isArray(result.data)||result.data.length>50||result.data.some(name=>typeof name!=='string'||!namePattern.test(name)||name<=after)||new Set(result.data).size!==result.data.length||
+    (result.next_after!==null&&(typeof result.next_after!=='string'||!namePattern.test(result.next_after)||result.next_after!==result.data.at(-1))))
   throw Error('Invalid access inventory response');
  return result;
 }
 export function accessPanel(getToken){
+ if(typeof getToken!=='function')throw Error('Session resolver required');
  const host=el('section');host.className='mss-settings-card';host.hidden=true;
  const heading=el('h3','Roles and permissions'),status=el('p'),body=el('div'),details=el('div'),checks=el('div');
  status.setAttribute('role','status');details.setAttribute('aria-live','polite');checks.setAttribute('aria-live','polite');
