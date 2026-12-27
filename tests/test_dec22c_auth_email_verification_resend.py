@@ -4,7 +4,7 @@ from types import SimpleNamespace as N
 import pyweb.auth_email_verification_resend as m
 class S:
     def get(self,model,uid):return N(email="a@example.com") if model is m.User else N(verified=0)
-A=N(db=N(transaction=lambda:nullcontext(S())),limiter=N(allow=lambda _:True),accounts=N(issue=lambda *_:"token"),current_user=lambda:{"id":1})
+A=N(db=N(transaction=lambda:nullcontext(S())),limiter=N(allow=lambda _:True),accounts=N(issue_verification_for_user=lambda uid,expected_email=None:("a@example.com","token")),current_user=lambda:{"id":1})
 def test_identity():assert m.resend_user_identity({"id":1})==1
 def test_key():assert m.resend_rate_key(1)=="verification-resend:1"
 def test_rate():assert m.resend_rate_require(A,1)==1
