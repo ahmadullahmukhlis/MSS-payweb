@@ -3,6 +3,23 @@ from collections.abc import Mapping
 from sqlalchemy import inspect
 from .database import Model
 
+def resource_json(instance,*,fields,relations=None):
+    """Serialize loaded resource graphs as strict JSON with lossless decimals."""
+    import json
+    from datetime import date,datetime,time
+    from decimal import Decimal
+    from uuid import UUID
+    from enum import Enum
+    def default(value):
+        if isinstance(value,Decimal):
+            if not value.is_finite():raise ValueError("Nonfinite decimal")
+            return str(value)
+        if isinstance(value,(datetime,date,time)):return value.isoformat()
+        if isinstance(value,UUID):return str(value)
+        if isinstance(value,Enum):return value.value
+        raise TypeError("Unsupported resource value: "+type(value).__name__)
+    return json.dumps(resource_dict(instance,fields=fields,relations=relations),default=default,allow_nan=False,ensure_ascii=False)
+
 def resource_dict(instance,*,fields,relations=None):
     remaining=[1000]
     def visit(row,selected,related,depth,ancestors):
