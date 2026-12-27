@@ -7,7 +7,7 @@ def spa_router(html,*,prefix="/app"):
     @router.get("")
     @router.get("/{path:path}")
     def page(path:str=""):
-        if any(part.startswith(".") or "." in part for part in PurePosixPath(path).parts) or "\\" in path:raise HTTPException(404,"Not found")
+        if not navigation_allowed(path, ()):raise HTTPException(404,"Not found",headers={"Cache-Control":"no-store"})
         return shell_response(html)
     return router
 
