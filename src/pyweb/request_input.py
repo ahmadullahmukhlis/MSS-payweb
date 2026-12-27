@@ -562,6 +562,18 @@ class RequestInput:
 
 
 
+    def diff_fields(self, other):
+        """Describe top-level input changes without returning field values."""
+        from .json_serialization import json_equal
+        if not isinstance(other, RequestInput):
+            other = RequestInput(other)
+        before, after = self.all(), other.all()
+        return {"added": tuple(k for k in after if k not in before),
+                "removed": tuple(k for k in before if k not in after),
+                "modified": tuple(k for k in before if k in after and not json_equal(before[k],after[k]))}
+
+
+
 def patch_field_policy(schema):
     if not isinstance(schema,Mapping) or len(schema)>1000: raise ValueError('Invalid patch schema')
     result={}
