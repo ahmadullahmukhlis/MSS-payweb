@@ -121,13 +121,16 @@ def active_team_router(auth):
         response.headers['Cache-Control']='no-store'
         return {'cleared':service.clear_stale(user['id'])}
     @router.get("/status")
-    def status(user=Depends(auth.current_user)):
+    def status(response:Response,user=Depends(auth.current_user)):
+        response.headers["Cache-Control"]="no-store"
         return service.selection_status(user["id"])
     @router.put("/conditional")
-    def switch(data:ConditionalSelection,user=Depends(auth.current_user)):
+    def switch(data:ConditionalSelection,response:Response,user=Depends(auth.current_user)):
+        response.headers['Cache-Control']='no-store'
         return service.compare_and_select(user["id"],data.team_id,expected=data.expected)
     @router.post("/conditional-clear")
-    def clear_conditional(data:ConditionalClear,user=Depends(auth.current_user)):
+    def clear_conditional(data:ConditionalClear,response:Response,user=Depends(auth.current_user)):
+        response.headers['Cache-Control']='no-store'
         return {"cleared":service.compare_and_clear(user["id"],expected=data.expected)}
     @router.get("")
     def current(response:Response,user=Depends(auth.current_user)):

@@ -6,9 +6,10 @@ const field=(key,label,type='text',options={})=>({key,label,type,required:true,.
 function form(schema,label,submit){const f=el('mss-form');f.schema=schema;f.setAttribute('submit-label',label);let busy=false;f.addEventListener('mss-submit',async e=>{if(busy)return;busy=true;f.querySelectorAll('button').forEach(b=>b.disabled=true);try{await submit(e.detail);}finally{busy=false;f.querySelectorAll('button').forEach(b=>b.disabled=false);}});return f;}
 export function recoveryView(request,report){const box=el('mss-dialog');box.append(el('h2','Password recovery'),el('p','Recovery requires an enabled email delivery service.'));box.append(form([field('email','Recovery email','email')],'Request reset',async data=>{try{await request('/auth/password/forgot',data);report('If eligible, the account will receive recovery instructions.');box.close();}catch(e){report(e.message);}}),form([field('token','Recovery token','text',{autocomplete:'off',minLength:32,maxLength:128}),field('password','New password','password',{minLength:15,maxLength:256,autocomplete:'new-password'})],'Reset password',async data=>{try{await request('/auth/password/reset',data);box.close();report('Password reset. Sign in with the new password.');}catch(e){report(e.message);}}));return box;}
 export function validateEnrollment(result){
- if(!result||typeof result.secret!=='string'||!/^[A-Z2-7]{32}$/.test(result.secret)||typeof result.enrollment_token!=='string'||result.enrollment_token.length<32||result.enrollment_token.length>4096||!Number.isInteger(result.expires_in)||result.expires_in<1||result.expires_in>300)throw Error('Invalid enrollment response');
+ if(!result||typeof result!=='object'||Array.isArray(result)||typeof result.secret!=='string'||!/^[A-Z2-7]{32}$/.test(result.secret)||typeof result.enrollment_token!=='string'||result.enrollment_token.length<32||result.enrollment_token.length>4096||!Number.isInteger(result.expires_in)||result.expires_in<1||result.expires_in>300)throw Error('Invalid enrollment response');
+ if(typeof result.otpauth_uri!=='string'||result.otpauth_uri.length>4096)throw Error('Invalid authenticator URI');
  const url=new URL(result.otpauth_uri);
- if(url.protocol!=='otpauth:'||url.hostname!=='totp'||url.searchParams.getAll('secret').length!==1||url.searchParams.get('secret')!==result.secret)throw Error('Invalid authenticator URI');
+ if(url.protocol!=='otpauth:'||url.hostname!=='totp'||url.username||url.password||url.hash||url.searchParams.getAll('secret').length!==1||url.searchParams.get('secret')!==result.secret)throw Error('Invalid authenticator URI');
  return result;
 }
 export function validateRecoveryCodes(result){
@@ -17,6 +18,7 @@ export function validateRecoveryCodes(result){
  return codes;
 }
 export function securityView(request,getToken,report,onReauthenticate){
+ if([request,getToken,report,onReauthenticate].some(fn=>typeof fn!=='function'))throw Error('Security callbacks required');
  const box=el('section');box.className='mss-settings-card';
  const heading=el('h2','Two-factor authentication'),body=el('div'),status=el('p');status.setAttribute('role','status');
  box.append(heading,status,body,accountActionPanel(getToken));

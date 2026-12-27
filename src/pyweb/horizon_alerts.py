@@ -64,7 +64,7 @@ def alert_margins(report,policy=AlertPolicy()):
 
 def alert_windows(reports,policy=AlertPolicy()):
     from collections.abc import Mapping
-    if not isinstance(reports,Mapping) or not 1<=len(reports)<=100 or any(not isinstance(k,str) or not k for k in reports):raise ValueError('Invalid alert windows')
+    if not isinstance(reports,Mapping) or not 1<=len(reports)<=100 or any(not isinstance(k,str) or not 1<=len(k)<=200 or any(ord(c)<32 or ord(c)==127 for c in k) for k in reports):raise ValueError('Invalid alert windows')
     return {k:checked_alerts(v,policy) for k,v in reports.items()}
 
 def persistent_alerts(reports,*,minimum_windows=2,policy=AlertPolicy()):

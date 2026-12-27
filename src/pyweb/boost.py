@@ -19,6 +19,9 @@ class ProjectContext:
         if any(not isinstance(name,str) or not re.fullmatch(r'docs/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.md',name) for name in self.documents):
             raise ValueError('Invalid documentation inventory')
 
+        if len(set(self.packages))!=len(self.packages) or len(set(self.documents))!=len(self.documents):
+            raise ValueError('Duplicate context inventory')
+
     def roster(self):
         result = {}
         for name in sorted(set(self.packages)):
@@ -99,3 +102,37 @@ class ProjectContext:
     def context_report(self):
         roster=self.roster();sizes=self.document_sizes()
         return {'packages':len(roster),'missing_packages':tuple(k for k,v in roster.items() if v is None),'documents':len(sizes),'documentation_bytes':sum(sizes.values())}
+
+
+def context_manifest(context):
+    """Return allowlisted metadata without exposing document contents."""
+    import hashlib
+    if not isinstance(context,ProjectContext):raise TypeError("Expected project context")
+    docs=context.docs()
+    return {"packages":context.roster(),"documentation":{
+        name:{"bytes":len(content.encode("utf-8")),"sha256":hashlib.sha256(content.encode("utf-8")).hexdigest()}
+        for name,content in sorted(docs.items())}}
+
+def _checked_manifest(value):
+    if not isinstance(value,dict) or set(value)!={"packages","documentation"}:raise ValueError("Invalid context manifest")
+    packages,docs=value["packages"],value["documentation"]
+    if not isinstance(packages,dict) or len(packages)>64 or not isinstance(docs,dict) or len(docs)>32:raise ValueError("Invalid context manifest size")
+    for name,version_value in packages.items():
+        if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}",name) or version_value is not None and (not isinstance(version_value,str) or len(version_value)>256):raise ValueError("Invalid package metadata")
+    total=0
+    for name,row in docs.items():
+        if not isinstance(name,str) or not re.fullmatch(r"docs/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.md",name) or not isinstance(row,dict) or set(row)!={"bytes","sha256"} or type(row["bytes"]) is not int or not 0<=row["bytes"]<=32768 or not isinstance(row["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",row["sha256"]):raise ValueError("Invalid documentation metadata")
+        total+=row["bytes"]
+    if total>131072:raise ValueError("Documentation budget exceeded")
+    return value
+
+def context_manifest_diff(before,after):
+    before,after=_checked_manifest(before),_checked_manifest(after)
+    result={}
+    for key in ("packages","documentation"):
+        a,b=before[key],after[key]
+        shared=a.keys()&b.keys()
+        result[key]={"added":tuple(sorted(b.keys()-a.keys())),"removed":tuple(sorted(a.keys()-b.keys())),
+                     "changed":tuple(sorted(k for k in shared if a[k]!=b[k])),
+                     "unchanged":tuple(sorted(k for k in shared if a[k]==b[k]))}
+    return result

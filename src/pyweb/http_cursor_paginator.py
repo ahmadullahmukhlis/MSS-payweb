@@ -34,6 +34,8 @@ class CursorPolicy:
 class CursorPage:
     items: tuple
     number: int
+    next_cursor: str | None = None
+    wire_bytes: int = 0
 
 
 def _cursor(value, policy):
@@ -50,6 +52,7 @@ def _cursor(value, policy):
 def _query(params, policy):
     if not isinstance(params, (tuple, list)) or len(params) > 100:
         raise ValueError("Expected bounded query pairs")
+    from urllib.parse import urlencode
     result = []
     for pair in params:
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
@@ -59,13 +62,16 @@ def _query(params, policy):
                 or key == policy.parameter or not isinstance(value, str)
                 or len(value) > 2048):
             raise ValueError("Invalid query parameter")
+        if any(ord(c)<32 or ord(c)==127 for c in key+value):raise ValueError('Invalid query controls')
         result.append((key, value))
+    if len(urlencode(result))>8192:raise ValueError('Query budget exceeded')
     return tuple(result)
 
 
 def cursor_pages(service, path, *, params=(), initial_cursor=None, policy=CursorPolicy()):
     from .http_client import _path
     _path(path)
+    if not isinstance(policy,CursorPolicy):raise TypeError('Expected CursorPolicy')
     query = _query(params, policy)
     cursor = _cursor(initial_cursor, policy)
     seen = {cursor} if cursor is not None else set()
@@ -86,7 +92,11 @@ def cursor_pages(service, path, *, params=(), initial_cursor=None, policy=Cursor
             types = response.headers.get_list("content-type")
             if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
                 raise ValueError("Expected JSON page")
-            raw = b"".join(chunks)
+            from .http_response_stream_budget import collect_chunks
+            raw = collect_chunks(chunks,max_bytes=min(remaining,policy.max_page_bytes))
+            lengths=response.headers.get_list("content-length")
+            if len(lengths)>1 or lengths and (not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0])>20 or int(lengths[0])!=len(raw)):
+                raise ValueError("Page length mismatch")
         total += len(raw)
         value = decode_strict_json(raw, max_bytes=policy.max_page_bytes)
         if not isinstance(value, dict) or policy.items_field not in value or policy.next_field not in value:
@@ -102,7 +112,7 @@ def cursor_pages(service, path, *, params=(), initial_cursor=None, policy=Cursor
             if cursor in seen:
                 raise ValueError("Pagination cursor cycle")
             seen.add(cursor)
-        yield CursorPage(tuple(items), number)
+        yield CursorPage(tuple(items), number,cursor,len(raw))
         if cursor is None:
             return
     raise ValueError("Pagination page budget exceeded")
@@ -111,3 +121,17 @@ def cursor_pages(service, path, *, params=(), initial_cursor=None, policy=Cursor
 def cursor_items(service, path, **options):
     for page in cursor_pages(service, path, **options):
         yield from page.items
+
+
+def cursor_collect(service,path,**options):
+    return tuple(cursor_items(service,path,**options))
+
+def cursor_checkpoint(page):
+    if not isinstance(page,CursorPage):raise TypeError("Expected CursorPage")
+    return {"next_cursor":page.next_cursor,"page":page.number,"wire_bytes":page.wire_bytes}
+
+def cursor_resume(service,path,page,**options):
+    if not isinstance(page,CursorPage):raise TypeError("Expected CursorPage")
+    if "initial_cursor" in options:raise ValueError("Conflicting cursor")
+    if page.next_cursor is not None:
+        yield from cursor_pages(service,path,initial_cursor=page.next_cursor,**options)

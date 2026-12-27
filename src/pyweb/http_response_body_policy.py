@@ -109,3 +109,28 @@ def body_checked_response(method,status,body,headers=None):
             or method=="HEAD" and status!=205 and body_content_length(headers) is None):
         if "content-length" in response.headers:del response.headers["content-length"]
     return response
+
+def body_sanitized_response(method,status,body,headers=None):
+    """Normalize buffered representations before constructing a response."""
+    from starlette.responses import Response
+    payload,normalized=body_sanitize(method,status,body,{} if headers is None else headers)
+    response=Response(payload,status_code=status,headers=normalized)
+    if (100<=status<200 or status==204 or method=="CONNECT" and 200<=status<300
+            or status==304 and body_content_length(normalized) is None):
+        if "content-length" in response.headers:del response.headers["content-length"]
+    return response
+
+def body_json_response(method,status,value,*,headers=None,maximum=1048576):
+    from .storage_atomic_json_document import document_bytes
+    raw=document_bytes(value,maximum=maximum)
+    supplied={} if headers is None else headers
+    body_header_inventory(supplied)
+    normalized=body_strip_headers(supplied,"content-type")
+    normalized["Content-Type"]="application/json"
+    return body_sanitized_response(method,status,raw,normalized)
+
+def body_empty_response(method,status,*,headers=None):
+    return body_sanitized_response(method,status,b"",headers)
+
+def body_response_report(method,response):
+    return body_contract_report(method,response.status_code,response.body,dict(response.headers))

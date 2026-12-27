@@ -142,3 +142,39 @@ class HandlerDeadline:
 def install_handler_deadline(app, **options):
     app.add_middleware(HandlerDeadline,**options)
     return app
+
+
+def deadline_budget(seconds=None):
+    available=require_time()
+    if seconds is None:
+        if available is None:raise RuntimeError("No active handler deadline")
+        return available
+    limit=validate_timeout(seconds)
+    return limit if available is None else min(limit,available)
+
+async def run_deadline_factory(factory,*,seconds=None):
+    if not callable(factory):raise TypeError("Expected awaitable factory")
+    budget=deadline_budget(seconds)
+    async def invoke():
+        import inspect
+        result=factory()
+        if not inspect.isawaitable(result):raise TypeError("Expected awaitable")
+        return await result
+    return await run_with_deadline(invoke(),budget)
+
+async def deadline_sleep(seconds):
+    if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<0 or seconds>3600:raise ValueError("Invalid sleep")
+    budget=require_time()
+    if budget is not None and seconds>=budget:raise HandlerDeadlineExceeded("Insufficient deadline budget")
+    await asyncio.sleep(seconds)
+    require_time()
+
+def deadline_report():
+    budget=remaining()
+    return {"active":budget is not None,"remaining_seconds":budget,"expired":budget is not None and budget<=0}
+
+def deadline_require_budget(seconds):
+    limit=validate_timeout(seconds)
+    available=require_time()
+    if available is not None and available<limit:raise HandlerDeadlineExceeded("Insufficient deadline budget")
+    return limit
