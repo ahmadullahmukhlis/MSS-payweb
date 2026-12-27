@@ -156,6 +156,49 @@ class Model(DeclarativeBase):
     def lifecycle_state(self):
         from .model_lifecycle import lifecycle_state
         return lifecycle_state(self)
+    def selected_history(self,*names):
+        from .model_lifecycle import selected_history
+        return selected_history(self,names)
+
+    def loaded_field_changes(self,*names):
+        from .model_lifecycle import loaded_field_changes
+        return loaded_field_changes(self,names)
+
+    def require_loaded_fields(self,*names):
+        from .model_lifecycle import require_loaded_fields
+        return require_loaded_fields(self,names)
+
+    def compare_loaded_snapshot(self,expected):
+        from .model_lifecycle import compare_loaded_snapshot
+        return compare_loaded_snapshot(self,expected)
+
+    def fill_if_unchanged(self,expected,values,*,allowed):
+        from .model_lifecycle import fill_if_unchanged
+        return fill_if_unchanged(self,expected,values,allowed=allowed)
+
+    def persistent_identity_dict(self):
+        from .model_lifecycle import persistent_identity_dict
+        return persistent_identity_dict(self)
+
+    @classmethod
+    def mapped_columns(cls):
+        return tuple(attr.key for attr in inspect(cls).column_attrs)
+
+    @classmethod
+    def primary_key_names(cls):
+        mapper=inspect(cls)
+        return tuple(mapper.get_property_by_column(c).key for c in mapper.primary_key)
+
+    @classmethod
+    def relationship_names(cls):
+        return tuple(inspect(cls).relationships.keys())
+
+    def relation_is_loaded(self,name):
+        state=inspect(self)
+        if not isinstance(name,str) or name not in state.mapper.relationships:
+            raise ValueError("Unknown relationship")
+        return name not in state.unloaded
+
     def replicate(self,*,allowed,overrides=None):
         from .model_lifecycle import replicate
         return replicate(self,allowed=allowed,overrides=overrides)
