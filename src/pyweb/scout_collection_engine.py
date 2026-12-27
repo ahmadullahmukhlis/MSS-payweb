@@ -108,17 +108,20 @@ class CollectionEngine:
         row=document_decode(raw,maximum=65536)
         return {k:row[k] for k in selected if k in row}
 
-    def search_page(self,term,*,limit=20,offset=0,fields=None,filters=None):
+    def search_page(self,term,*,limit=20,offset=0,fields=None,filters=None,match='all',revision=None):
+        if match not in ('all','any','phrase') or revision is not None and (type(revision) is not int or revision<0):raise ValueError('Invalid matching options')
         if (not isinstance(term,str) or not term.strip() or len(term.encode())>1024
                 or type(limit) is not int or not 1<=limit<=100
                 or type(offset) is not int or not 0<=offset<=10000):
             raise ValueError("Invalid search query or pagination")
         selected=self._selection(fields)
         filters=self._filters(filters)
-        terms=tuple(dict.fromkeys(self._normalize(term).split()))
+        normalized=self._normalize(term)
+        terms=(normalized.strip(),) if match=='phrase' else tuple(dict.fromkeys(normalized.split()))
         if not 1<=len(terms)<=32:
             raise ValueError("Invalid search terms")
         with self._lock:
+            if revision is not None and revision!=self._task_id:raise RuntimeError('Index revision changed')
             snapshot=tuple(self._rows.items())
         from heapq import nsmallest
         total=0
@@ -129,7 +132,8 @@ class CollectionEngine:
                 if any(k not in row or type(row[k]) is not type(v) or row[k]!=v for k,v in filters.items()):
                     continue
                 text=[self._normalize(row[k]) for k in self.searchable if k in row]
-                if not all(any(term in value for value in text) for term in terms):
+                predicate=any if match=='any' else all
+                if not predicate(any(term in value for value in text) for term in terms):
                     continue
                 total+=1
                 score=sum(value.count(term) for value in text for term in terms)
@@ -157,8 +161,8 @@ class CollectionEngine:
                 raise ValueError("Invalid filter value")
         return dict(filters)
 
-    def search(self,term,*,limit=20,offset=0,fields=None,filters=None):
-        return self.search_page(term,limit=limit,offset=offset,fields=fields,filters=filters)["hits"]
+    def search(self,term,*,limit=20,offset=0,fields=None,filters=None,match='all',revision=None):
+        return self.search_page(term,limit=limit,offset=offset,fields=fields,filters=filters,match=match,revision=revision)["hits"]
 
     def statistics(self):
         with self._lock:
