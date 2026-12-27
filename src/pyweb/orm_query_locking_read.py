@@ -4,6 +4,7 @@ def lock_rows(query,*,nowait=False,skip_locked=False,shared=False,max_rows=None)
     if query.session.get_bind().dialect.name!="postgresql":raise NotImplementedError("PostgreSQL required")
     statement=query._select()
     if max_rows is not None:
+        if statement._fetch_clause is not None:raise ValueError("Explicit FETCH window cannot be replaced")
         existing=statement._limit_clause
         value=getattr(existing,"value",None)
         if existing is not None and (type(value) is not int or value<0):raise ValueError("Unsupported query limit")
@@ -26,6 +27,7 @@ def lock_statement(query,**options):
     policy=lock_mode(**options);require_lock_context(query);statement=query._select()
     maximum=policy["max_rows"]
     if maximum is not None:
+        if statement._fetch_clause is not None:raise ValueError("Explicit FETCH window cannot be replaced")
         old=statement._limit_clause;value=getattr(old,"value",None)
         if old is not None and (type(value) is not int or value<0): raise ValueError("Unsupported limit")
         statement=statement.limit(maximum if old is None else min(maximum,value))
