@@ -121,6 +121,41 @@ class Browser:
         self.page.locator(selector).dblclick()
         return self
 
+    def wait_for_path(self,path,*,timeout=10000):
+        if type(timeout) is not int or not 100<=timeout<=120000:
+            raise ValueError("Invalid navigation timeout")
+        self.page.wait_for_url(self.base_url+_path(path),timeout=timeout)
+        return self
+
+    def assert_css(self,selector,name,value):
+        self.expect(self.page.locator(selector)).to_have_css(name,value)
+        return self
+
+    def assert_class(self,selector,name):
+        import re
+        if not isinstance(name,str) or not name or len(name)>200 or any(c.isspace() for c in name):
+            raise ValueError("Expected one class token")
+        self.expect(self.page.locator(selector)).to_have_class(re.compile(r"(?:^|\s)"+re.escape(name)+r"(?:\s|$)"))
+        return self
+
+    def clear(self,selector):
+        self.page.locator(selector).fill("")
+        return self
+
+    def append(self,selector,text):
+        if not isinstance(text,str):raise TypeError("Expected text")
+        self.page.locator(selector).press("End")
+        self.page.locator(selector).press_sequentially(text)
+        return self
+
+    def assert_empty(self,selector):
+        self.expect(self.page.locator(selector)).to_be_empty()
+        return self
+
+    def assert_not_visible(self,selector):
+        self.expect(self.page.locator(selector)).not_to_be_visible()
+        return self
+
 @contextmanager
 def browser_session(base_url, *, headless=True, timeout_ms=10000):
     if type(headless) is not bool or type(timeout_ms) is not int or not 100 <= timeout_ms <= 120000:
@@ -133,7 +168,8 @@ def browser_session(base_url, *, headless=True, timeout_ms=10000):
             context = engine.new_context()
             try:
                 context.set_default_timeout(timeout_ms)
-                yield Browser(context.new_page(), base)
+                from .dusk_interactions import InteractiveBrowser
+                yield InteractiveBrowser(context.new_page(), base)
             finally:
                 context.close()
         finally:
