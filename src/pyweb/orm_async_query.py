@@ -264,6 +264,67 @@ class AsyncQuery:
         if any(getattr(self.statement,n) is not None for n in ("_limit_clause","_offset_clause","_fetch_clause")):
             raise ValueError("Query already has a row window")
 
+    def where_year(self,name,year):
+        return self._calendar_part(name,'year',year,1,9999)
+
+    def where_month(self,name,month):
+        return self._calendar_part(name,'month',month,1,12)
+
+    def where_day(self,name,day):
+        return self._calendar_part(name,'day',day,1,31)
+
+    def where_date(self,name,day):
+        from datetime import date,datetime,timedelta
+        from sqlalchemy import Date,DateTime
+        key=column(self.model,name)
+        if not isinstance(day,date) or isinstance(day,datetime):raise ValueError('Expected date')
+        if isinstance(key.type,DateTime):
+            start=datetime.combine(day,datetime.min.time())
+            return self.where(key>=start,key<start+timedelta(days=1))
+        if not isinstance(key.type,Date):raise TypeError('Expected date column')
+        return self.where(key==day)
+
+    def where_time(self,name,value):
+        from datetime import time
+        from sqlalchemy import Time,DateTime,extract
+        key=column(self.model,name)
+        if not isinstance(value,time) or value.tzinfo is not None:raise ValueError('Expected naive time')
+        if isinstance(key.type,Time):return self.where(key==value)
+        if not isinstance(key.type,DateTime):raise TypeError('Expected temporal column')
+        if value.microsecond:raise ValueError('Expected whole seconds')
+        return self.where(extract('hour',key)==value.hour,extract('minute',key)==value.minute,extract('second',key)==value.second)
+
+    def latest(self,name='created_at'):
+        return self.order(name,descending=True)
+
+    def oldest(self,name='created_at'):
+        return self.order(name)
+
+    def order_by_nulls(self,name,*,descending=False,nulls_first=False):
+        if type(descending) is not bool or type(nulls_first) is not bool:raise ValueError('Expected booleans')
+        key=column(self.model,name)
+        ordering=key.desc() if descending else key.asc()
+        return self._new(self.statement.order_by(ordering.nulls_first() if nulls_first else ordering.nulls_last()))
+
+    def reorder_many(self,ordering):
+        if not isinstance(ordering,(list,tuple)) or not 1<=len(ordering)<=64:raise ValueError('Invalid ordering')
+        query=self._new(self.statement.order_by(None))
+        for item in ordering:
+            if not isinstance(item,(list,tuple)) or len(item)!=2:raise ValueError('Invalid ordering entry')
+            query=query.order(item[0],descending=item[1])
+        return query
+
+    def where_modulo(self,name,divisor,remainder=0):
+        if type(divisor) is not int or divisor<=0 or type(remainder) is not int or not 0<=remainder<divisor:raise ValueError('Invalid modulo')
+        return self.where(column(self.model,name)%divisor==remainder)
+
+    def _calendar_part(self,name,part,value,minimum,maximum):
+        from sqlalchemy import Date,DateTime,extract
+        key=column(self.model,name)
+        if not isinstance(key.type,(Date,DateTime)):raise TypeError("Expected temporal column")
+        if type(value) is not int or not minimum<=value<=maximum:raise ValueError("Invalid calendar component")
+        return self.where(extract(part,key)==value)
+
     def limit(self,number):
         if type(number) is not int or not 0<=number<=10000:raise ValueError("Invalid limit")
         return self._new(self.statement.limit(number))
