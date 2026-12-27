@@ -6,15 +6,16 @@ export const messages={
  ps:{language:'ژبه',login:'ښه راغلاست',register:'خپل حساب جوړ کړئ',email:'برېښنالیک',password:'پټنوم',signIn:'ننوتل',signUp:'حساب جوړول',create:'نوی حساب جوړ کړئ',back:'بېرته ننوتلو ته',dashboard:'ډشبورډ',logout:'وتل',forgot:'پټنوم مو هېر شوی؟',health:'د API اړیکه وګورئ'},
  ar:{language:'اللغة',login:'مرحبًا بعودتك',register:'أنشئ حسابك',email:'البريد الإلكتروني',password:'كلمة المرور',signIn:'تسجيل الدخول',signUp:'إنشاء حساب',create:'إنشاء حساب جديد',back:'العودة إلى تسجيل الدخول',dashboard:'لوحة التحكم',logout:'تسجيل الخروج',forgot:'نسيت كلمة المرور؟',health:'فحص اتصال API'}
 };
-export function getLocale(){if(!uiConfig.multilingual)return Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en';try{const v=localStorage.getItem('mss-locale');return Object.hasOwn(messages,v)?v:(Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en');}catch{return 'en';}}
-export function saveLocale(v){if(!uiConfig.multilingual||!Object.hasOwn(messages,v))return;try{localStorage.setItem('mss-locale',v);}catch{}}
+export function getLocale(){if(!uiConfig.multilingual)return Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en';try{const v=localStorage.getItem('mss-locale');return Object.hasOwn(messages,v)?v:(Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en');}catch{return Object.hasOwn(messages,uiConfig.defaultLocale)?uiConfig.defaultLocale:'en';}}
+export function saveLocale(v){if(!uiConfig.multilingual||typeof v!=='string'||!Object.hasOwn(messages,v))return;try{localStorage.setItem('mss-locale',v);}catch{}}
 const remote=new Map();
 export function translate(key,locale=getLocale()){const catalog=remote.get(locale);return (catalog&&Object.hasOwn(catalog,key)?catalog[key]:undefined)??(Object.hasOwn(messages,locale)&&Object.hasOwn(messages[locale],key)?messages[locale][key]:undefined)??(Object.hasOwn(messages.en,key)?messages.en[key]:key);}
 export function validateRemoteCatalog(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>10000)throw Error('Invalid translation catalog');
- const result=Object.create(null);
+ const result=Object.create(null);let total=0;
  for(const [key,message] of Object.entries(value)){
-  if(!key||key.length>256||['__proto__','constructor','prototype'].includes(key)||typeof message!=='string')throw Error('Invalid translation entry');
+  if(!key||key.length>256||['__proto__','constructor','prototype'].includes(key)||typeof message!=='string'||message.length>8192)throw Error('Invalid translation entry');
+  total+=key.length+message.length;if(total>262144)throw Error('Translation catalog exceeds budget');
   result[key]=message;
  }
  return Object.freeze(result);
@@ -22,6 +23,7 @@ export function validateRemoteCatalog(value){
 export async function loadRemoteLocale(locale,{signal}={}){
  if(!Object.hasOwn(messages,locale))throw Error('Unsupported locale');
  if(!uiConfig.remoteLocales)return false;
+ if(signal?.aborted)throw Error('Translation request cancelled');
  if(remote.has(locale))return true;
  const response=await fetch('/api/frontend/locales/'+encodeURIComponent(locale),{headers:{Accept:'application/json'},credentials:'omit',redirect:'error',signal});
  if(response.status===404)return false;
