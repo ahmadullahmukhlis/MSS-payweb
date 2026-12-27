@@ -1,5 +1,6 @@
 // Searchable select enhancement; the original select remains the submitted control.
 export function enhanceRelationship(select,lookup,label,initial=''){
+ if(!select||select.tagName!=='SELECT'||typeof lookup!=='function')throw Error('Invalid relationship picker');
  const root=document.createElement('div');root.className='mss-relationship-picker';
  const search=document.createElement('input');search.type='search';search.maxLength=256;search.placeholder='Search '+label;search.setAttribute('aria-label','Search '+label);
  const more=document.createElement('button');more.type='button';more.textContent='More';more.disabled=true;
@@ -8,7 +9,8 @@ export function enhanceRelationship(select,lookup,label,initial=''){
  const original=String(initial??select.value??''),placeholder=select.options[0]?.value===''?select.options[0].text:'Select…';
  let page=0,controller,epoch=0,timer,selected=original,retry=null;
  search.disabled=select.disabled;
- const append=o=>{if(o&&o.value!=null&&!Array.from(select.options).some(x=>x.value===String(o.value)))select.append(new Option(String(o.label),String(o.value)));};
+ const valid=o=>o&&typeof o==='object'&&['string','number'].includes(typeof o.value)&&String(o.value).length>0&&String(o.value).length<=256&&typeof o.label==='string'&&o.label.length<=512;
+ const append=o=>{if(valid(o)&&!Array.from(select.options).some(x=>x.value===String(o.value)))select.append(new Option(String(o.label),String(o.value)));};
  const preserve=()=>{if(selected&&!Array.from(select.options).some(x=>x.value===selected)){select.append(new Option('Selected record (unverified)',selected));select.setCustomValidity('Verify the selected record or choose another.');}select.value=selected;};
  preserve();
  const load=async(reset)=>{
@@ -19,7 +21,8 @@ export function enhanceRelationship(select,lookup,label,initial=''){
   try{
    const result=await lookup({search:search.value,page:next,page_size:25,selected:selected||undefined},controller.signal);
    if(seq!==epoch||!root.isConnected)return;
-   if(!Array.isArray(result?.data)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Invalid relationship response');
+   if(!Array.isArray(result?.data)||result.data.length>25||!result.data.every(valid)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Invalid relationship response');
+   if(result.selected!=null&&(!valid(result.selected)||String(result.selected.value)!==selected))throw Error('Invalid selected relationship');
    if(reset){select.replaceChildren(new Option(placeholder,''));append(result.selected);}
    for(const option of result.data)append(option);
    select.setCustomValidity('');preserve();
