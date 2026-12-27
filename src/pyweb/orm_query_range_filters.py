@@ -66,5 +66,10 @@ def range_filter_any(statement,column,ranges):
 
 def range_require_subset(requested,allowed):
     requested=range_bounds(**requested);allowed=range_bounds(**allowed)
-    if range_intersection(requested,allowed)!=requested:raise PermissionError("Range exceeds allowed bounds")
+    overlap=range_intersection(requested,allowed)
+    def normalized(row):
+        if row is None:return None
+        return {**row,"inclusive_lower":row["inclusive_lower"] if row["lower"] is not None else True,
+                "inclusive_upper":row["inclusive_upper"] if row["upper"] is not None else True}
+    if normalized(overlap)!=normalized(requested):raise PermissionError("Range exceeds allowed bounds")
     return requested
