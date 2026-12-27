@@ -644,3 +644,10 @@ class Storage:
         updated = sync_call(callback,original)
         self.put_json(name,updated,max_bytes=max_bytes)
         return updated
+
+    def patch_json(self, name, operations, *, max_bytes=1048576, max_operations=100):
+        """Apply a bounded JSON patch before atomically publishing the result."""
+        from .json_serialization import apply_json_patch
+        return self.transform_json(name, lambda value: apply_json_patch(
+            value, operations, max_bytes=max_bytes, max_operations=max_operations),
+            max_bytes=max_bytes)
