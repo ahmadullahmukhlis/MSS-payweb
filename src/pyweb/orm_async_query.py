@@ -154,6 +154,84 @@ class AsyncQuery:
     async def related_exists(self,name,*criteria,include_deleted=False):
         return await self.where_has(name,*criteria,include_deleted=include_deleted).exists()
 
+    def when(self,condition,callback,otherwise=None):
+        from .orm_tools import sync_call
+        fn=callback if condition else otherwise
+        if fn is None:return self
+        if not callable(fn):raise TypeError("Expected query callback")
+        result=sync_call(fn,self)
+        if not isinstance(result,AsyncQuery) or result.model is not self.model or result.session is not self.session:
+            raise TypeError("Callback must preserve model and session")
+        return result
+
+    def unless(self,condition,callback,otherwise=None):
+        return self.when(not condition,callback,otherwise)
+
+    def scope(self,name,*args,**kwargs):
+        import re
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,63}',name):
+            raise ValueError("Invalid scope name")
+        callback=getattr(self.model,"scope_"+name,None)
+        if not callable(callback):raise ValueError("Unknown scope")
+        return self.when(True,lambda q:callback(q,*args,**kwargs))
+
+    def where_column(self,left,comparison,right):
+        import operator
+        operations={"=":operator.eq,"==":operator.eq,"!=":operator.ne,"<>":operator.ne,">":operator.gt,">=":operator.ge,"<":operator.lt,"<=":operator.le}
+        if not isinstance(comparison,str) or comparison not in operations:raise ValueError("Invalid comparison")
+        return self.where(operations[comparison](column(self.model,left),column(self.model,right)))
+
+    async def bulk_update(self,values,*,allowed):
+        from .database import Query
+        if not self.session.in_transaction():raise RuntimeError("Active transaction required")
+        return await self.session.run_sync(lambda session:Query(self.model,session,self.statement,include_deleted=self.include_deleted).bulk_update(values,allowed=allowed))
+
+    async def bulk_delete(self,*,force=False):
+        from .database import Query
+        if not self.session.in_transaction():raise RuntimeError("Active transaction required")
+        return await self.session.run_sync(lambda session:Query(self.model,session,self.statement,include_deleted=self.include_deleted).bulk_delete(force=force))
+
+    async def count_distinct_rows(self,names):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=16 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid projection")
+        columns=[self._visible_column(n).label("field_"+str(i)) for i,n in enumerate(names)]
+        source=self._aggregate_source(self._scoped().with_only_columns(*columns,maintain_column_froms=True)).subquery()
+        distinct=select(*source.c).distinct().subquery()
+        return await self.session.scalar(select(func.count()).select_from(distinct))
+
+    async def group_aggregate(self,group_column,value_column,operation,*,maximum=1000):
+        if operation not in ("sum","avg","min","max","count"):raise ValueError("Invalid aggregate")
+        group=self._visible_column(group_column).label("group_key")
+        value=self._visible_column(value_column).label("metric")
+        source=self._aggregate_source(self._scoped().with_only_columns(group,value,maintain_column_froms=True)).subquery()
+        stmt=select(source.c.group_key,getattr(func,operation)(source.c.metric)).group_by(source.c.group_key)
+        result=await self.session.execute(self._cap(stmt,maximum))
+        try:
+            rows=result.all()
+            if len(rows)>maximum:raise ValueError("Group budget exceeded")
+            return dict(rows)
+        finally:result.close()
+
+    async def distinct_rows(self,names,*,maximum=1000):
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=16 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid projection")
+        columns=[self._visible_column(n).label(n) for n in names]
+        source=self._aggregate_source(self._scoped().with_only_columns(*columns,maintain_column_froms=True)).subquery()
+        result=await self.session.execute(self._cap(select(*source.c).distinct(),maximum))
+        try:
+            rows=result.mappings().all()
+            if len(rows)>maximum:raise ValueError("Row budget exceeded")
+            return [dict(row) for row in rows]
+        finally:result.close()
+
+    async def paginate(self,page=1,per_page=20):
+        self._require_unwindowed()
+        if type(page) is not int or not 1<=page<=100000 or type(per_page) is not int or not 1<=per_page<=100:
+            raise ValueError("Invalid pagination")
+        total=await self.count()
+        result=await self.page(page,per_page)
+        return {"data":result["items"],"total":total,"page":page,"per_page":per_page,"last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
+
     def where_between(self,name,lower,upper):
         if lower is None or upper is None:raise ValueError("Invalid range")
         return self.where(column(self.model,name).between(lower,upper))
