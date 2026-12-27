@@ -1401,3 +1401,23 @@ class LazyCollection:
         def generate():
             yield from self._bounded_eager(max_items).reverse()
         return LazyCollection(generate())
+
+    def group_reduce(self, key, reducer, initial_factory, *, max_groups=10000, max_items=1000000):
+        """Reduce streaming groups with independent group and input budgets."""
+        from .orm_tools import sync_call
+        if not callable(reducer) or not callable(initial_factory):
+            raise TypeError("Expected reducer and initial factory")
+        if type(max_groups) is not int or not 1<=max_groups<=100000 or type(max_items) is not int or not 1<=max_items<=1000000:
+            raise ValueError("Invalid aggregation budget")
+        select=_selector(key)
+        result={}
+        for index,item in enumerate(self):
+            if index>=max_items:
+                raise ValueError("Item budget exceeded")
+            group=sync_call(select,item)
+            if group not in result:
+                if len(result)>=max_groups:
+                    raise ValueError("Group budget exceeded")
+                result[group]=sync_call(initial_factory)
+            result[group]=sync_call(reducer,result[group],item)
+        return result
