@@ -109,6 +109,22 @@ def require_no_new_capabilities(previous,current):
         raise PermissionError("MCP capability expansion requires review")
     return report
 
+def registration_fingerprint(plan):
+    import hashlib,json
+    checked=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+    inventory=registration_inventory(checked)
+    inventory["tools"]=sorted(inventory["tools"],key=lambda t:t["name"])
+    inventory["resources"]=sorted(inventory["resources"])
+    inventory["prompts"]=sorted(inventory["prompts"])
+    return hashlib.sha256(json.dumps(inventory,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+
+def require_registration_fingerprint(plan,expected):
+    import hmac
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):raise ValueError("Invalid fingerprint")
+    actual=registration_fingerprint(plan)
+    if not hmac.compare_digest(actual,expected):raise PermissionError("Registration metadata changed")
+    return actual
+
 def create_server(name, *, tools=(), resources=(), prompts=()):
     plan=registration_plan(name,tools=tools,resources=resources,prompts=prompts)
     tools,resources,prompts=(plan[k] for k in ("tools","resources","prompts"))
