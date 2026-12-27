@@ -114,15 +114,26 @@ class Accounts:
     def new_secret(): return base64.b32encode(secrets.token_bytes(20)).decode()
     @staticmethod
     def code(secret,step):
+        import re
+        if not isinstance(secret,str) or not re.fullmatch(r"[A-Z2-7]{32}",secret):
+            raise ValueError("Invalid TOTP secret")
+        if type(step) is not int or not 0<=step<2**64:
+            raise ValueError("Invalid TOTP step")
         key=base64.b32decode(secret); data=hmac.new(key,struct.pack('>Q',step),hashlib.sha1).digest(); offset=data[-1]&15
         return str((struct.unpack('>I',data[offset:offset+4])[0]&0x7fffffff)%1000000).zfill(6)
     def matching_step(self,secret,code,now=None):
         if not isinstance(code,str) or len(code)!=6 or not code.isascii() or not code.isdigit(): return None
-        step=int(time.time() if now is None else now)//30
+        import math
+        timestamp=time.time() if now is None else now
+        if type(timestamp) not in (int,float) or not 0<=timestamp<2**64 or not math.isfinite(timestamp):
+            return None
+        step=int(timestamp)//30
         for candidate in (step,step-1,step+1):
             if candidate>=0 and hmac.compare_digest(self.code(secret,candidate),code): return candidate
         return None
     def enable_mfa(self,user_id,secret,code,*,confirm_pending=None):
+        if type(user_id) is not int or not 1<=user_id<2**63:
+            raise ValueError("Invalid account")
         if not self.encryption: raise RuntimeError('Configure encryption first')
         step=self.matching_step(secret,code)
         if step is None: raise ValueError('Invalid TOTP')
@@ -148,7 +159,11 @@ class Accounts:
             if code is not None: return False
             return RecoveryCodes.consume(s,user_id,recovery_code)
         if not self.encryption: return False
-        step=self.matching_step(self.encryption.decrypt(row.mfa_secret).decode(),code)
+        from cryptography.fernet import InvalidToken
+        try:
+            step=self.matching_step(self.encryption.decrypt(row.mfa_secret).decode(),code)
+        except (InvalidToken,ValueError,TypeError):
+            return False
         if step is None: return False
         return s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.last_step<step).values(last_step=step)).rowcount==1
 
