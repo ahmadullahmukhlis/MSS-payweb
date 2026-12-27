@@ -238,3 +238,30 @@ class CollectionEngine:
             row=document_decode(raw,maximum=65536)
             result[identity]={k:row[k] for k in selected if k in row}
         return result
+
+
+    def mutate_documents(self,*,upserts=(),deletes=(),revision=None,require_existing=False):
+        """Apply one bounded mutation under the index lock; revision is process-local."""
+        if not isinstance(upserts,(tuple,list)) or not isinstance(deletes,(tuple,list)) or not 1<=len(upserts)+len(deletes)<=500:
+            raise ValueError("Invalid mutation batch")
+        if revision is not None and (type(revision) is not int or revision<0) or type(require_existing) is not bool:
+            raise ValueError("Invalid mutation options")
+        prepared=self._prepare(upserts) if upserts else {}
+        ids=tuple(_key(v) for v in deletes)
+        if len(set(ids))!=len(ids) or set(ids)&prepared.keys():
+            raise ValueError("Conflicting mutation identities")
+        with self._lock:
+            if revision is not None and revision!=self._task_id:
+                raise RuntimeError("Index revision changed")
+            if require_existing and any(k not in self._rows for k in ids):
+                raise LookupError("Document unavailable")
+            removed=sum(k in self._rows for k in ids)
+            inserted=sum(k not in self._rows for k in prepared)
+            total=self._bytes-sum(len(self._rows.get(k,b"")) for k in ids)
+            total+=sum(len(raw)-len(self._rows.get(k,b"")) for k,raw in prepared.items())
+            if total>self.max_bytes or len(self._rows)-removed+inserted>self.max_documents:
+                raise ValueError("Index capacity exceeded")
+            for k in ids:self._rows.pop(k,None)
+            self._rows.update(prepared)
+            self._bytes=total
+            return {"revision":self._complete(),"inserted":inserted,"updated":len(prepared)-inserted,"deleted":removed}

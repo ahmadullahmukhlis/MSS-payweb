@@ -91,7 +91,12 @@ def scoped_subscription_index(subscriptions, *, maximum=1000):
 def _event_selection(events, maximum):
     if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(events,(str,bytes)):
         raise ValueError("Invalid event selection")
-    rows=tuple(islice(events,maximum+1))
+    from collections.abc import Mapping
+    if isinstance(events,Mapping):raise ValueError('Invalid event selection')
+    try:
+        rows=tuple(islice(iter(events),maximum+1))
+    except TypeError:
+        raise ValueError('Invalid event selection') from None
     if len(rows)>maximum or any(not isinstance(e,str) or not 1<=len(e)<=200 for e in rows):
         raise ValueError("Invalid event selection")
     return frozenset(rows)

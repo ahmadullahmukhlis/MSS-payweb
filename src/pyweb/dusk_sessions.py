@@ -32,7 +32,9 @@ def run_scenario(browser,scenario):
     return sync_call(scenario,browser)
 
 def run_scenarios(browser,scenarios):
-    return {name:run_scenario(browser,scenarios[name]) for name in scenario_names(scenarios)}
+    names=scenario_names(scenarios)
+    snapshot=dict(scenarios)
+    return {name:run_scenario(browser,snapshot[name]) for name in names}
 
 def run_user_scenarios(browsers,scenario):
     if not isinstance(browsers,(list,tuple)) or not 1<=len(browsers)<=8:raise ValueError('Invalid users')

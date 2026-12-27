@@ -1,9 +1,12 @@
 from html import escape
 from urllib.parse import quote
+import re
 from .frontend_asset_manifest_validation import validate_manifest,static_dependencies
 
 def asset_url(base,path):
     if not isinstance(base,str) or not base.startswith("/") or base.startswith("//") or any(c in base for c in "\\?#\r\n<>"):
+        raise ValueError("Invalid asset base")
+    if not re.fullmatch(r"/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]*",base) or any(segment in (".","..") for segment in base.split("/")):
         raise ValueError("Invalid asset base")
     if not isinstance(path,str) or not path or path.startswith("/") or any(c in path for c in "\\?#:\r\n") or any(x in (".","..","") for x in path.split("/")):
         raise ValueError("Invalid asset path")

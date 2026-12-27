@@ -130,11 +130,38 @@ class PersistentVectorIndex(VectorIndex):
             used+=cost;result.append(row);cursor=key
         return {"records":result,"next_cursor":page["next_cursor"]}
 
+    def import_page(self,records,*,max_bytes=1048576):
+        if type(max_bytes) is not int or not 2<=max_bytes<=1048576:raise ValueError("Invalid import budget")
+        if not isinstance(records,(list,tuple)) or not 1<=len(records)<=100:raise ValueError("Invalid import page")
+        rows=[];seen=set();used=2
+        for row in records:
+            if not isinstance(row,dict) or set(row)!={"id","vector","text"}:raise ValueError("Invalid import record")
+            key,text=row["id"],row["text"]
+            if not isinstance(key,str) or not key.strip() or len(key)>180 or key in seen or not isinstance(text,str):raise ValueError("Invalid import record")
+            vector=self.normalize(row["vector"])
+            used+=len(json.dumps(row,allow_nan=False,ensure_ascii=False).encode("utf-8"))+bool(rows)
+            if used>max_bytes:raise ValueError("Import budget exceeded")
+            rows.append((key,vector,text));seen.add(key)
+        return self.put_many(rows)
+
     def remove_many(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=180 for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid record selection")
         with self.db.transaction() as s:
             return s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
+
+    def remove_selected(self,keys,*,confirmed=False):
+        if confirmed is not True:raise PermissionError("Removal confirmation required")
+        if not isinstance(keys,(list,tuple)) or not 1<=len(keys)<=100 or any(not isinstance(k,str) or not k.strip() or len(k)>180 for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid record selection")
+        class MissingRecord(Exception):pass
+        try:
+            with self.db.transaction() as s:
+                count=s.execute(delete(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key.in_(keys))).rowcount
+                if count!=len(keys):raise MissingRecord()
+            return True
+        except MissingRecord:
+            return False
 
     def replace_text(self,key,text):
         from sqlalchemy import update
@@ -151,6 +178,27 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(vector=value)).rowcount==1
 
+    def insert_if_absent(self,key,vector,text):
+        """Insert without replacing existing evidence, including concurrent inserts."""
+        from sqlalchemy.exc import IntegrityError
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if not isinstance(text,str) or len(text.encode("utf-8"))>65536:
+            raise ValueError("Invalid record text")
+        encoded=json.dumps(self.normalize(vector),allow_nan=False)
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,key)) is not None:
+                    return False
+                s.add(VectorRecord(collection=self.collection,key=key,vector=encoded,text=text))
+                s.flush()
+            return True
+        except IntegrityError:
+            # Only treat an actual existing record as a duplicate.
+            if self.contains(key):
+                return False
+            raise
+
     def replace_if_text(self,key,expected_text,vector,text):
         """Update both content and embedding only if the expected content is current."""
         from sqlalchemy import update
@@ -162,6 +210,20 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             stmt=update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key,VectorRecord.text==expected_text).values(text=text,vector=encoded)
             return s.execute(stmt).rowcount==1
+
+    def rename_record(self,key,new_key):
+        from sqlalchemy import update
+        for value in (key,new_key):
+            if not isinstance(value,str) or not value.strip() or len(value)>180:
+                raise ValueError("Invalid record key")
+        if key==new_key:return self.contains(key)
+        from sqlalchemy.exc import IntegrityError
+        try:
+            with self.db.transaction() as s:
+                if s.get(VectorRecord,(self.collection,new_key)) is not None:return False
+                return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(key=new_key)).rowcount==1
+        except IntegrityError:
+            return False
 
     def score_record(self,key,vector):
         v=self.normalize(vector)

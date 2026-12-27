@@ -7,6 +7,8 @@ def portal_url(value):
     if p.scheme!="https" or p.hostname not in ("customer-portal.paddle.com","sandbox-customer-portal.paddle.com","buyer-portal.paddle.com","sandbox-buyer-portal.paddle.com") or p.username or p.password or p.port not in (None,443) or p.fragment:
         raise ValueError("Untrusted portal URL")
     return value
+from .orm_tools import sync_call
+
 class Portal(PaddleBilling):
     def __init__(self,*args,authorize,**kwargs):
         if not callable(authorize):raise TypeError("Policy required")
@@ -14,7 +16,7 @@ class Portal(PaddleBilling):
         self.authorize=authorize
     def create(self,principal,customer,subscriptions=()):
         _id(customer,"ctm")
-        if principal is None or self.authorize(principal,customer,"portal") is not True:raise PermissionError("Portal denied")
+        if principal is None or sync_call(self.authorize,principal,customer,"portal") is not True:raise PermissionError("Portal denied")
         if not isinstance(subscriptions,(list,tuple)) or len(subscriptions)>25:raise ValueError("Invalid subscriptions")
         subscriptions=tuple(_id(sub,"sub") for sub in subscriptions)
         if len(set(subscriptions))!=len(subscriptions):raise ValueError("Invalid subscriptions")

@@ -56,9 +56,12 @@ class SessionGuard:
             return principal
 
 class CallbackGuard:
-    def __init__(self,callback):self.callback=callback
+    def __init__(self,callback):
+        if not callable(callback):raise TypeError("Expected guard callback")
+        self.callback=callback
     def resolve(self,request):
-        result=self.callback(request)
+        from .orm_tools import sync_call
+        result=sync_call(self.callback,request)
         if result is not None and not isinstance(result,Principal):raise TypeError("Guard must return Principal or None")
         return result
 
@@ -191,6 +194,57 @@ class AuthManager:
             return principals[0]
         return dependency
 
+    def require_agreement_fields(self,fields,*names):
+        fields=principal_field_policy(fields)
+        selected=self.require_names(*names)
+        if len(selected)<2 or not fields:raise ValueError("Multiple guards and fields required")
+        def dependency(request:Request):
+            principals=[self.resolve_checked(request,name) for name in selected]
+            if any(p is None for p in principals):raise HTTPException(401,"Authentication required")
+            first=principals[0]
+            from .json_serialization import json_equal
+            for principal in principals:
+                if type(principal.id) is not type(first.id) or principal.id!=first.id:raise HTTPException(403,"Conflicting credentials")
+                if any(k not in principal.attributes or k not in first.attributes or not json_equal(principal.attributes[k],first.attributes[k]) for k in fields):
+                    raise HTTPException(403,"Conflicting attributes")
+            return principal_project(first,fields)
+        return dependency
+
+    def require_attributes(self,expected,*names):
+        if not isinstance(expected,dict) or not 1<=len(expected)<=64:
+            raise ValueError("Invalid attribute policy")
+        fields=principal_field_policy(list(expected))
+        # Scalar-only policy avoids ambiguous nested equality and mutable policy values.
+        import math
+        if any(type(v) not in (str,int,float,bool,type(None)) or (type(v) is float and not math.isfinite(v)) for v in expected.values()):
+            raise ValueError("Expected scalar attribute values")
+        policy=dict(expected)
+        resolve=self.require_principal(*names)
+        def dependency(request:Request):
+            principal=resolve(request)
+            for key in fields:
+                if key not in principal.attributes:
+                    raise HTTPException(403,"Forbidden")
+                actual=principal.attributes[key]
+                if type(actual) is not type(policy[key]) or actual!=policy[key]:
+                    raise HTTPException(403,"Forbidden")
+            return principal
+        return dependency
+
+    def require_exclusive(self,*names):
+        """Require exactly one successful guard; invalid credentials never fall back."""
+        selected=self.require_names(*names)
+        if len(selected)<2:raise ValueError("Multiple guards required")
+        def dependency(request:Request):
+            matched=[]
+            for name in selected:
+                principal=self.resolve_checked(request,name)
+                if principal is not None:matched.append(principal)
+            if not matched:raise HTTPException(401,"Authentication required")
+            if len(matched)!=1:raise HTTPException(403,"Multiple credentials supplied")
+            return matched[0]
+        return dependency
+
     def checked_guest(self,*names):
         selected=self.require_names(*names)
         def dependency(request:Request):
@@ -244,6 +298,15 @@ def principal_optional_project(manager,fields,*names):
     def dependency(request:Request):
         result=resolve(request)
         return None if result is None else principal_project(result,fields)
+    return dependency
+
+def principal_optional_checked(manager,fields,*names):
+    fields=principal_field_policy(fields)
+    resolve=manager.optional_principal(*names)
+    def dependency(request:Request):
+        principal=resolve(request)
+        if principal is None:return None
+        return principal_required_fields(principal,fields)
     return dependency
 
 def principal_private_response(principal,fields):
