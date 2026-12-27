@@ -23,16 +23,33 @@ def compare(previous, current):
             "verified_removed":[key for key in removed if before[key]["status"]=="verified"],
             "verified_redefined":[key for key in redefined if before[key]["status"]=="verified"]}
 
+def advancement(previous,current,*,minimum_percent=10):
+    """Measure newly verified existing criteria against the original remaining work."""
+    if type(minimum_percent) is not int or not 1<=minimum_percent<=100:
+        raise ValueError("Invalid minimum percentage")
+    changes=compare(previous,current)
+    remaining=sum(row["status"]!="verified" for row in previous["items"])
+    required=(remaining*minimum_percent+99)//100
+    achieved=len(changes["newly_verified"])
+    stable=not any(changes[key] for key in ("removed","redefined","lost_verification"))
+    return {"previous_remaining":remaining,"required":required,"achieved":achieved,
+            "baseline_stable":stable,"passed":stable and achieved>=required}
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous",type=Path)
     parser.add_argument("current",type=Path)
     parser.add_argument("--require-no-regression",action="store_true")
+    parser.add_argument("--minimum-progress",type=int)
     args=parser.parse_args(argv)
     try:
-        result=compare(json.loads(args.previous.read_text(encoding="utf-8")),json.loads(args.current.read_text(encoding="utf-8")))
+        previous=json.loads(args.previous.read_text(encoding="utf-8"))
+        current=json.loads(args.current.read_text(encoding="utf-8"))
+        result=compare(previous,current)
+        if args.minimum_progress is not None:result["advancement"]=advancement(previous,current,minimum_percent=args.minimum_progress)
     except (OSError,ValueError) as exc:parser.error(str(exc))
     print(json.dumps(result,indent=2))
-    return int(args.require_no_regression and any(result[k] for k in ("lost_verification","verified_removed","verified_redefined")))
+    return int((args.require_no_regression and any(result[k] for k in ("lost_verification","verified_removed","verified_redefined"))) or ("advancement" in result and not result["advancement"]["passed"]))
 
 if __name__=="__main__":raise SystemExit(main())
