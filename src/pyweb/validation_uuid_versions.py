@@ -1,6 +1,8 @@
 from uuid import UUID
 
 def valid_uuid(value, *, versions=(4,), canonical=True):
+    if type(canonical) is not bool or not isinstance(versions,(tuple,list,set,frozenset)) or not versions or any(type(n) is not int or not 1<=n<=8 for n in versions):
+        raise ValueError("Invalid UUID policy")
     if not isinstance(value,str) or len(value)>64:
         return False
     try: parsed=UUID(value)
