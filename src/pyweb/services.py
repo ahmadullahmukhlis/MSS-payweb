@@ -1282,9 +1282,13 @@ class Views:
 
     def render_fragment(self, template, block, **data):
         compiled = self.env.get_template(template)
-        if block not in compiled.blocks:
+        context = compiled.new_context(data)
+        # Rendering the root populates inherited blocks and template variables.
+        for _ in compiled.root_render_func(context):
+            pass
+        if block not in context.blocks:
             raise KeyError(block)
-        return "".join(compiled.blocks[block](compiled.new_context(data)))
+        return "".join(context.blocks[block][0](context))
 
     def template_blocks(self, name):
         return tuple(sorted(self.env.get_template(name).blocks))
