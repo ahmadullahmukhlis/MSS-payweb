@@ -140,6 +140,43 @@ class AsyncQuery:
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
 
+    async def sum(self,name):
+        return await self.aggregate(name,'sum')
+
+    async def average(self,name):
+        return await self.aggregate(name,'avg')
+
+    async def minimum(self,name):
+        return await self.aggregate(name,'min')
+
+    async def maximum(self,name):
+        return await self.aggregate(name,'max')
+
+    async def count_non_null(self,name):
+        return (await self.aggregate_many({'result':(name,'count')}))['result']
+
+    async def count_distinct(self,name):
+        return (await self.aggregate_many({'result':(name,'count_distinct')}))['result']
+
+    async def count_null(self,name):
+        return await self._count_null_projection(name)
+
+    async def aggregate_or(self,name,operation,default):
+        value=await self.aggregate(name,operation)
+        return default if value is None else value
+
+    async def column_span(self,name):
+        result=await self.aggregate_many({'minimum':(name,'min'),'maximum':(name,'max')})
+        return (result['minimum'],result['maximum'])
+
+    async def doesnt_exist(self):
+        return not await self.exists()
+
+    async def _count_null_projection(self,name):
+        key=self._visible_column(name).label("value")
+        source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
+        return await self.session.scalar(select(func.count()).select_from(source).where(source.c.value.is_(None)))
+
     async def aggregate_many(self,metrics):
         """Evaluate named metrics over the same scoped row window."""
         import re
