@@ -24,7 +24,7 @@ class Navigation:
         checked={}
         for item in items:
             if (not isinstance(item,NavItem) or not isinstance(item.page,str) or item.page not in pages
-                    or item.page in checked or not isinstance(item.label,str) or not 1<=len(item.label)<=120
+                    or item.page in checked or not isinstance(item.label,str) or not 1<=len(item.label)<=120 or not item.label.strip()
                     or any(ord(c)<32 or ord(c)==127 for c in item.label)
                     or not isinstance(item.parameters,dict)
                     or item.parent is not None and not isinstance(item.parent,str)):
@@ -46,6 +46,7 @@ class Navigation:
     def _link(self,request,item,*,active=None,active_parameters=None):
         params=dict(item.parameters)
         if item.page==active and active_parameters is not None:
+            if not isinstance(active_parameters,dict):raise ValueError('Invalid active page parameters')
             params=dict(active_parameters)
         page=self.pages[item.page]
         if sync_call(self.authorize,request,page,params.copy()) is not True:
@@ -62,7 +63,7 @@ class Navigation:
                 raise ValueError("Page route mismatch")
             raw_suffix=suffix
         path=path[:-len(raw_suffix)]+suffix
-        if not path.startswith("/") or path.startswith("//") or "\\" in path:
+        if any(ord(c)<32 or ord(c)==127 for c in path) or not path.startswith("/") or path.startswith("//") or "\\" in path:
             raise ValueError("Invalid local navigation path")
         return {"name":item.page,"label":item.label,"url":path,"active":item.page==active}
 
@@ -107,10 +108,10 @@ class Navigation:
             return {**links[name],"children":tuple(node(child) for child in children.get(name,()))}
         return tuple(node(name) for name in children[None])
 
-    def menu(self,request,*,active=None):
-        return self.context(request,active=active)["navigation"]
+    def menu(self,request,*,active=None,active_parameters=None):
+        return self.context(request,active=active,active_parameters=active_parameters)["navigation"]
 
-    def breadcrumbs(self,request,page):
+    def breadcrumbs(self,request,page,*,active_parameters=None):
         # A standalone breadcrumb lookup should not inspect unrelated pages.
         if page not in self.items:return ()
         chain=[]
@@ -120,7 +121,7 @@ class Navigation:
             current=self.items.get(current.parent)
         links={}
         for item in reversed(chain):
-            link=self._link(request,item,active=page)
+            link=self._link(request,item,active=page,active_parameters=active_parameters)
             if link is None:return ()
             links[item.page]=link
         return self._breadcrumbs(links,page)
