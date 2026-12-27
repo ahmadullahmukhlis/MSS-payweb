@@ -770,7 +770,10 @@ class Events:
 
 
 class Gate:
-    def __init__(self): self._rules={}
+    def __init__(self):
+        from contextvars import ContextVar
+        self._rules={}
+        self._evaluating=ContextVar("gate_evaluating",default=())
     def define(self,ability,callback):
         if not isinstance(ability,str) or not 1<=len(ability)<=150 or not ability.strip() or any(ord(c)<32 or ord(c)==127 for c in ability) or not callable(callback):
             raise ValueError("Invalid gate registration")
@@ -778,11 +781,18 @@ class Gate:
     def allows(self,ability,user,*args):
         if ability not in self._rules:return False
         from inspect import isawaitable,iscoroutine
-        decision=self._rules[ability](user,*args)
-        if isawaitable(decision):
-            if iscoroutine(decision):decision.close()
-            raise TypeError("Gate callbacks must be synchronous")
-        return decision is True
+        active=self._evaluating.get()
+        if ability in active:
+            raise RuntimeError("Cyclic gate evaluation")
+        token=self._evaluating.set((*active,ability))
+        try:
+            decision=self._rules[ability](user,*args)
+            if isawaitable(decision):
+                if iscoroutine(decision):decision.close()
+                raise TypeError("Gate callbacks must be synchronous")
+            return decision is True
+        finally:
+            self._evaluating.reset(token)
     def allows_all(self,abilities,user,*args):
         """Authorize only when every explicitly selected ability is granted."""
         if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
