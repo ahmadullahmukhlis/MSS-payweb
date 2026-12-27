@@ -820,6 +820,24 @@ class Events:
 
 
 
+    def common_listeners(self, names):
+        """Find exact listener objects registered for every selected event."""
+        if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 100 or any(
+                not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid event selection")
+        snapshots = [self.listeners(name) for name in names]
+        common = set(map(id, snapshots[0]))
+        for callbacks in snapshots[1:]:
+            common.intersection_update(map(id, callbacks))
+        result = []
+        for callback in snapshots[0]:
+            if id(callback) in common:
+                result.append(callback)
+                common.remove(id(callback))
+        return tuple(result)
+
+
+
 class Gate:
     def __init__(self):
         from contextvars import ContextVar
