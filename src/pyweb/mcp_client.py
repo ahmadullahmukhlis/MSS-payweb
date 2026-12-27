@@ -35,13 +35,14 @@ class Tools:
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid result budget")
         self.max_bytes=max_bytes
 
-    async def inventory(self,*,max_pages=20,max_tools=1000,timeout=20):
+    async def inventory(self,*,max_pages=20,max_tools=1000,timeout=None):
         """Read paginated tool definitions, publishing nothing until validated."""
         import asyncio
+        timeout=self.call_timeout if timeout is None else timeout
         if (type(max_pages) is not int or not 1<=max_pages<=100
                 or type(max_tools) is not int or not 1<=max_tools<=10000
                 or type(timeout) not in (int,float) or not math.isfinite(timeout)
-                or not 0<timeout<=120):
+                or not 0<timeout<=self.call_timeout):
             raise ValueError("Invalid inventory limits")
         items=[]
         seen_names=set()
@@ -79,7 +80,7 @@ class Tools:
                 seen_cursors.add(cursor)
         raise ValueError("Inventory page budget exceeded")
 
-    async def verified_inventory(self,*,required=None,max_pages=20,max_tools=1000,timeout=20):
+    async def verified_inventory(self,*,required=None,max_pages=20,max_tools=1000,timeout=None):
         """Require selected advertised tools before enabling a workflow."""
         from collections.abc import Mapping
         if required is None:
