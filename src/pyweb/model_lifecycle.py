@@ -290,3 +290,22 @@ def restore_loaded_changes(instance, names):
     for name, value in prepared.items():
         setattr(instance, name, value)
     return tuple(prepared)
+
+def preview_loaded_changes(instance, names):
+    """Report scalar changes without triggering lazy loads or exposing hidden fields."""
+    from copy import deepcopy
+    state = inspect(instance)
+    selected = _selected_columns(instance,names)
+    hidden = set(getattr(type(instance),"__hidden__",())) | {"password_hash","secret","digest"}
+    if hidden.intersection(selected):
+        raise ValueError("Hidden field")
+    result={}
+    for name in selected:
+        history=state.attrs[name].history
+        if not history.has_changes():
+            continue
+        result[name]={"original_known":len(history.deleted)==1,
+                      "original":deepcopy(history.deleted[0]) if len(history.deleted)==1 else None,
+                      "current_known":len(history.added)==1,
+                      "current":deepcopy(history.added[0]) if len(history.added)==1 else None}
+    return result
