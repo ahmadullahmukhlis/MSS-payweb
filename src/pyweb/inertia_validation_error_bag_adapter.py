@@ -14,6 +14,7 @@ def validate_bags(bags,*,max_total=100):
     if type(max_total) is not int or not 1<=max_total<=1000 or not isinstance(bags,dict) or len(bags)>32:raise ValueError("Invalid bags")
     result={};total=0
     for name,fields in bags.items():
+        if not isinstance(name,str) or not key(name):raise ValueError('Invalid bag')
         result.update(error_bag(fields,name=name,max_fields=max_total))
         total+=len(fields)
         if total>max_total:raise ValueError("Error bag budget exceeded")
@@ -98,6 +99,7 @@ def rename_fields(errors,aliases):
 
 
 def replace_bag(bags,name,errors):
+    if not isinstance(name,str) or not key(name):raise ValueError('Invalid bag')
     return validate_bags({**validate_bags(bags),**error_bag(errors,name=name)})
 
 
