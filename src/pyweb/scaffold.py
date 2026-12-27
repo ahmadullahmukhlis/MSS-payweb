@@ -1,5 +1,6 @@
 """Application and web starter generation using individually editable templates."""
 import re
+import os
 import subprocess
 from pathlib import Path
 from .template_loader import template_files
@@ -59,7 +60,14 @@ def new_project(name, kind='html', install=False):
     for path, content in BASE.items():
         write(root, path, content.replace('{project}', name.lower().replace('_', '-')))
     from .security import Encryption
-    write(root, '.env', BASE['.env.example'].replace('APP_KEY=\n', 'APP_KEY=' + Encryption.key() + '\n'))
-    (root / '.env').chmod(0o600)
+    example = BASE['.env.example']
+    if 'APP_KEY=\n' not in example:
+        raise ValueError('Missing APP_KEY placeholder')
+    key = Encryption.key()
+    if not isinstance(key, str) or not key or '\n' in key or '\r' in key:
+        raise ValueError('Invalid application encryption key')
+    fd = os.open(root / '.env', os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        stream.write(example.replace('APP_KEY=\n', 'APP_KEY=' + key + '\n', 1))
     frontend(root, kind, install)
     return root
