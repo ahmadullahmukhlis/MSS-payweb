@@ -181,6 +181,20 @@ class Tools:
         if decision is not True:raise PermissionError("Tool execution denied")
         return await self.call_checked(name,json.loads(raw),timeout=timeout)
 
+    async def call_pinned(self,name,arguments,*,fingerprint,timeout=None,require_structured=False):
+        """Check the selected tool contract before invoking it; no atomic remote guarantee."""
+        if not isinstance(name,str) or name not in self.allowed:
+            raise PermissionError("Tool not allowed")
+        if type(arguments) is not dict or type(require_structured) is not bool:
+            raise ValueError("Invalid invocation policy")
+        seconds=self.call_timeout if timeout is None else timeout
+        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=self.call_timeout:
+            raise ValueError("Invalid deadline")
+        snapshot=canonical_cache_bytes(arguments,maximum=self.max_arguments)
+        async with asyncio.timeout(seconds):
+            await self.require_inventory_fingerprint(fingerprint,required=[name])
+            return await self.call_checked(name,json.loads(snapshot),timeout=seconds,require_structured=require_structured)
+
     @property
     def pending(self):
         return self._pending
