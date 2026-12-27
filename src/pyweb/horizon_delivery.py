@@ -13,13 +13,13 @@ class AlertState(Model):
     observed_at:Mapped[int]=mapped_column(BigInteger)
 CODES=("failure-rate","retry-rate","average-runtime")
 def publish(queue,job,*,namespace="default",minutes=60,policy=AlertPolicy()):
-    if not isinstance(namespace,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",namespace) or job not in queue.handlers:raise ValueError("Configured queue and namespace required")
+    if not isinstance(namespace,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",namespace) or not isinstance(job,str) or job not in queue.handlers:raise ValueError("Configured queue and namespace required")
     if not queue.history_enabled:raise ValueError("Queue history required")
     # Capture the observation before querying history; reject stale concurrent observations.
     stamp=time.time_ns()//1000
     report=inspect_queue(queue.db,minutes=minutes,policy=policy)
     if not report["sufficient_samples"]:return []
-    alerts=set(report["alerts"])
+    alerts=set(alert_code_selection(report['alerts'])) if report['alerts'] else set()
     for attempt in range(2):
         try:
             with queue.db.transaction() as s:
@@ -42,7 +42,7 @@ def alert_namespace(namespace):
     return namespace
 
 def alert_code_selection(codes):
-    if not isinstance(codes,(tuple,list)) or not codes or any(c not in CODES for c in codes) or len(set(codes))!=len(codes):raise ValueError('Invalid alert codes')
+    if not isinstance(codes,(tuple,list)) or not codes or len(codes)>len(CODES) or any(c not in CODES for c in codes) or len(set(codes))!=len(codes):raise ValueError('Invalid alert codes')
     return tuple(codes)
 
 def alert_state_inventory(db,namespace,actor,authorize,*,codes=CODES):
@@ -56,7 +56,7 @@ def validate_alert_states(states):
     if not isinstance(states,(list,tuple)) or len(states)>len(CODES):raise ValueError('Invalid alert states')
     seen=set()
     for row in states:
-        if not isinstance(row,dict) or set(row)!={'code','active','observed_at'} or row['code'] not in CODES or row['code'] in seen or type(row['active']) is not bool or type(row['observed_at']) is not int or row['observed_at']<0:raise ValueError('Invalid state')
+        if not isinstance(row,dict) or set(row)!={'code','active','observed_at'} or row['code'] not in CODES or row['code'] in seen or type(row['active']) is not bool or type(row['observed_at']) is not int or not 0<=row['observed_at']<2**63:raise ValueError('Invalid state')
         seen.add(row['code'])
     return tuple(dict(r) for r in states)
 
@@ -84,3 +84,11 @@ def require_alert_state_ready(states,**options):
     report=alert_state_report(states,**options)
     if any(report.values()):raise RuntimeError('Alert state readiness gate failed')
     return report
+
+
+def alert_observation_summary(states,*,now):
+    if type(now) is not int or not 0<=now<2**63:raise ValueError('Invalid observation clock')
+    rows=validate_alert_states(states)
+    if any(r['observed_at']>now for r in rows):raise ValueError('Future observation')
+    ages={r['code']:now-r['observed_at'] for r in rows}
+    return {'ages':ages,'oldest_age':max(ages.values(),default=None),'newest_age':min(ages.values(),default=None),'active_count':sum(r['active'] for r in rows)}
