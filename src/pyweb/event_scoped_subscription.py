@@ -15,25 +15,25 @@ class Subscription:
 def scoped_subscriptions(bus,subscriptions,*,maximum=64):
     if not isinstance(bus,PriorityEvents) or type(maximum) is not int or not 1<=maximum<=1000:
         raise ValueError("Invalid subscription policy")
-    rows=list(islice(subscriptions,maximum+1))
-    if len(rows)>maximum:
-        raise ValueError("Subscription budget exceeded")
-    for row in rows:
-        if not isinstance(row,Subscription) or not isinstance(row.event,str) or not row.event or not callable(row.listener) or type(row.priority) is not int or type(row.once) is not bool:
-            raise ValueError("Invalid subscription")
+    rows=subscription_plan(subscriptions,maximum=maximum)
     tokens=[]
     try:
-        for row in rows:
-            tokens.append(bus.listen(row.event,row.listener,priority=row.priority,once=row.once))
+        # Hold the existing registry lock for all-or-none admission.
+        with bus._lock:
+            if len(rows)>bus.remaining_capacity():
+                raise ValueError("Listener budget exceeded")
+            for row in rows:
+                tokens.append(bus.listen(row.event,row.listener,priority=row.priority,once=row.once))
         yield tuple(tokens)
     finally:
-        for token in reversed(tokens):
-            bus.remove(token)
+        with bus._lock:
+            for token in reversed(tokens):
+                bus.remove(token)
 
 def subscription_plan(subscriptions,*,maximum=64):
     if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid subscription budget')
     rows=tuple(islice(subscriptions,maximum+1))
-    if len(rows)>maximum or any(not isinstance(r,Subscription) or not isinstance(r.event,str) or not r.event or not callable(r.listener) or type(r.priority) is not int or type(r.once) is not bool for r in rows): raise ValueError('Invalid subscriptions')
+    if len(rows)>maximum or any(not isinstance(r,Subscription) or not isinstance(r.event,str) or not 1<=len(r.event)<=200 or not callable(r.listener) or type(r.priority) is not int or not -2**31<=r.priority<2**31 or type(r.once) is not bool for r in rows): raise ValueError('Invalid subscriptions')
     return rows
 
 def subscription_events(subscriptions):
@@ -88,24 +88,27 @@ def scoped_subscription_index(subscriptions, *, maximum=1000):
     return {event: tuple(items) for event, items in result.items()}
 
 
+def _event_selection(events, maximum):
+    if type(maximum) is not int or not 1<=maximum<=1000 or isinstance(events,(str,bytes)):
+        raise ValueError("Invalid event selection")
+    rows=tuple(islice(events,maximum+1))
+    if len(rows)>maximum or any(not isinstance(e,str) or not 1<=len(e)<=200 for e in rows):
+        raise ValueError("Invalid event selection")
+    return frozenset(rows)
+
+
 def scoped_subscription_select(subscriptions, events, *, maximum=1000):
-    wanted = frozenset(events)
-    return tuple(row for event, rows in scoped_subscription_index(subscriptions, maximum=maximum).items()
-                 if event in wanted for row in rows)
+    wanted = _event_selection(events, maximum)
+    return tuple(row for row in subscription_plan(subscriptions, maximum=maximum) if row.event in wanted)
 
 
 def scoped_subscription_exclude(subscriptions, events, *, maximum=1000):
-    excluded = frozenset(events)
-    return tuple(row for event, rows in scoped_subscription_index(subscriptions, maximum=maximum).items()
-                 if event not in excluded for row in rows)
+    excluded = _event_selection(events, maximum)
+    return tuple(row for row in subscription_plan(subscriptions, maximum=maximum) if row.event not in excluded)
 
 
 def scoped_subscription_validate(subscriptions, *, maximum=1000):
-    rows = tuple(row for group in scoped_subscription_index(subscriptions, maximum=maximum).values() for row in group)
-    if any(not isinstance(row.event, str) or not row.event or not callable(row.listener)
-           or type(row.priority) is not int or type(row.once) is not bool for row in rows):
-        raise ValueError("invalid subscription")
-    return rows
+    return subscription_plan(subscriptions, maximum=maximum)
 
 
 def scoped_subscription_authorize(subscriptions, *, actor, authorize, maximum=1000):
