@@ -167,6 +167,28 @@ class MiddlewareRegistry:
         middleware=_name(middleware)
         return tuple(name for name in self.groups() if self.group_contains(name,middleware))
 
+
+    def plan(self, names, *, exclude=(), priority=(), unique=False):
+        """Expand groups, exclude named middleware, and stably order prioritized entries."""
+        if type(unique) is not bool:
+            raise ValueError("Invalid uniqueness policy")
+        excluded = set(self.expand(exclude))
+        priority = _selection(priority)
+        if len(set(priority)) != len(priority) or any(not self.is_middleware(name) for name in priority):
+            raise ValueError("Invalid middleware priority")
+        rows = [name for name in self.expand(names) if name not in excluded]
+        if unique:
+            rows = list(dict.fromkeys(rows))
+        ranks = {name: index for index, name in enumerate(priority)}
+        # Reorder only slots occupied by prioritized middleware.
+        ordered = iter(sorted((name for name in rows if name in ranks), key=ranks.__getitem__))
+        return tuple(next(ordered) if name in ranks else name for name in rows)
+
+    def compose_plan(self, app, names, **options):
+        """Compose a route stack after applying exclusions and priority."""
+        return self.compose(app, self.plan(names, **options))
+
+
 def middleware_order_policy(required=(),before=(),denied=()):
     required=_selection(required);denied=_selection(denied)
     if not isinstance(before,(list,tuple)) or len(before)>64:raise ValueError("Invalid order policy")
