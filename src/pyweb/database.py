@@ -113,6 +113,46 @@ class Model(DeclarativeBase):
     def loaded_snapshot(self,*names):
         from .model_lifecycle import loaded_snapshot
         return loaded_snapshot(self,names)
+    def identity(self):
+        from .model_lifecycle import identity
+        return identity(self)
+
+    def is_persistent(self):
+        from .model_lifecycle import is_persistent
+        return is_persistent(self)
+
+    def is_pending(self):
+        from .model_lifecycle import is_pending
+        return is_pending(self)
+
+    def is_transient(self):
+        from .model_lifecycle import is_transient
+        return is_transient(self)
+
+    def is_detached(self):
+        from .model_lifecycle import is_detached
+        return is_detached(self)
+
+    def is_deleted(self):
+        from .model_lifecycle import is_deleted
+        return is_deleted(self)
+
+    def changed_fields(self):
+        from .model_lifecycle import changed_fields
+        return changed_fields(self)
+
+    def field_history(self,name):
+        from .model_lifecycle import field_history
+        return field_history(self,name)
+
+    def loaded_fields(self):
+        from .model_lifecycle import loaded_fields
+        return loaded_fields(self)
+
+    def unloaded_fields(self):
+        from .model_lifecycle import unloaded_fields
+        return unloaded_fields(self)
+
     def lifecycle_state(self):
         from .model_lifecycle import lifecycle_state
         return lifecycle_state(self)
