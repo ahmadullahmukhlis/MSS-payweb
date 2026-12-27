@@ -121,6 +121,22 @@ class Encryption:
             raise ValueError("Plaintext exceeds budget")
         return data
 
+    def encrypt_json_bounded(self,value,*,maximum_bytes=1048576):
+        raw=json.dumps(value,allow_nan=False,ensure_ascii=False,separators=(",",":")).encode("utf-8")
+        return self.encrypt_bounded(raw,maximum_bytes=maximum_bytes)
+
+    def decrypt_json_bounded(self,token,*,maximum_bytes=1048576,ttl=None):
+        raw=self.decrypt_bounded(token,maximum_bytes=maximum_bytes,ttl=ttl)
+        def pairs(items):
+            result={}
+            for k,v in items:
+                if k in result:raise ValueError("Duplicate encrypted JSON field")
+                result[k]=v
+            return result
+        value=json.loads(raw,object_pairs_hook=pairs)
+        json.dumps(value,allow_nan=False,ensure_ascii=False).encode("utf-8")
+        return value
+
     def reencrypt_with(self, token, destination, *, ttl=None, maximum_bytes=1048576):
         """Move data to a different key ring after authenticating the original."""
         if not isinstance(destination,Encryption):
