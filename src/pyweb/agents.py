@@ -135,6 +135,18 @@ class PersistentVectorIndex(VectorIndex):
         with self.db.transaction() as s:
             return s.execute(update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key).values(vector=value)).rowcount==1
 
+    def replace_if_text(self,key,expected_text,vector,text):
+        """Update both content and embedding only if the expected content is current."""
+        from sqlalchemy import update
+        if not isinstance(key,str) or not key.strip() or len(key)>180:
+            raise ValueError("Invalid record key")
+        if any(not isinstance(v,str) or len(v.encode("utf-8"))>100000 for v in (expected_text,text)):
+            raise ValueError("Invalid record text")
+        encoded=json.dumps(self.normalize(vector))
+        with self.db.transaction() as s:
+            stmt=update(VectorRecord).where(VectorRecord.collection==self.collection,VectorRecord.key==key,VectorRecord.text==expected_text).values(text=text,vector=encoded)
+            return s.execute(stmt).rowcount==1
+
     def score_record(self,key,vector):
         v=self.normalize(vector)
         row=self.record(key)
