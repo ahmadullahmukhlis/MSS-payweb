@@ -145,6 +145,17 @@ class Tools:
         projected={f:data[f] for f in fields}
         return json.loads(canonical_cache_bytes(projected,maximum=self.max_bytes))
 
+    async def require_input_fields(self,name,fields):
+        if not isinstance(name,str) or name not in self.allowed:raise PermissionError("Tool not allowed")
+        if not isinstance(fields,(list,tuple)) or not 1<=len(fields)<=100 or any(not isinstance(f,str) or not f or len(f)>128 for f in fields) or len(set(fields))!=len(fields):
+            raise ValueError("Invalid input field selection")
+        rows=await self.verified_inventory(required=[name])
+        schema=rows[0]["inputSchema"]
+        properties=schema.get("properties")
+        if not isinstance(properties,dict) or not set(fields)<=properties.keys():
+            raise ValueError("MCP input contract mismatch")
+        return {f:properties[f] for f in fields}
+
     @property
     def pending(self):
         return self._pending
