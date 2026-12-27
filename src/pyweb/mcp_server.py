@@ -87,6 +87,28 @@ def restrict_registration(plan, *, tools=(), resources=(), prompts=()):
     return registration_plan(original["name"],**selected)
 
 
+def registration_changes(previous,current):
+    def snapshot(plan):
+        verified=registration_plan(plan["name"],tools=plan["tools"],resources=plan["resources"],prompts=plan["prompts"])
+        return {"tools":{t.name:t.description for t in verified["tools"]},
+                "resources":{r.uri for r in verified["resources"]},
+                "prompts":{p.name for p in verified["prompts"]}}
+    if previous["name"]!=current["name"]:
+        raise ValueError("Registry names differ")
+    before,after=snapshot(previous),snapshot(current)
+    report={}
+    for kind in before:
+        old,new=before[kind],after[kind]
+        report[kind]={"added":tuple(sorted(set(new)-set(old))),"removed":tuple(sorted(set(old)-set(new)))}
+    report["tools"]["description_changed"]=tuple(sorted(n for n in before["tools"].keys()&after["tools"].keys() if before["tools"][n]!=after["tools"][n]))
+    return report
+
+def require_no_new_capabilities(previous,current):
+    report=registration_changes(previous,current)
+    if any(entry["added"] for entry in report.values()):
+        raise PermissionError("MCP capability expansion requires review")
+    return report
+
 def create_server(name, *, tools=(), resources=(), prompts=()):
     plan=registration_plan(name,tools=tools,resources=resources,prompts=prompts)
     tools,resources,prompts=(plan[k] for k in ("tools","resources","prompts"))
