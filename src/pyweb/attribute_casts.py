@@ -336,3 +336,20 @@ def strict_json_scalar(value):
         raise ValueError("Expected JSON scalar")
     dumps(value)
     return value
+
+
+def base64url_bytes(value, *, maximum=1048576):
+    """Decode canonical unpadded URL-safe base64 within a byte budget."""
+    import base64
+    import re
+    if type(maximum) is not int or not 0 <= maximum <= 1048576:
+        raise ValueError("Invalid byte budget")
+    if not isinstance(value, str) or len(value) > 4*((maximum+2)//3) or not re.fullmatch(r"[A-Za-z0-9_-]*", value):
+        raise ValueError("Invalid base64url text")
+    try:
+        raw = base64.b64decode(value + "="*(-len(value)%4), altchars=b"-_", validate=True)
+    except ValueError:
+        raise ValueError("Invalid base64url text") from None
+    if len(raw) > maximum or base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != value:
+        raise ValueError("Invalid canonical base64url")
+    return raw
