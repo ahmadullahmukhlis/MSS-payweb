@@ -368,7 +368,13 @@ class Storage:
         return self.put_stream(name,chunks(),max_bytes=max_bytes,overwrite=overwrite)
 
     def get_lines(self,name,*,max_bytes=1048576):
-        return self.get_text(name,max_bytes=max_bytes).splitlines()
+        text = self.get_text(name,max_bytes=max_bytes)
+        if not text:
+            return []
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        return [line.removesuffix("\r") for line in lines]
 
     def iter_lines(self,name,*,max_line_bytes=65536):
         if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576: raise ValueError('Invalid line budget')
