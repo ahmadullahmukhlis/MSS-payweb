@@ -2,13 +2,16 @@ import {el,action} from '../dom.js';
 import {flashClient} from './flash-client.js';
 
 export function normalizeFlashNotices(data,keys){
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid notice payload');
+ if(!Array.isArray(keys)||keys.length>1000)throw Error('Invalid notice selection');
+ if(keys.some(key=>typeof key!=='string'||!key||key.length>128||['__proto__','constructor','prototype'].includes(key)))throw Error('Invalid notice key');
  const notices=[];
- for(const key of keys){
+ for(const key of new Set(keys)){
   if(!Object.hasOwn(data,key))continue;
   const value=data[key];
   if(value===null)continue;
   if(typeof value==='string'&&value.length<=8192)notices.push({key,text:value,level:'info'});
-  else if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.text==='string'&&value.text.length<=8192&&['info','success','warning','error'].includes(value.level))notices.push({key,text:value.text,level:value.level});
+  else if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,'text')&&Object.hasOwn(value,'level')&&typeof value.text==='string'&&value.text.length<=8192&&['info','success','warning','error'].includes(value.level))notices.push({key,text:value.text,level:value.level});
   else throw Error('Unsupported flash notice');
  }
  return notices;
