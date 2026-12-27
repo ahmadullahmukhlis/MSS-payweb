@@ -241,6 +241,13 @@ class Agent:
         if not hmac.compare_digest(actual,expected):raise PermissionError("Tool schema changed")
         return actual
 
+    def require_catalog_headroom(self,minimum):
+        if type(minimum) is not int or not 0<=minimum<=self.max_context_bytes:
+            raise ValueError("Invalid catalog headroom requirement")
+        available=self.catalog_headroom()
+        if available<minimum:raise ValueError("Insufficient agent context headroom")
+        return available
+
     def capability_report(self):
         sizes=self.schema_sizes()
         return {"tools":{n:{"typed":isinstance(self.tools[n],AgentTool),"schema_bytes":sizes[n]} for n in self.tools},"budgets":self.budgets()}
