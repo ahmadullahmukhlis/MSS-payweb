@@ -132,3 +132,10 @@ async def keyset_async_process(model,session,callback,**options):
                 count+=1
             checkpoint=keyset_checkpoint(model,page,descending=options.get("descending",False))
     return {"processed":count,"checkpoint":checkpoint}
+
+
+async def keyset_async_resume(model,session,checkpoint,*,size=100,predicates=()):
+    """Resume a validated model-bound checkpoint using AsyncSession."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    return await session.run_sync(lambda sync:keyset_resume(model,sync,checkpoint,size=size,predicates=predicates))
