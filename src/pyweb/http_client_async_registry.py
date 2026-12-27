@@ -1,11 +1,12 @@
 """Event-loop-local named HTTP client registry.
 
-Factories must not recursively access this registry. Close and shutdown require
+Factories cannot recursively access this registry. Close and shutdown require
 the caller to drain in-flight requests first. Borrowed clients retain ownership.
 """
 import asyncio
 import math
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from inspect import isawaitable
 from .http_client_registry import _name
 from .http_client_async import AsyncServiceHttp
@@ -14,6 +15,7 @@ from .http_client_async import AsyncServiceHttp
 class AsyncHttpClients:
     def __init__(self):
         self._factories={}
+        self._factory_context=ContextVar('pyweb_http_factory', default=None)
         self._clients={}
         self._lock=asyncio.Lock()
         self._loop=None
@@ -23,7 +25,13 @@ class AsyncHttpClients:
         self._idle=asyncio.Event()
         self._idle.set()
 
+    def _reject_factory_reentry(self):
+        marker = self._factory_context.get()
+        if marker is not None and marker[0]:
+            raise RuntimeError("HTTP service factory cannot reenter its registry")
+
     def _check(self):
+        self._reject_factory_reentry()
         loop=asyncio.get_running_loop()
         if self._loop is None:self._loop=loop
         if self._loop is not loop:raise RuntimeError("Registry belongs to another event loop")
@@ -71,11 +79,19 @@ class AsyncHttpClients:
     async def _resolve(self,name):
         if name in self._draining:raise RuntimeError("Service draining")
         if name not in self._clients:
-            value=self._factories[name]()
-            if isawaitable(value):value=await value
+            marker = [True]
+            token = self._factory_context.set(marker)
+            try:
+                value=self._factories[name]()
+                if isawaitable(value):value=await value
+            finally:
+                marker[0] = False
+                self._factory_context.reset(token)
             if not isinstance(value,AsyncServiceHttp):raise TypeError("Expected AsyncServiceHttp")
             if value.client.is_closed:raise RuntimeError("HTTP client closed")
             self._clients[name]=value
+        if self._clients[name].client.is_closed:
+            raise RuntimeError('HTTP client closed')
         return self._clients[name]
 
     async def client(self,name):
