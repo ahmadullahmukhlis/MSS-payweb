@@ -262,3 +262,17 @@ def compare_query_profiles(baseline, candidate, *, max_extra_queries=0, max_extr
         ("count", max_extra_queries), ("failed", 0), ("slow", 0), ("total_ms", max_extra_ms)
     ) if delta[name] > limit)
     return {"ready": not regressions, "delta": delta, "regressions": regressions}
+
+def merge_query_profiles(profiles):
+    """Combine independent query measurements, validating each input."""
+    if not isinstance(profiles,(list,tuple)) or len(profiles)>1000:
+        raise ValueError("Invalid profile selection")
+    result = QueryProfile()
+    for profile in profiles:
+        query_profile_budget(profile,max_queries=0)
+        result.count += profile.count
+        result.failed += profile.failed
+        result.slow += profile.slow
+        result.total_ms += profile.total_ms
+    query_profile_budget(result,max_queries=0)
+    return result
