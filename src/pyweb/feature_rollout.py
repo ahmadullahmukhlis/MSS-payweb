@@ -68,12 +68,15 @@ class FeatureRollout:
         return {"enabled":bucket<basis_points if override is None else override,"reason":"bucket" if override is None else "override","bucket":bucket}
 
     def evaluate_many(self,feature,subjects,*,basis_points,eligible=True):
+        if type(eligible) is not bool:raise ValueError('Invalid rollout eligibility')
         self.buckets(feature,subjects)
-        return {s:self.decision(feature,s,basis_points=basis_points,eligible=eligible) for s in subjects}
+        return self.decisions_for(feature,dict.fromkeys(subjects,eligible),basis_points=basis_points)
 
     def cohort_change(self,feature,subjects,old,new):
-        previous=set(self.cohort(feature,subjects,old))
-        current=set(self.cohort(feature,subjects,new))
+        if any(type(rate) is not int or not 0<=rate<=10000 for rate in (old,new)):raise ValueError('Invalid rollout rate')
+        buckets=self.buckets(feature,subjects)
+        previous={s for s,b in buckets.items() if b<old}
+        current={s for s,b in buckets.items() if b<new}
         return {"added":tuple(s for s in subjects if s in current-previous),"removed":tuple(s for s in subjects if s in previous-current)}
 
     def cohort_summary(self,feature,subjects,basis_points):
@@ -94,9 +97,11 @@ class FeatureRollout:
         if type(basis_points) is not int or not 0<=basis_points<=10000:
             raise ValueError("Invalid rollout rate")
         buckets=self.buckets(feature,list(eligibility))
+        if not any(eligibility.values()):
+            return {s:{'enabled':False,'reason':'ineligible','bucket':b} for s,b in buckets.items()}
         with self.db.transaction() as session:
             overrides=dict(session.execute(select(FeatureAssignment.subject,FeatureAssignment.enabled).where(
-                FeatureAssignment.feature==feature,FeatureAssignment.subject.in_(list(eligibility)))).all())
+                FeatureAssignment.feature==feature,FeatureAssignment.subject.in_([s for s,allowed in eligibility.items() if allowed]))).all())
         return {s:{"enabled":False if not eligibility[s] else overrides.get(s,b<basis_points),
                    "reason":"ineligible" if not eligibility[s] else "override" if s in overrides else "bucket",
                    "bucket":b} for s,b in buckets.items()}
@@ -125,7 +130,7 @@ class FeatureRollout:
         return max(self.buckets(feature,subjects).values(),default=-1)+1
 
     def cohort_at_rates(self,feature,subjects,rates):
-        if not isinstance(rates,(tuple,list)) or len(rates)>100 or any(type(r) is not int or not 0<=r<=10000 for r in rates):
+        if not isinstance(rates,(tuple,list)) or len(rates)>100 or any(type(r) is not int or not 0<=r<=10000 for r in rates) or len(set(rates))!=len(rates):
             raise ValueError("Invalid rates")
         buckets=self.buckets(feature,subjects)
         return {r:tuple(s for s,b in buckets.items() if b<r) for r in rates}
