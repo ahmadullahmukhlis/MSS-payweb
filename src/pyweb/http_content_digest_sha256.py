@@ -144,3 +144,30 @@ async def digest_async_require(chunks,header,*,expected_length=None,maximum=1048
     if not hmac.compare_digest(raw,expected) or expected_length is not None and size!=expected_length:
         raise ValueError("Content verification failed")
     return size
+
+
+def digest_from_headers(headers):
+    from itertools import islice
+    rows=tuple(islice(headers,1001))
+    if len(rows)>1000:raise ValueError("Header budget exceeded")
+    values=[v.decode("ascii") for k,v in rows if k.lower()==b"content-digest"]
+    if len(values)!=1:raise ValueError("Expected one Content-Digest")
+    digest_parse(values[0])
+    return values[0]
+
+def digest_response(body,*,media_type="application/octet-stream",maximum=1048576):
+    from starlette.responses import Response
+    if not isinstance(body,bytes):raise TypeError("Expected bytes")
+    headers=digest_bounded_header([body],maximum=maximum)
+    return Response(body,media_type=media_type,headers=headers)
+
+def digest_verify_response(response,*,maximum=1048576):
+    raw=response.content
+    return digest_verified_body([raw],digest_from_headers(response.headers.raw),maximum=maximum)
+
+def digest_response_report(response,*,maximum=1048576):
+    raw=digest_verify_response(response,maximum=maximum)
+    return {"bytes":len(raw),"sha256":digest_bytes(raw).hex()}
+
+def digest_require_asgi_body(headers,chunks,*,maximum=1048576):
+    return digest_verified_body(chunks,digest_from_headers(headers),maximum=maximum)
