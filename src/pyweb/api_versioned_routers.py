@@ -18,7 +18,7 @@ class VersionedAPI:
         self.versions.add(version)
         if value is not None:
             registry=getattr(self.app.state,"api_sunsets",{})
-            self.app.state.api_sunsets={**registry:f"{self.prefix}/v{version}":value}
+            self.app.state.api_sunsets={**registry,f"{self.prefix}/v{version}":value}
 
 def sunset_header(app,path):
     registry=getattr(app.state,"api_sunsets",{})

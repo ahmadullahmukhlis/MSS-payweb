@@ -6,14 +6,16 @@ from pyweb.orm_query_locking_read import lock_rows
 T=Table('items',MetaData(),Column('id',Integer,primary_key=True))
 def run(*,dialect='postgresql',active=True,limit=None,**kw):
     seen=[]
+    closed=[]
     class S:
         def in_transaction(self):return active
         def get_bind(self):return SimpleNamespace(dialect=SimpleNamespace(name=dialect))
         def scalars(self,stmt):
             seen.append(str(stmt.compile(dialect=postgresql.dialect(),compile_kwargs={'literal_binds':True})))
-            return SimpleNamespace(unique=lambda:iter([1]))
+            return SimpleNamespace(unique=lambda: iter([1]), close=lambda: closed.append(True))
     q=SimpleNamespace(session=S(),model=T,_select=lambda:select(T).limit(limit))
     assert lock_rows(q,**kw)==[1]
+    assert closed == [True]
     return seen[0]
 
 def test_contract_1():
