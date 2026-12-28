@@ -1,27 +1,24 @@
 from argon2.exceptions import VerificationError,InvalidHashError
-from sqlalchemy import update
+from sqlalchemy import update,select
+from sqlalchemy.orm import Session
+from inspect import iscoroutinefunction
+from collections.abc import Mapping
+
+def _stored_hash(value):
+    return isinstance(value,str) and 1<=len(value)<=4096 and value.isascii() and value.isprintable()
+
+def _read_hash(session,user_id):
+    if isinstance(session,Session):
+        return session.scalar(select(User.password_hash).where(User.id==user_id))
+    row=session.get(User,user_id)
+    return None if row is None else row.password_hash
+
+def _unchanged(session,user_id,old):
+    return _read_hash(session,user_id)==old
 from .auth import User
 
 def upgrade_hash(session,user_id,password,hasher,*,max_password_bytes=1024):
-    if type(user_id) is not int or not 1<=user_id<2**63 or type(max_password_bytes) is not int or not 1<=max_password_bytes<=4096:raise ValueError("Invalid rehash policy")
-    if not isinstance(password,str) or not 1<=len(password)<=256:raise ValueError("Invalid password")
-    try:encoded=password.encode("utf-8")
-    except UnicodeError:raise ValueError("Invalid password") from None
-    if len(encoded)>max_password_bytes:raise ValueError("Invalid password")
-    row=session.get(User,user_id)
-    if row is None:return False
-    old=row.password_hash
-    if not isinstance(old,str) or not old:return False
-    try:
-        if hasher.verify(old,password) is not True:return False
-        needs_upgrade=hasher.check_needs_rehash(old)
-        if type(needs_upgrade) is not bool:return False
-    except (VerificationError,InvalidHashError):return False
-    if needs_upgrade:
-        new=hasher.hash(password)
-        if not isinstance(new,str) or not new or new==old:return False
-        return session.execute(update(User).where(User.id==user_id,User.password_hash==old).values(password_hash=new)).rowcount==1
-    return True
+    return rehash_upgrade_checked(session,user_id,password,hasher,max_password_bytes=max_password_bytes)
 
 def rehash_validate_policy(user_id,max_password_bytes):
     if type(user_id) is not int or not 1<=user_id<2**63 or type(max_password_bytes) is not int or not 1<=max_password_bytes<=4096:
@@ -43,7 +40,7 @@ def rehash_validate_password(password,*,max_password_bytes=1024):
 
 
 def rehash_validate_hasher(hasher):
-    if any(not callable(getattr(hasher,name,None)) for name in ("verify","check_needs_rehash","hash")):
+    if any(not callable(getattr(hasher,name,None)) or iscoroutinefunction(getattr(hasher,name,None)) for name in ("verify","check_needs_rehash","hash")):
         raise TypeError("Invalid password hasher")
     return hasher
 
@@ -51,7 +48,7 @@ def rehash_validate_hasher(hasher):
 def rehash_verify(hasher,stored,password,*,max_password_bytes=1024):
     rehash_validate_password(password,max_password_bytes=max_password_bytes)
     rehash_validate_hasher(hasher)
-    if not isinstance(stored,str) or not stored:
+    if not _stored_hash(stored):
         return False
     try:
         return hasher.verify(stored,password) is True
@@ -72,12 +69,15 @@ def rehash_status(hasher,stored,password,*,max_password_bytes=1024):
 
 def rehash_prepare(hasher,stored,password,*,max_password_bytes=1024):
     state=rehash_status(hasher,stored,password,max_password_bytes=max_password_bytes)
-    return state,hasher.hash(password) if state=="upgrade" else None
+    if state!="upgrade":return state,None
+    new=hasher.hash(password)
+    if not _stored_hash(new) or new==stored:return "invalid",None
+    return state,new
 
 
 def rehash_compare_exchange(session,user_id,old,new):
     rehash_validate_policy(user_id,1024)
-    if not all(isinstance(item,str) and item for item in (old,new)) or old==new:
+    if not all(_stored_hash(item) for item in (old,new)) or old==new:
         raise ValueError("Invalid hash replacement")
     return session.execute(update(User).where(User.id==user_id,User.password_hash==old).values(password_hash=new)).rowcount==1
 
@@ -86,12 +86,10 @@ def rehash_upgrade_checked(session,user_id,password,hasher,*,max_password_bytes=
     rehash_validate_policy(user_id,max_password_bytes)
     rehash_validate_password(password,max_password_bytes=max_password_bytes)
     rehash_validate_hasher(hasher)
-    row=session.get(User,user_id)
-    if row is None:
-        return False
-    old=row.password_hash
+    old=_read_hash(session,user_id)
+    if old is None:return False
     state,new=rehash_prepare(hasher,old,password,max_password_bytes=max_password_bytes)
-    return state=="current" or (state=="upgrade" and rehash_compare_exchange(session,user_id,old,new))
+    return state=="current" and _unchanged(session,user_id,old) or (state=="upgrade" and rehash_compare_exchange(session,user_id,old,new))
 
 
 def rehash_upgrade_transaction(database,user_id,password,hasher,*,max_password_bytes=1024):
@@ -110,16 +108,19 @@ def rehash_outcome(state,*,changed=False):
 def rehash_upgrade_outcome(session,user_id,password,hasher,*,max_password_bytes=1024):
     rehash_validate_policy(user_id,max_password_bytes);rehash_validate_password(password,max_password_bytes=max_password_bytes);rehash_validate_hasher(hasher)
     if not session.in_transaction():raise RuntimeError("Transaction required")
-    row=session.get(User,user_id)
-    if row is None:return rehash_outcome("invalid")
-    old=row.password_hash;state,new=rehash_prepare(hasher,old,password,max_password_bytes=max_password_bytes)
-    if state in ("invalid","current"):return rehash_outcome(state)
+    old=_read_hash(session,user_id)
+    if old is None:return rehash_outcome("invalid")
+    state,new=rehash_prepare(hasher,old,password,max_password_bytes=max_password_bytes)
+    if state=="invalid":return rehash_outcome(state)
+    if state=="current":return rehash_outcome("current" if _unchanged(session,user_id,old) else "conflict")
     return rehash_outcome("upgraded",changed=True) if rehash_compare_exchange(session,user_id,old,new) else rehash_outcome("conflict")
 
 def rehash_transaction_outcome(database,user_id,password,hasher,**options):
     with database.transaction() as session:return rehash_upgrade_outcome(session,user_id,password,hasher,**options)
 
 def rehash_require_verified(outcome):
+    if not isinstance(outcome,Mapping) or set(outcome)!={"state","verified","changed"} or type(outcome["verified"]) is not bool or type(outcome["changed"]) is not bool or outcome["state"] not in ("invalid","current","upgraded","conflict"):
+        raise PermissionError("Credentials not verified")
     if rehash_outcome(outcome["state"],changed=outcome["changed"])!=outcome or not outcome["verified"]:raise PermissionError("Credentials not verified")
     return outcome
 
@@ -137,6 +138,7 @@ def rehash_outcome_counts(outcomes):
 
 def rehash_observed_login(database,user_id,password,hasher,observe,**options):
     from .orm_tools import sync_call
+    if not callable(observe) or iscoroutinefunction(observe):raise TypeError("Expected synchronous observer")
     result=rehash_transaction_outcome(database,user_id,password,hasher,**options)
     sync_call(observe,dict(result))
     return rehash_require_verified(result)
