@@ -5,7 +5,7 @@ from itertools import islice
 def _fields(model,fields):
     mapped=set(inspect(model).column_attrs.keys())-set(getattr(model,"__hidden__",()))-{"password_hash","digest","secret"}
     if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=64 or any(not isinstance(k,str) or k not in mapped for k in fields) or len(set(fields))!=len(fields):
-        raise ValueError("Invalid fields")
+        raise ValueError("Invalid projection: Invalid fields")
     return tuple(fields)
 
 def _row_limit(value):
