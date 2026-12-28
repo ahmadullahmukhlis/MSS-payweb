@@ -9,6 +9,10 @@ class QueryDuration:
         for name,handler in self.listeners:event.listen(engine,name,handler)
         self.closed=False
     def _before(self,conn,cursor,statement,parameters,context,executemany):
+        if (conn.dialect.name=="sqlite"
+                and context.execution_options.get("_pyweb_internal_sqlite_begin") is True
+                and statement.strip().upper() in ("BEGIN","BEGIN DEFERRED","BEGIN IMMEDIATE","BEGIN EXCLUSIVE")):
+            return
         setattr(context,self.key,self.clock())
     def _finish(self,context,outcome):
         if context is None or not hasattr(context,self.key):return
