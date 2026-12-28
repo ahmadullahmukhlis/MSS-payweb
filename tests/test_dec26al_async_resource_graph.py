@@ -4,7 +4,7 @@ from graphlib import CycleError
 import pytest
 from pyweb.container_async_resource_graph import AsyncResourceGraph,ResourceSpec
 
-def run(fn):asyncio.run(fn())
+def run(coro):return asyncio.run(coro)
 def graph(events):
     @contextmanager
     def root(deps):
