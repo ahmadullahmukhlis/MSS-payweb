@@ -4,10 +4,7 @@ from pyweb.mongo_store import Documents
 from unittest.mock import Mock
 @pytest.fixture
 def q():
-    store=object.__new__(Documents)
-    store.fields=('name','age')
-    store.tenant='tenant-a'
-    return Query(store)
+    return Query(Documents(Mock(),'tenant-a',fields=('name','age'))) 
 
 def test_where_equal(q):
     assert q.where_equal('name','A').filters==( ('name','eq','A'), )
