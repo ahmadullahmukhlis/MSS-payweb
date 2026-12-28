@@ -1,28 +1,25 @@
 from sqlalchemy import inspect,MetaData,Table,select
 def verify_revisions(db,expected,*,table_name="alembic_version",schema=None):
     wanted=validate_revisions(expected)
-    if not wanted or any(not isinstance(v,str) or not v for v in wanted):raise ValueError("Expected revisions required")
-    with db.engine.connect() as conn:
-        if not inspect(conn).has_table(table_name,schema=schema):raise RuntimeError("Migration version table missing")
-        table=Table(table_name,MetaData(),schema=schema,autoload_with=conn)
-        if "version_num" not in table.c:raise RuntimeError("Invalid version table")
-        rows=list(conn.scalars(select(table.c.version_num).limit(1001)))
-        if len(rows)>1000 or len(rows)!=len(set(rows)):raise ValueError('Invalid deployed revisions')
-        actual=validate_revisions(rows)
-    if actual!=wanted:raise RuntimeError("Deployed migration revisions differ")
-    return sorted(actual)
+    if not wanted:raise ValueError("Expected revisions required")
+    actual=deployed_revisions(db,table_name=table_name,schema=schema)
+    if set(actual)!=wanted:raise RuntimeError("Deployed migration revisions differ")
+    return list(actual)
 
 def validate_revisions(revisions):
-    if not isinstance(revisions,(tuple,list,set,frozenset)) or len(revisions)>1000 or any(not isinstance(v,str) or not 1<=len(v)<=255 for v in revisions):raise ValueError("Invalid revision selection")
+    if not isinstance(revisions,(tuple,list,set,frozenset)) or len(revisions)>1000 or any(not isinstance(v,str) or not 1<=len(v)<=255 or not v.isprintable() or not v.strip() for v in revisions):raise ValueError("Invalid revision selection")
     return frozenset(revisions)
 
 def deployed_revisions(db,*,table_name="alembic_version",schema=None,limit=1000):
     if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid revision limit")
+    if not isinstance(table_name,str) or not 1<=len(table_name)<=255 or not table_name.isprintable() or not table_name.strip() or schema is not None and (not isinstance(schema,str) or not 1<=len(schema)<=255 or not schema.isprintable() or not schema.strip()):raise ValueError("Invalid version table location")
     with db.engine.connect() as conn:
         if not inspect(conn).has_table(table_name,schema=schema):raise RuntimeError("Migration version table missing")
         table=Table(table_name,MetaData(),schema=schema,autoload_with=conn)
         if "version_num" not in table.c:raise RuntimeError("Invalid version table")
-        rows=list(conn.scalars(select(table.c.version_num).limit(limit+1)))
+        result=conn.scalars(select(table.c.version_num).limit(limit+1))
+        try:rows=list(result)
+        finally:result.close()
     if len(rows)>limit or len(rows)!=len(set(rows)):raise ValueError("Invalid deployed revisions")
     return tuple(sorted(validate_revisions(rows)))
 
@@ -99,7 +96,7 @@ def revision_batch_report(databases,expected):
 
 def revision_fleet_policy(expected,*,optional=()):
     if not isinstance(expected,dict) or not 1<=len(expected)<=100 or any(not isinstance(k,str) or not k for k in expected):raise ValueError("Invalid expected database revisions")
-    if not isinstance(optional,(tuple,list)) or not set(optional)<=expected.keys():raise ValueError("Invalid optional databases")
+    if not isinstance(optional,(tuple,list)) or len(optional)>100 or any(not isinstance(k,str) or k not in expected for k in optional):raise ValueError("Invalid optional databases")
     rows={k:tuple(sorted(validate_revisions(v))) for k,v in expected.items()}
     if any(not v for v in rows.values()):raise ValueError("Expected revisions required")
     return {"expected":rows,"optional":tuple(dict.fromkeys(optional))}
@@ -115,7 +112,7 @@ def revision_fleet_probe(databases,policy):
 
 def revision_fleet_evaluate(policy,reports):
     policy=revision_fleet_policy(**policy)
-    if reports.keys()!=policy["expected"].keys():raise ValueError("Report inventory mismatch")
+    if not isinstance(reports,dict) or reports.keys()!=policy["expected"].keys() or any(not isinstance(v,dict) or type(v.get("matches")) is not bool for v in reports.values()):raise ValueError("Report inventory mismatch")
     failed=tuple(k for k,v in reports.items() if v.get("matches") is not True)
     return {"ready":all(k in policy["optional"] for k in failed),"failed":failed,"reports":reports}
 
@@ -160,8 +157,8 @@ def revision_policy_digest(policy):
     return hashlib.sha256(json.dumps(p,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 def revision_policy_require_digest(policy,digest):
-    import hmac
-    if not isinstance(digest,str) or not hmac.compare_digest(revision_policy_digest(policy),digest): raise ValueError("Policy digest mismatch")
+    import hmac,re
+    if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest) or not hmac.compare_digest(revision_policy_digest(policy),digest):raise ValueError("Policy digest mismatch")
     return revision_fleet_policy(**policy)
 
 def revision_policy_checkpoint(policy):
@@ -198,3 +195,19 @@ def revision_rollout_admit(policy,reports,digest):
     result=revision_verified_fleet(p,reports)
     if not result["ready"]: raise RuntimeError("Migration rollout blocked")
     return result
+
+def revision_fleet_convergence(databases,target,*,previous,optional=()):
+    """Distinguish databases at target heads, previous heads, or divergent heads."""
+    policy=revision_fleet_policy(target,optional=optional)
+    before=revision_fleet_policy(previous)
+    if before["expected"].keys()!=policy["expected"].keys():raise ValueError("Baseline inventory mismatch")
+    reports=revision_fleet_probe(databases,policy)
+    states={}
+    for name,report in reports.items():
+        if "error" in report:states[name]="unavailable"
+        elif report["matches"]:states[name]="target"
+        elif revision_matches(before["expected"][name],report["actual"]):states[name]="previous"
+        else:states[name]="divergent"
+    blocked=tuple(name for name,state in states.items() if state in ("unavailable","divergent") and name not in policy["optional"])
+    remaining=tuple(name for name,state in states.items() if state!="target")
+    return {"states":states,"blocked":blocked,"remaining":remaining,"ready":not blocked,"complete":not remaining}
