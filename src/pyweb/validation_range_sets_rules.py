@@ -31,6 +31,7 @@ def exact_partition(low, high):
         item = _parse(value)
         if item is None:
             return False
+        item = sorted(item)
         return item[0][0] == low and item[-1][1] == high and all(x[1] == y[0] for x, y in zip(item, item[1:]))
 
     return Rule(check, "Invalid exact partition.")

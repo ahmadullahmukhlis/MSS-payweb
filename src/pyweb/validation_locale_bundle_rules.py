@@ -1,6 +1,6 @@
 """Validate localized text bundles before publication. Use these rule factories in FormRequest schemas."""
 from .validation import Rule
-import re
+from .localization import _PARAMETER
 
 
 def _parse(value):
@@ -15,6 +15,8 @@ def _parse(value):
 
 
 def required_locales(locales):
+    locales = tuple(locales)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:
@@ -30,7 +32,7 @@ def placeholder_parity():
         if x is None:
             return False
         def tokens(text):
-            return sorted(re.findall(r":[a-zA-Z_][a-zA-Z0-9_]*", text))
+            return set(_PARAMETER.findall(text))
         return all(tokens(v) == tokens(next(iter(x.values()))) for v in x.values())
 
     return Rule(check, "Invalid placeholder parity.")
@@ -61,6 +63,7 @@ def regional_fallback():
         x = _parse(value)
         if x is None:
             return False
-        return all("-" not in k or k.rsplit("-", 1)[0] in x for k in x)
+        tags = {k.replace("_", "-").casefold() for k in x}
+        return all("-" not in k or k.rsplit("-", 1)[0] in tags for k in tags)
 
     return Rule(check, "Invalid regional fallback.")

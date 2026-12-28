@@ -56,7 +56,7 @@ def active_variants(low, high):
         x = _parse(value)
         if x is None:
             return False
-        return low <= len({k for k, w in x if w > 0}) <= high
+        return len(dict(x)) == len(x) and low <= len({k for k, w in x if w > 0}) <= high
 
     return Rule(check, "Invalid active variants.")
 

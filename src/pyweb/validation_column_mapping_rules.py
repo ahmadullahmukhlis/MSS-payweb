@@ -24,6 +24,8 @@ def unique_targets():
 
 
 def required_targets(required):
+    required = tuple(required)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:

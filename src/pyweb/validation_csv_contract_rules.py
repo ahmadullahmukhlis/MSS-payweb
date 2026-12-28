@@ -9,12 +9,15 @@ def _parse(value):
     if not isinstance(value, str) or len(value) > 65536:
         return None
     try:
+        value.encode("utf-8")
         return read_records(value) or None
     except (ValueError, csv.Error):
         return None
 
 
 def header_order(columns):
+    columns = tuple(columns)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:
@@ -25,6 +28,8 @@ def header_order(columns):
 
 
 def unique_columns(keys):
+    keys = tuple(keys)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:
@@ -39,12 +44,14 @@ def safe_cells():
         x = _parse(value)
         if x is None:
             return False
-        return not any(cell_risky(v) for row in x for v in row.values())
+        return not any(map(cell_risky, x[0])) and not any(cell_risky(v) for row in x for v in row.values())
 
     return Rule(check, "Invalid safe cells.")
 
 
 def populated_columns(columns):
+    columns = tuple(columns)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:

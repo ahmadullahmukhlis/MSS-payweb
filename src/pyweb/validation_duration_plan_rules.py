@@ -43,6 +43,10 @@ def step_resolution(seconds):
 
 
 def stage_bounds(bounds):
+    bounds = tuple((Decimal(str(lo)), Decimal(str(hi))) for lo, hi in bounds)
+    if any(not lo.is_finite() or not hi.is_finite() or not 0 <= lo <= hi for lo, hi in bounds):
+        raise ValueError("Invalid stage bounds")
+
     def check(value, _data):
         x = _parse(value)
         if x is None:
@@ -63,6 +67,10 @@ def increasing_waits():
 
 
 def deadline_reserve(deadline, reserve):
+    deadline, reserve = Decimal(str(deadline)), Decimal(str(reserve))
+    if not deadline.is_finite() or not reserve.is_finite() or not 0 <= reserve <= deadline:
+        raise ValueError("Invalid deadline or reserve")
+
     def check(value, _data):
         x = _parse(value)
         if x is None:

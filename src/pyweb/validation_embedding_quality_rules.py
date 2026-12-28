@@ -32,7 +32,7 @@ def component_energy(fraction):
         if x is None:
             return False
         peak = max(abs(n) for n in x)
-        return peak > 0 and peak ** 2 <= fraction * fsum(n * n for n in x)
+        return peak > 0 and 1 <= fraction * fsum((n / peak) ** 2 for n in x)
 
     return Rule(check, "Invalid component energy.")
 

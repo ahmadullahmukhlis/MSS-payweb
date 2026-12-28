@@ -16,7 +16,7 @@ def _parse(value):
             return None
         if type(size) is not int or abs(size) >= 2**63:
             return None
-        if not (size >= 0 and "\\" not in path and all(part not in ("", ".", "..") for part in path.split("/"))):
+        if not ("\x00" not in path and size >= 0 and "\\" not in path and all(part not in ("", ".", "..") for part in path.split("/"))):
             return None
         result.append((path, size))
     return result
@@ -59,6 +59,7 @@ def folder_budget(limit):
             return False
         used = Counter()
         for p, s in x:
+            p = normalize("NFC", p).casefold()
             used[p.partition("/")[0] if "/" in p else ""] += s
         return max(used.values()) <= limit
 
@@ -70,7 +71,7 @@ def file_directory_conflicts():
         x = _parse(value)
         if x is None:
             return False
-        paths = {p for p, _ in x}
+        paths = {normalize("NFC", p).casefold() for p, _ in x}
         return not any(b.startswith(a + "/") for a in paths for b in paths)
 
     return Rule(check, "Invalid file directory conflicts.")

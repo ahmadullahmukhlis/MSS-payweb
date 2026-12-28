@@ -7,7 +7,7 @@ from .validation import Rule
 
 def _parse(value, allowed):
     try:
-        return parse_includes(value, allowed) or None
+        return parse_includes(value, allowed)
     except ValueError:
         return None
 
@@ -68,6 +68,8 @@ def branch_width(allowed, root, maximum):
         item = _parse(value, allowed)
         if item is None:
             return False
-        return sum(p.startswith(root + ".") for p in item) <= maximum
+        prefix = root + "."
+        branches = {p[len(prefix):].split(".")[0] for p in item if p.startswith(prefix)}
+        return len(branches) <= maximum
 
     return Rule(check, "Invalid branch width.")

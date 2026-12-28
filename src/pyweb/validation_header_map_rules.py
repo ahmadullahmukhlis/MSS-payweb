@@ -9,6 +9,10 @@ def _parse(value):
     for k, v in value.items():
         if not isinstance(k, str) or not 1 <= len(k) <= 128 or not isinstance(v, str) or len(v) > 4096:
             return None
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
         if not (re.fullmatch(r"[A-Za-z0-9_-]+", k) and not any(ord(c) < 32 or ord(c) == 127 for c in v)):
             return None
     return value
