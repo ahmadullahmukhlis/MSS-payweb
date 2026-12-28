@@ -205,8 +205,19 @@ def test_snapshot_metadata_files_have_separate_allocations(tmp_path,monkeypatch)
     monkeypatch.setattr("pyweb.upgrade_space._allocation_unit",lambda path:65536)
     monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10**9))
     row=check_upgrade_space(tmp_path,"backend",{"main.py":b"x"})[0]
-    assert row["breakdown"]["metadata_bytes"]==8*65536
-    assert row["required_bytes"]==9*65536
+    assert row["breakdown"]=={
+        "metadata_bytes":8*65536,"replacement_bytes":2*65536,
+        "backup_bytes":0,"reserve_bytes":0}
+    assert row["required_bytes"]==10*65536
+    # A replacement reserves both its rounded payload and file overhead.
+    # Metadata capacity must not absorb either allocation.
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,9*65536))
+    with pytest.raises(ValueError,match="shortfall=65536 bytes"):
+        check_upgrade_space(tmp_path,"backend",{"main.py":b"x"})
+    monkeypatch.setattr("pyweb.upgrade_space.disk_usage",lambda path:Usage(10**9,0,10*65536))
+    assert check_upgrade_space(tmp_path,"backend",{"main.py":b"x"})[0]["headroom_bytes"]==0
+    assert not (tmp_path/".mss").exists()
+    assert not (tmp_path/"main.py").exists()
 
 
 def test_metadata_estimate_accounts_for_long_encoded_paths(tmp_path,monkeypatch):
