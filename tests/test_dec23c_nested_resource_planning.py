@@ -2,9 +2,7 @@ from pyweb.core_router_nested_resources import *
 from types import SimpleNamespace
 def endpoint(): pass
 C=SimpleNamespace(index=endpoint,store=endpoint,show=endpoint,update=endpoint,destroy=endpoint,partial_update=endpoint)
-class R:
-    def __init__(self): self.routes=[]
-    def add_api_route(self,path,endpoint,*,methods,name): self.routes.append(SimpleNamespace(path=path,methods=set(methods),name=name))
+from fastapi import APIRouter as R
 
 def test_nested_resource_prefix():
     assert nested_resource_prefix("/users/posts","user_id")=="/users/{user_id}/posts"
