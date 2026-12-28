@@ -1,13 +1,40 @@
 import pytest
 from pyweb import auth_social_linked_identities_list as m
 from types import SimpleNamespace
-from contextlib import nullcontext
-from sqlalchemy.engine import IteratorResult, SimpleResultMetaData
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from contextlib import contextmanager
+from sqlalchemy import create_engine
+from pyweb.auth import User
+from pyweb.social import SocialIdentity
+
+
 def auth(rows=("github",)):
-    s=SimpleNamespace(scalars=lambda q:IteratorResult(SimpleResultMetaData(['provider']), iter((row,) for row in rows)).scalars())
-    return SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(s)),current_user=lambda:{"id":1})
+    rows = tuple(dict.fromkeys(rows))
+
+    @contextmanager
+    def transaction():
+        engine = create_engine("sqlite://")
+        try:
+            User.__table__.create(engine)
+            SocialIdentity.__table__.create(engine)
+            with engine.begin() as connection:
+                connection.execute(User.__table__.insert(), [
+                    {"id": 1, "email": "one@example.test", "password_hash": "test"},
+                    {"id": 2, "email": "two@example.test", "password_hash": "test"},
+                ])
+                identities = [
+                    {"provider": provider, "subject": f"one-{index}", "user_id": 1}
+                    for index, provider in enumerate(rows)
+                ]
+                identities.append({"provider": "foreign", "subject": "two", "user_id": 2})
+                connection.execute(SocialIdentity.__table__.insert(), identities)
+                yield connection
+        finally:
+            engine.dispose()
+
+    return SimpleNamespace(db=SimpleNamespace(transaction=transaction),
+                           current_user=lambda: {"id": 1})
 
 def test_validate_identity_owner():
     with pytest.raises(ValueError):m.validate_identity_owner(False)
