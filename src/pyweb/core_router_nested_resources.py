@@ -1,24 +1,12 @@
 from .core import Router
+from collections.abc import Mapping
 
-def nested_resource(router:Router,path,controller,*,parent_parameter,name,only=None):
-    import re
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",parent_parameter):raise ValueError("Invalid parent parameter")
-    if parent_parameter=="id":raise ValueError("Parent parameter conflicts with child ID")
-    if not isinstance(path,str) or not path.startswith("/") or "{" in path or "}" in path:raise ValueError("Static path required")
-    segments=path.strip("/").split("/")
-    if len(segments)!=2 or any(not re.fullmatch(r"[A-Za-z0-9_-]+",x) for x in segments):raise ValueError("Expected /parents/children")
-    actions={"index":("GET",""),"store":("POST",""),"show":("GET","/{id}"),"update":("PUT","/{id}"),"destroy":("DELETE","/{id}"),"partial_update":("PATCH","/{id}")}
-    selected=tuple(a for a in actions if a!="partial_update" or callable(getattr(controller,a,None))) if only is None else tuple(only)
-    if len(set(selected))!=len(selected) or not all(a in actions and callable(getattr(controller,a,None)) for a in selected):raise ValueError("Invalid actions")
-    prefix="/"+segments[0]+"/{"+parent_parameter+"}/"+segments[1]
-    for action in selected:
-        method,suffix=actions[action]
-        router.add_api_route(prefix+suffix,getattr(controller,action),methods=[method],name=name+"."+action)
-    return router
+def nested_resource(router:Router,path,controller,*,parent_parameter,name,only=None,dependencies=None,action_dependencies=None):
+    return register_nested_checked(router,path,controller,parent_parameter=parent_parameter,name=name,only=only,dependencies=dependencies,action_dependencies=action_dependencies)
 
 def nested_resource_prefix(path,parent_parameter):
     import re
-    if not isinstance(path,str) or not re.fullmatch(r"/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+",path) or not isinstance(parent_parameter,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",parent_parameter) or parent_parameter=="id": raise ValueError("Invalid nested resource")
+    if not isinstance(path,str) or len(path)>1024 or not re.fullmatch(r"/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/?",path) or not isinstance(parent_parameter,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",parent_parameter) or len(parent_parameter)>128 or parent_parameter=="id": raise ValueError("Invalid nested resource")
     a,b=path.strip("/").split("/")
     return "/"+a+"/{"+parent_parameter+"}/"+b
 
@@ -26,7 +14,7 @@ def nested_resource_actions(controller,*,only=None):
     actions={"index":("GET",""),"store":("POST",""),"show":("GET","/{id}"),"update":("PUT","/{id}"),"destroy":("DELETE","/{id}"),"partial_update":("PATCH","/{id}")}
     if only is not None and not isinstance(only,(list,tuple)): raise ValueError("Invalid action selection")
     names=tuple(a for a in actions if a!="partial_update" or callable(getattr(controller,a,None))) if only is None else tuple(only)
-    if not names or len(set(names))!=len(names) or any(a not in actions or not callable(getattr(controller,a,None)) for a in names): raise ValueError("Invalid actions")
+    if not 1<=len(names)<=len(actions) or any(not isinstance(a,str) or a not in actions or not callable(getattr(controller,a,None)) for a in names) or len(set(names))!=len(names):raise ValueError("Invalid actions")
     return {a:actions[a] for a in names}
 
 def nested_resource_plan(path,controller,*,parent_parameter,name,only=None):
@@ -37,15 +25,33 @@ def nested_resource_plan(path,controller,*,parent_parameter,name,only=None):
 
 def nested_resource_collisions(router,plan):
     from re import sub
-    def shape(path): return sub(r"\{[^}:]+(:[^}]+)?\}",lambda m:"{"+(m.group(1) or "")+"}",path)
+    def shape(path):return sub(r"\{[^}:]+(?::([^}]+))?\}",lambda m:"{:"+(m.group(1) or "str")+"}",path)
     existing={(shape(r.path),m) for r in router.routes if hasattr(r,"methods") for m in (r.methods or ())}
     names={r.name for r in router.routes if getattr(r,"name",None)}
-    return tuple(row["name"] for row in plan if (shape(row["path"]),row["method"]) in existing or row["name"] in names)
+    prefix=getattr(router,"prefix","")
+    return tuple(row["name"] for row in plan if (shape(prefix+row["path"]),row["method"]) in existing or row["name"] in names)
 
-def register_nested_checked(router,path,controller,**options):
+def _dependencies(values):
+    from fastapi.params import Depends
+    if values is None:return ()
+    if not isinstance(values,(list,tuple)) or len(values)>100 or any(not isinstance(v,Depends) for v in values):raise ValueError("Invalid nested resource dependencies")
+    return tuple(values)
+
+def register_nested_checked(router,path,controller,*,dependencies=None,action_dependencies=None,**options):
     plan=nested_resource_plan(path,controller,**options)
-    if nested_resource_collisions(router,plan): raise ValueError("Nested route collision")
-    for row in plan: router.add_api_route(row["path"],getattr(controller,row["action"]),methods=[row["method"]],name=row["name"])
+    if nested_resource_collisions(router,plan):raise ValueError("Nested route collision")
+    common=_dependencies(dependencies)
+    action_dependencies={} if action_dependencies is None else action_dependencies
+    if not isinstance(action_dependencies,Mapping) or not set(action_dependencies)<={r["action"] for r in plan}:raise ValueError("Unknown action dependencies")
+    selected={k:_dependencies(v) for k,v in action_dependencies.items()}
+    handlers=tuple(getattr(controller,row["action"]) for row in plan)
+    original=list(router.routes)
+    try:
+        for row,handler in zip(plan,handlers):
+            router.add_api_route(row["path"],handler,methods=[row["method"]],name=row["name"],dependencies=[*common,*selected.get(row["action"],())])
+    except Exception:
+        router.routes[:]=original
+        raise
     return router
 
 def nested_readonly(router,path,controller,**options):
