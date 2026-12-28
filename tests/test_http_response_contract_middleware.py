@@ -59,7 +59,9 @@ def test_bodyless_response_preserves_legal_metadata(method, status, headers):
     [(b"content-length", b"1, 1")],
     [(b"transfer-encoding", b"chunked")],
     [(b"x bad", b"value")],
-    [(b"x-test", b"bad\\r\\n")],
+    [(b"x-test", b"bad\r\n")],
+    [(b"x-test", b"bad\x00")],
+    [(b"x-test", b"bad\x7f")],
 ])
 def test_rejects_invalid_headers(headers):
     with pytest.raises(ResponseContractError):
@@ -112,3 +114,8 @@ def test_starlette_installation():
     app = Starlette(routes=[Route("/", endpoint)])
     assert install_response_contract(app, max_body_bytes=10) is app
     assert TestClient(app).get("/").content == b"hello"
+
+
+def test_literal_backslash_header_is_not_a_control_character():
+    messages = [start(headers=[(b'x-test', b'bad\\r\\n')]), body()]
+    assert run(messages) == messages
