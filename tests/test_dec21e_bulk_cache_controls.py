@@ -59,3 +59,24 @@ def test_replace_many():
     c=BulkCache(Cache())
     c.put_many({'a':1})
     assert c.replace_many({'a':3,'b':4})=={'a':True,'b':False}
+
+
+def test_replace_many_ttl_and_missing(monkeypatch):
+    from pyweb.services import Cache
+    import pyweb.services as services
+    import pytest
+    now=[100.]
+    monkeypatch.setattr(services.time,"monotonic",lambda:now[0])
+    backend=Cache()
+    bulk=BulkCache(backend)
+    backend.put("a",None,ttl=10)
+    assert backend.replace("a",1) is True
+    assert backend.ttl("a")==10
+    assert bulk.replace_many({"a":2,"missing":3},ttl=30)=={"a":True,"missing":False}
+    assert backend.ttl("a")==30 and backend.get("a")==2
+    with pytest.raises(ValueError):
+        bulk.replace_many({"a":4},ttl=True)
+    assert backend.get("a")==2
+    now[0]=131.
+    assert backend.replace("a",5,ttl=60) is False
+    assert not backend.has("a")
