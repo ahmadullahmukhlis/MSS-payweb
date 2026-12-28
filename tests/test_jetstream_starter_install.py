@@ -92,5 +92,21 @@ def test_smtp_invite_fragment(monkeypatch):
     deliver=smtp_delivery_from_env(purpose="team-invitation")
     deliver("member@example.test","a"*43)
     assert messages[0]["Subject"]=="You have been invited to a team"
-    assert "https://app.example.test/invitations#token="+"a"*43 in messages[0].get_content()
-    assert "24 hours" in messages[0].get_content()
+    from urllib.parse import urlsplit,parse_qs
+    assert len(messages)==1
+    assert messages[0]["To"]=="member@example.test"
+    body=messages[0].get_content()
+    links=[line for line in body.splitlines() if line.startswith("https://")]
+    assert links==["https://app.example.test/invitations#invitation="+"a"*43]
+    link=urlsplit(links[0])
+    assert (link.scheme,link.netloc,link.path)==("https","app.example.test","/invitations")
+    assert not link.query
+    assert parse_qs(link.fragment,strict_parsing=True)=={"invitation":["a"*43]}
+    assert "#token=" not in body
+    assert "Invitation token: "+"a"*43 in body
+    assert "24 hours" in body
+
+    for invalid in ("a"*42,"a"*44,"a"*42+"?",None):
+        with pytest.raises(ValueError,match="Invalid action token"):
+            deliver("member@example.test",invalid)
+    assert len(messages)==1
