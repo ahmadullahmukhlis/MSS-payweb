@@ -11,7 +11,7 @@ def setup(**options):
     for n in ("user","api"):r.register(n,b,lambda req:"private-user")
     return r,b
 
-def run(fn):asyncio.run(fn())
+def run(coro):return asyncio.run(coro)
 
 def test_report():
     async def main():
