@@ -1,14 +1,24 @@
 from sqlalchemy.exc import IntegrityError
 from .orm_tools import savepoint,sync_call
+from inspect import iscoroutinefunction
+from collections.abc import Mapping
+from itertools import islice
+
+def _prepare(session,items,handler,limit):
+    if not callable(handler) or iscoroutinefunction(handler):raise TypeError("Expected synchronous handler")
+    if not session.in_transaction():raise RuntimeError("Active transaction required")
+    if type(limit) is not int or not 1<=limit<=1000 or isinstance(items,(str,bytes,Mapping)):raise ValueError("Invalid batch")
+    try:rows=tuple(islice(iter(items),limit+1))
+    except TypeError:raise ValueError("Invalid batch") from None
+    if len(rows)>limit:raise ValueError("Batch exceeds limit")
+    return rows
+
+def _ratio(minimum):
+    if type(minimum) not in (int,float) or not 0<=minimum<=1:raise ValueError("Invalid ratio")
+
 
 def process_batch(session,items,handler,*,limit=100):
-    if not callable(handler):raise TypeError('Expected handler')
-    if not session.in_transaction():raise RuntimeError("Active transaction required")
-    if type(limit) is not int or not 1<=limit<=1000:raise ValueError("Invalid limit")
-    prepared=[]
-    for item in items:
-        if len(prepared)>=limit:raise ValueError("Batch exceeds limit")
-        prepared.append(item)
+    prepared=_prepare(session,items,handler,limit)
     session.flush()
     results=[]
     for index,item in enumerate(prepared):
@@ -50,11 +60,10 @@ def process_batch_report(session,items,handler,*,limit=100):
     return {"results":results,"summary":batch_summary(results)}
 
 def process_strict_batch(session,items,handler,*,limit=100):
-    if not session.in_transaction():raise RuntimeError("Active transaction required")
-    if not callable(handler):raise TypeError("Handler required")
+    prepared=_prepare(session,items,handler,limit)
     session.flush()
     with savepoint(session):
-        return require_all_accepted(process_batch(session,items,handler,limit=limit))
+        return require_all_accepted(process_batch(session,prepared,handler,limit=limit))
 
 def retry_rejected_batch(session,items,results,handler,*,limit=100):
     selected=rejected_items(items,results)
@@ -80,8 +89,7 @@ def batch_acceptance_ratio(results):
     return len(accepted_indices(rows))/len(rows) if rows else None
 
 def batch_require_ratio(results,minimum):
-    import math
-    if type(minimum) not in (int,float) or not math.isfinite(minimum) or not 0<=minimum<=1: raise ValueError("Invalid ratio")
+    _ratio(minimum)
     ratio=batch_acceptance_ratio(results)
     if ratio is None or ratio<minimum: raise RuntimeError("Acceptance below target")
     return results
@@ -91,14 +99,13 @@ def batch_rejected_plan(items,results):
     return tuple(zip(rejected_indices(results),values))
 
 def batch_selected(items,indices):
-    if not isinstance(items,(list,tuple)) or len(items)>1000 or not isinstance(indices,(list,tuple)) or len(indices)>1000 or len(set(indices))!=len(indices) or any(type(i) is not int or not 0<=i<len(items) for i in indices): raise ValueError("Invalid selection")
+    if not isinstance(items,(list,tuple)) or len(items)>1000 or not isinstance(indices,(list,tuple)) or len(indices)>1000 or any(type(i) is not int or not 0<=i<len(items) for i in indices) or len(set(indices))!=len(indices): raise ValueError("Invalid selection")
     return tuple(items[i] for i in indices)
 
 def process_selected_batch(session,items,indices,handler,*,limit=100):
-    selected=batch_selected(items,indices)
-    if not callable(handler): raise TypeError("Expected handler")
+    selected=batch_selected(items,indices);original=tuple(indices)
     rows=process_batch(session,selected,handler,limit=limit)
-    return [{"index":indices[r["index"]],"accepted":r["accepted"]} for r in rows]
+    return [{"index":original[r["index"]],"accepted":r["accepted"]} for r in rows]
 
 def retry_authorized_batch(session,items,results,handler,*,actor,authorize,limit=100):
     from .orm_tools import sync_call
@@ -109,10 +116,9 @@ def retry_authorized_batch(session,items,results,handler,*,actor,authorize,limit
     return [{"index":plan[row["index"]][0],"accepted":row["accepted"]} for row in validate_results(rows)]
 
 def process_ratio_batch(session,items,handler,minimum,*,limit=100):
-    if not session.in_transaction(): raise RuntimeError("Active transaction required")
-    if not callable(handler): raise TypeError("Expected handler")
+    _ratio(minimum);prepared=_prepare(session,items,handler,limit)
     session.flush()
-    with savepoint(session): return batch_require_ratio(process_batch(session,items,handler,limit=limit),minimum)
+    with savepoint(session):return batch_require_ratio(process_batch(session,prepared,handler,limit=limit),minimum)
 
 def batch_result_documents(results):
     return tuple({"index":r["index"],"accepted":r["accepted"]} for r in validate_results(results))
@@ -130,11 +136,10 @@ def batch_require_rejection_budget(results,maximum):
     return results
 
 def process_budgeted_batch(session,items,handler,*,maximum_rejections,limit=100):
-    from .orm_tools import sync_call
     batch_validate_rejection_budget(maximum_rejections)
-    if not session.in_transaction() or not callable(handler): raise ValueError('Active transaction and handler required')
+    prepared=_prepare(session,items,handler,limit)
     session.flush()
-    with savepoint(session): return batch_require_rejection_budget(process_batch(session,items,lambda s,v:sync_call(handler,s,v),limit=limit),maximum_rejections)
+    with savepoint(session):return batch_require_rejection_budget(process_batch(session,prepared,handler,limit=limit),maximum_rejections)
 
 def batch_result_transition(previous,current):
     a,b=map(validate_results,(previous,current))
