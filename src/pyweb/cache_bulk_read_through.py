@@ -1,4 +1,14 @@
 from itertools import islice
+from collections.abc import Mapping
+
+def _key_inventory(keys):
+    if isinstance(keys,(str,bytes,Mapping)):raise ValueError("Expected key inventory")
+    try:rows=tuple(islice(iter(keys),501))
+    except TypeError:raise ValueError("Expected key inventory") from None
+    if len(rows)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 or any(ord(c)<32 or ord(c)==127 for c in k) for k in rows):
+        raise ValueError("Invalid cache keys")
+    return tuple(dict.fromkeys(rows))
+
 class BulkCache:
     def __init__(self,cache):
         if any(not callable(getattr(cache,n,None)) for n in ("get","put")):raise TypeError("Expected cache backend")
@@ -14,6 +24,7 @@ class BulkCache:
             from .orm_tools import sync_call
             loaded=sync_call(loader,tuple(absent))
             if not isinstance(loaded,dict) or set(loaded)!=set(absent): raise ValueError("Loader must return exactly missing keys")
+            loaded={key:loaded[key] for key in absent}
             for key in absent:
                 self.cache.put(key,loaded[key],ttl)
                 values[key]=loaded[key]
@@ -25,11 +36,7 @@ class BulkCache:
         return ttl
 
     def validate_keys(self,keys):
-        from itertools import islice
-        if isinstance(keys,(str,bytes)):raise ValueError("Expected keys")
-        keys=tuple(islice(keys,501))
-        if len(keys)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 or any(ord(c)<32 or ord(c)==127 for c in k) for k in keys):raise ValueError("Invalid keys")
-        return tuple(dict.fromkeys(keys))
+        return _key_inventory(keys)
 
     def cached_entries(self,keys):
         missing=object();result={}
@@ -57,8 +64,10 @@ class BulkCache:
     def put_many(self,values,*,ttl=60):
         if not isinstance(values,dict):raise ValueError("Invalid cache write")
         self._ttl(ttl)
-        for k in self.validate_keys(values):self.cache.put(k,values[k],ttl)
-        return len(values)
+        keys=self.validate_keys(values.keys())
+        snapshot={k:values[k] for k in keys}
+        for k in keys:self.cache.put(k,snapshot[k],ttl)
+        return len(snapshot)
 
     def forget_many(self,keys):
         return {k:self.cache.forget(k) for k in self.validate_keys(keys)}
@@ -130,6 +139,7 @@ def bulk_ttl_policy(ttl):
 def bulk_validate_values(values,keys,validate):
     from .orm_tools import sync_call
     if not callable(validate) or not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid cache values")
+    values={k:values[k] for k in keys}
     if any(sync_call(validate,k,values[k]) is not True for k in keys):raise ValueError("Cache value rejected")
     return values
 
@@ -163,9 +173,17 @@ def bulk_scoped_forget(bulk,namespace,keys):
 def bulk_selective_refresh(bulk,keys,loader,predicate,*,validate,ttl=60):
     from .orm_tools import sync_call
     ttl=bulk_ttl_policy(ttl);keys=bulk.validate_keys(keys)
+    if not all(callable(fn) for fn in (loader,predicate,validate)):raise TypeError("Expected callbacks")
     hits=bulk.cached_entries(keys)
-    selected=tuple(k for k in keys if k not in hits or sync_call(predicate,k,hits[k]) is True)
+    selected=[]
+    for k in keys:
+        if k not in hits or sync_call(validate,k,hits[k]) is not True:
+            selected.append(k);continue
+        decision=sync_call(predicate,k,hits[k])
+        if type(decision) is not bool:raise TypeError("Expected boolean refresh decision")
+        if decision:selected.append(k)
     if selected:
+        selected=tuple(selected)
         values=bulk_validate_values(sync_call(loader,selected),selected,validate)
         bulk.put_many(values,ttl=ttl);hits.update(values)
     return {k:hits[k] for k in keys}
@@ -249,13 +267,16 @@ def async_bulk_lookup(bulk,keys):
     return bulk.lookup_report(keys)
 
 async def async_bulk_call(loader,keys):
-    import inspect
+    import inspect,asyncio
     if not callable(loader):raise TypeError("Expected loader")
-    result=loader(keys)
+    if inspect.iscoroutinefunction(loader):return await loader(keys)
+    result=await asyncio.to_thread(loader,keys)
     return await result if inspect.isawaitable(result) else result
 
 async def async_bulk_validate(values,keys,validate):
+    if not callable(validate):raise TypeError("Expected validator")
     if not isinstance(values,dict) or set(values)!=set(keys):raise ValueError("Invalid loaded keys")
+    values={k:values[k] for k in keys}
     for k in keys:
         if await async_bulk_call(lambda pair:validate(*pair),(k,values[k])) is not True:raise ValueError("Invalid loaded value")
     return values
@@ -305,12 +326,7 @@ class AsyncBulkCache:
 
     @staticmethod
     def keys(keys):
-        if isinstance(keys,(str,bytes)):
-            raise ValueError("Expected key inventory")
-        rows=tuple(islice(keys,501))
-        if len(rows)>500 or any(not isinstance(k,str) or not 1<=len(k)<=512 for k in rows):
-            raise ValueError("Invalid cache keys")
-        return tuple(dict.fromkeys(rows))
+        return _key_inventory(keys)
 
     async def _backend_call(self,name,*args,**kwargs):
         from inspect import isawaitable
@@ -359,7 +375,7 @@ class AsyncBulkCache:
             if not isinstance(loaded,dict) or set(loaded)!=set(needed):
                 raise ValueError("Loader must return exactly missing keys")
             loaded=dict(loaded)
-            await async_bulk_validate(loaded,needed,validate)
+            loaded=await async_bulk_validate(loaded,needed,validate)
             await self._backend_call("put_many",loaded,ttl=ttl)
             good.update(loaded)
         return {key:good[key] for key in keys}
