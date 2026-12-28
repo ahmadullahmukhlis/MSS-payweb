@@ -15,8 +15,8 @@ links=Table('orm_advanced_links',Model.metadata,
 class Parent(Model):
     __tablename__='orm_advanced_parents'
     id:Mapped[int]=mapped_column(primary_key=True)
-    children:Mapped[list['Child']]=relationship(back_populates='parent')
-    tags:Mapped[list['Tag']]=relationship(secondary=links,back_populates='parents')
+    children:Mapped[list['Child']]=relationship(lambda: Child,back_populates='parent')
+    tags:Mapped[list['Tag']]=relationship(lambda: Tag,secondary=links,back_populates='parents')
 
 
 class Child(SoftDeletes,Model):
@@ -25,7 +25,7 @@ class Child(SoftDeletes,Model):
     parent_id:Mapped[int]=mapped_column(ForeignKey('orm_advanced_parents.id'))
     amount:Mapped[int]
     parent:Mapped[Parent]=relationship(back_populates='children')
-    leaves:Mapped[list['Leaf']]=relationship(back_populates='child')
+    leaves:Mapped[list['Leaf']]=relationship(lambda: Leaf,back_populates='child')
 
 
 class Leaf(SoftDeletes,Model):
@@ -141,3 +141,10 @@ def test_pivot_limit_and_aggregate_dialects(db):
         for dialect in (postgresql.dialect(),mysql.dialect()):
             compiled=str(stmt.compile(dialect=dialect))
             assert 'count(*)' in compiled and 'orm_advanced_links' in compiled and 'deleted_at IS NULL' in compiled
+
+
+def test_relationship_targets_are_module_local():
+    from sqlalchemy import inspect
+    assert inspect(Parent).relationships["children"].mapper.class_ is Child
+    assert inspect(Parent).relationships["tags"].mapper.class_ is Tag
+    assert inspect(Child).relationships["leaves"].mapper.class_ is Leaf
