@@ -23,7 +23,7 @@ def assert_no_changes(db,model,operation,*,check_on_error=False):
     before=count()
     def verify():
         after=count()
-        assert before==after,f"Row count changed: {before} to {after}"
+        if not (before==after): raise AssertionError(f"Row count changed: {before} to {after}")
     try:operation()
     except Exception:
         if check_on_error:verify()
