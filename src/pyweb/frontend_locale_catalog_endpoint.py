@@ -1,26 +1,32 @@
-from fastapi import APIRouter,HTTPException
-from starlette.responses import JSONResponse
-import json,re
+from fastapi import APIRouter,HTTPException,Request
+from starlette.responses import JSONResponse,Response
+import json,re,math
+
+def _catalog_body(values,maximum):
+    if not isinstance(values,dict) or len(values)>10000 or any(not isinstance(k,str) or not 1<=len(k)<=256 or k in ("__proto__","constructor","prototype") or not isinstance(v,str) for k,v in values.items()):
+        raise ValueError("Invalid catalog")
+    try:body=json.dumps(values,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")
+    except UnicodeError:raise ValueError("Invalid catalog encoding") from None
+    if len(body)>maximum:raise ValueError("Catalog exceeds budget")
+    return body
 
 def catalog_router(catalogs,*,max_bytes=262144,max_total_bytes=16777216,maximum=1000,cache_seconds=60):
-    if any(type(v) is not int or v<1 for v in (max_bytes,max_total_bytes,maximum)) or maximum>10000 or type(cache_seconds) is not int or not 0<=cache_seconds<=86400:
+    if any(type(v) is not int or v<1 for v in (max_bytes,max_total_bytes,maximum)) or maximum>10000 or max_bytes>1048576 or max_total_bytes>16777216 or type(cache_seconds) is not int or not 0<=cache_seconds<=86400:
         raise ValueError("Invalid catalog policy")
     if not isinstance(catalogs,dict) or len(catalogs)>maximum:raise ValueError("Invalid locale inventory")
     snapshots={};total=0
     for locale,values in catalogs.items():
         if not isinstance(locale,str) or not re.fullmatch(r"[A-Za-z0-9]{1,8}(?:[-_][A-Za-z0-9]{1,8}){0,7}",locale) or not isinstance(values,dict):raise ValueError("Invalid catalog")
-        if any(not isinstance(k,str) or not isinstance(v,str) for k,v in values.items()):raise ValueError("Flat translation catalog required")
-        encoded=json.dumps(values,ensure_ascii=False,allow_nan=False)
-        size=len(encoded.encode())
-        if size>max_bytes:raise ValueError("Catalog exceeds limit")
-        total+=size
+        body=_catalog_body(values,max_bytes)
+        total+=len(body)
         if total>max_total_bytes:raise ValueError("Aggregate catalog budget exceeded")
-        snapshots[locale]=json.loads(encoded)
+        snapshots[locale]=body
     router=APIRouter(prefix="/frontend/locales")
-    @router.get("/{locale}")
-    def get(locale:str):
-        if locale not in snapshots:raise HTTPException(404,"Unknown locale")
-        return JSONResponse(snapshots[locale],headers={"Cache-Control":f"public, max-age={cache_seconds}","X-Content-Type-Options":"nosniff"})
+    @router.api_route("/{locale}",methods=["GET","HEAD"])
+    def get(locale:str,request:Request):
+        if locale not in snapshots:raise HTTPException(404,"Unknown locale",headers={"Cache-Control":"no-store"})
+        body=snapshots[locale]
+        return Response(body if request.method=="GET" else b"",media_type="application/json",headers={"Content-Length":str(len(body)),"Content-Language":locale.replace("_","-"),"Cache-Control":f"public, max-age={cache_seconds}","X-Content-Type-Options":"nosniff"})
     return router
 
 def validate_locale(locale):
@@ -29,10 +35,8 @@ def validate_locale(locale):
     return locale
 
 def validate_catalog(values,*,max_bytes=262144):
-    if type(max_bytes) is not int or not 1<=max_bytes<=1048576 or not isinstance(values,dict) or len(values)>10000 or any(not isinstance(k,str) or not 1<=len(k)<=256 or k in ("__proto__","constructor","prototype") or not isinstance(v,str) for k,v in values.items()):raise ValueError("Invalid catalog")
-    raw=json.dumps(values,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
-    if len(raw)>max_bytes:raise ValueError("Catalog exceeds budget")
-    return json.loads(raw)
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576:raise ValueError("Invalid catalog budget")
+    return json.loads(_catalog_body(values,max_bytes))
 
 def catalog_inventory(catalogs,*,max_bytes=262144):
     if not isinstance(catalogs,dict) or not 1<=len(catalogs)<=50:raise ValueError("Invalid catalog inventory")
@@ -118,9 +122,19 @@ def require_placeholder_parity(catalogs,default):
 def render_translation(values,key,parameters):
     message=validate_catalog(values)[key]
     if not isinstance(parameters,dict) or set(parameters)!=set(translation_fields(message)) or any(type(v) not in (str,int,float,bool) for v in parameters.values()):raise ValueError("Invalid translation parameters")
-    result=message.format_map(parameters)
-    if len(result.encode())>262144:raise ValueError("Translation exceeds budget")
-    return result
+    from string import Formatter
+    chunks=[];total=0
+    for literal,field,_,_ in Formatter().parse(message):
+        value="" if field is None else parameters[field]
+        if type(value) is float and not math.isfinite(value):raise ValueError("Invalid translation parameter")
+        if type(value) is int and value.bit_length()>4096:raise ValueError("Invalid translation parameter")
+        if type(value) is str and len(value)>262144:raise ValueError("Translation exceeds budget")
+        for chunk in (literal,str(value)):
+            try:total+=len(chunk.encode("utf-8"))
+            except UnicodeError:raise ValueError("Invalid translation encoding") from None
+            if total>262144:raise ValueError("Translation exceeds budget")
+            chunks.append(chunk)
+    return "".join(chunks)
 
 def translate_locale(catalogs,locale,key,parameters,*,default):
     require_placeholder_parity(catalogs,default)
@@ -132,7 +146,7 @@ def catalog_fallback_keys(catalogs,locale,*,default):
 
 def catalog_coverage_report(catalogs,default):
     rows=catalog_inventory(catalogs);base=rows[validate_locale(default)]
-    return {k:{"translated":len(base.keys()&v.keys()),"total":len(base),"missing":catalog_fallback_keys(rows,k,default=default)} for k,v in rows.items()}
+    return {k:{"translated":len(base.keys()&v.keys()),"total":len(base),"missing":tuple(sorted(base.keys()-v.keys()))} for k,v in rows.items()}
 
 def catalog_translation_gate(catalogs,default,*,minimum_percent=100):
     if type(minimum_percent) is not int or not 0<=minimum_percent<=100:raise ValueError("Invalid coverage target")
