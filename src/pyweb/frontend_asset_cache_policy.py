@@ -1,8 +1,10 @@
 import re
+from collections.abc import Mapping
+
 class AssetCachePolicy:
-    def __init__(self,app,*,prefix="/assets/"):
-        validate_asset_prefix(prefix)
-        self.app,self.prefix=app,prefix
+    def __init__(self,app,*,prefix="/assets/",max_age=31536000):
+        validate_asset_prefix(prefix);immutable_header(max_age)
+        self.app,self.prefix,self.max_age=app,prefix,max_age
     async def __call__(self,scope,receive,send):
         path=scope.get("path","")
         try:
@@ -11,7 +13,7 @@ class AssetCachePolicy:
             return await self.app(scope,receive,send)
         eligible=request_eligible(scope,{path})
         async def wrapped(message):
-            await send(rewrite_asset_start(message))
+            await send(rewrite_asset_start(message,max_age=self.max_age))
         await self.app(scope,receive,wrapped if eligible else send)
 
 def validate_asset_prefix(prefix):
@@ -25,18 +27,24 @@ def validate_asset_path(path,*,prefix="/assets/"):
 
 def asset_allowlist(paths,*,prefix="/assets/"):
     from itertools import islice
-    if isinstance(paths,str):raise ValueError("Expected paths")
-    rows=tuple(islice(paths,10001))
+    if isinstance(paths,(str,bytes,Mapping)):raise ValueError("Expected paths")
+    try:rows=tuple(islice(iter(paths),10001))
+    except TypeError:raise ValueError("Expected paths") from None
     if not rows or len(rows)>10000:raise ValueError("Invalid asset inventory")
     return frozenset(validate_asset_path(p,prefix=prefix) for p in rows)
 
 def request_eligible(scope,paths):
     if scope.get("type")!="http" or scope.get("method") not in ("GET","HEAD") or scope.get("path") not in paths:return False
-    return not any(k.lower() in (b"authorization",b"cookie",b"range") for k,v in scope.get("headers",[]))
+    if scope.get("query_string",b""):return False
+    return not any(k.lower() in (b"authorization",b"cookie",b"range",b"proxy-authorization") or k.lower()==b"cache-control" and b"no-store" in v.lower() for k,v in scope.get("headers",[]))
 
 def response_eligible(message):
     if message.get("type")!="http.response.start" or message.get("status")!=200:return False
-    return not any(k.lower() in (b"cache-control",b"set-cookie",b"vary",b"content-range",b"www-authenticate",b"pragma",b"expires",b"surrogate-control",b"cdn-cache-control") for k,v in message.get("headers",[]))
+    for key,value in message.get("headers",[]):
+        key=key.lower()
+        if key in (b"cache-control",b"set-cookie",b"vary",b"content-range",b"www-authenticate",b"pragma",b"expires",b"surrogate-control",b"cdn-cache-control",b"content-disposition",b"proxy-authenticate"):return False
+        if key==b"content-type" and value.split(b";",1)[0].strip().lower() in (b"text/html",b"text/event-stream",b"application/xhtml+xml"):return False
+    return True
 
 def immutable_header(max_age=31536000):
     if type(max_age) is not int or not 1<=max_age<=31536000:raise ValueError("Invalid lifetime")
@@ -85,8 +93,9 @@ def asset_manifest_missing(paths,required,**options):
     return tuple(sorted(wanted-actual))
 
 def asset_manifest_require(paths,required,**options):
-    if asset_manifest_missing(paths,required,**options): raise ValueError('Required asset missing')
-    return asset_manifest_names(paths,**options)
+    actual=asset_allowlist(paths,**options);wanted=asset_allowlist(required,**options)
+    if not wanted<=actual:raise ValueError("Required asset missing")
+    return tuple(sorted(actual))
 
 def asset_request_report(scope,paths,**options):
     allowed=asset_allowlist(paths,**options)
