@@ -1,16 +1,19 @@
 from pyweb.orm_keyset_checkpoint_runner import *
+from pyweb.database import Model
+from sqlalchemy.orm import Mapped, mapped_column
+
+class CheckpointRegressionRow(Model):
+    __tablename__='checkpoint_regression_rows_dec22d'
+    id:Mapped[int]=mapped_column(primary_key=True)
 
 def test_feature_1():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -22,12 +25,9 @@ def test_feature_2():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -39,12 +39,9 @@ def test_feature_3():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -56,12 +53,9 @@ def test_feature_4():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -73,12 +67,9 @@ def test_feature_5():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -90,12 +81,9 @@ def test_feature_6():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -107,12 +95,9 @@ def test_feature_7():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -124,12 +109,9 @@ def test_feature_8():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -141,12 +123,9 @@ def test_feature_9():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
@@ -158,12 +137,9 @@ def test_feature_10():
     from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column,Session
     from contextlib import nullcontext
     from types import SimpleNamespace as N
-    class B(DeclarativeBase):pass
-    class Row(B):
-        __tablename__='checkpoint_rows'
-        id:Mapped[int]=mapped_column(primary_key=True)
+    Row=CheckpointRegressionRow
     E=create_engine('sqlite://')
-    B.metadata.create_all(E)
+    Row.__table__.create(E)
     S=Session(E)
     S.add_all([Row(id=1),Row(id=2)])
     S.commit()
