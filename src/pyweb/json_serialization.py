@@ -355,8 +355,21 @@ def restricted_json_patch(document, operations, *, allowed_paths, max_operations
     for operation in operations:
         if not isinstance(operation,dict) or "path" not in operation:
             raise ValueError("Invalid patch operation")
-        if not permitted(operation["path"]):
-            raise PermissionError("Patch destination denied")
-        if operation.get("op") in ("copy","move") and not permitted(operation.get("from")):
-            raise PermissionError("Patch source denied")
-    return apply_json_patch(document,operations,max_operations=max_operations,max_bytes=max_bytes)
+    # Check each operation against the evolving document. Array insertions
+    # and removals shift sibling indices, so authorize their parent as well.
+    result=apply_json_patch(document,[],max_operations=max_operations,max_bytes=max_bytes)
+    def check(path, *, shifts=False):
+        if not permitted(path):
+            raise PermissionError("Patch path denied")
+        tokens=pointer_tokens(path)
+        if shifts and tokens:
+            parent=pointer_join(*tokens[:-1])
+            if isinstance(pointer_get(result,parent),list) and not permitted(parent):
+                raise PermissionError("Patch array parent denied")
+    for operation in operations:
+        name=operation.get("op")
+        check(operation["path"],shifts=name in ("add","remove","copy","move"))
+        if name in ("copy","move"):
+            check(operation.get("from"),shifts=name=="move")
+        result=apply_json_patch(result,[operation],max_operations=max_operations,max_bytes=max_bytes)
+    return result
