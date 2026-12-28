@@ -4,7 +4,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from contextlib import nullcontext
 def queue():
-    row=SimpleNamespace(state="pending",group_id=None,available=10)
+    row=SimpleNamespace(state="pending",group_id=None,available=10,lease_until=None,lease_token=None)
     return SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(SimpleNamespace(get=lambda *a:row))))
 def allow(*a):return True
 
@@ -13,6 +13,10 @@ def test_validate_schedule():
 
 def test_eligible_for_schedule():
     assert not m.eligible_for_schedule(SimpleNamespace(state="running",group_id=None))
+    for fields in ({"lease_until":100},{"lease_token":"active"},{"group_id":"group"}):
+        values={"state":"pending","group_id":None,"lease_until":None,"lease_token":None}
+        values.update(fields)
+        assert not m.eligible_for_schedule(SimpleNamespace(**values))
 
 def test_schedule_preview():
     assert m.schedule_preview(queue(),1,20,actor=1,authorize=allow)["previous"]==10
