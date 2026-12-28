@@ -69,22 +69,38 @@ def test_release_check(tmp_path):
 
 def test_passkey_router_orchestration(setup):
     db,auth,app,client,data,token,_=setup
+    from pyweb.passkeys import Passkeys
+    register_token="r"*43
+    login_token="l"*43
     class Stub:
-        def registration_options(self,uid,email): return 'register-ceremony','{"challenge":"mock"}'
-        def register(self,uid,ceremony,credential):
-            assert ceremony=='register-ceremony'
-            with db.transaction() as s:s.add(Passkey(id='demo-key',user_id=uid,public_key=b'mock',sign_count=0))
-            return 'demo-key'
-        def authentication_options(self,uid):return 'login-ceremony','{"challenge":"mock"}'
-        def authenticate(self,uid,ceremony,credential):assert ceremony=='login-ceremony';return uid
+        _account_version=staticmethod(Passkeys._account_version)
+        def registration_options(self,uid,email,*,version):
+            with db.transaction() as s:assert version==self._account_version(s,uid)
+            return register_token,'{"challenge":"mock"}'
+        def register(self,uid,ceremony,credential,*,bound):
+            assert ceremony==register_token and bound is True
+            with db.transaction() as s:s.add(Passkey(id="demo-key",user_id=uid,public_key=b"mock",sign_count=0))
+            return "demo-key"
+        def authentication_options(self,uid,*,version):
+            with db.transaction() as s:assert version==self._account_version(s,uid)
+            return login_token,'{"challenge":"mock"}'
+        def authenticate(self,uid,ceremony,credential,*,bound,on_verified):
+            assert ceremony==login_token and bound is True
+            with db.transaction() as s:return on_verified(s,uid)
     app.include_router(passkey_router(auth,Stub()));h={'Authorization':'Bearer '+token}
     assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':'wrong-password-123'}).status_code==401
-    assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':data['password']}).json()['ceremony']=='register-ceremony'
-    assert client.post('/auth/passkeys/enroll/finish',headers=h,json={'ceremony':'register-ceremony','credential':{}}).json()['id']=='demo-key'
+    assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':data['password']}).json()['ceremony']==register_token
+    assert client.post('/auth/passkeys/enroll/finish',headers=h,json={'ceremony':register_token,'credential':{}}).json()['id']=='demo-key'
     assert client.get('/auth/passkeys',headers=h).json()==[{'id':'demo-key'}]
     assert client.post('/auth/passkeys/login/start',json={'email':data['email']}).status_code==200
-    assert client.post('/auth/passkeys/login/finish',json={'email':data['email'],'ceremony':'login-ceremony','credential':{}}).status_code==200
-    with db.transaction() as s:s.add(AccountState(user_id=1,verified=1,mfa_secret='enabled',last_step=0))
+    result=client.post('/auth/passkeys/login/finish',json={'email':data['email'],'ceremony':login_token,'credential':{}})
+    assert result.status_code==200,result.text
+    assert len(result.json()["csrf_token"])==43
+    assert "httponly" in result.headers["set-cookie"].lower()
+    with db.transaction() as s:
+        state=s.get(AccountState,1)
+        if state is None:s.add(AccountState(user_id=1,verified=1,mfa_secret='enabled',last_step=0))
+        else:state.mfa_secret="enabled"
     assert client.post('/auth/passkeys/login/start',json={'email':data['email']}).status_code==400
 
 

@@ -12,7 +12,8 @@ class Record(Model):
 
 class Engine(MeiliEngine):
     def __init__(self):self.calls=0
-    def search(self,term,*,limit,offset):
+    def search(self,term,*,limit,offset,fields):
+        assert fields==["id"]
         self.calls+=1;return [{"id":"2"},{"id":"1"}]
 
 def test_search_hydrates_authorized_rows_only(tmp_path):
@@ -28,6 +29,7 @@ def test_search_hydrates_authorized_rows_only(tmp_path):
             assert c.get("/search?q=test").status_code==403
             assert engine.calls==0
             r=c.get("/search?q=test",headers={"x-user":"1"})
+            assert r.status_code==200,r.text
             assert r.json()["items"]==[{"id":1}]
             assert r.headers["cache-control"]=="private, no-store"
     finally:db.engine.dispose()

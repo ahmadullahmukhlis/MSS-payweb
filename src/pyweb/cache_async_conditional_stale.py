@@ -95,8 +95,11 @@ class ConditionalStaleCache(AsyncStaleCache):
             raise ValueError("Invalid concurrency")
         rows=dict(loaders)
         self._selection(list(rows))
+        from inspect import isawaitable
         for key in rows:
-            if await _invoke(authorize,actor,key) is not True:raise PermissionError("Refresh denied")
+            decision=authorize(actor,key)
+            if isawaitable(decision):decision=await decision
+            if decision is not True:raise PermissionError("Refresh denied")
         limit=asyncio.Semaphore(concurrency)
         async def refresh(key,loader):
             async with limit:return await self.conditional_refresh(key,loader,**options)

@@ -26,8 +26,10 @@ def nested_resource_plan(path,controller,*,parent_parameter,name,only=None):
 def nested_resource_collisions(router,plan):
     from re import sub
     def shape(path):return sub(r"\{[^}:]+(?::([^}]+))?\}",lambda m:"{:"+(m.group(1) or "str")+"}",path)
-    existing={(shape(r.path),m) for r in router.routes if hasattr(r,"methods") for m in (r.methods or ())}
-    names={r.name for r in router.routes if getattr(r,"name",None)}
+    from .core_router_versioned_group import _http_route_inventory
+    rows=tuple(_http_route_inventory(router))
+    existing={(shape(r["path"]),m) for r in rows for m in r["methods"]}
+    names={r["name"] for r in rows if r["name"]}
     prefix=getattr(router,"prefix","")
     return tuple(row["name"] for row in plan if (shape(prefix+row["path"]),row["method"]) in existing or row["name"] in names)
 

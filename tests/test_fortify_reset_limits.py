@@ -21,4 +21,4 @@ def test_account_limit_is_checked_before_lookup():
     keys=[k for k in limit.keys if k.startswith("account:reset:")]
     assert len(keys)==2 and keys[0]==keys[1]
     assert "person" not in keys[0]
-    assert one.headers["Cache-Control"]=="no-store"
+    assert one.headers["Cache-Control"]=="private, no-store"

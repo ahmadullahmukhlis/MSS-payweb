@@ -48,3 +48,18 @@ def test_strict_redacted_payload():
     assert c.post(P+"/login/start",json={"email":"bad"}).status_code==422
     assert c.post(P+"/enroll/finish",json={"ceremony":"short","credential":{}}).status_code==422
     assert c.post(P+"/enroll/finish",json={"ceremony":"a"*43,"credential":{"data":"x"*65537}}).status_code==400
+
+
+def test_login_header_admission_and_ip_budget_before_body_validation():
+    for path in ("/login/start","/login/finish"):
+        c,a=client(ip=False)
+        response=c.post(P+path,content=b"invalid")
+        assert response.status_code==429
+        assert len(a.limiter.keys)==1
+        assert not a.account_limiter.keys
+        c,a=client()
+        response=c.post(P+path,content=b"invalid")
+        assert response.status_code==415
+        assert len(a.limiter.keys)==1
+        assert not a.account_limiter.keys
+        assert "no-store" in response.headers["cache-control"]

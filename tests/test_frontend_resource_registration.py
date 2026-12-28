@@ -24,3 +24,12 @@ def test_register_generated_resource(tmp_path, kind):
     with pytest.raises(ValueError):
         register_frontend_resource(tmp_path, "missing")
     assert config.read_bytes() == before
+
+
+def test_dynamic_template_segments_are_safe():
+    from pyweb.template_loader import output_path
+    assert output_path("app/[route]/page.tsx.tmpl")=="app/[route]/page.tsx"
+    assert output_path("app/pages/[...slug].vue.tmpl")=="app/pages/[...slug].vue"
+    for name in ("../evil.tmpl","app/[..]/page.tsx.tmpl","app/[route]/../../evil.tmpl","app/[bad name].vue.tmpl","app/[]/page.tsx.tmpl","app/[a;b].vue.tmpl"):
+        with pytest.raises(ValueError):
+            output_path(name)

@@ -27,7 +27,13 @@ class LoginFinish(Finish):
     email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 def passkey_router(auth,service):
-    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=AccountRoute)
+    class PasskeyRoute(AccountRoute):
+        async def admit_request(self,request):
+            if self.path.endswith(("/auth/passkeys/login/start","/auth/passkeys/login/finish")):
+                from starlette.concurrency import run_in_threadpool
+                await run_in_threadpool(limited,request)
+                require_login(request)
+    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=PasskeyRoute)
     def admit(backend,key):
         if backend.allow(key) is True:return
         headers={}
@@ -93,7 +99,7 @@ def passkey_router(auth,service):
             rows=list(s.scalars(select(Passkey.id).where(Passkey.user_id==user['id']).order_by(Passkey.id).limit(101)))
             if len(rows)>100:raise HTTPException(409,'Passkey inventory unavailable')
             return [{'id':key} for key in rows]
-    @router.post('/login/start',dependencies=[Depends(limited)])
+    @router.post('/login/start')
     def login_start(data:LoginStart,response:Response,request:Request):
         require_login(request)
         account("login",data.email.casefold())
@@ -101,11 +107,11 @@ def passkey_router(auth,service):
             uid,version=eligible(data.email)
             return options(service.authentication_options(uid,version=version),response)
         except ValueError:raise failure() from None
-    @router.post('/login/finish',dependencies=[Depends(limited)])
+    @router.post('/login/finish')
     def login_finish(data:LoginFinish,request:Request,response:Response):
         require_login(request)
-        previous=auth.sessions.request_token(request)
         account("login",data.email.casefold())
+        previous=auth.sessions.request_token(request)
         credential(data.credential)
         uid,_=eligible(data.email)
         def create_session(s,identity):

@@ -117,7 +117,16 @@ def guard_route_key(method,path):
 
 def guard_route_catalog(app):
     result={}
-    for route in app.routes:
+    # FastAPI live router branches expose effective dependency contexts, including
+    # dependencies inherited at include time. Older releases use flat APIRoutes.
+    def effective_routes():
+        for route in app.routes:
+            if getattr(route,"original_router",None) is not None:
+                resolve=getattr(route,"effective_route_contexts",None)
+                if not callable(resolve):raise RuntimeError("Unsupported included router")
+                yield from resolve()
+            else:yield route
+    for route in effective_routes():
         for method in getattr(route,"methods",()) or ():
             key=guard_route_key(method,route.path)
             if key in result:raise ValueError("Duplicate route")

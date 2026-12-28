@@ -47,7 +47,7 @@ def test_contract_8(data):
     assert run(data).headers['pragma']=='no-cache'
 
 def test_contract_9(data):
-    assert run(data).headers['vary']=='Authorization' and 'synthetic' not in run(data).text
+    assert {v.strip().lower() for v in run(data).headers['vary'].split(',')}=={'authorization','cookie'} and 'synthetic' not in run(data).text
 
 def test_contract_10(data):
     with pytest.raises(ValueError):router(data[0],include_count=1)

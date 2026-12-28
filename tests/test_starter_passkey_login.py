@@ -24,14 +24,14 @@ import assert from 'node:assert/strict';
 import {signInPasskey,passkeyLoginSupported} from './core/services/passkey-login.js';
 globalThis.isSecureContext=true;
 globalThis.PublicKeyCredential={parseRequestOptionsFromJSON:options=>options};
-Object.defineProperty(globalThis,'navigator',{configurable:true,value:{credentials:{get:async()=>({toJSON:()=>({id:'key'})})}}});
+Object.defineProperty(globalThis,'navigator',{configurable:true,value:{credentials:{get:async()=>({type:'public-key',toJSON:()=>({id:'key',response:{authenticatorData:'mock',clientDataJSON:'mock',signature:'mock'}})})}}});
 const calls=[];
 const csrf='b'.repeat(43),ceremony='a'.repeat(43);
-globalThis.fetch=async(path,options)=>{calls.push({path,options});return {ok:true,status:200,json:async()=>path.endsWith('/start')?{ceremony,options:{challenge:'test'}}:{csrf_token:csrf}};};
+globalThis.fetch=async(path,options)=>{calls.push({path,options});return {ok:true,status:200,text:async()=>JSON.stringify(path.endsWith('/start')?{ceremony,options:{challenge:'test'}}:{csrf_token:csrf})};};
 assert.equal(passkeyLoginSupported(),true);
 const result=await signInPasskey('owner@example.test');
 assert.equal(result.token,'csrf:'+csrf);
-assert.deepEqual(JSON.parse(calls[1].options.body),{email:'owner@example.test',ceremony,credential:{id:'key'}});
+assert.deepEqual(JSON.parse(calls[1].options.body),{email:'owner@example.test',ceremony,credential:{id:'key',response:{authenticatorData:'mock',clientDataJSON:'mock',signature:'mock'}}});
 assert.equal(calls[0].options.credentials,'same-origin');
 await assert.rejects(signInPasskey('invalid'));
 const aborted=new AbortController();aborted.abort();
@@ -40,4 +40,5 @@ assert.equal(calls.length,2);
 globalThis.isSecureContext=false;
 await assert.rejects(signInPasskey('owner@example.test'));
 """)
-    subprocess.run([node,str(script)],check=True,capture_output=True)
+    result=subprocess.run([node,str(script)],capture_output=True,text=True)
+    assert result.returncode==0,result.stdout+result.stderr
