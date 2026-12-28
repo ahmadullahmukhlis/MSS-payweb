@@ -1,18 +1,39 @@
 import json
 from itertools import islice
-import hashlib,hmac,re
+import hashlib,hmac,re,math
+from collections.abc import Mapping
+
+def _public_inventory(allowed,maximum):
+    if isinstance(allowed,(str,bytes)):raise ValueError("Expected public configuration names")
+    try:names=tuple(islice(iter(allowed),maximum+1))
+    except TypeError:raise ValueError("Expected public configuration names") from None
+    if len(names)>maximum or any(not isinstance(n,str) or not 8<=len(n)<=128 or not n.startswith("PUBLIC_") or not n.isascii() or not n.isidentifier() for n in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid public configuration selection")
+    return names
+
+def _scalar(value,max_bytes):
+    if type(value) not in (str,int,float,bool,type(None)):raise ValueError("Scalar public values required")
+    if type(value) is str:
+        if len(value)>max_bytes:raise ValueError("Configuration exceeds limit")
+        try:value.encode("utf-8")
+        except UnicodeError:raise ValueError("Invalid public value encoding") from None
+    if type(value) is int and value.bit_length()>4096:raise ValueError("Invalid public integer")
+    if type(value) is float and not math.isfinite(value):raise ValueError("Invalid public number")
+    return value
 
 def public_config(values,*,allowed,max_bytes=16384,maximum=1000):
-    if type(max_bytes) is not int or max_bytes<1 or type(maximum) is not int or not 1<=maximum<=10000 or isinstance(allowed,(str,bytes)):
-        raise ValueError("Invalid limit")
-    names=tuple(islice(allowed,maximum+1))
-    if len(names)>maximum or any(not isinstance(n,str) or not n.startswith("PUBLIC_") or not n.isascii() or not n.isidentifier() for n in names) or len(set(names))!=len(names):
-        raise ValueError("Only unique explicit PUBLIC_ names are permitted")
-    data={name:values[name] for name in names}
-    if any(type(v) not in (str,int,float,bool,type(None)) for v in data.values()):raise ValueError("Scalar public values required")
-    encoded=json.dumps(data,allow_nan=False,sort_keys=True,separators=(",",":"))
-    if len(encoded.encode())>max_bytes:raise ValueError("Configuration exceeds limit")
-    return encoded
+    if type(max_bytes) is not int or not 1<=max_bytes<=1048576 or type(maximum) is not int or not 1<=maximum<=10000 or not isinstance(values,Mapping):
+        raise ValueError("Invalid limit or configuration")
+    names=_public_inventory(allowed,maximum)
+    fragments=[];total=2
+    for name in sorted(names):
+        value=_scalar(values[name],max_bytes)
+        fragment=json.dumps(name)+":"+json.dumps(value,allow_nan=False,separators=(",",":"))
+        total+=len(fragment.encode("utf-8"))+bool(fragments)
+        if total>max_bytes:raise ValueError("Configuration exceeds limit")
+        fragments.append(fragment)
+    if total>max_bytes:raise ValueError("Configuration exceeds limit")
+    return "{"+",".join(fragments)+"}"
 
 def public_config_manifest(values,*,allowed,max_bytes=16384,maximum=1000,expected_sha256=None):
     """Return deterministic exported JSON and digest; only explicitly public values."""
@@ -26,11 +47,7 @@ def public_config_manifest(values,*,allowed,max_bytes=16384,maximum=1000,expecte
     return {"json":encoded,"sha256":digest,"bytes":len(raw),"count":len(json.loads(encoded))}
 
 def public_names(allowed):
-    from itertools import islice
-    if isinstance(allowed,(str,bytes)):raise ValueError("Expected public configuration names")
-    names=tuple(islice(allowed,257))
-    if len(names)>256 or any(not isinstance(n,str) or not n.startswith("PUBLIC_") or not n.isascii() or not n.isidentifier() for n in names) or len(set(names))!=len(names):raise ValueError("Invalid public configuration selection")
-    return names
+    return _public_inventory(allowed,256)
 
 def missing_public_names(values,allowed):
     return tuple(n for n in public_names(allowed) if n not in values)
@@ -43,7 +60,8 @@ def public_defaults(values,defaults,*,allowed,max_bytes=16384):
     return public_values({name:values[name] if name in values else defaults[name] for name in names},allowed=names,max_bytes=max_bytes)
 
 def typed_public_values(values,schema,*,max_bytes=16384):
-    if not isinstance(schema,dict):raise ValueError("Expected public schema")
+    if not isinstance(schema,dict) or any(t not in (str,int,float,bool,type(None)) for t in schema.values()):raise ValueError("Expected public schema")
+    schema=dict(schema)
     data=public_values(values,allowed=schema,max_bytes=max_bytes)
     for name,expected in schema.items():
         if expected not in (str,int,float,bool,type(None)) or type(data[name]) is not expected:raise ValueError("Invalid public configuration type")
@@ -121,7 +139,9 @@ def public_config_rules(rules):
     for name,row in rules.items():
         if not isinstance(row,dict) or set(row)-{"type","check","default"} or row.get("type") not in (str,int,float,bool,type(None)):raise ValueError("Invalid rule")
         if "check" in row and not callable(row["check"]):raise ValueError("Invalid check")
-        if "default" in row and type(row["default"]) is not row["type"]:raise ValueError("Invalid default")
+        if "default" in row:
+            if type(row["default"]) is not row["type"]:raise ValueError("Invalid default")
+            _scalar(row["default"],1048576)
         result[name]=dict(row)
     return result
 
@@ -163,19 +183,25 @@ def public_config_environment_values(environ,rules):
     for k,row in rules.items():
         if k not in environ:continue
         value=environ[k];kind=row["type"]
-        if not isinstance(value,str):raise ValueError("Expected environment string")
+        if not isinstance(value,str) or len(value)>16384:raise ValueError("Expected bounded environment string")
         if kind is str:result[k]=value
         elif kind is bool:
             if value not in ("true","false"):raise ValueError("Invalid boolean")
             result[k]=value=="true"
         else:
-            result[k]=json.loads(value)
+            try:result[k]=json.loads(value)
+            except (ValueError,RecursionError):raise ValueError("Invalid environment scalar") from None
+            if type(result[k]) is not kind:raise ValueError("Invalid environment scalar")
     return public_config_validate_rules(result,rules)
 
 def public_config_rule_router(values,rules,*,max_bytes=16384):
-    from fastapi import APIRouter
+    from fastapi import APIRouter,Request
+    from starlette.responses import Response
     data=public_config_validate_rules(values,rules,max_bytes=max_bytes)
+    document=public_config_manifest(data,allowed=data,max_bytes=max_bytes)
+    body=document["json"].encode("utf-8")
+    headers={"Cache-Control":"no-store","ETag":'"'+document["sha256"]+'"',"X-Content-Type-Options":"nosniff","Content-Length":str(len(body))}
     router=APIRouter()
-    @router.get("/frontend/config")
-    def configuration():return public_config_response(data,allowed=data,max_bytes=max_bytes)
+    @router.api_route("/frontend/config",methods=["GET","HEAD"])
+    def configuration(request:Request):return Response(body if request.method=="GET" else b"",media_type="application/json",headers=headers)
     return router
