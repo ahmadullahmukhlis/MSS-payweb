@@ -19,7 +19,7 @@ def test_escape():
     assert renderer(autoescape=True).render('en','hi',{'name':'<b>'})=='Hello &lt;b&gt;'
 
 def test_plain():
-    assert renderer().render('en','hi',{'name':'<b>'})=='Hello <b>'
+    assert renderer(autoescape=False).render('en','hi',{'name':'<b>'})=='Hello <b>'
 
 def test_undefined():
     with pytest.raises(UndefinedError):renderer().render('en','hi',{})
@@ -32,3 +32,11 @@ def test_duplicate_locale():
 
 def test_unknown_template():
     with pytest.raises(KeyError):renderer().render('en','missing',{})
+
+
+def test_default_escape_and_locale_clone():
+    catalog=renderer()
+    value='<img src=x onerror=alert(1)>'
+    expected='Hello &lt;img src=x onerror=alert(1)&gt;'
+    assert catalog.render('en','hi',{'name':value})==expected
+    assert catalog.with_locale('es',{'hi':'Hola {{ name }}'}).render('en','hi',{'name':value})==expected

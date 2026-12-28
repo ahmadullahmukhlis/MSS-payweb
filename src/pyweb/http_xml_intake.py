@@ -1,6 +1,8 @@
 """Opt-in XML intake with bounded, entity-free parsing."""
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
+from defusedxml.ElementTree import DefusedXMLParser
+from defusedxml.common import DefusedXmlException
 from fastapi import HTTPException, Request
 from starlette.responses import Response
 from .http_request_size_limit import read_checked_body
@@ -59,10 +61,11 @@ def parse_xml(raw, limits=XmlLimits()):
                 raise ValueError("Expected UTF-8")
         if "<!DOCTYPE" in text or "<!ENTITY" in text:
             raise ValueError("XML declarations forbidden")
-        parser = ET.XMLParser(target=_Target(limits))
+        parser = DefusedXMLParser(target=_Target(limits), forbid_dtd=True,
+                                   forbid_entities=True, forbid_external=True)
         parser.feed(text)
         return parser.close()
-    except (ET.ParseError, UnicodeError, LookupError) as exc:
+    except (ET.ParseError, DefusedXmlException, UnicodeError, LookupError) as exc:
         raise ValueError("Invalid XML document") from exc
 
 
