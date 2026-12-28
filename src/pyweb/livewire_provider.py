@@ -11,7 +11,8 @@ class LivewireProvider(ServiceProvider):
     def register(self,container):
         container.instance(LiveComponents,self.components)
     def boot(self,app):
-        app.include_router(self.components.router(self.current_user),dependencies=list(self.dependencies))
-        app.include_router(release_router(self.components,self.current_user),dependencies=list(self.dependencies))
+        # Register static batch paths before the generic /{name}/{ident} route.
         if self.batch_release:
             app.include_router(release_batch_router(self.components,self.current_user),dependencies=list(self.dependencies))
+        app.include_router(release_router(self.components,self.current_user),dependencies=list(self.dependencies))
+        app.include_router(self.components.router(self.current_user),dependencies=list(self.dependencies))

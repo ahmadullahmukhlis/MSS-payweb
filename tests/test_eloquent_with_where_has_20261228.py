@@ -9,7 +9,7 @@ class Parent(EloquentModel):
     __fillable__=("name",)
     id:Mapped[int]=mapped_column(primary_key=True)
     name:Mapped[str]=mapped_column(String(50))
-    children:Mapped[list["Child"]]=relationship(back_populates="parent")
+    children:Mapped[list["Child"]]=relationship(lambda: Child,back_populates="parent")
 class Child(EloquentModel,SoftDeletes):
     __tablename__="with_where_has_child"
     __fillable__=("parent_id","tenant","score")
@@ -19,7 +19,7 @@ class Child(EloquentModel,SoftDeletes):
     tenant:Mapped[int]
     score:Mapped[int]
     parent:Mapped[Parent]=relationship(back_populates="children")
-    notes:Mapped[list["Note"]]=relationship(back_populates="child")
+    notes:Mapped[list["Note"]]=relationship(lambda: Note,back_populates="child")
 class Note(EloquentModel):
     __tablename__="with_where_has_note"
     __fillable__=("child_id","text")
@@ -63,3 +63,9 @@ def test_nested_path_and_invalid_selection(session):
     p=Parent.with_where_has("children.notes",Note.text=="match").first()
     assert [n.text for c in p.children for n in c.notes]==["match"]
     with pytest.raises(ValueError):Parent.with_where_has("children.missing")
+
+
+def test_relationship_targets_are_local():
+    from sqlalchemy import inspect
+    assert inspect(Parent).relationships['children'].mapper.class_ is Child
+    assert inspect(Child).relationships['notes'].mapper.class_ is Note

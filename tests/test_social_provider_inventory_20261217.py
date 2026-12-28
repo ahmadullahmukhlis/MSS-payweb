@@ -2,8 +2,9 @@ import pytest
 from pyweb import auth_social_linked_identities_list as m
 from types import SimpleNamespace
 from contextlib import nullcontext
+from sqlalchemy.engine import IteratorResult, SimpleResultMetaData
 def auth(rows):
-    return SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(SimpleNamespace(scalars=lambda q:iter(rows)))))
+    return SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(SimpleNamespace(scalars=lambda q:IteratorResult(SimpleResultMetaData(['provider']), iter((row,) for row in rows)).scalars()))))
 def allow(a,u):return a==u
 
 def test_validate_provider():

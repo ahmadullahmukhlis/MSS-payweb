@@ -57,3 +57,14 @@ def test_opt_in_and_invalid_option(setup):
     app=Application(providers=[LivewireProvider(setup,current)])
     with TestClient(app) as c:
         assert c.post("/live-components/unmount-batch",headers={"X-User":"1"},json={}).status_code==404
+
+
+def test_static_batch_routes_and_dynamic_component_routes_coexist(setup):
+    app=Application(providers=[LivewireProvider(setup,current,batch_release=True)])
+    with TestClient(app) as c:
+        headers={'X-User':'1'}
+        mount=c.post('/live-components/Counter/mount',headers=headers)
+        assert mount.status_code==200
+        row={'name':'Counter','identity':mount.json()['instance'],'version':0}
+        preview=c.post('/live-components/unmount-batch/preview',headers=headers,json={'entries':[row]})
+        assert preview.status_code==200 and preview.json()['ready'] is True
