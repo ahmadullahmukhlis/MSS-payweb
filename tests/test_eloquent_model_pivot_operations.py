@@ -64,3 +64,42 @@ def test_rollback(db):
             raise RuntimeError("abort")
     with Eloquent.transaction(db):
         assert PivotParent.find(parent_id).children == []
+
+def test_toggle_preserves_unselected_links(db):
+    with Eloquent.transaction(db):
+        p=PivotParent.create()
+        a,b,c=PivotChild.create(),PivotChild.create(),PivotChild.create()
+        p.attach("children",a,c)
+        assert p.toggle("children",[a,b])=={"attached":1,"detached":1}
+        assert {row.id for row in p.children}=={b.id,c.id}
+
+def test_toggle_deduplicates_and_empty_is_noop(db):
+    with Eloquent.transaction(db):
+        p=PivotParent.create();a=PivotChild.create()
+        assert p.toggle("children",[a,a])=={"attached":1,"detached":0}
+        assert p.toggle("children",[])=={"attached":0,"detached":0}
+        assert p.toggle("children",[a,a])=={"attached":0,"detached":1}
+
+def test_toggle_outer_rollback(db):
+    with Eloquent.transaction(db):
+        p=PivotParent.create();a=PivotChild.create();p.attach("children",a);key=p.id;child=a.id
+    with pytest.raises(RuntimeError):
+        with Eloquent.transaction(db):
+            PivotParent.find(key).toggle("children",[PivotChild.find(child)])
+            raise RuntimeError("rollback")
+    with Eloquent.transaction(db):
+        assert [row.id for row in PivotParent.find(key).children]==[child]
+
+def test_invalid_target_inventory(db):
+    with Eloquent.transaction(db):
+        p=PivotParent.create()
+        for targets in (None,{}, "invalid"):
+            with pytest.raises(ValueError):p.toggle("children",targets)
+        assert p.children==[]
+
+def test_toggle_rejects_nonpersistent_target(db):
+    with Eloquent.transaction(db):
+        p=PivotParent.create();a=PivotChild.create()
+        p.attach("children",a)
+        with pytest.raises(ValueError):p.toggle("children",[a,PivotChild()])
+        assert p.children==[a]
