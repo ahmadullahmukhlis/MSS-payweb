@@ -284,3 +284,15 @@ def query_profile_summary(profile):
             "average_ms": profile.total_ms / profile.count if profile.count else 0.0,
             "failure_rate": profile.failed / profile.count if profile.count else 0.0,
             "slow_rate": profile.slow / profile.count if profile.count else 0.0}
+
+@contextmanager
+def enforce_query_budget(monitor, **limits):
+    """Capture a successful operation and raise when its query budget is exceeded."""
+    if not isinstance(monitor,QueryMonitor):
+        raise TypeError("Expected query monitor")
+    query_profile_budget(QueryProfile(),**limits)
+    with monitor.capture() as profile:
+        yield profile
+    report=query_profile_budget(profile,**limits)
+    if not report["ready"]:
+        raise RuntimeError("Query budget exceeded: "+", ".join(report["exceeded"]))
