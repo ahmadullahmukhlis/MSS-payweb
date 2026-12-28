@@ -15,7 +15,7 @@ def test_team_page_validation(tmp_path):
     if node is None:pytest.skip("Node unavailable")
     root=files("pyweb").joinpath("templates","frontends","shared-ui")
     (tmp_path/"package.json").write_text('{"type":"module"}')
-    for name in ("pages/auth/team-context-panel.js","core/dom.js","core/interceptors/http-interceptors.js"):
+    for name in ("pages/auth/team-context-panel.js","pages/auth/invitation-retention-panel.js","core/dom.js","core/interceptors/http-interceptors.js","core/services/recent-confirmation.js"):
         path=tmp_path/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(root.joinpath(name+".tmpl").read_bytes())
     script=tmp_path/"test.mjs"
     script.write_text("""
@@ -29,4 +29,5 @@ assert.throws(()=>validateRoster({members:[{...member,role:'other'}],next_after:
 assert.deepEqual(validateInvitePage({invitations:[invite],next_after:null}),{invitations:[invite],next_after:null});
 assert.throws(()=>validateInvitePage({invitations:[invite],next_after:'other@example.test'}));
 """)
-    subprocess.run([node,str(script)],check=True,capture_output=True)
+    result=subprocess.run([node,str(script)],capture_output=True,text=True,timeout=15)
+    assert result.returncode==0,result.stdout+result.stderr
