@@ -16,7 +16,10 @@ def queue(tmp_path):
 
 def test_single_read_and_grouped_write(queue):
     statements=[]
-    def observe(conn,cursor,statement,*args):statements.append(statement)
+    def observe(conn,cursor,statement,parameters,context,executemany):
+        if context.execution_options.get("_pyweb_internal_sqlite_begin") is True and statement.strip().upper() in ("BEGIN","BEGIN IMMEDIATE","BEGIN EXCLUSIVE","BEGIN DEFERRED"):
+            return
+        statements.append(statement)
     event.listen(queue.db.engine,"before_cursor_execute",observe)
     def policy(actor,row):
         assert set(row)=={"id","name","available","attempts","target"}

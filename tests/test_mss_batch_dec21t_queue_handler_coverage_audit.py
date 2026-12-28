@@ -31,9 +31,23 @@ def test_handler_require_exact():
     assert m.handler_require_exact(q,['b','a'])==('a','b')
 
 def test_audit_pages():
-    assert _pages()==[{'items':{'x':1},'next_cursor':'x'},{'items':{'y':2},'next_cursor':None}]
-
-def _pages():
-    from unittest.mock import patch
-    rows=[{'items':{'x':1},'next_cursor':'x'},{'items':{'y':2},'next_cursor':None}]
-    with patch.object(m,'audit_page',side_effect=rows): return list(m.audit_pages(q))
+    from pyweb.database import Database
+    from pyweb.queue import Queue,Job
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        queue=Queue(db)
+        queue.register("a",lambda payload:None)
+        with db.transaction() as session:
+            for name,state in (("x","pending"),("y","pending"),("y","waiting"),("a","pending"),("ignored","done")):
+                session.add(Job(name=name,state=state,payload="{}",available=100))
+        assert list(m.audit_pages(queue,limit=1))==[
+            {"items":{"x":1},"next_cursor":"x"},
+            {"items":{"y":2},"next_cursor":None},
+        ]
+        assert list(m.audit_pages(queue,limit=1,states=["waiting"]))==[
+            {"items":{"y":1},"next_cursor":None}
+        ]
+        with pytest.raises(RuntimeError,match="page budget"):
+            list(m.audit_pages(queue,limit=1,max_pages=1))
+    finally:db.dispose()

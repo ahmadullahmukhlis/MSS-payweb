@@ -16,12 +16,24 @@ def test_manifest_rejects_duplicate_names():
     manifest={"handlers":["a","a"],"digest":m.handler_registry_digest(["a"])}
     with pytest.raises(ValueError):m.handler_manifest_validate(manifest)
 
-def test_orphan_totals_include_all_pages(monkeypatch):
-    def page(queue,*,limit,after,states):
-        return {"items":{"a":2},"next_cursor":"a"} if after is None else {"items":{"b":3},"next_cursor":None}
-    monkeypatch.setattr(m,"audit_page",page)
-    assert m.orphan_job_count(None,limit=1)==5
-    assert m.orphan_handler_names(None,limit=1)==("a","b")
+def test_orphan_totals_include_all_pages():
+    from pyweb.database import Database
+    from pyweb.queue import Queue,Job
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        q=Queue(db)
+        with db.transaction() as s:
+            for name,count in (("a",2),("b",3)):
+                for _ in range(count):
+                    s.add(Job(name=name,state="pending",payload="{}",available=100))
+        assert m.orphan_job_count(q,limit=1)==5
+        assert m.orphan_handler_names(q,limit=1)==("a","b")
+        with pytest.raises(RuntimeError,match="page budget"):
+            m.orphan_job_count(q,limit=1,max_pages=1)
+        q.register("a",lambda payload:None)
+        assert m.orphan_job_count(q,limit=1)==3
+    finally:db.dispose()
 
 def test_dependency_closure_rejects_cycle_and_missing():
     q=N(handlers={"a":None,"b":None})

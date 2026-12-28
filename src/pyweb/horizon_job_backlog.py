@@ -101,7 +101,7 @@ def backlog_oldest(rows):
     return max((r["oldest_due_seconds"] for r in backlog_validate(rows) if r["oldest_due_seconds"] is not None),default=None)
 
 def backlog_overdue_handlers(rows,*,minimum_age):
-    if type(minimum_age) is not int or minimum_age<0: raise ValueError("Invalid age")
+    if type(minimum_age) is not int or not 0<=minimum_age<2**63: raise ValueError("Invalid age")
     return tuple(r["name"] for r in backlog_validate(rows) if r["oldest_due_seconds"] is not None and r["oldest_due_seconds"]>=minimum_age)
 
 def backlog_capacity(rows,capacities):

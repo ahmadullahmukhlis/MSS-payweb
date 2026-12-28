@@ -18,7 +18,9 @@ def test_batch_tracks_independent_jobs(tmp_path):
     assert q.once() and q.once() and not q.once()
     assert seen == [1, 2]
     assert q.group_status(group)['complete']
-    assert q.group_status('missing') is None
+    with pytest.raises(ValueError,match="Invalid job group ID"):
+        q.group_status("missing")
+    assert q.group_status("0"*32) is None
 
 
 def test_chain_failure_blocks_successor_until_retry(tmp_path):

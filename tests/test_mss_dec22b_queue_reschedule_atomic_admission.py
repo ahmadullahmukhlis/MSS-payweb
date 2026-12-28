@@ -1,5 +1,4 @@
 from pyweb import queue_pending_reschedule as m
-from unittest.mock import Mock
 import pytest
 items=[(1,100,110),(2,200,180)]
 
@@ -34,9 +33,19 @@ def test_schedule_plan_admission_report():
     assert m.schedule_plan_admission_report(items,maximum_advance=10,maximum_delay=10)['denied']==(2,)
 
 def _atomic(checkpoint=False):
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    s=Mock();s.get.side_effect=[SimpleNamespace(state='pending',group_id=None,available=100),SimpleNamespace(state='pending',group_id=None,available=200)];s.execute.return_value.rowcount=1
-    q=SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(s)))
-    fn=m.schedule_plan_apply_checkpoint if checkpoint else m.schedule_plan_atomic
-    return fn(q,m.schedule_plan_checkpoint(items) if checkpoint else items,actor=1,authorize=lambda *v:True,confirmed=True)
+    from pyweb.database import Database
+    from pyweb.queue import Queue,Job
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        q=Queue(db)
+        with db.transaction() as s:
+            for identity,expected,_ in items:
+                s.add(Job(id=identity,name="work",payload="{}",state="pending",available=expected))
+        fn=m.schedule_plan_apply_checkpoint if checkpoint else m.schedule_plan_atomic
+        result=fn(q,m.schedule_plan_checkpoint(items) if checkpoint else items,actor=1,authorize=lambda *v:True,confirmed=True)
+        with db.transaction() as s:
+            assert [s.get(Job,i).available for i in (1,2)]==[110,180]
+            assert all(s.get(Job,i).lease_token is None for i in (1,2))
+        return result
+    finally:db.dispose()
