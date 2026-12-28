@@ -4,7 +4,7 @@ from pyweb.ai_retrieval_document_diversity import diverse_hits
 
 @pytest.mark.parametrize("field,value", [
     ("id"," "), ("id","a\n"), ("id","x"*257), ("id","\ud800"),
-    ("document"," "), ("document","a\x7f"), ("document","x"*257"), ("document","\ud800"),
+    ("document"," "), ("document","a\x7f"), ("document","x"*257), ("document","\ud800"),
 ])
 def test_invalid_identity(field,value):
     record=dict(id="a",document="b",score=.8)

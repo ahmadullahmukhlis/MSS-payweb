@@ -5,7 +5,7 @@ def test_preview_and_apply_are_separate_permissions():
     def provider(req):
         calls.append(req)
         if req.method=="PATCH":assert json.loads(req.content)["items"]==[{"price_id":p,"quantity":2}]
-        return httpx.Response(200,json={"data":{"id":s,"customer_id":c,"status":"active","immediate_transaction":{"details":{"totals":{"total":"2000","tax":"200"}}}}}})
+        return httpx.Response(200,json={"data":{"id":s,"customer_id":c,"status":"active","immediate_transaction":{"details":{"totals":{"total":"2000","tax":"200"}}}}})
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
         service=SubscriptionItems("secret",{"pro":p},authorize=lambda u,c,a:a=="items:preview",client=client)
         assert service.change_items(1,c,s,[("pro",2)],proration="prorated_immediately")["immediate"]["total"]=="2000"

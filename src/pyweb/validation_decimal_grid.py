@@ -6,9 +6,8 @@ def _values(value, step):
         raise ValueError('Expected finite value and positive step')
     return value, step
 
-def grid_floor(value,step):
-    v,s=_values(value,step)
-    return (v/s).to_integral_value(rounding=ROUND_FLOOR)*s
+def grid_floor(value,step,*,anchor=0):
+    return anchored_grid_floor(value,step,origin=anchor)
 
 
 def grid_ceiling(value,step):
@@ -16,9 +15,11 @@ def grid_ceiling(value,step):
     return (v/s).to_integral_value(rounding=ROUND_CEILING)*s
 
 
-def grid_nearest(value,step):
-    v,s=_values(value,step)
-    return (v/s).to_integral_value(rounding=ROUND_HALF_EVEN)*s
+def grid_nearest(value,step,*,anchor=0,ties='even'):
+    policy={'even':'even','upper':'up','lower':'down','up':'up','down':'down'}
+    if not isinstance(ties,str) or ties not in policy:
+        raise ValueError('Invalid tie policy')
+    return anchored_grid_round(value,step,origin=anchor,ties=policy[ties])
 
 
 def grid_aligned(value,step):
@@ -31,21 +32,20 @@ def grid_remainder(value,step):
     return v-grid_floor(v,s)
 
 
-def grid_distance(value,step):
-    v,s=_values(value,step)
-    return abs(v-grid_nearest(v,s))
+def grid_distance(value,step,*,anchor=0):
+    v,s,o=exact_grid_parameters(value,step,origin=anchor)
+    with localcontext() as ctx:
+        ctx.prec=2048
+        return abs(v-grid_nearest(v,s,anchor=o))
 
 
-def grid_index(value,step):
-    v,s=_values(value,step)
-    if not grid_aligned(v,s): raise ValueError('Value off grid')
-    return int(v/s)
+def grid_index(value,step,*,anchor=0):
+    return anchored_grid_index(value,step,origin=anchor)
 
 
-def grid_value(index,step):
+def grid_value(index,step,*,anchor=0):
     if type(index) is not int: raise TypeError('Expected integer index')
-    _,s=_values(0,step)
-    return index*s
+    return anchored_grid_value(index,step,origin=anchor)
 
 
 def grid_bounds(value,step):
@@ -138,3 +138,46 @@ def anchored_grid_validate(value, step, *, origin=0, minimum=None, maximum=None)
         return (minimum is None or v>=Decimal(str(minimum))) and (maximum is None or v<=Decimal(str(maximum)))
     except (ValueError,ArithmeticError,TypeError):
         return False
+
+def grid_ceil(value,step,*,anchor=0):
+    return anchored_grid_ceiling(value,step,origin=anchor)
+
+
+def grid_points(*,minimum,maximum,step,anchor=None,limit=1000):
+    origin=minimum if anchor is None else anchor
+    return anchored_grid_values(minimum,maximum,step,origin=origin,limit=limit)
+
+
+def grid_count(*,minimum,maximum,step,anchor=None):
+    origin=minimum if anchor is None else anchor
+    return anchored_grid_count(minimum,maximum,step,origin=origin)
+
+
+def require_grid(value,*,minimum,maximum,step,anchor=0):
+    low,_,_=exact_grid_parameters(minimum,step,origin=anchor)
+    high,_,_=exact_grid_parameters(maximum,step,origin=anchor)
+    v,_,_=exact_grid_parameters(value,step,origin=anchor)
+    if low>high or not low<=v<=high:
+        raise ValueError('Value outside grid bounds')
+    anchored_grid_index(v,step,origin=anchor)
+    return v
+
+
+def grid_invalid_indices(values,*,minimum,maximum,step,anchor=0,limit=1000):
+    from itertools import islice
+    if type(limit) is not int or not 1<=limit<=10000 or isinstance(values,(str,bytes,dict)):
+        raise ValueError('Invalid inventory budget')
+    low,_,_=exact_grid_parameters(minimum,step,origin=anchor)
+    high,_,_=exact_grid_parameters(maximum,step,origin=anchor)
+    if low>high:
+        raise ValueError('Reversed interval')
+    rows=tuple(islice(values,limit+1))
+    if len(rows)>limit:
+        raise ValueError('Grid inventory exceeds budget')
+    invalid=[]
+    for i,value in enumerate(rows):
+        try:
+            require_grid(value,minimum=low,maximum=high,step=step,anchor=anchor)
+        except (ValueError,ArithmeticError,TypeError):
+            invalid.append(i)
+    return tuple(invalid)
