@@ -6,7 +6,7 @@ from pyweb.model_serialization import resource_collection,resource_selection
 class Parent(Model):
     __tablename__="resource_budget_parent"
     id:Mapped[int]=mapped_column(primary_key=True)
-    children:Mapped[list["Child"]]=relationship()
+    children:Mapped[list["Child"]]=relationship(lambda: Child)
 class Child(Model):
     __tablename__="resource_budget_child"
     id:Mapped[int]=mapped_column(primary_key=True)
@@ -44,3 +44,8 @@ def test_query_collection_and_page():
         assert q.resource_rows(fields=["id"],relations=spec)==expected
         assert q.resource_page(1,2,fields=["id"],relations=spec)["data"]==expected
     e.dispose()
+
+
+def test_resource_relationship_target_is_local():
+    from sqlalchemy import inspect
+    assert inspect(Parent).relationships['children'].mapper.class_ is Child
