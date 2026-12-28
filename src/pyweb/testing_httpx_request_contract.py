@@ -47,6 +47,18 @@ class RequestContract(ExpectedRequest):
 
 def validate_contract(row):
     if not isinstance(row,RequestContract) or not isinstance(row.method,str) or not row.method.isascii() or row.method!=row.method.upper() or not row.method.isalpha() or not isinstance(row.path,str) or not row.path.startswith("/") or "?" in row.path or type(row.response_status) is not int or not 100<=row.response_status<=599:raise ValueError("Invalid request contract")
+    if type(row.match_json) is not bool:
+        raise ValueError("Invalid JSON matching policy")
+    if not isinstance(row.headers,tuple) or len(row.headers)>100 or any(
+        not isinstance(pair,tuple) or len(pair)!=2 or any(not isinstance(v,str) for v in pair)
+        for pair in row.headers):
+        raise ValueError("Invalid headers")
+    if row.query is not None and (not isinstance(row.query,tuple) or len(row.query)>1000 or any(
+        not isinstance(pair,tuple) or len(pair)!=2 or any(not isinstance(v,str) for v in pair)
+        for pair in row.query)):
+        raise ValueError("Invalid query")
+    if row.body is not None and not isinstance(row.body,bytes):
+        raise ValueError("Expected bytes")
     return row
 
 def contract_mismatches(row,request):
@@ -56,6 +68,11 @@ def contract_mismatches(row,request):
     if row.query is not None and tuple(request.url.params.multi_items())!=row.query:errors.append("query")
     if any(request.headers.get(k)!=v for k,v in row.headers):errors.append("headers")
     if row.body is not None and request.content!=row.body:errors.append("body")
+    if row.match_json:
+        try:
+            same=json.dumps(json.loads(request.content),sort_keys=True,allow_nan=False)==json.dumps(row.request_json,sort_keys=True,allow_nan=False)
+        except (ValueError,TypeError,RecursionError):same=False
+        if not same:errors.append("json")
     return tuple(errors)
 
 def assert_contract(row,request):
@@ -72,7 +89,10 @@ def validate_contracts(rows):
 class DetailedContractTransport(ContractTransport):
     def __init__(self,expected):
         self.completed=[]
-        super().__init__(validate_contracts(expected))
+        # Detailed contracts use ordered header pairs, not the mapping-based
+        # ExpectedRequest schema. Validate them with their own contract policy.
+        self.expected=list(validate_contracts(expected))
+        httpx.MockTransport.__init__(self,self._respond)
     def _respond(self,request):
         if not self.expected:raise AssertionError("Unexpected outbound request")
         row=self.expected[0];assert_contract(row,request)
