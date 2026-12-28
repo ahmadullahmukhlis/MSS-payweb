@@ -154,7 +154,8 @@ def verify_relative_manifest(root,manifest,*,maximum_bytes=10485760):
     if not isinstance(manifest,dict):
         raise TypeError("Expected manifest")
     try:
-        return relative_manifest(root,manifest,maximum_bytes=maximum_bytes)==manifest
+        rows=validate_relative_manifest(manifest)
+        return relative_manifest(root,tuple(rows),maximum_bytes=maximum_bytes)==rows
     except (OSError,ValueError,TypeError):
         return False
 
@@ -213,7 +214,8 @@ def validate_relative_manifest(manifest):
     import re
     from .filesystem_paths import path_inventory
     if not isinstance(manifest,dict) or len(manifest)>1000: raise ValueError('Invalid manifest')
-    if tuple(manifest)!=path_inventory(manifest): raise ValueError('Noncanonical path')
+    paths=tuple(manifest)
+    if paths!=path_inventory(paths): raise ValueError('Noncanonical path')
     for row in manifest.values():
         if not isinstance(row,dict) or set(row)!={'size','sha256'} or type(row['size']) is not int or row['size']<0 or not isinstance(row['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',row['sha256']): raise ValueError('Invalid manifest entry')
     return {k:dict(v) for k,v in manifest.items()}
