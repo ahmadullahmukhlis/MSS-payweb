@@ -6,7 +6,7 @@ import pyweb.queue as queue_module
 
 def setup(tmp_path, monkeypatch):
     clock = SimpleNamespace(now=100)
-    monkeypatch.setattr(queue_module, 'time', SimpleNamespace(time=lambda: clock.now))
+    monkeypatch.setattr(queue_module, 'time', SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now))
     db = Database(f'sqlite:///{tmp_path / "jobs.sqlite"}')
     Job.__table__.create(db.engine)
     return db, clock
