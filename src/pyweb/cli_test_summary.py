@@ -177,3 +177,10 @@ def named_suite_require_complete(suites,reports):
 
 def named_suite_summary(suites,reports):
     return {"planned":len(named_suite_plan(suites)),"executed":len(reports),"failed":named_suite_failed(reports),"pending":named_suite_pending(suites,reports)}
+
+
+# These public reporting helpers are application functions, not pytest tests.
+# Keep their API names while preventing accidental discovery through imports.
+for _report_helper in (test_outcome,test_exit_report,test_report_json,test_suite_report,test_exit_status):
+    _report_helper.__test__=False
+del _report_helper
