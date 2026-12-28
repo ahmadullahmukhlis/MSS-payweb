@@ -28,8 +28,10 @@ class LoginFinish(Finish):
 
 def passkey_router(auth,service):
     class PasskeyRoute(AccountRoute):
-        def admit_request(self,request):
+        async def admit_request(self,request):
             if self.path.endswith(("/auth/passkeys/login/start","/auth/passkeys/login/finish")):
+                from starlette.concurrency import run_in_threadpool
+                await run_in_threadpool(limited,request)
                 require_login(request)
     router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=PasskeyRoute)
     def admit(backend,key):
@@ -97,7 +99,7 @@ def passkey_router(auth,service):
             rows=list(s.scalars(select(Passkey.id).where(Passkey.user_id==user['id']).order_by(Passkey.id).limit(101)))
             if len(rows)>100:raise HTTPException(409,'Passkey inventory unavailable')
             return [{'id':key} for key in rows]
-    @router.post('/login/start',dependencies=[Depends(limited)])
+    @router.post('/login/start')
     def login_start(data:LoginStart,response:Response,request:Request):
         require_login(request)
         account("login",data.email.casefold())
@@ -105,7 +107,7 @@ def passkey_router(auth,service):
             uid,version=eligible(data.email)
             return options(service.authentication_options(uid,version=version),response)
         except ValueError:raise failure() from None
-    @router.post('/login/finish',dependencies=[Depends(limited)])
+    @router.post('/login/finish')
     def login_finish(data:LoginFinish,request:Request,response:Response):
         require_login(request)
         account("login",data.email.casefold())
