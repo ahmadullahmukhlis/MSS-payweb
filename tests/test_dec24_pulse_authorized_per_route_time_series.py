@@ -19,7 +19,11 @@ def db():
 
 def test_grouped_route_metrics_and_zero_buckets(db):
     calls=[]
-    def observe(conn,cursor,statement,*args):calls.append(statement)
+    def observe(conn,cursor,statement,parameters,context,executemany):
+        if (context.execution_options.get("_pyweb_internal_sqlite_begin") is True
+                and statement.strip().upper() in ("BEGIN","BEGIN IMMEDIATE","BEGIN EXCLUSIVE")):
+            return
+        calls.append(statement)
     event.listen(db.engine,"before_cursor_execute",observe)
     try:r=route_series(db,["/b","/a","/empty"],actor=1,authorize=lambda *a:True,minutes=10,bucket_minutes=5,now=1000)
     finally:event.remove(db.engine,"before_cursor_execute",observe)
