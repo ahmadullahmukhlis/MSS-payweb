@@ -52,9 +52,24 @@ def test_dispatch_allowed_savepoint():
 
 
 def test_dispatch_authorized_savepoint():
-    queue=SimpleNamespace(handlers={'work':None},dispatch=lambda name,payload,**kw:name);items=[('work',{},2)]
-    session=SimpleNamespace(in_transaction=lambda:True,begin_nested=lambda:nullcontext())
-    assert dispatch_authorized_savepoint(queue,items,session=session,actor='u',authorize=lambda *a:True)==('work',)
+    from pyweb.database import Database
+    from pyweb.queue import Queue,Job
+    import pytest,json
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        queue=Queue(db)
+        queue.register("work",lambda payload:None)
+        items=[("work",{"value":1},2)]
+        with db.transaction() as session:
+            with pytest.raises(PermissionError):
+                dispatch_authorized_savepoint(queue,items,session=session,actor="u",authorize=lambda *a:False)
+            assert Job.query(session).count()==0
+            ids=dispatch_authorized_savepoint(queue,items,session=session,actor="u",authorize=lambda *a:True)
+            assert len(ids)==1
+            job=Job.query(session).first()
+            assert job.id==ids[0] and json.loads(job.payload)=={"value":1}
+    finally:db.dispose()
 
 
 def test_dispatch_fingerprint_savepoint():
