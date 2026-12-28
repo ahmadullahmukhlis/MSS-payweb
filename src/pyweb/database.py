@@ -1142,7 +1142,10 @@ class Database:
                 mode=connection.get_execution_options().get('pyweb_sqlite_begin_mode','DEFERRED')
                 if mode not in ('DEFERRED','IMMEDIATE','EXCLUSIVE'):
                     raise ValueError('Invalid SQLite transaction mode')
-                connection.exec_driver_sql('BEGIN' if mode=='DEFERRED' else 'BEGIN '+mode)
+                connection.exec_driver_sql(
+                    'BEGIN' if mode=='DEFERRED' else 'BEGIN '+mode,
+                    execution_options={'_pyweb_internal_sqlite_begin': True},
+                )
         self.Session=sessionmaker(bind=self.engine,expire_on_commit=False)
     @contextmanager
     def transaction(self):
