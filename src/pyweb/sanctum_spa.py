@@ -17,7 +17,7 @@ def stateful_dependency(auth,tokens,*,origins,abilities,authorize):
         p=urlsplit(origin)
         if (p.scheme!="https" or not p.hostname or p.username or p.password
                 or p.path or p.query or p.fragment or "?" in origin or "#" in origin
-                or not re.fullmatch(r"[A-Za-z0-9.:-]+|\\[[A-Fa-f0-9:]+\\](?::[0-9]+)?",p.netloc)
+                or not re.fullmatch(r"[A-Za-z0-9.:-]+|\[[A-Fa-f0-9:]+\](?::[0-9]+)?",p.netloc)
                 or p.netloc.endswith(":") or p.port==0):
             raise ValueError("Exact HTTPS origins required")
     allowed=frozenset(rows)
