@@ -1,14 +1,25 @@
 from datetime import datetime,timezone,timedelta
 from dataclasses import dataclass
+
+def _utc(value):
+    if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError("Aware timestamp required")
+    try:return value.astimezone(timezone.utc)
+    except (OverflowError,ValueError):raise ValueError("Invalid timestamp") from None
+
+def _estimate(value):
+    if not isinstance(value,timedelta) or value<timedelta(0):raise ValueError("Invalid estimate")
+    return value
 @dataclass(frozen=True)
 class ExecutionWindow:
     earliest: datetime
     deadline: datetime
     def __post_init__(self):
-        if any(v.utcoffset() is None for v in (self.earliest,self.deadline)) or self.earliest.astimezone(timezone.utc)>=self.deadline.astimezone(timezone.utc): raise ValueError("Invalid window")
+        earliest,deadline=map(_utc,(self.earliest,self.deadline))
+        if earliest>=deadline:raise ValueError("Invalid window")
+        object.__setattr__(self,"earliest",earliest)
+        object.__setattr__(self,"deadline",deadline)
     def state(self,now):
-        if now.utcoffset() is None: raise ValueError("Timezone required")
-        now=now.astimezone(timezone.utc)
+        now=_utc(now)
         if now<self.earliest.astimezone(timezone.utc): return "waiting"
         if now>=self.deadline.astimezone(timezone.utc): return "expired"
         return "ready"
@@ -30,8 +41,9 @@ class ExecutionWindow:
         return self.state(now)=='expired'
 
     def fits(self,now,estimate):
-        if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
-        return self.ready(now) and estimate.total_seconds()<=self.remaining(now)
+        _estimate(estimate)
+        now=_utc(now)
+        return self.ready(now) and estimate<=self.deadline-now
 
     def shift(self,delta):
         if not isinstance(delta,timedelta): raise TypeError('Expected timedelta')
@@ -55,8 +67,9 @@ class ExecutionWindow:
 
 
 def window_latest_start(window,estimate):
-    if not isinstance(estimate,timedelta) or estimate<timedelta(0): raise ValueError('Invalid estimate')
-    return window.deadline.astimezone(timezone.utc)-estimate
+    _estimate(estimate)
+    try:return window.deadline.astimezone(timezone.utc)-estimate
+    except OverflowError:raise ValueError("Estimate exceeds timestamp range") from None
 
 
 def window_dispatch_at(window,now,*,estimate=timedelta(0)):
@@ -87,7 +100,8 @@ def window_intersect_many(windows):
 
 
 def window_admission_batch(windows,now,*,estimate=timedelta(0)):
-    if not isinstance(windows,dict) or len(windows)>1000 or any(not isinstance(v,ExecutionWindow) for v in windows.values()): raise ValueError('Invalid windows')
+    now=_utc(now);_estimate(estimate)
+    if not isinstance(windows,dict) or len(windows)>1000 or any(not isinstance(v,ExecutionWindow) for v in windows.values()):raise ValueError('Invalid windows')
     return {k:window_admission(v,now,estimate=estimate) for k,v in windows.items()}
 
 
@@ -104,8 +118,10 @@ def window_capacity_plan(windows,now,*,slots,estimate=timedelta(0)):
 
 def window_retry_at(window,now,delay,*,estimate=timedelta(0)):
     if not isinstance(delay,timedelta) or delay<timedelta(0): raise ValueError('Invalid retry delay')
-    window.state(now)
-    return window_dispatch_at(window,now.astimezone(timezone.utc)+delay,estimate=estimate)
+    now=_utc(now);_estimate(estimate)
+    try:candidate=now+delay
+    except OverflowError:return None
+    return window_dispatch_at(window,candidate,estimate=estimate)
 
 
 def window_dispatch_callback(window,now,dispatch,defer,*,estimate=timedelta(0)):
@@ -178,12 +194,12 @@ def window_next_dispatch(windows,estimates,now):
 
 def window_plan_validate(plan,windows,estimates,now):
     window_estimated_batch(windows,estimates,now)
-    if not isinstance(plan,dict) or set(plan)!={'scheduled','rejected'} or not isinstance(plan['scheduled'],(list,tuple)) or not isinstance(plan['rejected'],(list,tuple)): raise ValueError('Invalid plan')
+    if not isinstance(plan,dict) or set(plan)!={'scheduled','rejected'} or not isinstance(plan['scheduled'],(list,tuple)) or not isinstance(plan['rejected'],(list,tuple)) or len(plan['scheduled'])+len(plan['rejected'])!=len(windows):raise ValueError('Invalid plan')
     seen=set();cursor=now.astimezone(timezone.utc)
     for row in plan['scheduled']:
         if not isinstance(row,dict) or set(row)!={'job','start','finish'}: raise ValueError('Invalid scheduled row')
-        key=row['job'];start=row['start'];finish=row['finish']
-        if key not in windows or key in seen or not isinstance(start,datetime) or not isinstance(finish,datetime) or start.utcoffset() is None or finish.utcoffset() is None or start<cursor or not windows[key].fits(start,estimates[key]) or finish.astimezone(timezone.utc)-start.astimezone(timezone.utc)!=estimates[key]: raise ValueError('Invalid schedule')
+        key=row['job'];start=_utc(row['start']);finish=_utc(row['finish'])
+        if key not in windows or key in seen or start<cursor or not windows[key].fits(start,estimates[key]) or finish-start!=estimates[key]:raise ValueError('Invalid schedule')
         seen.add(key);cursor=finish.astimezone(timezone.utc)
     for key in plan['rejected']:
         if key not in windows or key in seen: raise ValueError('Invalid rejected job')
@@ -198,10 +214,10 @@ def window_plan_finish(plan,now):
     return plan['scheduled'][-1]['finish'] if plan['scheduled'] else now
 
 def window_plan_busy_seconds(plan):
-    return sum((row['finish']-row['start']).total_seconds() for row in plan['scheduled'])
+    return sum((_utc(row['finish'])-_utc(row['start'])).total_seconds() for row in plan['scheduled'])
 
 def window_plan_idle_seconds(plan,now):
-    return (window_plan_finish(plan,now)-now).total_seconds()-window_plan_busy_seconds(plan)
+    return (_utc(window_plan_finish(plan,now))-_utc(now)).total_seconds()-window_plan_busy_seconds(plan)
 
 def window_plan_slacks(plan,windows):
     return {row['job']:(windows[row['job']].deadline.astimezone(timezone.utc)-row['finish'].astimezone(timezone.utc)).total_seconds() for row in plan['scheduled']}
@@ -213,8 +229,8 @@ def window_plan_require_complete(plan,windows,estimates,now):
 
 def window_plan_utilization(plan,now):
     from fractions import Fraction
-    elapsed=(window_plan_finish(plan,now)-now)//timedelta(microseconds=1)
-    busy=sum((r['finish']-r['start'])//timedelta(microseconds=1) for r in plan['scheduled'])
+    elapsed=(_utc(window_plan_finish(plan,now))-_utc(now))//timedelta(microseconds=1)
+    busy=sum((_utc(r['finish'])-_utc(r['start']))//timedelta(microseconds=1) for r in plan['scheduled'])
     return Fraction(busy,elapsed) if elapsed else None
 
 def window_plan_report(plan,windows,estimates,now):
@@ -293,7 +309,7 @@ def parallel_window_plan(windows,estimates,now,*,workers):
         rejected.extend(k for k,start in candidates if start is None)
         candidates=[(k,start) for k,start in candidates if start is not None]
         if not candidates:break
-        key,start=min(candidates,key=lambda v:(v[1],window_latest_start(windows[v[0]],estimates[v[0]]),v[0]))
+        key,start=min(candidates,key=lambda v:(v[1],window_latest_start(windows[v[0]],estimates[v[0]])))
         finish=start+estimates[key];clocks[worker]=finish
         scheduled.append({"job":key,"worker":worker,"start":start,"finish":finish})
         pending=[k for k,_ in candidates if k!=key]
