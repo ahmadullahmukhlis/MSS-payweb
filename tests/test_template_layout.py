@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 from pathlib import Path
 import pytest
@@ -5,6 +7,7 @@ from fastapi.testclient import TestClient
 from pyweb import Application, Router, Translator
 from pyweb.scaffold import new_project, FRONTENDS
 from pyweb.template_loader import template_files
+from pyweb import scaffold
 
 @pytest.mark.parametrize('kind', FRONTENDS)
 def test_materialized_project(kind,tmp_path,monkeypatch):
@@ -15,8 +18,15 @@ def test_materialized_project(kind,tmp_path,monkeypatch):
     assert (root/'.env').stat().st_mode & 0o777 == 0o600
     assert 'APP_KEY=\n' in (root/'.env.example').read_text()
     if kind not in ('html','api','spring-boot'):
+        logo=(Path(scaffold.__file__).parent/'templates/livewire_starter/mss-logo.png').read_bytes()
+        assert logo.startswith(b'\x89PNG\r\n\x1a\n')
+        data_url='data:image/png;base64,'+base64.b64encode(logo).decode('ascii')
         for name,content in template_files('frontends',kind).items():
-            assert (root/'frontend'/name).read_text()==content
+            expected=content.replace('__MSS_LOGO_DATA__',data_url)
+            actual=(root/'frontend'/name).read_text()
+            # Compare complete contents without dumping a huge inline image on failure.
+            assert hashlib.sha256(actual.encode('utf-8')).hexdigest()==hashlib.sha256(expected.encode('utf-8')).hexdigest(),name
+            assert '__MSS_LOGO_DATA__' not in actual,name
     assert json.loads((root/'lang/en.json').read_text())['welcome'] == 'Welcome, :name!'
 
 def test_translation(tmp_path):
