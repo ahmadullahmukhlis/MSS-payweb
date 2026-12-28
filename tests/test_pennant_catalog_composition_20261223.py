@@ -22,7 +22,12 @@ def test_with_rollout(f):
     assert f.with_rollout('beta',0).rollout_basis_points('beta')==0
 
 def test_with_eligibility(f):
-    assert not f.with_eligibility('beta',lambda p:False).active('one',{})
+    restricted=f.with_eligibility('beta',lambda p:False)
+    assert not restricted.active('beta','one',{})
+    assert restricted.decisions('one',{},names=['beta'])=={
+        'beta':{'enabled':False,'reason':'ineligible'}}
+    assert f.active('beta','one',{}) is True
+    assert restricted.active('off','one',{}) is False
 
 def test_select_definitions(f):
     assert f.select_definitions(['beta']).names()==('beta',)

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from pyweb.jetstream_install import JetstreamSettings,install_jetstream,install_jetstream_from_env
 from pyweb.team_install import install_teams_from_env
+from pyweb.core_router_versioned_group import _http_route_inventory
 
 def auth():
     return SimpleNamespace(db=object(),current_user=lambda:{"id":1},recent_user=lambda:{"id":1})
@@ -13,11 +14,13 @@ def test_environment_flags_and_aliases(monkeypatch):
     app=FastAPI();a=auth()
     assert not install_jetstream_from_env(app,a,environ=env)
     assert install_teams_from_env(app,a,environ=env)
-    paths=[route.path for route in app.routes]
+    routes=tuple(_http_route_inventory(app))
+    paths=[route['path'] for route in routes]
     assert "/v2/account/team-retention/{tid}/expired/prune" in paths
     assert not install_teams_from_env(app,a,environ=env)
     assert not install_jetstream_from_env(app,a,environ={**env,"PYWEB_JETSTREAM_TEAMS":"true"})
-    assert paths==[route.path for route in app.routes]
+    assert routes==tuple(_http_route_inventory(app))
+    assert paths.count('/v2/account/team-retention/{tid}/expired/prune')==1
     assert app.state.mss_teams_installed
     with pytest.raises(ValueError):install_teams_from_env(app,a,environ={**env,"PYWEB_JETSTREAM_API_PREFIX":"/v3"})
     with pytest.raises(ValueError):install_teams_from_env(app,a,environ={**env,"PYWEB_JETSTREAM_INVITE_RETENTION":"false"})
