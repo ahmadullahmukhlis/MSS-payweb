@@ -7,5 +7,6 @@ def test_audit():
     def a():return {}
     @app.get("/b",operation_id="same")
     def b():return {}
-    assert audit_operation_ids(app)=={"same":[("GET","/a"),("GET","/b")]}
-    with pytest.raises(ValueError):require_unique_operations(app)
+    with pytest.warns(UserWarning,match="Duplicate Operation ID same"):
+        assert audit_operation_ids(app)=={"same":[("GET","/a"),("GET","/b")]}
+    with pytest.raises(ValueError,match="Duplicate OpenAPI operation IDs"):require_unique_operations(app)
