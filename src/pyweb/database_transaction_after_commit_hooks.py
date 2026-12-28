@@ -1,4 +1,9 @@
 from contextlib import contextmanager
+from inspect import iscoroutinefunction
+from collections.abc import Mapping
+
+def _callback(callback):
+    return callable(callback) and not iscoroutinefunction(callback)
 class AfterCommit:
     def __init__(self,db,*,max_callbacks=100):
         if type(max_callbacks) is not int or not 1<=max_callbacks<=1000:
@@ -54,9 +59,11 @@ class CommitCallbacks:
     def register_many(self,entries):
         from itertools import islice
         if self._state!="open": raise RuntimeError("Registration closed")
-        rows=tuple(islice(entries,self._maximum+1))
+        if isinstance(entries,(str,bytes,Mapping)):raise ValueError("Invalid callbacks")
+        try:rows=tuple(islice(iter(entries),self._maximum+1))
+        except TypeError:raise ValueError("Invalid callbacks") from None
         if len(rows)+len(self._callbacks)>self._maximum: raise ValueError("Callback budget exceeded")
-        if any(not isinstance(row,(tuple,list)) or len(row)!=2 or not isinstance(row[0],str) or not row[0] or len(row[0])>128 or not callable(row[1]) for row in rows): raise ValueError("Invalid callbacks")
+        if any(not isinstance(row,(tuple,list)) or len(row)!=2 or not isinstance(row[0],str) or not row[0] or len(row[0])>128 or not _callback(row[1]) for row in rows): raise ValueError("Invalid callbacks")
         keys=[k for k,_ in rows]
         if len(set(keys))!=len(keys) or any(k in self._callbacks for k in keys): raise ValueError("Duplicate callback")
         self._callbacks.update(rows)
@@ -74,7 +81,7 @@ class CommitCallbacks:
 
     def defer_call(self,key,callback,*args,**kwargs):
         from functools import partial
-        if not callable(callback): raise TypeError("Expected callback")
+        if not _callback(callback):raise TypeError("Expected synchronous callback")
         return self.register(key,partial(callback,*args,**kwargs))
 
     def discard(self):
@@ -106,7 +113,7 @@ def keyed_commit_transaction(db,*,maximum=100):
 
 def run_commit_transaction(db,callback,*,maximum=100):
     from .orm_tools import sync_call
-    if not callable(callback): raise TypeError("Expected transaction callback")
+    if not _callback(callback):raise TypeError("Expected synchronous transaction callback")
     with keyed_commit_transaction(db,maximum=maximum) as (session,hooks):
         return sync_call(callback,session,hooks)
 
@@ -122,7 +129,7 @@ class SavepointCommitHooks:
 
     def defer_call(self,key,callback,*args,**kwargs):
         from functools import partial
-        if not callable(callback):raise TypeError("Expected callback")
+        if not _callback(callback):raise TypeError("Expected synchronous callback")
         return self.defer(key,partial(callback,*args,**kwargs))
 
     def pending(self):
@@ -136,12 +143,14 @@ class SavepointCommitHooks:
         if self._closed or not self.session.in_transaction():raise RuntimeError("Transaction required")
         original=dict(self.callbacks._callbacks)
         try:
-            with self.session.begin_nested():yield self
+            from .orm_tools import savepoint
+            with savepoint(self.session):yield self
         except BaseException:
             self.callbacks._callbacks=original
             raise
 
     def cancel(self,key):
+        if self._closed:raise RuntimeError("Hooks closed")
         return self.callbacks.cancel(key)
 
     def discard(self):
@@ -167,7 +176,7 @@ def savepoint_hook_transaction(db,*,maximum=100):
 
 def run_savepoint_hooks(db,callback,*,maximum=100):
     from .orm_tools import sync_call
-    if not callable(callback):raise TypeError("Expected callback")
+    if not _callback(callback):raise TypeError("Expected synchronous callback")
     with savepoint_hook_transaction(db,maximum=maximum) as (session,hooks):
         return sync_call(callback,session,hooks)
 
@@ -187,7 +196,7 @@ def commit_callback_run(entries,*,maximum=100):
     return result
 
 def commit_callback_summary(results):
-    if not isinstance(results,dict) or any(type(v.get("ok")) is not bool for v in results.values()):raise ValueError("Invalid results")
+    if not isinstance(results,dict) or len(results)>1000 or any(not isinstance(k,str) or not isinstance(v,dict) or type(v.get("ok")) is not bool for k,v in results.items()):raise ValueError("Invalid results")
     return {"completed":tuple(k for k,v in results.items() if v["ok"]),"failed":tuple(k for k,v in results.items() if not v["ok"])}
 
 def commit_callback_require(results):
@@ -196,6 +205,7 @@ def commit_callback_require(results):
 
 def commit_callback_transaction(db,operation,entries,*,maximum=100):
     from .orm_tools import sync_call
+    if not _callback(operation):raise TypeError("Expected synchronous transaction operation")
     rows=commit_callback_entries(entries,maximum=maximum)
     with db.transaction() as session:value=sync_call(operation,session)
     return {"committed":True,"result":value,"callbacks":commit_callback_run(rows,maximum=maximum)}
