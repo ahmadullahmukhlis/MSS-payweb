@@ -3,12 +3,15 @@ from sqlalchemy import select,literal
 from pyweb.orm_query_exists import query_count,require_one,optional_one
 
 def test_fetch_order_preserved():
+    closed=[]
     class Result:
         def scalar_one(self):return 1
+        def close(self):closed.append(True)
     def execute(stmt):
         assert "ORDER BY" in str(stmt) and "FETCH FIRST" in str(stmt)
         return Result()
     assert query_count(SimpleNamespace(execute=execute),select(literal(1)).order_by(literal(1)).fetch(1))==1
+    assert closed==[True]
 
 def test_scalar_result_cleanup():
     closed=[]
