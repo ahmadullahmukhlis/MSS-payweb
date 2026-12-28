@@ -3,7 +3,8 @@ from itertools import islice
 from inspect import iscoroutinefunction
 
 def _loader(loader):
-    if not callable(loader) or iscoroutinefunction(loader):raise ValueError("Expected synchronous loader")
+    if not callable(loader):raise ValueError("Expected synchronous loader")
+    if iscoroutinefunction(loader) or iscoroutinefunction(getattr(loader,"__call__",None)):raise TypeError("Expected synchronous loader")
     return loader
 
 def _policy(refresh,cache_misses):
