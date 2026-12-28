@@ -4,6 +4,7 @@ import pytest
 from fastapi import FastAPI,Depends
 from fastapi.testclient import TestClient
 from pyweb.personal_token_install import install_personal_tokens,install_personal_tokens_from_env
+from pyweb.core_router_versioned_group import _http_route_inventory
 
 def resolver():return {"id":1}
 def policy(*args):return True
@@ -16,7 +17,8 @@ def test_lifecycle_optional_and_named_guards():
     assert registry.service is service and registry.names()==("either",)
     assert callable(registry.require("either"))
     assert TestClient(app).get("/api/account/personal-access/status").json()["lifecycle"] is True
-    assert any(r.path=="/api/account/personal-token-lifecycle/counts" for r in app.routes)
+    routes=tuple(_http_route_inventory(app))
+    assert sum(r["path"]=="/api/account/personal-token-lifecycle/counts" and "GET" in r["methods"] for r in routes)==1
 
 def test_environment_lifecycle(monkeypatch):
     mod=importlib.import_module("pyweb.personal_token_install")
@@ -40,3 +42,4 @@ def test_default_and_strict_configuration():
     assert not getattr(app.state,"mss_personal_access",None)
     install_personal_tokens(app,a,abilities=["read"],authorize=policy)
     assert TestClient(app).get("/api/account/personal-access/status").json()["lifecycle"] is False
+    assert not any(r["path"].startswith("/api/account/personal-token-lifecycle/") for r in _http_route_inventory(app))
