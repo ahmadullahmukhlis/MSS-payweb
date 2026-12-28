@@ -193,7 +193,11 @@ class QueryProfile:
 
 
 class QueryMonitor:
-    """Context-local aggregate timings; never retain SQL or parameters."""
+    """Context-local application query timings; never retain SQL or parameters.
+
+    Successful framework-owned SQLite BEGIN statements are excluded. Failed
+    statements, including failed transaction starts, remain observable.
+    """
     def __init__(self,db,*,slow_ms=100):
         if type(slow_ms) is not int or not 0<=slow_ms<=3600000:raise ValueError('Invalid slow threshold')
         self.db,self.slow_ms=db,slow_ms;self.current=ContextVar('orm_profile',default=None)
@@ -203,12 +207,18 @@ class QueryMonitor:
 
     def before(self,conn,cursor,statement,parameters,context,executemany):
         profile=self.current.get()
-        if profile is not None:setattr(context,self.key,(profile,time.monotonic()))
+        if profile is not None:
+            internal_begin=(conn.dialect.name=='sqlite' and
+                context.execution_options.get('_pyweb_internal_sqlite_begin') is True and
+                statement in ('BEGIN','BEGIN IMMEDIATE','BEGIN EXCLUSIVE'))
+            setattr(context,self.key,(profile,time.monotonic(),internal_begin))
 
     def finish(self,context,failed):
         marker=getattr(context,self.key,None)
         if marker is None:return
-        setattr(context,self.key,None);profile,start=marker;elapsed=(time.monotonic()-start)*1000
+        setattr(context,self.key,None);profile,start,internal_begin=marker
+        if internal_begin and not failed:return
+        elapsed=(time.monotonic()-start)*1000
         profile.count+=1;profile.failed+=int(failed);profile.total_ms+=elapsed;profile.slow+=int(elapsed>=self.slow_ms)
 
     def after(self,conn,cursor,statement,parameters,context,executemany):self.finish(context,False)
