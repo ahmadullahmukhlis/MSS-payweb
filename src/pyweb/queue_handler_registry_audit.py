@@ -2,10 +2,13 @@ from sqlalchemy import select,func
 from .queue import Job
 ACTIVE=("pending","waiting","running")
 
+def _valid_name(value):
+    return isinstance(value,str) and 1<=len(value)<=200 and bool(value.strip()) and not any(ord(c)<32 or ord(c)==127 for c in value)
+
 def audit_page(queue,*,limit=100,after=None,states=ACTIVE):
-    if type(limit) is not int or not 1<=limit<=1000 or (after is not None and (not isinstance(after,str) or not 1<=len(after)<=200)) or not isinstance(states,(tuple,list)) or not 1<=len(states)<=3 or any(not isinstance(state,str) or state not in ACTIVE for state in states) or len(set(states))!=len(states):
+    if type(limit) is not int or not 1<=limit<=1000 or (after is not None and not _valid_name(after)) or not isinstance(states,(tuple,list)) or not 1<=len(states)<=3 or any(not isinstance(state,str) or state not in ACTIVE for state in states) or len(set(states))!=len(states):
         raise ValueError("Invalid audit page")
-    registered=tuple(queue.handlers)
+    registered=registered_names(queue)
     with queue.db.transaction() as s:
         stmt=select(Job.name,func.count()).where(Job.state.in_(states)).group_by(Job.name)
         if registered: stmt=stmt.where(Job.name.not_in(registered))
@@ -19,13 +22,15 @@ def unregistered_jobs(queue,*,limit=100):
 
 def _handler_names(names):
     from itertools import islice
-    if isinstance(names,(str,bytes)):raise ValueError("Expected handler collection")
-    rows=tuple(islice(names,10001))
-    if len(rows)>10000 or any(not isinstance(n,str) or not 1<=len(n)<=200 for n in rows):raise ValueError("Invalid handler inventory")
+    from collections.abc import Mapping
+    if isinstance(names,(str,bytes,Mapping)):raise ValueError("Expected handler collection")
+    try:rows=tuple(islice(iter(names),10001))
+    except TypeError:raise ValueError("Invalid handler inventory") from None
+    if len(rows)>10000 or any(not _valid_name(n) for n in rows):raise ValueError("Invalid handler inventory")
     return set(rows)
 
 def registered_names(queue):
-    return tuple(sorted(queue.handlers))
+    return tuple(sorted(_handler_names(queue.handlers.keys())))
 
 def has_handler(queue,name):
     return isinstance(name,str) and name in queue.handlers
@@ -46,11 +51,11 @@ def registry_coverage(queue,expected):
     registered=set(registered_names(queue))
     return {"required":len(expected),"registered":len(expected & registered),"missing":len(expected-registered),"extra":len(registered-expected)}
 
-def orphan_job_count(queue,*,limit=100):
-    return sum(unregistered_jobs(queue,limit=limit).values())
+def orphan_job_count(queue,*,limit=100,max_pages=100):
+    return sum(handler_orphan_inventory(queue,limit=limit,max_pages=max_pages).values())
 
-def orphan_handler_names(queue,*,limit=100):
-    return tuple(sorted(unregistered_jobs(queue,limit=limit)))
+def orphan_handler_names(queue,*,limit=100,max_pages=100):
+    return tuple(sorted(handler_orphan_inventory(queue,limit=limit,max_pages=max_pages)))
 
 def orphan_registry_report(queue,*,limit=100):
     page=audit_page(queue,limit=limit)
@@ -112,7 +117,8 @@ def handler_registry_digest(names):
 
 def handler_registry_verify(queue,digest):
     import hmac
-    if not isinstance(digest,str) or not hmac.compare_digest(handler_registry_digest(registered_names(queue)),digest):raise ValueError('Registry mismatch')
+    import re
+    if not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest) or not hmac.compare_digest(handler_registry_digest(registered_names(queue)),digest):raise ValueError('Registry mismatch')
     return registered_names(queue)
 
 def handler_registry_manifest(queue):
@@ -121,8 +127,10 @@ def handler_registry_manifest(queue):
 
 def handler_manifest_validate(manifest):
     if not isinstance(manifest,dict) or set(manifest)!={'handlers','digest'}:raise ValueError('Invalid manifest')
-    rows=tuple(sorted(_handler_names(manifest['handlers'])))
-    if manifest['digest']!=handler_registry_digest(rows):raise ValueError('Manifest mismatch')
+    inventory=manifest['handlers']
+    if not isinstance(inventory,(list,tuple)):raise ValueError('Invalid manifest handlers')
+    rows=tuple(sorted(_handler_names(inventory)))
+    if len(rows)!=len(inventory) or manifest['digest']!=handler_registry_digest(rows):raise ValueError('Manifest mismatch')
     return rows
 
 def handler_manifest_compare(queue,manifest):
@@ -195,6 +203,9 @@ def handler_dependency_dependents(queue,dependencies,name):
 def handler_dependency_closure(queue,dependencies,name):
     graph=handler_dependency_graph(queue,dependencies)
     if name not in registered_names(queue):raise ValueError('Unknown handler')
+    from graphlib import TopologicalSorter
+    if handler_dependency_missing(queue,dependencies):raise ValueError("Missing dependency")
+    tuple(TopologicalSorter(graph).static_order())
     seen=set();stack=list(graph.get(name,()))
     while stack:
         value=stack.pop()
