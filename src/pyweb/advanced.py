@@ -544,11 +544,14 @@ class Factory:
         """Return a derived factory with additional static or callable defaults."""
         from collections.abc import Mapping
         if not callable(values) and not isinstance(values,Mapping):raise TypeError("Expected mapping or state callback")
-        if not callable(values):values=dict(values)
+        from .orm_tools import sync_call
+        if not callable(values):
+            values=dict(values)
+            if any(not isinstance(k,str) for k in values):raise TypeError("Expected string state fields")
         def defaults():
-            base=dict(self.defaults())
-            extra=values(dict(base)) if callable(values) else values
-            if not isinstance(extra,Mapping):raise TypeError("Expected state mapping")
+            base=self.raw()
+            extra=sync_call(values,dict(base)) if callable(values) else values
+            if not isinstance(extra,Mapping) or any(not isinstance(k,str) for k in extra):raise TypeError("Expected state mapping")
             return {**base,**extra}
         return Factory(self.model,defaults)
 
@@ -572,7 +575,8 @@ class Factory:
             raise ValueError("Invalid factory sequence")
         if any(not isinstance(state,Mapping) or any(not isinstance(k,str) for k in state) for state in states):
             raise TypeError("Expected mapping states")
-        return [self.make(**dict(state)) for state in states]
+        prepared=tuple(dict(state) for state in states)
+        return [self.make(**state) for state in prepared]
 
     def create_sequence(self,session,states):
         """Persist a validated sequence in the caller's transaction."""
@@ -586,6 +590,28 @@ class Factory:
         session.add_all(objects)
         session.flush()
         return objects
+
+    def create_sequence_atomic(self,session,states):
+        """Flush a fixture sequence within a savepoint; preserve the outer transaction on failure.
+
+        The caller owns the active transaction. As with SQLAlchemy savepoints,
+        previously pending changes may be flushed before the savepoint begins.
+        """
+        from sqlalchemy.orm import Session
+        from .orm_tools import savepoint
+        if not isinstance(session,Session) or not session.in_transaction():
+            raise RuntimeError("Active Session transaction required")
+        objects=self.make_sequence(states)
+        with savepoint(session):
+            session.add_all(objects)
+            session.flush()
+        return objects
+
+    async def create_sequence_atomic_async(self,session,states):
+        from sqlalchemy.ext.asyncio import AsyncSession
+        if not isinstance(session,AsyncSession) or not session.in_transaction():
+            raise RuntimeError("Active AsyncSession transaction required")
+        return await session.run_sync(lambda sync:self.create_sequence_atomic(sync,states))
 
     def raw(self, **overrides):
         from collections.abc import Mapping
@@ -601,7 +627,8 @@ class Factory:
     def raw_sequence(self,states):
         from collections.abc import Mapping
         if not isinstance(states,(list,tuple)) or not 1<=len(states)<=500 or any(not isinstance(state,Mapping) or any(not isinstance(k,str) for k in state) for state in states): raise ValueError('Invalid sequence')
-        return [self.raw(**state) for state in states]
+        prepared=tuple(dict(state) for state in states)
+        return [self.raw(**state) for state in prepared]
 
     def when(self,condition,state,otherwise=None):
         if type(condition) is not bool: raise TypeError('Expected boolean condition')
@@ -702,7 +729,8 @@ class Factory:
         from .orm_tools import sync_call
         if not isinstance(values,(list,tuple)) or not 1<=len(values)<=500 or not callable(callback):
             raise ValueError("Invalid fixture source")
-        return self.make_indexed(len(values),lambda i:sync_call(callback,values[i]))
+        prepared=tuple(values)
+        return self.make_indexed(len(prepared),lambda i:sync_call(callback,prepared[i]))
 
     def create_for_each(self, session, values, callback):
         objects=self.make_for_each(values,callback)
@@ -747,7 +775,8 @@ class Factory:
         from .orm_tools import sync_call
         if not isinstance(values,(list,tuple)) or not 1<=len(values)<=500 or not callable(callback):
             raise ValueError("Invalid fixture source")
-        return self.raw_indexed(len(values),lambda i:sync_call(callback,values[i]))
+        prepared=tuple(values)
+        return self.raw_indexed(len(prepared),lambda i:sync_call(callback,prepared[i]))
 
     def with_defaults(self,**values):
         return self.state(lambda row:{k:v for k,v in values.items() if k not in row})
