@@ -1,8 +1,16 @@
 from sqlalchemy import select
+from contextlib import aclosing
+from inspect import isawaitable
+
+def _stream_options(size,scalars=False):
+    if type(size) is not int or not 1<=size<=10000 or type(scalars) is not bool:raise ValueError("Invalid stream options")
+
+def _row_budget(value):
+    if type(value) is not int or not 0<=value<=100000:raise ValueError("Invalid row budget")
+    return value
 
 def stream_partitions(session, statement, *, size=100, scalars=False):
-    if type(size) is not int or not 1<=size<=10000 or type(scalars) is not bool:
-        raise ValueError("Invalid stream options")
+    _stream_options(size,scalars)
     result=session.execute(statement.execution_options(yield_per=size))
     try:
         view=result.scalars() if scalars else result
@@ -30,15 +38,15 @@ def stream_values(session,statement,*,size=100):
     for part in stream_partitions(session,statement,size=size,scalars=True): yield from part
 
 def stream_mappings(session,statement,*,size=100):
-    if type(size) is not int or not 1<=size<=10000: raise ValueError("Invalid partition size")
-    result=session.execute(statement.execution_options(yield_per=size)).mappings()
+    _stream_options(size)
+    result=session.execute(statement.execution_options(yield_per=size))
     try:
-        for row in result: yield dict(row)
-    finally: result.close()
+        for row in result.mappings():yield dict(row)
+    finally:result.close()
 
 def stream_take(session,statement,count,*,size=100):
     from itertools import islice
-    if type(count) is not int or not 0<=count<=100000: raise ValueError("Invalid count")
+    _row_budget(count);_stream_options(size)
     stream=stream_values(session,statement,size=size)
     try: return tuple(islice(stream,count))
     finally: stream.close()
@@ -90,7 +98,7 @@ def stream_count(session,statement,*,size=100):
 
 def stream_bounded_collect(session,statement,*,maximum=1000,size=100):
     from itertools import islice
-    if type(maximum) is not int or not 0<=maximum<=100000: raise ValueError("Invalid row budget")
+    _row_budget(maximum);_stream_options(size)
     stream=stream_values(session,statement,size=size)
     try:
         result=tuple(islice(stream,maximum+1))
@@ -116,6 +124,8 @@ def stream_group_reduce(session, statement, key, reducer, initial, *, size=100,
             if index > maximum_rows:
                 raise ValueError("Row budget exceeded")
             group = sync_call(key, value)
+            try:hash(group)
+            except TypeError:raise ValueError("Unhashable group key") from None
             if group not in groups:
                 if len(groups) >= maximum_groups:
                     raise ValueError("Group budget exceeded")
@@ -124,3 +134,39 @@ def stream_group_reduce(session, statement, key, reducer, initial, *, size=100,
         return groups
     finally:
         stream.close()
+
+async def async_stream_partitions(session,statement,*,size=100,scalars=False):
+    """Stream SQLAlchemy async results without buffering the complete result."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+    _stream_options(size,scalars)
+    if not isinstance(session,AsyncSession):raise TypeError("Expected AsyncSession")
+    result=await session.stream(statement.execution_options(yield_per=size))
+    try:
+        view=result.scalars() if scalars else result
+        async for partition in view.partitions(size):yield tuple(partition)
+    finally:await result.close()
+
+async def async_stream_values(session,statement,*,size=100):
+    async with aclosing(async_stream_partitions(session,statement,size=size,scalars=True)) as parts:
+        async for partition in parts:
+            for value in partition:yield value
+
+async def async_each_partition(session,statement,callback,*,size=100,scalars=False):
+    if not callable(callback):raise TypeError("Expected callback")
+    count=0
+    async with aclosing(async_stream_partitions(session,statement,size=size,scalars=scalars)) as parts:
+        async for partition in parts:
+            count+=len(partition)
+            decision=callback(partition)
+            if isawaitable(decision):decision=await decision
+            if decision is False:break
+    return count
+
+async def async_stream_bounded_collect(session,statement,*,maximum=1000,size=100):
+    _row_budget(maximum);_stream_options(size)
+    rows=[]
+    async with aclosing(async_stream_values(session,statement,size=size)) as values:
+        async for value in values:
+            if len(rows)>=maximum:raise ValueError("Stream exceeds budget")
+            rows.append(value)
+    return tuple(rows)
