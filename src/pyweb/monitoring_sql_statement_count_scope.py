@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from sqlalchemy import event
 from threading import RLock
+from .watcher_hooks import internal_sqlite_begin
 
 class _Count(dict):
     def __init__(self):
@@ -19,7 +20,7 @@ class StatementCounter:
     def _observe(self,conn,cursor,statement,parameters,context,executemany):
         current=self.current.get()
         with self._lock:
-            if not self.closed and current is not None and current.active:
+            if not self.closed and current is not None and current.active and not internal_sqlite_begin(conn,statement,context):
                 current["statements"]+=1
     @contextmanager
     def scope(self):
