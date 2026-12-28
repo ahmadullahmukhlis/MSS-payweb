@@ -11,7 +11,19 @@ def test_endpoint_networks():
     assert str(m.endpoint_networks(['10.0.0.0/8'])[0])=='10.0.0.0/8'
 
 def test_endpoint_address_kind():
-    assert m.endpoint_address_kind('[::ffff:7f00:1]:80')=='loopback'
+    # Python versions differ in the canonical rendering of mapped IPv6.
+    # Normalize via the public API before strict admission, not by weakening it.
+    canonical=m.endpoint_normalize('[::ffff:7f00:1]:80')
+    assert canonical==m.endpoint_normalize('[::ffff:127.0.0.1]:80')
+    assert m.endpoint_address_kind(canonical)=='loopback'
+    policy=m.endpoint_policy(networks=['127.0.0.0/8'],ports=[(80,80)])
+    assert m.endpoint_policy_decision(canonical,policy)=='address-kind'
+    with pytest.raises(PermissionError):
+        m.endpoint_require_policy(canonical,policy)
+    for alternative in ('[::ffff:7f00:1]:80','[::ffff:127.0.0.1]:80'):
+        if alternative!=canonical:
+            with pytest.raises(ValueError,match='Noncanonical'):
+                m.strict_endpoint(alternative)
 
 def test_endpoint_policy():
     assert m.endpoint_policy(networks=['10.0.0.0/8'],ports=[(443,443)])['ports']==((443,443),)
