@@ -651,3 +651,12 @@ class Storage:
         return self.transform_json(name, lambda value: apply_json_patch(
             value, operations, max_bytes=max_bytes, max_operations=max_operations),
             max_bytes=max_bytes)
+
+    def compare_exchange_json(self, name, expected, replacement, *, max_bytes=1048576):
+        """Compare JSON content before atomic publication; external locking is required for concurrent writers."""
+        from .json_serialization import json_equal
+        current=self.get_json(name,max_bytes=max_bytes)
+        if not json_equal(current,expected):
+            return False
+        self.put_json(name,replacement,max_bytes=max_bytes)
+        return True
