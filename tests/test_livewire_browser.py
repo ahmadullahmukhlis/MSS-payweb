@@ -2,8 +2,14 @@ import shutil,subprocess
 import pytest
 from pyweb.livewire_browser import install
 def test_install_and_versioned_transport(tmp_path):
-    install(tmp_path)
+    asset=install(tmp_path)
+    original=asset.read_bytes()
+    assert install(tmp_path)==asset
+    assert asset.read_bytes()==original
+    asset.write_bytes(b"locally modified transport")
     with pytest.raises(FileExistsError):install(tmp_path)
+    assert asset.read_bytes()==b"locally modified transport"
+    asset.write_bytes(original)
     node=shutil.which("node")
     if not node:pytest.skip("Node required")
     script=tmp_path/"test.mjs"

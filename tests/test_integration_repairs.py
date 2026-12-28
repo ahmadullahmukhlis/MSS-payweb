@@ -25,8 +25,20 @@ def test_vite_loopback(tmp_path, monkeypatch, kit):
 def test_nuxt_waits_for_hydration(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     template = (new_project('demo', 'nuxt') / 'frontend/app/app.vue').read_text()
-    assert 'onMounted' in template
-    assert ':disabled="!mounted"' in template
+    # The routed workspace is created only after Vue hydration, not in SSR markup.
+    mounted=template.split("onMounted(async()=>{",1)[1].split("watch(()=>route.path",1)[0]
+    assert "await import(" in mounted
+    assert "if(!active)return;" in mounted
+    assert "dispose=mountRoutedWorkspace(root.value," in mounted
+    assert mounted.index("await import(")<mounted.index("if(!active)return;")<mounted.index("dispose=mountRoutedWorkspace")
+    assert "onBeforeUnmount(()=>{active=false;dispose?.();})" in template
+    assert '<template><div ref="root"></div><NuxtPage/></template>' in template
+    adapter=(tmp_path/'demo/frontend/public/routes/mount-native.js')
+    assert adapter.is_file()
+    source=adapter.read_text()
+    assert "document.createElement('mss-workspace')" in source
+    assert "host.append(node)" in source
+    assert "detach();node.remove();" in source
 
 
 def test_all_generated_migrations_rollback(tmp_path, monkeypatch):
