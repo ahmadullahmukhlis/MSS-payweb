@@ -15,6 +15,27 @@ def _metadata(metadata):
         raise ValueError("Use default-schema application metadata without migration ledger")
     return metadata
 
+def _requires_review(operation):
+    safe=(ops.CreateTableOp,ops.AddColumnOp,ops.CreateIndexOp,ops.CreateUniqueConstraintOp,ops.CreateForeignKeyOp)
+    if not isinstance(operation,safe):return True
+    if isinstance(operation,ops.AddColumnOp):
+        column=operation.column
+        # Python-side defaults do not populate existing database rows.
+        return column.nullable is False and column.server_default is None
+    return False
+
+def _write_exclusive(target,source):
+    import os,tempfile
+    temporary=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=target.parent,prefix=".migration-",delete=False) as stream:
+            temporary=Path(stream.name)
+            stream.write(source);stream.flush();os.fsync(stream.fileno())
+        os.link(temporary,target)
+    finally:
+        if temporary is not None:temporary.unlink(missing_ok=True)
+    return target
+
 def _operations(container):
     for operation in container.ops:
         if hasattr(operation,"ops"):yield from _operations(operation)
@@ -42,9 +63,11 @@ class MigrationGenerator:
             context,script=self._changes(connection)
             return self._describe(script)
     def _describe(self,script):
-        return [{"operation":type(op).__name__,"table":getattr(op,"table_name",None),
-                 "column":getattr(op,"column_name",getattr(getattr(op,"column",None),"name",None))}
-                for op in _operations(script.upgrade_ops)]
+        return [self._describe_operation(op) for op in _operations(script.upgrade_ops)]
+    @staticmethod
+    def _describe_operation(op):
+        return {"operation":type(op).__name__,"table":getattr(op,"table_name",None),
+                "column":getattr(op,"column_name",getattr(getattr(op,"column",None),"name",None))}
     def changes(self):
         return self._inspect()
     def drift(self):
@@ -53,13 +76,20 @@ class MigrationGenerator:
         return self.migrator.plan()
     def generate(self,name,*,allow_destructive=False):
         if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,79}",name):raise ValueError("Invalid migration name")
+        if type(allow_destructive) is not bool:raise ValueError("Invalid destructive approval")
         with self.migrator.locked() as connection:
-            if self._pending(connection):raise ValueError("Apply pending migrations first")
+            rows=self.migrator._status(connection)
+            from sqlalchemy import select
+            result=connection.scalars(select(self.migrator.table.c.name).limit(10001))
+            try:applied=set(result)
+            finally:result.close()
+            if len(rows)>10000 or len(applied)>10000:raise ValueError("Migration inventory exceeds budget")
+            if applied-{name for name,_ in rows}:raise ValueError("Applied migration files missing")
+            if any(not done for _,done in rows):raise ValueError("Apply pending migrations first")
             if connection.dialect.name!="sqlite":connection.commit()
             context,script=self._changes(connection)
             if script.upgrade_ops.is_empty():return None
-            safe=(ops.CreateTableOp,ops.AddColumnOp,ops.CreateIndexOp,ops.CreateUniqueConstraintOp,ops.CreateForeignKeyOp)
-            if not allow_destructive and any(not isinstance(op,safe) for op in _operations(script.upgrade_ops)):
+            if not allow_destructive and any(_requires_review(op) for op in _operations(script.upgrade_ops)):
                 raise ValueError("Potentially destructive changes require explicit approval")
             options={"migration_context":context,"render_as_batch":connection.dialect.name=="sqlite"}
             up=render_python_code(script.upgrade_ops,**options)
@@ -70,8 +100,7 @@ class MigrationGenerator:
             root=self.migrator.root
             root.mkdir(parents=True,exist_ok=True)
             target=root/(stamp+"_"+name+".py")
-            with target.open("x",encoding="utf-8") as stream:stream.write(source)
-            return target
+            return _write_exclusive(target,source)
     def schema_sql(self):
         dialect=self.migrator.db.engine.dialect
         statements=[]
@@ -82,8 +111,7 @@ class MigrationGenerator:
         return "\n\n".join(statements)+"\n" if statements else ""
     def dump(self,path):
         target=Path(path)
-        with target.open("x",encoding="utf-8") as stream:stream.write(self.schema_sql())
-        return target
+        return _write_exclusive(target,self.schema_sql())
 
     def table_names(self):
         return tuple(sorted(self.metadata.tables))
@@ -106,13 +134,17 @@ class MigrationGenerator:
         return tuple(sorted({row['table'] for row in self.changes() if row['table'] is not None}))
 
     def destructive_changes(self):
-        safe={'CreateTableOp','AddColumnOp','CreateIndexOp','CreateUniqueConstraintOp','CreateForeignKeyOp'}
-        return tuple(row for row in self.changes() if row['operation'] not in safe)
+        with self.migrator.locked() as connection:
+            _,script=self._changes(connection)
+            return tuple(self._describe_operation(op) for op in _operations(script.upgrade_ops) if _requires_review(op))
 
     def review_report(self):
         from collections import Counter
-        rows=self.changes();safe={'CreateTableOp','AddColumnOp','CreateIndexOp','CreateUniqueConstraintOp','CreateForeignKeyOp'}
-        return {'changes':rows,'counts':dict(Counter(row['operation'] for row in rows)),'requires_review':any(row['operation'] not in safe for row in rows)}
+        with self.migrator.locked() as connection:
+            _,script=self._changes(connection)
+            operations=tuple(_operations(script.upgrade_ops))
+            rows=[self._describe_operation(op) for op in operations]
+            return {'changes':rows,'counts':dict(Counter(row['operation'] for row in rows)),'requires_review':any(_requires_review(op) for op in operations)}
 
     def schema_digest(self):
         import hashlib
