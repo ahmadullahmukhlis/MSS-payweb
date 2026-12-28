@@ -5,7 +5,7 @@ from pyweb.cache_async_conditional_stale import ConditionalStaleCache,RefreshCon
 
 W={"fresh_seconds":2,"stale_seconds":3}
 async def new():return "new"
-def run(fn):asyncio.run(fn())
+def run(coro):return asyncio.run(coro)
 def setup(**options):
     now=[100];b=AsyncLocalCache(clock=lambda:now[0],**options)
     return ConditionalStaleCache(b,clock=lambda:now[0]),ConditionalStaleCache(b,clock=lambda:now[0]),now
