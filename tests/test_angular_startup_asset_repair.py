@@ -61,6 +61,8 @@ def test_noop_healthy_project(generated):
 def test_unrelated_angular_project_ignored(generated):
     root,target=generated
     (target/"src/index.html").write_text("<html></html>")
+    # Current managed starters identify themselves in app.ts, not just index.html.
+    (target/"src/app.ts").write_text("export class UnrelatedApp {}")
     (target/"public/mss-workspace.js").unlink()
     assert not prepare_frontend_start(root)["changed"]
     assert not (target/"public/mss-workspace.js").exists()

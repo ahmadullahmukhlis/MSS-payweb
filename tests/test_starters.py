@@ -14,11 +14,26 @@ def test_builtin_starter(tmp_path,monkeypatch,kind,config,page,api,build):
     f=root/'frontend'; manifest=json.loads((f/'package.json').read_text())
     assert manifest['scripts']['build']==build
     assert (f/config).exists() and (f/page).exists()
-    assert 'Dashboard' in (f/page).read_text() and 'Register' in (f/page).read_text()
+    public=f/'public'
+    workspace=(public/'mss-workspace.js').read_text()
+    assert 'createAuthForm(mode)' in workspace and 'createAccountTable' in workspace
+    assert 'register' in (public/'pages/auth/auth-form.js').read_text()
+    assert 'dashboard' in workspace
+    if kind=='angular':
+        entry=(f/'src/app.ts').read_text()
+        assert 'ngAfterViewInit' in entry and "document.createElement('mss-workspace')" in entry
+        assert 'attachNativeRouter' in entry
+    elif kind=='next':
+        assert '<RoutedWorkspace/>' in (f/'app/layout.tsx').read_text()
+        entry=(f/'app/routed-workspace.tsx').read_text()
+        assert 'useEffect(' in entry and 'mountRoutedWorkspace' in entry
+    else:
+        entry=(f/page).read_text()
+        assert 'onMounted(' in entry and 'mountRoutedWorkspace' in entry
     assert '/auth/logout' in (f/api).read_text() and '/auth/me' in (f/api).read_text()
     assert not calls
     another=new_project('installed','api'); frontend(another,kind,True)
-    assert calls==[((['npm','install'],),{'cwd':another/'frontend','check':True})]
+    assert calls==[((['npm','install','--progress'],),{'cwd':another/'frontend','check':True})]
     with pytest.raises(ValueError,match='already exists'):frontend(another,kind)
 
 @pytest.mark.parametrize('kind,config,page,api,build',KITS)
