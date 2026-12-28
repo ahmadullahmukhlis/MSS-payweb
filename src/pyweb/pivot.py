@@ -1,6 +1,8 @@
 """Explicit transactional mutation of simple two-column association tables."""
 from sqlalchemy import Table, inspect, select, insert, delete, update
 from sqlalchemy.orm import object_session
+from collections.abc import Mapping
+from .orm_tools import savepoint
 from .database import SoftDeletes
 
 
@@ -28,21 +30,35 @@ def _mapping(parent,name,*,extra=False):
 def _change(session,parent,name,targets,mode):
     rel,table,lp,rp,parent_pk=_mapping(parent,name)
     ident=_identity(session,parent,type(parent))
+    if isinstance(targets,(str,bytes,Mapping)):raise ValueError("Expected association targets")
+    try:targets=iter(targets)
+    except TypeError:raise ValueError("Expected association targets") from None
     desired=set()
     for index,target in enumerate(targets):
         if index>=500:raise ValueError('Too many association targets')
         desired.add(_identity(session,target,rel.mapper.class_,active=mode!='detach'))
     session.flush()
-    # Server databases serialize cooperating helper calls by locking the parent row.
-    session.execute(select(parent_pk).where(parent_pk==ident).with_for_update()).one()
-    existing=set(session.scalars(select(rp).where(lp==ident).with_for_update()))
-    added=desired-existing if mode!='detach' else set()
-    removed=(existing-desired if mode=='sync' else existing&desired if mode=='detach' else set())
-    removed_ids=list(removed)
-    for offset in range(0,len(removed_ids),500):
-        session.execute(delete(table).where(lp==ident,rp.in_(removed_ids[offset:offset+500])))
-    if added:session.execute(insert(table),[{lp.key:ident,rp.key:value} for value in added])
-    # Flush first, then expire loaded collections on both sides (including removed targets).
+    with savepoint(session):
+        # Server databases serialize cooperating helper calls by locking the parent row.
+        locked=session.execute(select(parent_pk).where(parent_pk==ident).with_for_update())
+        try:locked.one()
+        finally:locked.close()
+        statement=select(rp).where(lp==ident).with_for_update()
+        if mode!="sync":
+            statement=statement.where(rp.in_(desired))
+        else:
+            statement=statement.limit(10001)
+        result=session.scalars(statement)
+        try:existing=set(result)
+        finally:result.close()
+        if len(existing)>10000:raise ValueError("Association inventory exceeds sync budget")
+        added=desired-existing if mode!="detach" else set()
+        removed=(existing-desired if mode=="sync" else existing&desired if mode in ("detach","toggle") else set())
+        removed_ids=list(removed)
+        for offset in range(0,len(removed_ids),500):
+            session.execute(delete(table).where(lp==ident,rp.in_(removed_ids[offset:offset+500])))
+        if added:session.execute(insert(table),[{lp.key:ident,rp.key:value} for value in added])
+    # Expire loaded collections on both sides after successful mutation.
     session.expire_all()
     return {'attached':len(added),'detached':len(removed)}
 
@@ -50,6 +66,7 @@ def _change(session,parent,name,targets,mode):
 def attach(session,parent,name,*targets):return _change(session,parent,name,targets,'attach')
 def detach(session,parent,name,*targets):return _change(session,parent,name,targets,'detach')
 def sync(session,parent,name,targets):return _change(session,parent,name,targets,'sync')
+def toggle(session,parent,name,targets):return _change(session,parent,name,targets,'toggle')
 
 
 def set_attributes(session,parent,name,target,values,*,allowed):

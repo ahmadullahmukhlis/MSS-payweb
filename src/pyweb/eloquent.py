@@ -557,6 +557,11 @@ class EloquentModel(Model):
         from .pivot import sync
         return sync(_session(session), self, name, targets)
 
+    def toggle(self, name, targets, *, session=None):
+        """Toggle the supplied links; preserve all other association rows."""
+        from .pivot import toggle
+        return toggle(_session(session), self, name, targets)
+
     def set_pivot_attributes(self, name, target, values, *, allowed, session=None):
         from .pivot import set_attributes
         return set_attributes(_session(session), self, name, target, values,
