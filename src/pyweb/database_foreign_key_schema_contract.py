@@ -53,9 +53,19 @@ def foreign_key_action(value):
     return value.upper()
 
 def foreign_key_action_inventory(db,table,*,schema=None):
-    inspector=inspect(db.engine)
-    if not inspector.has_table(table,schema=schema):raise ValueError('Unknown table')
-    return tuple({'local':tuple(r['constrained_columns']),'target':r['referred_table'],'remote':tuple(r['referred_columns']),'schema':r.get('referred_schema'),'ondelete':foreign_key_action((r.get('options') or {}).get('ondelete')),'onupdate':foreign_key_action((r.get('options') or {}).get('onupdate'))} for r in inspector.get_foreign_keys(table,schema=schema))
+    from .database_foreign_key_action_contract import _sqlite_action_inventory
+    with db.engine.connect() as connection:
+        inspector=inspect(connection)
+        if not inspector.has_table(table,schema=schema):raise ValueError('Unknown table')
+        sqlite_actions=_sqlite_action_inventory(connection,table,schema) if connection.dialect.name=='sqlite' else None
+        result=[]
+        for r in inspector.get_foreign_keys(table,schema=schema):
+            local=tuple(r['constrained_columns'])
+            options=sqlite_actions[local] if sqlite_actions is not None else r.get('options') or {}
+            result.append({'local':local,'target':r['referred_table'],'remote':tuple(r['referred_columns']),
+                'schema':r.get('referred_schema'),'ondelete':foreign_key_action(options.get('ondelete')),
+                'onupdate':foreign_key_action(options.get('onupdate'))})
+        return tuple(result)
 
 def foreign_key_action_contract(rows):
     from itertools import islice
