@@ -1,3 +1,5 @@
+import asyncio
+import httpx
 import pytest
 from pyweb import testing_asgi_request_concurrency as m
 from fastapi import FastAPI
