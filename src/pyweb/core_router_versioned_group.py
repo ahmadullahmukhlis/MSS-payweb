@@ -17,14 +17,17 @@ def version_path(version,path,*,prefix='/api'):
     if not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or any(c in path for c in ("?","#","\\","\r","\n")): raise ValueError("Invalid route path")
     return version_prefix(version,prefix)+path
 
-def _http_route_inventory(router, *, inherited="", ancestors=()):
+def _http_route_inventory(router, *, inherited="", ancestors=(), api_only=False):
     """Read effective HTTP paths in both flattened and live included-router trees.
 
     FastAPI >= 0.137 stores router includes as branch objects. Their include
     context already contains the enclosing router's own prefix; leaf route paths
     already contain the declaring router's prefix. Add each prefix exactly once.
     Never mutate the route tree or reconstruct handlers/dependencies.
+    API-only inventories preserve APIRoute filtering and converter-free path
+    formats for frontend route generation; default inventories retain raw paths.
     """
+    from fastapi.routing import APIRoute
     if id(router) in ancestors:
         raise ValueError("Cyclic router inclusion")
     ancestors=(*ancestors,id(router))
@@ -35,11 +38,12 @@ def _http_route_inventory(router, *, inherited="", ancestors=()):
             branch_prefix=getattr(context,"prefix",None)
             if not isinstance(branch_prefix,str) or not hasattr(included,"routes"):
                 raise ValueError("Invalid included router context")
-            yield from _http_route_inventory(included,inherited=inherited+branch_prefix,ancestors=ancestors)
+            yield from _http_route_inventory(included,inherited=inherited+branch_prefix,ancestors=ancestors,api_only=api_only)
             continue
+        if api_only and not isinstance(route,APIRoute):continue
         methods=getattr(route,"methods",None)
         if methods is not None:
-            path=getattr(route,"path",None)
+            path=getattr(route,"path_format" if api_only else "path",None)
             if not isinstance(path,str):
                 raise ValueError("Invalid HTTP route path")
             yield {"name":route.name,"path":inherited+path,"methods":tuple(sorted(methods))}

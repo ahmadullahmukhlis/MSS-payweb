@@ -1,4 +1,4 @@
-from fastapi.routing import APIRoute
+from .core_router_versioned_group import _http_route_inventory
 from itertools import islice
 
 def frontend_routes(app,*,names,maximum=1000,methods=None):
@@ -17,12 +17,13 @@ def frontend_routes(app,*,names,maximum=1000,methods=None):
         allowed=set(allowed)
     else: allowed=None
     result={}
-    for route in app.routes:
-        if not isinstance(route,APIRoute) or route.name not in requested:continue
-        if route.name in result:raise ValueError("Ambiguous route name: "+route.name)
-        supported=set(route.methods or ())
+    for route in _http_route_inventory(app,api_only=True):
+        name=route["name"]
+        if name not in requested:continue
+        if name in result:raise ValueError("Ambiguous route name: "+name)
+        supported=set(route["methods"])
         if allowed is not None: supported &= allowed
-        result[route.name]={"path":route.path_format,"methods":sorted(supported)}
+        result[name]={"path":route["path"],"methods":sorted(supported)}
     if requested-result.keys():raise ValueError("Missing named frontend route")
     return dict(sorted(result.items()))
 
