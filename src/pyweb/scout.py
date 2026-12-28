@@ -10,6 +10,21 @@ def _key(value):
         raise ValueError("Invalid search identifier")
     return value
 
+def _validate_index_json(value,depth=0):
+    """Accept only native JSON values; do not silently coerce tuples or keys."""
+    if depth>64:
+        raise ValueError("JSON nesting exceeded")
+    if type(value) is dict:
+        for key,item in value.items():
+            if type(key) is not str:
+                raise ValueError("JSON object keys must be strings")
+            _validate_index_json(item,depth+1)
+    elif type(value) is list:
+        for item in value:
+            _validate_index_json(item,depth+1)
+    elif type(value) not in (str,int,float,bool,type(None)):
+        raise TypeError("Expected native JSON value")
+
 class MeiliEngine:
     def __init__(self, base_url, token, index, *, fields, client=None, filterable=(), sortable=()):
         self.index = _key(index)
@@ -52,6 +67,7 @@ class MeiliEngine:
             if not isinstance(document, dict) or "id" not in document or set(document) - self.fields:
                 raise ValueError("Unexpected document fields")
             _key(document["id"])
+            _validate_index_json(document)
             raw=document_bytes(document,maximum=1048576)
             items.append(document_decode(raw,maximum=1048576))
         if len({row["id"] for row in items}) != len(items):
