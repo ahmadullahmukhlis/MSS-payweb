@@ -1,11 +1,20 @@
 from itertools import islice
 from .orm_tools import sync_call
+from collections.abc import Mapping
+from inspect import iscoroutinefunction
+
+def _payload_rows(payloads,maximum):
+    if isinstance(payloads,(str,bytes,Mapping)):raise ValueError("Expected payload inventory")
+    try:rows=tuple(islice(iter(payloads),maximum+1))
+    except TypeError:raise ValueError("Expected payload inventory") from None
+    if len(rows)>maximum:raise ValueError("Batch exceeds budget")
+    return rows
 
 class JobPipeline:
     def __init__(self,handler,middleware=(),*,single_use=False,thread_bound=False):
         if not callable(handler) or type(single_use) is not bool or type(thread_bound) is not bool or isinstance(middleware,(str,bytes)):raise ValueError("Invalid pipeline")
-        self.middleware=tuple(islice(middleware,33))
-        if len(self.middleware)>32 or not all(callable(m) for m in self.middleware):raise ValueError("Invalid pipeline")
+        self.middleware=validate_middleware(middleware)
+        if iscoroutinefunction(handler) or any(iscoroutinefunction(m) for m in self.middleware):raise TypeError("Expected synchronous pipeline callbacks")
         self.handler,self.single_use,self.thread_bound=handler,single_use,thread_bound
     def __call__(self,payload):
         from threading import get_ident
@@ -67,13 +76,13 @@ class JobPipeline:
     def run_many(self,payloads,*,maximum=100):
         from .orm_tools import sync_call
         if type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch limit')
-        rows=tuple(islice(payloads,maximum+1))
-        if len(rows)>maximum: raise ValueError('Batch exceeds budget')
+        rows=_payload_rows(payloads,maximum)
         return tuple(sync_call(self,row) for row in rows)
 
 def validate_middleware(items):
-    from itertools import islice
-    rows=tuple(islice(items,33))
+    if isinstance(items,(str,bytes,Mapping)):raise ValueError("Invalid middleware")
+    try:rows=tuple(islice(iter(items),33))
+    except TypeError:raise ValueError("Invalid middleware") from None
     if len(rows)>32 or any(not callable(m) for m in rows):raise ValueError("Invalid middleware")
     return rows
 
@@ -81,7 +90,8 @@ def compose_pipeline(handler,*middleware):
     return JobPipeline(handler,validate_middleware(middleware))
 
 def extend_pipeline(pipeline,*middleware):
-    return compose_pipeline(pipeline.handler,*pipeline.middleware,*middleware)
+    if not isinstance(pipeline,(JobPipeline,AsyncJobPipeline)):raise TypeError("Expected job pipeline")
+    return pipeline.append(*middleware)
 
 def conditional_middleware(predicate,middleware):
     if not callable(predicate) or not callable(middleware):raise TypeError("Callbacks required")
@@ -162,7 +172,10 @@ class AsyncJobPipeline:
     async def timeout(self,payload,seconds):
         import asyncio,math
         if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds<=0:raise ValueError("Invalid timeout")
-        async with asyncio.timeout(seconds):return await self.execute(payload)
+        timer=asyncio.timeout(seconds)
+        async with timer:result=await self.execute(payload)
+        if timer.expired():raise TimeoutError("Pipeline deadline exceeded")
+        return result
 
     async def batch(self,payloads,*,maximum=100,concurrency=4):
         rows=_pipeline_batch_rows(payloads,maximum,concurrency)
@@ -205,7 +218,9 @@ def async_observe_middleware(observe):
         await emit("start")
         try:result=await proceed(payload)
         except BaseException:
-            await emit("failed");raise
+            try:await emit("failed")
+            except Exception:pass
+            raise
         await emit("completed")
         return result
     return middleware
@@ -258,14 +273,12 @@ def async_recovery_middleware(exceptions,callback):
 
 async def async_pipeline_batch(pipeline,payloads,*,maximum=100):
     if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
-    rows=tuple(islice(payloads,maximum+1))
-    if len(rows)>maximum: raise ValueError('Batch budget exceeded')
+    rows=_payload_rows(payloads,maximum)
     return tuple([await async_pipeline_call(pipeline,v) for v in rows])
 
 async def async_pipeline_outcomes(pipeline,payloads,*,maximum=100):
     if not callable(pipeline) or type(maximum) is not int or not 1<=maximum<=1000: raise ValueError('Invalid batch')
-    rows=tuple(islice(payloads,maximum+1))
-    if len(rows)>maximum: raise ValueError('Batch budget exceeded')
+    rows=_payload_rows(payloads,maximum)
     result=[]
     for i,v in enumerate(rows):
         try: value=await async_pipeline_call(pipeline,v)
@@ -293,7 +306,10 @@ def async_timeout_middleware(seconds):
     if type(seconds) not in (int,float) or not isfinite(seconds) or not 0<seconds<=3600:raise ValueError('Invalid timeout')
     async def middleware(payload,proceed):
         import asyncio
-        async with asyncio.timeout(seconds):return await proceed(payload)
+        timer=asyncio.timeout(seconds)
+        async with timer:result=await proceed(payload)
+        if timer.expired():raise TimeoutError("Pipeline deadline exceeded")
+        return result
     return middleware
 
 def async_finally_middleware(callback):
@@ -306,10 +322,7 @@ def async_finally_middleware(callback):
 def _pipeline_batch_rows(payloads,maximum,concurrency):
     if type(maximum) is not int or not 1<=maximum<=1000 or type(concurrency) is not int or not 1<=concurrency<=32:
         raise ValueError("Invalid batch")
-    rows=tuple(islice(payloads,maximum+1))
-    if len(rows)>maximum:
-        raise ValueError("Batch exceeded")
-    return rows
+    return _payload_rows(payloads,maximum)
 
 
 async def _pipeline_workers(pipeline,rows,concurrency,*,settled):
