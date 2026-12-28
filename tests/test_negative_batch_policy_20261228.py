@@ -24,8 +24,17 @@ def test_load_budget_before_callback():
 def test_invalid_callback_even_when_cached():
     n=m.NegativeLookup(Cache());n.remember("a",1)
     async def loader(key):return 2
-    with pytest.raises(ValueError):m.negative_lookup_checked(n,"a",loader)
+    class AsyncLoader:
+        async def __call__(self,key):return 2
+    for callback in (loader,AsyncLoader()):
+        with pytest.raises(TypeError,match="Expected synchronous loader"):
+            m.negative_lookup_checked(n,"a",callback)
+        assert n.cache.reads==0
+        assert n.cache.data=={"a":m.negative_entry(1)}
+    with pytest.raises(ValueError,match="Expected synchronous loader"):
+        m.negative_lookup_checked(n,"a",None)
     assert n.cache.reads==0
+    assert n.cache.data=={"a":m.negative_entry(1)}
 
 def test_lookup_many_stages_before_write():
     n=m.NegativeLookup(Cache())
