@@ -17,7 +17,7 @@ import {recentConfirmation} from './core/services/recent-confirmation.js';
 let token='csrf:'+'a'.repeat(43);
 const recent=recentConfirmation(()=>token),requests=[];
 globalThis.fetch=(path,options)=>new Promise(resolve=>requests.push({path,options,resolve}));
-const response=(data)=>({ok:true,status:200,json:async()=>data});
+const response=(data)=>Response.json(data);
 const first=recent.confirm({password:'password'});
 const second=recent.confirm({password:'password'});
 assert.equal(requests[0].options.signal.aborted,true);
@@ -47,4 +47,5 @@ requests[5].resolve(response({confirmation_token:'bad proof',expires_in:300}));
 await assert.rejects(invalid);
 assert.equal(recent.remaining(),0);
 """)
-    subprocess.run([node,str(script)],check=True,capture_output=True)
+    result=subprocess.run([node,str(script)],capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stdout+result.stderr
