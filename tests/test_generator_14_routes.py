@@ -54,7 +54,11 @@ def test_scope(setup):
     c,db=setup
     with db.transaction() as s:identity=GeneratedRouteProduct.create(s,name="hidden").id
     assert c.get(f"/products/{identity}").status_code==404
-    assert c.get("/products").json()=={"data":[]}
+    assert c.get("/products").json()=={"data":[],"total":0,"page":1,"page_size":100,"last_page":0}
+    with db.transaction() as s:
+        visible=GeneratedRouteProduct.create(s,name="visible").id
+    assert c.get("/products").json()=={
+        "data":[{"id":visible,"name":"visible"}],"total":1,"page":1,"page_size":100,"last_page":1}
 
 def test_policy(setup):
     c,_=setup
