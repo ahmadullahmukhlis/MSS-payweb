@@ -1,18 +1,18 @@
 from pathlib import Path,PurePosixPath
 from itertools import islice
 
+def _names(values,maximum):
+    if isinstance(values,(str,bytes)):raise ValueError("Expected artifact names")
+    try:names=tuple(islice(iter(values),maximum+1))
+    except TypeError:raise ValueError("Expected artifact names") from None
+    if not 1<=len(names)<=maximum or any(not isinstance(n,str) or not 1<=len(n)<=4096 or not n.isprintable() or "\\" in n or ":" in n or any(p in ("",".","..") for p in n.split("/")) for n in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid artifact names")
+    return names
+
 def verify_artifacts(root,required,*,max_file_bytes=52428800,max_total_bytes=536870912,maximum=10000):
     if any(type(v) is not int or v<1 for v in (max_file_bytes,max_total_bytes,maximum)) or maximum>100000 or isinstance(required,(str,bytes)):
         raise ValueError("Invalid artifact policy")
-    names=list(islice(required,maximum+1))
-    if not 1<=len(names)<=maximum:raise ValueError("Invalid artifact inventory")
-    for name in names:
-        if not isinstance(name,str) or not name or not name.isprintable() or "\\" in name:
-            raise ValueError("Invalid artifact path")
-        p=PurePosixPath(name)
-        if p.is_absolute() or not p.parts or ".." in p.parts or p.as_posix()!=name:
-            raise ValueError("Invalid artifact path")
-    if len(set(names))!=len(names):raise ValueError("Duplicate artifact")
+    names=_names(required,maximum)
     root=Path(root).resolve()
     result={};total=0
     for name in names:
@@ -27,11 +27,7 @@ def verify_artifacts(root,required,*,max_file_bytes=52428800,max_total_bytes=536
     return result
 
 def validate_artifact_names(names):
-    from itertools import islice
-    if isinstance(names,str):raise ValueError("Expected artifact names")
-    names=tuple(islice(names,1001))
-    if not 1<=len(names)<=1000 or any(not isinstance(n,str) or not n or "\\" in n or any(p in ("",".","..") for p in n.split("/")) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid artifact names")
-    return names
+    return _names(names,1000)
 
 def artifact_path(root,name):
     validate_artifact_names([name]);root=Path(root).resolve();path=(root/name).resolve()
@@ -39,19 +35,23 @@ def artifact_path(root,name):
     return path
 
 def artifact_digest(root,name,*,max_bytes=52428800):
-    import hashlib
+    import hashlib,os,stat
     if type(max_bytes) is not int or max_bytes<1:raise ValueError("Invalid byte budget")
     digest=hashlib.sha256();size=0
     with artifact_path(root,name).open("rb") as stream:
+        before=os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or not 0<before.st_size<=max_bytes:raise ValueError("Invalid artifact size")
         while chunk:=stream.read(min(65536,max_bytes-size+1)):
             size+=len(chunk)
             if size>max_bytes:raise ValueError("Artifact exceeds budget")
             digest.update(chunk)
+        after=os.fstat(stream.fileno())
+        if (before.st_size,before.st_mtime_ns,before.st_ctime_ns)!=(after.st_size,after.st_mtime_ns,after.st_ctime_ns) or size!=after.st_size:raise ValueError("Artifact changed during verification")
     if not size:raise ValueError("Empty artifact")
     return {"bytes":size,"sha256":digest.hexdigest()}
 
 def artifact_manifest(root,names,*,max_file_bytes=52428800,max_total=104857600):
-    if type(max_total) is not int or max_total<1:raise ValueError("Invalid total")
+    if any(type(v) is not int or v<1 for v in (max_total,max_file_bytes)):raise ValueError("Invalid artifact budget")
     result={};size=0
     for name in validate_artifact_names(names):
         row=artifact_digest(root,name,max_bytes=min(max_file_bytes,max_total-size))
@@ -65,7 +65,15 @@ def manifest_changes(previous,current):
     return {"added":tuple(sorted(current.keys()-previous.keys())),"removed":tuple(sorted(previous.keys()-current.keys())),"changed":tuple(sorted(k for k in previous.keys()&current.keys() if previous[k]!=current[k]))}
 
 def verify_manifest(root,expected,**limits):
-    return manifest_changes(expected,artifact_manifest(root,expected.keys(),**limits))
+    expected={k:dict(v) for k,v in validate_manifest(expected).items()}
+    root=Path(root).resolve()
+    present=[]
+    for name in expected:
+        path=(root/name).resolve()
+        if not path.is_relative_to(root):raise ValueError("Artifact outside build root")
+        if path.exists():present.append(name)
+    current=artifact_manifest(root,present,**limits) if present else {}
+    return manifest_changes(expected,current)
 
 def require_manifest(root,expected,**limits):
     if any(verify_manifest(root,expected,**limits).values()):raise ValueError("Build manifest mismatch")
@@ -93,12 +101,17 @@ def manifest_digest(manifest):
 
 def manifest_parse(raw):
     import json
-    if not isinstance(raw,str) or len(raw.encode())>1048576: raise ValueError("invalid manifest data")
+    if not isinstance(raw,str) or len(raw)>1048576:raise ValueError("invalid manifest data")
+    try:size=len(raw.encode("utf-8"))
+    except UnicodeError:raise ValueError("invalid manifest encoding") from None
+    if size>1048576:raise ValueError("invalid manifest data")
     def unique(pairs):
         result=dict(pairs)
         if len(result)!=len(pairs): raise ValueError("duplicate key")
         return result
-    return validate_manifest(json.loads(raw,object_pairs_hook=unique))
+    try:parsed=json.loads(raw,object_pairs_hook=unique)
+    except (ValueError,RecursionError):raise ValueError("invalid manifest data") from None
+    return validate_manifest(parsed)
 
 def manifest_select(manifest,names):
     validate_manifest(manifest)
@@ -122,7 +135,8 @@ def manifest_require_names(manifest,names):
     return manifest
 
 def manifest_verify_digest(manifest,expected):
-    import hmac
+    import hmac,re
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9]{64}",expected):return False
     return hmac.compare_digest(manifest_digest(manifest),expected)
 
 def manifest_read(path,*,maximum=1048576):
