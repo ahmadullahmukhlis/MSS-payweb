@@ -1,12 +1,12 @@
 from unittest.mock import Mock
 from starlette.responses import Response
+from starlette.requests import Request
 from pyweb.security import Sessions
 
 def test_logout_always_disables_response_caching():
     db=Mock()
     sessions=Sessions(db)
-    request=Mock()
-    request.cookies={}
+    request=Request({"type":"http","method":"POST","path":"/logout","headers":[]})
     response=Response()
     sessions.revoke(request,response)
     assert response.headers["cache-control"]=="no-store"
