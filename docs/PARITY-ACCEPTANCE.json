@@ -1282,7 +1282,7 @@
       "kind": "core",
       "criterion": "Collection, lazy collection, pagination and string/helper behavior",
       "status": "unassessed",
-      "evidence": "Compare documented functional semantics"
+      "evidence": "Partial lazy stream controls covered by tests/test_stream_controls.py. Compare remaining collection, pagination and helper behavior."
     },
     {
       "id": "core-utilities.context",

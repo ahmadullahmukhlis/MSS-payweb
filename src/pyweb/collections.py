@@ -766,7 +766,10 @@ class Collection:
 def collect(items=()):return Collection(items)
 
 
-class LazyCollection:
+from .stream_controls import StreamControls
+
+
+class LazyCollection(StreamControls):
     """Single-pass, lazy stream; each source is consumed only once."""
     def __init__(self,items):self._iterator=iter(items)
     def __iter__(self):return self._iterator
