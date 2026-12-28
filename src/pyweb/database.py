@@ -541,6 +541,11 @@ class Query:
     def with_scoped_related(self,name,*criteria,include_deleted=False):
         from .relationships import related_loader
         return self._new(self.statement.options(related_loader(self.model,name,criteria,include_deleted=include_deleted)))
+    def with_where_has(self,name,*criteria,include_deleted=False):
+        """Filter parents and load only the matching, globally scoped relation."""
+        from .relationships import related_filter_loader
+        condition,loader=related_filter_loader(self.model,name,criteria,session=self.session,include_deleted=include_deleted)
+        return self._new(self.statement.where(condition).options(loader).execution_options(populate_existing=True))
     def where_between(self,column,lower,upper):
         if column not in inspect(self.model).column_attrs: raise ValueError('Unknown mapped column')
         return self.filter(getattr(self.model,column).between(lower,upper))

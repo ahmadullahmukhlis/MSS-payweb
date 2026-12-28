@@ -40,3 +40,31 @@ def related_loader(model,name,criteria=(),*,include_deleted=False):
         loader=selectinload(attribute) if loader is None else loader.selectinload(attribute)
         model=relationship.mapper.class_
     return loader
+
+def related_filter_loader(model,name,criteria=(),*,session,include_deleted=False):
+    """Build existence and matching eager-load expressions from one scoped plan.
+
+    Apply target global scopes at every hop. For nested paths, eagerly load
+    only branches which satisfy the remaining relationship predicate.
+    """
+    from .orm_tools import global_predicates,predicate
+    if session is None:raise ValueError("Session required")
+    if not isinstance(criteria,(list,tuple)) or len(criteria)>32:raise ValueError("Invalid relationship criteria")
+    criteria=tuple(predicate(v) for v in criteria)
+    plan=[]
+    for index,part in enumerate(_path(name)):
+        relationship,attribute,condition=_relationship(model,part,criteria if index==len(_path(name))-1 else (),include_deleted)
+        target=relationship.mapper.class_
+        condition=and_(condition,*global_predicates(target,session))
+        plan.append((relationship,attribute,condition))
+        model=target
+    child=None
+    matched=[]
+    for relationship,attribute,condition in reversed(plan):
+        if child is not None:condition=and_(condition,child)
+        child=attribute.any(condition) if relationship.uselist else attribute.has(condition)
+        matched.append(attribute.and_(condition))
+    loader=None
+    for attribute in reversed(matched):
+        loader=selectinload(attribute) if loader is None else loader.selectinload(attribute)
+    return child,loader
