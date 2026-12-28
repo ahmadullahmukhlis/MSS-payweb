@@ -25,11 +25,17 @@ def service(tmp_path):
 def test_preflight_and_order(service):
     svc,calls=service
     seen=[]
-    def observe(conn,cursor,statement,*args):seen.append(statement)
+    def observe(conn,cursor,statement,parameters,context,executemany):
+        if (conn.dialect.name=="sqlite"
+                and context.execution_options.get("_pyweb_internal_sqlite_begin") is True
+                and statement.strip().upper() in ("BEGIN","BEGIN DEFERRED","BEGIN IMMEDIATE","BEGIN EXCLUSIVE")):
+            return
+        seen.append(statement)
+
     event.listen(svc.db.engine,"before_cursor_execute",observe)
     try:rows=inspect_snapshot_batch(svc,["sub_b","sub_a"],"cus_a",actor=1,authorize=lambda *a:True)
     finally:event.remove(svc.db.engine,"before_cursor_execute",observe)
-    assert len(seen)==1
+    assert len(seen)==1 and seen[0].lstrip().upper().startswith("SELECT")
     assert calls==["sub_b","sub_a"]
     assert [r["matches"] for r in rows]==[False,True]
 
