@@ -1042,7 +1042,7 @@
       "kind": "core",
       "criterion": "Nested validation, conditional rules, database constraints, localization and errors",
       "status": "unassessed",
-      "evidence": "Compare complete validation rule catalog"
+      "evidence": "Partial FormRequest rule evidence in tests/test_validation_multilingual_labels_rules.py. Complete catalog, nested and database rules remain to verify."
     },
     {
       "id": "core-validation.requests",
