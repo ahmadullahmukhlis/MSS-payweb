@@ -105,7 +105,8 @@ def agent_kit_router(auth, registry, runs, admit):
     @router.get("/runs/{identity}")
     def status(response: Response, identity: str = Path(pattern=r"^[a-f0-9]{32}$"),
                user=Depends(auth.current_user)):
-        result = runs.get(owner_for(user), identity)
+        owner = owner_for(user)
+        result = runs.get(owner, identity)
         if result is None:
             raise HTTPException(404, "Run not found", headers=SAFE)
         response.headers.update(SAFE)
