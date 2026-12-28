@@ -27,7 +27,8 @@ def apply_sort(statement, columns, fields, *, tie_breaker=None, nulls=None):
 def sort_inventory(columns,fields):
     from itertools import islice
     from collections.abc import Mapping
-    if not isinstance(columns,Mapping) or isinstance(fields,(str,bytes,Mapping)):
+    from sqlalchemy.sql.base import ColumnCollection
+    if not isinstance(columns,(Mapping,ColumnCollection)) or isinstance(fields,(str,bytes,Mapping)):
         raise ValueError('Invalid sort inventory')
     try:rows=tuple(islice(iter(fields),21))
     except TypeError:raise ValueError('Invalid sort inventory') from None
