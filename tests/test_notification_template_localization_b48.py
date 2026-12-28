@@ -40,3 +40,12 @@ def test_default_escape_and_locale_clone():
     expected='Hello &lt;img src=x onerror=alert(1)&gt;'
     assert catalog.render('en','hi',{'name':value})==expected
     assert catalog.with_locale('es',{'hi':'Hola {{ name }}'}).render('en','hi',{'name':value})==expected
+
+
+def test_localized_templates_deny_private_attributes_and_mutation():
+    from jinja2.exceptions import SecurityError
+    catalog=LocalizedNotifications({'en':{'private':'{{ value.__class__ }}', 'mutate':'{{ value.append(1) }}'}})
+    values=[]
+    with pytest.raises(SecurityError):catalog.render('en','private',{'value':values})
+    with pytest.raises(SecurityError):catalog.render('en','mutate',{'value':values})
+    assert values==[]
