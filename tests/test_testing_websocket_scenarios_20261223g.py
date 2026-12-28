@@ -45,3 +45,31 @@ def test_websocket_scenario_batch():
 
 def test_websocket_echo_script():
     assert m.websocket_echo_script([1])==(('send_json',1),('receive_json',1),('disconnect',1000))
+
+
+def test_websocket_scenario_headers_and_subprotocol():
+    from types import MappingProxyType
+    a=FastAPI()
+    @a.websocket("/headers")
+    async def headers_endpoint(ws:WebSocket):
+        await ws.accept(subprotocol="pyweb")
+        await ws.send_json({"value":ws.headers["x-test"],"protocols":ws.scope["subprotocols"]})
+        await ws.close(code=1000)
+    headers={"X-Test":"sample"}
+    frozen=MappingProxyType(headers)
+    expected={"value":"sample","protocols":["pyweb"]}
+    assert m.websocket_scenario(a,"/headers",[("receive_json",expected),("disconnect",1000)],
+                                headers=frozen,subprotocols=["pyweb"])==(expected,1000)
+    assert headers=={"X-Test":"sample"}
+
+def test_websocket_denial_preserves_headers():
+    a=FastAPI()
+    @a.websocket("/deny")
+    async def deny(ws:WebSocket):
+        assert ws.headers["x-test"]=="sample"
+        await ws.close(code=1008)
+    headers={"X-Test":"sample"}
+    assert m.websocket_expect_denied(a,"/deny",headers=headers)==1008
+    assert headers=={"X-Test":"sample"}
+    with pytest.raises(AssertionError,match="Unexpected denial code"):
+        m.websocket_expect_denied(a,"/deny",headers=headers,code=1000)

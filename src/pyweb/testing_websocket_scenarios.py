@@ -51,13 +51,13 @@ def websocket_execute(socket,steps,*,maximum=100):
 def websocket_scenario(app,path,steps,*,headers=None,subprotocols=None,maximum=100):
     path=websocket_test_path(path);rows=websocket_script(steps,maximum=maximum)
     with TestClient(app) as client:
-        with client.websocket_connect(path,headers=headers,subprotocols=subprotocols) as socket:return websocket_execute(socket,rows,maximum=maximum)
+        with client.websocket_connect(path,headers=dict(headers) if headers is not None else {},subprotocols=subprotocols) as socket:return websocket_execute(socket,rows,maximum=maximum)
 
 def websocket_expect_denied(app,path,*,code=1008,headers=None):
     path=websocket_test_path(path);websocket_step('disconnect',code)
     try:
         with TestClient(app) as client:
-            with client.websocket_connect(path,headers=headers):pass
+            with client.websocket_connect(path,headers=dict(headers) if headers is not None else {}):pass
     except WebSocketDisconnect as exc:
         if exc.code==code:return code
         raise AssertionError('Unexpected denial code') from None

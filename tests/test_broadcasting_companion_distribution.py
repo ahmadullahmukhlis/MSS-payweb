@@ -25,6 +25,19 @@ def test_schema(setup,event,data):
     p,c,_=setup
     with pytest.raises(ValueError):p.publish(1,"orders.1",event,data)
     assert not c
+def test_duplicate_channel_shape(setup):
+    p,c,policy=setup
+    with pytest.raises(ValueError,match="Duplicate channel shape"):
+        policy.register("orders.{other}",lambda user,other:True)
+    assert p.publish(1,"orders.1","updated",{"status":"ok"})==1
+    with pytest.raises(PermissionError):
+        p.publish(2,"orders.1","updated",{"status":"ok"})
+    assert c==[("orders.1",{"event":"updated","data":{"status":"ok"}})]
+
 def test_ambiguous(setup):
-    p,c,policy=setup;policy.register("orders.{other}",lambda user,other:True)
-    with pytest.raises(PermissionError):p.publish(1,"orders.1","updated",{"status":"ok"})
+    p,c,policy=setup
+    policy.register("orders.1",lambda user:True)
+    with pytest.raises(PermissionError):
+        p.publish(1,"orders.1","updated",{"status":"ok"})
+    assert not c
+    assert p.publish(2,"orders.2","updated",{"status":"ok"})==1
