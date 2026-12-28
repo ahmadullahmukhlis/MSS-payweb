@@ -2,7 +2,8 @@ from jinja2 import Environment,StrictUndefined
 from .localization import Translator
 from collections.abc import Mapping
 class LocalizedNotifications:
-    def __init__(self,catalog,*,fallback="en",autoescape=False):
+    """Trusted template catalog; HTML escaped by default. Explicit autoescape=False is for plain text only."""
+    def __init__(self,catalog,*,fallback="en",autoescape=True):
         if not isinstance(catalog,Mapping) or not 1<=len(catalog)<=64 or type(autoescape) is not bool:raise ValueError("Invalid notification catalog")
         self.catalog={}
         for locale,entries in catalog.items():
