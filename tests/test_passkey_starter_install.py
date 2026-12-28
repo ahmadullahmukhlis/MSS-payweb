@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
+from pyweb.core_router_versioned_group import _http_route_inventory
 from pyweb.passkey_install import PasskeySettings,install_passkeys,install_passkeys_from_env
 
 def auth():return SimpleNamespace(db=object(),current_user=lambda:{"id":1},recent_user=lambda:{"id":1})
@@ -15,11 +16,11 @@ def test_install_and_management():
     s=PasskeySettings("localhost","http://localhost",name="MSS",management=True)
     service=install_passkeys(app,a,s,backend=backend,prefix="/v2")
     assert service.rp_name=="MSS"
-    paths={r.path for r in app.routes}
+    paths={r["path"] for r in _http_route_inventory(app)}
     assert "/v2/auth/passkeys/login/start" in paths
     assert "/v2/account/passkeys/status" in paths
     assert install_passkeys(app,a,s,backend=backend,prefix="/v2") is service
-    assert len({r.path for r in app.routes})==len(paths)
+    assert len({r["path"] for r in _http_route_inventory(app)})==len(paths)
     with pytest.raises(ValueError):install_passkeys(app,a,s,prefix="/api",backend=backend)
 
 def test_disabled_and_prerequisites():
@@ -30,4 +31,4 @@ def test_disabled_and_prerequisites():
     assert not getattr(app.state,"mss_passkeys",None)
     with pytest.raises(ValueError):install_passkeys(app,a,PasskeySettings("example.test","http://example.test"),backend=object())
     service=install_passkeys(app,a,PasskeySettings("localhost","http://localhost"),backend=object())
-    assert service and not any(r.path=="/api/account/passkeys/status" for r in app.routes)
+    assert service and not any(r["path"]=="/api/account/passkeys/status" for r in _http_route_inventory(app))
