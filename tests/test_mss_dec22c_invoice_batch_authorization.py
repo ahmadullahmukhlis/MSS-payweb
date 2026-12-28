@@ -1,5 +1,7 @@
 from pyweb import billing_invoice_state_machine as m
 from unittest.mock import Mock
+from contextlib import contextmanager
+from pyweb.database import Database
 import pytest
 s=m.InvoiceStates(None)
 plan={'identity':'a','expected':'draft','target':'open','revision':0}
@@ -34,16 +36,30 @@ def test_invoice_batch_terminal_targets():
 def test_invoice_batch_report():
     assert _report()['ready']
 
+@contextmanager
+def _stored_invoice(*,opened=False):
+    db=Database("sqlite://")
+    m.InvoiceLifecycle.__table__.create(db.engine)
+    try:
+        service=m.InvoiceStates(db)
+        service.create("a")
+        if opened:assert service.transition("a","draft","open",0)
+        yield service
+    finally:db.dispose()
+
 def _planned():
-    q=m.InvoiceStates(None);q.get=Mock(return_value=('draft',0));return q.invoice_batch_plan({'a':'open'})
+    with _stored_invoice() as q:return q.invoice_batch_plan({"a":"open"})
 def _apply():
-    q=m.InvoiceStates(None);q.apply_batch=Mock(return_value=1);return q.invoice_batch_apply_authorized([plan],actor=1,authorize=lambda *v:True,confirmed=True)
+    with _stored_invoice() as q:
+        result=q.invoice_batch_apply_authorized([plan],actor=1,authorize=lambda *v:True,confirmed=True)
+        assert q.get("a")==("open",1)
+        return result
 def _stale():
-    q=m.InvoiceStates(None);q.get=Mock(return_value=('open',1));return q.invoice_batch_stale([plan])
+    with _stored_invoice(opened=True) as q:return q.invoice_batch_stale([plan])
 def _current():
-    q=m.InvoiceStates(None);q.get=Mock(return_value=('draft',0));return q.invoice_batch_require_current([plan])
+    with _stored_invoice() as q:return q.invoice_batch_require_current([plan])
 def _report():
-    q=m.InvoiceStates(None);q.get=Mock(return_value=('draft',0));return q.invoice_batch_report([plan])
+    with _stored_invoice() as q:return q.invoice_batch_report([plan])
 def test_denied_before_mutation():
     q=m.InvoiceStates(None);q.apply_batch=Mock()
     with pytest.raises(PermissionError):q.invoice_batch_apply_authorized([plan],actor=1,authorize=lambda *v:False,confirmed=True)
