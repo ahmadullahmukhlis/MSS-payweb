@@ -27,7 +27,11 @@ def output_path(relative):
     if p.is_absolute() or p.suffix!=".tmpl" or any(x in (".","..") for x in p.parts):raise ValueError("Invalid template path")
     parts=list(p.parts);parts[-1]=parts[-1][:-5]
     parts=["."+s[4:] if s.startswith("dot_") else s for s in parts]
-    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+",s) or s in (".","..") for s in parts):raise ValueError("Invalid output path")
+    # Next/Nuxt route segments are bracketed identifiers, never arbitrary paths.
+    def safe_segment(value):
+        if value in (".",".."):return False
+        return bool(re.fullmatch(r"[A-Za-z0-9_.-]+|\[(?:\.\.\.)?[A-Za-z_][A-Za-z0-9_-]*\](?:\.[A-Za-z0-9_-]+)*",value))
+    if any(not safe_segment(s) for s in parts):raise ValueError("Invalid output path")
     return "/".join(parts)
 
 def checked_templates(group,kind=None,*,max_files=1000,max_file_bytes=1048576,max_total=8388608):
