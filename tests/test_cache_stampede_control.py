@@ -12,7 +12,20 @@ def test_cached_none():
     loader=CachedLoader(Cache(),lease)
     assert loader.get("x",lambda:None) is None
     assert loader.get("x",lambda:1) is None
-    assert lease.released==[("loader:x","owner")]
+    assert lease.released==[(loader.lock_key("x"),"owner")]
 
 def test_validation():
-    with pytest.raises(ValueError): CachedLoader(None,None).get("",lambda:1)
+    with pytest.raises(TypeError,match="Invalid cache or lease backend"):
+        CachedLoader(None,None)
+    lease=Lease()
+    loader=CachedLoader(Cache(),lease)
+    with pytest.raises(ValueError):
+        loader.get("",lambda:1)
+    assert lease.released==[]
+
+def test_lock_key_namespaces_are_distinct():
+    a=CachedLoader(Cache(),Lease(),namespace="a")
+    b=CachedLoader(Cache(),Lease(),namespace="a:b")
+    assert a.lock_key("b:c")!=b.lock_key("c")
+    assert a.lock_key("b:c")==a.lock_key("b:c")
+

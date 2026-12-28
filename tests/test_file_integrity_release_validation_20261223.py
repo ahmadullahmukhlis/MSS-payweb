@@ -39,3 +39,33 @@ def test_verify_ranges(root):
 
 def test_read_manifest_file(root):
     assert f.read_manifest_file(root,f.relative_manifest(root,['a']),'a')==b'abc'
+
+
+def test_verify_relative_manifest_and_reject_tampering(root):
+    manifest=f.relative_manifest(root,["a"])
+    assert f.verify_relative_manifest(root,manifest)
+    (root/"a").write_bytes(b"xyz")
+    assert not f.verify_relative_manifest(root,manifest)
+    with pytest.raises(ValueError,match="verification failed"):
+        f.require_relative_manifest(root,manifest)
+    with pytest.raises(ValueError):
+        f.read_manifest_file(root,manifest,"a")
+
+@pytest.mark.parametrize("name",["../a","/a","./a","nested//a","nested/../a","a\\b"])
+def test_manifest_rejects_noncanonical_paths(root,name):
+    row=f.relative_manifest(root,["a"])["a"]
+    with pytest.raises(ValueError):
+        f.validate_relative_manifest({name:row})
+    assert not f.verify_relative_manifest(root,{name:row})
+
+def test_manifest_rejects_bad_metadata_and_budget(root):
+    manifest=f.relative_manifest(root,["a"])
+    for row in ({"size":True,"sha256":manifest["a"]["sha256"]},
+                {"size":3,"sha256":"invalid"},
+                {"size":-1,"sha256":manifest["a"]["sha256"]}):
+        with pytest.raises(ValueError):
+            f.validate_relative_manifest({"a":row})
+    with pytest.raises(ValueError,match="budget"):
+        f.manifest_require_budget(manifest,2)
+    assert not f.verify_relative_manifest(root,manifest,maximum_bytes=2)
+    assert f.validate_relative_manifest({})=={}

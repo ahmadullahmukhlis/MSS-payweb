@@ -1,4 +1,5 @@
 import pytest
+from http import HTTPStatus
 from pyweb import structured_errors as p
 @pytest.fixture
 def e(): return p.Problem(422,"Invalid","private",extensions={"errors":{"name":["Required"]},"trace":"secret"})
@@ -28,7 +29,7 @@ def test_problem_localize(e):
     assert p.problem_localize(e,str.upper).title=='INVALID'
 
 def test_problem_public_validation(e):
-    assert p.problem_public_validation(e,allowed_fields=['name']).as_dict()=={'status':422,'title':'Unprocessable Entity','type':'about:blank','errors':{'name':['Required']}}
+    assert p.problem_public_validation(e,allowed_fields=['name']).as_dict()=={'status':422,'title':HTTPStatus(422).phrase,'type':'about:blank','errors':{'name':['Required']}}
 
 def test_problem_correlation(e):
     assert p.problem_correlation(e,'abc-1').extensions['request_id']=='abc-1'
