@@ -452,3 +452,16 @@ class Authorization:
             names=tuple(session.scalars(stmt.order_by(Role.name).limit(limit+1)))
         page=names[:limit]
         return {"roles":page,"next_cursor":page[-1] if len(names)>limit else None}
+
+    def permissionless_roles(self, *, after=None, limit=100):
+        """Page registered roles that grant no permissions."""
+        from sqlalchemy import exists
+        if type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid page size")
+        stmt=select(Role.name).where(~exists(select(1).where(RoleGrant.role==Role.name)))
+        if after is not None:
+            stmt=stmt.where(Role.name>_name(after))
+        with self.db.transaction() as session:
+            rows=tuple(session.scalars(stmt.order_by(Role.name).limit(limit+1)))
+        page=rows[:limit]
+        return {"roles":page,"next_cursor":page[-1] if len(rows)>limit else None}
