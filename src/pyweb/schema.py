@@ -8,14 +8,21 @@ def identifier(value):
     return value
 
 def names(values):
+    from collections.abc import Mapping
+    from itertools import islice
     if isinstance(values,str):values=(values,)
-    result=tuple(identifier(v) for v in values)
+    if isinstance(values,(bytes,Mapping)):raise ValueError("Invalid column list")
+    try:result=tuple(identifier(v) for v in islice(iter(values),101))
+    except TypeError:raise ValueError("Invalid column list") from None
+    if len(result)>100:raise ValueError("Column list exceeds budget")
     if not result or len(set(result))!=len(result):raise ValueError("Invalid column list")
     return result
 
 class ColumnDefinition:
     def __init__(self,column):self.column=column
-    def nullable(self,value=True):self.column.nullable=bool(value);return self
+    def nullable(self,value=True):
+        if type(value) is not bool:raise ValueError("Invalid nullable flag")
+        self.column.nullable=value;return self
     def default(self,value):
         if not isinstance(value,str):raise TypeError("Server literal defaults must be strings")
         self.column.server_default=sa.DefaultClause(value)
@@ -40,7 +47,7 @@ class Blueprint:
     def text(self,name):return self.column(name,sa.Text(),nullable=False)
     def boolean(self,name):return self.column(name,sa.Boolean(),nullable=False)
     def decimal(self,name,precision=12,scale=2):
-        if not 1<=precision<=38 or not 0<=scale<=precision:raise ValueError("Invalid decimal")
+        if type(precision) is not int or type(scale) is not int or not 1<=precision<=38 or not 0<=scale<=precision:raise ValueError("Invalid decimal")
         return self.column(name,sa.Numeric(precision,scale),nullable=False)
     def json(self,name):return self.column(name,sa.JSON(),nullable=False)
     def uuid(self,name):return self.column(name,sa.Uuid(),nullable=False)
@@ -89,26 +96,29 @@ class Blueprint:
         self.items.append(sa.UniqueConstraint(*names(columns),name=identifier(name)))
     def primary(self,name,columns):
         self.items.append(sa.PrimaryKeyConstraint(*names(columns),name=identifier(name)))
-    def foreign(self,name,columns,table,references,on_delete=None):
+    def foreign(self,name,columns,table,references,on_delete=None,*,on_update=None):
         local,remote=names(columns),names(references)
         if len(local)!=len(remote):raise ValueError("Foreign key arity mismatch")
         table=identifier(table)
-        if on_delete not in (None,"CASCADE","RESTRICT","SET NULL","NO ACTION"):raise ValueError("Invalid delete action")
-        self.items.append(sa.ForeignKeyConstraint(local,[table+"."+c for c in remote],name=identifier(name),ondelete=on_delete))
+        actions=(None,"CASCADE","RESTRICT","SET NULL","NO ACTION")
+        if on_delete not in actions or on_update not in actions:raise ValueError("Invalid referential action")
+        self.items.append(sa.ForeignKeyConstraint(local,[table+"."+c for c in remote],name=identifier(name),ondelete=on_delete,onupdate=on_update))
     def index(self,name,columns,unique=False):
-        self.indexes.append((identifier(name),names(columns),bool(unique)))
+        if type(unique) is not bool:raise ValueError("Invalid unique flag")
+        self.indexes.append((identifier(name),names(columns),unique))
 
     def uuid_primary(self,name='id'):
         return self.column(name,sa.Uuid(),primary_key=True)
 
-    def foreign_id(self,name,table,*,references='id',constraint_name,on_delete=None):
-        column=self.big_integer(name)
-        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete)
+    def foreign_id(self,name,table,*,references='id',constraint_name,on_delete=None,on_update=None,big=True):
+        if type(big) is not bool:raise ValueError("Invalid foreign key size")
+        column=self.big_integer(name) if big else self.integer(name)
+        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete,on_update=on_update)
         return column
 
-    def foreign_uuid(self,name,table,*,references='id',constraint_name,on_delete=None):
+    def foreign_uuid(self,name,table,*,references='id',constraint_name,on_delete=None,on_update=None):
         column=self.uuid(name)
-        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete)
+        self.foreign(constraint_name,[name],table,[references],on_delete=on_delete,on_update=on_update)
         return column
 
     def morphs(self,name,*,index_name,nullable=False):
@@ -144,10 +154,32 @@ class Blueprint:
     def column_names(self):
         return tuple(c.name for c in self.items if isinstance(c,sa.Column))
 
+def _build(table,callback):
+    from .orm_tools import sync_call
+    if not callable(callback):raise TypeError("Expected schema callback")
+    b=Blueprint(table);sync_call(callback,b)
+    return b
+
+def _validate_creation(blueprint):
+    columns={c.name:c for c in blueprint.items if isinstance(c,sa.Column)}
+    if not columns:raise ValueError("Expected table columns")
+    identifiers=[]
+    for item in blueprint.items:
+        if isinstance(item,sa.Column):continue
+        if item.name is not None:identifiers.append(item.name)
+        # Unbound constraints hold their named columns in pending_colargs.
+        selected=tuple(c if isinstance(c,str) else c.name for c in getattr(item,"_pending_colargs",()) if isinstance(c,(str,sa.Column)))
+        if any(k not in columns for k in selected):raise ValueError("Unknown constraint column")
+        if isinstance(item,sa.ForeignKeyConstraint) and (item.ondelete=="SET NULL" or item.onupdate=="SET NULL") and any(not columns[k].nullable for k in selected):raise ValueError("SET NULL requires nullable columns")
+    for name,selected,_ in blueprint.indexes:
+        identifiers.append(name)
+        if any(k not in columns for k in selected):raise ValueError("Unknown index column")
+    if len(set(identifiers))!=len(identifiers):raise ValueError("Duplicate constraint or index name")
+
 class Schema:
     def __init__(self,operations):self.op=operations
     def create(self,table,callback):
-        b=Blueprint(table);callback(b)
+        b=_build(table,callback);_validate_creation(b)
         self.op.create_table(b.table,*b.items)
         for name,columns,unique in b.indexes:self.op.create_index(name,b.table,list(columns),unique=unique)
     def drop(self,table):self.op.drop_table(identifier(table))
@@ -158,7 +190,7 @@ class Schema:
     def has_column(self,table,column):
         return identifier(column) in {c["name"] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table))}
     def add(self,table,callback):
-        b=Blueprint(table);callback(b)
+        b=_build(table,callback)
         if b.indexes or any(not isinstance(c,sa.Column) or c.primary_key or c.unique or c.index for c in b.items):raise ValueError("Use explicit batch operations for constraints and indexes")
         with self.op.batch_alter_table(b.table) as batch:
             for column in b.items:batch.add_column(column)
@@ -166,7 +198,20 @@ class Schema:
         with self.op.batch_alter_table(identifier(table)) as batch:batch.drop_column(identifier(column))
     def rename_column(self,table,old,new):
         with self.op.batch_alter_table(identifier(table)) as batch:batch.alter_column(identifier(old),new_column_name=identifier(new))
-    def create_index(self,table,name,columns,unique=False):self.op.create_index(identifier(name),identifier(table),list(names(columns)),unique=bool(unique))
+    def create_index(self,table,name,columns,unique=False):
+        if type(unique) is not bool:raise ValueError("Invalid unique flag")
+        self.op.create_index(identifier(name),identifier(table),list(names(columns)),unique=unique)
+
+    def add_unique(self,table,name,columns):
+        """Add an explicit named unique constraint to an existing table."""
+        table,name,columns=identifier(table),identifier(name),names(columns)
+        if not self.has_columns(table,columns):raise ValueError("Unknown constraint column")
+        with self.op.batch_alter_table(table) as batch:batch.create_unique_constraint(name,list(columns))
+
+    def drop_constraint(self,table,name,*,kind):
+        """Remove an explicit named constraint using the dialect batch API."""
+        if kind not in ("unique","foreignkey","check","primary"):raise ValueError("Invalid constraint type")
+        with self.op.batch_alter_table(identifier(table)) as batch:batch.drop_constraint(identifier(name),type_=kind)
     def drop_index(self,table,name):self.op.drop_index(identifier(name),table_name=identifier(table))
     def batch(self,table):
         """Native Alembic batch API for advanced constraints and type changes."""
@@ -247,7 +292,7 @@ class Schema:
 
     def add_if_missing(self,table,column,callback):
         if self.has_column(table,column): return False
-        b=Blueprint(table);callback(b)
+        b=_build(table,callback)
         if len(b.items)!=1 or not isinstance(b.items[0],sa.Column) or b.items[0].name!=identifier(column) or b.indexes or b.items[0].primary_key or b.items[0].unique or b.items[0].index: raise ValueError('Expected one plain column')
         with self.op.batch_alter_table(b.table) as batch: batch.add_column(b.items[0])
         return True
