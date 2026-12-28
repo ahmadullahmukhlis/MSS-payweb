@@ -20,13 +20,20 @@ def test_async_cast_not_assigned(monkeypatch):
 def test_async_observer_aborts_flush():
     class Observer:
         async def before_insert(self,target,connection):pass
+    with pytest.raises(TypeError, match="before_insert must be synchronous"):
+        observe(Item,Observer())
+
+    class RuntimeObserver:
+        def before_insert(self,target,connection):
+            async def work():pass
+            return work()
     engine=create_engine("sqlite://")
     Item.__table__.create(engine)
-    remove=observe(Item,Observer())
+    remove=observe(Item,RuntimeObserver())
     try:
         with Session(engine) as s:
             s.add(Item(name="a"))
-            with pytest.raises(TypeError):s.flush()
+            with pytest.raises(TypeError, match="synchronous callback"):s.flush()
             s.rollback()
             assert Item.query(s).count()==0
     finally:
