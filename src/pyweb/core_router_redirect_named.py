@@ -1,9 +1,8 @@
 from starlette.responses import RedirectResponse
 
 def redirect_to(request,name,*,parameters=None,status=303):
-    if status not in (302,303,307,308):raise ValueError("Invalid redirect status")
-    path=request.app.url_path_for(name,**(parameters or {}))
-    return RedirectResponse(str(path),status_code=status)
+    path=redirect_named_path(request,name,parameters=parameters)
+    return RedirectResponse(path,status_code=redirect_status(status),headers={"Cache-Control":"no-store"})
 
 def redirect_status(status):
     if type(status) is not int or status not in (302,303,307,308): raise ValueError("Invalid redirect status")
@@ -12,7 +11,11 @@ def redirect_status(status):
 def redirect_local_path(path):
     from urllib.parse import urlsplit,unquote
     if not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or "\\" in path or any(ord(c)<32 or ord(c)==127 for c in path): raise ValueError("Unsafe redirect")
-    parsed=urlsplit(path);decoded=unquote(parsed.path)
+    if len(path)>8192:raise ValueError("Redirect exceeds budget")
+    try:
+        path.encode("utf-8")
+        parsed=urlsplit(path);decoded=unquote(parsed.path,errors="strict")
+    except UnicodeError:raise ValueError("Unsafe redirect") from None
     if parsed.scheme or parsed.netloc or decoded.startswith("//") or "\\" in decoded or any(ord(c)<32 or ord(c)==127 for c in decoded): raise ValueError("Unsafe redirect")
     return path
 
@@ -23,19 +26,24 @@ def redirect_parameters(parameters):
 
 def redirect_named_path(request,name,*,parameters=None):
     if not isinstance(name,str) or not name or len(name)>200: raise ValueError("Invalid route name")
-    return redirect_local_path(str(request.app.url_path_for(name,**redirect_parameters(parameters))))
+    path=redirect_local_path(str(request.app.url_path_for(name,**redirect_parameters(parameters))))
+    if "?" in path or "#" in path:raise ValueError("Route path contains query or fragment")
+    return path
 
 def redirect_query(path,query):
     from urllib.parse import urlencode,urlsplit,urlunsplit
     p=urlsplit(redirect_local_path(path))
     if p.query or p.fragment or not isinstance(query,dict) or len(query)>100 or any(not isinstance(k,str) or type(v) not in (str,int) for k,v in query.items()): raise ValueError("Invalid query")
-    result=urlunsplit(("","",p.path,urlencode(query),""))
+    if any(len(k)>1000 or isinstance(v,str) and len(v)>8192 for k,v in query.items()):
+        raise ValueError("Invalid query")
+    try:result=urlunsplit(("","",p.path,urlencode(query),""))
+    except (UnicodeError,ValueError):raise ValueError("Invalid query") from None
     if len(result)>8192: raise ValueError("Redirect exceeds budget")
     return result
 
 def redirect_named_query(request,name,*,parameters=None,query=None,status=303):
     path=redirect_named_path(request,name,parameters=parameters)
-    return RedirectResponse(redirect_query(path,query or {}),status_code=redirect_status(status),headers={"Cache-Control":"no-store"})
+    return RedirectResponse(redirect_query(path,{} if query is None else query),status_code=redirect_status(status),headers={"Cache-Control":"no-store"})
 
 def redirect_named_authorized(request,name,*,actor,authorize,parameters=None,status=303):
     from .orm_tools import sync_call
@@ -54,4 +62,7 @@ def redirect_fragment(path,fragment):
     from urllib.parse import quote
     path=redirect_local_path(path)
     if "#" in path or not isinstance(fragment,str) or len(fragment)>1000: raise ValueError("Invalid fragment")
-    return path+"#"+quote(fragment,safe="")
+    try:result=path+"#"+quote(fragment,safe="")
+    except UnicodeError:raise ValueError("Invalid fragment") from None
+    if len(result)>8192:raise ValueError("Redirect exceeds budget")
+    return result
