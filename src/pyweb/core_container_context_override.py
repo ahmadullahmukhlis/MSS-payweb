@@ -1,14 +1,20 @@
 from contextlib import contextmanager
 from .container import Container
+from collections.abc import Mapping
+
+def _overrides(values,*,factories=False):
+    if not isinstance(values,Mapping) or len(values)>100:raise ValueError("Invalid overrides")
+    rows=dict(values)
+    for key,value in rows.items():
+        if key is None or isinstance(key,str) and not key.strip():raise ValueError("Invalid override key")
+        if factories and not callable(value):raise ValueError("Invalid override factory")
+    return rows
 
 @contextmanager
-def isolated_container(parent,overrides):
-    if not isinstance(parent,Container):raise TypeError("Container required")
-    child=Container()
-    with parent._lock:
-        child._bindings=dict(parent._bindings)
-        child._instances=dict(parent._instances)
-    for key,value in overrides.items():child.instance(key,value)
+def isolated_container(parent,overrides,*,inherit_instances=False):
+    rows=_overrides(overrides)
+    child=clone_container(parent,inherit_instances=inherit_instances)
+    for key,value in rows.items():child.instance(key,value)
     with child.scope():yield child
 
 def clone_container(parent,*,inherit_instances=True):
@@ -20,25 +26,25 @@ def clone_container(parent,*,inherit_instances=True):
     return child
 
 def container_override_instances(parent,overrides):
-    from collections.abc import Mapping
-    if not isinstance(overrides,Mapping) or len(overrides)>100: raise ValueError("Invalid overrides")
-    child=clone_container(parent)
-    for k,v in overrides.items(): child.instance(k,v)
+    rows=_overrides(overrides)
+    child=clone_container(parent,inherit_instances=False)
+    for k,v in rows.items():child.instance(k,v)
     return child
 
-def container_override_factories(parent,overrides):
-    if not isinstance(overrides,dict) or len(overrides)>100 or any(not callable(v) for v in overrides.values()): raise ValueError("Invalid overrides")
-    child=clone_container(parent)
-    for k,v in overrides.items(): child.bind(k,v)
+def container_override_factories(parent,overrides,*,lifetime="transient"):
+    rows=_overrides(overrides,factories=True)
+    if lifetime not in ("transient","singleton","scoped"):raise ValueError("Invalid lifetime")
+    child=clone_container(parent,inherit_instances=False)
+    for k,v in rows.items():child.bind(k,v,singleton=lifetime=="singleton",scoped=lifetime=="scoped")
     return child
 
 def container_without(parent,keys):
-    child=clone_container(parent)
+    child=clone_container(parent,inherit_instances=False)
     for key in child._selected_keys(keys): child.unbind(key)
     return child
 
 def container_only(parent,keys):
-    child=clone_container(parent); keys=child._selected_keys(keys)
+    child=clone_container(parent,inherit_instances=False); keys=child._selected_keys(keys)
     child.require_bound(*keys)
     for k in child.keys():
         if k not in keys: child.unbind(k)
@@ -64,3 +70,19 @@ def container_require_contract(parent,requirements):
         values=child.resolve_many(list(requirements))
         if any(not isinstance(values[k],t) for k,t in requirements.items()): raise TypeError("Service contract mismatch")
         return values
+
+@contextmanager
+def container_override_scope(parent,*,instances=None,factories=None,singletons=None,scoped=None):
+    """Build isolated mixed-lifetime bindings, refusing overlapping override keys."""
+    groups=[_overrides({} if instances is None else instances),
+            *(_overrides({} if values is None else values,factories=True) for values in (factories,singletons,scoped))]
+    seen=set()
+    for rows in groups:
+        if seen&rows.keys():raise ValueError("Conflicting override keys")
+        seen.update(rows)
+    if len(seen)>100:raise ValueError("Override budget exceeded")
+    child=clone_container(parent,inherit_instances=False)
+    for k,v in groups[0].items():child.instance(k,v)
+    for lifetime,rows in zip(("transient","singleton","scoped"),groups[1:]):
+        for k,v in rows.items():child.bind(k,v,singleton=lifetime=="singleton",scoped=lifetime=="scoped")
+    with child.scope():yield child
