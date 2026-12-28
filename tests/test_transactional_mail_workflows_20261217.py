@@ -25,8 +25,17 @@ def test_send_checked():
 def test_send_transactional():
     with pytest.raises(RuntimeError):mail().send_transactional(**entry(),session=SimpleNamespace(in_transaction=lambda:False))
 
-def test_send_batch():
-    assert mail().send_batch([entry()],session=SimpleNamespace(in_transaction=lambda:True))==(entry(),)
+@pytest.fixture
+def session():
+    from pyweb.database import Database
+    db=Database("sqlite://")
+    try:
+        with db.transaction() as active:
+            yield active
+    finally:db.dispose()
+
+def test_send_batch(session):
+    assert mail().send_batch([entry()],session=session)==(entry(),)
 
 def test_batch_summary():
     assert mail().batch_summary([entry()])["count"]==1
@@ -34,5 +43,32 @@ def test_batch_summary():
 def test_deliver_checked():
     assert mail().deliver_checked(entry())[-1]=="Hello"
 
-def test_send_batch_report():
-    assert mail().send_batch_report([entry()],session=SimpleNamespace(in_transaction=lambda:True))["count"]==1
+def test_send_batch_report(session):
+    report=mail().send_batch_report([entry()],session=session)
+    assert report["count"]==1
+    assert report["results"]==(entry(),)
+
+def test_batch_dispatch_failure_rolls_back_savepoint():
+    from pyweb.database import Database
+    from pyweb.queue import Queue as RealQueue,Job
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        queue=RealQueue(db)
+        service=m.QueuedMail(queue,SimpleNamespace(send=lambda *a:a))
+        dispatch=queue.dispatch
+        calls=[]
+        def fail_second(name,payload,**kwargs):
+            calls.append(payload)
+            if len(calls)==2:
+                raise RuntimeError("dispatch failed")
+            return dispatch(name,payload,**kwargs)
+        with db.transaction() as active:
+            from unittest.mock import patch
+            with patch.object(RealQueue,"dispatch",lambda self,*a,**kw:fail_second(*a,**kw)):
+                with pytest.raises(RuntimeError,match="dispatch failed"):
+                    service.send_batch([entry(),entry()],session=active)
+            assert Job.query(active).count()==0
+            service.send_batch([entry()],session=active)
+            assert Job.query(active).count()==1
+    finally:db.dispose()
