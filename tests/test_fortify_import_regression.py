@@ -32,7 +32,8 @@ def test_route_registration_and_credential_cleanup(tmp_path):
     auth=Auth(db,secure_cookies=False,spa_sessions=True)
     app=FastAPI();app.include_router(auth.router)
     install_fortify(app,auth,recent_key=b"k"*32)
-    paths=[(route.path,method) for route in app.routes for method in getattr(route,"methods",())]
+    from pyweb.core_router_versioned_group import _http_route_inventory
+    paths=[(row["path"],method) for row in _http_route_inventory(app) for method in row["methods"]]
     for path in ("/api/account/profile/delete","/api/account/profile/email","/api/account/password/change","/api/account/password/confirm"):
         assert paths.count((path,"POST"))==1
     try:
