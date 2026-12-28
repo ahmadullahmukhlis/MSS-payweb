@@ -21,7 +21,10 @@ def test_uncovered(root):
 def test_require(root):
     assert page_policy_require(root,{"pages.admin":[dependency]},public=["pages.index"])
 def test_merge(root):
-    assert page_policy_merge(root,{"pages.admin":[dependency]},{"pages.admin":[dependency]})["pages.admin"]==(dependency,dependency)
+    def second_dependency():return True
+    assert page_policy_merge(root,{"pages.admin":[dependency]},{"pages.admin":[second_dependency]})["pages.admin"]==(dependency,second_dependency)
+    with pytest.raises(ValueError,match="Duplicate page dependency"):
+        page_policy_merge(root,{"pages.admin":[dependency]},{"pages.admin":[dependency]})
 def test_prefix(root):
     assert page_policy_prefix(root,"/admin",[dependency])=={"pages.admin":(dependency,)}
 def test_authorization():
