@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import {flashClient,validateFlashData} from './core/services/flash-client.js';
 let token='csrf:'+'a'.repeat(43),requests=[];
 globalThis.fetch=(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}));
-const response=data=>({ok:true,status:200,json:async()=>data});
+const response=data=>Response.json(data);
 const client=flashClient(()=>token);
 assert.throws(()=>client.forget(['notice'],false));
 await assert.rejects(client.peek(['notice','notice']));
@@ -36,4 +36,5 @@ const removal=client.forget(['notice'],true);token='csrf:'+'b'.repeat(43);
 requests[3].resolve(response({removed:1}));await assert.rejects(removal);
 token='a'.repeat(43);await assert.rejects(client.consume(['notice']));
 """)
-    subprocess.run([node,str(tmp_path/"test.mjs")],check=True,capture_output=True)
+    result=subprocess.run([node,str(tmp_path/"test.mjs")],capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stdout+result.stderr
