@@ -29,7 +29,7 @@ def test_confirmation_is_bound_to_live_credential():
     assert client.post("/api/account/password/confirm",headers=headers,json={"password":"incorrect-password-123"}).status_code==401
     result=client.post("/api/account/password/confirm",headers=headers,json={"password":data["password"]})
     assert result.status_code==200
-    assert result.headers["Cache-Control"]=="no-store"
+    assert result.headers["Cache-Control"]=="private, no-store"
     proof=result.json()["confirmation_token"]
     confirmed={**headers,"X-Recent-Auth":proof}
     assert client.get("/api/account/password/confirmation",headers=confirmed).json()["confirmed"]
