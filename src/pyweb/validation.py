@@ -563,3 +563,11 @@ def cross_field_batch_report(validator, rows, rules, *, maximum=100):
         except ValidationError as exc:
             errors[index]=exc.errors
     return {"valid":valid,"errors":errors}
+
+def cross_field_equal(fields):
+    """Require identical JSON values across all supplied fields."""
+    from .json_serialization import json_equal
+    def check(values):
+        items=tuple(values.values())
+        return all(json_equal(items[0],item) for item in items[1:])
+    return cross_field_rule(fields,check,"Values must match")
