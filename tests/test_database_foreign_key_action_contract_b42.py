@@ -41,3 +41,26 @@ def test_empty_actions(db):
 
 def test_duplicate_columns(db):
     with pytest.raises(ValueError): run(db,{'ondelete':'CASCADE'},('parent_id','parent_id'))
+
+
+def test_composite_and_attached_schema_actions():
+    from pyweb.database_foreign_key_action_contract import action_inventory
+    engine=create_engine("sqlite://")
+    try:
+        with engine.begin() as c:
+            c.exec_driver_sql("ATTACH DATABASE ':memory:' AS audit")
+            c.exec_driver_sql("CREATE TABLE audit.parent (a INTEGER,b INTEGER,PRIMARY KEY(a,b))")
+            c.exec_driver_sql("CREATE TABLE audit.child (a INTEGER,b INTEGER,FOREIGN KEY(a,b) REFERENCES parent(a,b) ON DELETE SET NULL ON UPDATE CASCADE)")
+        assert action_inventory(SimpleNamespace(engine=engine),"child",schema="audit")=={
+            ("a","b"):{"ondelete":"SET NULL","onupdate":"CASCADE"}}
+    finally:engine.dispose()
+
+def test_ambiguous_foreign_key_actions_rejected():
+    engine=create_engine("sqlite://")
+    try:
+        with engine.begin() as c:
+            c.exec_driver_sql("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+            c.exec_driver_sql("CREATE TABLE child (parent_id INTEGER,FOREIGN KEY(parent_id) REFERENCES parent(id),FOREIGN KEY(parent_id) REFERENCES parent(id) ON DELETE CASCADE)")
+        with pytest.raises(ValueError,match="Ambiguous foreign key"):
+            verify_actions(SimpleNamespace(engine=engine),"child",{})
+    finally:engine.dispose()
