@@ -36,3 +36,19 @@ def test_negative_bypass_and_authorization():
     with pytest.raises(PermissionError):m.negative_authorized_batch(n,["a"],lambda _:pytest.fail("loader"),actor=1,authorize=lambda *_:False,validate=lambda *_:True)
     assert m.negative_validated_batch(n,["a"],lambda _:{"a":None},validate=lambda *_:True,cache_misses=False)=={"a":None}
     assert n.cached_state("a")=={"state":"absent"}
+
+
+def test_async_loader_rejected_even_for_cached_values():
+    n=lookup()
+    n.remember("a",1)
+    async def load(*args):return 2
+    class AsyncLoader:
+        async def __call__(self,*args):return 2
+    for callback in (load,AsyncLoader()):
+        with pytest.raises(TypeError,match="synchronous loader"):
+            n.lookup("a",callback)
+        with pytest.raises(TypeError):
+            n.lookup_many(["a"],callback)
+        with pytest.raises(TypeError):
+            m.negative_batch_load(n,["a"],callback)
+    assert n.cached_state("a")=={"state":"positive","value":1}
