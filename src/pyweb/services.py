@@ -144,11 +144,18 @@ class Cache:
     @observed('cache','clear')
     def clear(self):
         with self._lock: self._data.clear()
-    def replace(self,key,value):
-        """Replace a live value without extending expiration."""
+    def replace(self,key,value,*,ttl=None):
+        """Replace only a live value, preserving expiry unless TTL is explicit."""
+        import math
+        if ttl is not None and (type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000):
+            raise ValueError("Invalid TTL")
         with self._lock:
-            if not self.has(key):return False
-            self._data[key]=(value,self._data[key][1])
+            now=time.monotonic()
+            entry=self._data.get(key)
+            if entry is None or entry[1]<=now:
+                self._data.pop(key,None)
+                return False
+            self._data[key]=(value,entry[1] if ttl is None else now+ttl)
             return True
 
     def remember(self,key,callback,ttl=60):
@@ -511,9 +518,13 @@ class RedisCache:
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
         return tuple(keys)
 
-    def replace(self,key,value):
+    def replace(self,key,value,*,ttl=None):
+        """Atomically replace an existing key and optionally reset expiration."""
         if not isinstance(key,str) or not key:raise ValueError("Invalid key")
-        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),xx=True,keepttl=True))
+        if ttl is not None and (type(ttl) is not int or not 1<=ttl<=31536000):
+            raise ValueError("Invalid TTL")
+        options={"keepttl":True} if ttl is None else {"ex":ttl}
+        return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),xx=True,**options))
 
     def put_forever(self,key,value):
         if not isinstance(key,str) or not key:raise ValueError("Invalid key")
