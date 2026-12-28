@@ -1,18 +1,24 @@
-def apply_null_filters(statement,columns,filters):
-    from itertools import islice
-    filters=tuple(islice(filters,51))
-    if len(filters)>50: raise ValueError("Too many filters")
-    seen=set()
-    for name,is_null in filters:
-        if name not in columns or type(is_null) is not bool or name in seen:
+from collections.abc import Mapping
+from itertools import islice
+
+def null_filter_inventory(columns,filters):
+    if isinstance(filters,(str,bytes,Mapping)):raise ValueError("Invalid null filters")
+    try:rows=tuple(islice(iter(filters),51))
+    except TypeError:raise ValueError("Invalid null filters") from None
+    if len(rows)>50 or any(not isinstance(row,(tuple,list)) or len(row)!=2 for row in rows):raise ValueError("Invalid null filters")
+    seen=set();result=[]
+    for name,is_null in rows:
+        if not isinstance(name,str) or not name or name not in columns or type(is_null) is not bool or name in seen:
             raise ValueError("Invalid null filter")
-        seen.add(name)
-        column=columns[name]
-        statement=statement.where(column.is_(None) if is_null else column.is_not(None))
-    return statement
+        seen.add(name);result.append((name,is_null))
+    return tuple(result)
+
+def apply_null_filters(statement,columns,filters):
+    rows=null_filter_inventory(columns,filters)
+    return statement.where(*(columns[name].is_(None) if is_null else columns[name].is_not(None) for name,is_null in rows))
 
 def null_field_selection(columns,fields):
-    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=50 or len(set(fields))!=len(fields) or not set(fields)<=columns.keys():raise ValueError("Invalid fields")
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=50 or any(not isinstance(k,str) or not k or k not in columns for k in fields) or len(set(fields))!=len(fields):raise ValueError("Invalid fields")
     return tuple(columns[k] for k in fields)
 
 def null_any(statement,columns,fields):
@@ -48,8 +54,9 @@ def null_coalesce_column(column,default):
 def null_model_filters(query,filters):
     from sqlalchemy import inspect
     mapped=set(inspect(query.model).column_attrs.keys())-set(getattr(query.model,"__hidden__",()))-{"password_hash","digest","secret"}
-    if not isinstance(filters,(list,tuple)) or len(filters)>50 or any(k not in mapped for k,_ in filters):raise ValueError("Invalid mapped filter")
-    return apply_null_filters(query._select(),{k:getattr(query.model,k) for k in mapped},filters)
+    columns={k:getattr(query.model,k) for k in mapped}
+    rows=null_filter_inventory(columns,filters)
+    return apply_null_filters(query._select(),columns,rows)
 
 
 def null_pattern_counts(session,statement,columns,fields):
@@ -77,3 +84,32 @@ def null_pattern_filter(statement,columns,fields,pattern):
     elif pattern=="partial":condition=and_(or_(*(c.is_(None) for c in selected)),or_(*(c.is_not(None) for c in selected)))
     else:raise ValueError("Invalid null pattern")
     return statement.where(condition)
+
+def null_authorized_filters(statement,columns,filters,*,actor,authorize):
+    """Authorize every selected field before applying any filter."""
+    from .orm_tools import sync_call
+    rows=null_filter_inventory(columns,filters)
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,name) is not True for name,_ in rows):
+        raise PermissionError("Null filter denied")
+    return apply_null_filters(statement,columns,rows)
+
+def null_count_expression(columns,fields):
+    from sqlalchemy import case
+    selected=null_field_selection(columns,fields)
+    return sum(case((c.is_(None),1),else_=0) for c in selected)
+
+def null_count_filter(statement,columns,fields,*,minimum=0,maximum=None):
+    selected=null_field_selection(columns,fields)
+    maximum=len(selected) if maximum is None else maximum
+    if type(minimum) is not int or type(maximum) is not int or not 0<=minimum<=maximum<=len(selected):
+        raise ValueError("Invalid null count bounds")
+    count=null_count_expression(columns,fields)
+    return statement.where(count.between(minimum,maximum))
+
+def null_count_histogram(session,statement,columns,fields):
+    from sqlalchemy import select,func
+    count=null_count_expression(columns,fields).label("null_count")
+    source=statement.with_only_columns(count,maintain_column_froms=True).subquery()
+    result=session.execute(select(source.c.null_count,func.count()).group_by(source.c.null_count).order_by(source.c.null_count))
+    try:return dict(result.all())
+    finally:result.close()
