@@ -9,7 +9,11 @@ def provider(result):
 
 @pytest.mark.parametrize("payload",[{},{"choices":[]},{"choices":[{"message":{"content":None}}]}])
 def test_invalid_completion(payload):
-    with pytest.raises(ValueError,match="Invalid completion response"):provider(payload).complete([])
+    p=provider(payload)
+    messages=[{"role":"user","content":"hello"}]
+    with pytest.raises(ValueError,match="Invalid completion response"):
+        p.complete(messages)
+    p._post.assert_called_once_with("/chat/completions",{"model":"chat","messages":messages})
 
 @pytest.mark.parametrize("vector",[[],[True],[float("inf")],["1"],[10**1000]])
 def test_invalid_embedding(vector):
@@ -17,5 +21,15 @@ def test_invalid_embedding(vector):
         provider({"data":[{"embedding":vector}]}).embed("hello")
 
 def test_valid_responses():
-    assert provider({"choices":[{"message":{"content":"ok"}}]}).complete([])=="ok"
+    p=provider({"choices":[{"message":{"content":"ok"}}]})
+    messages=[{"role":"user","content":"hello"}]
+    assert p.complete(messages)=="ok"
+    p._post.assert_called_once_with("/chat/completions",{"model":"chat","messages":messages})
     assert provider({"data":[{"embedding":[1,.5]}]}).embed("hello")==[1,.5]
+
+
+def test_empty_completion_rejected_before_transport():
+    p=provider({"choices":[{"message":{"content":"ok"}}]})
+    with pytest.raises(ValueError,match="Invalid completion message count"):
+        p.complete([])
+    p._post.assert_not_called()

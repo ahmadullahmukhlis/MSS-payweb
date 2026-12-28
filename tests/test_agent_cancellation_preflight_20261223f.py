@@ -1,8 +1,10 @@
 import pytest
-from unittest.mock import Mock,MagicMock
+from unittest.mock import Mock
 from pyweb import agent_run_cancel as m
 def service():
-    runs=Mock(spec=m.AgentRuns);runs.db.transaction.return_value=MagicMock();return runs
+    db=Mock()
+    db.transaction.side_effect=AssertionError("Invalid cancellation must not access database")
+    return m.AgentRuns(db)
 def row(i='a'*32,t=1):return {'id':i,'updated':t}
 
 def test_cancel_identity():
@@ -34,3 +36,30 @@ def test_cancel_plan_before():
 
 def test_cancel_require_count():
     with pytest.raises(ValueError):m.cancel_require_count('u',[row()],2)
+
+
+def test_cancel_plan_persisted_atomic_rollback():
+    from pyweb.database import Database
+    db=Database("sqlite://")
+    m.AgentRun.__table__.create(db.engine)
+    try:
+        runs=m.AgentRuns(db)
+        a,b,c="a"*32,"b"*32,"c"*32
+        with db.transaction() as session:
+            for identity,owner in ((a,"u"),(b,"u"),(c,"other")):
+                session.add(m.AgentRun(id=identity,owner=owner,state="pending",updated=1))
+        permit=lambda *args:True
+        plan=m.cancel_plan(runs,"u",[b,a],actor=1,authorize=permit)
+        assert plan==(row(a),row(b))
+        with pytest.raises(LookupError):
+            m.cancel_plan(runs,"u",[a,c],actor=1,authorize=permit)
+        assert runs.claim("u",b)
+        with pytest.raises(RuntimeError,match="Pending run changed"):
+            m.apply_cancel_plan(runs,"u",plan,actor=1,authorize=permit,expected=m.cancel_plan_digest("u",plan))
+        assert runs.get("u",a)["state"]=="pending"
+        assert runs.get("u",b)["state"]=="running"
+        assert runs.get("other",c)["state"]=="pending"
+        assert m.cancel_pending_batch(runs,"u",[a],actor=1,authorize=permit)==1
+        assert runs.get("u",a)["state"]=="failed"
+    finally:
+        db.dispose()
