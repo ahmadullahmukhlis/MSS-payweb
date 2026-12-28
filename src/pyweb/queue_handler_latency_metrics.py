@@ -1,19 +1,32 @@
 from time import monotonic
 from math import isfinite
+from inspect import isawaitable,iscoroutine,iscoroutinefunction
+from functools import wraps
+
+def _valid_name(name):
+    return isinstance(name,str) and 1<=len(name)<=200 and bool(name.strip()) and not any(ord(c)<32 or ord(c)==127 for c in name)
+
+def _sync_result(value):
+    if isawaitable(value):
+        if iscoroutine(value):value.close()
+        raise TypeError("Expected synchronous callback")
+    return value
 
 def instrument(handler,record,*,name,clock=monotonic):
-    if not callable(handler) or not callable(record) or not callable(clock) or not isinstance(name,str) or not 1<=len(name)<=200 or not name.strip():raise ValueError("Invalid instrumentation")
+    if not callable(handler) or not callable(record) or not callable(clock) or not _valid_name(name):raise ValueError("Invalid instrumentation")
+    if any(iscoroutinefunction(fn) for fn in (handler,record,clock)):raise TypeError("Expected synchronous callbacks")
     def stamp():
         try:
-            value=clock()
+            value=_sync_result(clock())
             if type(value) in (int,float) and isfinite(value):return value
         except Exception:pass
         return None
+    @wraps(handler)
     def run(payload,*args,**kwargs):
         start=stamp()
         outcome="failed"
         try:
-            result=handler(payload,*args,**kwargs)
+            result=_sync_result(handler(payload,*args,**kwargs))
             outcome="completed"
             return result
         finally:
@@ -21,7 +34,7 @@ def instrument(handler,record,*,name,clock=monotonic):
             if start is not None and end is not None:
                 try:
                     elapsed=end-start
-                    if isfinite(elapsed):record({"handler":name,"outcome":outcome,"seconds":max(0,elapsed)})
+                    if isfinite(elapsed):_sync_result(record({"handler":name,"outcome":outcome,"seconds":max(0,elapsed)}))
                 except Exception:pass
     return run
 
@@ -29,8 +42,8 @@ def validate_samples(samples):
     import math
     if not isinstance(samples,(tuple,list)) or len(samples)>10000:raise ValueError("Invalid samples")
     for row in samples:
-        if not isinstance(row,dict) or not isinstance(row.get("handler"),str) or not row["handler"] or row.get("outcome") not in ("completed","failed") or type(row.get("seconds")) not in (int,float) or not math.isfinite(row["seconds"]) or row["seconds"]<0:raise ValueError("Invalid handler sample")
-    return samples
+        if not isinstance(row,dict) or not _valid_name(row.get("handler")) or row.get("outcome") not in ("completed","failed") or type(row.get("seconds")) not in (int,float) or not math.isfinite(row["seconds"]) or row["seconds"]<0:raise ValueError("Invalid handler sample")
+    return tuple({"handler":r["handler"],"outcome":r["outcome"],"seconds":r["seconds"]} for r in samples)
 
 def handler_names(samples):
     return tuple(sorted({r["handler"] for r in validate_samples(samples)}))
@@ -66,7 +79,9 @@ def latency_report(samples):
     return {"count":len(validate_samples(samples)),"mean":mean_latency(samples),"p95":percentile_latency(samples,95),"failure_ratio":failure_ratio(samples),"outcomes":outcome_counts(samples)}
 
 def per_handler_report(samples):
-    return {name:latency_report(handler_samples(samples,name)) for name in handler_names(samples)}
+    groups={}
+    for row in validate_samples(samples):groups.setdefault(row["handler"],[]).append(row)
+    return {name:latency_report(groups[name]) for name in sorted(groups)}
 
 def latency_slo(*,p95,failure_rate,min_samples=1):
     if type(p95) not in (int,float) or not isfinite(p95) or p95<0 or type(failure_rate) not in (int,float) or not 0<=failure_rate<=1 or type(min_samples) is not int or min_samples<1:raise ValueError('Invalid SLO')
@@ -118,17 +133,20 @@ def latency_require_budget(samples,maximum):
 
 def async_metric_clock(clock):
     try:
-        value=clock()
+        value=_sync_result(clock())
         return value if type(value) in (int,float) and isfinite(value) else None
     except Exception:return None
 
 def async_metric_sample(name,outcome,start,end):
-    if start is None or end is None or not isfinite(end-start) or end<start:return None
+    if not _valid_name(name) or outcome not in ("completed","failed"):raise ValueError("Invalid sample identity")
+    if any(type(v) not in (int,float) or not isfinite(v) for v in (start,end)) or not isfinite(end-start) or end<start:return None
     return {"handler":name,"outcome":outcome,"seconds":end-start}
 
 def instrument_async(handler,record,*,name,clock=monotonic):
     import inspect
-    if not callable(handler) or not callable(record) or not callable(clock) or not isinstance(name,str) or not 1<=len(name)<=200:raise ValueError("Invalid instrumentation")
+    if not callable(handler) or not callable(record) or not callable(clock) or not _valid_name(name):raise ValueError("Invalid instrumentation")
+    if iscoroutinefunction(clock):raise TypeError("Expected synchronous clock")
+    @wraps(handler)
     async def run(payload,*args,**kwargs):
         start=async_metric_clock(clock);outcome="failed"
         try:
@@ -191,3 +209,12 @@ def latency_objective_budget(samples,*,threshold,objective=0.99):
             "remaining_bad":max(0,whole-bad),"exceeded":bad>whole,
             "attainment":good/total if total else None,
             "burn_rate":float(Fraction(bad)/allowed) if allowed else None}
+
+def latency_threshold_report(samples,threshold):
+    """Return completed/failed event counts, including the exact threshold boundary."""
+    if type(threshold) not in (int,float) or not isfinite(threshold) or threshold<0:raise ValueError("Invalid latency threshold")
+    rows=validate_samples(samples)
+    on_time=sum(r["outcome"]=="completed" and r["seconds"]<=threshold for r in rows)
+    failed=sum(r["outcome"]=="failed" for r in rows)
+    late=len(rows)-on_time-failed
+    return {"total":len(rows),"on_time":on_time,"late":late,"failed":failed}
