@@ -24,9 +24,43 @@ def test_success_ratio():
     h=history()
     with patch.object(h,"recent",return_value=rows()):assert h.success_ratio("job")==.5
 
-def test_stale_running():
-    h=history()
-    with patch.object(h,"recent_by_state",return_value=rows()[2:]):assert h.stale_running("job",age_seconds=40)[0]["id"]=="c"
+@pytest.fixture
+def persisted_history():
+    from pyweb.database import Database
+    db=Database("sqlite://")
+    m.ScheduleExecution.__table__.create(db.engine)
+    try:
+        with db.transaction() as session:
+            for row in rows():
+                session.add(m.ScheduleExecution(name="job",**row))
+            for identity,name,state,started,finished in (
+                ("boundary","job","running",60,None),
+                ("fresh","job","running",61,None),
+                ("older","job","running",5,None),
+                ("other","other-job","running",1,None),
+                ("failed","job","failed",1,2),
+            ):
+                session.add(m.ScheduleExecution(id=identity,name=name,state=state,
+                                                started=started,finished=finished))
+        yield m.ScheduleHistory(db,clock=lambda:100)
+    finally:
+        db.dispose()
+
+def test_stale_running(persisted_history):
+    h=persisted_history
+    result=h.stale_running("job",age_seconds=40)
+    assert tuple(r["id"] for r in result)==("boundary","c","older")
+    assert result[1]==rows()[2]
+    assert all(r["state"]=="running" and r["finished"] is None for r in result)
+
+def test_stale_running_filters_before_limit(persisted_history):
+    h=persisted_history
+    assert tuple(r["id"] for r in h.stale_running("job",age_seconds=40,limit=1))==("boundary",)
+    assert h.stale_running("job",age_seconds=101)==()
+    assert h.stale_running("missing",age_seconds=40)==()
+    for age in (-1,True,1.5):
+        with pytest.raises(ValueError):h.stale_running("job",age_seconds=age)
+    with pytest.raises(ValueError):h.stale_running("job",age_seconds=40,limit=0)
 
 def test_recent_failures():
     h=history()
