@@ -25,7 +25,7 @@ def validate_migration_siblings(folder,filename,templates):
         if (sibling.name not in MIGRATIONS.values() or sibling.is_symlink()
                 or not sibling.is_file()
                 or sibling.read_bytes()!=templates.joinpath(sibling.name+".tmpl").read_bytes()):
-            raise ValueError("Migration number collision")
+            raise ValueError(f"Migration number collision: {prefix.rstrip('_')}")
 
 def install_optional_migrations(root,features,*,apply=False):
     if (not isinstance(features,(tuple,list)) or not 1<=len(features)<=len(MIGRATIONS)
