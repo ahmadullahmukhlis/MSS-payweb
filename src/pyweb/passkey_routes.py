@@ -27,7 +27,11 @@ class LoginFinish(Finish):
     email:str=Field(min_length=3,max_length=254,pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 def passkey_router(auth,service):
-    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=AccountRoute)
+    class PasskeyRoute(AccountRoute):
+        def admit_request(self,request):
+            if self.path.endswith(("/auth/passkeys/login/start","/auth/passkeys/login/finish")):
+                require_login(request)
+    router=APIRouter(prefix='/auth/passkeys',tags=['experimental passkeys'],route_class=PasskeyRoute)
     def admit(backend,key):
         if backend.allow(key) is True:return
         headers={}
@@ -104,8 +108,8 @@ def passkey_router(auth,service):
     @router.post('/login/finish',dependencies=[Depends(limited)])
     def login_finish(data:LoginFinish,request:Request,response:Response):
         require_login(request)
-        previous=auth.sessions.request_token(request)
         account("login",data.email.casefold())
+        previous=auth.sessions.request_token(request)
         credential(data.credential)
         uid,_=eligible(data.email)
         def create_session(s,identity):
