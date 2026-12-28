@@ -31,7 +31,12 @@ def test_send_authorized():
     with pytest.raises(PermissionError):m.send_authorized(mail(),entry(),actor=1,authorize=lambda *a:False)
 
 def test_send_batch():
-    assert m.send_batch(mail(),[entry()],session=SimpleNamespace(in_transaction=lambda:True),actor=1,authorize=lambda *a:True)==(entry(),)
+    from pyweb.database import Database
+    db=Database("sqlite://")
+    try:
+        with db.transaction() as session:
+            assert m.send_batch(mail(),[entry()],session=session,actor=1,authorize=lambda *a:True)==(entry(),)
+    finally:db.dispose()
 
 def test_deliver_checked():
     assert m.deliver_checked(mail(),entry())[-1]=="Message"

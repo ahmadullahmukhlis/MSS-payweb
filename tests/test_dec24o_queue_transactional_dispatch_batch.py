@@ -1,3 +1,4 @@
+import json
 import pytest
 from pyweb.database import Database
 from pyweb.queue import Queue,Job
@@ -18,7 +19,7 @@ def test_policy_cannot_modify_validated_payload(dispatch):
         return True
     with db.transaction() as s:
         dispatch(q,[("job",{"nested":[1]},0)],session=s,actor="operator",authorize=permit)
-        assert Job.query(s).first().payload=={"nested":[1]}
+        assert json.loads(Job.query(s).first().payload)=={"nested":[1]}
 
 @pytest.mark.parametrize("dispatch",[dispatch_authorized,dispatch_authorized_savepoint])
 def test_async_policy_rejected(dispatch):

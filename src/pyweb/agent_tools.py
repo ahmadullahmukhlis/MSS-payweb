@@ -132,7 +132,10 @@ class Agent:
         return isinstance(name,str) and name in self.tools
 
     def tool_schema(self,name):
-        self.require_tools([name])
+        try:
+            self.require_tools([name])
+        except LookupError:
+            raise KeyError("Unknown tool") from None
         return self.tool_schemas()[name]
 
     def schema_catalog_for(self,names,*,max_bytes=16384):

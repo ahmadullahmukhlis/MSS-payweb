@@ -2,6 +2,32 @@ from sqlalchemy import inspect
 from .schema import identifier
 ACTIONS=frozenset(("NO ACTION","RESTRICT","CASCADE","SET NULL","SET DEFAULT"))
 
+def _sqlite_action_inventory(connection,table,schema):
+    """Read SQLite's authoritative FK action metadata, including inline FKs.
+
+    SQLAlchemy's DDL reflection can omit actions for inline REFERENCES clauses.
+    Group PRAGMA rows by constraint ID and preserve composite column order.
+    """
+    quote=connection.dialect.identifier_preparer.quote_identifier
+    target=(quote(schema)+"." if schema is not None else "")+"foreign_key_list("+quote(table)+")"
+    result=connection.exec_driver_sql("PRAGMA "+target)
+    try:
+        groups={}
+        for row in result.mappings():
+            groups.setdefault(row["id"],[]).append(dict(row))
+    finally:
+        result.close()
+    actual={}
+    for rows in groups.values():
+        rows.sort(key=lambda row:row["seq"])
+        key=tuple(row["from"] for row in rows)
+        if key in actual:raise ValueError("Ambiguous foreign key")
+        actions={k:normalize_action(rows[0][v]) for k,v in (("ondelete","on_delete"),("onupdate","on_update"))}
+        if any(normalize_action(row[v])!=actions[k] for row in rows for k,v in (("ondelete","on_delete"),("onupdate","on_update"))):
+            raise ValueError("Inconsistent foreign key actions")
+        actual[key]=actions
+    return actual
+
 def verify_actions(db,table,expected,*,schema=None):
     identifier(table)
     if not isinstance(expected,dict) or len(expected)>100: raise ValueError("Invalid foreign key contract")
@@ -11,14 +37,18 @@ def verify_actions(db,table,expected,*,schema=None):
         for c in columns: identifier(c)
         if not isinstance(actions,dict) or not actions or not actions.keys()<={"ondelete","onupdate"} or any(not isinstance(v,str) or v.upper() not in ACTIONS for v in actions.values()):
             raise ValueError("Invalid foreign key action")
-    inspector=inspect(db.engine)
-    if not inspector.has_table(table,schema=schema): raise ValueError("Unknown table")
-    actual={}
-    for fk in inspector.get_foreign_keys(table,schema=schema):
-        key=tuple(fk["constrained_columns"])
-        if key in actual: raise ValueError("Ambiguous foreign key")
-        options=fk.get("options") or {}
-        actual[key]={k:str(options.get(k) or "NO ACTION").upper() for k in ("ondelete","onupdate")}
+    with db.engine.connect() as connection:
+        inspector=inspect(connection)
+        if not inspector.has_table(table,schema=schema): raise ValueError("Unknown table")
+        if connection.dialect.name=="sqlite":
+            actual=_sqlite_action_inventory(connection,table,schema)
+        else:
+            actual={}
+            for fk in inspector.get_foreign_keys(table,schema=schema):
+                key=tuple(fk["constrained_columns"])
+                if key in actual: raise ValueError("Ambiguous foreign key")
+                options=fk.get("options") or {}
+                actual[key]={k:normalize_action(options.get(k) or "NO ACTION") for k in ("ondelete","onupdate")}
     for columns,actions in expected.items():
         if columns not in actual or any(actual[columns].get(k)!=v.upper() for k,v in actions.items()):
             raise ValueError("Foreign key action mismatch")
