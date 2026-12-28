@@ -12,9 +12,12 @@ from pyweb.accounts import AccountState
 from pyweb.passkeys import Passkey
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path,request):
     db=Database('sqlite:///'+str(tmp_path/'release.sqlite'));Model.metadata.create_all(db.engine)
-    auth=Auth(db,secure_cookies=False,encryption=Encryption([Encryption.key()]))
+    # Keep all ordinary release tests on the default bearer configuration.
+    # Only explicit SPA integration tests opt into cookie authentication.
+    auth=Auth(db,secure_cookies=False,encryption=Encryption([Encryption.key()]),
+              spa_sessions=getattr(request,"param",False))
     app=Application();app.include_router(auth.router)
     service=OAuthServer(auth,{'demo':PublicClient('Demo','https://client.example/callback'),'other':PublicClient('Other','https://other.example/callback'),'server':ConfidentialClient('Server','https://server.example/callback',hashlib.sha256(('s'*43).encode()).hexdigest()),'refresh':ConfidentialClient('Refresh','https://refresh.example/callback',hashlib.sha256(('r'*43).encode()).hexdigest(),refresh_enabled=True)},b'x'*32)
     app.include_router(service.router)
@@ -67,6 +70,7 @@ def test_release_check(tmp_path):
     (tmp_path/'.env').chmod(0o600)
     assert checks(Settings(environment='production',database_url='postgresql://localhost/db'),{'APP_KEY':Encryption.key()},tmp_path)==[]
 
+@pytest.mark.parametrize("setup",[True],indirect=True,ids=["spa-enabled"])
 def test_passkey_router_orchestration(setup):
     db,auth,app,client,data,token,_=setup
     from pyweb.passkeys import Passkeys
@@ -92,11 +96,18 @@ def test_passkey_router_orchestration(setup):
     assert client.post('/auth/passkeys/enroll/start',headers=h,json={'password':data['password']}).json()['ceremony']==register_token
     assert client.post('/auth/passkeys/enroll/finish',headers=h,json={'ceremony':register_token,'credential':{}}).json()['id']=='demo-key'
     assert client.get('/auth/passkeys',headers=h).json()==[{'id':'demo-key'}]
-    assert client.post('/auth/passkeys/login/start',json={'email':data['email']}).status_code==200
+    assert auth.spa_sessions is True
+    assert client.get('/auth/passkeys/capabilities').json()["browser_login"] is True
+    start=client.post('/auth/passkeys/login/start',json={'email':data['email']})
+    assert start.status_code==200,start.text
+    assert start.json()["ceremony"]==login_token
     result=client.post('/auth/passkeys/login/finish',json={'email':data['email'],'ceremony':login_token,'credential':{}})
     assert result.status_code==200,result.text
     assert len(result.json()["csrf_token"])==43
     assert "httponly" in result.headers["set-cookie"].lower()
+    session=client.get("/auth/session/me")
+    assert session.status_code==200,session.text
+    assert session.json()["email"]==data["email"]
     with db.transaction() as s:
         state=s.get(AccountState,1)
         if state is None:s.add(AccountState(user_id=1,verified=1,mfa_secret='enabled',last_step=0))
