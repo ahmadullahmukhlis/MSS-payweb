@@ -1,6 +1,15 @@
 from collections.abc import Mapping
 from types import MappingProxyType
 from .orm_tools import sync_call
+from itertools import islice
+
+def _attribute_rows(attributes):
+    if not isinstance(attributes,Mapping) or len(attributes)>1000 or any(not isinstance(k,str) or not 1<=len(k)<=128 for k in attributes):raise ValueError("Invalid attribute inventory")
+    return dict(attributes)
+
+def _selected(fields,available):
+    if not isinstance(fields,(list,tuple)) or len(fields)>1000 or any(not isinstance(k,str) or k not in available for k in fields) or len(set(fields))!=len(fields):raise ValueError("Invalid cast fields")
+    return tuple(fields)
 
 class CastRegistry:
     def __init__(self, casts):
@@ -8,8 +17,8 @@ class CastRegistry:
             raise ValueError("Invalid casts")
         self._casts=MappingProxyType(dict(casts))
     def cast(self,attributes):
-        if not isinstance(attributes,Mapping): raise TypeError("Expected mapping")
-        return {k:self.cast_value(k,v) if k in self._casts else v for k,v in dict(attributes).items()}
+        if not isinstance(attributes,Mapping):raise TypeError("Expected mapping")
+        return {k:self.cast_value(k,v) if k in self._casts else v for k,v in _attribute_rows(attributes).items()}
     def fields(self):
         return tuple(self._casts)
 
@@ -19,12 +28,14 @@ class CastRegistry:
         return None if value is None else sync_call(self._casts[field],value)
 
     def cast_required(self,attributes,fields):
-        if not isinstance(attributes,Mapping) or not isinstance(fields,(list,tuple)) or len(set(fields))!=len(fields) or not set(fields)<=self._casts.keys() or not set(fields)<=attributes.keys(): raise ValueError("Missing cast fields")
-        return {k:self.cast_value(k,attributes[k]) for k in fields}
+        rows=_attribute_rows(attributes);fields=_selected(fields,self._casts.keys())
+        if not set(fields)<=rows.keys():raise ValueError("Missing cast fields")
+        return {k:self.cast_value(k,rows[k]) for k in fields}
 
     def cast_strict(self,attributes):
-        if not isinstance(attributes,Mapping) or not attributes.keys()<=self._casts.keys(): raise ValueError("Unregistered cast fields")
-        return {k:self.cast_value(k,v) for k,v in attributes.items()}
+        rows=_attribute_rows(attributes)
+        if not rows.keys()<=self._casts.keys():raise ValueError("Unregistered cast fields")
+        return {k:self.cast_value(k,v) for k,v in rows.items()}
 
     def with_cast(self,field,callback):
         return CastRegistry({**self._casts,field:callback})
@@ -33,8 +44,7 @@ class CastRegistry:
         return CastRegistry({k:v for k,v in self._casts.items() if k!=field})
 
     def select_casts(self,fields):
-        if not isinstance(fields,(list,tuple)) or len(set(fields))!=len(fields) or not set(fields)<=self._casts.keys(): raise ValueError("Invalid fields")
-        return CastRegistry({k:self._casts[k] for k in fields})
+        return CastRegistry({k:self._casts[k] for k in _selected(fields,self._casts.keys())})
 
     def compose_cast(self,field,*callbacks):
         from .orm_tools import sync_call
@@ -53,7 +63,9 @@ class CastRegistry:
     def cast_batch(self,rows,*,maximum=1000):
         from itertools import islice
         if type(maximum) is not int or not 0<=maximum<=10000: raise ValueError("Invalid budget")
-        rows=tuple(islice(rows,maximum+1))
+        if isinstance(rows,(str,bytes,Mapping)):raise ValueError("Invalid cast batch")
+        try:rows=tuple(islice(iter(rows),maximum+1))
+        except TypeError:raise ValueError("Invalid cast batch") from None
         if len(rows)>maximum: raise ValueError("Cast budget exceeded")
         prepared=[]
         for row in rows:
@@ -139,3 +151,30 @@ async def decode_authorized_attributes(casts,attributes,*,actor,authorize,requir
         if isawaitable(decision):decision=await decision
         if decision is not True:raise PermissionError("Attribute denied")
     return casts.decode(rows,required=required)
+
+def decode_model_attributes(model,casts,attributes,*,actor,authorize,required=(),roundtrip=False):
+    """Validate and authorize external model values before fillable assignment."""
+    from copy import deepcopy
+    from sqlalchemy import inspect
+    from .database import Model
+    if not isinstance(model,Model) or not isinstance(casts,AttributeCasts) or type(roundtrip) is not bool:raise ValueError("Invalid model cast policy")
+    rows=deepcopy(_attribute_rows(attributes));state=inspect(model)
+    allowed=set(getattr(model,"__fillable__",()))&set(state.mapper.column_attrs.keys())
+    allowed-={state.mapper.get_property_by_column(c).key for c in state.mapper.primary_key}
+    allowed-={"created_at","updated_at","deleted_at","password_hash","digest","secret"}
+    allowed-=set(getattr(model,"__hidden__",()))
+    if not rows.keys()<=allowed or not rows.keys()<=set(casts.inbound.fields()):raise ValueError("Unfillable model attributes")
+    required=_selected(required,rows.keys())
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,key,deepcopy(value)) is not True for key,value in rows.items()):raise PermissionError("Attribute denied")
+    decoded=casts.require_roundtrip(rows,required=required) if roundtrip else casts.decode(rows,required=required)
+    return model.fill(decoded,allowed=allowed)
+
+def encode_model_attributes(model,casts,fields,*,actor,authorize):
+    from .model_serialization import resource_dict
+    from sqlalchemy import inspect
+    from .database import Model
+    if not isinstance(model,Model) or not isinstance(casts,AttributeCasts):raise ValueError("Invalid model cast policy")
+    selected=_selected(fields,set(casts.outbound.fields()))
+    if not set(selected)<=set(inspect(model).mapper.column_attrs.keys()):raise ValueError("Unknown cast column")
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,key) is not True for key in selected):raise PermissionError("Attribute denied")
+    return casts.encode(resource_dict(model,fields=selected))
