@@ -4,8 +4,10 @@ from .orm_tools import sync_call
 from .queue import Job
 
 def reschedule(queue,job_id,available,*,actor,authorize,expected_available=None):
-    if type(job_id) is not int or not 1<=job_id<2**63 or type(available) is not int or not 0<=available<2**63 or (expected_available is not None and (type(expected_available) is not int or not 0<=expected_available<2**63)) or not callable(authorize):
-        raise ValueError("Invalid schedule")
+    validate_schedule(job_id,available)
+    if expected_available is not None:validate_schedule(job_id,expected_available)
+    if not callable(authorize):raise ValueError("Invalid schedule")
+    if actor is None:return False
     with queue.db.transaction() as s:
         row=s.get(Job,job_id)
         if actor is None or not eligible_for_schedule(row) or sync_call(authorize,actor,row) is not True: return False
@@ -14,7 +16,7 @@ def reschedule(queue,job_id,available,*,actor,authorize,expected_available=None)
         return s.execute(update(Job).where(Job.id==job_id,Job.state=="pending",Job.group_id.is_(None),Job.lease_until.is_(None),Job.lease_token.is_(None),Job.available==original).values(available=available)).rowcount==1
 
 def validate_schedule(job_id,available):
-    if type(job_id) is not int or not 1<=job_id<2**63 or type(available) is not int or not 0<=available<=253402300799:raise ValueError("Invalid schedule")
+    if type(job_id) is not int or not 1<=job_id<2**63 or type(available) is not int or not 0<=available<=2147483647:raise ValueError("Invalid schedule")
     return job_id,available
 
 def eligible_for_schedule(row):
@@ -31,12 +33,14 @@ def schedule_preview(queue,job_id,available,*,actor,authorize):
 def schedule_delay(seconds,*,clock):
     import math
     if type(seconds) is not int or not 0<=seconds<=2592000:raise ValueError("Invalid delay")
+    if not callable(clock):raise ValueError("Invalid clock")
     now=clock()
-    if type(now) not in (int,float) or not math.isfinite(now) or now<0:raise ValueError("Invalid clock")
+    if type(now) not in (int,float) or not 0<=now<=2147483647:raise ValueError("Invalid clock")
     return validate_schedule(1,math.ceil(now)+seconds)[1]
 
 def validate_batch(items):
     if not isinstance(items,(list,tuple)) or not 1<=len(items)<=100:raise ValueError("Invalid batch")
+    if any(not isinstance(row,(tuple,list)) or len(row)!=2 for row in items):raise ValueError("Invalid batch row")
     rows=tuple(validate_schedule(i,t) for i,t in items)
     if len({i for i,t in rows})!=len(rows):raise ValueError("Duplicate job ID")
     return rows
@@ -69,6 +73,7 @@ def schedule_change(job_id,expected_available,available):
 
 def schedule_change_plan(items):
     if not isinstance(items,(tuple,list)) or not 1<=len(items)<=100:raise ValueError('Invalid plan')
+    if any(not isinstance(row,(tuple,list)) or len(row)!=3 for row in items):raise ValueError("Invalid plan row")
     rows=tuple(schedule_change(*r) for r in items)
     if len({r['id'] for r in rows})!=len(rows):raise ValueError('Duplicate job ID')
     return rows
@@ -121,14 +126,15 @@ def schedule_plan_digest(items):
 def schedule_plan_verify(items,digest):
     import hmac
     rows=schedule_change_plan(items)
-    if not isinstance(digest,str) or not hmac.compare_digest(schedule_plan_digest(items),digest):raise ValueError('Plan mismatch')
+    import re
+    if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest) or not hmac.compare_digest(schedule_plan_digest(items),digest):raise ValueError('Plan mismatch')
     return rows
 
 def schedule_plan_checkpoint(items):
     return {'items':schedule_change_plan(items),'digest':schedule_plan_digest(items)}
 
 def schedule_plan_restore(document):
-    if not isinstance(document,dict) or set(document)!={'items','digest'} or not isinstance(document['items'],(tuple,list)):raise ValueError('Invalid document')
+    if not isinstance(document,dict) or set(document)!={'items','digest'} or not isinstance(document['items'],(tuple,list)) or not 1<=len(document['items'])<=100:raise ValueError('Invalid document')
     rows=[]
     for v in document['items']:
         if not isinstance(v,dict) or set(v)!={'id','expected','available'}:raise ValueError('Invalid item')
@@ -187,7 +193,7 @@ def _checked_schedule_rows(session,rows,actor,authorize):
     ids=[r["id"] for r in rows]
     current={r.id:r for r in session.execute(
         select(Job.id,Job.name,Job.available,Job.attempts)
-        .where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)))}
+        .where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None),Job.lease_until.is_(None),Job.lease_token.is_(None)))}
     result=[]
     for row in rows:
         stored=current.get(row["id"])
@@ -229,7 +235,7 @@ def checked_schedule_apply(queue,items,*,actor,authorize,confirmed=False,digest,
             for row,snapshot,_ in checked:
                 result=session.execute(update(Job).where(Job.id==snapshot.id,
                     Job.name==snapshot.name,Job.attempts==snapshot.attempts,
-                    Job.state=="pending",Job.group_id.is_(None),Job.available==snapshot.available)
+                    Job.state=="pending",Job.group_id.is_(None),Job.lease_until.is_(None),Job.lease_token.is_(None),Job.available==snapshot.available)
                     .values(available=row["available"]))
                 if result.rowcount!=1:raise Conflict()
         return True
