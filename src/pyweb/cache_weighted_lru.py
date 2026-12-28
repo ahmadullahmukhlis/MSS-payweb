@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from threading import RLock
 from itertools import islice
+from collections.abc import Mapping
 from .orm_tools import sync_call
 
 _MISSING = object()
@@ -57,13 +58,19 @@ class WeightedLRU:
                 raise ValueError("Entry exceeds weight budget")
             return self._put(key, value, weight)
 
+    def _prepare_batch(self,entries):
+        if isinstance(entries,(str,bytes,Mapping)):raise ValueError("Expected cache entry pairs")
+        try:rows=tuple(islice(iter(entries),1001))
+        except TypeError:raise ValueError("Expected cache entry pairs") from None
+        if len(rows)>1000 or any(not isinstance(row,(tuple,list)) or len(row)!=2 for row in rows):
+            raise ValueError("Invalid cache entry batch")
+        rows=tuple((key,value) for key,value in rows)
+        keys=tuple(key for key,_ in rows)
+        self._selection(keys)
+        return tuple(self._entry(key,value) for key,value in rows)
+
     def put_many(self, entries):
-        rows = tuple(islice(entries, 1001))
-        if len(rows) > 1000:
-            raise ValueError("Batch exceeds budget")
-        prepared = tuple(self._entry(*row) for row in rows)
-        if len({row[0] for row in prepared}) != len(prepared):
-            raise ValueError("Duplicate keys")
+        prepared=self._prepare_batch(entries)
         with self._lock:
             if any(weight > self._max_weight for _, _, weight in prepared):
                 raise ValueError("Entry exceeds weight budget")
@@ -126,9 +133,13 @@ class WeightedLRU:
 
     @staticmethod
     def _selection(keys):
-        rows=tuple(islice(keys,1001))
+        if isinstance(keys,(str,bytes,Mapping)):raise ValueError("Expected key inventory")
+        try:
+            rows=tuple(islice(iter(keys),1001))
+            unique=set(rows)
+        except TypeError:raise ValueError("Invalid cache keys") from None
         if len(rows)>1000:raise ValueError("Key budget exceeded")
-        if len(set(rows))!=len(rows):raise ValueError("Duplicate keys")
+        if len(unique)!=len(rows):raise ValueError("Duplicate keys")
         return rows
 
     def contains(self,key):
@@ -175,11 +186,8 @@ class WeightedLRU:
 
     def put_without_eviction(self,entries):
         """Publish the complete batch only when no existing entry needs eviction."""
-        rows=tuple(islice(entries,1001))
-        if len(rows)>1000:raise ValueError("Batch exceeds budget")
-        prepared=tuple(self._entry(*row) for row in rows)
+        prepared=self._prepare_batch(entries)
         keys={row[0] for row in prepared}
-        if len(keys)!=len(prepared):raise ValueError("Duplicate keys")
         with self._lock:
             final_items=len(self._data)+len(keys-self._data.keys())
             final_weight=self._weight+sum(w-(self._data[k][1] if k in self._data else 0)
@@ -229,3 +237,35 @@ class WeightedLRU:
             if not allow_eviction and self._weight - entry[1] + weight > self._max_weight:
                 return False, ()
             return True, self._put(key, value, weight)
+
+    def compare_and_remove(self,key,expected):
+        """Remove a present entry only when its stored value has the expected identity."""
+        with self._lock:
+            row=self._data.get(key)
+            if row is None or row[0] is not expected:return False
+            del self._data[key]
+            self._weight-=row[1]
+            return True
+
+    def remaining_capacity(self):
+        with self._lock:
+            return {"items":self._max_items-len(self._data),"weight":self._max_weight-self._weight}
+
+    def weighted_snapshot(self):
+        with self._lock:
+            return tuple((key,value,weight) for key,(value,weight) in self._data.items())
+
+    def reweigh(self,key,*,allow_eviction=False):
+        """Refresh a mutable value's recorded weight, conditionally publishing by entry identity."""
+        if type(allow_eviction) is not bool:raise ValueError("Invalid eviction policy")
+        with self._lock:
+            row=self._data.get(key)
+            if row is None:return False,()
+        _,value,weight=self._entry(key,row[0])
+        with self._lock:
+            if self._data.get(key) is not row:return False,()
+            if weight>self._max_weight:raise ValueError("Entry exceeds weight budget")
+            if not allow_eviction and self._weight-row[1]+weight>self._max_weight:return False,()
+            self._data[key]=(value,weight)
+            self._weight+=weight-row[1]
+            return True,self._trim()
