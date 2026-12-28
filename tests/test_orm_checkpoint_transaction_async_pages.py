@@ -4,8 +4,9 @@ from sqlalchemy.ext.asyncio import create_async_engine,AsyncSession
 from sqlalchemy.orm import DeclarativeBase,Mapped,mapped_column
 from pyweb.orm_keyset_checkpoint_runner import checkpoint_async_page,CheckpointResult
 
-class Base(DeclarativeBase):pass
-class Item(Base):
+from pyweb.database import Model
+
+class Item(Model):
     __tablename__="async_checkpoint_item"
     id:Mapped[int]=mapped_column(primary_key=True)
     value:Mapped[int]
@@ -15,7 +16,7 @@ def test_async_checkpoint():
     async def run():
         engine=create_async_engine("sqlite+aiosqlite://")
         try:
-            async with engine.begin() as conn:await conn.run_sync(Base.metadata.create_all)
+            async with engine.begin() as conn:await conn.run_sync(Item.__table__.create)
             async with AsyncSession(engine,expire_on_commit=False) as session,session.begin():
                 session.add_all([Item(id=1,value=0),Item(id=2,value=0)])
                 await session.flush()
