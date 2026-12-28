@@ -8,7 +8,15 @@ from types import MappingProxyType
 from random import Random
 from hashlib import sha256
 import re
+from inspect import iscoroutinefunction
+from collections.abc import Mapping
 from .database import Database
+
+def _sync_callback(fn):
+    return callable(fn) and not iscoroutinefunction(fn) and not iscoroutinefunction(getattr(fn,"__call__",None))
+
+class _SimulationRollback(Exception):
+    pass
 from .orm_tools import sync_call
 
 _NAME=re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
@@ -22,7 +30,7 @@ class Seeder:
 
     def __post_init__(self):
         if (not isinstance(self.name,str) or not _NAME.fullmatch(self.name)
-                or not callable(self.run) or not isinstance(self.requires,tuple)
+                or not _sync_callback(self.run) or not isinstance(self.requires,tuple)
                 or len(self.requires)>100 or any(not isinstance(n,str) or not _NAME.fullmatch(n) for n in self.requires)
                 or len(set(self.requires))!=len(self.requires)):
             raise ValueError("Invalid seeder")
@@ -31,7 +39,9 @@ class Seeder:
 class SeedPlan:
     def __init__(self,seeders):
         from itertools import islice
-        entries=tuple(islice(seeders,101))
+        if isinstance(seeders,(str,bytes,Mapping)):raise ValueError("Invalid seed inventory")
+        try:entries=tuple(islice(iter(seeders),101))
+        except TypeError:raise ValueError("Invalid seed inventory") from None
         if not 1<=len(entries)<=100 or any(not isinstance(s,Seeder) for s in entries):
             raise ValueError("Invalid seed inventory")
         rows={s.name:s for s in entries}
@@ -63,28 +73,54 @@ class SeedPlan:
         for name in names:visit(name)
         return tuple(ordered)
 
-    def run(self,db,*,actor,authorize,names=None,seed=0,dry_run=False,max_records=100000):
-        if not isinstance(db,Database) or not callable(authorize) or actor is None:
+    def _admit(self,db,actor,authorize,names,seed,max_records):
+        if not isinstance(db,Database) or not _sync_callback(authorize) or actor is None:
             raise PermissionError("Explicit seed authorization required")
-        if type(seed) is not int or not 0<=seed<2**63 or type(dry_run) is not bool:
+        if type(seed) is not int or not 0<=seed<2**63:
             raise ValueError("Invalid seed execution policy")
         if type(max_records) is not int or not 1<=max_records<=1000000:
             raise ValueError("Invalid reported record limit")
-        order=self.order(names)
-        for name in order:
+        callbacks=tuple((name,self.seeders[name].run) for name in self.order(names))
+        for name,_ in callbacks:
             if sync_call(authorize,actor,name) is not True:
                 raise PermissionError("Seed operation denied")
-        if dry_run:
-            return {"order":order,"dry_run":True,"counts":{},"total":0}
-        counts={}
-        total=0
+        return callbacks
+
+    def _execute(self,session,callbacks,seed,max_records):
+        counts={};total=0
+        root=session.get_transaction()
+        if root is None or not root.is_active:raise RuntimeError("Seed transaction required")
+        for name,callback in callbacks:
+            rng=Random(int.from_bytes(sha256(f"{seed}:{name}".encode()).digest(),"big"))
+            count=sync_call(callback,session,rng)
+            if session.get_transaction() is not root or not root.is_active:
+                raise RuntimeError("Seeder ended its transaction")
+            if type(count) is not int or count<0 or count>max_records-total:
+                raise ValueError("Invalid or excessive reported seed count")
+            session.flush();counts[name]=count;total+=count
+        return {"counts":counts,"total":total}
+
+    def run(self,db,*,actor,authorize,names=None,seed=0,dry_run=False,max_records=100000):
+        if type(dry_run) is not bool:raise ValueError("Invalid seed execution policy")
+        callbacks=self._admit(db,actor,authorize,names,seed,max_records)
+        order=tuple(name for name,_ in callbacks)
+        if dry_run:return {"order":order,"dry_run":True,"counts":{},"total":0}
         with db.transaction() as session:
-            for name in order:
-                rng=Random(int.from_bytes(sha256(f"{seed}:{name}".encode()).digest(),"big"))
-                count=sync_call(self.seeders[name].run,session,rng)
-                if type(count) is not int or count<0 or count>max_records-total:
-                    raise ValueError("Invalid or excessive reported seed count")
-                session.flush()
-                counts[name]=count
-                total+=count
-        return {"order":order,"dry_run":False,"counts":counts,"total":total}
+            result=self._execute(session,callbacks,seed,max_records)
+        return {"order":order,"dry_run":False,**result}
+
+    def simulate(self,db,*,actor,authorize,names=None,seed=0,max_records=100000):
+        """Run trusted transactional seeders and flush constraints, then roll back.
+
+        Unlike dry_run, this executes callbacks. External side effects and
+        database sequences need not roll back; use only disposable databases
+        and callbacks that do not commit or perform external effects.
+        """
+        callbacks=self._admit(db,actor,authorize,names,seed,max_records)
+        try:
+            with db.transaction() as session:
+                result=self._execute(session,callbacks,seed,max_records)
+                raise _SimulationRollback()
+        except _SimulationRollback:
+            pass
+        return {"order":tuple(name for name,_ in callbacks),"simulated":True,"committed":False,**result}
