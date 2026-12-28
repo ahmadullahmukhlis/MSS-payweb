@@ -22,19 +22,39 @@ def test_unused_handlers():
 def test_registry_coverage():
     assert m.registry_coverage(queue(),["mail","other"])=={"required":2,"registered":1,"missing":1,"extra":1}
 
-def test_orphan_job_count():
-    def fake(q,*,limit):return {"missing":2}
-    from unittest.mock import patch
-    with patch.object(m,"unregistered_jobs",fake):assert m.orphan_job_count(queue())==2
+@pytest.fixture
+def audit_queue():
+    from pyweb.database import Database
+    from pyweb.queue import Queue,Job
+    db=Database("sqlite://")
+    Job.__table__.create(db.engine)
+    try:
+        q=Queue(db)
+        for name in ("mail","report"):
+            q.register(name,lambda payload:None)
+        with db.transaction() as s:
+            for name,state in (("a","pending"),("a","waiting"),("z","running"),("mail","pending"),("ignored","done")):
+                s.add(Job(name=name,state=state,payload="{}",available=100))
+        yield q
+    finally:db.dispose()
 
-def test_orphan_handler_names():
-    from unittest.mock import patch
-    with patch.object(m,"unregistered_jobs",return_value={"z":1,"a":2}):assert m.orphan_handler_names(queue())==("a","z")
+def test_orphan_job_count(audit_queue):
+    assert m.orphan_job_count(audit_queue,limit=1)==3
 
-def test_orphan_registry_report():
-    from unittest.mock import patch
-    with patch.object(m,"unregistered_jobs",return_value={"x":2}):assert m.orphan_registry_report(queue())["orphan_jobs"]==2
+def test_orphan_handler_names(audit_queue):
+    assert m.orphan_handler_names(audit_queue,limit=1)==("a","z")
 
-def test_registry_ready():
-    from unittest.mock import patch
-    with patch.object(m,"unregistered_jobs",return_value={}):assert m.registry_ready(queue(),["mail"])
+def test_orphan_registry_report(audit_queue):
+    assert m.orphan_registry_report(audit_queue,limit=1)=={
+        "registered_handlers":2,"orphan_handlers":1,"orphan_jobs":2,
+        "sample":{"a":2},"limit":1,"complete":False,"next_cursor":"a",
+    }
+    report=m.orphan_registry_report(audit_queue)
+    assert report["orphan_jobs"]==3 and report["complete"] is True
+
+def test_registry_ready(audit_queue):
+    assert not m.registry_ready(audit_queue,["mail"])
+    audit_queue.register("a",lambda payload:None)
+    audit_queue.register("z",lambda payload:None)
+    assert m.registry_ready(audit_queue,["mail"])
+    assert not m.registry_ready(audit_queue,["missing"])
