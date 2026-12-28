@@ -33,4 +33,8 @@ def test_release_require_ready():
     with pytest.raises(m.HTTPException):m.release_require_ready(service(),None,[entry()])
 
 def test_release_batch_router():
-    assert len(m.release_batch_router(service(),lambda:1).routes)==1
+    router=m.release_batch_router(service(),lambda:1)
+    assert [(route.path,route.methods) for route in router.routes]==[
+        ("/live-components/unmount-batch/preview",{"POST"}),
+        ("/live-components/unmount-batch",{"POST"}),
+    ]

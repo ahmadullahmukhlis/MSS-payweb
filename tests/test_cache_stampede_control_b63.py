@@ -12,16 +12,16 @@ def test_contract_1():
     c,l,p=setup();assert c.get('x',lambda:None) is None and c.get('x',lambda:1) is None and len(l.calls)==1
 
 def test_contract_2():
-    c,l,p=setup();assert c.get('x',lambda:7,lease=4)==7 and l.calls==[('loader:x',4)]
+    c,l,p=setup();assert c.get('x',lambda:7,lease=4)==7 and l.calls==[(c.lock_key('x'),4)]
 
 def test_contract_3():
-    c,l,p=setup();c.get('x',lambda:1);assert l.released==[('loader:x','owner')]
+    c,l,p=setup();c.get('x',lambda:1);assert l.released==[(c.lock_key('x'),'owner')]
 
 def test_contract_4():
     c,l,p=setup()
     def fail():raise RuntimeError('loader')
     with pytest.raises(RuntimeError):c.get('x',fail)
-    assert l.released==[('loader:x','owner')]
+    assert l.released==[(c.lock_key('x'),'owner')]
 
 def test_contract_5():
     c,l,p=setup(None)
