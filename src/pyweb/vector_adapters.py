@@ -125,12 +125,23 @@ class PgVectorIndex(RemoteIndex):
         if db.engine.dialect.name!='postgresql':
             raise ValueError('PgVectorIndex requires PostgreSQL')
         self.db=db
-        self.table='pyweb_vec_'+hashlib.sha256(collection.encode()).hexdigest()[:32]
+        self._table='pyweb_vec_'+hashlib.sha256(collection.encode()).hexdigest()[:32]
+
+    @property
+    def table(self):
+        return self._table
+
+    def _checked_table(self):
+        if type(self._table) is not str or not re.fullmatch(r'pyweb_vec_[0-9a-f]{32}',self._table):
+            raise ValueError('Invalid vector table identifier')
+        if type(self.dimensions) is not int or not 1<=self.dimensions<=4096:
+            raise ValueError('Invalid dimensions')
+        return self._table
 
     def initialize(self):
         # Only a generated hexadecimal identifier and validated integer are interpolated.
         with self.db.transaction() as session:
-            session.execute(sql(f'CREATE TABLE IF NOT EXISTS public.{self.table} (record_key VARCHAR(180) PRIMARY KEY, content TEXT NOT NULL, embedding vector({self.dimensions}) NOT NULL)'))
+            session.execute(sql(f'CREATE TABLE IF NOT EXISTS public.{self._checked_table()} (record_key VARCHAR(180) PRIMARY KEY, content TEXT NOT NULL, embedding vector({self.dimensions}) NOT NULL)'))
             kind=session.execute(sql("""SELECT format_type(a.atttypid,a.atttypmod)
                 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
                 JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -143,7 +154,7 @@ class PgVectorIndex(RemoteIndex):
         params={'key':self.key(key),'content':self.content(text),
                 'embedding':json.dumps(self.vector(vector),allow_nan=False)}
         with self.db.transaction() as session:
-            session.execute(sql(f"""INSERT INTO public.{self.table}(record_key,content,embedding)
+            session.execute(sql(f"""INSERT INTO public.{self._checked_table()}(record_key,content,embedding)
                 VALUES (:key,:content,CAST(:embedding AS vector))
                 ON CONFLICT (record_key) DO UPDATE SET content=EXCLUDED.content,embedding=EXCLUDED.embedding"""),params)
 
@@ -152,11 +163,11 @@ class PgVectorIndex(RemoteIndex):
         with self.db.transaction() as session:
             rows=session.execute(sql(f"""SELECT record_key,content,
                 1-(embedding <=> CAST(:embedding AS vector)) AS score
-                FROM public.{self.table}
+                FROM public.{self._checked_table()}
                 ORDER BY embedding <=> CAST(:embedding AS vector),record_key LIMIT :limit"""),params)
             return [{'id':row.record_key,'text':row.content,'score':float(row.score)} for row in rows]
 
     def remove(self,key):
         with self.db.transaction() as session:
-            return bool(session.execute(sql(f'DELETE FROM public.{self.table} WHERE record_key=:key'),
+            return bool(session.execute(sql(f'DELETE FROM public.{self._checked_table()} WHERE record_key=:key'),
                 {'key':self.key(key)}).rowcount)
