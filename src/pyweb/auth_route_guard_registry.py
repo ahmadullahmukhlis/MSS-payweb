@@ -1,5 +1,15 @@
 """Build explicit route authentication dependencies from registered guards."""
 from .auth_guards import AuthManager
+from types import MappingProxyType
+import re
+
+def _profile_name(value):
+    return isinstance(value,str) and 1<=len(value)<=128 and bool(value.strip()) and value.isprintable()
+
+def _selection(names,available,maximum=100):
+    if not isinstance(names,(list,tuple)) or not 1<=len(names)<=maximum or any(not isinstance(n,str) or n not in available for n in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid selection")
+    return tuple(names)
 class GuardProfiles:
     def __init__(self,manager,profiles):
         if not isinstance(manager,AuthManager) or not isinstance(profiles,dict) or not 1<=len(profiles)<=100:
@@ -7,14 +17,18 @@ class GuardProfiles:
         self.manager=manager
         self.profiles={}
         for name,guards in profiles.items():
-            if not isinstance(name,str) or not name or not isinstance(guards,(tuple,list)) or not 1<=len(guards)<=10 or any(not isinstance(g,str) or g not in manager.guards for g in guards) or len(set(guards))!=len(guards):
+            if not _profile_name(name) or not isinstance(guards,(tuple,list)) or not 1<=len(guards)<=10 or any(not isinstance(g,str) or g not in manager.guards for g in guards) or len(set(guards))!=len(guards):
                 raise ValueError("Invalid guard profile")
             self.profiles[name]=tuple(guards)
+        self.profiles=MappingProxyType(self.profiles)
     def dependency(self,profile,*,mode="required"):
-        if profile not in self.profiles or mode not in ("required","optional","guest"):
+        if not self.has(profile) or mode not in ("required","optional","guest"):
             raise ValueError("Unknown guard profile or mode")
+        guards=self.manager.require_names(*self.profiles[profile])
         factory={"required":self.manager.require,"optional":self.manager.optional,"guest":self.manager.guest}[mode]
-        return factory(*self.profiles[profile])
+        dependency=factory(*guards)
+        dependency.__pyweb_guard_contract__=(self.manager,mode,guards)
+        return dependency
 
     def names(self):
         return tuple(self.profiles)
@@ -64,7 +78,7 @@ class GuardProfiles:
         return self.manager.require_attribute(attribute,expected,*self.guards(profile))
 
     def select(self,names):
-        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=100 or len(set(names))!=len(names) or any(not self.has(k) for k in names): raise ValueError("Invalid profiles")
+        names=_selection(names,self.profiles)
         return GuardProfiles(self.manager,{k:self.profiles[k] for k in names})
 
     def require_profiles(self,names):
@@ -83,8 +97,8 @@ class GuardProfiles:
         return self
 
     def restrict(self,profile,guards):
-        if not isinstance(guards,(list,tuple)) or not guards or not set(guards)<=set(self.guards(profile)): raise ValueError("Invalid restriction")
         original=self.guards(profile)
+        guards=_selection(guards,original,10)
         return self.with_profile(profile,[g for g in original if g in guards])
 
     def route_dependencies(self,routes):
@@ -111,9 +125,10 @@ def guard_route_catalog(app):
     return result
 
 def guard_route_policy(profiles,policies):
-    if not isinstance(policies,dict) or len(policies)>1000:raise ValueError("Invalid route policies")
+    if not isinstance(profiles,GuardProfiles) or not isinstance(policies,dict) or len(policies)>1000:raise ValueError("Invalid route policies")
     result={}
     for key,row in policies.items():
+        if not isinstance(key,str):raise ValueError("Invalid route policy key")
         method,sep,path=key.partition(" ")
         if not sep or guard_route_key(method,path)!=key or not isinstance(row,dict) or set(row)!={"profile","mode"} or not profiles.has(row["profile"]) or row["mode"] not in ("required","optional","guest"):raise ValueError("Invalid policy")
         result[key]=dict(row)
@@ -121,7 +136,7 @@ def guard_route_policy(profiles,policies):
 
 def guard_route_coverage(app,profiles,policies,*,exempt=()):
     routes=guard_route_catalog(app);policy=guard_route_policy(profiles,policies)
-    if not isinstance(exempt,(list,tuple)) or not set(exempt)<=routes.keys():raise ValueError("Invalid exemptions")
+    if not isinstance(exempt,(list,tuple)) or len(exempt)>1000 or any(not isinstance(k,str) or k not in routes or k in policy for k in exempt) or len(set(exempt))!=len(exempt):raise ValueError("Invalid exemptions")
     return {"missing":tuple(k for k in routes if k not in policy and k not in exempt),"unknown":tuple(k for k in policy if k not in routes),"covered":tuple(k for k in routes if k in policy)}
 
 def guard_route_require_coverage(app,profiles,policies,**options):
@@ -264,3 +279,25 @@ def guard_route_resolved_confirm(profiles,policies,expected):
     if not hmac.compare_digest(expected,guard_route_resolved_digest(profiles,policies)):
         raise ValueError("Resolved route policy changed")
     return guard_route_resolved_manifest(profiles,policies)
+
+def guard_route_installation_report(app,profiles,policies):
+    """Compare declared policies to direct dependencies actually installed on each API route."""
+    routes=guard_route_catalog(app);rows=guard_route_policy(profiles,policies)
+    missing=[];mismatched=[];installed=[]
+    for key,policy in rows.items():
+        route=routes.get(key)
+        if route is None:
+            missing.append(key);continue
+        expected=(profiles.manager,policy["mode"],profiles.guards(policy["profile"]))
+        dependencies=getattr(getattr(route,"dependant",None),"dependencies",())
+        contracts=tuple(getattr(d.call,"__pyweb_guard_contract__",None) for d in dependencies)
+        recognized=tuple(c for c in contracts if c is not None)
+        if not recognized:missing.append(key)
+        elif recognized!=(expected,):mismatched.append(key)
+        else:installed.append(key)
+    return {"missing":tuple(missing),"mismatched":tuple(mismatched),"installed":tuple(installed)}
+
+def guard_route_require_installed(app,profiles,policies):
+    report=guard_route_installation_report(app,profiles,policies)
+    if report["missing"] or report["mismatched"]:raise RuntimeError("Route guard installation incomplete")
+    return report
