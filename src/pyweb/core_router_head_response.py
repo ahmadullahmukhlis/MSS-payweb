@@ -1,15 +1,32 @@
-from fastapi import Request
+from fastapi import Request,HTTPException
 from starlette.responses import Response
+from starlette.concurrency import run_in_threadpool
+from inspect import isawaitable,iscoroutinefunction
+from datetime import timezone
+from email.utils import parsedate_to_datetime,format_datetime
+
+async def _load_metadata(callback,request):
+    if iscoroutinefunction(callback):return await callback(request)
+    result=await run_in_threadpool(callback,request)
+    return await result if isawaitable(result) else result
+
+def _date(value):
+    if not isinstance(value,str) or not 1<=len(value)<=128 or any(ord(c)<32 or ord(c)>126 for c in value):return None
+    try:
+        parsed=parsedate_to_datetime(value)
+        if parsed.tzinfo is None:return None
+        return parsed.astimezone(timezone.utc).replace(microsecond=0)
+    except (ValueError,TypeError,OverflowError):return None
+
+def _metadata_error():
+    return HTTPException(500,"Representation metadata unavailable",headers={"Cache-Control":"no-store"})
 
 def register_head(router,path,metadata,*,name,dependencies=None):
     if not callable(metadata):raise TypeError("Metadata callback required")
     async def endpoint(request:Request):
-        result=metadata(request)
-        from inspect import isawaitable
-        if isawaitable(result):result=await result
-        size=result["size"]
-        if type(size) is not int or size<0:raise ValueError("Invalid representation size")
-        return Response(status_code=200,headers={"Content-Length":str(size)},media_type=result.get("media_type","application/octet-stream"))
+        result=await _load_metadata(metadata,request)
+        try:return head_response(result)
+        except (ValueError,TypeError):raise _metadata_error() from None
     router.add_api_route(path,endpoint,methods=["HEAD"],name=name,dependencies=dependencies or [])
     return router
 
@@ -20,14 +37,18 @@ def head_media_type(value):
 
 def head_metadata(metadata):
     import re
-    if not isinstance(metadata,dict) or not metadata.keys()<={"size","media_type","etag","last_modified","cache_control"} or type(metadata.get("size")) is not int or metadata["size"]<0: raise ValueError("Invalid metadata")
+    if not isinstance(metadata,dict) or not metadata.keys()<={"size","media_type","etag","last_modified","cache_control"} or type(metadata.get("size")) is not int or not 0<=metadata["size"]<=2**63-1: raise ValueError("Invalid metadata")
     result={"size":metadata["size"],"media_type":head_media_type(metadata.get("media_type","application/octet-stream"))}
     for key in ("etag","last_modified","cache_control"):
         if key in metadata:
             v=metadata[key]
             if not isinstance(v,str) or not 1<=len(v)<=1024 or any(ord(c)<32 or ord(c)>126 for c in v): raise ValueError("Invalid header")
             result[key]=v
-    if "etag" in result and not re.fullmatch(r'(?:W/)?"[!#-~]*"',result["etag"]): raise ValueError("Invalid ETag")
+    if "etag" in result and not re.fullmatch(r'(?:W/)?"[!#-~]*"',result["etag"]):raise ValueError("Invalid ETag")
+    if "last_modified" in result:
+        parsed=_date(result["last_modified"])
+        if parsed is None:raise ValueError("Invalid Last-Modified")
+        result["last_modified"]=format_datetime(parsed,usegmt=True)
     return result
 
 def head_headers(metadata):
@@ -44,18 +65,25 @@ def head_etag_match(metadata,condition):
     if condition is None: return False
     if not isinstance(condition,str) or len(condition)>4096: raise ValueError("Invalid ETag condition")
     if condition.strip()=="*": return True
-    if tag is None: return False
     import re
     # Delimiters inside quoted opaque tags are part of the tag.
     pattern=r'(?:W/)?"[!#-~]*"'
     matches=re.findall(pattern,condition)
     if not matches or not re.fullmatch(r"\s*"+pattern+r"(?:\s*,\s*"+pattern+r")*\s*",condition): raise ValueError("Invalid ETag condition")
-    return any(v.removeprefix("W/")==tag.removeprefix("W/") for v in matches)
+    return tag is not None and any(v.removeprefix("W/")==tag.removeprefix("W/") for v in matches)
 
-def head_conditional_response(metadata,if_none_match=None):
-    headers=head_headers(metadata)
-    if head_etag_match(metadata,if_none_match):
-        headers.pop("Content-Length");return Response(status_code=304,headers=headers)
+def head_conditional_response(metadata,if_none_match=None,*,if_modified_since=None):
+    row=head_metadata(metadata)
+    headers=head_headers(row)
+    if if_none_match is not None:
+        unchanged=head_etag_match(row,if_none_match)
+    else:
+        since=_date(if_modified_since)
+        modified=_date(row.get("last_modified"))
+        unchanged=since is not None and modified is not None and modified<=since
+    if unchanged:
+        headers.pop("Content-Length")
+        return Response(status_code=304,headers=headers)
     return Response(status_code=200,headers=headers)
 
 def head_file_metadata(path,*,media_type='application/octet-stream'):
@@ -72,12 +100,14 @@ def head_bytes_metadata(data,*,media_type='application/octet-stream'):
     return head_metadata({"size":len(data),"media_type":media_type,"etag":'"'+hashlib.sha256(data).hexdigest()+'"'})
 
 def register_conditional_head(router,path,metadata,*,name,dependencies=None):
-    from inspect import isawaitable
-    if not callable(metadata): raise TypeError("Expected metadata callback")
+    if not callable(metadata):raise TypeError("Expected metadata callback")
     async def endpoint(request:Request):
-        row=metadata(request)
-        if isawaitable(row): row=await row
-        return head_conditional_response(row,request.headers.get("if-none-match"))
+        row=await _load_metadata(metadata,request)
+        try:row=head_metadata(row)
+        except (ValueError,TypeError):raise _metadata_error() from None
+        conditions=request.headers.getlist("if-none-match")
+        try:return head_conditional_response(row,",".join(conditions) if conditions else None,if_modified_since=request.headers.get("if-modified-since"))
+        except ValueError:raise HTTPException(400,"Invalid conditional request",headers={"Cache-Control":"no-store"}) from None
     router.add_api_route(path,endpoint,methods=["HEAD"],name=name,dependencies=dependencies or [])
     return router
 
