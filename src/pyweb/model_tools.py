@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import object_session
+from inspect import iscoroutinefunction
 
 
 def boolean(value):
@@ -51,6 +52,7 @@ def observe(model, observer):
     after_update, before_delete or after_delete. Return an unregister function.
     Callbacks receive (target, connection), inside the flushing transaction.
     """
+    if not isinstance(model,type) or inspect(model,raiseerr=False) is None:raise TypeError("Expected mapped model")
     listeners = []
     for phase in ('before', 'after'):
         for operation in ('insert', 'update', 'delete'):
@@ -58,16 +60,25 @@ def observe(model, observer):
             callback = getattr(observer, name, None)
             if callback is None:
                 continue
-            if not callable(callback):
-                raise TypeError(f'{name} must be callable')
+            if not callable(callback) or iscoroutinefunction(callback) or iscoroutinefunction(getattr(callback,"__call__",None)):
+                raise TypeError(f'{name} must be synchronous')
             def listener(mapper, connection, target, callback=callback, operation=operation):
-                if operation == 'update' and not object_session(target).is_modified(target, include_collections=False):
-                    return
+                if operation == 'update':
+                    session=object_session(target)
+                    if session is None or not session.is_modified(target,include_collections=False):return
                 from .orm_tools import sync_call
                 sync_call(callback,target,connection)
             listeners.append((name, listener))
-    for name, listener in listeners:
-        event.listen(model, name, listener)
+    if not listeners:raise ValueError("No model lifecycle callbacks")
+    installed=[]
+    try:
+        for name, listener in listeners:
+            event.listen(model,name,listener)
+            installed.append((name,listener))
+    except BaseException:
+        for name,listener in reversed(installed):
+            if event.contains(model,name,listener):event.remove(model,name,listener)
+        raise
     def remove():
         for name, listener in listeners:
             if event.contains(model, name, listener):
@@ -206,3 +217,31 @@ def fillable_assignment_report(model,values):
     from copy import deepcopy
     patch=assignment_diff(model,values)
     return {'changed':tuple(patch),'changes':deepcopy(patch),'unchanged':tuple(k for k in values if k not in patch)}
+
+def observe_transaction_events(session,*,after_commit=None,after_rollback=None):
+    """Observe the outcome of the root transaction, not a released savepoint.
+
+    Callbacks receive no ORM state. A post-commit exception cannot undo the
+    committed transaction. The returned function removes both subscriptions.
+    """
+    from sqlalchemy.orm import Session
+    from .orm_tools import sync_call
+    if not isinstance(session,Session):raise TypeError("Expected synchronous session")
+    callbacks={"after_commit":after_commit,"after_rollback":after_rollback}
+    if all(v is None for v in callbacks.values()) or any(v is not None and (not callable(v) or iscoroutinefunction(v) or iscoroutinefunction(getattr(v,"__call__",None))) for v in callbacks.values()):
+        raise TypeError("Expected synchronous outcome callbacks")
+    listeners=[]
+    try:
+        for name,callback in callbacks.items():
+            if callback is None:continue
+            def listener(current,callback=callback):
+                if not current.in_nested_transaction():sync_call(callback)
+            event.listen(session,name,listener)
+            listeners.append((name,listener))
+    except BaseException:
+        for name,listener in reversed(listeners):event.remove(session,name,listener)
+        raise
+    def remove():
+        for name,listener in listeners:
+            if event.contains(session,name,listener):event.remove(session,name,listener)
+    return remove
