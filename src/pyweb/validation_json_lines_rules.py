@@ -53,7 +53,7 @@ def column_types(schema):
         item = _parse(value)
         if item is None:
             return False
-        return all(type(row.get(k)) is t for row in item for k, t in schema.items())
+        return all(k in row and type(row[k]) is t for row in item for k, t in schema.items())
 
     return Rule(check, "Invalid column types.")
 

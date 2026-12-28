@@ -15,12 +15,15 @@ def unique_languages():
         x = _parse(value)
         if x is None:
             return False
-        return len({tag for tag, _ in x}) == len(x)
+        tags = [part.partition(";")[0].strip().lower() for part in value.split(",") if part.strip()]
+        return len(set(tags)) == len(tags)
 
     return Rule(check, "Invalid unique languages.")
 
 
 def preferred_locale(supported):
+    supported = frozenset(tag.replace("_", "-").lower() for tag in supported)
+
     def check(value, _data):
         x = _parse(value)
         if x is None:
