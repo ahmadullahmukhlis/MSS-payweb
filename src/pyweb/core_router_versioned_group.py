@@ -25,7 +25,7 @@ def version_route_names(router,version,*,prefix='/api'):
     return tuple(r["name"] for r in version_route_catalog(router,version,prefix=prefix))
 
 def version_inventory(router,*,prefix='/api'):
-    root=version_prefix(1,prefix).rsplit("/",1)[0]+"/"; found=set()
+    root=version_prefix(1,prefix).rsplit("/",1)[0].rstrip("/")+"/"; found=set()
     for route in router.routes:
         path=getattr(route,"path","")
         if path.startswith(root):
