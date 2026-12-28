@@ -79,7 +79,8 @@ def strict_revocation_router(authenticate,revoke,*,maximum=8192):
     return router
 
 def install_strict_revocation(app,authenticate,revoke,*,maximum=8192):
-    if any(getattr(route,"path",None)=="/oauth/revoke" and "POST" in (getattr(route,"methods",None) or ()) for route in app.routes):raise ValueError("Route already installed")
+    from .core_router_versioned_group import _http_route_inventory
+    if any(row["path"]=="/oauth/revoke" and "POST" in row["methods"] for row in _http_route_inventory(app)):raise ValueError("Route already installed")
     router=strict_revocation_router(authenticate,revoke,maximum=maximum)
     app.include_router(router)
     return router
