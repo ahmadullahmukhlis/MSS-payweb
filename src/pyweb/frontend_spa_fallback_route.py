@@ -99,6 +99,7 @@ def navigation_report(paths,*,reserved=("/api","/assets")):
 
 def install_spa(app,html,**options):
     prefix=validate_prefix(options.get("prefix","/app"))
-    if any(getattr(r,"path",None) in (prefix,prefix+"/{path:path}") for r in app.routes):raise ValueError("SPA route already registered")
+    from .core_router_versioned_group import _http_route_inventory
+    if any(r["path"] in (prefix,prefix+"/{path:path}") for r in _http_route_inventory(app)):raise ValueError("SPA route already registered")
     app.include_router(strict_spa_router(html,**options))
     return app
