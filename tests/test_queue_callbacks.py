@@ -75,10 +75,16 @@ def test_expired_final_attempt_and_worker_restart(setup):
     with db.transaction() as s:
         s.execute(update(Job).where(Job.group_id==group,Job.chain_step.is_(None)).values(state='running',attempts=1,lease_until=0,lease_token='old'))
     other=Queue(db,max_attempts=1)
+    other.register('item',lambda payload:pytest.fail('exhausted job must not execute again'))
     other.register('notify',q.handlers['notify'])
     drain(other)
     assert seen==[('notify','failure'),('notify','finally')]
     assert q.group_status(group)['has_failures']
+    assert q.group_status(group)['counts']=={'failed':1}
+    assert q.group_callbacks(group)['failure']['state']=='done'
+    assert q.group_callbacks(group)['finally']['state']=='done'
+    drain(other)
+    assert seen==[('notify','failure'),('notify','finally')]
 
 
 def test_concurrent_reconcile_promotes_only_one_job(setup):
