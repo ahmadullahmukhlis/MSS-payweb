@@ -672,11 +672,9 @@ def main(argv=None):
             from .security import Encryption
             p=Path('.env')
             if not Path('main.py').is_file() or not p.is_file(): raise ValueError('Run inside a PyWeb project')
-            data=p.read_text()
-            if re.search(r'^APP_KEY=.+$',data,re.M): raise ValueError('APP_KEY already exists; rotation requires explicit data migration')
-            key='APP_KEY='+Encryption.key()
-            data=re.sub(r'^APP_KEY=$',key,data,flags=re.M) if 'APP_KEY=' in data else data.rstrip()+'\n'+key+'\n'
-            p.write_text(data);p.chmod(0o600);print('Application key generated')
+            from .cli_application_key import generate_application_key
+            generate_application_key(p,Encryption.key)
+            print('Application key generated')
         elif cmd=='test':
             from .cli_test_summary import run_tests
             return run_tests(summary=args.summary,color_mode=color_mode)
