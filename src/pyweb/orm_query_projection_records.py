@@ -1,12 +1,20 @@
 from sqlalchemy import inspect
+from collections.abc import Mapping
+from itertools import islice
+
+def _fields(model,fields):
+    mapped=set(inspect(model).column_attrs.keys())-set(getattr(model,"__hidden__",()))-{"password_hash","digest","secret"}
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=64 or any(not isinstance(k,str) or k not in mapped for k in fields) or len(set(fields))!=len(fields):
+        raise ValueError("Invalid fields")
+    return tuple(fields)
+
+def _row_limit(value):
+    if type(value) is not int or not 1<=value<=10000:raise ValueError("Invalid row limit")
+    return value
 
 def project(query,*fields,max_rows=1000):
-    if type(max_rows) is not int or not 1<=max_rows<=10000:
-        raise ValueError("Invalid row limit")
-    mapper=inspect(query.model)
-    hidden=set(getattr(query.model,"__hidden__",()))|{"password_hash","digest","secret"}
-    if not 1<=len(fields)<=64 or any(not isinstance(f,str) or f not in mapper.column_attrs or f in hidden for f in fields) or len(set(fields))!=len(fields):
-        raise ValueError("Invalid projection")
+    _row_limit(max_rows)
+    fields=_fields(query.model,fields)
     statement=query._select().with_only_columns(*(getattr(query.model,f).label(f) for f in fields),maintain_column_froms=True)
     existing=statement._limit_clause
     cap=max_rows+1
@@ -25,16 +33,17 @@ def project(query,*fields,max_rows=1000):
     return [dict(row) for row in rows]
 
 def projection_contract(model,fields,transforms=None):
-    mapped=set(inspect(model).column_attrs.keys())-set(getattr(model,"__hidden__",()))-{"password_hash","digest","secret"}
-    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=64 or len(set(fields))!=len(fields) or not set(fields)<=mapped:raise ValueError("Invalid fields")
+    fields=_fields(model,fields)
     transforms={} if transforms is None else transforms
     if not isinstance(transforms,dict) or not transforms.keys()<=set(fields) or any(not callable(v) for v in transforms.values()):raise ValueError("Invalid transforms")
     return {"fields":tuple(fields),"transforms":dict(transforms)}
 
 def projection_apply(row,contract):
     from .orm_tools import sync_call
-    if set(row)!=set(contract["fields"]):raise ValueError("Unexpected projection")
-    return {k:sync_call(contract["transforms"][k],row[k]) if k in contract["transforms"] else row[k] for k in contract["fields"]}
+    fields=tuple(contract["fields"]);transforms=dict(contract["transforms"])
+    if not isinstance(row,Mapping) or set(row)!=set(fields):raise ValueError("Unexpected projection")
+    row=dict(row)
+    return {k:sync_call(transforms[k],row[k]) if k in transforms else row[k] for k in fields}
 
 def projection_contract_records(query,contract,*,maximum=1000):
     contract=projection_contract(query.model,**contract)
@@ -42,6 +51,7 @@ def projection_contract_records(query,contract,*,maximum=1000):
 
 def projection_registry(model,contracts):
     if not isinstance(contracts,dict) or not 1<=len(contracts)<=100 or any(not isinstance(k,str) or not k for k in contracts):raise ValueError("Invalid registry")
+    if any(not isinstance(v,dict) or "fields" not in v or not v.keys()<={"fields","transforms"} for v in contracts.values()):raise ValueError("Invalid registry contract")
     return {k:projection_contract(model,**v) for k,v in contracts.items()}
 
 def projection_named(query,contracts,name,**options):
@@ -53,11 +63,16 @@ def projection_authorized(query,contract,*,actor,authorize,**options):
     if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in contract["fields"]):raise PermissionError("Projection denied")
     return projection_contract_records(query,contract,**options)
 
-def projection_require_unique(rows,identity):
+def projection_require_unique(rows,identity,*,maximum=10000):
+    _row_limit(maximum)
+    if not isinstance(identity,str) or not identity or isinstance(rows,(str,bytes,Mapping)):raise ValueError("Invalid identity inventory")
     result={}
-    for row in rows:
+    for index,row in enumerate(islice(rows,maximum+1)):
+        if index>=maximum or not isinstance(row,Mapping) or identity not in row:raise ValueError("Invalid identity inventory")
         key=row[identity]
-        if key is None or key in result:raise ValueError("Invalid identity")
+        try:duplicate=key in result
+        except TypeError:raise ValueError("Invalid identity") from None
+        if key is None or duplicate:raise ValueError("Invalid identity")
         result[key]=dict(row)
     return result
 
@@ -71,7 +86,7 @@ def projection_field_changes(previous,current):
 
 def projection_contract_select(model,contract,fields):
     row=projection_contract(model,**contract)
-    if not isinstance(fields,(tuple,list)) or not set(fields)<=set(row["fields"]):raise PermissionError("Field denied")
+    if not isinstance(fields,(tuple,list)) or any(not isinstance(k,str) or k not in row["fields"] for k in fields):raise PermissionError("Field denied")
     return projection_contract(model,fields,{k:v for k,v in row["transforms"].items() if k in fields})
 
 
@@ -93,7 +108,15 @@ async def projection_async_authorized(session,query_factory,model,contract,*,act
         return project(query,*contract["fields"],max_rows=maximum)
     rows=await session.run_sync(load)
     for row in rows:
-        for field,callback in contract["transforms"].items():
-            value=callback(row[field])
+        for field in contract["fields"]:
+            if field not in contract["transforms"]:continue
+            value=contract["transforms"][field](row[field])
             row[field]=await value if isawaitable(value) else value
     return tuple(rows)
+
+def projection_indexed_records(query,contract,identity,*,maximum=1000):
+    """Read a bounded scoped projection and index it by a required unique field."""
+    contract=projection_contract(query.model,**contract)
+    _row_limit(maximum)
+    if identity not in contract["fields"]:raise ValueError("Identity must be projected")
+    return projection_require_unique(projection_contract_records(query,contract,maximum=maximum),identity,maximum=maximum)
