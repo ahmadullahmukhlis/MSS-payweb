@@ -1671,6 +1671,10 @@ class EloquentModel(Model):
         return cls.query(session).with_scoped_related(name, *criteria, include_deleted=include_deleted)
 
     @classmethod
+    def with_where_has(cls, name, *criteria, include_deleted=False, session=None):
+        return cls.query(session).with_where_has(name,*criteria,include_deleted=include_deleted)
+
+    @classmethod
     def where_related_count(cls, name, comparison, count, *, predicate=None, include_deleted=False, session=None):
         return cls.query(session).where_related_count(name, comparison, count, predicate=predicate, include_deleted=include_deleted)
 
