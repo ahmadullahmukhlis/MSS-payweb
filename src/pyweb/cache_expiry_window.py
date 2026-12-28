@@ -1,15 +1,29 @@
 from dataclasses import dataclass
 from datetime import datetime,timedelta,timezone
+
+def _aware(value):
+    if not isinstance(value,datetime) or value.utcoffset() is None:raise ValueError("Aware timestamp required")
+    try:return value.astimezone(timezone.utc)
+    except (OverflowError,ValueError):raise ValueError("Invalid timestamp") from None
+
+def _duration(value):
+    if not isinstance(value,timedelta) or value<timedelta(0) or value//timedelta(microseconds=1)>10**18:
+        raise ValueError("Invalid expiry duration")
+    return value
 @dataclass(frozen=True)
 class ExpiryWindow:
     created:datetime
     fresh:timedelta
     stale:timedelta
     def __post_init__(self):
-        if self.created.utcoffset() is None or self.fresh<timedelta(0) or self.stale<timedelta(0): raise ValueError("Invalid expiry")
+        created=_aware(self.created)
+        _duration(self.fresh);_duration(self.stale)
+        try:created+self.fresh+self.stale
+        except OverflowError:raise ValueError("Expiry deadline out of range") from None
+        object.__setattr__(self,"created",created)
     def state(self,now):
-        if now.utcoffset() is None: raise ValueError("Timezone required")
-        elapsed=now.astimezone(timezone.utc)-self.created.astimezone(timezone.utc)
+        elapsed=_aware(now)-self.created
+        if elapsed<timedelta(0):return "expired"
         if elapsed<self.fresh: return "fresh"
         if elapsed<self.fresh+self.stale: return "stale"
         return "expired"
@@ -23,16 +37,16 @@ class ExpiryWindow:
         return self.fresh_until+self.stale
 
     def fresh_remaining(self,now):
-        if now.utcoffset() is None:raise ValueError("Timezone required")
-        return max(timedelta(0),self.fresh_until-now.astimezone(timezone.utc))
+        now=_aware(now)
+        return timedelta(0) if now<self.created else max(timedelta(0),self.fresh_until-now)
 
     def stale_remaining(self,now):
-        if now.utcoffset() is None: raise ValueError('Timezone required')
-        return max(timedelta(0),self.expires_at-max(self.fresh_until,now.astimezone(timezone.utc)))
+        now=_aware(now)
+        return timedelta(0) if now<self.created else max(timedelta(0),self.expires_at-max(self.fresh_until,now))
 
     def remaining(self,now):
-        if now.utcoffset() is None: raise ValueError('Timezone required')
-        return max(timedelta(0),self.expires_at-now.astimezone(timezone.utc))
+        now=_aware(now)
+        return timedelta(0) if now<self.created else max(timedelta(0),self.expires_at-now)
 
     def is_fresh(self,now):
         return self.state(now)=='fresh'
@@ -101,12 +115,14 @@ def expiry_cap(window,deadline):
 
 
 def expiry_inventory(windows,now):
+    _aware(now)
     if not isinstance(windows,dict) or len(windows)>1000 or any(not isinstance(v,ExpiryWindow) for v in windows.values()): raise ValueError('Invalid expiry inventory')
     return {k:v.state(now) for k,v in windows.items()}
 
 
 def expiry_refresh_candidates(windows,now,*,lead=timedelta(0)):
     expiry_inventory(windows,now)
+    _duration(lead)
     return tuple(k for k,v in sorted(windows.items(),key=lambda item:item[1].fresh_until) if expiry_refresh_due(v,now,lead=lead))
 
 
@@ -174,3 +190,14 @@ def expiry_refresh_schedule(windows, now, *, lead=timedelta(0), limit=100):
                   "expires_at":window.expires_at,"ttl_seconds":expiry_ttl_seconds(window,now)}
                  for key,window in due[:limit])
     return {"selected":rows,"due":len(due),"deferred":len(due)-len(rows)}
+
+def expiry_merge_limits(window,*,fresh_limit,stale_limit):
+    """Apply independent lifetime ceilings without extending an entry."""
+    if not isinstance(window,ExpiryWindow):raise TypeError("Expected expiry window")
+    return window.with_lifetimes(min(window.fresh,_duration(fresh_limit)),min(window.stale,_duration(stale_limit)))
+
+def expiry_renew_if_expired(window,now):
+    """Return a renewed window only after the original deadline has passed."""
+    now=_aware(now)
+    if now<window.created:raise ValueError("Clock precedes creation")
+    return window.renew(now) if window.expired(now) else window
