@@ -1,14 +1,23 @@
 from sqlalchemy import func,select
+from collections.abc import Mapping
+
+def _fields(source,fields):
+    if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=50 or any(not isinstance(k,str) or k not in source.c for k in fields) or len(set(fields))!=len(fields):raise ValueError("Invalid fields")
+    return tuple(fields)
+
+def _expressions(source,fields):
+    if not isinstance(fields,Mapping) or not 1<=len(fields)<=50:raise ValueError("Invalid aggregate fields")
+    result=[]
+    for alias,pair in fields.items():
+        if not isinstance(pair,(list,tuple)) or len(pair)!=2:raise ValueError("Invalid aggregate")
+        field,op=pair
+        if not isinstance(alias,str) or not 1<=len(alias)<=63 or not alias.isidentifier() or not isinstance(field,str) or field not in source.c or op not in ("sum","avg","min","max","count","count_distinct"):raise ValueError("Invalid aggregate")
+        expression=func.count(source.c[field].distinct()) if op=="count_distinct" else getattr(func,op)(source.c[field])
+        result.append(expression.label(alias))
+    return tuple(result)
 def aggregate_columns(statement, fields):
     source=statement.subquery()
-    if not fields or len(fields)>50: raise ValueError("Invalid aggregate fields")
-    expressions=[]
-    for alias,(field,operation) in fields.items():
-        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or operation not in ("sum","avg","min","max","count","count_distinct"):
-            raise ValueError("Invalid aggregate")
-        expression=func.count(source.c[field].distinct()) if operation=="count_distinct" else getattr(func,operation)(source.c[field])
-        expressions.append(expression.label(alias))
-    return select(*expressions)
+    return select(*_expressions(source,fields))
 
 def aggregate_distinct_count(statement,field):
     source=statement.subquery()
@@ -20,13 +29,9 @@ def aggregate_row_count(statement):
 
 def aggregate_grouped(statement,groups,fields):
     source=statement.subquery()
-    if not isinstance(groups,(list,tuple)) or not 1<=len(groups)<=20 or len(set(groups))!=len(groups) or any(g not in source.c for g in groups) or not isinstance(fields,dict) or not 1<=len(fields)<=50 or set(groups)&fields.keys(): raise ValueError("Invalid group contract")
-    expressions=[]
-    for alias,(field,op) in fields.items():
-        if not isinstance(alias,str) or not alias.isidentifier() or field not in source.c or op not in ("sum","avg","min","max","count","count_distinct"): raise ValueError("Invalid aggregate")
-        expression=func.count(source.c[field].distinct()) if op=="count_distinct" else getattr(func,op)(source.c[field])
-        expressions.append(expression.label(alias))
-    return select(*(source.c[g] for g in groups),*expressions).group_by(*(source.c[g] for g in groups))
+    groups=_fields(source,groups)
+    if len(groups)>20 or not isinstance(fields,Mapping) or set(groups)&fields.keys():raise ValueError("Invalid group contract")
+    return select(*(source.c[g] for g in groups),*_expressions(source,fields)).group_by(*(source.c[g] for g in groups))
 
 def aggregate_grouped_rows(session,statement,groups,fields,*,maximum=1000):
     if type(maximum) is not int or not 1<=maximum<=10000: raise ValueError("Invalid row budget")
@@ -38,7 +43,9 @@ def aggregate_grouped_rows(session,statement,groups,fields,*,maximum=1000):
     finally: result.close()
 
 def aggregate_summary(session,statement,fields):
-    return dict(session.execute(aggregate_columns(statement,fields)).mappings().one())
+    result=session.execute(aggregate_columns(statement,fields))
+    try:return dict(result.mappings().one())
+    finally:result.close()
 
 def aggregate_null_counts(statement,fields):
     source=statement.subquery()
@@ -56,7 +63,9 @@ def aggregate_minmax(statement,field):
 def aggregate_nonnull_fraction(session,statement,field):
     source=statement.subquery()
     if field not in source.c: raise ValueError("Unknown field")
-    a,b=session.execute(select(func.count(source.c[field]),func.count()).select_from(source)).one()
+    result=session.execute(select(func.count(source.c[field]),func.count()).select_from(source))
+    try:a,b=result.one()
+    finally:result.close()
     return a/b if b else None
 
 def aggregate_group_threshold(statement,groups,fields,alias,minimum):
@@ -132,3 +141,23 @@ def aggregate_group_page(session, statement, groups, fields, *, order=(), bounds
         "last_page": max(1, (total + per_page - 1) // per_page),
         "has_previous": page > 1, "has_next": offset + per_page < total,
     }
+
+def aggregate_weighted_average(statement,value,weight,*,alias="weighted_average",nonnegative=True):
+    """Use SQL weighted sums, excluding NULL pairs and returning NULL for zero total weight."""
+    from sqlalchemy import case
+    source=statement.subquery()
+    if not isinstance(value,str) or not isinstance(weight,str) or value not in source.c or weight not in source.c or not isinstance(alias,str) or not alias.isidentifier() or len(alias)>63 or type(nonnegative) is not bool:raise ValueError("Invalid weighted average")
+    v,w=source.c[value],source.c[weight]
+    valid=v.is_not(None)&w.is_not(None)
+    if nonnegative:valid=valid&(w>=0)
+    numerator=func.sum(case((valid,v*w),else_=None))
+    denominator=func.sum(case((valid,w),else_=None))
+    return select((numerator/func.nullif(denominator,0)).label(alias)).select_from(source)
+
+def aggregate_grouped_authorized(session,statement,groups,fields,*,actor,authorize,**options):
+    from .orm_tools import sync_call
+    source=statement.subquery();groups=_fields(source,groups)
+    _expressions(source,fields);fields={k:tuple(v) for k,v in fields.items()}
+    selected=tuple(dict.fromkeys((*groups,*(v[0] for v in fields.values()))))
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in selected):raise PermissionError("Aggregate denied")
+    return aggregate_grouped_rows(session,statement,groups,fields,**options)
