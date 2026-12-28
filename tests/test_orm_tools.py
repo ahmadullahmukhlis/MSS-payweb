@@ -36,7 +36,7 @@ roles=Table('orm_tools_roles',Model.metadata,
 class Account(Model):
     __tablename__='orm_tools_accounts'
     id:Mapped[int]=mapped_column(primary_key=True)
-    groups:Mapped[list['Group']]=relationship(secondary=roles)
+    groups:Mapped[list['Group']]=relationship(lambda: Group,secondary=roles)
 
 
 class Group(Model):
