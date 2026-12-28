@@ -24,5 +24,5 @@ def test_invalid_id_or_clock_rejected_before_provider():
 
 def test_successful_task_returns_without_sleep():
     e=Engine("succeeded")
-    assert wait_task(e,1,clock=lambda:0,sleep=lambda _:pytest.fail("unexpected sleep")) is None
+    assert wait_task(e,1,clock=lambda:0,sleep=lambda _:pytest.fail("unexpected sleep")) is True
     assert e.calls==[1]
