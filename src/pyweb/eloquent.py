@@ -1790,8 +1790,10 @@ class EloquentModel(Model):
 
     @classmethod
     def search_model_filter(cls, fields, term, *, session=None, **options):
-        from .orm_query_literal_search import search_model_filter
-        return search_model_filter(cls.query(session), fields, term, **options)
+        from .orm_query_literal_search import search_model_columns, search_expression
+        query = cls.query(session)
+        columns = search_model_columns(cls, fields)
+        return query.filter(search_expression(tuple(columns.values()), term, **options))
 
     @classmethod
     def search_model_clauses(cls, clauses, *, session=None, **options):
