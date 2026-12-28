@@ -8,7 +8,9 @@
   "scripts": {
     "dev": "ng serve --host 127.0.0.1 --port 4200",
     "build": "ng build",
-    "ng": "ng"
+    "ng": "ng",
+    "audit:dependencies": "npm audit",
+    "audit:production": "npm audit --omit=dev"
   },
   "dependencies": {
     "@angular/core": "^21.0.0",
@@ -25,5 +27,11 @@
     "@angular/cli": "^21.0.0",
     "@angular/compiler-cli": "^21.0.0",
     "typescript": "~5.9.2"
+  },
+  "overrides": {
+    "pacote": {
+      "glob": "^14.0.9",
+      "minimatch": "^11.0.10"
+    }
   }
 }
