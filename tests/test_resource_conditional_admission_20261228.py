@@ -9,7 +9,7 @@ class Parent(Model):
     id:Mapped[int]=mapped_column(primary_key=True)
     private:Mapped[str]
     data:Mapped[dict]=mapped_column(JSON)
-    children:Mapped[list["Child"]]=relationship()
+    children:Mapped[list["Child"]]=relationship(lambda: Child)
 class Child(Model):
     __tablename__="resource_conditional_admission_child"
     id:Mapped[int]=mapped_column(primary_key=True)
@@ -36,3 +36,16 @@ def test_when_relationship_loaded():
     assert api.when_relationship_loaded(row,"children",fields=["id"])=={}
     row.children=[Child(id=3,parent_id=1)]
     assert api.when_relationship_loaded(row,"children",fields=["id"])=={"children":[{"id":3}]}
+
+
+def test_conditional_resource_relationship_target_is_local():
+    from sqlalchemy import inspect
+    assert inspect(Parent).relationships["children"].mapper.class_ is Child
+
+
+def test_all_collected_pyweb_model_mappers_configure():
+    # Run with full test discovery (pytest -k test_all_collected_pyweb_model_mappers_configure).
+    # A broken mapping in any imported PyWeb fixture must fail here, rather
+    # than being mistaken for unrelated billing or authentication failures.
+    Model.registry.configure(cascade=True)
+    assert all(mapper.configured for mapper in Model.registry.mappers)
