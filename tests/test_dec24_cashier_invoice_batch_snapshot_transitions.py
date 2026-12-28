@@ -14,14 +14,20 @@ def service(tmp_path):
 
 def test_single_read_plan_and_grouped_updates(service):
     calls=[]
-    def observe(conn,cursor,sql,*args):calls.append(sql)
+    def observe(conn,cursor,sql,parameters,context,executemany):
+        if (conn.dialect.name=="sqlite"
+                and context.execution_options.get("_pyweb_internal_sqlite_begin") is True
+                and sql.strip().upper() in ("BEGIN","BEGIN DEFERRED","BEGIN IMMEDIATE","BEGIN EXCLUSIVE")):
+            return
+        calls.append(sql)
+
     event.listen(service.db.engine,"before_cursor_execute",observe)
     try:
         plan=service.invoice_batch_plan({"a":"open","b":"open","c":"void"})
-        assert len(calls)==1
+        assert len(calls)==1 and calls[0].lstrip().upper().startswith("SELECT")
         calls.clear()
         assert service.apply_batch(plan)==3
-        assert len(calls)==2
+        assert len(calls)==2 and all(sql.lstrip().upper().startswith("UPDATE") for sql in calls)
     finally:event.remove(service.db.engine,"before_cursor_execute",observe)
     assert service.state_inventory(["b","a","c"])=={"b":("open",1),"a":("open",1),"c":("void",1)}
 
