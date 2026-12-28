@@ -91,5 +91,6 @@ def test_mount_once_and_requires_recent_auth():
     count=len(app.routes)
     assert install_personal_tokens(app,auth,abilities=["records:read"],authorize=authorize) is service
     assert len(app.routes)==count
-    assert any(route.path=="/api/account/personal-tokens/abilities" for route in app.routes)
+    from pyweb.core_router_versioned_group import _http_route_inventory
+    assert any(row["path"]=="/api/account/personal-tokens/abilities" for row in _http_route_inventory(app))
     with pytest.raises(ValueError):service.require("records:write")
