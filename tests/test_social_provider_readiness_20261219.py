@@ -2,10 +2,11 @@ import pytest
 from pyweb import auth_social_linked_identities_list as m
 from types import SimpleNamespace
 from contextlib import nullcontext
+from sqlalchemy.engine import IteratorResult, SimpleResultMetaData
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 def auth(rows=("github",)):
-    s=SimpleNamespace(scalars=lambda q:iter(rows))
+    s=SimpleNamespace(scalars=lambda q:IteratorResult(SimpleResultMetaData(['provider']), iter((row,) for row in rows)).scalars())
     return SimpleNamespace(db=SimpleNamespace(transaction=lambda:nullcontext(s)),current_user=lambda:{"id":1})
 
 def test_validate_identity_owner():
