@@ -15,7 +15,7 @@ import {recentConfirmation} from './core/services/recent-confirmation.js';
 let time=1000;Date.now=()=>time;
 const recent=recentConfirmation(()=> 'csrf:'+'a'.repeat(43)),requests=[];
 globalThis.fetch=(path,options)=>new Promise(resolve=>requests.push({options,resolve}));
-const response=data=>({ok:true,status:200,json:async()=>data});
+const response=data=>Response.json(data);
 await assert.rejects(recent.confirm({password:'password',otp:'bad'}));
 await assert.rejects(recent.confirm({password:'password',recovery_code:'bad'}));
 assert.equal(requests.length,0);
@@ -34,4 +34,5 @@ const delayed=recent.confirm({password:'password'});
 time=9000;requests[3].resolve(response({confirmation_token:'expired',expires_in:1}));
 await assert.rejects(delayed);assert.equal(recent.remaining(),0);
 """)
-    subprocess.run([node,str(tmp_path/"test.mjs")],check=True,capture_output=True)
+    result=subprocess.run([node,str(tmp_path/"test.mjs")],capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stdout+result.stderr
