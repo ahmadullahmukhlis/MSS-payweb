@@ -1,6 +1,6 @@
 from datetime import datetime,timedelta,timezone
 
-from pyweb.scheduler_run_key import run_identity, parse_run_identity, run_identity_json, run_identity_from_json, run_identity_batch, run_identity_index, run_identity_pending, run_identity_partition, run_identity_changes, run_identity_claim
+from pyweb.scheduler_run_key import scheduled_run_key, run_identity, parse_run_identity, run_identity_json, run_identity_from_json, run_identity_batch, run_identity_index, run_identity_pending, run_identity_partition, run_identity_changes, run_identity_claim
 
 def test_run_identity():
     a=datetime(2026,1,1,tzinfo=timezone.utc);b=a+timedelta(hours=1)
@@ -50,3 +50,11 @@ def test_run_identity_changes():
 def test_run_identity_claim():
     a=datetime(2026,1,1,tzinfo=timezone.utc);b=a+timedelta(hours=1)
     assert run_identity_claim(run_identity('x',a),lambda k:False,lambda v:1) is None
+
+
+def test_run_identity_canonical_timezone_and_namespace():
+    a=datetime(2026,1,1,tzinfo=timezone.utc)
+    local=a.astimezone(timezone(timedelta(hours=4,minutes=30)))
+    assert scheduled_run_key("x",a)==scheduled_run_key("x",local)
+    assert run_identity("x",local)==run_identity("x",a)
+    assert scheduled_run_key("x",a,namespace="other")!=scheduled_run_key("x",a)
