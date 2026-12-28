@@ -1,5 +1,17 @@
 from sqlalchemy import select
-from fastapi import APIRouter,Depends,Response
+from fastapi import APIRouter,Depends,Response,HTTPException
+from collections.abc import Mapping
+
+_PRIVATE={"Cache-Control":"no-store","Pragma":"no-cache","Vary":"Authorization, Cookie"}
+
+def _owner(user):
+    try:return validate_identity_owner(user["id"])
+    except (ValueError,TypeError,KeyError):raise HTTPException(403,"Identity inventory denied",headers=dict(_PRIVATE)) from None
+
+def _provider_response(auth,user):
+    uid=_owner(user)
+    try:return linked_providers(auth,uid)
+    except Exception:raise HTTPException(503,"Identity inventory unavailable",headers=dict(_PRIVATE)) from None
 from .social import SocialIdentity
 
 def identities_router(auth,*,include_count=False):
@@ -7,7 +19,7 @@ def identities_router(auth,*,include_count=False):
     router=APIRouter(prefix="/auth/social",tags=["auth"])
     @router.get("/identities")
     def identities(response:Response,user=Depends(auth.current_user)):
-        providers=list(linked_providers(auth,user["id"]))
+        providers=list(_provider_response(auth,user))
         result={"providers":providers}
         if include_count:result["count"]=len(providers)
         response.headers["Cache-Control"]="no-store"
@@ -23,16 +35,17 @@ def validate_provider(provider):
 
 def normalize_providers(providers,*,limit=100):
     from itertools import islice
-    if isinstance(providers,(str,bytes)) or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid provider selection")
-    rows=tuple(islice(providers,limit+1))
+    if isinstance(providers,(str,bytes,Mapping)) or type(limit) is not int or not 1<=limit<=100:raise ValueError("Invalid provider selection")
+    try:rows=tuple(islice(iter(providers),limit+1))
+    except TypeError:raise ValueError("Invalid provider selection") from None
     if len(rows)>limit:raise ValueError("Too many providers")
     return tuple(sorted(set(validate_provider(p) for p in rows)))
 
 def authorized_providers(auth,user_id,*,actor,authorize):
-    if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid user")
-    if actor is None or not callable(authorize) or authorize(actor,user_id) is not True:raise PermissionError("Identity inventory denied")
-    with auth.db.transaction() as s:
-        return normalize_providers(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==user_id).distinct().order_by(SocialIdentity.provider).limit(101)))
+    from .orm_tools import sync_call
+    validate_identity_owner(user_id)
+    if actor is None or not callable(authorize) or sync_call(authorize,actor,user_id) is not True:raise PermissionError("Identity inventory denied")
+    return linked_providers(auth,user_id)
 
 def missing_providers(linked,required):
     return tuple(sorted(set(normalize_providers(required))-set(normalize_providers(linked))))
@@ -70,7 +83,9 @@ def validate_identity_owner(uid):
 def linked_providers(auth,uid):
     validate_identity_owner(uid)
     with auth.db.transaction() as s:
-        return normalize_providers(s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==uid).distinct().order_by(SocialIdentity.provider).limit(101)))
+        result=s.scalars(select(SocialIdentity.provider).where(SocialIdentity.user_id==uid).distinct().order_by(SocialIdentity.provider).limit(101))
+        try:return normalize_providers(result)
+        finally:result.close()
 
 def provider_comparison(linked,configured):
     a,b=map(lambda rows:set(normalize_providers(rows)),(linked,configured))
@@ -88,5 +103,17 @@ def provider_readiness_router(auth,configured):
         response.headers["Cache-Control"]="no-store"
         response.headers["Pragma"]="no-cache"
         response.headers["Vary"]="Authorization, Cookie"
-        return provider_readiness(linked_providers(auth,user["id"]),configured)
+        return provider_readiness(_provider_response(auth,user),configured)
+    return router
+
+def provider_policy_router(auth,*,required=(),allowed=None):
+    required=normalize_providers(required)
+    allowed=None if allowed is None else normalize_providers(allowed)
+    if allowed is not None and not set(required)<=set(allowed):raise ValueError("Required providers must be allowed")
+    router=APIRouter(prefix="/auth/social",tags=["auth"])
+    @router.get("/identity-policy")
+    def policy(response:Response,user=Depends(auth.current_user)):
+        report=provider_report(_provider_response(auth,user),required=required,allowed=allowed)
+        response.headers.update(_PRIVATE)
+        return {**report,"satisfied":not report["missing"] and not report["unexpected"]}
     return router
