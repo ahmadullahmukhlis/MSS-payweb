@@ -19,7 +19,7 @@ class HttpFake:
         if status is None:raise body
         return httpx.Response(status,json=body) if body is not None else httpx.Response(status)
     def assert_consumed(self):
-        assert not any(self.routes.values()),"Unused HTTP responses"
+        if not (not any(self.routes.values())): raise AssertionError("Unused HTTP responses")
     def close(self):self.client.close()
     def __enter__(self):return self
     def __exit__(self,*exc):self.close()
@@ -143,11 +143,12 @@ def fake_request_methods(fake):
     return tuple(r.method for r in fake.requests)
 
 def fake_assert_no_query(fake,method,path):
-    assert not fake.last_request(method,path).url.query,'Unexpected query string'
+    if not (not fake.last_request(method,path).url.query): raise AssertionError('Unexpected query string')
 
 def fake_assert_request_origin(fake,origin):
     from .http_client_origin_policy import OriginPolicy
-    policy=OriginPolicy([origin]);assert all(policy.permits(str(r.url)) for r in fake.requests),'Unexpected origin'
+    policy=OriginPolicy([origin])
+    if not (all(policy.permits(str(r.url)) for r in fake.requests)): raise AssertionError('Unexpected origin')
 
 def fake_fixture_summary(fake):
     return {'sent':len(fake.requests),'pending':fake.pending_count(),'routes':fake.pending_routes()}
