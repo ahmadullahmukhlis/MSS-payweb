@@ -1,10 +1,11 @@
 from fastapi.routing import APIRoute
+from .core_router_versioned_group import _http_route_inventory
 class RouteContract:
     def __init__(self,required):
         self.required=frozenset((method.upper(),path) for method,path in required)
         if not self.required or any(not path.startswith("/") for _,path in self.required):raise ValueError("Required routes missing")
     def missing(self,app):
-        found={(method,route.path) for route in app.routes if isinstance(route,APIRoute) for method in route.methods or ()}
+        found={(method,row['path']) for row in _http_route_inventory(app,api_only=True) for method in row['methods']}
         return sorted(self.required-found)
     def verify(self,app):
         missing=self.missing(app)
