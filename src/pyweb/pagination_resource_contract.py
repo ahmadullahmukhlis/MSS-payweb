@@ -1,24 +1,38 @@
 """Validate page data before assembling a public pagination envelope."""
 from itertools import islice
-from .pagination_links import page_count, item_bounds, paginated_resource
+from .pagination_links import page_count, item_bounds, paginated_resource, navigation_links, page_url
+from collections.abc import Mapping
+from inspect import iscoroutinefunction
+from urllib.parse import urlsplit
+
+class PageOutOfRange(ValueError):pass
+
+def _serializer(callback):
+    if not callable(callback) or iscoroutinefunction(callback) or iscoroutinefunction(getattr(callback,"__call__",None)):raise TypeError("Expected synchronous serializer")
+
+def _url(url):
+    if not isinstance(url,str) or not url or any(c.isspace() or c=="\\" for c in url):raise ValueError("Invalid page URL")
+    parts=urlsplit(url)
+    if parts.fragment or parts.username is not None or parts.password is not None or not (parts.scheme in ("http","https") and parts.hostname or not parts.scheme and not parts.netloc and parts.path.startswith("/") and not parts.path.startswith("//")):raise ValueError("Invalid page URL")
+    page_url(url,1)
+    return url
+
+def _rows(items,expected):
+    if isinstance(items,(str,bytes,Mapping)):raise ValueError("Invalid page inventory")
+    try:rows=tuple(islice(iter(items),expected+1))
+    except TypeError:raise ValueError("Invalid page inventory") from None
+    if len(rows)!=expected:raise ValueError("Page row count differs from metadata")
+    return rows
 
 
 def checked_resource(items, *, total, page, size, url, serialize, maximum_size=100):
     """Build a resource only when the supplied rows match the declared page."""
     if type(maximum_size) is not int or not 1 <= maximum_size <= 10000:
         raise ValueError("Invalid maximum page size")
-    last = page_count(total, size)
-    if type(page) is not int or not 1 <= page <= last:
-        raise ValueError("Page outside inventory")
-    if size > maximum_size:
-        raise ValueError("Page size exceeds policy")
-    if not callable(serialize):
-        raise TypeError("Expected serializer")
-    first, end = item_bounds(total, page, size)
-    expected = 0 if first is None else end - first + 1
-    rows = list(islice(items, expected + 1))
-    if len(rows) != expected:
-        raise ValueError("Page row count differs from metadata")
+    expected=expected_page_rows(total,page,size,maximum_size=maximum_size)
+    _serializer(serialize);_url(url)
+    navigation_links(url,page,total,size)
+    rows=_rows(items,expected)
     from .orm_tools import sync_call
     return paginated_resource(rows, total, page, size, url, lambda item:sync_call(serialize,item))
 
@@ -26,19 +40,18 @@ def checked_resource(items, *, total, page, size, url, serialize, maximum_size=1
 def expected_page_rows(total,page,size,*,maximum_size=100):
     if type(maximum_size) is not int or not 1<=maximum_size<=10000: raise ValueError('Invalid maximum')
     last=page_count(total,size)
-    if type(page) is not int or not 1<=page<=last or size>maximum_size: raise ValueError('Invalid page')
+    if type(page) is not int or page<1 or size>maximum_size:raise ValueError("Invalid page")
+    if page>last:raise PageOutOfRange("Page outside inventory")
     a,b=item_bounds(total,page,size)
     return 0 if a is None else b-a+1
 
 
 def checked_page_items(items,*,total,page,size,maximum_size=100):
-    expected=expected_page_rows(total,page,size,maximum_size=maximum_size);rows=tuple(islice(items,expected+1))
-    if len(rows)!=expected: raise ValueError('Page count mismatch')
-    return rows
+    return _rows(items,expected_page_rows(total,page,size,maximum_size=maximum_size))
 
 
 def page_identity_contract(items,identity,**policy):
-    if not callable(identity): raise TypeError('Expected identity callback')
+    _serializer(identity)
     from .orm_tools import sync_call
     rows=checked_page_items(items,**policy);keys=[sync_call(identity,v) for v in rows]
     _require_unique_identities(keys)
@@ -78,7 +91,7 @@ def page_resource_report(items,*,total,page,size,maximum_size=100):
 
 def page_resource_factory(*,size,url,serialize,maximum_size=100):
     expected_page_rows(0,1,size,maximum_size=maximum_size)
-    if not callable(serialize): raise TypeError('Expected serializer')
+    _serializer(serialize);_url(url)
     return lambda items,total,page:checked_resource(items,total=total,page=page,size=size,url=url,serialize=serialize,maximum_size=maximum_size)
 
 def page_parse_integer(value,*,default,maximum):
@@ -113,6 +126,7 @@ def page_scoped_serialize(items,principal,serialize):
 
 def page_authorized_resource(fetch,serialize,authorize,principal,*,page,size,url,maximum_size=100):
     from .orm_tools import sync_call
+    _serializer(fetch);_serializer(serialize);_serializer(authorize);_url(url)
     if principal is None or sync_call(authorize,principal) is not True:raise PermissionError("Page denied")
     normalized=page_query_options({'page':page,'size':size},maximum_size=maximum_size)
     page,size=normalized['page'],normalized['size']
@@ -131,13 +145,16 @@ def page_scoped_response(*args,maximum_bytes=1048576,**options):
 def page_endpoint(fetch,serialize,authorize,current_user,*,url,default_size=20,maximum_size=100):
     from fastapi import Depends,Request,HTTPException
     if not all(callable(v) for v in (fetch,serialize,authorize,current_user)):raise TypeError("Expected callbacks")
+    _serializer(fetch);_serializer(serialize);_serializer(authorize);_url(url)
     page_query_options({},default_size=default_size,maximum_size=maximum_size)
     def endpoint(request:Request,user=Depends(current_user)):
-        if user is None:raise HTTPException(401,"Authentication required")
+        private={"Cache-Control":"no-store"}
+        if user is None:raise HTTPException(401,"Authentication required",headers=private)
         try:options=page_query_options(request.query_params,default_size=default_size,maximum_size=maximum_size)
-        except ValueError:raise HTTPException(400,"Invalid pagination") from None
+        except ValueError:raise HTTPException(400,"Invalid pagination",headers=private) from None
         try:return page_scoped_response(fetch,serialize,authorize,user,url=url,maximum_size=maximum_size,**options)
-        except PermissionError:raise HTTPException(403,"Page denied") from None
+        except PermissionError:raise HTTPException(403,"Page denied",headers=private) from None
+        except PageOutOfRange:raise HTTPException(404,"Page not found",headers=private) from None
     return endpoint
 
 def page_install_route(app,path,fetch,serialize,authorize,current_user,**options):
