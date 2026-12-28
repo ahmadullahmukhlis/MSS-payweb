@@ -9,6 +9,7 @@ class ExampleAsyncQueryG(Model):
     label:Mapped[str]
 def test_query():
     s=Mock();s.scalars=AsyncMock()
+    s.scalars.return_value=Mock()
     s.scalars.return_value.first.return_value="row"
     s.scalar=AsyncMock(return_value=2)
     q=async_query(ExampleAsyncQueryG,s)
