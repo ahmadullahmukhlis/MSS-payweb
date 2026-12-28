@@ -11,11 +11,10 @@ def test_csrf_requires_generated_token_format(monkeypatch):
     row.user_id=7
     row.csrf=digest("b"*43)
     request=MagicMock()
-    request.cookies={"pyweb_session":"a"*43}
     request.method="POST"
     for value in ("","b"*44,"é"*43,chr(0xd800)):
-        request.headers={"X-CSRF-Token":value}
+        request.headers.getlist.side_effect=lambda key: ["pyweb_session="+"a"*43] if key.lower()=="cookie" else [value] if key.lower()=="x-csrf-token" else []
         with pytest.raises(HTTPException) as error:Sessions(db).current(request)
         assert error.value.status_code==403
-    request.headers={"X-CSRF-Token":"b"*43}
+    request.headers.getlist.side_effect=lambda key: ["pyweb_session="+"a"*43] if key.lower()=="cookie" else ["b"*43] if key.lower()=="x-csrf-token" else []
     assert Sessions(db).current(request)==7

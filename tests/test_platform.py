@@ -90,10 +90,33 @@ def test_inertia_starter_and_protocol(tmp_path):
         r=c.get('/inertia');assert r.status_code==200 and 'data-page' in r.text and '/inertia-assets/app.js' in r.text
         r=c.get('/inertia/about',headers={'X-Inertia':'true'});assert r.json()['component']=='About' and r.headers['X-Inertia']=='true'
         assert c.get('/inertia/about',headers={'X-Inertia':'true','X-Inertia-Version':'old'}).status_code==409
-        assert c.get('/inertia',headers={'X-Inertia':'true','X-Inertia-Partial-Component':'Welcome','X-Inertia-Partial-Data':'unknown'}).json()['props']=={}
+        assert c.get('/inertia',headers={'X-Inertia':'true','X-Inertia-Partial-Component':'Welcome','X-Inertia-Partial-Data':'unknown'}).json()['props']=={'pageHead':{'title':'Welcome to PyWeb','description':'PyWeb Inertia demonstration'}}
 
 def test_new_migration(tmp_path,monkeypatch):
-    monkeypatch.chdir(tmp_path);p=new_project('demo');db=Database('sqlite:///'+str(p/'database/app.sqlite3'));m=Migrator(db,p/'database/migrations');m.upgrade();assert 'pyweb_vectors' in inspect(db.engine).get_table_names();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert m.rollback();assert 'pyweb_oauth_grants' not in inspect(db.engine).get_table_names();assert m.rollback();assert 'pyweb_vectors' not in inspect(db.engine).get_table_names();m.upgrade();assert 'pyweb_cache' in inspect(db.engine).get_table_names()
+    monkeypatch.chdir(tmp_path)
+    p=new_project('demo')
+    db=Database('sqlite:///'+str(p/'database/app.sqlite3'))
+    try:
+        m=Migrator(db,p/'database/migrations')
+        m.upgrade()
+        original=m.history()
+        assert 'pyweb_vectors' in inspect(db.engine).get_table_names()
+        oauth='0005_oauth_grants.py'
+        platform='0004_platform_services.py'
+        assert original.index(platform)==original.index(oauth)-1
+        for _ in range(len(original)-original.index(oauth)):
+            assert m.rollback()
+        assert m.history()==original[:original.index(oauth)]
+        assert 'pyweb_oauth_grants' not in inspect(db.engine).get_table_names()
+        assert 'pyweb_vectors' in inspect(db.engine).get_table_names()
+        assert m.rollback()
+        assert 'pyweb_vectors' not in inspect(db.engine).get_table_names()
+        m.upgrade()
+        assert m.history()==original
+        assert {'pyweb_cache','pyweb_vectors','pyweb_oauth_grants'}<=set(inspect(db.engine).get_table_names())
+    finally:
+        db.dispose()
+
 
 def test_billing_webhook_route(db):
     from pyweb.billing import webhook_router

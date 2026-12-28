@@ -50,8 +50,13 @@ def test_fillable_and_explicit_session(db):
         assert FacadeProduct.find(session,product.id) is product
         assert FacadeProduct.find(id=product.id,session=session) is product
 
-def test_nested_scope_rejected(db):
-    with Eloquent.transaction(db):
-        with pytest.raises(RuntimeError,match="Nested"):
-            with Eloquent.transaction(db):pass
-        assert FacadeProduct.all()==[]
+def test_nested_scope_uses_savepoint(db):
+    with Eloquent.transaction(db) as outer:
+        with Eloquent.transaction(db) as inner:
+            assert inner is outer
+            FacadeProduct.create(name="kept")
+        with pytest.raises(RuntimeError, match="abort"):
+            with Eloquent.transaction(db):
+                FacadeProduct.create(name="discarded")
+                raise RuntimeError("abort")
+        assert [row.name for row in FacadeProduct.all()]==["kept"]

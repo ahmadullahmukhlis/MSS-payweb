@@ -24,7 +24,7 @@ def search_columns(columns,fields):
     from itertools import islice
     if isinstance(fields,(str,bytes)): raise ValueError('Expected field collection')
     rows=tuple(islice(fields,21))
-    if not 1<=len(rows)<=20 or len(set(rows))!=len(rows) or not set(rows)<=columns.keys(): raise ValueError('Invalid search fields')
+    if not 1<=len(rows)<=20 or len(set(rows))!=len(rows) or not set(rows)<=set(columns.keys()): raise ValueError('Invalid search fields')
     return tuple(columns[k] for k in rows)
 
 

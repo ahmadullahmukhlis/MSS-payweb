@@ -10,6 +10,7 @@ class Item(Base):
     id:Mapped[int]=mapped_column(Integer,primary_key=True)
 class Result:
     def unique(self): return [1]
+    def close(self): self.closed=True
 class Session:
     def in_transaction(self): return True
     def get_bind(self): return SimpleNamespace(dialect=postgresql.dialect())

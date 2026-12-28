@@ -47,7 +47,7 @@ def identity_difference(identity,before,after):
 def identity_expression(identity,columns,attributes):
     from sqlalchemy import and_
     row=identity.filters(attributes)
-    if not set(row)<=columns.keys(): raise ValueError('Unknown identity column')
+    if not set(row)<=set(columns.keys()): raise ValueError('Unknown identity column')
     return and_(*(columns[k]==v for k,v in row.items()))
 
 

@@ -76,7 +76,7 @@ def assignment_transform(policy,values,transforms):
 def assign_model(policy,model,values):
     from sqlalchemy import inspect
     rows=policy.filter(values);mapper=inspect(type(model))
-    if not set(rows)<=mapper.column_attrs.keys(): raise ValueError('Not mapped attributes')
+    if not set(rows)<=set(mapper.column_attrs.keys()): raise ValueError('Not mapped attributes')
     for k,v in rows.items(): setattr(model,k,v)
     return model
 
