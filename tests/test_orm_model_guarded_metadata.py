@@ -35,6 +35,6 @@ def test_guarded_metadata():
             assert row.compare_loaded_snapshot({"label":"old"})==()
             assert row.fill_if_unchanged({"label":"old"},{"label":"new"},allowed=["label"])
             assert row.loaded_field_changes("label")==("label",)
-            assert row.selected_history("label")["added"]==("new",)
+            assert row.selected_history("label")["label"]["added"]==("new",)
             assert not row.fill_if_unchanged({"label":"old"},{"label":"bad"},allowed=["label"])
     finally:engine.dispose()
