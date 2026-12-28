@@ -26,10 +26,18 @@ def test_version_inventory():
     assert version_inventory(versioned_router())==("v1",)
 
 def test_version_route_diff():
-    assert version_route_diff(versioned_router(),1,2)["removed"]==(("/users","GET"),)
+    router=versioned_router()
+    replacement=APIRouter()
+    replacement.add_api_route("/accounts",lambda:[],methods=["GET"])
+    include_version_checked(router,replacement,2)
+    assert version_route_diff(router,1,2)["removed"]==(("/users","GET"),)
 
 def test_require_version_compatible():
-    assert require_version_compatible(APIRouter(),1,2)=={"added":(),"removed":()}
+    import pytest
+    with pytest.raises(ValueError,match="Unknown API version"):
+        require_version_compatible(APIRouter(),1,2)
+    router=include_version_set(APIRouter(),child_router(),[1,2])
+    assert require_version_compatible(router,1,2)=={"added":(),"removed":()}
 
 def test_include_version_checked():
     assert len(include_version_checked(APIRouter(),child_router(),1).routes)==1

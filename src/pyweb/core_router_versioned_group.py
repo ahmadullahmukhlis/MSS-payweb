@@ -17,17 +17,47 @@ def version_path(version,path,*,prefix='/api'):
     if not isinstance(path,str) or not path.startswith("/") or path.startswith("//") or any(c in path for c in ("?","#","\\","\r","\n")): raise ValueError("Invalid route path")
     return version_prefix(version,prefix)+path
 
+def _http_route_inventory(router, *, inherited="", ancestors=()):
+    """Read effective HTTP paths in both flattened and live included-router trees.
+
+    FastAPI >= 0.137 stores router includes as branch objects. Their include
+    context already contains the enclosing router's own prefix; leaf route paths
+    already contain the declaring router's prefix. Add each prefix exactly once.
+    Never mutate the route tree or reconstruct handlers/dependencies.
+    """
+    if id(router) in ancestors:
+        raise ValueError("Cyclic router inclusion")
+    ancestors=(*ancestors,id(router))
+    for route in router.routes:
+        included=getattr(route,"original_router",None)
+        context=getattr(route,"include_context",None)
+        if included is not None and context is not None:
+            branch_prefix=getattr(context,"prefix",None)
+            if not isinstance(branch_prefix,str) or not hasattr(included,"routes"):
+                raise ValueError("Invalid included router context")
+            yield from _http_route_inventory(included,inherited=inherited+branch_prefix,ancestors=ancestors)
+            continue
+        methods=getattr(route,"methods",None)
+        if methods is not None:
+            path=getattr(route,"path",None)
+            if not isinstance(path,str):
+                raise ValueError("Invalid HTTP route path")
+            yield {"name":route.name,"path":inherited+path,"methods":tuple(sorted(methods))}
+
+def _version_root(router,version,prefix):
+    return getattr(router,"prefix","")+version_prefix(version,prefix)
+
 def version_route_catalog(router,version,*,prefix='/api'):
-    root=version_prefix(version,prefix)
-    return tuple({"name":r.name,"path":r.path,"methods":tuple(sorted(r.methods or ()))} for r in router.routes if hasattr(r,"methods") and (r.path==root or r.path.startswith(root+"/")))
+    root=_version_root(router,version,prefix)
+    return tuple(row for row in _http_route_inventory(router) if row["path"]==root or row["path"].startswith(root+"/"))
 
 def version_route_names(router,version,*,prefix='/api'):
     return tuple(r["name"] for r in version_route_catalog(router,version,prefix=prefix))
 
 def version_inventory(router,*,prefix='/api'):
-    root=version_prefix(1,prefix).rsplit("/",1)[0].rstrip("/")+"/"; found=set()
-    for route in router.routes:
-        path=getattr(route,"path","")
+    root=_version_root(router,1,prefix).rsplit("/",1)[0]+"/"; found=set()
+    for row in _http_route_inventory(router):
+        path=row["path"]
         if path.startswith(root):
             v=path[len(root):].split("/",1)[0]
             if re.fullmatch(r"v[1-9][0-9]{0,3}",v): found.add(v)
@@ -37,7 +67,7 @@ def version_route_diff(router,before,after,*,prefix='/api'):
     available=version_inventory(router,prefix=prefix)
     if normalize_api_version(before) not in available or normalize_api_version(after) not in available:raise ValueError("Unknown API version")
     def keys(version):
-        root=version_prefix(version,prefix)
+        root=_version_root(router,version,prefix)
         return {(r["path"][len(root):],m) for r in version_route_catalog(router,version,prefix=prefix) for m in r["methods"]}
     a,b=keys(before),keys(after)
     return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
@@ -61,13 +91,13 @@ def _signature(path):
 def _preflight(router,child,root):
     if router is child:raise ValueError("Cannot include router into itself")
     planned=[]
-    for route in child.routes:
-        if hasattr(route,"methods"):
-            path=getattr(route,"path",None)
-            if not isinstance(path,str) or len(path)>4096 or not path.startswith("/") and path!="" or any(ord(c)<32 or c in "?#\\" for c in path):
-                raise ValueError("Invalid version route")
-            planned.extend((_signature(root+path),m) for m in route.methods or ())
-    existing={(_signature(r.path),m) for r in router.routes if hasattr(r,"methods") and hasattr(r,"path") for m in r.methods or ()}
+    effective_root=getattr(router,"prefix","")+root
+    for row in _http_route_inventory(child):
+        path=row["path"]
+        if len(path)>4096 or (not path.startswith("/") and path!="") or any(ord(c)<32 or c in "?#\\" for c in path):
+            raise ValueError("Invalid version route")
+        planned.extend((_signature(effective_root+path),m) for m in row["methods"])
+    existing={(_signature(row["path"]),m) for row in _http_route_inventory(router) for m in row["methods"]}
     if existing.intersection(planned) or len(set(planned))!=len(planned):raise ValueError("Duplicate versioned route")
 
 def include_version_checked(router,child,version,*,prefix='/api',dependencies=None):
@@ -89,7 +119,7 @@ def include_version_set(router,child,versions,*,prefix='/api',dependencies=None)
     return router
 
 def version_operation_contract(router,version,*,prefix="/api"):
-    root=version_prefix(version,prefix)
+    root=_version_root(router,version,prefix)
     result={}
     for row in version_route_catalog(router,version,prefix=prefix):
         for method in row["methods"]:
