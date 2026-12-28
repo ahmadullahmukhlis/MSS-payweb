@@ -1,5 +1,13 @@
 from collections.abc import Mapping
 from itertools import islice
+from inspect import iscoroutinefunction
+
+def _loader(loader):
+    if not callable(loader) or iscoroutinefunction(loader):raise ValueError("Expected synchronous loader")
+    return loader
+
+def _policy(refresh,cache_misses):
+    if type(refresh) is not bool or type(cache_misses) is not bool:raise ValueError("Invalid lookup policy")
 
 def _key(key):
     if not isinstance(key,str) or not 1<=len(key)<=512 or any(ord(c)<32 or ord(c)==127 for c in key):
@@ -12,12 +20,11 @@ class NegativeLookup:
         if any(not callable(getattr(cache,name,None)) for name in ("get","put","forget")):raise TypeError("Expected cache backend")
         self.cache,self.hit_ttl,self.miss_ttl=cache,hit_ttl,miss_ttl
     def lookup(self,key,loader,*,refresh=False,cache_misses=True):
-        if not callable(loader) or type(refresh) is not bool or type(cache_misses) is not bool:raise ValueError("Invalid lookup policy")
+        _loader(loader);_policy(refresh,cache_misses)
         _key(key)
         if not refresh:
-            cached=self.cache.get(key)
-            if isinstance(cached,dict) and set(cached)=={"kind","value"} and cached.get("kind")=="negative-lookup-v1":
-                if cached["value"] is not None or cache_misses:return cached["value"]
+            state,value=negative_decode(self.cache.get(key))
+            if state=="positive" or state=="negative" and cache_misses:return value
         from .orm_tools import sync_call
         value=sync_call(loader)
         if value is None and not cache_misses:self.cache.forget(key)
@@ -26,9 +33,8 @@ class NegativeLookup:
     def invalidate(self,key):return self.cache.forget(_key(key))
 
     def cached_state(self,key):
-        row=self.cache.get(_key(key))
-        if not isinstance(row,dict) or set(row)!={"kind","value"} or row.get("kind")!="negative-lookup-v1":return {"state":"absent"}
-        return {"state":"negative" if row["value"] is None else "positive","value":row["value"]}
+        state,value=negative_decode(self.cache.get(_key(key)))
+        return {"state":state} if state=="absent" else {"state":state,"value":value}
 
     def is_negative(self,key):
         return self.cached_state(key)["state"]=="negative"
@@ -51,9 +57,10 @@ class NegativeLookup:
         if state["state"]!="positive":raise LookupError("No positive cached value")
         return state["value"]
 
-    def lookup_many(self,keys,loader):
-        if not callable(loader):raise ValueError("Invalid lookup")
-        return {k:self.lookup(k,lambda k=k:loader(k)) for k in negative_key_inventory(keys)}
+    def lookup_many(self,keys,loader,*,refresh=False,cache_misses=True):
+        from .orm_tools import sync_call
+        _loader(loader);_policy(refresh,cache_misses)
+        return negative_batch_load(self,keys,lambda needed:{k:sync_call(loader,k) for k in needed},refresh=refresh,cache_misses=cache_misses)
 
     def invalidate_many(self,keys):
         return {k:self.invalidate(k) for k in negative_key_inventory(keys)}
@@ -92,39 +99,41 @@ def negative_missing(lookup, keys):
     return tuple(key for key, state in negative_states(lookup, keys).items() if state == "absent")
 
 
-def negative_lookup_checked(lookup, key, loader):
+def negative_lookup_checked(lookup,key,loader,*,refresh=False,cache_misses=True):
     from .orm_tools import sync_call
-    negative_key_inventory([key])
-    state, value = negative_decode(lookup.cache.get(key))
-    return lookup.remember(key, sync_call(loader, key)) if state == "absent" else value
+    _loader(loader)
+    return lookup.lookup(key,lambda:sync_call(loader,key),refresh=refresh,cache_misses=cache_misses)
 
 
-def negative_batch_load(lookup, keys, loader, *, refresh=False):
+def negative_batch_load(lookup, keys, loader, *, refresh=False,cache_misses=True,max_load=500):
     from .orm_tools import sync_call
     from collections.abc import Mapping
-    if type(refresh) is not bool or not callable(loader):
-        raise ValueError("Invalid batch policy")
+    _loader(loader);_policy(refresh,cache_misses)
+    if type(max_load) is not int or not 0<=max_load<=500:raise ValueError("Invalid load budget")
     keys = negative_key_inventory(keys)
     result = {}
     missing = []
     for key in keys:
-        state, value = negative_decode(lookup.cache.get(key))
-        if refresh or state == "absent":
+        state,value=("absent",None) if refresh else negative_decode(lookup.cache.get(key))
+        if state=="absent" or state=="negative" and not cache_misses:
             missing.append(key)
         else:
             result[key] = value
+    if len(missing)>max_load:raise ValueError("Load budget exceeded")
     if missing:
         loaded = sync_call(loader, tuple(missing))
         if not isinstance(loaded, Mapping) or set(loaded) != set(missing):
             raise ValueError("loader must return every requested key and no extras")
         staged = [(key, loaded[key]) for key in missing]
         for key, value in staged:
-            result[key] = lookup.remember(key, value)
+            if value is None and not cache_misses:lookup.invalidate(key)
+            else:lookup.remember(key,value)
+            result[key]=value
     return {key: result[key] for key in keys}
 
 
-def negative_refresh_batch(lookup, keys, loader):
-    return negative_batch_load(lookup, keys, loader, refresh=True)
+def negative_refresh_batch(lookup,keys,loader,*,cache_misses=True,max_load=500):
+    return negative_batch_load(lookup,keys,loader,refresh=True,cache_misses=cache_misses,max_load=max_load)
 
 
 def negative_require_cached(lookup, keys):
