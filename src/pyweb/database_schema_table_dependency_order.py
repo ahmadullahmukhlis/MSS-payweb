@@ -1,5 +1,7 @@
 from sqlalchemy import MetaData
 from heapq import heappush,heappop
+from collections.abc import Mapping
+from itertools import islice
 
 def dependency_order(metadata,*,max_tables=1000):
     if not isinstance(metadata,MetaData) or type(max_tables) is not int or not 1<=max_tables<=10000:raise ValueError("Invalid dependency policy")
@@ -28,7 +30,7 @@ def dependency_order(metadata,*,max_tables=1000):
 
 def dependency_plan(metadata,*,maximum=1000,max_edges=10000):
     """Return creation and reverse drop order plus explicit deferred foreign keys."""
-    if type(maximum) is not int or not 1<=maximum<=10000 or type(max_edges) is not int or not 1<=max_edges<=100000:
+    if not isinstance(metadata,MetaData) or type(maximum) is not int or not 1<=maximum<=10000 or type(max_edges) is not int or not 1<=max_edges<=100000:
         raise ValueError("Invalid dependency budget")
     tables=list(metadata.tables.values())
     if len(tables)>maximum:raise ValueError("Table budget exceeded")
@@ -72,35 +74,48 @@ def leaf_tables(metadata):
     parents={parent for parent,child in dependency_edges(metadata)}
     return tuple(sorted(set(metadata.tables)-parents))
 
+def _adjacency(metadata):
+    parents={name:set() for name in metadata.tables}
+    children={name:set() for name in metadata.tables}
+    for parent,child in dependency_edges(metadata):
+        if parent in parents and child in children:
+            parents[child].add(parent)
+            children[parent].add(child)
+    return parents,children
+
+def _closure(adjacency,roots):
+    seen=set(roots)
+    pending=list(seen)
+    while pending:
+        for neighbor in adjacency[pending.pop()]:
+            if neighbor not in seen:
+                seen.add(neighbor);pending.append(neighbor)
+    return seen
+
 def ancestor_tables(metadata,name):
     if name not in metadata.tables:raise KeyError(name)
-    edges=dependency_edges(metadata);seen={name};pending=[name]
-    while pending:
-        child=pending.pop()
-        for parent,target in edges:
-            if target==child and parent not in seen:seen.add(parent);pending.append(parent)
-    return tuple(sorted(seen-{name}))
+    parents,_=_adjacency(metadata)
+    return tuple(sorted(_closure(parents,(name,))-{name}))
 
 def descendant_tables(metadata,name):
     if name not in metadata.tables:raise KeyError(name)
-    edges=dependency_edges(metadata);seen={name};pending=[name]
-    while pending:
-        parent=pending.pop()
-        for source,child in edges:
-            if source==parent and child not in seen:seen.add(child);pending.append(child)
-    return tuple(sorted(seen-{name}))
+    _,children=_adjacency(metadata)
+    return tuple(sorted(_closure(children,(name,))-{name}))
 
 def drop_order(metadata):
     return tuple(reversed(dependency_order(metadata)))
 
+def _selection(metadata,names):
+    if isinstance(names,(str,bytes,Mapping)):raise ValueError("Expected table names")
+    try:raw=tuple(islice(iter(names),1001))
+    except TypeError:raise ValueError("Expected table names") from None
+    if len(raw)>1000 or any(not isinstance(n,str) or n not in metadata.tables for n in raw):raise ValueError("Invalid table selection")
+    return set(raw)
+
 def selected_order(metadata,names):
-    from itertools import islice
-    if isinstance(names,(str,bytes)):raise ValueError("Expected table names")
-    raw=tuple(islice(names,1001))
-    if len(raw)>1000:raise ValueError("Selection exceeds budget")
-    selected=set(raw)
-    if not selected<=metadata.tables.keys():raise ValueError("Unknown tables")
-    for name in tuple(selected):selected.update(ancestor_tables(metadata,name))
+    selected=_selection(metadata,names)
+    parents,_=_adjacency(metadata)
+    selected=_closure(parents,selected)
     return tuple(name for name in dependency_order(metadata) if name in selected)
 
 def dependency_report(metadata):
@@ -109,8 +124,9 @@ def dependency_report(metadata):
 
 def dependency_levels(metadata):
     order=dependency_order(metadata);levels={}
+    parents,_=_adjacency(metadata)
     for name in order:
-        parents=direct_parents(metadata,name);levels[name]=1+max((levels[p] for p in parents if p in levels),default=-1)
+        levels[name]=1+max((levels[p] for p in parents[name]),default=-1)
     return levels
 
 
@@ -129,14 +145,19 @@ def dependency_depth(metadata):
 
 def dependency_paths(metadata,source,target,*,maximum=1000):
     if source not in metadata.tables or target not in metadata.tables or type(maximum) is not int or not 1<=maximum<=10000: raise ValueError('Invalid dependency path')
-    dependency_order(metadata);adj={n:[] for n in metadata.tables}
-    for a,b in dependency_edges(metadata): adj[a].append(b)
-    result=[];stack=[(source,)];visited=0
+    dependency_order(metadata)
+    _,adj=_adjacency(metadata)
+    result=[];visited=1
+    path=[source];stack=[iter(sorted(adj[source]))]
+    if source==target:return ((source,),)
     while stack:
-        path=stack.pop();visited+=1
-        if visited>maximum: raise ValueError('Traversal budget exceeded')
-        if path[-1]==target: result.append(path)
-        else: stack.extend((*path,n) for n in reversed(adj[path[-1]]) if n not in path)
+        node=next(stack[-1],None)
+        if node is None:
+            stack.pop();path.pop();continue
+        visited+=1
+        if visited>maximum:raise ValueError("Traversal budget exceeded")
+        if node==target:result.append((*path,node));continue
+        path.append(node);stack.append(iter(sorted(adj[node])))
     return tuple(result)
 
 
@@ -146,7 +167,7 @@ def dependency_changes(previous,current):
 
 
 def dependency_is_valid(metadata,order):
-    if not isinstance(order,(tuple,list)) or len(order)!=len(metadata.tables) or set(order)!=metadata.tables.keys(): return False
+    if not isinstance(order,(tuple,list)) or len(order)!=len(metadata.tables) or any(not isinstance(n,str) for n in order) or set(order)!=metadata.tables.keys():return False
     positions={name:i for i,name in enumerate(order)}
     return all(positions[a]<positions[b] for a,b in dependency_edges(metadata) if a in positions and b in positions)
 
@@ -157,15 +178,28 @@ def require_dependency_order(metadata,order):
 
 
 def dependency_affected(metadata,changed):
-    from itertools import islice
-    if isinstance(changed,(str,bytes)): raise ValueError('Expected changed tables')
-    rows=tuple(islice(changed,1001))
-    if len(rows)>1000 or not set(rows)<=metadata.tables.keys(): raise ValueError('Invalid changes')
-    affected=set(rows)
-    for n in rows: affected.update(descendant_tables(metadata,n))
+    selected=_selection(metadata,changed)
+    _,children=_adjacency(metadata)
+    affected=_closure(children,selected)
     return tuple(n for n in dependency_order(metadata) if n in affected)
-
 
 def dependency_release_plan(metadata,changed):
     rows=dependency_affected(metadata,changed)
     return {'create':rows,'drop':tuple(reversed(rows)),'levels':{n:v for n,v in dependency_levels(metadata).items() if n in rows}}
+
+def dependency_migration_waves(metadata,changed):
+    """Plan dependent-table rollout waves and reverse-order rollback waves.
+
+    Prerequisites outside the affected inventory must already exist. Waves
+    express graph ordering only, not permission to run concurrent DDL.
+    """
+    affected=dependency_affected(metadata,changed)
+    parents,_=_adjacency(metadata)
+    selected=set(affected);levels={}
+    for name in affected:
+        levels[name]=1+max((levels[p] for p in parents[name] if p in selected),default=-1)
+    groups={}
+    for name,level in levels.items():groups.setdefault(level,[]).append(name)
+    waves=tuple(tuple(sorted(groups[level])) for level in sorted(groups))
+    prerequisites=tuple(sorted({p for name in affected for p in parents[name] if p not in selected}))
+    return {"apply":waves,"rollback":tuple(reversed(waves)),"prerequisites":prerequisites}
