@@ -63,7 +63,8 @@ class VersionedSeeds:
             rows=s.execute(select(SeedCompletion.name,SeedCompletion.seed,SeedCompletion.records).where(
                 SeedCompletion.namespace==self.namespace,SeedCompletion.release==self.release,
                 SeedCompletion.name.in_(keys)))
-            found={n:{"seed":seed,"records":count} for n,seed,count in rows}
+            try:found={n:{"seed":seed,"records":count} for n,seed,count in rows}
+            finally:rows.close()
         return {name:found.get(name) for name in keys}
 
     def run(self,*,actor,authorize,names=None,seed=0,max_records=100000):
@@ -86,7 +87,10 @@ class VersionedSeeds:
                 claim=s.execute(insert(table).values(**key,seed=seed,records=0)
                     .on_conflict_do_nothing(index_elements=[table.c.namespace,table.c.release,table.c.name]))
                 if claim.rowcount==0:
-                    prior=s.execute(select(table.c.seed,table.c.records).where(*criteria)).one()
+                    result=s.execute(select(table.c.seed,table.c.records).where(*criteria))
+                    try:prior=result.one()
+                    finally:result.close()
+                    if type(prior.records) is not int or not 0<=prior.records<=1000000:raise ValueError("Invalid seed completion record")
                     if expected is not None and expected[name]!={"seed":prior.seed,"records":prior.records}:
                         raise RuntimeError("Seed review changed")
                     if prior.seed!=seed:raise ValueError("Seed release already used with another seed")
@@ -99,7 +103,8 @@ class VersionedSeeds:
                 if type(count) is not int or not 0<=count<=max_records-total:
                     raise ValueError("Invalid or excessive reported seed count")
                 s.flush()
-                s.execute(update(table).where(*criteria).values(records=count))
+                result=s.execute(update(table).where(*criteria,table.c.seed==seed,table.c.records==0).values(records=count))
+                if result.rowcount!=1:raise RuntimeError("Seed claim changed")
                 total+=count
                 receipts.append(SeedReceipt(name,True,count))
         return {"receipts":tuple(receipts),"executed":sum(r.executed for r in receipts),
@@ -136,16 +141,16 @@ class VersionedSeeds:
                 or type(seed) is not int or not 0<=seed<2**63
                 or type(maximum) is not int or not 1<=maximum<=1000000):
             raise ValueError("Invalid seed review")
-        callbacks=self._admit(names,actor,authorize)
-        order=[name for name,_ in callbacks]
-        if names!=order or not isinstance(expected,dict) or set(expected)!=set(order):
+        if not isinstance(names,list) or not 1<=len(names)<=100 or not isinstance(expected,dict) or len(expected)>100:raise ValueError("Invalid seed review inventory")
+        order=list(self.plan.order(tuple(names)))
+        if names!=order or set(expected)!=set(order):
             raise ValueError("Invalid seed review inventory")
         normalized={}
         for name in order:
             row=expected[name]
             if row is None:normalized[name]=None;continue
             if (not isinstance(row,dict) or set(row)!={"seed","records"} or type(row["seed"]) is not int
-                    or row["seed"]!=seed or type(row["records"]) is not int or not 0<=row["records"]<2**63):
+                    or row["seed"]!=seed or type(row["records"]) is not int or not 0<=row["records"]<=1000000):
                 raise ValueError("Invalid seed completion state")
             normalized[name]=dict(row)
         document={"namespace":self.namespace,"release":self.release,"names":order,
@@ -153,4 +158,5 @@ class VersionedSeeds:
         digest=review["digest"]
         if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest) or not compare_digest(digest,self._review_digest(document)):
             raise ValueError("Seed review mismatch")
+        callbacks=self._admit(tuple(order),actor,authorize)
         return self._execute(callbacks,seed,maximum,expected=normalized)
