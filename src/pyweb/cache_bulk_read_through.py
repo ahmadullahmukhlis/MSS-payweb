@@ -130,7 +130,7 @@ class BulkCache:
         self._ttl(ttl)
         if not isinstance(values,dict):raise ValueError('Expected mapping')
         keys=self.validate_keys(list(values))
-        return {k:self.cache.replace(k,values[k],ttl) for k in keys}
+        return {k:self.cache.replace(k,values[k],ttl=ttl) for k in keys}
 
 def bulk_ttl_policy(ttl):
     if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid TTL")
