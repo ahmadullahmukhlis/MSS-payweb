@@ -94,3 +94,20 @@ def test_pgvector_sql_and_bound_parameters():
     assert index.remove(key)
     assert PgVectorIndex(db,'tenant_b',2).table!=index.table
     with pytest.raises(ValueError):PgVectorIndex(Database('sqlite://'),'demo',2)
+
+
+def test_pgvector_rejects_tampered_sql_identifiers_and_dimensions():
+    session=Mock()
+    @contextmanager
+    def transaction():yield session
+    db=SimpleNamespace(engine=SimpleNamespace(dialect=SimpleNamespace(name='postgresql')),transaction=transaction)
+    index=PgVectorIndex(db,'tenant_a',2)
+    with pytest.raises(AttributeError):index.table='other'
+    index._table='invalid identifier'
+    for operation in (index.initialize,lambda:index.put('a',[1,0],'text'),lambda:index.search([1,0]),lambda:index.remove('a')):
+        with pytest.raises(ValueError):operation()
+    session.execute.assert_not_called()
+    index=PgVectorIndex(db,'tenant_a',2)
+    index.dimensions='invalid'
+    with pytest.raises(ValueError):index.initialize()
+    session.execute.assert_not_called()

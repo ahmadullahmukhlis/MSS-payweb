@@ -1,8 +1,13 @@
-from jinja2 import Environment,StrictUndefined
+from jinja2 import StrictUndefined
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 from .localization import Translator
 from collections.abc import Mapping
 class LocalizedNotifications:
-    """Trusted template catalog; HTML escaped by default. Explicit autoescape=False is for plain text only."""
+    """Trusted template catalog with restricted attribute access and mutation.
+
+    HTML escaped by default; explicit autoescape=False is for plain text only.
+    Sandboxing is defense in depth, not permission to accept arbitrary templates.
+    """
     def __init__(self,catalog,*,fallback="en",autoescape=True):
         if not isinstance(catalog,Mapping) or not 1<=len(catalog)<=64 or type(autoescape) is not bool:raise ValueError("Invalid notification catalog")
         self.catalog={}
@@ -12,7 +17,7 @@ class LocalizedNotifications:
             self.catalog[name]=dict(entries)
         self.fallback=Translator._locale(fallback)
         if self.fallback not in self.catalog:raise ValueError("Missing fallback locale")
-        self.environment=Environment(undefined=StrictUndefined,autoescape=autoescape)
+        self.environment=ImmutableSandboxedEnvironment(undefined=StrictUndefined,autoescape=autoescape)
     def render(self,locale,name,values,*,max_output=100000):
         if type(max_output) is not int or not 1<=max_output<=100000 or not isinstance(values,Mapping) or len(values)>256 or any(not isinstance(k,str) for k in values):raise ValueError("Invalid rendering policy")
         locale=Translator._locale(locale)
