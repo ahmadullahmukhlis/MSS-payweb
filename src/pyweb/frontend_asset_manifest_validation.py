@@ -1,4 +1,13 @@
 from itertools import islice
+from collections.abc import Mapping
+
+def _entry_selection(entries,maximum=10000):
+    if isinstance(entries,(str,bytes,Mapping)):raise ValueError("Invalid entry inventory")
+    try:rows=tuple(islice(iter(entries),maximum+1))
+    except TypeError:raise ValueError("Invalid entry inventory") from None
+    if len(rows)>maximum or any(not isinstance(n,str) or not 1<=len(n)<=4096 or not n.isprintable() or not n.strip() for n in rows):
+        raise ValueError("Invalid entry inventory")
+    return tuple(dict.fromkeys(rows))
 
 def validate_manifest(manifest,entries,*,maximum=10000,max_edges=100000):
     if not isinstance(manifest,dict):raise TypeError("Manifest required")
@@ -9,8 +18,7 @@ def validate_manifest(manifest,entries,*,maximum=10000,max_edges=100000):
     def asset(path):
         if not name_ok(path) or any(c in path for c in "\\?#:") or path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):raise ValueError("Invalid asset path")
         return path
-    pending=list(islice(entries,maximum+1))
-    if len(pending)>maximum or any(not name_ok(n) for n in pending):raise ValueError("Invalid entry inventory")
+    pending=list(_entry_selection(entries,maximum))
     visited=set()
     edges=0
     while pending:
@@ -33,8 +41,8 @@ def validate_manifest(manifest,entries,*,maximum=10000,max_edges=100000):
     return sorted(visited)
 
 def entry_names(manifest):
-    if not isinstance(manifest,dict) or any(not isinstance(k,str) for k in manifest):raise ValueError("Invalid manifest")
-    return tuple(sorted(manifest))
+    if not isinstance(manifest,dict) or len(manifest)>100000:raise ValueError("Invalid manifest")
+    return tuple(sorted(_entry_selection(manifest.keys(),100000)))
 
 def dependency_names(manifest,entry):
     return tuple(name for name in validate_manifest(manifest,[entry]) if name!=entry)
@@ -98,7 +106,16 @@ def asset_lazy_inventory(manifest,entry):
     return tuple(sorted(set(asset_inventory(manifest,[entry]))-set(asset_initial_inventory(manifest,entry))))
 
 def asset_delivery_report(manifest,entry,size_for):
-    sizes=asset_size_inventory(manifest,[entry],size_for);initial=asset_initial_inventory(manifest,entry);lazy=asset_lazy_inventory(manifest,entry)
+    from .orm_tools import sync_call
+    if not callable(size_for):raise TypeError("Expected size provider")
+    files=asset_inventory(manifest,[entry])
+    initial=asset_initial_inventory(manifest,entry)
+    lazy=tuple(sorted(set(files)-set(initial)))
+    sizes={}
+    for path in files:
+        size=sync_call(size_for,path)
+        if type(size) is not int or size<0:raise ValueError("Invalid asset size")
+        sizes[path]=size
     return {"initial":initial,"lazy":lazy,"initial_bytes":sum(sizes[p] for p in initial),"lazy_bytes":sum(sizes[p] for p in lazy),"total_bytes":sum(sizes.values())}
 
 def asset_require_budget(manifest,entry,size_for,*,initial_max,total_max):
@@ -114,12 +131,14 @@ def asset_delivery_digest(manifest,entries):
     return hashlib.sha256(json.dumps(rows,sort_keys=True,allow_nan=False,separators=(",",":")).encode()).hexdigest()
 
 def asset_delivery_changes(previous,current,entries):
-    entries=tuple(entries)
+    entries=_entry_selection(entries)
     a=set(asset_inventory(previous,entries));b=set(asset_inventory(current,entries))
     return {"added":tuple(sorted(b-a)),"removed":tuple(sorted(a-b))}
 
 def asset_shared_files(manifest,entries):
     from collections import Counter
+    entries=_entry_selection(entries)
+    validate_manifest(manifest,entries)
     counts=Counter(p for e in entries for p in asset_initial_inventory(manifest,e))
     return tuple(sorted(p for p,n in counts.items() if n>1))
 
@@ -129,9 +148,23 @@ def asset_entry_budgets(manifest,entries,size_for):
 def asset_preload_budget(manifest,entry,size_for,*,maximum):
     from .orm_tools import sync_call
     if type(maximum) is not int or maximum<0:raise ValueError("Invalid preload budget")
+    if not callable(size_for):raise TypeError("Expected size provider")
     selected=[];total=0
+    main=entry_file(manifest,entry)
     for path in preload_files(manifest,entry):
+        if path==main:continue
         size=sync_call(size_for,path)
         if type(size) is not int or size<0:raise ValueError("Invalid size")
         if total+size<=maximum:selected.append(path);total+=size
     return {"files":tuple(selected),"bytes":total}
+
+def asset_release_compatibility(previous,current,entries):
+    """Identify entry points removed from the new manifest and changed output files."""
+    entries=_entry_selection(entries)
+    validate_manifest(previous,entries)
+    if not isinstance(current,dict):raise TypeError("Manifest required")
+    removed=tuple(k for k in entries if k not in current)
+    retained=tuple(k for k in entries if k in current)
+    validate_manifest(current,retained)
+    changed={k:{"previous":previous[k]["file"],"current":current[k]["file"]} for k in retained if previous[k]["file"]!=current[k]["file"]}
+    return {"removed":removed,"changed":changed}
