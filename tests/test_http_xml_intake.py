@@ -53,3 +53,17 @@ def test_output_cycle_rejected():
     node.append(node)
     with pytest.raises(ValueError):
         xml_response(node)
+
+
+@pytest.mark.parametrize("raw", [
+    b'\xef\xbb\xbf<!DOCTYPE r><r/>',
+    b'<?xml version="1.0"?>\n<!DOCTYPE r><r/>',
+    b'<!DOCTYPE r [<!ENTITY % ext SYSTEM "file:///private">%ext;]><r/>',
+])
+def test_reject_dtd_even_without_expanded_entities(raw):
+    with pytest.raises(ValueError):
+        parse_xml(raw)
+
+
+def test_predefined_entities_remain_supported():
+    assert parse_xml(b"<r>&amp;&lt;&gt;</r>").text == "&<>"
