@@ -143,3 +143,17 @@ def test_http_redis_atomic_cron_adapters(setup):
     assert w.listing(kind='http')['entries'][0]['status']==503
     assert w.listing(kind='http')['entries'][0]['outcome']=='error'
     assert 'private' not in str(rows)
+
+
+def test_internal_sqlite_begin_excluded_but_user_sql_retained(setup):
+    from sqlalchemy.exc import OperationalError
+    db,w=setup
+    with w.capture():
+        with db.transaction() as session:
+            session.execute(text("SELECT 1").execution_options(_pyweb_internal_sqlite_begin=True))
+            with pytest.raises(OperationalError):
+                session.execute(text("BEGIN"))
+    rows=w.listing(kind="query")["entries"]
+    assert len(rows)==2
+    assert [row["outcome"] for row in rows]==["error","ok"]
+    assert len({row["correlation"] for row in rows})==1
