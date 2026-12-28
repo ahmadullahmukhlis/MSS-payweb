@@ -30,12 +30,20 @@ def test_process_batch_report():
     with patch.object(m,"process_batch",return_value=outcomes()):assert m.process_batch_report(None,[],None)["summary"]["rejected"]==1
 
 def test_process_strict_batch():
-    from contextlib import nullcontext
-    class Session:
-        def in_transaction(self):return True
-        def flush(self):pass
-        def begin_nested(self):return nullcontext()
-    with patch.object(m,"process_batch",return_value=outcomes()), pytest.raises(RuntimeError):m.process_strict_batch(Session(),[],lambda s,x:None)
+    from pyweb.database import Database
+    from sqlalchemy import text
+    db=Database("sqlite://")
+    try:
+        with db.transaction() as session:
+            session.execute(text("CREATE TABLE strict_batch (id INTEGER PRIMARY KEY)"))
+            def insert(s,item):
+                s.execute(text("INSERT INTO strict_batch VALUES (:id)"),{"id":item})
+            with pytest.raises(RuntimeError,match="rejected"):
+                m.process_strict_batch(session,[1,1],insert)
+            assert session.execute(text("SELECT id FROM strict_batch")).all()==[]
+            assert m.process_strict_batch(session,[2,3],insert)==[
+                {"index":0,"accepted":True},{"index":1,"accepted":True}]
+    finally:db.engine.dispose()
 
 def test_retry_rejected_batch():
     with patch.object(m,"process_batch",return_value=[{"index":0,"accepted":True}]):assert m.retry_rejected_batch(None,["a","b"],outcomes(),None)==[{"index":1,"accepted":True}]

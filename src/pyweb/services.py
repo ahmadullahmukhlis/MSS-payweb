@@ -1393,14 +1393,14 @@ class Scheduler:
 
 class Views:
     def __init__(self,root): self.env=Environment(loader=FileSystemLoader(root),autoescape=select_autoescape(['html','xml']))
-    def render(self,name,**data): return HTMLResponse(self.env.get_template(name).render(**data))
+    def render(self,name,/,**data): return HTMLResponse(self.env.get_template(name).render(**data))
     def exists(self,name):
         from jinja2 import TemplateNotFound
         try: self.env.get_template(name)
         except TemplateNotFound: return False
         return True
 
-    def render_text(self,name,**data):
+    def render_text(self,name,/,**data):
         return self.env.get_template(name).render(**data)
 
     def render_first(self,names,**data):
@@ -1425,11 +1425,11 @@ class Views:
     def missing_variables(self,name,data):
         return tuple(k for k in self.variables(name) if k not in data and k not in self.env.globals)
 
-    def render_strict(self,name,**data):
+    def render_strict(self,name,/,**data):
         from jinja2 import StrictUndefined
         return self.env.overlay(undefined=StrictUndefined).get_template(name).render(**data)
 
-    def render_bounded(self,name,*,max_bytes=1048576,**data):
+    def render_bounded(self,name,/,*,max_bytes=1048576,**data):
         if type(max_bytes) is not int or not 1<=max_bytes<=16777216: raise ValueError('Invalid output budget')
         parts=[];size=0
         for part in self.env.get_template(name).generate(**data):
@@ -1438,7 +1438,7 @@ class Views:
             parts.append(part)
         return HTMLResponse(''.join(parts))
 
-    def render_private(self,name,**data):
+    def render_private(self,name,/,**data):
         return HTMLResponse(self.render_text(name,**data),headers={'Cache-Control':'private, no-store'})
 
     def render_with_status(self, template, status_code, **data):

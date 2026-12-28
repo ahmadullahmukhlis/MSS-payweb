@@ -1,9 +1,9 @@
 import pytest
 from pyweb import testing_fastapi_dependency_override_context as m
-from types import SimpleNamespace
+from fastapi import FastAPI
 def dep():return 1
 def replacement():return 2
-def app():return SimpleNamespace(dependency_overrides={})
+def app():return FastAPI()
 
 def test_validate_overrides():
     with pytest.raises(ValueError):m.validate_overrides({dep:1})

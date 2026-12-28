@@ -115,3 +115,4 @@ def unique_csv_header(name,*,maximum=32):
         rows=await read(request)
         if len(set(rows))!=len(rows):raise HTTPException(400,"Duplicate header items")
         return rows
+    return dependency

@@ -12,10 +12,10 @@ def test_projection_composite_keys(q):
     assert m.projection_composite_keys(q,cols,keys=['a','b'])==((1,1),(1,2))
 
 def test_projection_composite_index(q):
-    assert m.projection_composite_index(q,cols,keys=['a','b'])[(1,2)]['v']=='y'
+    assert m.projection_composite_index(q,['v'],keys=['a','b'])[(1,2)]['v']=='y'
 
 def test_projection_require_composite_keys(q):
-    assert len(m.projection_require_composite_keys(q,cols,keys=['a','b'],expected=[(1,1),(1,2)]))==2
+    assert len(m.projection_require_composite_keys(q,['v'],keys=['a','b'],expected=[(1,1),(1,2)]))==2
 
 def test_projection_composite_groups(q):
     assert len(m.projection_composite_groups(q,cols,keys=['a'])[(1,)])==2
@@ -39,4 +39,4 @@ def test_projection_require_no_null_fields(q):
     assert len(m.projection_require_no_null_fields(q,cols,fields=['v']))==2
 
 def test_duplicate_composite(q):
-    with pytest.raises(m.CardinalityError): m.projection_composite_index(q,cols,keys=['a'])
+    with pytest.raises(m.CardinalityError): m.projection_composite_index(q,['b','v'],keys=['a'])

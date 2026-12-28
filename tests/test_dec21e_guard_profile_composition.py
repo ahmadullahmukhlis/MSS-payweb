@@ -61,7 +61,11 @@ def test_dependency_many():
     from unittest.mock import Mock
     manager=Mock(spec=AuthManager);manager.guards={'web':object(),'api':object()};manager.require=Mock(return_value=lambda:None)
     p=GuardProfiles(manager,{'default':['web'],'service':['api']})
-    assert callable(p.dependency_many(['default'])['default'])
+    manager.require_names.side_effect=lambda *names:tuple(names)
+    dependency=p.dependency_many(['default'])['default']
+    assert callable(dependency)
+    manager.require.assert_called_once_with('web')
+    assert dependency.__pyweb_guard_contract__==(manager,'required',('web',))
 
 def test_combined():
     from pyweb.auth_guards import AuthManager

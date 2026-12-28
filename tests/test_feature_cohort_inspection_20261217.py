@@ -28,7 +28,16 @@ def test_decision():
     assert rollout().decision("x","a",basis_points=10000,eligible=False)["reason"]=="ineligible"
 
 def test_evaluate_many():
-    assert rollout().evaluate_many("x",["a"],basis_points=10000)["a"]["enabled"]
+    from pyweb.database import Database
+    db=Database("sqlite://")
+    m.FeatureAssignment.__table__.create(db.engine)
+    try:
+        m.Assignments(db).set("x","b",False)
+        r=m.FeatureRollout(db)
+        rows=r.evaluate_many("x",["a","b"],basis_points=10000)
+        assert rows["a"]["enabled"] and rows["a"]["reason"]=="bucket"
+        assert not rows["b"]["enabled"] and rows["b"]["reason"]=="override"
+    finally:db.engine.dispose()
 
 def test_cohort_change():
     assert rollout().cohort_change("x",["a","b"],0,10000)=={"added":("a","b"),"removed":()}

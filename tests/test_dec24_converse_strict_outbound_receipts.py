@@ -36,7 +36,12 @@ def test_valid_delivery_and_close(sender):
     {"Content-Length":"1"},{"Content-Encoding":"gzip"},{"Transfer-Encoding":"chunked"}])
 def test_invalid_framing(sender,headers):
     service,args,good,error,state,client=sender
-    state["response"]=httpx.Response(200,json=good,headers=headers)
+    import json
+    raw=json.dumps(good).encode()
+    if headers.get("Content-Encoding")=="gzip":
+        import gzip
+        raw=gzip.compress(raw)
+    state["response"]=httpx.Response(200,content=raw,headers=headers)
     with pytest.raises(error):service(*args)
     assert state["calls"]==1
 

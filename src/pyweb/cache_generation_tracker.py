@@ -79,7 +79,7 @@ class GenerationTracker:
 
     def advance_to(self,namespace,generation):
         self._validate(namespace)
-        if type(generation) is not int or generation<0: raise ValueError('Invalid generation')
+        _generation_value(generation)
         with self._lock:
             current=max(self._values.get(namespace,0),generation)
             if current: self._values[namespace]=current

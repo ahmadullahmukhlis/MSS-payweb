@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select,String
 from sqlalchemy.orm import Mapped,mapped_column,Session
 from pyweb.database import Database,Model
 from pyweb.testing_model_fixture_graph import Ref,fixture_order,build_fixtures,fixture_savepoint
@@ -7,6 +7,7 @@ from pyweb.testing_model_fixture_graph import Ref,fixture_order,build_fixtures,f
 class Parent(Model):
     __tablename__="fixture_preflight_parent"
     id:Mapped[int]=mapped_column(primary_key=True)
+    label:Mapped[str|None]=mapped_column(String(80),unique=True,nullable=True)
 
 class Child(Model):
     __tablename__="fixture_preflight_child"
@@ -29,7 +30,7 @@ def test_invalid_reference_column_preflight():
 def test_savepoint_rolls_back_failed_graph():
     db=setup()
     with db.transaction() as s:
-        nodes={"parent":(Parent,{"id":1}),"duplicate":(Parent,{"id":1})}
+        nodes={"parent":(Parent,{"id":1,"label":"same"}),"duplicate":(Parent,{"id":2,"label":"same"})}
         from sqlalchemy.exc import IntegrityError
         with pytest.raises(IntegrityError):fixture_savepoint(s,nodes)
         assert not s.scalars(select(Parent)).all()
