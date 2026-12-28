@@ -15,10 +15,15 @@ from .recovery import RecoveryCode,RecoveryCodes
 
 class AccountRoute(APIRoute):
     """Never cache account responses or echo rejected credential values."""
+    def admit_request(self,request):
+        """Optional request admission before body parsing."""
+        return None
+
     def get_route_handler(self):
         original = super().get_route_handler()
         async def handle(request):
             try:
+                self.admit_request(request)
                 response = await original(request)
             except RequestValidationError as exc:
                 # Pydantic's default errors include the rejected input, which can
