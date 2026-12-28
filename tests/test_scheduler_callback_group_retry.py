@@ -1,10 +1,10 @@
 import asyncio
 import pytest
-from pyweb.scheduler_callback_isolation import run_callbacks,callback_retry_async_authorized,failed_names
+from pyweb.scheduler_callback_isolation import run_isolated,callback_retry_async_authorized,failed_names
 
 def test_authorized_retry():
     def fail():raise RuntimeError("failure")
-    original=run_callbacks({"a":fail,"b":lambda:None})
+    original=run_isolated({"a":fail,"b":lambda:None})
     calls=[]
     async def retry():calls.append("a")
     async def allow(actor,name):return actor=="owner"
