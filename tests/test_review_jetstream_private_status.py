@@ -11,4 +11,5 @@ def test_private_status(monkeypatch):
     app.include_router(active_team_router(Auth()))
     response=TestClient(app).get("/account/active-team/status")
     assert response.status_code==200
-    assert response.headers["cache-control"]=="no-store"
+    assert {part.strip().lower() for part in response.headers["cache-control"].split(",")}=={"private","no-store"}
+    assert response.json()=={"team":None,"selected_id":None,"stale":False}
