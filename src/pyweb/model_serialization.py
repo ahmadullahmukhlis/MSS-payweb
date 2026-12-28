@@ -20,8 +20,34 @@ def resource_json(instance,*,fields,relations=None):
         raise TypeError("Unsupported resource value: "+type(value).__name__)
     return json.dumps(resource_dict(instance,fields=fields,relations=relations),default=default,allow_nan=False,ensure_ascii=False)
 
+def resource_selection(model,fields,relations=None,*,_depth=0):
+    """Validate a complete projection against mapper metadata before querying."""
+    if _depth>5:raise ValueError("Resource depth exceeded")
+    mapper=inspect(model)
+    if not isinstance(fields,(tuple,list)) or len(fields)>100 or any(not isinstance(k,str) or k not in mapper.column_attrs for k in fields) or len(set(fields))!=len(fields):
+        raise ValueError("Invalid field selection")
+    if relations is None:return tuple(fields),None
+    if not isinstance(relations,Mapping) or len(relations)>16:raise ValueError("Invalid relation selection")
+    prepared={}
+    for name,spec in relations.items():
+        if not isinstance(name,str) or name not in mapper.relationships or name in fields:raise ValueError("Unknown or conflicting relationship")
+        if not isinstance(spec,Mapping) or "fields" not in spec or set(spec)-{"fields","relations"}:raise ValueError("Invalid relationship resource specification")
+        child_fields,child_relations=resource_selection(mapper.relationships[name].mapper.class_,spec["fields"],spec.get("relations"),_depth=_depth+1)
+        prepared[name]={"fields":child_fields,"relations":child_relations}
+    return tuple(fields),prepared
+
+def resource_collection(instances,*,model,fields,relations=None,maximum_nodes=1000):
+    """Apply one node budget across the entire response, not per root row."""
+    if type(maximum_nodes) is not int or not 1<=maximum_nodes<=10000:raise ValueError("Invalid resource budget")
+    fields,relations=resource_selection(model,fields,relations)
+    remaining=[maximum_nodes]
+    return [_resource_dict(row,fields=fields,relations=relations,remaining=remaining) for row in instances]
+
 def resource_dict(instance,*,fields,relations=None):
-    remaining=[1000]
+    fields,relations=resource_selection(type(instance),fields,relations)
+    return _resource_dict(instance,fields=fields,relations=relations,remaining=[1000])
+
+def _resource_dict(instance,*,fields,relations,remaining):
     def visit(row,selected,related,depth,ancestors):
         if not isinstance(row,Model) or depth>5 or remaining[0]<=0:
             raise ValueError("Invalid resource or serialization budget exceeded")
