@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/pyweb/**'
       - 'tests/test_orm_acceptance*'
+      - 'tests/test_eloquent*'
+      - 'tests/test_orm*'
+      - 'tests/test_database*'
       - '.github/workflows/orm-acceptance.yml'
   workflow_dispatch:
 jobs:
@@ -53,4 +56,10 @@ jobs:
             postgres) export MSS_ORM_TEST_DATABASE='postgresql+psycopg://mss:acceptance@127.0.0.1:5432/mss_test' ;;
             mysql) export MSS_ORM_TEST_DATABASE='mysql+pymysql://mss:acceptance@127.0.0.1:3306/mss_test' ;;
           esac
-          python -m pytest -q tests/test_orm_acceptance_engines.py
+          python -m pytest -q tests/test_orm_acceptance_engines.py tests/test_orm_acceptance_relations.py --junitxml=orm-${ENGINE}.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orm-engine-${{ matrix.engine }}
+          path: orm-${{ matrix.engine }}.xml
+          if-no-files-found: error
