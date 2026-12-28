@@ -113,3 +113,58 @@ def null_count_histogram(session,statement,columns,fields):
     result=session.execute(select(source.c.null_count,func.count()).group_by(source.c.null_count).order_by(source.c.null_count))
     try:return dict(result.all())
     finally:result.close()
+
+def _null_source(statement,columns,fields):
+    names=tuple(fields)
+    null_field_selection(columns,names)
+    projected=statement.with_only_columns(*(columns[k].label(k) for k in names),maintain_column_froms=True)
+    if all(v is None for v in (projected._limit_clause,projected._offset_clause,projected._fetch_clause)):
+        projected=projected.order_by(None)
+    return names,projected.subquery()
+
+def null_field_coverage(session,statement,columns,fields):
+    """Count missing and present values for every field in the scoped row window."""
+    from sqlalchemy import select,func
+    null_field_selection(columns,fields)
+    names,source=_null_source(statement,columns,fields)
+    result=session.execute(select(func.count(),*(func.count(source.c[k]) for k in names)).select_from(source))
+    try:row=result.one()
+    finally:result.close()
+    total=row[0]
+    return {k:{"total":total,"present":value,"missing":total-value} for k,value in zip(names,row[1:])}
+
+def null_required_fields(session,statement,columns,fields,*,maximum_missing=0):
+    if type(maximum_missing) is not int or not 0<=maximum_missing<=1000000000:raise ValueError("Invalid missing budget")
+    report=null_field_coverage(session,statement,columns,fields)
+    if any(row["missing"]>maximum_missing for row in report.values()):raise ValueError("Required fields missing")
+    return report
+
+def null_authorized_coverage(session,statement,columns,fields,*,actor,authorize):
+    from .orm_tools import sync_call
+    null_field_selection(columns,fields);names=tuple(fields)
+    snapshot={k:columns[k] for k in names}
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,k) is not True for k in names):raise PermissionError("Null coverage denied")
+    return null_field_coverage(session,statement,snapshot,names)
+
+def null_missing_pairs(session,statement,columns,fields,*,maximum=20):
+    """Count rows with both fields missing for each distinct pair."""
+    from itertools import combinations
+    from sqlalchemy import select,func,case,and_
+    null_field_selection(columns,fields)
+    if type(maximum) is not int or not 2<=maximum<=20 or not 2<=len(fields)<=maximum:raise ValueError("Invalid pair inventory")
+    names,source=_null_source(statement,columns,fields)
+    pairs=tuple(combinations(names,2))
+    result=session.execute(select(*(func.count(case((and_(source.c[a].is_(None),source.c[b].is_(None)),1))) for a,b in pairs)).select_from(source))
+    try:values=result.one()
+    finally:result.close()
+    return dict(zip(pairs,values))
+
+def null_coverage_diff(previous,current):
+    """Report changes in missing counts without exposing row values."""
+    def validate(report):
+        if not isinstance(report,dict) or not 1<=len(report)<=50:raise ValueError("Invalid coverage report")
+        for key,row in report.items():
+            if not isinstance(key,str) or not isinstance(row,dict) or set(row)!={"total","present","missing"} or any(type(v) is not int or v<0 for v in row.values()) or row["present"]+row["missing"]!=row["total"]:raise ValueError("Invalid coverage row")
+    validate(previous);validate(current)
+    if previous.keys()!=current.keys():raise ValueError("Coverage fields changed")
+    return {k:current[k]["missing"]-previous[k]["missing"] for k in previous}
