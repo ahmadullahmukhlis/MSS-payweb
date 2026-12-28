@@ -5,10 +5,10 @@ from pyweb.boost import ProjectContext
 def c(tmp_path):
     (tmp_path/'docs').mkdir()
     (tmp_path/'docs'/'intro.md').write_text('Hello')
-    return ProjectContext(tmp_path,packages=('pip',),documents=('docs/intro.md',))
+    return ProjectContext(tmp_path,packages=('pytest',),documents=('docs/intro.md',))
 
 def test_package_names(c):
-    assert c.package_names()==('pip',)
+    assert c.package_names()==('pytest',)
 
 def test_document_names(c):
     assert c.document_names()==('docs/intro.md',)
@@ -20,7 +20,7 @@ def test_document_digests(c):
     assert len(c.document_digests()['docs/intro.md'])==64
 
 def test_require_packages(c):
-    assert c.require_packages()['pip']
+    assert c.require_packages()['pytest']
 
 def test_select_documents(c):
     assert c.select_documents([]).docs()=={}
