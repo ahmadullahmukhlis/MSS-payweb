@@ -318,3 +318,11 @@ def loaded_state_report(instance, names):
                    "expired": name in state.expired_attributes,
                    "dirty": state.attrs[name].history.has_changes()}
             for name in selected}
+
+def require_clean_fields(instance, names):
+    """Reject unloaded or modified fields before a selected-column operation."""
+    state=inspect(instance)
+    selected=_selected_columns(instance,names)
+    if any(name in state.unloaded or state.attrs[name].history.has_changes() for name in selected):
+        raise ValueError("Selected fields must be loaded and clean")
+    return instance
