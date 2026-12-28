@@ -9,7 +9,7 @@ from sqlalchemy import BigInteger, Boolean, Integer, String, delete, event, sele
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.concurrency import run_in_threadpool
 from .database import Model
-from .watcher_hooks import muted
+from .watcher_hooks import muted, internal_sqlite_begin
 from .log_context import ensure_request_id
 
 METHODS = ('GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS','TRACE','CONNECT')
@@ -44,9 +44,9 @@ class Diagnostics:
         self.current = ContextVar('pyweb_diagnostics_counter', default=None)
         event.listen(db.engine, 'before_cursor_execute', self._query)
 
-    def _query(self, *args):
+    def _query(self, conn, cursor, statement, parameters, context, executemany):
         counter = self.current.get()
-        if counter is not None:
+        if counter is not None and not internal_sqlite_begin(conn, statement, context):
             with counter.lock:
                 counter.count = min(1000000, counter.count + 1)
 

@@ -8,7 +8,7 @@ from sqlalchemy import BigInteger, Boolean, Integer, String, delete, event, sele
 from sqlalchemy.orm import Mapped, mapped_column
 from starlette.concurrency import run_in_threadpool
 from .database import Model
-from .watcher_hooks import ACTIONS, Buffer, CURRENT, muted
+from .watcher_hooks import ACTIONS, Buffer, CURRENT, muted, internal_sqlite_begin
 
 
 class WatcherEntry(Model):
@@ -54,7 +54,8 @@ class Watchers:
 
     def _before(self, conn, cursor, statement, parameters, context, executemany):
         buffer=CURRENT.get()
-        if buffer is not None and buffer.owner is self:context._pyweb_watcher_start=(buffer,time.monotonic())
+        if buffer is not None and buffer.owner is self and not internal_sqlite_begin(conn, statement, context):
+            context._pyweb_watcher_start=(buffer,time.monotonic())
 
     def _finish_query(self, context, outcome):
         marker=getattr(context,'_pyweb_watcher_start',None)

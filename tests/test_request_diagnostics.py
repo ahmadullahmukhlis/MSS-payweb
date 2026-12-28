@@ -95,3 +95,20 @@ def test_operator_api(setup):
         assert r.json()['entries'][0]['queries']==2
         assert c.get(url+'?status=404',headers=a).json()['entries']==[]
         assert c.get(url+'?limit=101',headers=a).status_code==422
+
+
+def test_internal_sqlite_begin_excluded_but_user_queries_counted(setup):
+    from sqlalchemy.exc import OperationalError
+    db,d,app=setup
+    @app.get("/query-policy")
+    def query_policy():
+        with db.transaction() as session:
+            session.execute(text("SELECT 1").execution_options(_pyweb_internal_sqlite_begin=True))
+            # An application-issued transaction command must still be counted.
+            with pytest.raises(OperationalError):
+                session.execute(text("BEGIN"))
+        return {"ok":True}
+    with TestClient(app) as client:
+        assert client.get("/query-policy").status_code==200
+    entry=d.listing()["entries"][0]
+    assert entry["route"]=="/query-policy" and entry["queries"]==2

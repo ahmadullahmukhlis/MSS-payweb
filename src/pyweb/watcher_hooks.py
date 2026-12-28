@@ -15,6 +15,13 @@ ACTIONS = {
 CURRENT = ContextVar('pyweb_watcher_capture', default=None)
 
 
+def internal_sqlite_begin(conn, statement, context):
+    """Identify only PyWeb's tagged SQLite transaction bootstrap SQL."""
+    return (conn.dialect.name == 'sqlite'
+            and context.execution_options.get('_pyweb_internal_sqlite_begin') is True
+            and statement.strip().upper() in ('BEGIN', 'BEGIN DEFERRED', 'BEGIN IMMEDIATE', 'BEGIN EXCLUSIVE'))
+
+
 @dataclass
 class Buffer:
     owner: object
