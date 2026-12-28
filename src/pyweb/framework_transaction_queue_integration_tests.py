@@ -24,4 +24,4 @@ def assert_rollback_dispatch(db,queue,name,payload):
             queue.dispatch(name,payload,session=session)
             raise IntentionalRollback()
     except IntentionalRollback:pass
-    assert pending_jobs(queue)==before,"Transactional dispatch escaped rollback"
+    if not (pending_jobs(queue)==before): raise AssertionError("Transactional dispatch escaped rollback")
