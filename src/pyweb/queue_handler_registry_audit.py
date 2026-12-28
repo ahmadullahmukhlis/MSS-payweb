@@ -9,11 +9,16 @@ def audit_page(queue,*,limit=100,after=None,states=ACTIVE):
     if type(limit) is not int or not 1<=limit<=1000 or (after is not None and not _valid_name(after)) or not isinstance(states,(tuple,list)) or not 1<=len(states)<=3 or any(not isinstance(state,str) or state not in ACTIVE for state in states) or len(set(states))!=len(states):
         raise ValueError("Invalid audit page")
     registered=registered_names(queue)
+    return _audit_page(queue,registered,limit,after,tuple(states))
+
+def _audit_page(queue,registered,limit,after,states):
     with queue.db.transaction() as s:
         stmt=select(Job.name,func.count()).where(Job.state.in_(states)).group_by(Job.name)
         if registered: stmt=stmt.where(Job.name.not_in(registered))
         if after is not None: stmt=stmt.where(Job.name>after)
-        rows=s.execute(stmt.order_by(Job.name).limit(limit+1)).all()
+        result=s.execute(stmt.order_by(Job.name).limit(limit+1))
+        try:rows=result.all()
+        finally:result.close()
     items=dict(rows[:limit])
     return {"items":items,"next_cursor":rows[limit-1][0] if len(rows)>limit else None}
 
@@ -101,9 +106,11 @@ def handler_require_exact(queue,expected):
 
 def audit_pages(queue,*,limit=100,max_pages=100,states=ACTIVE):
     if type(max_pages) is not int or not 1<=max_pages<=1000: raise ValueError('Invalid page budget')
+    if type(limit) is not int or not 1<=limit<=1000 or not isinstance(states,(list,tuple)) or not 1<=len(states)<=3 or any(not isinstance(s,str) or s not in ACTIVE for s in states) or len(set(states))!=len(states):raise ValueError("Invalid audit page")
+    registered=registered_names(queue);states=tuple(states)
     after=None
     for _ in range(max_pages):
-        page=audit_page(queue,limit=limit,after=after,states=states)
+        page=_audit_page(queue,registered,limit,after,states)
         yield page
         cursor=page['next_cursor']
         if cursor is None: return
@@ -174,16 +181,20 @@ def handler_dependency_missing(queue,dependencies):
     graph=handler_dependency_graph(queue,dependencies);known=set(registered_names(queue))
     return {k:tuple(v for v in values if v not in known) for k,values in graph.items() if set(values)-known}
 
+def _require_known_dependencies(graph,known):
+    if any(v not in known for values in graph.values() for v in values):raise ValueError("Missing dependency")
+
 def handler_dependency_order(queue,dependencies):
     from graphlib import TopologicalSorter
-    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
     graph=handler_dependency_graph(queue,dependencies)
+    _require_known_dependencies(graph,set(registered_names(queue)))
     return tuple(TopologicalSorter(graph).static_order())
 
 def handler_dependency_layers(queue,dependencies):
     from graphlib import TopologicalSorter
-    if handler_dependency_missing(queue,dependencies):raise ValueError('Missing dependency')
-    sorter=TopologicalSorter(handler_dependency_graph(queue,dependencies));sorter.prepare();layers=[]
+    graph=handler_dependency_graph(queue,dependencies)
+    _require_known_dependencies(graph,set(registered_names(queue)))
+    sorter=TopologicalSorter(graph);sorter.prepare();layers=[]
     while sorter.is_active():
         ready=tuple(sorted(sorter.get_ready()));layers.append(ready);sorter.done(*ready)
     return tuple(layers)
@@ -204,7 +215,7 @@ def handler_dependency_closure(queue,dependencies,name):
     graph=handler_dependency_graph(queue,dependencies)
     if name not in registered_names(queue):raise ValueError('Unknown handler')
     from graphlib import TopologicalSorter
-    if handler_dependency_missing(queue,dependencies):raise ValueError("Missing dependency")
+    _require_known_dependencies(graph,set(registered_names(queue)))
     tuple(TopologicalSorter(graph).static_order())
     seen=set();stack=list(graph.get(name,()))
     while stack:
@@ -213,9 +224,33 @@ def handler_dependency_closure(queue,dependencies,name):
     return tuple(sorted(seen))
 
 def handler_dependency_report(queue,dependencies):
-    graph=handler_dependency_graph(queue,dependencies)
-    return {'handlers':len(graph),'edges':sum(map(len,graph.values())),'missing':handler_dependency_missing(queue,dependencies),'ready':handler_dependency_ready(queue,dependencies)}
+    from graphlib import TopologicalSorter,CycleError
+    graph=handler_dependency_graph(queue,dependencies);known=set(registered_names(queue))
+    missing={k:tuple(v for v in values if v not in known) for k,values in graph.items() if set(values)-known}
+    try:tuple(TopologicalSorter(graph).static_order());ready=not missing
+    except CycleError:ready=False
+    return {"handlers":len(graph),"edges":sum(map(len,graph.values())),"missing":missing,"ready":ready}
 
 def handler_dependency_require(queue,dependencies):
-    if not handler_dependency_ready(queue,dependencies):raise RuntimeError('Handler dependency graph not ready')
-    return handler_dependency_order(queue,dependencies)
+    from graphlib import CycleError
+    try:return handler_dependency_order(queue,dependencies)
+    except (ValueError,CycleError):raise RuntimeError("Handler dependency graph not ready") from None
+
+def handler_removal_backlog(queue,expected):
+    """Report active jobs that would be orphaned by the proposed handler removal."""
+    wanted=_handler_names(expected);removed=set(registered_names(queue))-wanted
+    if not removed:return {}
+    counts={}
+    names=tuple(sorted(removed))
+    with queue.db.transaction() as session:
+        for start in range(0,len(names),500):
+            statement=select(Job.name,func.count()).where(Job.name.in_(names[start:start+500]),Job.state.in_(ACTIVE)).group_by(Job.name)
+            result=session.execute(statement)
+            try:counts.update(dict(result.all()))
+            finally:result.close()
+    return dict(sorted(counts.items()))
+
+def handler_require_removal_safe(queue,expected):
+    expected=_handler_names(expected)
+    if handler_removal_backlog(queue,expected):raise RuntimeError("Active jobs require removed handlers")
+    return tuple(sorted(expected))
