@@ -25,4 +25,6 @@ def test_async_transform():
     async def transform(item):
         return item * 2
     payload = page_payload([1, 2], page=1, per_page=10, total=2)
-    assert map_items(payload, transform)["data"] == [2, 4]
+    with pytest.raises(TypeError, match="synchronous callback"):
+        map_items(payload, transform)
+    assert map_items(payload, lambda item: item * 2)["data"] == [2, 4]
