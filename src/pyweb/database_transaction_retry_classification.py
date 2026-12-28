@@ -1,11 +1,16 @@
 from sqlalchemy.exc import DBAPIError
+from inspect import iscoroutinefunction
+
+def _sync_callback(fn):
+    return callable(fn) and not iscoroutinefunction(fn) and not iscoroutinefunction(getattr(fn,"__call__",None))
 
 def transaction_retry_reason(error,*,retry_lock_unavailable=False, mysql=False):
     if type(mysql) is not bool:raise ValueError('Invalid MySQL policy')
     if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
     if not isinstance(error,DBAPIError) or error.connection_invalidated:return None
     original=error.orig
-    code=getattr(original,"sqlstate",None) or getattr(original,"pgcode",None)
+    code=sqlstate(error)
+    if code is not None and code.startswith("08"):return None
     if mysql:
         args=getattr(original,"args",())
         number=args[0] if args else None
@@ -78,15 +83,17 @@ def retry_wait_budget(attempts,*,base=.05,cap=1.0):
 
 
 def retry_decision_for_dialect(error,dialect,*,attempt,max_attempts,retry_lock_unavailable=False):
+    if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
     if dialect not in ('postgresql','mysql','mariadb','sqlite') or type(attempt) is not int or type(max_attempts) is not int or not 1<=attempt<=max_attempts<=20: raise ValueError('Invalid retry policy')
     reason=transaction_retry_reason(error,mysql=dialect in ('mysql','mariadb'),retry_lock_unavailable=retry_lock_unavailable) if dialect!='sqlite' else None
     return {'retry':reason is not None and attempt<max_attempts,'reason':reason,'remaining':max_attempts-attempt}
 
 
-def retry_budget_decision(error,dialect,*,attempt,max_attempts,spent,maximum_wait,base=.05,cap=1.0):
+def retry_budget_decision(error,dialect,*,attempt,max_attempts,spent,maximum_wait,base=.05,cap=1.0,retry_lock_unavailable=False):
     from math import isfinite
     if any(type(x) not in (int,float) or not isfinite(x) for x in (spent,maximum_wait)) or not 0<=spent<=maximum_wait: raise ValueError('Invalid wait budget')
-    result=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=max_attempts);delay=retry_delay(attempt,base=base,cap=cap) if result['retry'] else 0
+    retry_delay(1,base=base,cap=cap)
+    result=retry_decision_for_dialect(error,dialect,attempt=attempt,max_attempts=max_attempts,retry_lock_unavailable=retry_lock_unavailable);delay=retry_delay(attempt,base=base,cap=cap) if result['retry'] else 0
     return {**result,'retry':result['retry'] and spent+delay<=maximum_wait,'delay':delay}
 
 
@@ -105,20 +112,9 @@ def retryable_for_dialect(error,dialect,*,retry_lock_unavailable=False):
     return retry_decision_for_dialect(error,dialect,attempt=1,max_attempts=2,retry_lock_unavailable=retry_lock_unavailable)['retry']
 
 
-def run_retry_transaction(db,callback,*,attempts=3,base=.05,cap=1.0,maximum_wait=10,sleep=None):
-    import time
-    from .orm_tools import sync_call
-    from math import isfinite
-    retry_schedule(attempts,base=base,cap=cap)
-    if not callable(callback) or type(maximum_wait) not in (int,float) or not isfinite(maximum_wait) or maximum_wait<0 or sleep is not None and not callable(sleep): raise ValueError('Invalid retry callback or budget')
-    wait=time.sleep if sleep is None else sleep;spent=0
-    for attempt in range(1,attempts+1):
-        try:
-            with db.transaction() as session: return sync_call(callback,session)
-        except DBAPIError as exc:
-            result=retry_budget_decision(exc,db.engine.dialect.name,attempt=attempt,max_attempts=attempts,spent=spent,maximum_wait=maximum_wait,base=base,cap=cap)
-            if not result['retry']: raise
-            wait(result['delay']);spent+=result['delay']
+def run_retry_transaction(db,callback,*,attempts=3,base=.05,cap=1.0,maximum_wait=10,sleep=None,retry_lock_unavailable=False):
+    document=retry_policy_document(attempts=attempts,base=base,cap=cap,maximum_wait=maximum_wait,retry_lock_unavailable=retry_lock_unavailable)
+    return run_policy_transaction(db,callback,document,sleep=sleep)
 
 def retry_policy_document(*,attempts=3,base=.05,cap=1.0,maximum_wait=10,retry_lock_unavailable=False):
     from math import isfinite
@@ -161,13 +157,15 @@ def run_policy_transaction(db,callback,document,*,sleep=None,on_retry=None):
     import time
     from .orm_tools import sync_call
     p=retry_policy_validate(document)
-    if not callable(callback) or sleep is not None and not callable(sleep) or on_retry is not None and not callable(on_retry): raise TypeError('Invalid callbacks')
+    if not _sync_callback(callback) or sleep is not None and not _sync_callback(sleep) or on_retry is not None and not _sync_callback(on_retry):raise TypeError("Invalid synchronous callbacks")
+    dialect=db.engine.dialect.name
+    if dialect not in ("postgresql","mysql","mariadb","sqlite"):raise ValueError("Invalid database dialect")
     wait=time.sleep if sleep is None else sleep;spent=0
     for attempt in range(1,p['attempts']+1):
         try:
             with db.transaction() as session: return sync_call(callback,session)
         except DBAPIError as exc:
-            row=retry_policy_decision(exc,db.engine.dialect.name,p,attempt=attempt,spent=spent)
+            row=retry_policy_decision(exc,dialect,p,attempt=attempt,spent=spent)
             if not row['retry']: raise
             if on_retry is not None: sync_call(on_retry,{'attempt':attempt,'reason':row['reason'],'delay':row['delay']})
             sync_call(wait,row['delay']);spent+=row['delay']
