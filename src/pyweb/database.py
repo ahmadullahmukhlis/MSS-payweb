@@ -635,7 +635,9 @@ class Query:
 
     def resource_rows(self,*,fields,relations=None,maximum=1000):
         """Serialize bounded model results using explicit loaded resource fields."""
-        return [row.to_resource_dict(fields=fields,relations=relations) for row in self.bounded_get(maximum)]
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
+        return resource_collection(self.bounded_get(maximum),model=self.model,fields=fields,relations=relations)
 
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
@@ -654,9 +656,11 @@ class Query:
         """Return explicitly serialized records with deterministic pagination."""
         if any(getattr(self.statement,k) is not None for k in ("_limit_clause","_offset_clause","_fetch_clause")):
             raise ValueError("Resource pagination requires an unwindowed query")
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
         query=self._new(self.statement.order_by(*inspect(self.model).primary_key))
         result=query.page(page,per_page)
-        result["data"]=[row.to_resource_dict(fields=fields,relations=relations) for row in result["data"]]
+        result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         result["has_more"]=page<result["last_page"]
         return result
 
