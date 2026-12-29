@@ -186,6 +186,15 @@ class Schema:
     def drop_if_exists(self,table):
         if self.has_table(table):self.drop(table)
     def rename(self,old,new):self.op.rename_table(identifier(old),identifier(new))
+    def rename_if_exists(self,old,new):
+        """Rename a table only when its source exists and destination is absent."""
+        old,new=identifier(old),identifier(new)
+        if old==new:raise ValueError("Source and destination tables must differ")
+        inspector=sa.inspect(self.op.get_bind())
+        if old not in inspector.get_table_names():return False
+        if inspector.has_table(new):raise ValueError("Destination table already exists")
+        self.rename(old,new)
+        return True
     def has_table(self,table):return sa.inspect(self.op.get_bind()).has_table(identifier(table))
     def has_column(self,table,column):
         table,column=identifier(table),identifier(column)
