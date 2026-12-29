@@ -105,7 +105,9 @@ async def async_ping(engine):
 async def async_select_rows(session,statement,*,limit=1000):
     from sqlalchemy.sql import Select
     if not isinstance(statement,Select) or type(limit) is not int or not 1<=limit<=10000:raise ValueError('Expected bounded SELECT')
-    result=await session.stream(_bounded_select(statement,limit));rows=[]
+    bounded=_bounded_select(statement,limit)
+    _index_projection_keys(statement)
+    result=await session.stream(bounded);rows=[]
     try:
         async for row in result.mappings():
             if len(rows)>=limit:raise ValueError('Row budget exceeded')
@@ -146,7 +148,9 @@ def _bounded_select(statement,limit):
 
 
 async def async_stream_rows(session,statement,*,limit=1000):
-    result=await session.stream(_bounded_select(statement,limit))
+    bounded=_bounded_select(statement,limit)
+    _index_projection_keys(statement)
+    result=await session.stream(bounded)
     count=0
     try:
         async for row in result.mappings():
