@@ -472,7 +472,7 @@ class Validator:
                 return validator.validate(data)
             except ValidationError:
                 continue
-        raise ValidationError({"_payload": ["No validation alternative matched."]})
+        raise ValidationError(self._format_errors({"_payload": ["No validation alternative matched."]}))
 
     def validate_then(self, data, callback):
         from .orm_tools import sync_call
@@ -516,11 +516,11 @@ class Validator:
             except ValidationError:
                 continue
             if found:
-                raise ValidationError({"_payload": ["Multiple validation alternatives matched."]})
+                raise ValidationError(self._format_errors({"_payload": ["Multiple validation alternatives matched."]}))
             matched = result
             found = True
         if not found:
-            raise ValidationError({"_payload": ["No validation alternative matched."]})
+            raise ValidationError(self._format_errors({"_payload": ["No validation alternative matched."]}))
         return matched
 
 
