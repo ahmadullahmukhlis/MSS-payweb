@@ -125,8 +125,10 @@ class AsyncQuery:
 
     async def resource_rows(self,*,fields,relations=None,maximum=1000):
         """Serialize bounded query results without implicit asynchronous lazy loads."""
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
         rows=await self.all(maximum=maximum)
-        return [row.to_resource_dict(fields=fields,relations=relations) for row in rows]
+        return resource_collection(rows,model=self.model,fields=fields,relations=relations)
 
     async def first(self):
         return (await self.session.scalars(self._first_cap(self._scoped()))).first()
