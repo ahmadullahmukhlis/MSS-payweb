@@ -721,11 +721,16 @@ class AsyncQuery:
         return self._new(self.statement.order_by(ordering.nulls_first() if nulls_first else ordering.nulls_last()))
 
     def reorder_many(self,ordering):
-        if not isinstance(ordering,(list,tuple)) or not 1<=len(ordering)<=64:raise ValueError('Invalid ordering')
+        if not isinstance(ordering,(list,tuple)) or not 1<=len(ordering)<=16:raise ValueError('Invalid ordering')
         query=self._new(self.statement.order_by(None))
+        seen=set()
         for item in ordering:
             if not isinstance(item,(list,tuple)) or len(item)!=2:raise ValueError('Invalid ordering entry')
-            query=query.order(item[0],descending=item[1])
+            name,descending=item
+            if not isinstance(name,str) or type(descending) is not bool or name in seen:
+                raise ValueError('Invalid ordering column or direction')
+            seen.add(name)
+            query=query.order(name,descending=descending)
         return query
 
     def where_modulo(self,name,divisor,remainder=0):
