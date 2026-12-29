@@ -66,6 +66,8 @@ async def async_savepoint_scope(session):
             yield session
             if not savepoint.is_active:
                 raise RuntimeError("Callback ended its savepoint")
+            if session.get_nested_transaction() is not savepoint:
+                raise RuntimeError("Callback left a nested transaction open")
         finally:
             event.remove(session.sync_session,"before_commit",prevent_commit)
 
