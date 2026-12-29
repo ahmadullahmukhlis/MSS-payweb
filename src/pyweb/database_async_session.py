@@ -47,8 +47,20 @@ async def async_savepoint_scope(session):
                 if not conn.connection.driver_connection.in_transaction:
                     conn.exec_driver_sql("BEGIN")
             await connection.run_sync(ensure_outer)
-    async with session.begin_nested():
-        yield session
+    from sqlalchemy import event
+    async with session.begin_nested() as savepoint:
+        owned=savepoint.sync_transaction
+        def prevent_commit(sync_session):
+            nested=sync_session.get_nested_transaction()
+            if nested is owned or nested is None:
+                raise RuntimeError("Callback must not commit owned savepoint")
+        event.listen(session.sync_session,"before_commit",prevent_commit)
+        try:
+            yield session
+            if not savepoint.is_active:
+                raise RuntimeError("Callback ended its savepoint")
+        finally:
+            event.remove(session.sync_session,"before_commit",prevent_commit)
 
 async def async_savepoint(session,callback):
     async with async_savepoint_scope(session):
