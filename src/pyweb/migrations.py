@@ -128,10 +128,18 @@ class Migrator:
                 module=self.load(self.root/name)
                 operations=Operations(MigrationContext.configure(c))
                 if rollback:
-                    sync_call(module.downgrade,operations)
+                    result=sync_call(module.downgrade,operations)
+                else:
+                    result=sync_call(module.upgrade,operations)
+                from inspect import isgenerator,isasyncgen
+                if isgenerator(result):
+                    result.close()
+                    raise ValueError("Migration returned a lazy generator")
+                if isasyncgen(result):
+                    raise ValueError("Migration returned a lazy generator")
+                if rollback:
                     c.execute(delete(self.table).where(self.table.c.name==name))
                 else:
-                    sync_call(module.upgrade,operations)
                     c.execute(insert(self.table).values(name=name))
                 if self.db.engine.dialect.name!='sqlite':c.commit()
             return pending
