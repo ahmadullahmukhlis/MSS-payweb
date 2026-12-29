@@ -84,9 +84,11 @@ class AsyncQuery:
     async def all(self,*,maximum=1000):
         if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid row budget")
         result=await self.session.scalars(self._cap(self._scoped(),maximum))
-        rows=result.unique().all()
-        if len(rows)>maximum:raise ValueError("Row budget exceeded")
-        return rows
+        try:
+            rows=result.unique().all()
+            if len(rows)>maximum:raise ValueError("Row budget exceeded")
+            return rows
+        finally:result.close()
     def select_only(self,*names):
         """Load only explicitly visible model fields; forbid deferred lazy SQL."""
         from sqlalchemy.orm import load_only
@@ -140,8 +142,11 @@ class AsyncQuery:
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:raise ValueError("Invalid page")
         self._require_unwindowed()
         stmt=self._scoped().order_by(*inspect(self.model).primary_key).offset((number-1)*size).limit(size+1)
-        rows=(await self.session.scalars(stmt)).unique().all()
-        return {"items":rows[:size],"page":number,"has_more":len(rows)>size}
+        result=await self.session.scalars(stmt)
+        try:
+            rows=result.unique().all()
+            return {"items":rows[:size],"page":number,"has_more":len(rows)>size}
+        finally:result.close()
 
     def where_in(self,name,values):
         if not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
