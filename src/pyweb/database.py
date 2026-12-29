@@ -1317,8 +1317,10 @@ class Database:
                 results=[]
                 for callback in callbacks:
                     results.append(sync_call(callback,session))
-                    if not transaction.is_active or session.get_transaction() is not transaction:
+                    if transaction is None or not transaction.is_active or session.get_transaction() is not transaction:
                         raise RuntimeError("Callback ended its transaction")
+                    if session.in_nested_transaction():
+                        raise RuntimeError("Callback left a nested transaction open")
                 return tuple(results)
             finally:
                 event.remove(session,"before_commit",prevent_commit)
@@ -1335,9 +1337,11 @@ class Database:
             event.listen(session,"before_commit",prevent_commit)
             try:
                 result=sync_call(callback,session)
-                session.flush()
-                if not transaction.is_active:
+                if not transaction.is_active or session.get_transaction() is not transaction:
                     raise RuntimeError("Callback must not end the transaction")
+                if session.in_nested_transaction():
+                    raise RuntimeError("Callback left a nested transaction open")
+                session.flush()
                 return result
             finally:
                 event.remove(session,"before_commit",prevent_commit)
