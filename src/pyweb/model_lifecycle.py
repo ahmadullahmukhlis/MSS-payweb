@@ -28,12 +28,16 @@ def _fields(model, values, allowed):
     return values
 
 
-def fill(instance, values, *, allowed):
+def _validate_fill(instance, values, allowed):
     _fields(type(instance), values, allowed)
     mapper = inspect(type(instance))
     protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key} | {"deleted_at"}
     if protected.intersection(values):
         raise ValueError("Protected fields")
+
+
+def fill(instance, values, *, allowed):
+    _validate_fill(instance, values, allowed)
     for name, value in values.items():
         setattr(instance, name, value)
     return instance
@@ -316,6 +320,8 @@ def compare_loaded_snapshot(instance, expected):
 
 def fill_if_unchanged(instance, expected, values, *, allowed):
     """Apply authorized values only when selected in-memory columns still match."""
+    allowed = _allowed_fields(allowed)
+    _validate_fill(instance, values, allowed)
     if compare_loaded_snapshot(instance, expected):
         return False
     fill(instance, values, allowed=allowed)
