@@ -385,9 +385,14 @@ class AsyncQuery:
         return await self.first() is not None
 
     async def sole(self):
-        rows=(await self.session.scalars(self._cap(self._scoped(),1))).unique().all()
-        if len(rows)!=1:raise ValueError("Expected exactly one model")
-        return rows[0]
+        stmt=self._cap(self._scoped(),1)
+        if stmt._limit_clause.value==0:raise ValueError("Expected exactly one model")
+        result=await self.session.scalars(stmt)
+        try:
+            rows=result.unique().all()
+            if len(rows)!=1:raise ValueError("Expected exactly one model")
+            return rows[0]
+        finally:result.close()
 
     def _visible_column(self,name):
         if not isinstance(name,str) or name in set(getattr(self.model,"__hidden__",()))|{"password_hash","digest","secret"}:
