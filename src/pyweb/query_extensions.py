@@ -180,9 +180,11 @@ def bulk_delete(query, *, force=False):
     condition = _mutation_predicate(query)
     if issubclass(query.model, SoftDeletes) and not force:
         stmt = update(query.model).where(condition).values(deleted_at=datetime.now(timezone.utc))
+        synchronization=False
     else:
         stmt = delete(query.model).where(condition)
-    result = query.session.execute(stmt.execution_options(synchronize_session=False))
+        synchronization="fetch"
+    result = query.session.execute(stmt.execution_options(synchronize_session=synchronization))
     try:
         affected=result.rowcount
     finally:
