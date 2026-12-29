@@ -1273,8 +1273,22 @@ class Database:
         from .orm_tools import sync_call
         if not isinstance(callbacks,(list,tuple)) or not 1<=len(callbacks)<=100 or any(not callable(fn) for fn in callbacks):
             raise ValueError("Invalid transaction callbacks")
+        callbacks=tuple(callbacks)
         with self.transaction() as session:
-            return tuple(sync_call(fn,session) for fn in callbacks)
+            transaction=session.get_transaction()
+            def prevent_commit(current_session):
+                if not current_session.in_nested_transaction():
+                    raise RuntimeError("Callback must not commit sequence transaction")
+            event.listen(session,"before_commit",prevent_commit)
+            try:
+                results=[]
+                for callback in callbacks:
+                    results.append(sync_call(callback,session))
+                    if not transaction.is_active or session.get_transaction() is not transaction:
+                        raise RuntimeError("Callback ended its transaction")
+                return tuple(results)
+            finally:
+                event.remove(session,"before_commit",prevent_commit)
 
     def rollback_preview(self, callback):
         from .orm_tools import sync_call
