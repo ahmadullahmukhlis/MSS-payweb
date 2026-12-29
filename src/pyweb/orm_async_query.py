@@ -707,10 +707,10 @@ class AsyncQuery:
         return self.where(extract('hour',key)==value.hour,extract('minute',key)==value.minute,extract('second',key)==value.second)
 
     def latest(self,name='created_at'):
-        return self.order(name,descending=True)
+        return self.reorder(name,descending=True)
 
     def oldest(self,name='created_at'):
-        return self.order(name)
+        return self.reorder(name)
 
     def order_by_nulls(self,name,*,descending=False,nulls_first=False):
         if type(descending) is not bool or type(nulls_first) is not bool:raise ValueError('Expected booleans')
