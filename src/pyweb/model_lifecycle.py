@@ -28,12 +28,16 @@ def _fields(model, values, allowed):
     return values
 
 
-def _validate_fill(instance, values, allowed):
-    _fields(type(instance), values, allowed)
-    mapper = inspect(type(instance))
+def _validate_model_fill(model, values, allowed):
+    _fields(model, values, allowed)
+    mapper = inspect(model)
     protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key} | {"deleted_at"}
     if protected.intersection(values):
         raise ValueError("Protected fields")
+
+
+def _validate_fill(instance, values, allowed):
+    _validate_model_fill(type(instance), values, allowed)
 
 
 def fill(instance, values, *, allowed):
@@ -200,8 +204,8 @@ def create_or_first(model, session, match, defaults=None, *, allowed):
 
 def update_or_create(model, session, match, values, *, allowed):
     allowed=_allowed_fields(allowed)
+    _validate_model_fill(model, values, allowed)
     query = _lookup(model, session, match, allowed)
-    _fields(model, values, allowed)
     if set(match) & set(values):
         raise ValueError("Updates cannot override lookup")
     found = query.first()
