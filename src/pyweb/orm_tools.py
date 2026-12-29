@@ -129,6 +129,8 @@ def savepoint(session):
             yield session
             if not owned.is_active:
                 raise RuntimeError("Callback ended its savepoint")
+            if session.get_nested_transaction() is not owned:
+                raise RuntimeError("Callback left a nested transaction open")
         finally:
             event.remove(session,"before_commit",prevent_commit)
 
