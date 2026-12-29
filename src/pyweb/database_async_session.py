@@ -185,6 +185,9 @@ async def async_pluck(session,statement,*,limit=1000):
 async def async_index_rows(session,statement,identity,*,limit=1000):
     from contextlib import aclosing
     if not isinstance(identity,str) or not identity:raise ValueError("Invalid identity column")
+    _bounded_select(statement,limit)
+    if identity not in statement.selected_columns.keys():
+        raise ValueError("Missing identity column")
     result={}
     async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
         async for row in rows:
