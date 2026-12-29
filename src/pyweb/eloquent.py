@@ -454,6 +454,18 @@ class EloquentModel(Model):
                                        allowed=cls._creation_fields(allowed))
 
     @classmethod
+    def create_or_first(cls, session_or_match=_MISSING, match=_MISSING, defaults=None,
+                        *, session=None, allowed=None):
+        if session_or_match is not _MISSING and match is not _MISSING:
+            if session is not None:
+                raise TypeError("Duplicate session")
+            session, criteria = session_or_match, match
+        else:
+            criteria = match if match is not _MISSING else session_or_match
+        return super().create_or_first(_session(session), criteria, defaults,
+                                       allowed=cls._creation_fields(allowed))
+
+    @classmethod
     def update_or_create(cls, session_or_match=_MISSING, match=_MISSING, values=None,
                          *, session=None, allowed=None):
         if session_or_match is not _MISSING and match is not _MISSING:

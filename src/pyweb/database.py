@@ -339,6 +339,11 @@ class Model(DeclarativeBase):
         from .model_lifecycle import first_or_create
         return first_or_create(cls,session,match,defaults,allowed=allowed)
     @classmethod
+    def create_or_first(cls,session,match,defaults=None,*,allowed):
+        from .model_lifecycle import create_or_first
+        return create_or_first(cls,session,match,defaults,allowed=allowed)
+
+    @classmethod
     def update_or_create(cls,session,match,values,*,allowed):
         from .model_lifecycle import update_or_create
         return update_or_create(cls,session,match,values,allowed=allowed)
@@ -360,6 +365,12 @@ class Model(DeclarativeBase):
         cls._require_async_transaction(session)
         from .model_lifecycle import first_or_create
         return await session.run_sync(lambda sync: first_or_create(cls,sync,match,defaults,allowed=allowed))
+
+    @classmethod
+    async def create_or_first_async(cls,session,match,defaults=None,*,allowed):
+        cls._require_async_transaction(session)
+        from .model_lifecycle import create_or_first
+        return await session.run_sync(lambda sync: create_or_first(cls,sync,match,defaults,allowed=allowed))
 
     @classmethod
     async def update_or_create_async(cls,session,match,values,*,allowed):
