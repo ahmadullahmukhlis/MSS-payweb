@@ -640,8 +640,10 @@ class AsyncQuery:
         return result
 
     async def first_n(self,count):
-        if type(count) is not int or not 1<=count<=10000:raise ValueError("Invalid row count")
-        return await self._new(self._cap(self.statement,count).limit(min(count,self._cap(self.statement,count)._limit_clause.value))).all(maximum=count)
+        if type(count) is not int or not 0<=count<=10000:raise ValueError("Invalid row count")
+        if count==0:return []
+        bounded=self._cap(self.statement,count)
+        return await self._new(bounded.limit(min(count,bounded._limit_clause.value))).all(maximum=count)
 
     def where_not_distinct_from(self,name,value):
         return self.where(column(self.model,name).is_not_distinct_from(value))
