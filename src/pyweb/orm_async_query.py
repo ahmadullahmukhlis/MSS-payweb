@@ -679,7 +679,18 @@ class AsyncQuery:
             raise ValueError("Query already has a row window")
 
     def where_year(self,name,year):
-        return self._calendar_part(name,'year',year,1,9999)
+        from datetime import date,datetime
+        from sqlalchemy import Date,DateTime
+        if type(year) is not int or not 1<=year<=9999:
+            raise ValueError("Invalid year")
+        key=column(self.model,name)
+        if isinstance(key.type,DateTime):
+            if year==9999:return self.where(key>=datetime(year,1,1),key<=datetime.max)
+            return self.where(key>=datetime(year,1,1),key<datetime(year+1,1,1))
+        if isinstance(key.type,Date):
+            if year==9999:return self.where(key>=date(year,1,1),key<=date.max)
+            return self.where(key>=date(year,1,1),key<date(year+1,1,1))
+        raise TypeError("Expected date or datetime column")
 
     def where_month(self,name,month):
         return self._calendar_part(name,'month',month,1,12)
