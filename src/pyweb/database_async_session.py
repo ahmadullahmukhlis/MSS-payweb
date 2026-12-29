@@ -204,15 +204,23 @@ async def async_pluck(session,statement,*,limit=1000):
     return values
 
 
+def _index_projection_keys(statement):
+    from sqlalchemy.sql.elements import Label
+    # SQLAlchemy disambiguates selected_columns.keys() even for duplicate
+    # explicit labels, but the returned row mapping still has ambiguous keys.
+    explicit=[column.name for column in statement.selected_columns if isinstance(column,Label)]
+    if len(explicit)!=len(set(explicit)):
+        raise ValueError("Ambiguous projected column labels")
+    return set(statement.selected_columns.keys())
+
+
 async def async_index_rows(session,statement,identity,*,limit=1000):
     from contextlib import aclosing
     if not isinstance(identity,str) or not identity:raise ValueError("Invalid identity column")
     _bounded_select(statement,limit)
-    keys=list(statement.selected_columns.keys())
+    keys=_index_projection_keys(statement)
     if identity not in keys:
         raise ValueError("Missing identity column")
-    if len(keys)!=len(set(keys)):
-        raise ValueError("Ambiguous projected column labels")
     result={}
     async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
         async for row in rows:
@@ -276,9 +284,8 @@ async def async_index_composite_rows(session,statement,fields,*,limit=1000):
         raise ValueError("Invalid identity fields")
     fields=tuple(fields)
     _bounded_select(statement,limit)
-    keys=list(statement.selected_columns.keys())
+    keys=_index_projection_keys(statement)
     if not set(fields)<=set(keys):raise ValueError("Missing identity columns")
-    if len(keys)!=len(set(keys)):raise ValueError("Ambiguous projected column labels")
     output={}
     async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
         async for row in rows:
