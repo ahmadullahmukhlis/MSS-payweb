@@ -33,6 +33,9 @@ async def async_call(callback,*args,**kwargs):
     if inspect.isasyncgen(result):
         await result.aclose()
         raise TypeError("Async callback returned a lazy async generator")
+    if inspect.isgenerator(result):
+        result.close()
+        raise TypeError("Async callback returned a lazy generator")
     return result
 
 async def async_run_transaction(factory,callback):
