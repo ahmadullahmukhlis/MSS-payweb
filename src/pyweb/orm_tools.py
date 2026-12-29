@@ -161,8 +161,15 @@ def upsert(session,model,rows,*,update_fields):
 class ReadRouting:
     """Explicit separate read sessions; no implicit failover or replication setup."""
     def __init__(self,primary,replicas=()):
-        if not isinstance(primary,Database) or len(replicas)>8 or any(not isinstance(db,Database) for db in replicas):raise ValueError('Invalid database routing')
-        self.primary=primary;self.replicas=tuple(replicas)
+        from collections.abc import Mapping
+        from itertools import islice
+        if not isinstance(primary,Database) or isinstance(replicas,(str,bytes,Mapping)):
+            raise ValueError('Invalid database routing')
+        try:replicas=tuple(islice(iter(replicas),9))
+        except TypeError:raise ValueError('Invalid database routing') from None
+        if len(replicas)>8 or any(not isinstance(db,Database) for db in replicas):
+            raise ValueError('Invalid database routing')
+        self.primary=primary;self.replicas=replicas
 
     @contextmanager
     def read(self,*,replica=0,consistent=False):
