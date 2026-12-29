@@ -243,6 +243,14 @@ class Migrator:
             def accepts_operations(node):
                 if not isinstance(node,ast.FunctionDef):
                     return False
+                # Ignore nested scopes: only yields in the entrypoint itself make it lazy.
+                pending=list(node.body)
+                while pending:
+                    child=pending.pop()
+                    if isinstance(child,(ast.Yield,ast.YieldFrom)):
+                        return False
+                    if not isinstance(child,(ast.FunctionDef,ast.AsyncFunctionDef,ast.Lambda,ast.ClassDef)):
+                        pending.extend(ast.iter_child_nodes(child))
                 args=node.args
                 positional=len(args.posonlyargs)+len(args.args)
                 required=positional-len(args.defaults)
