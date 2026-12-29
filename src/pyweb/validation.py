@@ -257,7 +257,9 @@ class Validator:
 
     def required_fields(self):
         """Return unconditionally required fields (excluding sometimes rules)."""
-        return tuple(field for field,(required,_,sometimes,_) in self.fields.items() if required and not sometimes)
+        return tuple(field for field,(required,_,sometimes,_) in self.fields.items()
+                     if required and not sometimes and field not in self.missing_fields
+                     and not self.conditional_missing[field])
 
     def errors_for(self,data):
         """Return validation errors without retaining request data or error state."""
@@ -277,7 +279,10 @@ class Validator:
 
     def optional_fields(self):
         required=set(self.required_fields())
-        return tuple(field for field in self.fields if field not in required and not self.presence[field][0] and not self.presence[field][1] and field not in self.missing_fields)
+        return tuple(field for field in self.fields
+                     if field not in required and not self.fields[field][0]
+                     and not self.presence[field][0] and not self.presence[field][1]
+                     and field not in self.missing_fields and not self.conditional_missing[field])
 
     def nullable_fields(self):
         return tuple(field for field,(_,nullable,_,_) in self.fields.items() if nullable)
