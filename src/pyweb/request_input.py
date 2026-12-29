@@ -242,9 +242,11 @@ class RequestInput:
         return tuple(key for key in keys if not self.has(key))
 
     def filled_all(self, *keys):
+        for key in keys:self._validate_key(key)
         return all(self.filled(key) for key in keys)
 
     def filled_any(self, *keys):
+        for key in keys:self._validate_key(key)
         return any(self.filled(key) for key in keys)
 
     def is_empty(self):
