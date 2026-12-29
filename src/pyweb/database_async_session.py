@@ -282,9 +282,14 @@ async def async_transaction_timeout(factory,callback,*,seconds=30):
         raise ValueError("Invalid timeout")
     # Check owned timeout before the transaction context commits.
     async def timed(session):
+        owned=session.get_transaction()
         timer=asyncio.timeout(seconds)
         async with timer:
             result=await async_call(callback,session)
+            if owned is None or not owned.is_active or session.get_transaction() is not owned:
+                raise RuntimeError("Callback ended its transaction")
+            if session.in_nested_transaction():
+                raise RuntimeError("Callback left a nested transaction open")
             await session.flush()
         if timer.expired():raise TimeoutError("Transaction deadline exceeded")
         return result
