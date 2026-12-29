@@ -96,14 +96,12 @@ def replicate(instance, *, allowed, overrides=None):
     try:names=tuple(islice(iter(allowed),101))
     except TypeError:raise ValueError("Invalid replication fields") from None
     if len(names)>100 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid replication fields")
-    names=set(names)
-    if names & protected:
+    if protected.intersection(names):
         raise ValueError("Cannot copy identity or lifecycle fields")
     for name in names:
         column(type(instance), name)
     overrides = _fields(type(instance), {} if overrides is None else overrides, names)
-    values = {name: getattr(instance, name) for name in names if name not in overrides}
-    values.update(overrides)
+    values = {name: overrides[name] if name in overrides else getattr(instance,name) for name in names}
     return type(instance)(**deepcopy(values))
 
 
