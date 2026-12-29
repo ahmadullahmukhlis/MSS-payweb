@@ -217,13 +217,15 @@ class RequestInput:
         return self.trimmed(key,minimum=1,maximum=maximum)
 
     def integer_array(self,key,*,maximum=1000):
+        if type(maximum) is not int or not 0<=maximum<=1000:raise ValueError('Invalid integer array')
         values=self.required(key)
-        if type(maximum) is not int or not 0<=maximum<=1000 or not isinstance(values,list) or len(values)>maximum or any(type(x) is not int for x in values): raise ValueError('Invalid integer array')
+        if not isinstance(values,list) or len(values)>maximum or any(type(x) is not int for x in values): raise ValueError('Invalid integer array')
         return values
 
     def boolean_array(self,key,*,maximum=1000):
+        if type(maximum) is not int or not 0<=maximum<=1000:raise ValueError('Invalid boolean array')
         values=self.required(key)
-        if type(maximum) is not int or not 0<=maximum<=1000 or not isinstance(values,list) or len(values)>maximum or any(type(x) is not bool for x in values): raise ValueError('Invalid boolean array')
+        if not isinstance(values,list) or len(values)>maximum or any(type(x) is not bool for x in values): raise ValueError('Invalid boolean array')
         return values
 
     def nested_array(self,key,*,maximum=100):
@@ -334,9 +336,9 @@ class RequestInput:
 
     def required_array(self, key, *, maximum=1000):
         """Require an explicitly supplied bounded JSON array."""
-        value = self.required(key)
         if type(maximum) is not int or not 0 <= maximum <= 1000:
             raise ValueError("Invalid array budget")
+        value = self.required(key)
         if not isinstance(value, list) or len(value) > maximum:
             raise ValueError("Expected bounded array")
         return value
