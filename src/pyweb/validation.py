@@ -452,7 +452,12 @@ class Validator:
                      and (required or any(check(data) for check in self.presence[field][1])))
 
     def missing_required(self, data):
-        return tuple(field for field in self.required_for(data) if field not in data or _empty(data[field]))
+        required=set(self.required_for(data))
+        return tuple(field for field in self.fields
+                     if (field in required and (field not in data or _empty(data[field])))
+                     or (self.presence[field][0] and field not in data
+                         and field not in self.missing_fields
+                         and not any(check(data) for check in self.conditional_missing[field])))
 
     def validate_union(self, data, *alternatives):
         if len(alternatives) > 20 or any(not isinstance(v, Validator) for v in alternatives):
