@@ -126,7 +126,13 @@ class Validator:
         for field, specs in schema.items():
             from itertools import islice
             if isinstance(specs,str) and len(specs)>32768:raise ValueError('Rule text exceeds budget')
-            specs = specs.split('|',101) if isinstance(specs, str) else tuple(islice(specs,101))
+            if isinstance(specs,str):
+                specs=specs.split('|',101)
+            else:
+                if isinstance(specs,(bytes,Mapping)):
+                    raise TypeError("Expected rule string or iterable of rules")
+                try:specs=tuple(islice(iter(specs),101))
+                except TypeError:raise TypeError("Expected rule string or iterable of rules") from None
             if len(specs)>100:raise ValueError('Too many rules for field')
             flags=[s for s in specs if isinstance(s,str) and s in ("required","nullable","sometimes","present","bail","missing")]
             if len(set(flags))!=len(flags):raise ValueError("Duplicate presence rule")
