@@ -128,14 +128,18 @@ def upsert(session,model,rows,*,update_fields):
     if mapper.persist_selectable is not table:raise ValueError('Expected a single-table model')
     if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=500 or any(not isinstance(r,dict) for r in rows):raise ValueError('Expected 1 to 500 rows')
     from itertools import islice
-    if isinstance(update_fields,(str,bytes)):raise ValueError("Expected update field selection")
-    updates=tuple(islice(update_fields,501))
+    from collections.abc import Mapping
+    if isinstance(update_fields,(str,bytes,Mapping)):raise ValueError("Expected update field selection")
+    try:updates=tuple(islice(iter(update_fields),501))
+    except TypeError:raise ValueError("Expected update field selection") from None
     if len(updates)>500 or any(not isinstance(name,str) for name in updates):raise ValueError("Invalid update field selection")
     pks={c.key for c in table.primary_key};keys=set(rows[0])
     if not pks or not pks<=keys or not keys<=set(table.c.keys()) or any(set(r)!=keys or any(r[k] is None for k in pks) for r in rows) or not updates or len(set(updates))!=len(updates) or not set(updates)<=keys-pks:
         raise ValueError('Invalid upsert columns')
     identities=[tuple(r[k] for k in sorted(pks)) for r in rows]
-    if len(set(identities))!=len(identities):raise ValueError('Duplicate primary keys in batch')
+    try:unique_count=len(set(identities))
+    except TypeError:raise ValueError("Invalid primary key values") from None
+    if unique_count!=len(identities):raise ValueError('Duplicate primary keys in batch')
     dialect=session.get_bind().dialect.name
     if dialect=='sqlite':from sqlalchemy.dialects.sqlite import insert
     elif dialect=='postgresql':from sqlalchemy.dialects.postgresql import insert
