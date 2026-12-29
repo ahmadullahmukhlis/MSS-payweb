@@ -125,13 +125,15 @@ class RequestInput:
         return int(self.decimal(key))
 
     def string_array(self,key,*,maximum=1000):
+        if type(maximum) is not int or not 0<=maximum<=1000:raise ValueError('Invalid string array')
         v=self.array(key)
-        if type(maximum) is not int or not 0<=maximum<=1000 or len(v)>maximum or any(not isinstance(x,str) for x in v): raise ValueError('Invalid string array')
+        if len(v)>maximum or any(not isinstance(x,str) for x in v):raise ValueError('Invalid string array')
         return v
 
     def record_array(self,key,*,maximum=1000):
+        if type(maximum) is not int or not 0<=maximum<=1000:raise ValueError('Invalid record array')
         v=self.array(key)
-        if type(maximum) is not int or not 0<=maximum<=1000 or len(v)>maximum or any(not isinstance(x,dict) or any(not isinstance(k,str) for k in x) for x in v): raise ValueError('Invalid record array')
+        if len(v)>maximum or any(not isinstance(x,dict) or len(x)>1000 or any(not isinstance(k,str) or not k for k in x) for x in v):raise ValueError('Invalid record array')
         return v
 
     def trimmed(self,key,*,minimum=0,maximum=4096):
