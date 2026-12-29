@@ -119,7 +119,18 @@ def savepoint(session):
     connection=session.connection()
     if connection.dialect.name=='sqlite' and not connection.connection.driver_connection.in_transaction:
         connection.exec_driver_sql('BEGIN')
-    with session.begin_nested():yield session
+    with session.begin_nested() as owned:
+        def prevent_commit(current_session):
+            nested=current_session.get_nested_transaction()
+            if nested is owned or nested is None:
+                raise RuntimeError("Callback must not commit owned savepoint")
+        event.listen(session,"before_commit",prevent_commit)
+        try:
+            yield session
+            if not owned.is_active:
+                raise RuntimeError("Callback ended its savepoint")
+        finally:
+            event.remove(session,"before_commit",prevent_commit)
 
 
 def upsert(session,model,rows,*,update_fields):
