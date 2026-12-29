@@ -12,7 +12,7 @@ class Migrator:
     def files(self):return sorted(self.root.glob('[0-9]*.py'))
     def load(self,path):
         """Load bounded, application-owned source rather than cached bytecode."""
-        from inspect import iscoroutinefunction, signature
+        from inspect import iscoroutinefunction, isgeneratorfunction, isasyncgenfunction, signature
         path=Path(path)
         trusted=self.migration_path(path.name)
         if path.absolute()!=trusted.absolute():
@@ -23,8 +23,10 @@ class Migrator:
         exec(compile(raw,str(path),"exec"),module.__dict__)
         for name in ("upgrade","downgrade"):
             callback=getattr(module,name,None)
-            if (not callable(callback) or iscoroutinefunction(callback)
-                    or iscoroutinefunction(getattr(callback,"__call__",None))):
+            call=getattr(callback,"__call__",None)
+            if (not callable(callback) or any(
+                    check(candidate) for candidate in (callback,call)
+                    for check in (iscoroutinefunction,isgeneratorfunction,isasyncgenfunction))):
                 raise ValueError("Migration requires synchronous upgrade and downgrade")
             try:signature(callback).bind(object())
             except (TypeError,ValueError):raise ValueError("Invalid migration signature") from None
