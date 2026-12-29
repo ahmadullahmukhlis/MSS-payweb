@@ -11,9 +11,23 @@ class Migrator:
         self.table=Table('pyweb_migrations',MetaData(),Column('name',String(255),primary_key=True))
     def files(self):return sorted(self.root.glob('[0-9]*.py'))
     def load(self,path):
+        """Load bounded, application-owned source rather than cached bytecode."""
+        from inspect import iscoroutinefunction, signature
+        path=Path(path)
+        trusted=self.migration_path(path.name)
+        if path.absolute()!=trusted.absolute():
+            raise ValueError("Migration outside inventory")
+        raw=self.migration_source(path.name)
         spec=spec_from_file_location('pyweb_migration_'+path.stem,path)
-        module=module_from_spec(spec);spec.loader.exec_module(module)
-        if not callable(getattr(module,'upgrade',None)) or not callable(getattr(module,'downgrade',None)):raise ValueError('Migration requires upgrade and downgrade')
+        module=module_from_spec(spec)
+        exec(compile(raw,str(path),"exec"),module.__dict__)
+        for name in ("upgrade","downgrade"):
+            callback=getattr(module,name,None)
+            if (not callable(callback) or iscoroutinefunction(callback)
+                    or iscoroutinefunction(getattr(callback,"__call__",None))):
+                raise ValueError("Migration requires synchronous upgrade and downgrade")
+            try:signature(callback).bind(object())
+            except (TypeError,ValueError):raise ValueError("Invalid migration signature") from None
         return module
     @contextmanager
     def locked(self):
@@ -96,6 +110,7 @@ class Migrator:
         return {'total':len(rows),'applied':sum(done for _,done in rows),'pending':sum(not done for _,done in rows)}
 
     def _apply(self,rollback,steps):
+        from .orm_tools import sync_call
         if steps is not None and (type(steps) is not int or steps<1):raise ValueError('Invalid migration steps')
         with self.locked() as c:
             rows=self._status(c)
@@ -110,10 +125,10 @@ class Migrator:
                 module=self.load(self.root/name)
                 operations=Operations(MigrationContext.configure(c))
                 if rollback:
-                    module.downgrade(operations)
+                    sync_call(module.downgrade,operations)
                     c.execute(delete(self.table).where(self.table.c.name==name))
                 else:
-                    module.upgrade(operations)
+                    sync_call(module.upgrade,operations)
                     c.execute(insert(self.table).values(name=name))
                 if self.db.engine.dialect.name!='sqlite':c.commit()
             return pending
@@ -140,15 +155,29 @@ class Migrator:
     def migration_path(self, name):
         """Resolve an inventoried migration, rejecting paths outside the root."""
         for path in self.files():
-            if path.name == name and path.resolve().is_relative_to(self.root.resolve()):
+            if (path.name == name and not path.is_symlink() and path.is_file()
+                    and path.resolve().is_relative_to(self.root.resolve())):
                 return path
         raise KeyError("Unknown migration")
 
     def migration_source(self, name, *, maximum=1048576):
         if type(maximum) is not int or not 1 <= maximum <= 10485760:
             raise ValueError("Invalid source budget")
-        with self.migration_path(name).open("rb") as source:
-            data = source.read(maximum + 1)
+        import os,stat
+        path=self.migration_path(name)
+        flags=os.O_RDONLY|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_NONBLOCK",0)|getattr(os,"O_BINARY",0)
+        fd=os.open(path,flags)
+        with os.fdopen(fd,"rb") as source:
+            before=os.fstat(source.fileno())
+            if not stat.S_ISREG(before.st_mode) or before.st_size>maximum:
+                raise ValueError("Invalid migration source or source budget exceeded")
+            data=source.read(maximum+1)
+            after=os.fstat(source.fileno())
+            current=path.lstat()
+            def identity(row):
+                return (row.st_dev,row.st_ino,row.st_size,row.st_mtime_ns,row.st_ctime_ns)
+            if identity(before)!=identity(after) or identity(after)!=identity(current):
+                raise ValueError("Migration source changed during read")
         if len(data) > maximum:
             raise ValueError("Migration source budget exceeded")
         return data
