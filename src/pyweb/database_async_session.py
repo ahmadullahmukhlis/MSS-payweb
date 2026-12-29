@@ -69,9 +69,16 @@ async def async_savepoint_scope(session):
         finally:
             event.remove(session.sync_session,"before_commit",prevent_commit)
 
+def _require_owned_savepoint(session,owned):
+    if owned is None or not owned.is_active or session.get_nested_transaction() is not owned:
+        raise RuntimeError("Callback ended or replaced its savepoint")
+
+
 async def async_savepoint(session,callback):
     async with async_savepoint_scope(session):
+        owned=session.get_nested_transaction()
         result=await async_call(callback,session)
+        _require_owned_savepoint(session,owned)
         await session.flush()
         return result
 
@@ -84,8 +91,7 @@ async def async_savepoint_batch(session,callbacks):
         results=[]
         for callback in callbacks:
             results.append(await async_call(callback,session))
-            if owned is None or not owned.is_active or session.get_nested_transaction() is not owned:
-                raise RuntimeError("Callback ended or replaced its savepoint")
+            _require_owned_savepoint(session,owned)
             await session.flush()
         return tuple(results)
 
@@ -101,9 +107,11 @@ async def async_savepoint_timeout(session,callback,*,seconds=30):
     if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
         raise ValueError("Invalid savepoint timeout")
     async with async_savepoint_scope(session):
+        owned=session.get_nested_transaction()
         timer=asyncio.timeout(seconds)
         async with timer:
             result=await async_call(callback,session)
+            _require_owned_savepoint(session,owned)
             await session.flush()
         if timer.expired():raise TimeoutError("Savepoint deadline exceeded")
         return result
