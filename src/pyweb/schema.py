@@ -204,6 +204,20 @@ class Schema:
         if type(unique) is not bool:raise ValueError("Invalid unique flag")
         self.op.create_index(identifier(name),identifier(table),list(names(columns)),unique=unique)
 
+    def create_index_if_missing(self,table,name,columns,*,unique=False):
+        """Create an index only when absent, rejecting incompatible existing definitions."""
+        table,name,columns=identifier(table),identifier(name),names(columns)
+        if type(unique) is not bool:raise ValueError("Invalid unique flag")
+        if not self.has_columns(table,columns):raise ValueError("Unknown index column")
+        inspector=sa.inspect(self.op.get_bind())
+        for row in inspector.get_indexes(table):
+            if row.get("name")==name:
+                if tuple(row.get("column_names") or ())!=columns or bool(row.get("unique"))!=unique:
+                    raise ValueError("Existing index definition differs")
+                return False
+        self.create_index(table,name,columns,unique=unique)
+        return True
+
     def add_unique(self,table,name,columns):
         """Add an explicit named unique constraint to an existing table."""
         table,name,columns=identifier(table),identifier(name),names(columns)
