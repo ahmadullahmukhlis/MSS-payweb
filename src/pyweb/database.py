@@ -701,8 +701,7 @@ class Query:
             raise ValueError("Resource pagination requires an unwindowed query")
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        query=self._new(self.statement.order_by(*inspect(self.model).primary_key))
-        result=query.page(page,per_page)
+        result=self.page(page,per_page)
         result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         result["has_more"]=page<result["last_page"]
         return result
@@ -719,7 +718,7 @@ class Query:
     def where_any(self,*expressions):
         from sqlalchemy import or_
         from .orm_tools import predicate
-        if not expressions:raise ValueError('Expected predicates')
+        if not 1<=len(expressions)<=100:raise ValueError('Expected predicates (1 to 100)')
         return self.filter(or_(*(predicate(e) for e in expressions)))
     def pluck(self,column):
         from .orm_tools import column as mapped_column
