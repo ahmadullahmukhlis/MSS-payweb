@@ -674,10 +674,11 @@ class Query:
 
     def get(self): return list(self.session.scalars(self._select()).unique())
     def first(self):
+        from .query_extensions import _single_result_limit
         stmt=self._select()
-        limit=stmt._limit_clause
-        if limit is not None and getattr(limit,"value",None)==0:return None
-        return self.session.scalars(stmt.limit(1)).first()
+        limit=_single_result_limit(stmt,1)
+        if not limit:return None
+        return self.session.scalars(stmt.limit(limit)).first()
     def count(self):
         statement=self._select()
         if all(getattr(statement,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
