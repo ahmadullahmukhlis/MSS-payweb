@@ -29,7 +29,9 @@ async def async_call(callback,*args,**kwargs):
     return await value
 
 async def async_run_transaction(factory,callback):
-    async with async_transaction(factory) as session:return await async_call(callback,session)
+    if not callable(callback):
+        raise TypeError("Callback required")
+    return (await async_transaction_batch(factory,(callback,)))[0]
 
 @asynccontextmanager
 async def async_savepoint_scope(session):
@@ -234,11 +236,13 @@ async def async_transaction_timeout(factory,callback,*,seconds=30):
     if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
         raise ValueError("Invalid timeout")
     # Check owned timeout before the transaction context commits.
-    async with async_transaction(factory) as session:
+    async def timed(session):
         timer=asyncio.timeout(seconds)
         async with timer:result=await async_call(callback,session)
         if timer.expired():raise TimeoutError("Transaction deadline exceeded")
         return result
+    if not callable(callback):raise TypeError("Callback required")
+    return await async_run_transaction(factory,timed)
 
 
 async def async_authorized_rows(session,statement,*,actor,authorize,limit=1000):
