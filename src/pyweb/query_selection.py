@@ -85,12 +85,7 @@ def find_many(query, identities):
     if not isinstance(identities,(list,tuple)):raise ValueError("Expected identity selection")
     keys=inspect(query.model).primary_key
     if not keys or len(identities)*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
-    normalized=[]
-    for identity in identities:
-        values=tuple(identity) if len(keys)>1 and isinstance(identity,(tuple,list)) else (identity,)
-        if len(values)!=len(keys) or any(value is None for value in values):raise ValueError("Invalid identity")
-        normalized.append(values[0] if len(keys)==1 else values)
-    return query.where_keys(normalized).get()
+    return query.where_keys(identities).get()
 
 
 def simple_page(query, page=1, per_page=20):
