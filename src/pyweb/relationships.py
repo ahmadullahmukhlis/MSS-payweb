@@ -11,7 +11,10 @@ def _relationship(model,name,criteria,include_deleted):
         raise TypeError('Expected boolean include_deleted')
     relationship=inspect(model).relationships[name]
     target=relationship.mapper.class_
-    conditions=list(criteria)
+    from .orm_tools import predicate
+    if not isinstance(criteria,(list,tuple)) or len(criteria)>32:
+        raise ValueError("Invalid relationship criteria")
+    conditions=[predicate(condition) for condition in criteria]
     if issubclass(target,SoftDeletes) and not include_deleted:
         conditions.append(target.deleted_at.is_(None))
     return relationship,getattr(model,name),and_(true(),*conditions)
