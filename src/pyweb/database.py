@@ -711,8 +711,10 @@ class Query:
         return self.filter(or_(*(predicate(e) for e in expressions)))
     def pluck(self,column):
         from .orm_tools import column as mapped_column
-        stmt=self._select().with_only_columns(mapped_column(self.model,column))
-        return list(self.session.scalars(stmt))
+        stmt=self._select().with_only_columns(mapped_column(self.model,column),maintain_column_froms=True)
+        rows=self.session.scalars(stmt)
+        try:return list(rows)
+        finally:rows.close()
 
     def pluck_map(self,value_column,key_column):
         """Project two mapped columns to a dictionary, without loading models."""
