@@ -1204,8 +1204,7 @@ class Database:
 
     def run(self,callback):
         if not callable(callback): raise TypeError('Expected transaction callback')
-        from .orm_tools import sync_call
-        with self.transaction() as session: return sync_call(callback,session)
+        return self.run_sequence((callback,))[0]
 
     def dialect_name(self):
         return self.engine.dialect.name
