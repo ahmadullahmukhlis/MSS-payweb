@@ -5,6 +5,8 @@ from .orm_tools import column
 
 
 def where_not_in(query, name, values):
+    if not isinstance(values,(list,tuple)) or len(values)>1000 or any(value is None for value in values):
+        raise ValueError("Invalid membership values")
     return query.filter(column(query.model, name).not_in(values))
 
 
