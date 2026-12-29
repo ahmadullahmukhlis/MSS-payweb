@@ -88,7 +88,10 @@ def aggregate(query, name, operation):
     if operation not in ("sum", "avg", "min", "max", "count", "count_distinct"):
         raise ValueError("Unsupported aggregate")
     attr = column(query.model, name)
-    rows = query._select().with_only_columns(attr.label("metric"),maintain_column_froms=True).subquery()
+    source=query._select().with_only_columns(attr.label("metric"),maintain_column_froms=True)
+    if all(getattr(source,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+        source=source.order_by(None)
+    rows=source.subquery()
     if operation=="count_distinct":
         return query.session.scalar(select(func.count(rows.c.metric.distinct())))
     return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
@@ -99,7 +102,10 @@ def count_distinct_rows(query,names):
     if not isinstance(names,(list,tuple)) or not 1<=len(names)<=16 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):
         raise ValueError("Invalid distinct columns")
     attrs=[column(query.model,name).label(f"metric_{i}") for i,name in enumerate(names)]
-    scoped=query._select().with_only_columns(*attrs,maintain_column_froms=True).subquery()
+    source=query._select().with_only_columns(*attrs,maintain_column_froms=True)
+    if all(getattr(source,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+        source=source.order_by(None)
+    scoped=source.subquery()
     distinct=select(*scoped.c).distinct().subquery()
     return query.session.scalar(select(func.count()).select_from(distinct))
 
