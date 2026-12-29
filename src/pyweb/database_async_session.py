@@ -200,14 +200,22 @@ async def async_transaction_batch(factory,callbacks):
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(
             not callable(cb) for cb in callbacks):raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
+    from sqlalchemy import event
     async with async_transaction(factory) as session:
         transaction=session.get_transaction()
-        result=[]
-        for callback in callbacks:
-            result.append(await async_call(callback,session))
-            if not transaction.is_active or session.get_transaction() is not transaction:
-                raise RuntimeError("Callback ended its transaction")
-        return tuple(result)
+        def prevent_commit(sync_session):
+            if not sync_session.in_nested_transaction():
+                raise RuntimeError("Callback must not commit batch transaction")
+        event.listen(session.sync_session,"before_commit",prevent_commit)
+        try:
+            result=[]
+            for callback in callbacks:
+                result.append(await async_call(callback,session))
+                if not transaction.is_active or session.get_transaction() is not transaction:
+                    raise RuntimeError("Callback ended its transaction")
+            return tuple(result)
+        finally:
+            event.remove(session.sync_session,"before_commit",prevent_commit)
 
 
 async def async_transaction_timeout(factory,callback,*,seconds=30):
