@@ -264,6 +264,24 @@ class Schema:
         """Remove an explicit named constraint using the dialect batch API."""
         if kind not in ("unique","foreignkey","check","primary"):raise ValueError("Invalid constraint type")
         with self.op.batch_alter_table(identifier(table)) as batch:batch.drop_constraint(identifier(name),type_=kind)
+    def drop_constraint_if_exists(self,table,name,*,kind):
+        """Drop a reflected named constraint only if its type and name match."""
+        table,name=identifier(table),identifier(name)
+        if kind not in ("unique","foreignkey","check","primary"):
+            raise ValueError("Invalid constraint type")
+        inspector=sa.inspect(self.op.get_bind())
+        if table not in inspector.get_table_names():return False
+        if kind=="primary":
+            constraints=[inspector.get_pk_constraint(table)]
+        else:
+            getters={"unique":inspector.get_unique_constraints,
+                     "foreignkey":inspector.get_foreign_keys,
+                     "check":inspector.get_check_constraints}
+            constraints=getters[kind](table)
+        if not any(row.get("name")==name for row in constraints):return False
+        self.drop_constraint(table,name,kind=kind)
+        return True
+
     def drop_index(self,table,name):self.op.drop_index(identifier(name),table_name=identifier(table))
     def batch(self,table):
         """Native Alembic batch API for advanced constraints and type changes."""
