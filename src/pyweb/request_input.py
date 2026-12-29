@@ -12,13 +12,21 @@ class RequestInput:
     def all(self):
         return deepcopy(self._values)
 
+    @staticmethod
+    def _validate_key(key):
+        if not isinstance(key,str) or not key:
+            raise ValueError("Expected named input key")
+
     def input(self,key,default=None):
+        self._validate_key(key)
         return deepcopy(self._values.get(key,default))
 
     def has(self,key):
+        self._validate_key(key)
         return key in self._values
 
     def filled(self,key):
+        self._validate_key(key)
         value=self._values.get(key)
         return value is not None and (bool(value.strip()) if isinstance(value,str) else bool(value) if isinstance(value,(list,dict)) else True)
 
@@ -26,6 +34,7 @@ class RequestInput:
         return {key:self.input(key) for key in keys if self.has(key)}
 
     def except_keys(self,*keys):
+        for key in keys:self._validate_key(key)
         return {k:deepcopy(v) for k,v in self._values.items() if k not in keys}
 
     def string(self,key,default=''):
