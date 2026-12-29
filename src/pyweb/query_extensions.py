@@ -133,7 +133,9 @@ def _mutation_predicate(query):
 
 
 def bulk_update(query, values, *, allowed):
-    if not isinstance(values, dict) or not values or not set(values) <= set(allowed):
+    from .model_lifecycle import _allowed_fields
+    allowed=_allowed_fields(allowed)
+    if not isinstance(values, dict) or not values or not set(values) <= allowed:
         raise ValueError("Invalid update fields")
     mapper = inspect(query.model)
     protected = {mapper.get_property_by_column(k).key for k in mapper.primary_key}
