@@ -269,8 +269,10 @@ async def async_transaction_batch(factory,callbacks):
             result=[]
             for callback in callbacks:
                 result.append(await async_call(callback,session))
-                if not transaction.is_active or session.get_transaction() is not transaction:
+                if transaction is None or not transaction.is_active or session.get_transaction() is not transaction:
                     raise RuntimeError("Callback ended its transaction")
+                if session.in_nested_transaction():
+                    raise RuntimeError("Callback left a nested transaction open")
             return tuple(result)
         finally:
             event.remove(session.sync_session,"before_commit",prevent_commit)
