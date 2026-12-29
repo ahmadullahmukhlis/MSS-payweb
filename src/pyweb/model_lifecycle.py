@@ -200,8 +200,11 @@ def update_or_create(model, session, match, values, *, allowed):
         raise ValueError("Updates cannot override lookup")
     found = query.first()
     if found is None:
-        return model.create(session, **match, **values)
-    fill(found, values, allowed=allowed)
+        found = model(**match)
+        fill(found, values, allowed=allowed)
+        session.add(found)
+    else:
+        fill(found, values, allowed=allowed)
     session.flush()
     return found
 
