@@ -321,7 +321,7 @@ class Schema:
 
     def has_index(self,table,name):
         table,name=identifier(table),identifier(name)
-        return self.has_table(table) and name in self.index_names(table)
+        return table in sa.inspect(self.op.get_bind()).get_table_names() and name in self.index_names(table)
 
     def unique_column_groups(self,table):
         inspector=sa.inspect(self.op.get_bind())
