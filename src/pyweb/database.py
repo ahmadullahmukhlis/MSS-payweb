@@ -85,8 +85,10 @@ class Model(DeclarativeBase):
         state=inspect(self)
         if include is not None:
             from itertools import islice
-            if isinstance(include,(str,bytes)):raise ValueError("Expected field inventory")
-            include=tuple(islice(include,1001))
+            from collections.abc import Mapping
+            if isinstance(include,(str,bytes,Mapping)):raise ValueError("Expected field inventory")
+            try:include=tuple(islice(iter(include),1001))
+            except TypeError:raise ValueError("Expected field inventory") from None
             if len(include)>1000 or any(not isinstance(k,str) for k in include):raise ValueError("Invalid field inventory")
             include=frozenset(include)
         return {a.key:getattr(self,a.key) for a in state.mapper.column_attrs if a.key not in hidden and (include is None or a.key in include) and (not loaded_only or a.key not in state.unloaded)}
