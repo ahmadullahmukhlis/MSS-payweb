@@ -554,9 +554,11 @@ def cross_field_errors(data,rules):
     return errors
 
 def cross_field_validate(validator,data,rules):
+    if not isinstance(validator,Validator):raise TypeError("Expected Validator")
+    rules=cross_field_rules(rules)
     row=validator.validate(data)
     errors=cross_field_errors(row,rules)
-    if errors:raise ValidationError(errors)
+    if errors:raise ValidationError(validator._format_errors(errors))
     return row
 
 def cross_field_order(left,right,*,strict=False):
