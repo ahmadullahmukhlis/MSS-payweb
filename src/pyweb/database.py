@@ -53,8 +53,8 @@ class Model(DeclarativeBase):
         if type(force) is not bool:raise ValueError("Invalid force flag")
         if not isinstance(session,AsyncSession) or not session.in_transaction():
             raise RuntimeError("Active AsyncSession transaction required")
-        if inspect(self).session is not session.sync_session or not inspect(self).persistent:
-            raise ValueError("Expected attached persistent model")
+        from .model_lifecycle import _active
+        _active(self,session.sync_session)
         if isinstance(self,SoftDeletes) and not force:
             self.deleted_at=datetime.now(timezone.utc)
         else:
@@ -69,8 +69,16 @@ class Model(DeclarativeBase):
     def save(self,session):
         session.add(self); session.flush(); return self
     def delete(self,session,*,force=False):
-        if isinstance(self,SoftDeletes) and not force: self.deleted_at=datetime.now(timezone.utc); session.flush()
-        else: session.delete(self); session.flush()
+        if type(force) is not bool:raise ValueError("Invalid force flag")
+        if isinstance(self,SoftDeletes):
+            from .model_lifecycle import _active
+            if not session.in_transaction():raise RuntimeError("Active transaction required")
+            _active(self,session)
+            if not force:
+                self.deleted_at=datetime.now(timezone.utc)
+                session.flush()
+                return
+        session.delete(self); session.flush()
     def to_dict(self,*,include=None,loaded_only=False):
         if type(loaded_only) is not bool:raise ValueError("Invalid serialization policy")
         hidden=set(getattr(self,'__hidden__',())) | {'password_hash','digest','secret'}
@@ -422,11 +430,17 @@ class Model(DeclarativeBase):
 
 class SoftDeletes:
     deleted_at:Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True,default=None)
-    def restore(self,session): self.deleted_at=None; session.flush()
+    def restore(self,session):
+        from .model_lifecycle import _active
+        if not session.in_transaction():raise RuntimeError("Active transaction required")
+        _active(self,session)
+        self.deleted_at=None
+        session.flush()
     async def restore_async(self,session):
         from sqlalchemy.ext.asyncio import AsyncSession
         if not isinstance(session,AsyncSession) or not session.in_transaction():raise RuntimeError("Active AsyncSession transaction required")
-        if inspect(self).session is not session.sync_session or not inspect(self).persistent:raise ValueError("Expected attached persistent model")
+        from .model_lifecycle import _active
+        _active(self,session.sync_session)
         self.deleted_at=None
         await session.flush()
 
