@@ -72,8 +72,10 @@ class Migrator:
             return result
     def plan(self,*,rollback=False,steps=None):
         if steps is not None and (type(steps) is not int or steps<1):raise ValueError('Invalid migration steps')
-        rows=self.status()
-        result=[name for name,applied in rows if applied==rollback]
+        if type(rollback) is not bool:raise ValueError("Invalid rollback flag")
+        snapshot=self.ledger_snapshot()
+        if snapshot["missing"]:raise ValueError("Applied migration files missing; restore them before migrating")
+        result=list(snapshot["applied"] if rollback else snapshot["pending"])
         if rollback:result.reverse()
         return result[:steps]
     def pending(self):
@@ -102,8 +104,7 @@ class Migrator:
         return history[-1] if history else None
 
     def missing_applied_files(self):
-        known={name for name,_ in self.status()}
-        return tuple(name for name in self.history() if name not in known)
+        return self.ledger_snapshot()["missing"]
 
     def inventory(self):
         rows=self.status()
