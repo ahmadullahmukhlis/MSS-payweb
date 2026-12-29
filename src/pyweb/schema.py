@@ -200,6 +200,17 @@ class Schema:
         with self.op.batch_alter_table(identifier(table)) as batch:batch.drop_column(identifier(column))
     def rename_column(self,table,old,new):
         with self.op.batch_alter_table(identifier(table)) as batch:batch.alter_column(identifier(old),new_column_name=identifier(new))
+    def rename_column_if_exists(self,table,old,new):
+        """Rename an existing column without overwriting another column."""
+        table,old,new=identifier(table),identifier(old),identifier(new)
+        if old==new:raise ValueError("Source and destination columns must differ")
+        if not self.has_table(table):return False
+        available=set(self.columns(table))
+        if old not in available:return False
+        if new in available:raise ValueError("Destination column already exists")
+        self.rename_column(table,old,new)
+        return True
+
     def create_index(self,table,name,columns,unique=False):
         if type(unique) is not bool:raise ValueError("Invalid unique flag")
         self.op.create_index(identifier(name),identifier(table),list(names(columns)),unique=unique)
