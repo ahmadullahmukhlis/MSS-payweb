@@ -551,7 +551,12 @@ def cross_field_validate(validator,data,rules):
 
 def cross_field_order(left,right,*,strict=False):
     if type(strict) is not bool:raise ValueError("Invalid ordering")
-    return cross_field_rule([left,right],lambda v:v[left]<v[right] if strict else v[left]<=v[right],"Invalid order")
+    def ordered(values):
+        try:
+            return (values[left]<values[right] if strict else values[left]<=values[right]) is True
+        except (TypeError,ValueError,ArithmeticError):
+            return False
+    return cross_field_rule([left,right],ordered,"Invalid order")
 
 def cross_field_distinct(fields):
     return cross_field_rule(fields,lambda v:all(a!=b for i,a in enumerate(v.values()) for b in list(v.values())[i+1:]),"Values must be distinct")
