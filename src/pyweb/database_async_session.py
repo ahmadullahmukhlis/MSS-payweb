@@ -272,7 +272,9 @@ async def async_transaction_timeout(factory,callback,*,seconds=30):
     # Check owned timeout before the transaction context commits.
     async def timed(session):
         timer=asyncio.timeout(seconds)
-        async with timer:result=await async_call(callback,session)
+        async with timer:
+            result=await async_call(callback,session)
+            await session.flush()
         if timer.expired():raise TimeoutError("Transaction deadline exceeded")
         return result
     if not callable(callback):raise TypeError("Callback required")
