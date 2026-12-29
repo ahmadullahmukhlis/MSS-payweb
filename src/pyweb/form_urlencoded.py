@@ -17,18 +17,22 @@ class FormData:
         self._pairs=tuple(pairs)
 
     @classmethod
-    async def from_request(cls,request:Request,*,max_bytes=65536,max_fields=100):
+    async def from_request(cls,request:Request,*,max_bytes=65536,max_fields=100,
+                           max_messages=10000,timeout=10):
+        from .http_media_type_validation import content_type_from_headers,require_utf8
+        from .http_json_body_strict import read_admitted_bytes
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576 or type(max_fields) is not int or not 1<=max_fields<=1000:
             raise ValueError('Invalid form budget')
-        headers=request.headers.getlist('content-type')
-        if len(headers)!=1 or headers[0].split(';',1)[0].strip().lower()!='application/x-www-form-urlencoded':
-            raise HTTPException(415,'URL-encoded form required')
-        data=bytearray()
-        async for chunk in request.stream():
-            if len(data)+len(chunk)>max_bytes: raise HTTPException(413,'Form too large')
-            data.extend(chunk)
-        try: return cls(bytes(data),max_bytes=max_bytes,max_fields=max_fields)
-        except (ValueError,UnicodeError): raise HTTPException(400,'Invalid form') from None
+        private={"Cache-Control":"no-store"}
+        try:
+            if require_utf8(content_type_from_headers(request.headers.getlist("content-type")))!='application/x-www-form-urlencoded':
+                raise ValueError("Unsupported form media")
+        except ValueError:
+            raise HTTPException(415,'URL-encoded form required',headers=private) from None
+        data=await read_admitted_bytes(request,max_bytes=max_bytes,max_messages=max_messages,
+                                      timeout=timeout,media_label="Form")
+        try: return cls(data,max_bytes=max_bytes,max_fields=max_fields)
+        except (ValueError,UnicodeError): raise HTTPException(400,'Invalid form',headers=private) from None
 
     def pairs(self):
         return self._pairs
