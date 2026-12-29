@@ -226,6 +226,20 @@ class Schema:
         if not self.has_columns(table,columns):raise ValueError("Unknown constraint column")
         with self.op.batch_alter_table(table) as batch:batch.create_unique_constraint(name,list(columns))
 
+    def add_unique_if_missing(self,table,name,columns):
+        """Add a named unique constraint or verify its existing definition."""
+        table,name,columns=identifier(table),identifier(name),names(columns)
+        if not self.has_columns(table,columns):
+            raise ValueError("Unknown constraint column")
+        inspector=sa.inspect(self.op.get_bind())
+        for row in inspector.get_unique_constraints(table):
+            if row.get("name")==name:
+                if tuple(row.get("column_names") or ())!=columns:
+                    raise ValueError("Existing unique constraint definition differs")
+                return False
+        self.add_unique(table,name,columns)
+        return True
+
     def drop_constraint(self,table,name,*,kind):
         """Remove an explicit named constraint using the dialect batch API."""
         if kind not in ("unique","foreignkey","check","primary"):raise ValueError("Invalid constraint type")
