@@ -489,16 +489,17 @@ class Validator:
                 not isinstance(key, str) or not key or not isinstance(value, Validator)
                 or field not in value.fields for key, value in variants.items()):
             raise ValueError("Invalid discriminator variants")
+        variants=dict(variants)
         if not isinstance(data, Mapping):
-            raise ValidationError({"_payload": ["Must be an object."]})
+            raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
         # The discriminator schema may itself enforce other common fields.
         common = self.validate({key: value for key, value in data.items() if key in self.fields})
         tag = common.get(field)
         if not isinstance(tag, str) or tag not in variants:
-            raise ValidationError({field: ["Unknown discriminator."]})
+            raise ValidationError(self._format_errors({field: ["Unknown discriminator."]}))
         result = variants[tag].validate(data)
         if result.get(field) != tag:
-            raise ValidationError({field: ["Discriminator must be retained."]})
+            raise ValidationError(self._format_errors({field: ["Discriminator must be retained."]}))
         return result
 
 
