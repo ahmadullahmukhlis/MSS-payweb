@@ -294,6 +294,7 @@ class Migrator:
         return {"added":tuple(sorted(actual.keys()-expected.keys())),"removed":tuple(sorted(expected.keys()-actual.keys())),"changed":tuple(sorted(k for k in expected.keys()&actual.keys() if expected[k]!=actual[k]))}
 
     def verify_manifest(self,expected,*,maximum_files=1000,maximum=1048576):
+        expected=self.validate_manifest(expected)
         actual=self.release_manifest(maximum_files=maximum_files,maximum=maximum)
         diff=self.manifest_diff(expected,actual)
         return {"valid":not any(diff.values()),**diff}
@@ -314,6 +315,7 @@ class Migrator:
         return {k:v for k,v in self.release_manifest(maximum_files=maximum_files,maximum=maximum).items() if k in pending}
 
     def manifest_release_report(self,expected,*,maximum_files=1000,maximum=1048576):
+        expected=self.validate_manifest(expected)
         preflight=self.migration_preflight(maximum_files=maximum_files,maximum=maximum)
         changes=self.manifest_diff(expected,preflight["digests"])
         return {"ready":preflight["ready"] and not any(changes.values()),"changes":changes,"invalid":preflight["invalid"],"missing":preflight["missing"],"pending":preflight["pending"]}
