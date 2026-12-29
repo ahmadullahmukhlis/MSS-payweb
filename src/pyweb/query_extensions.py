@@ -68,7 +68,7 @@ def sole(query):
 
 
 def value(query, name):
-    stmt = query._select().with_only_columns(column(query.model, name))
+    stmt = query._select().with_only_columns(column(query.model, name),maintain_column_froms=True)
     limit=stmt._limit_clause
     if limit is not None and getattr(limit,"value",None)==0:return None
     return query.session.execute(stmt.limit(1)).scalar()
@@ -88,7 +88,7 @@ def aggregate(query, name, operation):
     if operation not in ("sum", "avg", "min", "max", "count", "count_distinct"):
         raise ValueError("Unsupported aggregate")
     attr = column(query.model, name)
-    rows = query._select().with_only_columns(attr.label("metric")).subquery()
+    rows = query._select().with_only_columns(attr.label("metric"),maintain_column_froms=True).subquery()
     if operation=="count_distinct":
         return query.session.scalar(select(func.count(rows.c.metric.distinct())))
     return query.session.scalar(select(getattr(func, operation)(rows.c.metric)))
