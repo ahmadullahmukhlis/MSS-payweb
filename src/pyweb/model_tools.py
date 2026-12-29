@@ -49,26 +49,43 @@ def fill(model, values: Mapping):
 
 def observe(model, observer):
     """Register callbacks named before_insert, after_insert, before_update,
-    after_update, before_delete or after_delete. Return an unregister function.
+    after_update, before_delete or after_delete, plus before/after_soft_delete
+    and before/after_restore for SoftDeletes models. Return an unregister function.
+    Transition callbacks require known old and new deleted_at values in ORM
+    history; they do not perform lazy reads or cover bulk SQL updates.
     Callbacks receive (target, connection), inside the flushing transaction.
     """
     if not isinstance(model,type) or inspect(model,raiseerr=False) is None:raise TypeError("Expected mapped model")
     listeners = []
     for phase in ('before', 'after'):
-        for operation in ('insert', 'update', 'delete'):
+        for operation in ('insert', 'update', 'delete', 'soft_delete', 'restore'):
             name = f'{phase}_{operation}'
             callback = getattr(observer, name, None)
             if callback is None:
                 continue
             if not callable(callback) or iscoroutinefunction(callback) or iscoroutinefunction(getattr(callback,"__call__",None)):
                 raise TypeError(f'{name} must be synchronous')
+            if operation in ('soft_delete','restore'):
+                from .database import SoftDeletes
+                if not issubclass(model,SoftDeletes):
+                    raise TypeError("Transition observers require SoftDeletes")
             def listener(mapper, connection, target, callback=callback, operation=operation):
+                if operation in ('soft_delete','restore'):
+                    history=inspect(target).attrs.deleted_at.history
+                    if len(history.deleted)!=1 or len(history.added)!=1:
+                        return
+                    previous,current=history.deleted[0],history.added[0]
+                    if operation=='soft_delete' and not (previous is None and current is not None):
+                        return
+                    if operation=='restore' and not (previous is not None and current is None):
+                        return
                 if operation == 'update':
                     session=object_session(target)
                     if session is None or not session.is_modified(target,include_collections=False):return
                 from .orm_tools import sync_call
                 sync_call(callback,target,connection)
-            listeners.append((name, listener))
+            event_name=f'{phase}_update' if operation in ('soft_delete','restore') else name
+            listeners.append((event_name, listener))
     if not listeners:raise ValueError("No model lifecycle callbacks")
     installed=[]
     try:
