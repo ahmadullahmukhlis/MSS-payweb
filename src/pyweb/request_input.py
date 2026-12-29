@@ -70,9 +70,19 @@ class RequestInput:
     def missing(self,key):
         return not self.has(key)
 
+    @staticmethod
+    def _validate_path(key):
+        if key is None:return None
+        if isinstance(key,str):
+            if not key:raise ValueError("Invalid input path")
+            return key
+        if not isinstance(key,(list,tuple)) or not key or len(key)>1000 or any(type(part) not in (str,int) or part=="" for part in key):
+            raise ValueError("Invalid input path")
+        return tuple(key)
+
     def path(self,key,default=None):
         from .collections import data_get
-        return deepcopy(data_get(self._values,key,default))
+        return deepcopy(data_get(self._values,self._validate_path(key),default))
 
     def required(self,key):
         if not self.has(key): raise KeyError(key)
@@ -260,12 +270,12 @@ class RequestInput:
     def has_path(self, key):
         from .collections import data_get
         missing=object()
-        return data_get(self._values,key,missing) is not missing
+        return data_get(self._values,self._validate_path(key),missing) is not missing
 
     def required_path(self, key):
         from .collections import data_get
         missing=object()
-        value=data_get(self._values,key,missing)
+        value=data_get(self._values,self._validate_path(key),missing)
         if value is missing: raise KeyError(key)
         return deepcopy(value)
 
