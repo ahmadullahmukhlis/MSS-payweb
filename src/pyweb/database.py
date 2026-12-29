@@ -1015,7 +1015,12 @@ class Query:
         from .model_lifecycle import _allowed_fields
         from .query_extensions import _mutation_predicate
         if not self.session.in_transaction():raise RuntimeError("Active transaction required")
-        if type(amount) not in (int,float,Decimal) or not isfinite(amount):raise ValueError("Invalid adjustment")
+        if type(amount) not in (int,float,Decimal):raise ValueError("Invalid adjustment")
+        try:
+            finite=amount.is_finite() if isinstance(amount,Decimal) else isfinite(amount)
+        except (OverflowError,ValueError):
+            finite=False
+        if not finite:raise ValueError("Invalid adjustment")
         attr=column(self.model,name)
         if name not in _allowed_fields(allowed) or name in set(self.model.primary_key_names())|{"deleted_at"}:
             raise ValueError("Protected adjustment field")
@@ -1029,7 +1034,11 @@ class Query:
     def decrement(self,name,amount=1,*,allowed):
         from decimal import Decimal
         if type(amount) not in (int,float,Decimal):raise ValueError("Invalid adjustment")
-        return self.increment(name,-amount,allowed=allowed)
+        if isinstance(amount,Decimal):
+            if not amount.is_finite():raise ValueError("Invalid adjustment")
+            amount=amount.copy_negate()
+        else:amount=-amount
+        return self.increment(name,amount,allowed=allowed)
 
     def bulk_restore(self):
         """Restore at most 500 scoped soft-deleted rows without model hooks."""
