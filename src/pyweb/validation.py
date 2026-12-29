@@ -562,8 +562,17 @@ def cross_field_distinct(fields):
     return cross_field_rule(fields,lambda v:all(a!=b for i,a in enumerate(v.values()) for b in list(v.values())[i+1:]),"Values must be distinct")
 
 def cross_field_sum_limit(fields,maximum):
-    if type(maximum) not in (int,float) or not math.isfinite(maximum):raise ValueError("Invalid maximum")
-    return cross_field_rule(fields,lambda v:all(type(n) in (int,float) and math.isfinite(n) for n in v.values()) and sum(v.values())<=maximum,"Combined value exceeds limit")
+    def finite(value):
+        return type(value) is int or (type(value) is float and math.isfinite(value))
+    if not finite(maximum):raise ValueError("Invalid maximum")
+    def within_limit(values):
+        if not all(finite(value) for value in values.values()):return False
+        try:
+            total=sum(values.values())
+            return finite(total) and total<=maximum
+        except (OverflowError,ValueError):
+            return False
+    return cross_field_rule(fields,within_limit,"Combined value exceeds limit")
 
 def cross_field_report(validator,data,rules):
     try:cross_field_validate(validator,data,rules)
