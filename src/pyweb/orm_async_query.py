@@ -401,7 +401,7 @@ class AsyncQuery:
 
     async def aggregate(self,name,operation):
         functions={"sum":func.sum,"min":func.min,"max":func.max,"avg":func.avg}
-        if operation not in functions:raise ValueError("Invalid aggregate")
+        if not isinstance(operation,str) or operation not in functions:raise ValueError("Invalid aggregate")
         key=self._visible_column(name).label("value")
         source=self._aggregate_source(self._scoped().with_only_columns(key,maintain_column_froms=True)).subquery()
         return await self.session.scalar(select(functions[operation](source.c.value)))
@@ -471,7 +471,7 @@ class AsyncQuery:
             if not isinstance(alias,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}",alias) or not isinstance(spec,(list,tuple)) or len(spec)!=2:
                 raise ValueError("Invalid metric")
             name,op=spec
-            if op not in operations:raise ValueError("Invalid aggregate")
+            if not isinstance(op,str) or op not in operations:raise ValueError("Invalid aggregate")
             attr=self._visible_column(name)
             label=f"metric_{len(fields)}"
             fields.append(attr.label(label));specs.append((alias,label,op))
