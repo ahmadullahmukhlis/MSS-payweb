@@ -672,7 +672,10 @@ class Query:
         fields,relations=resource_selection(self.model,fields,relations)
         return resource_collection(self.bounded_get(maximum),model=self.model,fields=fields,relations=relations)
 
-    def get(self): return list(self.session.scalars(self._select()).unique())
+    def get(self):
+        rows=self.session.scalars(self._select()).unique()
+        try:return list(rows)
+        finally:rows.close()
     def first(self):
         from .query_extensions import _single_result_limit
         stmt=self._select()
@@ -1162,6 +1165,7 @@ class Query:
     def first_n(self, count):
         if type(count) is not int or not 0 <= count <= 10000:
             raise ValueError("Invalid row count")
+        if count==0:return []
         from itertools import islice
         rows = self.session.scalars(self._select()).unique()
         try:
