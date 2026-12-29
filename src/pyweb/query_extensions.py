@@ -130,10 +130,14 @@ def _mutation_predicate(query):
     scoped=query._select()
     if scoped._limit_clause is not None or scoped._offset_clause is not None or scoped._fetch_clause is not None:
         raise ValueError("Bulk operations do not support pagination")
-    result=query.session.execute(scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().limit(501))
+    maximum=500//len(keys)
+    if not maximum:raise ValueError("Bulk operation exceeds identity parameter budget")
+    result=query.session.execute(scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().limit(maximum+1))
     try:ids=[tuple(row) for row in result]
     finally:result.close()
-    if len(ids)>500:raise ValueError("Bulk operation exceeds 500 rows")
+    if len(ids)>maximum:
+        if len(keys)==1:raise ValueError("Bulk operation exceeds 500 rows")
+        raise ValueError("Bulk operation exceeds identity parameter budget")
     if not ids:return false()
     return keys[0].in_([row[0] for row in ids]) if len(keys)==1 else tuple_(*keys).in_(ids)
 
