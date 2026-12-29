@@ -7,7 +7,7 @@ from .database import Model
 from .model_tools import observe
 import re
 
-_PHASES=tuple(f'{phase}_{operation}' for phase in ('before','after') for operation in ('insert','update','delete'))
+_PHASES=tuple(f'{phase}_{operation}' for phase in ('before','after') for operation in ('insert','update','delete','soft_delete','restore'))
 
 def _name(name):
     if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,79}',name): raise ValueError('Invalid observer name')
