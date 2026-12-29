@@ -286,7 +286,11 @@ class Schema:
         inspector=sa.inspect(self.op.get_bind())
         name=identifier(table)
         groups={tuple(row['column_names']) for row in inspector.get_unique_constraints(name) if row.get('column_names') and all(isinstance(c,str) for c in row['column_names'])}
-        groups.update(tuple(row['column_names']) for row in inspector.get_indexes(name) if row.get('unique') and row.get('column_names') and all(isinstance(c,str) for c in row['column_names']))
+        for row in inspector.get_indexes(name):
+            options=row.get("dialect_options") or {}
+            partial=any(key.endswith("_where") and value is not None for key,value in options.items())
+            if not partial and row.get("unique") and row.get("column_names") and all(isinstance(c,str) for c in row["column_names"]):
+                groups.add(tuple(row["column_names"]))
         return tuple(sorted(groups))
 
     def table_exists_all(self,tables):
