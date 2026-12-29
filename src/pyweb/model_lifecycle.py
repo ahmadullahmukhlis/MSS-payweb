@@ -98,8 +98,8 @@ def replicate(instance, *, allowed, overrides=None):
     if names & protected:
         raise ValueError("Cannot copy identity or lifecycle fields")
     values = {name: getattr(instance, name) for name in names if column(type(instance), name) is not None}
-    _fields(type(instance), overrides or {}, names)
-    values.update(overrides or {})
+    overrides = _fields(type(instance), {} if overrides is None else overrides, names)
+    values.update(overrides)
     return type(instance)(**deepcopy(values))
 
 
@@ -113,7 +113,7 @@ def _lookup(model, session, match, allowed):
 def first_or_new(model, session, match, defaults=None, *, allowed):
     allowed=_allowed_fields(allowed)
     query = _lookup(model, session, match, allowed)
-    defaults = _fields(model, defaults or {}, allowed)
+    defaults = _fields(model, {} if defaults is None else defaults, allowed)
     if set(match) & set(defaults):
         raise ValueError("Defaults cannot override lookup")
     found = query.first()
@@ -249,7 +249,7 @@ def unloaded_fields(instance):
 
 
 def _selected_columns(instance, names):
-    if not isinstance(names, (tuple, list)) or not 1 <= len(names) <= 100 or len(set(names)) != len(names):
+    if not isinstance(names, (tuple, list)) or not 1 <= len(names) <= 100 or any(not isinstance(name,str) for name in names) or len(set(names)) != len(names):
         raise ValueError("Expected unique selected fields")
     for name in names:
         column(type(instance), name)
