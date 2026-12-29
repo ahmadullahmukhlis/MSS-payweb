@@ -624,6 +624,7 @@ class AsyncQuery:
 
     async def pluck_tuples(self,names,*,maximum=1000):
         if not isinstance(names,(list,tuple)):raise ValueError("Invalid projection")
+        names=tuple(names)
         rows=await self.select_fields(*names,maximum=maximum)
         return [tuple(row[name] for name in names) for row in rows]
 
