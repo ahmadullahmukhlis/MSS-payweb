@@ -78,6 +78,12 @@ def json_content_type(request,*,allow_suffix=False):
 
 async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
                           max_messages=10000,timeout=10):
+    json_content_type(request,allow_suffix=allow_suffix)
+    return await read_admitted_bytes(request,max_bytes=max_bytes,max_messages=max_messages,
+                                     timeout=timeout,media_label="JSON")
+
+async def read_admitted_bytes(request,*,max_bytes,max_messages=10000,timeout=10,media_label="Request"):
+    """Shared bounded request-body reader; callers must validate Content-Type."""
     import asyncio
     import math
     from .http_request_size_limit import read_checked_body,validate_message_budget
@@ -85,11 +91,10 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
     validate_message_budget(max_messages)
     if type(timeout) not in (int,float) or not math.isfinite(timeout) or not 0<timeout<=120:
         raise ValueError("Invalid JSON intake deadline")
-    json_content_type(request,allow_suffix=allow_suffix)
     encodings=request.headers.getlist("content-encoding")
     private={"Cache-Control":"no-store"}
     if encodings and [v.strip().lower() for v in encodings]!=["identity"]:
-        raise HTTPException(415,"Unsupported JSON encoding",headers=private)
+        raise HTTPException(415,f"Unsupported {media_label} encoding",headers=private)
     timer=asyncio.timeout(timeout)
     try:
         async with timer:
@@ -115,7 +120,7 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
             body=await read_checked_body(request.scope,receive,
                                          max_bytes=max_bytes,max_messages=max_messages)
         if timer.expired():
-            raise HTTPException(408,"JSON intake timed out",headers=private)
+            raise HTTPException(408,f"{media_label} intake timed out",headers=private)
         if body is None:
             raise ValueError("Disconnected")
         if cached is None:
@@ -124,12 +129,12 @@ async def read_json_bytes(request,*,max_bytes=65536,allow_suffix=False,
         return body
     except TimeoutError:
         if timer.expired():
-            raise HTTPException(408,"JSON intake timed out",headers=private) from None
+            raise HTTPException(408,f"{media_label} intake timed out",headers=private) from None
         raise
     except OverflowError:
-        raise HTTPException(413,"JSON body too large",headers=private) from None
+        raise HTTPException(413,f"{media_label} body too large",headers=private) from None
     except ValueError:
-        raise HTTPException(400,"Invalid JSON body framing",headers=private) from None
+        raise HTTPException(400,f"Invalid {media_label} body framing",headers=private) from None
 
 async def strict_json_value(request,*,max_bytes=65536,allow_suffix=False,
                             max_messages=10000,timeout=10,max_depth=64,max_nodes=100000):

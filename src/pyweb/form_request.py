@@ -5,10 +5,11 @@ from fastapi import Request,HTTPException,Depends
 from starlette.concurrency import run_in_threadpool
 from .validation import Validator,ValidationError
 from .nested_validation import NestedValidator
-from .json_serialization import strict_loads
+from .http_json_body_strict import strict_json_value,strict_json_dependency
 
 class FormRequest:
-    def __init__(self,schema,*,authorize,prepare=None,max_bytes=65536):
+    def __init__(self,schema,*,authorize,prepare=None,max_bytes=65536,
+                 allow_form=False,max_fields=100,max_messages=10000,timeout=10,max_depth=64,max_nodes=100000):
         if not callable(authorize) or (prepare is not None and not callable(prepare)):
             raise TypeError('Expected authorization and optional preparation callbacks')
         if type(max_bytes) is not int or not 1<=max_bytes<=1048576: raise ValueError('Invalid body budget')
@@ -16,6 +17,13 @@ class FormRequest:
         self.authorizer=authorize
         self.preparer=prepare
         self.max_bytes=max_bytes
+        if type(allow_form) is not bool or type(max_fields) is not int or not 1<=max_fields<=1000:
+            raise ValueError("Invalid form policy")
+        self.allow_form=allow_form
+        self.max_fields=max_fields
+        self._body_options=dict(max_bytes=max_bytes,max_messages=max_messages,timeout=timeout,
+                                max_depth=max_depth,max_nodes=max_nodes)
+        strict_json_dependency(**self._body_options)
 
     def authorize(self,user,request):
         from .orm_tools import sync_call
@@ -50,16 +58,20 @@ class FormRequest:
         return not self.passes(data)
 
     async def read(self,request):
-        headers=request.headers.getlist('content-type')
-        if len(headers)!=1 or headers[0].split(';',1)[0].strip().lower()!='application/json':
-            raise HTTPException(415,'JSON body required')
-        raw=bytearray()
-        async for chunk in request.stream():
-            if len(raw)+len(chunk)>self.max_bytes: raise HTTPException(413,'Body too large')
-            raw.extend(chunk)
-        try: return strict_loads(bytes(raw),max_bytes=self.max_bytes)
-        except (ValueError,UnicodeError,RecursionError):
-            raise HTTPException(400,'Invalid JSON') from None
+        if self.allow_form:
+            from .http_media_type_validation import content_type_from_headers,require_utf8
+            from .form_urlencoded import FormData
+            private={"Cache-Control":"no-store"}
+            try:
+                kind=require_utf8(content_type_from_headers(request.headers.getlist("content-type")))
+            except ValueError:
+                raise HTTPException(415,"Unsupported form media",headers=private) from None
+            if kind=="application/x-www-form-urlencoded":
+                options={k:self._body_options[k] for k in ("max_bytes","max_messages","timeout")}
+                form=await FormData.from_request(request,max_fields=self.max_fields,**options)
+                try:return form.unique()
+                except ValueError:raise HTTPException(400,"Duplicate form field",headers=private) from None
+        return await strict_json_value(request,**self._body_options)
 
     async def resolve(self,user,request):
         await run_in_threadpool(self.authorize,user,request)
