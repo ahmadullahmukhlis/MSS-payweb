@@ -1222,10 +1222,16 @@ class Database:
         with self.transaction() as session: yield session
 
     def scalar(self,statement,parameters=None):
-        with self.transaction() as session: return session.execute(statement,parameters or {}).scalar_one()
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {})
+            try:return result.scalar_one()
+            finally:result.close()
 
     def scalar_or_none(self,statement,parameters=None):
-        with self.transaction() as session: return session.execute(statement,parameters or {}).scalar_one_or_none()
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {})
+            try:return result.scalar_one_or_none()
+            finally:result.close()
 
     def rows(self,statement,parameters=None):
         with self.transaction() as session:
@@ -1235,11 +1241,17 @@ class Database:
 
     def first_row(self,statement,parameters=None):
         with self.transaction() as session:
-            row=session.execute(statement,parameters or {}).mappings().first()
-            return None if row is None else dict(row)
+            result=session.execute(statement,parameters or {}).mappings()
+            try:
+                row=result.first()
+                return None if row is None else dict(row)
+            finally:result.close()
 
     def execute(self,statement,parameters=None):
-        with self.transaction() as session: return session.execute(statement,parameters or {}).rowcount
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {})
+            try:return result.rowcount
+            finally:result.close()
 
     def execute_many(self,statement,parameters):
         if not isinstance(parameters,(list,tuple)) or not 1<=len(parameters)<=10000 or any(not isinstance(p,dict) for p in parameters): raise ValueError('Invalid parameter batch')
