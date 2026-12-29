@@ -678,7 +678,7 @@ class Query:
     def exists(self): return self.session.scalar(select(self._select().exists()))
     def paginate(self,page=1,per_page=20):
         if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63: raise ValueError('Invalid pagination')
-        return self._new(self.statement.offset((page-1)*per_page).limit(per_page)).get()
+        return self._new(self.statement.order_by(*inspect(self.model).primary_key).offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
     def resource_page(self,page=1,per_page=20,*,fields,relations=None):
