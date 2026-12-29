@@ -148,7 +148,8 @@ class RequestInput:
         return sync_call(cast,v)
 
     def require_fields(self,*keys):
-        if len(keys)>1000 or any(not isinstance(k,str) for k in keys): raise ValueError('Invalid field selection')
+        if len(keys)>1000 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError('Invalid field selection')
         return {k:self.required(k) for k in keys}
 
     def uuid_version(self,key,version=4):
