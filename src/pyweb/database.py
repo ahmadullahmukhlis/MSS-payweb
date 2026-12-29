@@ -476,7 +476,7 @@ class Query:
     def where_key(self,identity):
         """Filter using mapped primary-key columns, including composite keys."""
         columns=tuple(inspect(self.model).primary_key)
-        values=identity if isinstance(identity,tuple) else (identity,)
+        values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
         if len(values)!=len(columns) or any(value is None for value in values):
             raise ValueError("Invalid primary key identity")
         return self.filter(*(column==value for column,value in zip(columns,values,strict=True)))
@@ -487,9 +487,11 @@ class Query:
         if not isinstance(identities,(list,tuple)) or len(identities)>500:
             raise ValueError("Invalid primary key selection")
         columns=tuple(inspect(self.model).primary_key)
+        if len(identities)*len(columns)>500:
+            raise ValueError("Identity parameter budget exceeded")
         predicates=[]
         for identity in identities:
-            values=identity if isinstance(identity,tuple) else (identity,)
+            values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
             if len(values)!=len(columns) or any(value is None for value in values):
                 raise ValueError("Invalid primary key identity")
             predicates.append(and_(*(column==value for column,value in zip(columns,values,strict=True))))
@@ -501,9 +503,11 @@ class Query:
         if not isinstance(identities,(list,tuple)) or len(identities)>500:
             raise ValueError("Invalid primary key selection")
         columns=tuple(inspect(self.model).primary_key)
+        if len(identities)*len(columns)>500:
+            raise ValueError("Identity parameter budget exceeded")
         predicates=[]
         for identity in identities:
-            values=identity if isinstance(identity,tuple) else (identity,)
+            values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
             if len(values)!=len(columns) or any(value is None for value in values):
                 raise ValueError("Invalid primary key identity")
             predicates.append(and_(*(column==value for column,value in zip(columns,values,strict=True))))
@@ -513,7 +517,7 @@ class Query:
         """Exclude a single mapped identity, including composite primary keys."""
         from sqlalchemy import and_
         columns=tuple(inspect(self.model).primary_key)
-        values=identity if isinstance(identity,tuple) else (identity,)
+        values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
         if len(values)!=len(columns) or any(value is None for value in values):
             raise ValueError("Invalid primary key identity")
         return self.filter(~and_(*(column==value for column,value in zip(columns,values,strict=True))))
