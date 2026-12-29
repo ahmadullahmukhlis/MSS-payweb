@@ -422,13 +422,15 @@ class Schema:
 
     def has_foreign_key(self, table, name):
         table,name=identifier(table),identifier(name)
-        return self.has_table(table) and name in self.foreign_key_names(table)
+        return table in sa.inspect(self.op.get_bind()).get_table_names() and name in self.foreign_key_names(table)
 
     def primary_key_name(self, table):
         return sa.inspect(self.op.get_bind()).get_pk_constraint(identifier(table)).get('name')
 
     def foreign_key_target(self, table, name):
-        name = identifier(name)
+        table,name=identifier(table),identifier(name)
+        if table not in sa.inspect(self.op.get_bind()).get_table_names():
+            raise KeyError(name)
         for row in self.foreign_keys(table):
             if row['name'] == name:
                 return row['table'], row['references']
