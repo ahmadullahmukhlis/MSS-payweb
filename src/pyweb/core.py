@@ -146,22 +146,38 @@ class Router(APIRouter):
         return str(self.url_path_for(name, **parameters))
 
     def group(self,prefix,router,**kwargs): self.include_router(router,prefix=prefix,**kwargs)
-    def resource(self, path, controller, *, name=None, only=None, except_actions=None, parameter='id'):
-        """Register explicit REST actions and stable route names from a controller instance."""
+    def resource(self, path, controller, *, name=None, only=None, except_actions=None,
+                 parameter='id', browser=False, dependencies=(), action_dependencies=None):
+        """Register REST or opt-in browser resource actions atomically.
+
+        Browser resources include create/edit forms; the default remains API-compatible.
+        Common and action-specific FastAPI dependencies execute before the controller.
+        """
         if not isinstance(path,str) or not path.startswith('/') or path == '/' or any(c in path for c in ("{","}","//","?","#",chr(92))) or any(c.isspace() or ord(c)<32 or ord(c)==127 for c in path) or any(part in (".","..") for part in path.split("/")):
             raise ValueError('Resource path must be a static, non-root path')
         path = path.rstrip('/')
-        name = name or path.strip('/').replace('/', '.')
+        if name is None:
+            name = path.strip('/').replace('/', '.')
         import re
+        from collections.abc import Mapping
+        from fastapi.params import Depends
+        from starlette.routing import Match
+        if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*",name) or len(name)>200:
+            raise ValueError("Invalid resource name")
         if not isinstance(parameter,str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}",parameter):
             raise ValueError("Invalid resource identifier parameter")
+        if type(browser) is not bool:
+            raise ValueError("Invalid resource mode")
         suffix="/{"+parameter+"}"
-        actions = {'index': ('GET', ''), 'store': ('POST', ''),
-                   'show': ('GET', suffix), 'update': ('PUT', suffix),
+        actions = {'index': ('GET', ''), 'create': ('GET', '/create'),
+                   'store': ('POST', ''), 'show': ('GET', suffix),
+                   'edit': ('GET', suffix+'/edit'), 'update': ('PUT', suffix),
                    'destroy': ('DELETE', suffix), 'partial_update': ('PATCH', suffix)}
         if only is not None and (not isinstance(only,(list,tuple)) or any(not isinstance(action,str) for action in only)):
             raise ValueError("Invalid resource action selection")
-        selected = tuple(action for action in actions if action != 'partial_update' or callable(getattr(controller, action, None))) if only is None else tuple(only)
+        selected = tuple(action for action in actions
+                         if (browser or action not in ('create','edit'))
+                         and (action != 'partial_update' or callable(getattr(controller, action, None)))) if only is None else tuple(only)
         if except_actions is not None:
             if only is not None:
                 raise ValueError('Select only or except_actions, not both')
@@ -170,13 +186,52 @@ class Router(APIRouter):
             selected=tuple(action for action in selected if action not in except_actions)
         if len(set(selected)) != len(selected) or any(action not in actions for action in selected):
             raise ValueError('Unknown or duplicate resource action')
+        # Static create must precede show even for an explicitly reordered selection.
+        selected=tuple(sorted(selected,key=lambda action: action!='create'))
         endpoints = [(action, getattr(controller, action, None)) for action in selected]
         if any(not callable(handler) for _, handler in endpoints):
             raise ValueError('Controller must implement each selected resource action')
-        for action, handler in endpoints:
-            method, suffix = actions[action]
-            self.add_api_route(path + suffix, handler, methods=[method], name=f'{name}.{action}')
+        def checked_dependencies(values):
+            if not isinstance(values,(list,tuple)) or len(values)>100 or any(not isinstance(dep,Depends) for dep in values):
+                raise ValueError("Invalid resource dependencies")
+            return tuple(values)
+        common=checked_dependencies(dependencies)
+        action_dependencies={} if action_dependencies is None else action_dependencies
+        if not isinstance(action_dependencies,Mapping) or not set(action_dependencies)<=set(selected):
+            raise ValueError("Unknown resource action dependencies")
+        per_action={action:checked_dependencies(values) for action,values in action_dependencies.items()}
+        def shape(value):
+            return re.sub(r"\{[^}:]+(?::([^}]+))?\}",lambda m:"{:"+(m.group(1) or "str")+"}",value)
+        original=list(self.routes)
+        names={getattr(route,"name",None) for route in original}
+        existing={(shape(route.path),method) for route in original
+                  if getattr(route,"path",None) for method in (getattr(route,"methods",None) or ())}
+        for action,_ in endpoints:
+            method,tail=actions[action]
+            full_path=self.prefix+path+tail
+            if name+"."+action in names or (shape(full_path),method) in existing:
+                raise ValueError("Resource route collision")
+            if "{" not in full_path:
+                scope={"type":"http","path":full_path,"root_path":"","method":method}
+                if any(route.matches(scope)[0] is Match.FULL for route in original):
+                    raise ValueError("Resource route shadowed by existing route")
+        try:
+            for action, handler in endpoints:
+                method, tail = actions[action]
+                self.add_api_route(path + tail, handler, methods=[method], name=f'{name}.{action}',
+                                   dependencies=[*common,*per_action.get(action,())])
+        except Exception:
+            self.routes[:]=original
+            raise
         return self
+
+    def api_resource(self,path,controller,**options):
+        """Register API-only resource routes, excluding browser form actions."""
+        if "browser" in options:
+            raise ValueError("API resource cannot select browser mode")
+        if options.get("only") is not None and any(action in ("create","edit") for action in options["only"]):
+            raise ValueError("API resource cannot select browser actions")
+        return self.resource(path,controller,browser=False,**options)
 
     def schema_routes(self):
         return tuple(r for r in self.routes if getattr(r, "include_in_schema", False) and getattr(r, "methods", None))
