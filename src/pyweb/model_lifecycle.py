@@ -122,10 +122,11 @@ def _lookup(model, session, match, allowed):
 
 def first_or_new(model, session, match, defaults=None, *, allowed):
     allowed=_allowed_fields(allowed)
-    query = _lookup(model, session, match, allowed)
+    _fields(model,match,allowed)
     defaults = _fields(model, {} if defaults is None else defaults, allowed)
     if set(match) & set(defaults):
         raise ValueError("Defaults cannot override lookup")
+    query = _lookup(model, session, match, allowed)
     found = query.first()
     return found if found is not None else model(**match, **defaults)
 
