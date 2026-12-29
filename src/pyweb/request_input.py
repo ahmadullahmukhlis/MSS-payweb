@@ -299,13 +299,15 @@ class RequestInput:
         return value
 
     def reject_unknown(self, *allowed):
+        if len(allowed)>1000:raise ValueError("Invalid field group")
+        for key in allowed:self._validate_key(key)
         unknown = tuple(key for key in self.keys() if key not in allowed)
         if unknown:
             raise ValueError("Unknown input fields")
         return self
 
     def exactly_one_of(self, *keys):
-        present = tuple(key for key in dict.fromkeys(keys) if self.has(key))
+        present = tuple(key for key in self._checked_field_group(keys) if self.has(key))
         if len(present) != 1:
             raise ValueError("Expected exactly one field")
         return present[0], self.required(present[0])
