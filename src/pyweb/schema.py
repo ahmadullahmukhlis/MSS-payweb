@@ -229,8 +229,9 @@ class Schema:
         """Create an index only when absent, rejecting incompatible existing definitions."""
         table,name,columns=identifier(table),identifier(name),names(columns)
         if type(unique) is not bool:raise ValueError("Invalid unique flag")
-        if not self.has_columns(table,columns):raise ValueError("Unknown index column")
         inspector=sa.inspect(self.op.get_bind())
+        if table not in inspector.get_table_names():raise ValueError("Table does not exist")
+        if not self.has_columns(table,columns):raise ValueError("Unknown index column")
         for row in inspector.get_indexes(table):
             if row.get("name")==name:
                 options=row.get("dialect_options") or {}
@@ -250,9 +251,10 @@ class Schema:
     def add_unique_if_missing(self,table,name,columns):
         """Add a named unique constraint or verify its existing definition."""
         table,name,columns=identifier(table),identifier(name),names(columns)
+        inspector=sa.inspect(self.op.get_bind())
+        if table not in inspector.get_table_names():raise ValueError("Table does not exist")
         if not self.has_columns(table,columns):
             raise ValueError("Unknown constraint column")
-        inspector=sa.inspect(self.op.get_bind())
         for row in inspector.get_unique_constraints(table):
             if row.get("name")==name:
                 if tuple(row.get("column_names") or ())!=columns:
