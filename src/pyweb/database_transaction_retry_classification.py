@@ -82,10 +82,30 @@ def retry_wait_budget(attempts,*,base=.05,cap=1.0):
     return sum(retry_schedule(attempts,base=base,cap=cap))
 
 
+def sqlite_retry_reason(error,*,retry_lock_unavailable=False):
+    """Retry only SQLite BUSY-family conflicts, and only when opted in.
+
+    SQLITE_LOCKED, I/O errors and ambiguous connection failures are not
+    retryable here. A retry must use a fresh transaction.
+    """
+    import sqlite3
+    if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
+    if not retry_lock_unavailable or not isinstance(error,DBAPIError) or error.connection_invalidated:
+        return None
+    original=error.orig
+    if not isinstance(original,sqlite3.Error):return None
+    code=getattr(original,"sqlite_errorcode",None)
+    if type(code) is int and code>=0 and code&255==sqlite3.SQLITE_BUSY:
+        return "lock_unavailable"
+    return None
+
+
 def retry_decision_for_dialect(error,dialect,*,attempt,max_attempts,retry_lock_unavailable=False):
     if type(retry_lock_unavailable) is not bool:raise ValueError("Invalid retry policy")
     if dialect not in ('postgresql','mysql','mariadb','sqlite') or type(attempt) is not int or type(max_attempts) is not int or not 1<=attempt<=max_attempts<=20: raise ValueError('Invalid retry policy')
-    reason=transaction_retry_reason(error,mysql=dialect in ('mysql','mariadb'),retry_lock_unavailable=retry_lock_unavailable) if dialect!='sqlite' else None
+    reason=(sqlite_retry_reason(error,retry_lock_unavailable=retry_lock_unavailable)
+            if dialect=="sqlite" else transaction_retry_reason(error,mysql=dialect in ('mysql','mariadb'),
+                 retry_lock_unavailable=retry_lock_unavailable))
     return {'retry':reason is not None and attempt<max_attempts,'reason':reason,'remaining':max_attempts-attempt}
 
 
