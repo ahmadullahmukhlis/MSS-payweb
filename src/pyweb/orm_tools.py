@@ -23,6 +23,11 @@ def sync_call(fn, *args, **kwargs):
     if pyinspect.isawaitable(result):
         if pyinspect.iscoroutine(result): result.close()
         raise TypeError('Expected synchronous callback')
+    if pyinspect.isgenerator(result):
+        result.close()
+        raise TypeError("Expected completed synchronous callback")
+    if pyinspect.isasyncgen(result):
+        raise TypeError("Expected completed synchronous callback")
     return result
 
 
