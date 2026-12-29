@@ -719,12 +719,17 @@ class Query:
         from .orm_tools import column
         value=column(self.model,value_column)
         key=column(self.model,key_column)
-        stmt=self._select().with_only_columns(key,value)
+        stmt=self._select().with_only_columns(key,value,maintain_column_froms=True)
         result={}
-        for identity,selected in self.session.execute(stmt):
-            if identity in result:raise ValueError("Duplicate projection key")
-            result[identity]=selected
-        return result
+        rows=self.session.execute(stmt)
+        try:
+            for identity,selected in rows:
+                try:duplicate=identity in result
+                except TypeError:raise ValueError("Unhashable projection key") from None
+                if duplicate:raise ValueError("Duplicate projection key")
+                result[identity]=selected
+            return result
+        finally:rows.close()
 
     def where_not_in(self,column,values):
         from .query_extensions import where_not_in
