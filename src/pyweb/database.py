@@ -1243,7 +1243,14 @@ class Database:
 
     def execute_many(self,statement,parameters):
         if not isinstance(parameters,(list,tuple)) or not 1<=len(parameters)<=10000 or any(not isinstance(p,dict) for p in parameters): raise ValueError('Invalid parameter batch')
-        with self.transaction() as session: return session.execute(statement,list(parameters)).rowcount
+        keys=set(parameters[0])
+        if any(not isinstance(key,str) or not key for key in keys) or any(set(row)!=keys for row in parameters):
+            raise ValueError("Inconsistent parameter batch")
+        prepared=[dict(row) for row in parameters]
+        with self.transaction() as session:
+            result=session.execute(statement,prepared)
+            try:return result.rowcount
+            finally:result.close()
 
     def run(self,callback):
         if not callable(callback): raise TypeError('Expected transaction callback')
