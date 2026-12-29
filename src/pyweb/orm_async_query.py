@@ -169,9 +169,18 @@ class AsyncQuery:
         from .relationships import related_loader
         return self._new(self.statement.options(related_loader(self.model,name,criteria,include_deleted=include_deleted)))
 
+    def with_where_has(self,name,*criteria,include_deleted=False):
+        """Filter parents and eager load only matching scoped relationships."""
+        from .relationships import related_filter_loader
+        condition,loader=related_filter_loader(
+            self.model,name,criteria,session=self.session.sync_session,
+            include_deleted=include_deleted)
+        return self._new(self.statement.where(condition).options(loader).execution_options(populate_existing=True))
+
     def with_related(self,*names):
         from .relationships import related_loader
-        if not 1<=len(names)<=16:raise ValueError("Invalid relationship selection")
+        if not 1<=len(names)<=16 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):
+            raise ValueError("Invalid relationship selection")
         return self._new(self.statement.options(*(related_loader(self.model,name) for name in names)))
 
     def with_related_trashed(self,*names):
@@ -681,6 +690,8 @@ class AsyncQuery:
         if not isinstance(day,date) or isinstance(day,datetime):raise ValueError('Expected date')
         if isinstance(key.type,DateTime):
             start=datetime.combine(day,datetime.min.time())
+            if day==date.max:
+                return self.where(key>=start,key<=datetime.max)
             return self.where(key>=start,key<start+timedelta(days=1))
         if not isinstance(key.type,Date):raise TypeError('Expected date column')
         return self.where(key==day)
