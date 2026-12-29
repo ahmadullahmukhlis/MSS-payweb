@@ -286,7 +286,7 @@ class Schema:
         return True
 
     def drop_column_if_exists(self,table,column):
-        if not self.has_table(table) or not self.has_column(table,column): return False
+        if not self.has_column(table,column): return False
         self.drop_column(table,column)
         return True
 
@@ -296,6 +296,8 @@ class Schema:
         return True
 
     def add_if_missing(self,table,column,callback):
+        table,column=identifier(table),identifier(column)
+        if not self.has_table(table):raise ValueError("Table does not exist")
         if self.has_column(table,column): return False
         b=_build(table,callback)
         if len(b.items)!=1 or not isinstance(b.items[0],sa.Column) or b.items[0].name!=identifier(column) or b.indexes or b.items[0].primary_key or b.items[0].unique or b.items[0].index: raise ValueError('Expected one plain column')
@@ -306,8 +308,10 @@ class Schema:
         return identifier(view) in self.views()
 
     def missing_columns(self, table, selected):
-        available = set(self.columns(table))
-        return tuple(name for name in names(selected) if name not in available)
+        table=identifier(table)
+        selected=names(selected)
+        available=set(self.columns(table)) if self.has_table(table) else set()
+        return tuple(name for name in selected if name not in available)
 
     def column_definition(self, table, column):
         """Return a portable reflected column description."""
