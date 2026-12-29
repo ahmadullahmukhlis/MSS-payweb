@@ -1282,6 +1282,10 @@ class Database:
             raise TypeError("Expected callback")
         with self.Session() as session:
             transaction=session.begin()
+            def prevent_commit(current_session):
+                if not current_session.in_nested_transaction():
+                    raise RuntimeError("Callback must not commit preview transaction")
+            event.listen(session,"before_commit",prevent_commit)
             try:
                 result=sync_call(callback,session)
                 session.flush()
@@ -1289,6 +1293,7 @@ class Database:
                     raise RuntimeError("Callback must not end the transaction")
                 return result
             finally:
+                event.remove(session,"before_commit",prevent_commit)
                 if transaction.is_active:
                     transaction.rollback()
 
