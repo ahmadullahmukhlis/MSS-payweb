@@ -2,12 +2,14 @@
 
 The application must install SeedCompletion, use a stable release version,
 and ensure callbacks only make transactional writes on the provided session.
-SQLite and PostgreSQL are supported. External side effects are not protected.
+SQLite, PostgreSQL, MySQL and MariaDB are supported. External side effects are not protected.
 """
 from dataclasses import dataclass
 from hashlib import sha256
 from random import Random
 from sqlalchemy import String,BigInteger,select,update
+from sqlalchemy.dialects.mysql import VARCHAR
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Database,Model
 from .database_seed_plan import SeedPlan
@@ -15,11 +17,16 @@ from .orm_tools import sync_call
 import re
 
 
+def _identity_type():
+    # Seed identities are case-sensitive across supported engines.
+    return String(80).with_variant(VARCHAR(80,charset="utf8mb4",collation="utf8mb4_bin"),"mysql","mariadb")
+
+
 class SeedCompletion(Model):
     __tablename__="pyweb_seed_completions"
-    namespace:Mapped[str]=mapped_column(String(80),primary_key=True)
-    release:Mapped[str]=mapped_column(String(80),primary_key=True)
-    name:Mapped[str]=mapped_column(String(80),primary_key=True)
+    namespace:Mapped[str]=mapped_column(_identity_type(),primary_key=True)
+    release:Mapped[str]=mapped_column(_identity_type(),primary_key=True)
+    name:Mapped[str]=mapped_column(_identity_type(),primary_key=True)
     seed:Mapped[int]=mapped_column(BigInteger,nullable=False)
     records:Mapped[int]=mapped_column(BigInteger,nullable=False)
 
@@ -41,7 +48,7 @@ class VersionedSeeds:
     def __init__(self,db,plan,*,namespace,release):
         if not isinstance(db,Database) or not isinstance(plan,SeedPlan):
             raise TypeError("Expected database and seed plan")
-        if db.engine.dialect.name not in ("sqlite","postgresql"):
+        if db.engine.dialect.name not in ("sqlite","postgresql","mysql","mariadb"):
             raise ValueError("Unsupported seed ledger database")
         self.db,self.plan=db,plan
         self.namespace,self.release=_label(namespace),_label(release)
@@ -73,21 +80,43 @@ class VersionedSeeds:
         callbacks=self._admit(names,actor,authorize)
         return self._execute(callbacks,seed,max_records)
 
-    def _execute(self,callbacks,seed,max_records,expected=None):
-        if self.db.engine.dialect.name=="sqlite":
+    def _claim(self,session,table,key,seed):
+        dialect=self.db.engine.dialect.name
+        values=dict(key,seed=seed,records=0)
+        if dialect in ("mysql","mariadb"):
+            # Do not use INSERT IGNORE: it can silently suppress non-duplicate errors.
+            from .orm_tools import savepoint
+            try:
+                with savepoint(session):
+                    result=session.execute(table.insert().values(**values))
+                    result.close()
+                return True
+            except IntegrityError as exc:
+                if exc.connection_invalidated or not exc.orig.args or exc.orig.args[0]!=1062:
+                    raise
+                return False
+        if dialect=="sqlite":
             from sqlalchemy.dialects.sqlite import insert
         else:
             from sqlalchemy.dialects.postgresql import insert
+        result=session.execute(insert(table).values(**values).on_conflict_do_nothing(
+            index_elements=[table.c.namespace,table.c.release,table.c.name]))
+        try:return result.rowcount==1
+        finally:result.close()
+
+    def _execute(self,callbacks,seed,max_records,expected=None):
         table=SeedCompletion.__table__
         receipts=[];total=0
         with self.db.transaction() as s:
+            root=s.get_transaction()
             for name,callback in callbacks:
                 key={"namespace":self.namespace,"release":self.release,"name":name}
                 criteria=tuple(table.c[k]==v for k,v in key.items())
-                claim=s.execute(insert(table).values(**key,seed=seed,records=0)
-                    .on_conflict_do_nothing(index_elements=[table.c.namespace,table.c.release,table.c.name]))
-                if claim.rowcount==0:
-                    result=s.execute(select(table.c.seed,table.c.records).where(*criteria))
+                if not self._claim(s,table,key,seed):
+                    statement=select(table.c.seed,table.c.records).where(*criteria)
+                    if self.db.engine.dialect.name in ("mysql","mariadb"):
+                        statement=statement.with_for_update()
+                    result=s.execute(statement)
                     try:prior=result.one()
                     finally:result.close()
                     if type(prior.records) is not int or not 0<=prior.records<=1000000:raise ValueError("Invalid seed completion record")
@@ -100,6 +129,8 @@ class VersionedSeeds:
                     raise RuntimeError("Seed review changed")
                 rng=Random(int.from_bytes(sha256(f"{seed}:{name}".encode()).digest(),"big"))
                 count=sync_call(callback,s,rng)
+                if s.get_transaction() is not root or not root.is_active:
+                    raise RuntimeError("Seeder ended its transaction")
                 if type(count) is not int or not 0<=count<=max_records-total:
                     raise ValueError("Invalid or excessive reported seed count")
                 s.flush()
