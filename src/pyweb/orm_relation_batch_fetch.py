@@ -155,3 +155,97 @@ def relation_top_per_parent(connection,table,foreign_key,identities,*,columns,or
                 groups[row[foreign_key.key]].append(dict(row))
         finally:result.close()
     return {k:tuple(v) for k,v in groups.items()}
+
+
+def composite_related_top(connection,table,foreign_keys,identities,*,columns,order_fields,
+                          per_parent=5,batch_size=100,max_rows=10000,descending=True,predicates=()):
+    """Load bounded children per composite parent key in SQL.
+
+    Explicit table-level operation: callers provide tenant/scope predicates and
+    allowed projection. Every identity component is non-null and bound.
+    """
+    from sqlalchemy import tuple_,case
+    from sqlalchemy.sql.schema import Table
+    if not isinstance(table,Table):raise TypeError("Expected table")
+    def fields(values,minimum,maximum):
+        if (not isinstance(values,(tuple,list)) or not minimum<=len(values)<=maximum
+                or any(not isinstance(k,str) or k not in table.c for k in values)
+                or len(set(values))!=len(values)):
+            raise ValueError("Invalid relationship fields")
+        return tuple(values)
+    keys=fields(foreign_keys,2,8)
+    projection=fields(columns,1,128)
+    ordering=fields(order_fields,1,16)
+    if not set(keys)<=set(projection) or "_pyweb_composite_rank" in table.c:
+        raise ValueError("Invalid relationship projection")
+    if (type(per_parent) is not int or not 1<=per_parent<=1000
+            or type(batch_size) is not int or not 1<=batch_size<=100
+            or type(max_rows) is not int or not 1<=max_rows<=100000
+            or type(descending) is not bool):
+        raise ValueError("Invalid relationship limits")
+    primary=tuple(c.key for c in table.primary_key.columns)
+    if not primary:raise ValueError("Deterministic primary key required")
+    parents=_composite_parent_keys(identities,len(keys))
+    groups={key:[] for key in parents}
+    partition=tuple(table.c[k] for k in keys)
+    order=tuple(dict.fromkeys((*ordering,*primary)))
+    ranking=tuple(expr for k in order for expr in (
+        case((table.c[k].is_(None),1),else_=0),
+        table.c[k].desc() if descending else table.c[k].asc()))
+    total=0
+    predicates=tuple(predicates)
+    for start in range(0,len(parents),batch_size):
+        batch=parents[start:start+batch_size]
+        ranked=select(*(table.c[k] for k in projection),
+            func.row_number().over(partition_by=partition,order_by=ranking).label("_pyweb_composite_rank")
+            ).where(tuple_(*partition).in_(batch),*predicates).subquery()
+        statement=select(*(ranked.c[k] for k in projection)).where(
+            ranked.c._pyweb_composite_rank<=per_parent).order_by(
+            *(ranked.c[k] for k in keys),ranked.c._pyweb_composite_rank).limit(max_rows-total+1)
+        result=connection.execute(statement).mappings()
+        try:
+            for row in result:
+                total+=1
+                if total>max_rows:raise ValueError("Relationship row budget exceeded")
+                key=tuple(row[k] for k in keys)
+                if key not in groups:raise ValueError("Unexpected composite relationship identity")
+                groups[key].append(dict(row))
+        finally:result.close()
+    return {key:tuple(rows) for key,rows in groups.items()}
+
+
+def _composite_parent_keys(identities,width):
+    if type(width) is not int or not 2<=width<=8 or isinstance(identities,(str,bytes,Mapping)):
+        raise ValueError("Invalid composite parent inventory")
+    rows=tuple(islice(identities,1001))
+    if len(rows)>1000:raise ValueError("Composite parent budget exceeded")
+    result=[]
+    for row in rows:
+        if not isinstance(row,(list,tuple)) or len(row)!=width or any(
+                type(v) not in (str,int) or (type(v) is str and len(v)>512)
+                or (type(v) is int and not -(2**63)<=v<2**63) for v in row):
+            raise ValueError("Invalid composite parent identity")
+        result.append(tuple(row))
+    if len(set(result))!=len(result):raise ValueError("Duplicate parent identity")
+    return tuple(result)
+
+
+def composite_related_authorized(connection,table,foreign_keys,identities,*,actor,authorize,**options):
+    """Authorize all composite parents before executing the bounded query."""
+    from .orm_tools import sync_call
+    if not isinstance(foreign_keys,(tuple,list)):raise ValueError("Invalid relationship keys")
+    keys=tuple(foreign_keys)
+    parents=_composite_parent_keys(identities,len(keys))
+    # Freeze mutable policy inputs before the authorization callback.
+    options=dict(options)
+    for key in ("columns","order_fields","predicates"):
+        if key in options:options[key]=tuple(options[key])
+    if actor is None or not callable(authorize) or any(sync_call(authorize,actor,key) is not True for key in parents):
+        raise PermissionError("Relationship access denied")
+    return composite_related_top(connection,table,keys,parents,**options)
+
+
+async def composite_related_top_async(connection,table,foreign_keys,identities,**options):
+    from sqlalchemy.ext.asyncio import AsyncConnection
+    if not isinstance(connection,AsyncConnection):raise TypeError("Expected AsyncConnection")
+    return await connection.run_sync(lambda sync:composite_related_top(sync,table,foreign_keys,identities,**options))
