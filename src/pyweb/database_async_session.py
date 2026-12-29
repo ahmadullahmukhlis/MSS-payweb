@@ -80,9 +80,12 @@ async def async_savepoint_batch(session,callbacks):
         raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
     async with async_savepoint_scope(session):
+        owned=session.get_nested_transaction()
         results=[]
         for callback in callbacks:
             results.append(await async_call(callback,session))
+            if owned is None or not owned.is_active or session.get_nested_transaction() is not owned:
+                raise RuntimeError("Callback ended or replaced its savepoint")
             await session.flush()
         return tuple(results)
 
