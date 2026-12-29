@@ -170,9 +170,16 @@ class RequestInput:
     def validated_nested(self, key, rules, *, reject_unknown=True):
         """Validate a required nested object using the shared Validator contract."""
         from .validation import Validator, ValidationError
-        nested = self.required_nested(key)
+        self._validate_key(key)
+        validator=Validator(rules, reject_unknown=reject_unknown)
         try:
-            return RequestInput(Validator(rules, reject_unknown=reject_unknown).validate(nested.all()))
+            nested=self.required_nested(key)
+        except KeyError as exc:
+            raise ValidationError({key:["Field is required."]}) from exc
+        except ValueError as exc:
+            raise ValidationError({key:["Must be an object."]}) from exc
+        try:
+            return RequestInput(validator.validate(nested.all()))
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
 
