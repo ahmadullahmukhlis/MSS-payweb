@@ -60,10 +60,12 @@ class RequestInput:
         return value
 
     def has_all(self,*keys):
-        return all(self.has(k) for k in keys)
+        for key in keys:self._validate_key(key)
+        return all(k in self._values for k in keys)
 
     def has_any(self,*keys):
-        return any(self.has(k) for k in keys)
+        for key in keys:self._validate_key(key)
+        return any(k in self._values for k in keys)
 
     def missing(self,key):
         return not self.has(key)
@@ -79,7 +81,8 @@ class RequestInput:
     def floating(self,key,default=0.0):
         value=self.input(key,default)
         if type(value) not in (str,int,float): raise ValueError('Expected numeric input')
-        result=float(value)
+        try:result=float(value)
+        except (ValueError,OverflowError):raise ValueError('Expected finite input') from None
         if not math.isfinite(result): raise ValueError('Expected finite input')
         return result
 
