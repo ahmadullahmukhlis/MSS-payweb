@@ -643,7 +643,10 @@ class AsyncQuery:
         return [tuple(row[name] for name in names) for row in rows]
 
     async def pluck_map(self,value_column,key_column,*,maximum=1000):
-        rows=await self.select_fields(key_column,value_column,maximum=maximum)
+        if not isinstance(key_column,str) or not isinstance(value_column,str):
+            raise ValueError("Invalid projection")
+        names=(key_column,) if key_column==value_column else (key_column,value_column)
+        rows=await self.select_fields(*names,maximum=maximum)
         result={}
         for row in rows:
             key=row[key_column]
