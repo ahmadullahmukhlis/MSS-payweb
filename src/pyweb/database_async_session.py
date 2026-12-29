@@ -25,7 +25,10 @@ def async_session_scope(factory):
 async def async_call(callback,*args,**kwargs):
     if not callable(callback):raise TypeError('Callback required')
     value=callback(*args,**kwargs)
-    if not inspect.isawaitable(value):raise TypeError('Async callback required')
+    if not inspect.isawaitable(value):
+        if inspect.isasyncgen(value):await value.aclose()
+        elif inspect.isgenerator(value):value.close()
+        raise TypeError('Async callback required')
     result=await value
     if inspect.isawaitable(result):
         if inspect.iscoroutine(result):result.close()
@@ -109,7 +112,7 @@ async def async_savepoint_authorized(session,callback,*,actor,authorize):
 
 async def async_savepoint_timeout(session,callback,*,seconds=30):
     import asyncio,math
-    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+    if type(seconds) not in (int,float) or not 0<seconds<=3600 or not math.isfinite(seconds):
         raise ValueError("Invalid savepoint timeout")
     async with async_savepoint_scope(session):
         owned=session.get_nested_transaction()
@@ -289,7 +292,7 @@ async def async_transaction_batch(factory,callbacks):
 
 async def async_transaction_timeout(factory,callback,*,seconds=30):
     import asyncio,math
-    if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=3600:
+    if type(seconds) not in (int,float) or not 0<seconds<=3600 or not math.isfinite(seconds):
         raise ValueError("Invalid timeout")
     # Check owned timeout before the transaction context commits.
     async def timed(session):
