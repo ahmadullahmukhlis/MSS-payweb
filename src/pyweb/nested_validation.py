@@ -32,6 +32,9 @@ class Each:
     nullable: bool=False
     min_items: int=0
     max_items: int=100
+    distinct: bool=False
+    distinct_by: str | None=None
+    ignore_case: bool=False
 
 
 def _compile(node,depth=0,budget=None):
@@ -60,7 +63,20 @@ def _compile(node,depth=0,budget=None):
     if (type(node.min_items) is not int or type(node.max_items) is not int or
         not 0<=node.min_items<=node.max_items<=1000):
         raise ValueError('Invalid array length constraints')
-    return ('array',node.required,node.nullable,(_compile(node.item,depth+1,budget),node.min_items,node.max_items))
+    if type(node.distinct) is not bool or type(node.ignore_case) is not bool:
+        raise ValueError('Invalid distinct policy')
+    if node.distinct_by is not None:
+        if (not isinstance(node.distinct_by,str) or not isinstance(node.item,Object)
+                or not isinstance(node.item.fields,Mapping)
+                or not isinstance(node.item.fields.get(node.distinct_by),Field)
+                or node.distinct):
+            raise ValueError('Expected one distinct object field')
+    if node.distinct and not isinstance(node.item,Field):
+        raise ValueError('Scalar distinct requires Field items')
+    if node.ignore_case and not (node.distinct or node.distinct_by is not None):
+        raise ValueError('Case policy requires distinct validation')
+    return ('array',node.required,node.nullable,(_compile(node.item,depth+1,budget),
+            node.min_items,node.max_items,node.distinct,node.distinct_by,node.ignore_case))
 
 
 class NestedValidator:
@@ -121,7 +137,7 @@ class NestedValidator:
                         f'{pattern}.{name}' if pattern else name)
                     if item is not MISSING:output[name]=item
                 return output
-            item_schema,min_items,max_items=config
+            item_schema,min_items,max_items,distinct,distinct_by,ignore_case=config
             if not isinstance(value,list):
                 error(path,pattern,'Must be an array.')
                 return MISSING
@@ -129,9 +145,34 @@ class NestedValidator:
                 error(path,pattern,'Invalid array length.')
                 return MISSING
             output=[]
+            seen={}
             for index,item in enumerate(value):
-                validated=walk(item_schema,item,f'{path}.{index}',f'{pattern}.*')
-                if validated is not MISSING:output.append(validated)
+                item_path=f'{path}.{index}'
+                item_pattern=f'{pattern}.*'
+                validated=walk(item_schema,item,item_path,item_pattern)
+                if validated is MISSING:continue
+                output.append(validated)
+                if not (distinct or distinct_by is not None):continue
+                if distinct_by is not None:
+                    if not isinstance(validated,dict):continue
+                    key=validated.get(distinct_by,MISSING)
+                    item_path+='.'+distinct_by
+                    item_pattern+='.'+distinct_by
+                else:
+                    key=validated
+                # Optional and nullable entries do not participate.
+                if key is MISSING or key is None:continue
+                from math import isfinite
+                if type(key) not in (str,int,float,bool) or (type(key) is float and not isfinite(key)):
+                    error(item_path,item_pattern,'Expected a scalar distinct value.')
+                    continue
+                marker=(type(key),key.casefold() if ignore_case and isinstance(key,str) else key)
+                if marker in seen:
+                    first_path,first_pattern=seen[marker]
+                    error(first_path,first_pattern,'Field must be distinct.')
+                    error(item_path,item_pattern,'Field must be distinct.')
+                else:
+                    seen[marker]=(item_path,item_pattern)
             return output
 
         result=walk(self.schema,data,'','')
@@ -167,7 +208,10 @@ class NestedValidator:
         def walk(node,path):
             kind,required,nullable,config=node
             row={'kind':kind,'required':required,'nullable':nullable}
-            if kind=='array': row.update(min_items=config[1],max_items=config[2])
+            if kind=='array':
+                row.update(min_items=config[1],max_items=config[2])
+                if config[3] or config[4] is not None:
+                    row.update(distinct=config[3],distinct_by=config[4],ignore_case=config[5])
             if kind=='object': row['reject_unknown']=config[1]
             result[path]=row
             if kind=='object':
