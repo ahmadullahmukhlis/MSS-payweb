@@ -127,6 +127,7 @@ async def async_select_rows(session,statement,*,limit=1000):
     if not isinstance(statement,Select) or type(limit) is not int or not 1<=limit<=10000:raise ValueError('Expected bounded SELECT')
     bounded=_bounded_select(statement,limit)
     _index_projection_keys(statement)
+    if bounded._limit_clause.value==0:return []
     result=await session.stream(bounded);rows=[]
     try:
         async for row in result.mappings():
@@ -170,6 +171,7 @@ def _bounded_select(statement,limit):
 async def async_stream_rows(session,statement,*,limit=1000):
     bounded=_bounded_select(statement,limit)
     _index_projection_keys(statement)
+    if bounded._limit_clause.value==0:return
     result=await session.stream(bounded)
     count=0
     try:
@@ -186,7 +188,9 @@ async def async_first_row(session,statement):
     if not isinstance(statement,Select):raise ValueError("Expected SELECT")
     # First-row lookup deliberately truncates; preserve an explicit LIMIT 0.
     bounded=_bounded_select(statement,1)
-    if bounded._limit_clause.value!=0:bounded=bounded.limit(1)
+    _index_projection_keys(statement)
+    if bounded._limit_clause.value==0:return None
+    bounded=bounded.limit(1)
     async with aclosing(async_stream_rows(session,bounded,limit=1)) as rows:
         return await anext(rows,None)
 
