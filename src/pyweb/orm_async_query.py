@@ -393,7 +393,7 @@ class AsyncQuery:
 
     async def select_fields(self,*names,maximum=1000):
         from .database_async_session import async_select_rows
-        if not 1<=len(names)<=64 or len(set(names))!=len(names):raise ValueError("Invalid projection")
+        if not 1<=len(names)<=64 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
         hidden=set(getattr(self.model,"__hidden__",())) | {"password_hash","digest","secret"}
         if hidden.intersection(names):raise ValueError("Hidden projection field")
         keys=[column(self.model,name).label(name) for name in names]
