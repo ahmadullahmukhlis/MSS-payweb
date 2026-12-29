@@ -26,7 +26,14 @@ async def async_call(callback,*args,**kwargs):
     if not callable(callback):raise TypeError('Callback required')
     value=callback(*args,**kwargs)
     if not inspect.isawaitable(value):raise TypeError('Async callback required')
-    return await value
+    result=await value
+    if inspect.isawaitable(result):
+        if inspect.iscoroutine(result):result.close()
+        raise TypeError("Async callback returned an unfinished awaitable")
+    if inspect.isasyncgen(result):
+        await result.aclose()
+        raise TypeError("Async callback returned a lazy async generator")
+    return result
 
 async def async_run_transaction(factory,callback):
     if not callable(callback):
