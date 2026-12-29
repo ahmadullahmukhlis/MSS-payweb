@@ -99,8 +99,10 @@ def replicate(instance, *, allowed, overrides=None):
     names=set(names)
     if names & protected:
         raise ValueError("Cannot copy identity or lifecycle fields")
-    values = {name: getattr(instance, name) for name in names if column(type(instance), name) is not None}
+    for name in names:
+        column(type(instance), name)
     overrides = _fields(type(instance), {} if overrides is None else overrides, names)
+    values = {name: getattr(instance, name) for name in names if name not in overrides}
     values.update(overrides)
     return type(instance)(**deepcopy(values))
 
