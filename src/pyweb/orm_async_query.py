@@ -632,7 +632,9 @@ class AsyncQuery:
         result={}
         for row in rows:
             key=row[key_column]
-            if key is None or key in result:raise ValueError("Duplicate or null key")
+            try:invalid=key is None or key in result
+            except TypeError:raise ValueError("Unhashable projection key") from None
+            if invalid:raise ValueError("Duplicate or null key")
             result[key]=row[value_column]
         return result
 
