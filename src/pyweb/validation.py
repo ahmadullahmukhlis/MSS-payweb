@@ -527,7 +527,12 @@ def cross_field_rule(fields,check,message):
 
 def cross_field_rules(rules):
     if not isinstance(rules,dict) or not 1<=len(rules)<=100:raise ValueError("Invalid rule inventory")
-    return {k:cross_field_rule(**v) for k,v in rules.items()}
+    prepared={}
+    for name,spec in rules.items():
+        if not isinstance(name,str) or not name or not isinstance(spec,dict) or set(spec)!={"fields","check","message"}:
+            raise ValueError("Invalid cross-field rule inventory")
+        prepared[name]=cross_field_rule(**spec)
+    return prepared
 
 def cross_field_errors(data,rules):
     from .orm_tools import sync_call
