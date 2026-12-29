@@ -529,6 +529,8 @@ class Query:
         return self.filter(mapped_column(self.model,column)==value)
     def where_in(self,column,values):
         from .orm_tools import column as mapped_column
+        if not isinstance(values,(tuple,list)) or len(values)>1000 or any(value is None for value in values):
+            raise ValueError("Invalid membership values")
         return self.filter(mapped_column(self.model,column).in_(values))
     def where_null(self,column):
         from .orm_tools import column as mapped_column
