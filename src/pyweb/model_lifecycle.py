@@ -128,6 +128,70 @@ def first_or_create(model, session, match, defaults=None, *, allowed):
     return instance
 
 
+def create_or_first(model, session, match, defaults=None, *, allowed):
+    """Attempt an insert, then recover a matching row after a unique conflict.
+
+    Requires a declared non-null unique key, a clean caller-owned transaction,
+    and an unscoped model. Recovery uses the transaction's existing isolation
+    level; if the winning row is not visible, the original error is raised.
+    """
+    import sqlite3
+    from sqlalchemy import UniqueConstraint
+    from sqlalchemy.exc import IntegrityError
+    from .orm_tools import savepoint
+    allowed = _allowed_fields(allowed)
+    _fields(model, match, allowed)
+    defaults = _fields(model, {} if defaults is None else defaults, allowed)
+    mapper = inspect(model)
+    if (not match or set(match) & set(defaults) or any(v is None for v in match.values())
+            or mapper.inherits is not None or mapper.persist_selectable is not mapper.local_table
+            or issubclass(model, SoftDeletes) or getattr(model, "__query_scopes__", ())):
+        raise ValueError("Expected an unscoped model and non-null unique lookup")
+    table = mapper.local_table
+    columns = {p.key: p.columns[0] for p in mapper.column_attrs
+               if len(p.columns) == 1 and p.columns[0].table is table}
+    if not set(match) | set(defaults) <= columns.keys():
+        raise ValueError("Expected local model columns")
+    protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key} | {"deleted_at"}
+    if protected.intersection(defaults) or "deleted_at" in match:
+        raise ValueError("Protected fields")
+    keys = {columns[k].key for k in match}
+    unique = [{c.key for c in table.primary_key.columns}]
+    unique.extend({c.key for c in constraint.columns} for constraint in table.constraints
+                  if isinstance(constraint, UniqueConstraint))
+    if keys not in unique:
+        raise ValueError("Lookup requires a declared unique constraint")
+    if not session.in_transaction() or not session.is_active or session.new or session.dirty or session.deleted:
+        raise RuntimeError("Clean active transaction required")
+    dialect = session.get_bind(mapper=mapper).dialect.name
+    if dialect not in ("sqlite", "postgresql", "mysql", "mariadb"):
+        raise ValueError("Unsupported create-or-first dialect")
+    try:
+        with savepoint(session):
+            instance = model(**match, **defaults)
+            session.add(instance)
+            session.flush()
+        return instance
+    except IntegrityError as exc:
+        if exc.connection_invalidated:
+            raise
+        original = exc.orig
+        if dialect == "sqlite":
+            duplicate = (isinstance(original, sqlite3.IntegrityError) and
+                         getattr(original, "sqlite_errorcode", None) in
+                         (sqlite3.SQLITE_CONSTRAINT_UNIQUE, sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY))
+        elif dialect == "postgresql":
+            duplicate = (getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)) == "23505"
+        else:
+            duplicate = bool(original.args and original.args[0] == 1062)
+        if not duplicate:
+            raise
+        found = _lookup(model, session, match, allowed).first()
+        if found is None:
+            raise
+        return found
+
+
 def update_or_create(model, session, match, values, *, allowed):
     allowed=_allowed_fields(allowed)
     query = _lookup(model, session, match, allowed)
