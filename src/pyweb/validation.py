@@ -360,7 +360,8 @@ class Validator:
         from itertools import islice
         if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
             raise ValueError("Invalid batch")
-        items = tuple(islice(rows, maximum + 1))
+        try: items = tuple(islice(iter(rows), maximum + 1))
+        except TypeError: raise ValueError("Invalid batch") from None
         if len(items) > maximum:
             raise ValueError("Batch exceeds limit")
         return [self.validate(row) for row in items]
@@ -369,7 +370,8 @@ class Validator:
         from itertools import islice
         if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
             raise ValueError("Invalid batch")
-        items = tuple(islice(rows, maximum + 1))
+        try: items = tuple(islice(iter(rows), maximum + 1))
+        except TypeError: raise ValueError("Invalid batch") from None
         if len(items) > maximum:
             raise ValueError("Batch exceeds limit")
         valid, errors = {}, {}
