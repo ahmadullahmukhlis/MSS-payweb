@@ -212,7 +212,9 @@ class Schema:
         inspector=sa.inspect(self.op.get_bind())
         for row in inspector.get_indexes(table):
             if row.get("name")==name:
-                if tuple(row.get("column_names") or ())!=columns or bool(row.get("unique"))!=unique:
+                options=row.get("dialect_options") or {}
+                partial=any(key.endswith("_where") and value is not None for key,value in options.items())
+                if partial or tuple(row.get("column_names") or ())!=columns or bool(row.get("unique"))!=unique:
                     raise ValueError("Existing index definition differs")
                 return False
         self.create_index(table,name,columns,unique=unique)
