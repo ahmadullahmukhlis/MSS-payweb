@@ -164,9 +164,13 @@ def bulk_update(query, values, *, allowed):
     for name in values:
         column(query.model, name)
     condition = _mutation_predicate(query)
-    result = query.session.execute(update(query.model).where(condition).values(**values))
+    result = query.session.execute(update(query.model).where(condition).values(**values).execution_options(synchronize_session=False))
+    try:
+        affected=result.rowcount
+    finally:
+        result.close()
     query.session.expire_all()
-    return result.rowcount
+    return affected
 
 
 def bulk_delete(query, *, force=False):
@@ -178,6 +182,10 @@ def bulk_delete(query, *, force=False):
         stmt = update(query.model).where(condition).values(deleted_at=datetime.now(timezone.utc))
     else:
         stmt = delete(query.model).where(condition)
-    result = query.session.execute(stmt)
+    result = query.session.execute(stmt.execution_options(synchronize_session=False))
+    try:
+        affected=result.rowcount
+    finally:
+        result.close()
     query.session.expire_all()
-    return result.rowcount
+    return affected
