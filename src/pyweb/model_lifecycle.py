@@ -91,8 +91,10 @@ def replicate(instance, *, allowed, overrides=None):
     protected = {mapper.get_property_by_column(c).key for c in mapper.primary_key} | {"deleted_at", "created_at", "updated_at"}
     from copy import deepcopy
     from itertools import islice
-    if isinstance(allowed,(str,bytes)):raise ValueError("Invalid replication fields")
-    names=tuple(islice(allowed,101))
+    from collections.abc import Mapping
+    if isinstance(allowed,(str,bytes,Mapping)):raise ValueError("Invalid replication fields")
+    try:names=tuple(islice(iter(allowed),101))
+    except TypeError:raise ValueError("Invalid replication fields") from None
     if len(names)>100 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid replication fields")
     names=set(names)
     if names & protected:
