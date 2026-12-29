@@ -138,7 +138,7 @@ def execute_affected_rows(session,statement,parameters=None,*,expected=None):
         raise ValueError("Invalid expected count")
     require_transaction(session)
     # A savepoint guarantees cardinality rejection does not leave the write applied.
-    with session.begin_nested():
+    with savepoint(session):
         result=session.execute(statement,parameters or {})
         try:
             count=result.rowcount
@@ -237,4 +237,4 @@ def execute_savepoint_steps(session,callbacks,*,maximum=100):
     steps=tuple(islice(callbacks,maximum+1))
     if len(steps)>maximum or any(not callable(s) for s in steps): raise ValueError("Invalid steps")
     require_transaction(session)
-    with session.begin_nested(): return tuple(sync_call(step,session) for step in steps)
+    with savepoint(session): return tuple(sync_call(step,session) for step in steps)
