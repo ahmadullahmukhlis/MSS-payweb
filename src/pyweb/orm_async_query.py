@@ -133,7 +133,11 @@ class AsyncQuery:
         return resource_collection(rows,model=self.model,fields=fields,relations=relations)
 
     async def first(self):
-        return (await self.session.scalars(self._first_cap(self._scoped()))).first()
+        stmt=self._first_cap(self._scoped())
+        if stmt._limit_clause.value==0:return None
+        result=await self.session.scalars(stmt)
+        try:return result.first()
+        finally:result.close()
     async def find(self,identity):
         return await self.where_key(identity).first()
     async def count(self):
