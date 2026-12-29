@@ -676,10 +676,16 @@ class Query:
         limit=stmt._limit_clause
         if limit is not None and getattr(limit,"value",None)==0:return None
         return self.session.scalars(stmt.limit(1)).first()
-    def count(self): return self.session.scalar(select(func.count()).select_from(self._select().order_by(None).subquery()))
+    def count(self):
+        statement=self._select()
+        if all(getattr(statement,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            statement=statement.order_by(None)
+        return self.session.scalar(select(func.count()).select_from(statement.subquery()))
     def exists(self): return self.session.scalar(select(self._select().exists()))
     def paginate(self,page=1,per_page=20):
         if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63: raise ValueError('Invalid pagination')
+        if any(getattr(self.statement,key) is not None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            raise ValueError("Pagination requires an unwindowed query")
         return self._new(self.statement.order_by(*inspect(self.model).primary_key).offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
