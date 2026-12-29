@@ -329,10 +329,11 @@ class Validator:
         return len(self.fields)
 
     def rule_count(self,field):
+        if not self.has_field(field):raise KeyError(field)
         return len(self.fields[field][3])
 
     def bail_enabled(self,field):
-        if field not in self.fields: raise KeyError(field)
+        if not self.has_field(field):raise KeyError(field)
         return self.stop_on_first or field in self.bail_fields
 
     def error_fields(self,data):
@@ -442,7 +443,7 @@ class Validator:
         return self.validate(normalized)
 
     def rule_messages(self, field):
-        if field not in self.fields:
+        if not self.has_field(field):
             raise KeyError(field)
         return tuple(rule.message for rule in self.fields[field][3])
 
