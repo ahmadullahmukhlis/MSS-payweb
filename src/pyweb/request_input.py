@@ -526,8 +526,9 @@ class RequestInput:
                 not isinstance(k, str) or not k or not callable(fn)
                 for k, fn in callbacks.items()):
             raise ValueError("Invalid field transformations")
+        prepared = tuple(callbacks.items())
         result = self.all()
-        for key, callback in callbacks.items():
+        for key, callback in prepared:
             if key in result:
                 result[key] = sync_call(callback, result[key])
         return RequestInput(result)
