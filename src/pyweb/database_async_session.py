@@ -166,7 +166,14 @@ async def async_exists(session,statement):
     return await async_first_row(session,statement) is not None
 
 
+def _require_scalar_projection(statement):
+    from sqlalchemy.sql import Select
+    if not isinstance(statement,Select) or len(statement.selected_columns)!=1:
+        raise ValueError("Expected one projected column")
+
+
 async def async_scalar_value(session,statement):
+    _require_scalar_projection(statement)
     row=await async_sole_row(session,statement)
     if len(row)!=1:raise ValueError("Expected one projected column")
     return next(iter(row.values()))
@@ -174,6 +181,7 @@ async def async_scalar_value(session,statement):
 
 async def async_pluck(session,statement,*,limit=1000):
     from contextlib import aclosing
+    _require_scalar_projection(statement)
     values=[]
     async with aclosing(async_stream_rows(session,statement,limit=limit)) as rows:
         async for row in rows:
