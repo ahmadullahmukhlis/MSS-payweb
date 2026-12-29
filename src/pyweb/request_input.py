@@ -31,11 +31,15 @@ class RequestInput:
         return value is not None and (bool(value.strip()) if isinstance(value,str) else bool(value) if isinstance(value,(list,dict)) else True)
 
     def only(self,*keys):
-        return {key:self.input(key) for key in keys if self.has(key)}
+        if len(keys)>1000:raise ValueError("Invalid field selection")
+        for key in keys:self._validate_key(key)
+        return {key:deepcopy(self._values[key]) for key in dict.fromkeys(keys) if key in self._values}
 
     def except_keys(self,*keys):
+        if len(keys)>1000:raise ValueError("Invalid field selection")
         for key in keys:self._validate_key(key)
-        return {k:deepcopy(v) for k,v in self._values.items() if k not in keys}
+        excluded=set(keys)
+        return {k:deepcopy(v) for k,v in self._values.items() if k not in excluded}
 
     def string(self,key,default=''):
         value=self.input(key,default)
