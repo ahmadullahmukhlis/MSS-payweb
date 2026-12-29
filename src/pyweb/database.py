@@ -1207,7 +1207,10 @@ class Database:
         with self.transaction() as session: return session.execute(statement,parameters or {}).scalar_one_or_none()
 
     def rows(self,statement,parameters=None):
-        with self.transaction() as session: return [dict(r) for r in session.execute(statement,parameters or {}).mappings()]
+        with self.transaction() as session:
+            result=session.execute(statement,parameters or {}).mappings()
+            try:return [dict(row) for row in result]
+            finally:result.close()
 
     def first_row(self,statement,parameters=None):
         with self.transaction() as session:
