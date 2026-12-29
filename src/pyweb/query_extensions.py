@@ -58,12 +58,19 @@ def first_or_fail(query):
     return result
 
 
+def _single_result_limit(statement,maximum):
+    if statement._fetch_clause is not None:
+        raise ValueError("FETCH clause unsupported")
+    existing=statement._limit_clause
+    if existing is None:return maximum
+    value=getattr(existing,"value",None)
+    if type(value) is not int or value<0:
+        raise ValueError("Expected static query limit")
+    return min(maximum,value)
+
+
 def sole(query):
-    existing=query.statement._limit_clause
-    if existing is not None and hasattr(existing,"value") and type(existing.value) is int:
-        rows=query.limit(min(2,existing.value)).get()
-    else:
-        rows=query.limit(2).get()
+    rows=query.limit(_single_result_limit(query.statement,2)).get()
     if len(rows) != 1:
         raise LookupError("Expected exactly one model")
     return rows[0]
@@ -71,9 +78,9 @@ def sole(query):
 
 def value(query, name):
     stmt = query._select().with_only_columns(column(query.model, name),maintain_column_froms=True)
-    limit=stmt._limit_clause
-    if limit is not None and getattr(limit,"value",None)==0:return None
-    return query.session.execute(stmt.limit(1)).scalar()
+    limit=_single_result_limit(stmt,1)
+    if limit==0:return None
+    return query.session.execute(stmt.limit(limit)).scalar()
 
 
 def distinct_values(query, name):
