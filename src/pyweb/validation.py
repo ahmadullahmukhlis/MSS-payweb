@@ -388,8 +388,10 @@ class Validator:
         return {"valid": valid, "errors": errors}
 
     def validate_at(self, payload, key):
-        if not isinstance(payload, Mapping) or not isinstance(key, str):
-            raise ValidationError({"_payload": ["Must be an object."]})
+        if not isinstance(key,str) or not key or "." in key:
+            raise ValueError("Expected a single object field name")
+        if not isinstance(payload, Mapping):
+            raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
         if key not in payload:
             raise ValidationError({key: ["Field is required."]})
         try:
