@@ -184,7 +184,8 @@ class Schema:
         for name,columns,unique in b.indexes:self.op.create_index(name,b.table,list(columns),unique=unique)
     def drop(self,table):self.op.drop_table(identifier(table))
     def drop_if_exists(self,table):
-        if self.has_table(table):self.drop(table)
+        table=identifier(table)
+        if table in sa.inspect(self.op.get_bind()).get_table_names():self.drop(table)
     def rename(self,old,new):self.op.rename_table(identifier(old),identifier(new))
     def rename_if_exists(self,old,new):
         """Rename a table only when its source exists and destination is absent."""
@@ -363,7 +364,10 @@ class Schema:
         return True
 
     def create_if_missing(self,table,callback):
-        if self.has_table(table): return False
+        table=identifier(table)
+        inspector=sa.inspect(self.op.get_bind())
+        if table in inspector.get_table_names():return False
+        if inspector.has_table(table):raise ValueError("Schema name occupied by a non-table object")
         self.create(table,callback)
         return True
 
