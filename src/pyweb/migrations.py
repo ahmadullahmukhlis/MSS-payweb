@@ -213,12 +213,31 @@ class Migrator:
         return not snapshot["missing"]
 
     def migration_preflight(self, *, maximum_files=1000, maximum=1048576):
+        import ast
+        import hashlib
+        if type(maximum_files) is not int or not 1 <= maximum_files <= 10000:
+            raise ValueError("Invalid file budget")
+        if type(maximum) is not int or not 1 <= maximum <= 10485760:
+            raise ValueError("Invalid source budget")
         snapshot = self.ledger_snapshot()
-        digests = self.migration_source_inventory(maximum_files=maximum_files, maximum=maximum)
+        if len(snapshot["files"]) > maximum_files:
+            raise ValueError("Migration inventory budget exceeded")
+        digests = {}
         invalid = []
-        for name in digests:
-            if (not self.migration_syntax_valid(name, maximum=maximum) or
-                sorted(self.migration_entrypoints(name, maximum=maximum)) != ["downgrade", "upgrade"]):
+        for name in snapshot["files"]:
+            # Validate exactly the bytes whose digest is reported.
+            raw = self.migration_source(name, maximum=maximum)
+            digests[name] = hashlib.sha256(raw).hexdigest()
+            try:
+                compile(raw, name, "exec")
+                module = ast.parse(raw, filename=name)
+            except SyntaxError:
+                invalid.append(name)
+                continue
+            declarations = sorted(node.name for node in module.body
+                                  if isinstance(node, ast.FunctionDef)
+                                  and node.name in ("upgrade", "downgrade"))
+            if declarations != ["downgrade", "upgrade"]:
                 invalid.append(name)
         return {"ready": not (snapshot["missing"] or invalid),
                 "missing": snapshot["missing"], "invalid": tuple(invalid),
