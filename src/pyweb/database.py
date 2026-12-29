@@ -990,10 +990,15 @@ class Query:
             if not isinstance(name,str) or not name or not isinstance(spec,(tuple,list)) or len(spec)!=2 or spec[1] not in ('sum','avg','min','max','count','count_distinct'): raise ValueError('Invalid metric')
             columns.append(mapped_column(self.model,spec[0]).label('metric_'+str(index)))
             operations.append(spec[1])
-        rows=self._select().with_only_columns(*columns,maintain_column_froms=True).subquery()
+        source=self._select().with_only_columns(*columns,maintain_column_froms=True)
+        if all(getattr(source,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            source=source.order_by(None)
+        rows=source.subquery()
         expressions=[]
         for col,op in zip(rows.c,operations): expressions.append(func.count(col.distinct()) if op=='count_distinct' else getattr(func,op)(col))
-        return dict(zip(metrics,self.session.execute(select(*expressions)).one(),strict=True))
+        result=self.session.execute(select(*expressions))
+        try:return dict(zip(metrics,result.one(),strict=True))
+        finally:result.close()
 
     def bulk_update(self,values,*,allowed):
         from .query_extensions import bulk_update
