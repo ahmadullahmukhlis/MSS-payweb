@@ -282,7 +282,7 @@ class Validator:
     def optional_fields(self):
         required=set(self.required_fields())
         return tuple(field for field in self.fields
-                     if field not in required and not self.fields[field][0]
+                     if field not in required and (not self.fields[field][0] or self.fields[field][2])
                      and not self.presence[field][0] and not self.presence[field][1]
                      and field not in self.missing_fields and not self.conditional_missing[field])
 
@@ -457,12 +457,18 @@ class Validator:
                      and (required or any(check(data) for check in self.presence[field][1])))
 
     def missing_required(self, data):
-        required=set(self.required_for(data))
-        return tuple(field for field in self.fields
-                     if (field in required and (field not in data or _empty(data[field])))
-                     or (self.presence[field][0] and field not in data
-                         and field not in self.missing_fields
-                         and not any(check(data) for check in self.conditional_missing[field])))
+        if not isinstance(data,Mapping):raise TypeError("Expected mapping")
+        missing=[]
+        for field,(required,_,sometimes,_) in self.fields.items():
+            if field in self.missing_fields or any(check(data) for check in self.conditional_missing[field]):
+                continue
+            present,conditions=self.presence[field]
+            required=required or any(check(data) for check in conditions)
+            if field not in data:
+                if (required and not sometimes) or present:missing.append(field)
+            elif required and _empty(data[field]):
+                missing.append(field)
+        return tuple(missing)
 
     def validate_union(self, data, *alternatives):
         if len(alternatives) > 20 or any(not isinstance(v, Validator) for v in alternatives):
