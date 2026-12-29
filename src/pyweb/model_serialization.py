@@ -41,7 +41,12 @@ def resource_collection(instances,*,model,fields,relations=None,maximum_nodes=10
     if type(maximum_nodes) is not int or not 1<=maximum_nodes<=10000:raise ValueError("Invalid resource budget")
     fields,relations=resource_selection(model,fields,relations)
     remaining=[maximum_nodes]
-    return [_resource_dict(row,fields=fields,relations=relations,remaining=remaining) for row in instances]
+    result=[]
+    for row in instances:
+        if not isinstance(row,model):
+            raise ValueError("Resource row does not match declared model")
+        result.append(_resource_dict(row,fields=fields,relations=relations,remaining=remaining))
+    return result
 
 def resource_dict(instance,*,fields,relations=None):
     fields,relations=resource_selection(type(instance),fields,relations)
