@@ -43,7 +43,7 @@ class AsyncQuery:
         return self.where(*(column(self.model,k)==v for k,v in values.items()))
     def where_key(self,identity):
         keys=inspect(self.model).primary_key
-        values=identity if isinstance(identity,tuple) else (identity,)
+        values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
         if len(keys)!=len(values) or any(v is None for v in values):raise ValueError("Invalid identity")
         return self.where(*(k==v for k,v in zip(keys,values,strict=True)))
     def where_keys(self,identities,*,exclude=False):
@@ -54,7 +54,7 @@ class AsyncQuery:
         if not keys or len(identities)*len(keys)>500:raise ValueError("Identity budget exceeded")
         rows=[]
         for identity in identities:
-            values=identity if isinstance(identity,tuple) else (identity,)
+            values=tuple(identity) if isinstance(identity,(tuple,list)) else (identity,)
             if len(values)!=len(keys) or any(v is None for v in values):raise ValueError("Invalid identity")
             rows.append(values)
         if not rows:return self if exclude else self.where(false())
