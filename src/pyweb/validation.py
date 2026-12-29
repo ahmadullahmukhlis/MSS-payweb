@@ -302,12 +302,12 @@ class Validator:
         return tuple(key for key in data if key not in self.fields)
 
     def validate_only(self,data,*keys):
-        if any(key not in self.fields for key in keys): raise ValueError('Unknown projection field')
+        if any(not isinstance(key,str) or key not in self.fields for key in keys): raise ValueError('Unknown projection field')
         result=self.validate(data)
         return {key:result[key] for key in keys if key in result}
 
     def validate_except(self,data,*keys):
-        if any(key not in self.fields for key in keys): raise ValueError('Unknown projection field')
+        if any(not isinstance(key,str) or key not in self.fields for key in keys): raise ValueError('Unknown projection field')
         return {key:value for key,value in self.validate(data).items() if key not in keys}
 
     def validate_input(self,data):
