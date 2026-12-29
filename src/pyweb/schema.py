@@ -188,7 +188,9 @@ class Schema:
     def rename(self,old,new):self.op.rename_table(identifier(old),identifier(new))
     def has_table(self,table):return sa.inspect(self.op.get_bind()).has_table(identifier(table))
     def has_column(self,table,column):
-        return identifier(column) in {c["name"] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table))}
+        table,column=identifier(table),identifier(column)
+        inspector=sa.inspect(self.op.get_bind())
+        return inspector.has_table(table) and column in {c["name"] for c in inspector.get_columns(table)}
     def add(self,table,callback):
         b=_build(table,callback)
         if b.indexes or any(not isinstance(c,sa.Column) or c.primary_key or c.unique or c.index for c in b.items):raise ValueError("Use explicit batch operations for constraints and indexes")
@@ -227,7 +229,9 @@ class Schema:
         return tuple(c['name'] for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)))
 
     def has_columns(self,table,selected):
-        return set(names(selected))<=set(self.columns(table))
+        table=identifier(table)
+        selected=names(selected)
+        return self.has_table(table) and set(selected)<=set(self.columns(table))
 
     def column_type(self,table,column):
         column=identifier(column)
@@ -245,7 +249,8 @@ class Schema:
         return tuple(sorted(i['name'] for i in sa.inspect(self.op.get_bind()).get_indexes(identifier(table)) if i.get('name')))
 
     def has_index(self,table,name):
-        return identifier(name) in self.index_names(table)
+        table,name=identifier(table),identifier(name)
+        return self.has_table(table) and name in self.index_names(table)
 
     def unique_column_groups(self,table):
         inspector=sa.inspect(self.op.get_bind())
@@ -332,7 +337,8 @@ class Schema:
         return tuple(sorted(row['name'] for row in self.foreign_keys(table) if row['name']))
 
     def has_foreign_key(self, table, name):
-        return identifier(name) in self.foreign_key_names(table)
+        table,name=identifier(table),identifier(name)
+        return self.has_table(table) and name in self.foreign_key_names(table)
 
     def primary_key_name(self, table):
         return sa.inspect(self.op.get_bind()).get_pk_constraint(identifier(table)).get('name')
