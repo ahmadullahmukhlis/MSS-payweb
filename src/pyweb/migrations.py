@@ -214,6 +214,8 @@ class Migrator:
     def migration_source_inventory(self, *, maximum_files=1000, maximum=1048576):
         if type(maximum_files) is not int or not 1 <= maximum_files <= 10000:
             raise ValueError("Invalid file budget")
+        if type(maximum) is not int or not 1 <= maximum <= 10485760:
+            raise ValueError("Invalid source budget")
         files = self.files()
         if len(files) > maximum_files:
             raise ValueError("Migration inventory budget exceeded")
