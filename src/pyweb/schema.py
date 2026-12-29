@@ -214,7 +214,7 @@ class Schema:
         """Rename an existing column without overwriting another column."""
         table,old,new=identifier(table),identifier(old),identifier(new)
         if old==new:raise ValueError("Source and destination columns must differ")
-        if not self.has_table(table):return False
+        if table not in sa.inspect(self.op.get_bind()).get_table_names():return False
         available=set(self.columns(table))
         if old not in available:return False
         if new in available:raise ValueError("Destination column already exists")
@@ -373,7 +373,7 @@ class Schema:
 
     def add_if_missing(self,table,column,callback):
         table,column=identifier(table),identifier(column)
-        if not self.has_table(table):raise ValueError("Table does not exist")
+        if table not in sa.inspect(self.op.get_bind()).get_table_names():raise ValueError("Table does not exist")
         if self.has_column(table,column): return False
         b=_build(table,callback)
         if len(b.items)!=1 or not isinstance(b.items[0],sa.Column) or b.items[0].name!=identifier(column) or b.indexes or b.items[0].primary_key or b.items[0].unique or b.items[0].index: raise ValueError('Expected one plain column')
