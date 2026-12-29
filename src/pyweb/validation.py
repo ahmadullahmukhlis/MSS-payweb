@@ -420,13 +420,13 @@ class Validator:
         return self.validate({**defaults, **data})
 
     def validate_mapped(self, data, aliases):
-        if not isinstance(data, Mapping) or not isinstance(aliases, Mapping) or any(not isinstance(k, str) or v not in self.fields for k, v in aliases.items()):
+        if not isinstance(data, Mapping) or not isinstance(aliases, Mapping) or any(not isinstance(k, str) or not k or not isinstance(v,str) or v not in self.fields for k, v in aliases.items()):
             raise ValueError("Invalid aliases")
         normalized = {}
         for key, value in data.items():
             target = aliases.get(key, key)
             if target in normalized:
-                raise ValidationError({"_payload": ["Ambiguous field aliases."]})
+                raise ValidationError(self._format_errors({"_payload": ["Ambiguous field aliases."]}))
             normalized[target] = value
         return self.validate(normalized)
 
