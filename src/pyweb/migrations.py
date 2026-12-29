@@ -235,10 +235,19 @@ class Migrator:
             except SyntaxError:
                 invalid.append(name)
                 continue
-            declarations = sorted(node.name for node in module.body
-                                  if isinstance(node, ast.FunctionDef)
-                                  and node.name in ("upgrade", "downgrade"))
-            if declarations != ["downgrade", "upgrade"]:
+            declarations = [node for node in module.body
+                            if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))
+                            and node.name in ("upgrade","downgrade")]
+            def accepts_operations(node):
+                if not isinstance(node,ast.FunctionDef):
+                    return False
+                args=node.args
+                positional=len(args.posonlyargs)+len(args.args)
+                required=positional-len(args.defaults)
+                return (required<=1 and (positional>=1 or args.vararg is not None)
+                        and all(default is not None for default in args.kw_defaults))
+            if (sorted(node.name for node in declarations)!=["downgrade","upgrade"]
+                    or not all(accepts_operations(node) for node in declarations)):
                 invalid.append(name)
         return {"ready": not (snapshot["missing"] or invalid),
                 "missing": snapshot["missing"], "invalid": tuple(invalid),
