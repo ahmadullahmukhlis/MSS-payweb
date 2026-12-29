@@ -24,6 +24,8 @@ def _compile(spec):
     if isinstance(spec, Rule):
         if not callable(spec.check):
             raise TypeError('Rule check must be callable')
+        if not isinstance(spec.message,str) or not spec.message.strip() or len(spec.message)>4096:
+            raise ValueError("Invalid rule message")
         return spec
     if not isinstance(spec, str):
         raise TypeError('Expected rule name or Rule')
