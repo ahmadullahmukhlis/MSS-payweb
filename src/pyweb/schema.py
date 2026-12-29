@@ -361,7 +361,9 @@ class Schema:
         return True
 
     def drop_column_if_exists(self,table,column):
-        if not self.has_column(table,column): return False
+        table,column=identifier(table),identifier(column)
+        if table not in sa.inspect(self.op.get_bind()).get_table_names():return False
+        if not self.has_column(table,column):return False
         self.drop_column(table,column)
         return True
 
