@@ -23,7 +23,8 @@ class RecoveryCodes:
             if candidate not in codes:codes.append(candidate)
             if len(codes)==count:break
         if len(codes)!=count:raise RuntimeError("Recovery code generation failed")
-        s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
+        result=s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
+        result.close()
         s.add_all([RecoveryCode(user_id=user_id, digest=digest(code)) for code in codes])
         return codes
 
@@ -33,7 +34,9 @@ class RecoveryCodes:
             return False
         if not isinstance(code, str) or len(code) != 32 or any(c not in '0123456789abcdef' for c in code):
             return False
-        return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id, RecoveryCode.digest == digest(code))).rowcount == 1
+        result=s.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id, RecoveryCode.digest == digest(code)))
+        try:return result.rowcount==1
+        finally:result.close()
 
     @staticmethod
     def revoke_all(s,user_id,*,confirmed=False):
@@ -42,7 +45,9 @@ class RecoveryCodes:
             raise ValueError("Invalid recovery identity")
         if confirmed is not True:
             raise PermissionError("Recovery revocation requires confirmation")
-        return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id)).rowcount
+        result=s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id))
+        try:return result.rowcount
+        finally:result.close()
 
     @staticmethod
     def revoke_selected(s,user_id,codes,*,confirmed=False):
@@ -56,7 +61,9 @@ class RecoveryCodes:
             raise ValueError("Invalid recovery code")
         if len(set(codes))!=len(codes):
             raise ValueError("Duplicate recovery code")
-        return s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id,RecoveryCode.digest.in_([digest(code) for code in codes]))).rowcount
+        result=s.execute(delete(RecoveryCode).where(RecoveryCode.user_id==user_id,RecoveryCode.digest.in_([digest(code) for code in codes])))
+        try:return result.rowcount
+        finally:result.close()
 
     @staticmethod
     def counts(s,user_ids):
