@@ -473,7 +473,8 @@ class Sessions:
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid user identity")
         if isinstance(previous,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',previous):
-            session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
+            result=session.execute(delete(BrowserSession).where(BrowserSession.digest==digest(previous),BrowserSession.user_id==user_id))
+            result.close()
         raw=secrets.token_urlsafe(32); csrf=base64.urlsafe_b64encode(hmac.new(raw.encode(),b'pyweb-spa-csrf-v1',hashlib.sha256).digest()).decode().rstrip('=')
         session.add(BrowserSession(digest=digest(raw),user_id=user_id,csrf=digest(csrf),expires=int(time.time())+lifetime))
         response.set_cookie(self.cookie,raw,max_age=lifetime if remember else None,httponly=True,secure=self.secure,samesite='strict',path='/')
