@@ -727,16 +727,24 @@ class Query:
         try:return list(rows)
         finally:rows.close()
 
-    def pluck_map(self,value_column,key_column):
-        """Project two mapped columns to a dictionary, without loading models."""
+    def pluck_map(self,value_column,key_column,*,maximum=None):
+        """Project mapped columns; optionally enforce a strict result budget."""
+        if maximum is not None and (type(maximum) is not int or not 1<=maximum<=10000):
+            raise ValueError("Invalid projection budget")
         from .orm_tools import column
         value=column(self.model,value_column)
         key=column(self.model,key_column)
         stmt=self._select().with_only_columns(key,value,maintain_column_froms=True)
         result={}
+        if maximum is not None:
+            from .database_async_session import _bounded_select
+            stmt=_bounded_select(stmt,maximum)
+            if stmt._limit_clause.value==0:return {}
         rows=self.session.execute(stmt)
         try:
             for identity,selected in rows:
+                if maximum is not None and len(result)>=maximum:
+                    raise ValueError("Projection budget exceeded")
                 try:duplicate=identity in result
                 except TypeError:raise ValueError("Unhashable projection key") from None
                 if duplicate:raise ValueError("Duplicate projection key")
