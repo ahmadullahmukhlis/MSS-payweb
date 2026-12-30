@@ -110,7 +110,7 @@ class Authorization:
         return bool(set(map(_name,roles))&set(self.roles(uid)))
 
     def assign_many(self,uid,roles):
-        if type(uid) is not int or uid<1 or not isinstance(roles,(list,tuple)) or not 1<=len(roles)<=100: raise ValueError('Invalid role selection')
+        if type(uid) is not int or not 1<=uid<2**63 or not isinstance(roles,(list,tuple)) or not 1<=len(roles)<=100: raise ValueError('Invalid role selection')
         selected=tuple(map(_name,roles))
         if len(set(selected))!=len(selected): raise ValueError('Duplicate role')
         with self.db.transaction() as s:
@@ -119,10 +119,13 @@ class Authorization:
         return len(selected)
 
     def unassign_many(self,uid,roles):
-        if type(uid) is not int or uid<1 or not isinstance(roles,(list,tuple)) or not 1<=len(roles)<=100: raise ValueError('Invalid role selection')
+        if type(uid) is not int or not 1<=uid<2**63 or not isinstance(roles,(list,tuple)) or not 1<=len(roles)<=100: raise ValueError('Invalid role selection')
         selected=tuple(map(_name,roles))
         if len(set(selected))!=len(selected): raise ValueError('Duplicate role')
-        with self.db.transaction() as s: return s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(selected))).rowcount
+        with self.db.transaction() as s:
+            result=s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(selected)))
+            try:return result.rowcount
+            finally:result.close()
 
     def role_user_ids(self,role,*,after=0,limit=100):
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid page')
@@ -144,8 +147,11 @@ class Authorization:
         return tuple(p for p in dict.fromkeys(map(_name,permissions)) if p not in current) if (current:=set(self.permissions(uid))) is not None else ()
 
     def revoke_all_roles(self,uid):
-        if type(uid) is not int or uid<1: raise ValueError('Invalid user identity')
-        with self.db.transaction() as s: return s.execute(delete(UserRole).where(UserRole.user_id==uid)).rowcount
+        if type(uid) is not int or not 1<=uid<2**63: raise ValueError('Invalid user identity')
+        with self.db.transaction() as s:
+            result=s.execute(delete(UserRole).where(UserRole.user_id==uid))
+            try:return result.rowcount
+            finally:result.close()
 
     def require(self,auth,*permissions):
         if not 1<=len(permissions)<=100:raise ValueError("Permissions required (1 to 100)")
