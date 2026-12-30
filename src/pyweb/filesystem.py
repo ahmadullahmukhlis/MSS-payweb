@@ -255,16 +255,16 @@ class Storage:
         return {name:path.is_file() for name,path in zip(names,self._selected_paths(names))}
 
     def metadata_many(self,names):
-        self._selected_paths(names)
+        names=self._selected_names_for_stats(names)
         return {name:self.metadata(name) for name in names}
 
     def checksum_many(self,names):
-        self._selected_paths(names)
+        names=self._selected_names_for_stats(names)
         return {name:self.checksum(name) for name in names}
 
     def get_many(self,names,*,max_bytes):
         if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:raise ValueError("Invalid total byte budget")
-        self._selected_paths(names)
+        names=self._selected_names_for_stats(names)
         result={}
         for name in names:
             data=self.get_bounded(name,max_bytes=max_bytes)
