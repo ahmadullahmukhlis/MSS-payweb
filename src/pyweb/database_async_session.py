@@ -157,7 +157,11 @@ def async_database_lifespan(engine,*,attribute='pyweb_async_sessions'):
         setattr(app.state,attribute,factory)
         try:yield
         finally:
-            delattr(app.state,attribute);await engine.dispose()
+            try:
+                if getattr(app.state,attribute,None) is factory:
+                    delattr(app.state,attribute)
+            finally:
+                await engine.dispose()
     return lifespan
 
 
