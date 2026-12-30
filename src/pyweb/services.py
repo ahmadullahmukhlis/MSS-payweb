@@ -10,7 +10,7 @@ from .filesystem import Storage
 from .s3_storage import S3Storage
 
 class Cache:
-    def __init__(self): self._data={}; self._lock=threading.RLock()
+    def __init__(self): self._data={}; self._lock=threading.RLock(); self._loading=set()
     @observed('cache','put')
     def put(self,key,value,ttl=60):
         import math
@@ -169,7 +169,10 @@ class Cache:
         if not callable(callback) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):raise ValueError("Invalid cache loader")
         with self._lock:
             if self.has(key):return self._data[key][0]
-            value=callback()
+            if key in self._loading:raise RuntimeError("Recursive cache loader")
+            self._loading.add(key)
+            try:value=callback()
+            finally:self._loading.discard(key)
             if isawaitable(value):
                 if iscoroutine(value):value.close()
                 raise TypeError("Expected synchronous cache loader")
