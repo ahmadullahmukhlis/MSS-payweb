@@ -80,8 +80,12 @@ class Accounts:
             expected_email=expected_email.casefold()
             if len(expected_email)>254:raise ValueError("Invalid email")
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return None
+            result=s.execute(update(User).where(User.id==user_id).values(email=User.email))
+            try:locked=result.rowcount
+            finally:result.close()
+            if locked!=1:return None
             account=s.get(User,user_id)
+            if account is None:return None
             if expected_email is not None and account.email!=expected_email:return None
             state=s.get(AccountState,user_id)
             if state and state.verified:return None
