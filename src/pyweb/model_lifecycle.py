@@ -109,7 +109,13 @@ def replicate(instance, *, allowed, overrides=None):
     for name in names:
         column(type(instance), name)
     overrides = _fields(type(instance), {} if overrides is None else overrides, names)
-    values = {name: overrides[name] if name in overrides else getattr(instance,name) for name in names}
+    from sqlalchemy.orm.attributes import NO_VALUE
+    state=inspect(instance)
+    values={}
+    for name in names:
+        value=overrides[name] if name in overrides else state.attrs[name].loaded_value
+        if value is NO_VALUE:raise ValueError("Replication field is not loaded")
+        values[name]=value
     return type(instance)(**deepcopy(values))
 
 
