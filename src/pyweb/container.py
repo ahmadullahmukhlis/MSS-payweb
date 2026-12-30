@@ -35,6 +35,12 @@ class Container:
 
     def bind_if(self,key,factory,*,singleton=False,scoped=False):
         """Register a default factory only when the key is not already bound."""
+        if type(singleton) is not bool or type(scoped) is not bool:
+            raise ValueError("Expected boolean lifetime flags")
+        if singleton and scoped:
+            raise ValueError('A binding cannot be both singleton and scoped')
+        if not callable(factory):
+            raise TypeError('Factory must be callable')
         with self._lock:
             if self.bound(key):return False
             self.bind(key,factory,singleton=singleton,scoped=scoped)
