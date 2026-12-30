@@ -39,6 +39,7 @@ def predicate(value):
 def global_predicates(model, session):
     scopes = getattr(model, '__query_scopes__', ())
     if not isinstance(scopes, tuple) or len(scopes) > 16: raise ValueError('Expected tuple of query scopes')
+    if any(not callable(scope) for scope in scopes):raise TypeError("Expected callable query scopes")
     return [predicate(sync_call(scope, model, session)) for scope in scopes]
 
 
