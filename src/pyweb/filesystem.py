@@ -468,21 +468,27 @@ class Storage:
         from .orm_tools import sync_call
         if not callable(predicate) or type(limit) is not int or not 1<=limit<=1000 or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid search policy')
         result=[]
-        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
-            if i>=max_lines: raise ValueError('Line budget exceeded')
-            if sync_call(predicate,line) is True:
-                result.append((i,line))
-                if len(result)>=limit: break
-        return tuple(result)
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for i,line in enumerate(lines):
+                if i>=max_lines: raise ValueError('Line budget exceeded')
+                if sync_call(predicate,line) is True:
+                    result.append((i,line))
+                    if len(result)>=limit: break
+            return tuple(result)
+        finally:lines.close()
 
     def line_count_matching(self,name,predicate,*,max_line_bytes=65536,max_lines=100000):
         from .orm_tools import sync_call
         if not callable(predicate) or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid line policy')
         count=0
-        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
-            if i>=max_lines: raise ValueError('Line budget exceeded')
-            count+=sync_call(predicate,line) is True
-        return count
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for i,line in enumerate(lines):
+                if i>=max_lines: raise ValueError('Line budget exceeded')
+                count+=sync_call(predicate,line) is True
+            return count
+        finally:lines.close()
 
     def line_batches(self,name,size,*,max_line_bytes=65536):
         from itertools import islice
