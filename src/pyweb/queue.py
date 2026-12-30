@@ -259,7 +259,9 @@ class Queue:
         if not ids:return {}
         fields=(Job.id,Job.name,Job.state,Job.attempts,Job.available,Job.group_id,Job.chain_step)
         with self.db.transaction() as session:
-            rows={row["id"]:dict(row) for row in session.execute(select(*fields).where(Job.id.in_(ids))).mappings()}
+            result=session.execute(select(*fields).where(Job.id.in_(ids))).mappings()
+            try:rows={row["id"]:dict(row) for row in result}
+            finally:result.close()
         return {id:rows.get(id) for id in ids}
 
     def cancel(self,id):
