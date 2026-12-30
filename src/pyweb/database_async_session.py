@@ -319,6 +319,9 @@ async def async_authorized_rows(session,statement,*,actor,authorize,limit=1000):
     if actor is None or not callable(authorize):raise PermissionError("Query denied")
     decision=authorize(actor)
     if inspect.isawaitable(decision):decision=await decision
+    if inspect.iscoroutine(decision):decision.close()
+    elif inspect.isasyncgen(decision):await decision.aclose()
+    elif inspect.isgenerator(decision):decision.close()
     if decision is not True:raise PermissionError("Query denied")
     return await async_select_rows(session,statement,limit=limit)
 
