@@ -76,6 +76,8 @@ class Encryption:
         return tuple(self.encrypt(v) for v in values)
 
     def decrypt_many(self, tokens, *, ttl=None):
+        if ttl is not None and (type(ttl) is not int or ttl<0):
+            raise ValueError("Invalid encryption lifetime")
         if not isinstance(tokens,(list,tuple)) or len(tokens)>100 or any(not isinstance(t,str) or len(t)>1500000 for t in tokens):
             raise ValueError("Invalid token batch")
         return tuple(self.decrypt(t,ttl=ttl) for t in tokens)
@@ -86,6 +88,8 @@ class Encryption:
         return tuple(self.rotate(t) for t in tokens)
 
     def validate_many(self, tokens, *, ttl=None):
+        if ttl is not None and (type(ttl) is not int or ttl<0):
+            raise ValueError("Invalid encryption lifetime")
         if not isinstance(tokens,(list,tuple)) or len(tokens)>100:
             raise ValueError("Invalid token batch")
         return tuple(isinstance(t,str) and len(t)<=1500000 and self.is_valid(t,ttl=ttl) for t in tokens)
