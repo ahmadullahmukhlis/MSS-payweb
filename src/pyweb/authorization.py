@@ -241,10 +241,13 @@ class Authorization:
             user=s.scalar(select(User).where(User.id==uid).with_for_update())
             if user is None or any(s.get(Role,r) is None for r in selected):
                 raise ValueError("Unknown user or role")
-            current=set(s.scalars(select(UserRole.role).where(UserRole.user_id==uid)))
+            result=s.scalars(select(UserRole.role).where(UserRole.user_id==uid))
+            try:current=set(result)
+            finally:result.close()
             added,removed=set(selected)-current,current-set(selected)
             if removed:
-                s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(removed)))
+                result=s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(removed)))
+                result.close()
             for role in sorted(added):
                 s.add(UserRole(user_id=uid,role=role))
         return {"added":tuple(sorted(added)),"removed":tuple(sorted(removed))}
@@ -260,10 +263,13 @@ class Authorization:
             row=s.scalar(select(Role).where(Role.name==role).with_for_update())
             if row is None or any(s.get(Permission,p) is None for p in selected):
                 raise ValueError("Unknown role or permission")
-            current=set(s.scalars(select(RoleGrant.permission).where(RoleGrant.role==role)))
+            result=s.scalars(select(RoleGrant.permission).where(RoleGrant.role==role))
+            try:current=set(result)
+            finally:result.close()
             added,removed=set(selected)-current,current-set(selected)
             if removed:
-                s.execute(delete(RoleGrant).where(RoleGrant.role==role,RoleGrant.permission.in_(removed)))
+                result=s.execute(delete(RoleGrant).where(RoleGrant.role==role,RoleGrant.permission.in_(removed)))
+                result.close()
             for permission in sorted(added):
                 s.add(RoleGrant(role=role,permission=permission))
         return {"added":tuple(sorted(added)),"removed":tuple(sorted(removed))}
