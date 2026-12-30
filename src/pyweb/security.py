@@ -207,6 +207,7 @@ class Signer:
         except (ValueError,TypeError,UnicodeError,RecursionError): raise ValueError('Invalid or expired signature') from None
 
     def sign_many(self,values,*,ttl=300):
+        if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
         if not isinstance(values,(tuple,list)) or len(values)>100: raise ValueError('Invalid signing batch')
         return tuple(self.sign(value,ttl=ttl) for value in values)
 
@@ -215,6 +216,7 @@ class Signer:
         return tuple(self.verify(token) for token in tokens)
 
     def sign_many_for(self,purpose,values,*,ttl=300):
+        if type(ttl) is not int or not 1<=ttl<=365*86400:raise ValueError("Invalid signing lifetime")
         if not isinstance(values,(tuple,list)) or not 1<=len(values)<=100: raise ValueError('Invalid signing batch')
         return tuple(self.sign_for(purpose,value,ttl=ttl) for value in values)
 
