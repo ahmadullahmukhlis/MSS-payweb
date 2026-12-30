@@ -147,6 +147,7 @@ def upsert(session,model,rows,*,update_fields):
     mapper=inspect(model);table=mapper.local_table
     if mapper.persist_selectable is not table:raise ValueError('Expected a single-table model')
     if not isinstance(rows,(list,tuple)) or not 1<=len(rows)<=500 or any(not isinstance(r,dict) for r in rows):raise ValueError('Expected 1 to 500 rows')
+    rows=tuple(dict(row) for row in rows)
     from itertools import islice
     from collections.abc import Mapping
     if isinstance(update_fields,(str,bytes,Mapping)):raise ValueError("Expected update field selection")
@@ -174,7 +175,9 @@ def upsert(session,model,rows,*,update_fields):
     stmt=insert(table).values(list(rows))
     if dialect in ('mysql','mariadb'):stmt=stmt.on_duplicate_key_update(**{k:stmt.inserted[k] for k in updates})
     else:stmt=stmt.on_conflict_do_update(index_elements=list(table.primary_key),set_={k:stmt.excluded[k] for k in updates})
-    session.execute(stmt);session.expire_all()
+    result=session.execute(stmt)
+    result.close()
+    session.expire_all()
     return len(rows)
 
 
