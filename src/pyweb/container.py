@@ -327,9 +327,19 @@ class Container:
 
     async def call_async(self, callback, *, arguments=None):
         """Invoke a dependency-injected callback and await asynchronous results."""
-        from inspect import isawaitable
+        from inspect import isawaitable,iscoroutine,isgenerator,isasyncgen
         result = callback(**self._callback_arguments(callback, arguments=arguments))
-        return await result if isawaitable(result) else result
+        if isawaitable(result):result=await result
+        if isawaitable(result):
+            if iscoroutine(result):result.close()
+            raise TypeError("Expected completed async callback")
+        if isgenerator(result):
+            result.close()
+            raise TypeError("Expected completed async callback")
+        if isasyncgen(result):
+            await result.aclose()
+            raise TypeError("Expected completed async callback")
+        return result
 
     async def call_async_in_scope(self, callback, *, arguments=None):
         """Keep scoped dependencies alive until asynchronous invocation finishes."""
