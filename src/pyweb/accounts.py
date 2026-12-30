@@ -96,12 +96,18 @@ class Accounts:
         owner=select(AccountAction.user_id).where(AccountAction.digest==key,AccountAction.purpose==purpose,
                                                     AccountAction.expires>int(time.time())).scalar_subquery()
         # Credential changes and action consumption follow the same owner-first lock order.
-        if s.execute(update(User).where(User.id==owner).values(email=User.email).execution_options(synchronize_session=False)).rowcount!=1:
+        result=s.execute(update(User).where(User.id==owner).values(email=User.email).execution_options(synchronize_session=False))
+        try:locked=result.rowcount
+        finally:result.close()
+        if locked!=1:
             raise ValueError('Invalid or expired action')
         row=s.get(AccountAction,key,populate_existing=True)
         if not row or row.purpose!=purpose or row.expires<=time.time(): raise ValueError('Invalid or expired action')
         user_id=row.user_id
-        if s.execute(delete(AccountAction).where(AccountAction.digest==row.digest,AccountAction.purpose==purpose,AccountAction.expires>int(time.time()))).rowcount!=1: raise ValueError('Action already used')
+        result=s.execute(delete(AccountAction).where(AccountAction.digest==row.digest,AccountAction.purpose==purpose,AccountAction.expires>int(time.time())))
+        try:removed=result.rowcount
+        finally:result.close()
+        if removed!=1:raise ValueError('Action already used')
         return user_id
     def verify_email(self,raw):
         with self.db.transaction() as s: self.state(s,self.consume(s,raw,'verify-email')).verified=1
