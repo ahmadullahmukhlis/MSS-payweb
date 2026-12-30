@@ -746,7 +746,8 @@ class Events:
     def dispatch_many(self,items):
         if not isinstance(items,(tuple,list)) or not 1<=len(items)<=100: raise ValueError('Invalid event batch')
         if any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],str) or not item[0].strip() for item in items): raise ValueError('Invalid event item')
-        return [self.dispatch(event,payload) for event,payload in items]
+        prepared=tuple((event,payload) for event,payload in items)
+        return [self.dispatch(event,payload) for event,payload in prepared]
 
     def dispatch_settled(self,event,payload=None):
         from .orm_tools import sync_call
