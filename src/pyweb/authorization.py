@@ -144,7 +144,12 @@ class Authorization:
         with self.db.transaction() as s: return s.scalar(select(func.count(UserRole.user_id.distinct())).join(RoleGrant,RoleGrant.role==UserRole.role).where(RoleGrant.permission==_name(permission)))
 
     def missing_permissions(self,uid,*permissions):
-        return tuple(p for p in dict.fromkeys(map(_name,permissions)) if p not in current) if (current:=set(self.permissions(uid))) is not None else ()
+        if type(uid) is not int or not 1<=uid<2**63:raise ValueError("Invalid user identity")
+        if len(permissions)>100:raise ValueError("Invalid permission selection")
+        selected=tuple(dict.fromkeys(map(_name,permissions)))
+        if not selected:return ()
+        current=set(self.permissions(uid))
+        return tuple(p for p in selected if p not in current)
 
     def revoke_all_roles(self,uid):
         if type(uid) is not int or not 1<=uid<2**63: raise ValueError('Invalid user identity')
@@ -282,6 +287,7 @@ class Authorization:
         selected=tuple(map(_name,permissions))
         if len(set(selected))!=len(selected):
             raise ValueError("Duplicate permission")
+        if not selected:return {}
         current=set(self.permissions(uid))
         return {p:p in current for p in selected}
 
