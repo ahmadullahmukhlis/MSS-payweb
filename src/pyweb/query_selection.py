@@ -20,14 +20,14 @@ def unless(query, condition, callback, otherwise=None):
 
 
 def where_all(query, *expressions):
-    if not expressions:
-        raise ValueError("Expected predicates")
+    if not 1<=len(expressions)<=100:
+        raise ValueError("Expected predicates (1 to 100)")
     return query.filter(and_(*(predicate(e) for e in expressions)))
 
 
 def where_none(query, *expressions):
-    if not expressions:
-        raise ValueError("Expected predicates")
+    if not 1<=len(expressions)<=100:
+        raise ValueError("Expected predicates (1 to 100)")
     return query.filter(not_(or_(*(predicate(e) for e in expressions))))
 
 
