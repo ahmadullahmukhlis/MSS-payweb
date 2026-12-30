@@ -396,7 +396,7 @@ class Validator:
         if not isinstance(payload, Mapping):
             raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
         if key not in payload:
-            raise ValidationError({key: ["Field is required."]})
+            raise ValidationError(self._format_errors({key: ["Field is required."]}))
         try:
             return self.validate(payload[key])
         except ValidationError as exc:
@@ -411,12 +411,12 @@ class Validator:
         if not isinstance(payload, Mapping):
             raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
         if key not in payload:
-            raise ValidationError({key: ["Field is required."]})
+            raise ValidationError(self._format_errors({key: ["Field is required."]}))
         rows = payload[key]
         if not isinstance(rows, list):
-            raise ValidationError({key: ["Must be array."]})
+            raise ValidationError(self._format_errors({key: ["Must be array."]}))
         if len(rows) > maximum:
-            raise ValidationError({key: ["Array exceeds limit."]})
+            raise ValidationError(self._format_errors({key: ["Array exceeds limit."]}))
         report = self.batch_report(rows, maximum=maximum)
         if report["errors"]:
             raise ValidationError({
