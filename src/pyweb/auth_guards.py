@@ -132,8 +132,9 @@ class AuthManager:
             return user.public() if user is not None else None
         return dependency
     def guest(self,*names):
+        selected=self.require_names(*names)
         def dependency(request:Request):
-            if self.resolve(request,*names) is not None:raise HTTPException(403,"Guest access required")
+            if self.resolve(request,*selected) is not None:raise HTTPException(403,"Guest access required")
         return dependency
 
     def catalog(self):
@@ -255,7 +256,7 @@ def default_guards(auth):
     return AuthManager().register("api",TokenGuard(auth.db)).register("web",SessionGuard(auth.sessions))
 
 def principal_field_policy(fields):
-    if not isinstance(fields,(tuple,list)) or len(fields)>64 or len(set(fields))!=len(fields) or any(not isinstance(k,str) or not k or k=="id" for k in fields):raise ValueError("Invalid principal fields")
+    if not isinstance(fields,(tuple,list)) or len(fields)>64 or any(not isinstance(k,str) or not k or k=="id" for k in fields) or len(set(fields))!=len(fields):raise ValueError("Invalid principal fields")
     return tuple(fields)
 
 def principal_project(principal,fields):
