@@ -33,8 +33,10 @@ def lock_group(session, group):
 
 def settle_locked(session, group):
     """Caller owns the group write lock. Read current rows, not an old snapshot."""
-    rows = list(session.scalars(select(Job).where(Job.group_id == group).order_by(Job.id)
-                                .with_for_update().execution_options(populate_existing=True)))
+    result=session.scalars(select(Job).where(Job.group_id == group).order_by(Job.id)
+                                .with_for_update().execution_options(populate_existing=True))
+    try:rows=list(result)
+    finally:result.close()
     states = [row.state for row in rows if row.chain_step is None or row.chain_step >= 0]
     if not states:
         return 0
@@ -85,7 +87,9 @@ def reconcile(db, limit=100, *, group=None):
     selection=select(callback.group_id).where(callback.state == WAITING,callback.group_id.is_not(None),ready)
     if group is not None:selection=selection.where(callback.group_id==group)
     with db.transaction() as session:
-        groups=list(session.scalars(selection.distinct().order_by(callback.group_id).limit(limit)))
+        result=session.scalars(selection.distinct().order_by(callback.group_id).limit(limit))
+        try:groups=list(result)
+        finally:result.close()
     promoted = 0
     for group in groups:
         with db.transaction() as session:
@@ -96,6 +100,8 @@ def reconcile(db, limit=100, *, group=None):
 
 def status(db, group):
     with db.transaction() as session:
-        rows = list(session.scalars(select(Job).where(Job.group_id == group, callbacks())))
+        result=session.scalars(select(Job).where(Job.group_id == group, callbacks()))
+        try:rows=list(result)
+        finally:result.close()
         return {event: {'job_id': row.id, 'state': row.state, 'attempts': row.attempts}
                 for row in rows for event, step in EVENTS.items() if row.chain_step == step}
