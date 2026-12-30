@@ -449,8 +449,15 @@ class Container:
             return self.resolve(key)
 
     def call_in_scope(self, callback, *, arguments=None):
+        from inspect import isgenerator,isasyncgen
         with self.scope():
-            return self.call(callback, arguments=arguments)
+            result=self.call(callback, arguments=arguments)
+            if isgenerator(result):
+                result.close()
+                raise TypeError("Expected completed scoped callback")
+            if isasyncgen(result):
+                raise TypeError("Expected completed scoped callback")
+            return result
 
     def warm_singletons(self, keys):
         keys = self._selected_keys(keys)
