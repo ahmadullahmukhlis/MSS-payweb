@@ -98,13 +98,15 @@ def chunks(query, size=100):
     stmt=query._select()
     if stmt._limit_clause is not None or stmt._offset_clause is not None or stmt._fetch_clause is not None:raise ValueError('Chunk query must not have limit or offset')
     stmt=stmt.order_by(None)
-    high=query.session.scalar(select(func.max(pk)).select_from(query.model).where(pk.in_(stmt.with_only_columns(pk))))
+    high=query.session.scalar(select(func.max(pk)).select_from(query.model).where(pk.in_(stmt.with_only_columns(pk,maintain_column_froms=True))))
     if high is None:return
     last=None
     while True:
         page=stmt.where(pk<=high)
         if last is not None:page=page.where(pk>last)
-        keys=list(query.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk.asc()).limit(size)))
+        key_result=query.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk.asc()).limit(size))
+        try:keys=list(key_result)
+        finally:key_result.close()
         if not keys:return
         result=query.session.scalars(stmt.where(pk.in_(keys)).order_by(pk.asc()))
         try:rows=list(result.unique())
