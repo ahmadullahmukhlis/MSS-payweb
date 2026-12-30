@@ -318,7 +318,7 @@ def principal_private_response(principal,fields):
 
 def principal_async_policy_dependency(manager,fields,authorize,*names):
     """Resolve a principal off the event loop and await authorization."""
-    from inspect import isawaitable,iscoroutinefunction
+    from inspect import isawaitable,iscoroutinefunction,iscoroutine,isgenerator,isasyncgen
     from starlette.concurrency import run_in_threadpool
     if not callable(authorize):raise TypeError("Expected policy")
     resolve=manager.require_principal(*names)
@@ -330,6 +330,9 @@ def principal_async_policy_dependency(manager,fields,authorize,*names):
         else:
             decision=await run_in_threadpool(authorize,principal,request)
             if isawaitable(decision):decision=await decision
+        if iscoroutine(decision):decision.close()
+        elif isasyncgen(decision):await decision.aclose()
+        elif isgenerator(decision):decision.close()
         if decision is not True:
             raise HTTPException(403,"Forbidden",headers={"Cache-Control":"no-store"})
         return principal_project(principal,fields)
