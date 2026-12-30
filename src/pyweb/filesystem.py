@@ -361,6 +361,9 @@ class Storage:
         self.path(name).unlink(missing_ok=True)
 
     def put_lines(self,name,lines,*,max_bytes=1048576,overwrite=True):
+        if isinstance(lines,(str,bytes,bytearray,dict)):raise ValueError("Expected line iterable")
+        try:lines=iter(lines)
+        except TypeError:raise ValueError("Expected line iterable") from None
         def chunks():
             for line in lines:
                 if not isinstance(line,str) or '\n' in line or '\r' in line: raise ValueError('Expected one text line')
@@ -387,6 +390,9 @@ class Storage:
 
     def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True):
         from .json_serialization import dumps
+        if isinstance(records,(str,bytes,bytearray,dict)):raise ValueError("Expected record iterable")
+        try:records=iter(records)
+        except TypeError:raise ValueError("Expected record iterable") from None
         return self.put_lines(name,(dumps(record) for record in records),max_bytes=max_bytes,overwrite=overwrite)
 
     def get_json_lines(self,name,*,max_records=1000,max_bytes=1048576):
