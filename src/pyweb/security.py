@@ -232,6 +232,8 @@ class Signer:
 
     def verify_field(self,purpose,token,key,expected):
         from .json_serialization import json_equal
+        if not isinstance(key,str) or not key:
+            raise ValueError("Invalid signed field selector")
         value=self.verify_for(purpose,token)
         if not isinstance(value,dict) or key not in value or not json_equal(value[key],expected): raise ValueError('Unexpected signed field')
         return value
