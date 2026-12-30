@@ -319,7 +319,10 @@ class Container:
         params=signature(callback).parameters
         if set(supplied)-set(params): raise ValueError('Unexpected arguments')
         from inspect import isroutine
-        hint_target=callback if isroutine(callback) or isinstance(callback,type) else callback.__call__
+        if isinstance(callback,type):
+            hint_target=callback.__init__ if callback.__init__ is not object.__init__ else callback.__new__
+        else:
+            hint_target=callback if isroutine(callback) else callback.__call__
         hints=get_type_hints(hint_target)
         kwargs={}
         for name,param in params.items():
