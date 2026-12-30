@@ -99,7 +99,9 @@ class Queue:
     def _renew(self,id,token):
         with self.db.transaction() as s:
             now=int(time.time())
-            renewed=s.execute(update(Job).where(Job.id==id,Job.state=='running',Job.lease_token==token,Job.lease_until>now).values(lease_until=now+self.lease_seconds)).rowcount==1
+            result=s.execute(update(Job).where(Job.id==id,Job.state=='running',Job.lease_token==token,Job.lease_until>now).values(lease_until=now+self.lease_seconds))
+            try:renewed=result.rowcount==1
+            finally:result.close()
         if renewed and self._supervisor is not None: self._supervisor.touch(self.worker_id)
         return renewed
     def dispatch(self,name,payload=None,delay=0,*,session=None):
@@ -543,8 +545,12 @@ class Queue:
         now=int(time.time()) if now is None else now
         if type(now) is not int or not 0<=now<2**63:
             raise ValueError("Invalid clock")
+        names=tuple(self.handlers)
+        if not names:return ()
         with self.db.transaction() as s:
-            return tuple(s.scalars(select(Job.id).where(Job.id>after,Job.state=="pending",Job.available<=now,Job.name.in_(tuple(self.handlers))).order_by(Job.id).limit(limit)))
+            result=s.scalars(select(Job.id).where(Job.id>after,Job.state=="pending",Job.available<=now,Job.name.in_(names)).order_by(Job.id).limit(limit))
+            try:return tuple(result)
+            finally:result.close()
 
     def delayed_ids(self,*,after=0,limit=100,now=None):
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500:
