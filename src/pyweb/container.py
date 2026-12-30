@@ -303,6 +303,7 @@ class Container:
         if not callable(callback): raise TypeError('Expected callable')
         supplied={} if arguments is None else arguments
         if not isinstance(supplied,Mapping) or any(not isinstance(key,str) for key in supplied): raise TypeError('Expected named arguments')
+        supplied=dict(supplied)
         params=signature(callback).parameters
         if set(supplied)-set(params): raise ValueError('Unexpected arguments')
         hints=get_type_hints(callback)
@@ -350,7 +351,8 @@ class Container:
         if not isinstance(cls,type): raise TypeError('Expected class')
         from collections.abc import Mapping
         supplied={} if arguments is None else arguments
-        if not isinstance(supplied,Mapping): raise TypeError('Expected named arguments')
+        if not isinstance(supplied,Mapping) or any(not isinstance(key,str) for key in supplied): raise TypeError('Expected named arguments')
+        supplied=dict(supplied)
         params=signature(cls).parameters
         if set(supplied)-set(params): raise ValueError('Unexpected constructor arguments')
         hints=get_type_hints(cls.__init__)
