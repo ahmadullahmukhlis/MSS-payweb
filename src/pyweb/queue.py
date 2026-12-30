@@ -522,10 +522,15 @@ class Queue:
     def state_counts_for(self,names):
         if not isinstance(names,(tuple,list)) or len(names)>100 or any(not isinstance(n,str) or not n or len(n)>200 for n in names) or len(set(names))!=len(names):
             raise ValueError("Invalid handler selection")
+        names=tuple(names)
         result={n:{} for n in names}
+        if not names:return result
         with self.db.transaction() as s:
-            for name,state,count in s.execute(select(Job.name,Job.state,func.count()).where(Job.name.in_(names)).group_by(Job.name,Job.state)):
-                result[name][state]=count
+            rows=s.execute(select(Job.name,Job.state,func.count()).where(Job.name.in_(names)).group_by(Job.name,Job.state))
+            try:
+                for name,state,count in rows:
+                    result[name][state]=count
+            finally:rows.close()
         return result
 
     def ready_ids(self,*,after=0,limit=100,now=None):
