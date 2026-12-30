@@ -161,6 +161,10 @@ class Accounts:
     def enable_mfa(self,user_id,secret,code,*,confirm_pending=None):
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid account")
+        if confirm_pending is not None:
+            from inspect import iscoroutinefunction,isasyncgenfunction,isgeneratorfunction
+            if not callable(confirm_pending) or iscoroutinefunction(confirm_pending) or isasyncgenfunction(confirm_pending) or isgeneratorfunction(confirm_pending):
+                raise TypeError("Expected synchronous enrollment confirmation")
         if not self.encryption: raise RuntimeError('Configure encryption first')
         step=self.matching_step(secret,code)
         if step is None: raise ValueError('Invalid TOTP')
