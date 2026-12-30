@@ -342,7 +342,10 @@ class RequestInput:
         if type(maximum) is not int or not 0 <= maximum <= 1048576:
             raise ValueError("Invalid byte budget")
         value = self.strict_string(key)
-        if len(value.encode("utf-8")) > maximum:
+        if len(value)>maximum:raise ValueError("Input exceeds byte budget")
+        try:encoded=value.encode("utf-8")
+        except UnicodeEncodeError:raise ValueError("Expected valid UTF-8 input") from None
+        if len(encoded)>maximum:
             raise ValueError("Input exceeds byte budget")
         return value
 
