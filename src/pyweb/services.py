@@ -147,7 +147,7 @@ class Cache:
     def replace(self,key,value,*,ttl=None):
         """Replace only a live value, preserving expiry unless TTL is explicit."""
         import math
-        if ttl is not None and (type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000):
+        if ttl is not None and (type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl)):
             raise ValueError("Invalid TTL")
         with self._lock:
             now=time.monotonic()
