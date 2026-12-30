@@ -318,7 +318,9 @@ class Container:
         supplied=dict(supplied)
         params=signature(callback).parameters
         if set(supplied)-set(params): raise ValueError('Unexpected arguments')
-        hints=get_type_hints(callback)
+        from inspect import isroutine
+        hint_target=callback if isroutine(callback) or isinstance(callback,type) else callback.__call__
+        hints=get_type_hints(hint_target)
         kwargs={}
         for name,param in params.items():
             if param.kind==Parameter.POSITIONAL_ONLY: raise TypeError('Positional-only injection is unsupported')
