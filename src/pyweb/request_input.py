@@ -561,19 +561,21 @@ class RequestInput:
         return RequestInput(self.only(*selected)), self.without_fields(*selected)
 
 
-    def json_pointer(self, pointer):
-        """Resolve RFC 6901 pointers, distinguishing missing values from null."""
+    @staticmethod
+    def _pointer_parts(pointer):
         import re
         if not isinstance(pointer, str) or len(pointer) > 4096 or (
                 pointer and not pointer.startswith("/")) or re.search(r"~(?![01])", pointer):
             raise ValueError("Invalid JSON Pointer")
-        value = self._values
-        if not pointer:
-            return deepcopy(value)
-        parts = pointer[1:].split("/")
-        if len(parts) > 128:
-            raise ValueError("JSON Pointer depth exceeded")
-        for part in parts:
+        parts=pointer[1:].split("/") if pointer else []
+        if len(parts)>128:raise ValueError("JSON Pointer depth exceeded")
+        return parts
+
+    def json_pointer(self, pointer):
+        """Resolve RFC 6901 pointers, distinguishing missing values from null."""
+        import re
+        value=self._values
+        for part in self._pointer_parts(pointer):
             token = part.replace("~1", "/").replace("~0", "~")
             if isinstance(value, dict) and token in value:
                 value = value[token]
@@ -601,6 +603,8 @@ class RequestInput:
         if not isinstance(pointers, (list, tuple)) or len(pointers)>maximum or any(
                 not isinstance(p,str) for p in pointers) or len(set(pointers)) != len(pointers):
             raise ValueError("Invalid pointer selection")
+        pointers=tuple(pointers)
+        for pointer in pointers:self._pointer_parts(pointer)
         return {pointer:self.json_pointer(pointer) for pointer in pointers}
 
 
