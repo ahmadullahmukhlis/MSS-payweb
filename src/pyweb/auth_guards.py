@@ -118,9 +118,10 @@ class AuthManager:
         return None if principal is None else principal.public()
 
     def resolve(self,request,*names):
+        from .orm_tools import sync_call
         selected=self.require_names(*names)
         for name in selected:
-            principal=self.guards[name].resolve(request)
+            principal=sync_call(self.guards[name].resolve,request)
             if principal is not None:
                 if not isinstance(principal,Principal):raise TypeError("Invalid guard identity")
                 return principal
