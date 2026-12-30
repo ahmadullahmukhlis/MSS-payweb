@@ -571,7 +571,10 @@ def cross_field_order(left,right,*,strict=False):
     return cross_field_rule([left,right],ordered,"Invalid order")
 
 def cross_field_distinct(fields):
-    return cross_field_rule(fields,lambda v:all(a!=b for i,a in enumerate(v.values()) for b in list(v.values())[i+1:]),"Values must be distinct")
+    from itertools import combinations
+    def distinct(values):
+        return all(a!=b for a,b in combinations(values.values(),2))
+    return cross_field_rule(fields,distinct,"Values must be distinct")
 
 def cross_field_sum_limit(fields,maximum):
     def finite(value):
@@ -592,6 +595,7 @@ def cross_field_report(validator,data,rules):
     return {"valid":True,"errors":{}}
 
 def cross_field_callback(validator,rules):
+    if not isinstance(validator,Validator):raise TypeError("Expected Validator")
     rules=cross_field_rules(rules)
     return lambda data:cross_field_validate(validator,data,rules)
 
