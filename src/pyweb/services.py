@@ -918,13 +918,15 @@ class Gate:
         """Authorize only when every explicitly selected ability is granted."""
         if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
             raise ValueError("Invalid ability selection")
-        return all(self.allows(ability,user,*args) for ability in abilities)
+        selected=tuple(abilities)
+        return all(self.allows(ability,user,*args) for ability in selected)
 
     def allows_any(self,abilities,user,*args):
         """Authorize when at least one explicitly selected ability is granted."""
         if not isinstance(abilities,(list,tuple)) or not abilities or len(abilities)>100 or any(not isinstance(a,str) or not a for a in abilities):
             raise ValueError("Invalid ability selection")
-        return any(self.allows(ability,user,*args) for ability in abilities)
+        selected=tuple(abilities)
+        return any(self.allows(ability,user,*args) for ability in selected)
 
     def authorize(self,ability,user,*args):
         if not self.allows(ability,user,*args): raise HTTPException(403,'Forbidden')
