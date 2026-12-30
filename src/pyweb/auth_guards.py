@@ -33,14 +33,15 @@ class TokenGuard:
     def resolve(self,request):
         headers=request.headers.getlist("authorization")
         if not headers:return None
-        if len(headers)!=1:raise HTTPException(401,"Invalid bearer credentials")
+        challenge={"WWW-Authenticate":"Bearer","Cache-Control":"no-store"}
+        if len(headers)!=1:raise HTTPException(401,"Invalid bearer credentials",headers=challenge)
         match=re.fullmatch(r"Bearer ([A-Za-z0-9_-]{43})",headers[0],re.I)
-        if not match:raise HTTPException(401,"Invalid bearer credentials",headers={"WWW-Authenticate":"Bearer"})
+        if not match:raise HTTPException(401,"Invalid bearer credentials",headers=challenge)
         with self.db.transaction() as session:
             token=session.get(Token,digest(match[1]))
-            if not token or token.expires<=time.time():raise HTTPException(401,"Invalid or expired token",headers={"WWW-Authenticate":"Bearer"})
+            if not token or token.expires<=time.time():raise HTTPException(401,"Invalid or expired token",headers=challenge)
             principal=self.provider.retrieve(session,token.user_id)
-            if principal is None:raise HTTPException(401,"Invalid identity")
+            if principal is None:raise HTTPException(401,"Invalid identity",headers=challenge)
             return principal
 
 class SessionGuard:
