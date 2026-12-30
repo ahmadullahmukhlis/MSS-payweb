@@ -175,11 +175,14 @@ class AuthManager:
 
     def require_attribute(self,attribute,expected,*names):
         if not isinstance(attribute,str) or not attribute or attribute=='id': raise ValueError('Invalid principal attribute')
+        from copy import deepcopy
+        from .json_serialization import json_equal
+        policy=deepcopy(expected)
         required=self.require_principal(*names)
         def dependency(request:Request):
             principal=required(request)
             value=principal.attributes.get(attribute)
-            if attribute not in principal.attributes or type(value) is not type(expected) or value!=expected: raise HTTPException(403,'Forbidden')
+            if attribute not in principal.attributes or not json_equal(value,policy): raise HTTPException(403,'Forbidden')
             return principal
         return dependency
 
