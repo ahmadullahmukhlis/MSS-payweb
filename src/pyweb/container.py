@@ -239,6 +239,7 @@ class Container:
         """Resolve a bounded explicit selection in one container context."""
         if not isinstance(keys,(tuple,list)) or len(keys)>100:
             raise ValueError("Expected up to 100 dependency keys")
+        keys=tuple(keys)
         with self._lock:
             if len(set(keys))!=len(keys):raise ValueError("Duplicate dependency keys")
             for key in keys:
