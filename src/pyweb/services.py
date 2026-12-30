@@ -1272,6 +1272,14 @@ class RateLimiter:
 
 class Scheduler:
     def __init__(self): self.jobs=[]
+
+    @staticmethod
+    def _valid_clock(value):
+        import math
+        if type(value) not in (int,float) or value<0:return False
+        try:return math.isfinite(value)
+        except OverflowError:return False
+
     def every(self,seconds,callback):
         import math
         if type(seconds) not in (int,float) or not 0<seconds<=31536000 or not math.isfinite(seconds) or not callable(callback):
@@ -1280,7 +1288,7 @@ class Scheduler:
     def tick(self,now=None):
         import math
         now=time.monotonic() if now is None else now
-        if type(now) not in (int,float) or not math.isfinite(now) or now<0:
+        if not self._valid_clock(now):
             raise ValueError("Invalid clock")
         # Callbacks may register or remove jobs. New jobs belong to the next tick.
         for job in tuple(self.jobs):
@@ -1327,7 +1335,7 @@ class Scheduler:
 
     def defer(self,callback,until):
         import math
-        if type(until) not in (int,float) or not math.isfinite(until) or until<0: raise ValueError('Invalid due time')
+        if not self._valid_clock(until): raise ValueError('Invalid due time')
         count=0
         for job in self.jobs:
             if job[1] is callback: job[2]=until; count+=1
@@ -1360,7 +1368,7 @@ class Scheduler:
     def schedule_after(self, seconds, callback, *, now=None):
         import math
         now = time.monotonic() if now is None else now
-        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+        if not self._valid_clock(now):
             raise ValueError("Invalid clock")
         self.every(seconds, callback)
         self.jobs[-1][2] = now + seconds
@@ -1368,19 +1376,19 @@ class Scheduler:
 
     def delay_until(self, callback, *, now, seconds):
         import math
-        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in (now, seconds)):
+        if any(not self._valid_clock(v) for v in (now, seconds)):
             raise ValueError("Invalid delay")
         return self.defer(callback, now + seconds)
 
     def due_callbacks(self, now):
         import math
-        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+        if not self._valid_clock(now):
             raise ValueError("Invalid clock")
         return tuple(job[1] for job in self.jobs if job[2] <= now)
 
     def seconds_until_next(self, now):
         import math
-        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+        if not self._valid_clock(now):
             raise ValueError("Invalid clock")
         due = self.next_due()
         return None if due is None else max(0, due - now)
@@ -1388,7 +1396,7 @@ class Scheduler:
     def tick_bounded(self, *, now=None, maximum=100):
         import math
         now = time.monotonic() if now is None else now
-        if type(now) not in (int, float) or not math.isfinite(now) or now < 0 or type(maximum) is not int or not 1 <= maximum <= 10000:
+        if not self._valid_clock(now) or type(maximum) is not int or not 1 <= maximum <= 10000:
             raise ValueError("Invalid execution budget")
         executed = 0
         for job in tuple(self.jobs):
