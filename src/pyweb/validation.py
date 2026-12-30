@@ -368,7 +368,7 @@ class Validator:
         from itertools import islice
         if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
             raise ValueError("Invalid batch")
-        try: items = tuple(islice(iter(rows), maximum + 1))
+        try: items = tuple(dict(row) if isinstance(row,Mapping) else row for row in islice(iter(rows),maximum+1))
         except TypeError: raise ValueError("Invalid batch") from None
         if len(items) > maximum:
             raise ValueError("Batch exceeds limit")
@@ -378,7 +378,7 @@ class Validator:
         from itertools import islice
         if type(maximum) is not int or not 1 <= maximum <= 1000 or isinstance(rows, (str, bytes, Mapping)):
             raise ValueError("Invalid batch")
-        try: items = tuple(islice(iter(rows), maximum + 1))
+        try: items = tuple(dict(row) if isinstance(row,Mapping) else row for row in islice(iter(rows),maximum+1))
         except TypeError: raise ValueError("Invalid batch") from None
         if len(items) > maximum:
             raise ValueError("Batch exceeds limit")
@@ -601,7 +601,7 @@ def cross_field_batch(validator,rows,rules,*,maximum=100):
     if not isinstance(validator,Validator) or isinstance(rows,(str,bytes,Mapping)):
         raise ValueError("Invalid batch")
     rules=cross_field_rules(rules)
-    try:rows=tuple(islice(iter(rows),maximum+1))
+    try:rows=tuple(dict(row) if isinstance(row,Mapping) else row for row in islice(iter(rows),maximum+1))
     except TypeError:raise ValueError("Invalid batch") from None
     if len(rows)>maximum:raise ValueError("Batch too large")
     return tuple(cross_field_validate(validator,r,rules) for r in rows)
@@ -612,7 +612,7 @@ def cross_field_batch_report(validator, rows, rules, *, maximum=100):
     if not isinstance(validator,Validator) or type(maximum) is not int or not 1<=maximum<=1000 or isinstance(rows,(str,bytes,Mapping)):
         raise ValueError("Invalid batch")
     rules=cross_field_rules(rules)
-    try:items=tuple(islice(iter(rows),maximum+1))
+    try:items=tuple(dict(row) if isinstance(row,Mapping) else row for row in islice(iter(rows),maximum+1))
     except TypeError:raise ValueError("Invalid batch") from None
     if len(items)>maximum:
         raise ValueError("Batch too large")
