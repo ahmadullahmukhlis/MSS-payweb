@@ -305,8 +305,10 @@ class Schema:
         return self.has_table(table) and set(selected)<=set(self.columns(table))
 
     def column_type(self,table,column):
-        column=identifier(column)
-        for c in sa.inspect(self.op.get_bind()).get_columns(identifier(table)):
+        table,column=identifier(table),identifier(column)
+        inspector=sa.inspect(self.op.get_bind())
+        if not inspector.has_table(table):raise KeyError(column)
+        for c in inspector.get_columns(table):
             if c['name']==column: return str(c['type'])
         raise KeyError(column)
 
@@ -395,8 +397,10 @@ class Schema:
 
     def column_definition(self, table, column):
         """Return a portable reflected column description."""
-        column = identifier(column)
-        for row in sa.inspect(self.op.get_bind()).get_columns(identifier(table)):
+        table,column=identifier(table),identifier(column)
+        inspector=sa.inspect(self.op.get_bind())
+        if not inspector.has_table(table):raise KeyError(column)
+        for row in inspector.get_columns(table):
             if row['name'] == column:
                 return {'name': column, 'type': str(row['type']),
                         'nullable': bool(row['nullable']), 'default': row.get('default')}
