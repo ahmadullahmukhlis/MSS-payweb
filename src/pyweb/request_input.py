@@ -383,7 +383,10 @@ class RequestInput:
         values = self.required_array(key, maximum=maximum)
         if any(not isinstance(value, str) or len(value) != 36 for value in values):
             raise ValueError("Expected canonical UUID strings")
-        result = [UUID(value) for value in values]
+        try:
+            result = [UUID(value) for value in values]
+        except ValueError:
+            raise ValueError("Expected canonical UUID strings") from None
         if any(str(parsed) != value.lower() for parsed, value in zip(result, values)):
             raise ValueError("Expected canonical UUID strings")
         return result
