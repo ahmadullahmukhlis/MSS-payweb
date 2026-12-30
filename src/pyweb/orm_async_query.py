@@ -83,7 +83,9 @@ class AsyncQuery:
 
     async def all(self,*,maximum=1000):
         if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid row budget")
-        result=await self.session.scalars(self._cap(self._scoped(),maximum))
+        statement=self._cap(self._scoped(),maximum)
+        if statement._limit_clause.value==0:return []
+        result=await self.session.scalars(statement)
         try:
             rows=result.unique().all()
             if len(rows)>maximum:raise ValueError("Row budget exceeded")
