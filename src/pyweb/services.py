@@ -1312,14 +1312,14 @@ class Scheduler:
         return min((job[2] for job in self.jobs),default=None)
 
     def due_count(self,now):
-        return sum(job[2]<=now for job in self.jobs)
+        return len(self.due_callbacks(now))
 
     def inventory(self):
         return tuple({'interval':job[0],'next_due':job[2]} for job in self.jobs)
 
     def reschedule(self,callback,seconds):
         import math
-        if type(seconds) not in (int,float) or not math.isfinite(seconds) or not 0<seconds<=31536000: raise ValueError('Invalid interval')
+        if type(seconds) not in (int,float) or not 0<seconds<=31536000 or not math.isfinite(seconds): raise ValueError('Invalid interval')
         count=0
         for job in self.jobs:
             if job[1] is callback: job[0]=seconds; count+=1
@@ -1349,6 +1349,9 @@ class Scheduler:
         return self.every(days * 86400, callback)
 
     def every_if_missing(self, seconds, callback):
+        import math
+        if type(seconds) not in (int,float) or not 0<seconds<=31536000 or not math.isfinite(seconds) or not callable(callback):
+            raise ValueError("Invalid schedule interval or callback")
         if self.scheduled(callback):
             return False
         self.every(seconds, callback)
