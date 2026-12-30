@@ -69,7 +69,9 @@ class RecoveryCodes:
             raise ValueError("Duplicate recovery identity")
         result=dict.fromkeys(user_ids,0)
         rows=s.execute(select(RecoveryCode.user_id,func.count()).where(RecoveryCode.user_id.in_(user_ids)).group_by(RecoveryCode.user_id))
-        for uid,count in rows:result[uid]=count
+        try:
+            for uid,count in rows:result[uid]=count
+        finally:rows.close()
         return result
 
     @staticmethod
