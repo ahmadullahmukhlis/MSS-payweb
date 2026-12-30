@@ -154,14 +154,23 @@ class AsyncQuery:
             return {"items":rows[:size],"page":number,"has_more":len(rows)>size}
         finally:result.close()
 
-    def where_in(self,name,values):
-        if not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
+    @staticmethod
+    def _membership_values(values):
+        from sqlalchemy.sql import Select
+        from sqlalchemy.sql.selectable import ScalarSelect
+        if isinstance(values,(Select,ScalarSelect)):
+            statement=values.element if isinstance(values,ScalarSelect) else values
+            if len(statement.selected_columns)!=1:raise ValueError("Expected one membership column")
+        elif not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
             raise ValueError("Invalid membership values")
+        return values
+
+    def where_in(self,name,values):
+        values=self._membership_values(values)
         return self.where(column(self.model,name).in_(values))
 
     def where_not_in(self,name,values):
-        if not isinstance(values,(tuple,list)) or len(values)>1000 or any(v is None for v in values):
-            raise ValueError("Invalid membership values")
+        values=self._membership_values(values)
         return self.where(column(self.model,name).not_in(values))
 
     def where_null(self,name):
