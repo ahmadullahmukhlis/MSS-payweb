@@ -94,8 +94,12 @@ class Cache:
 
     def get_many(self,keys,default=None):
         """Return selected cache values using one expiry snapshot."""
-        if not isinstance(keys,(tuple,list)) or len(keys)>500 or len(set(keys))!=len(keys):
+        if not isinstance(keys,(tuple,list)) or len(keys)>500:
             raise ValueError("Invalid cache key selection")
+        keys=tuple(keys)
+        try:unique=len(set(keys))
+        except TypeError:raise ValueError("Invalid cache key selection") from None
+        if unique!=len(keys):raise ValueError("Invalid cache key selection")
         with self._lock:
             now=time.monotonic()
             result={}
