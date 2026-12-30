@@ -251,7 +251,7 @@ class Signer:
         return tuple(self.is_valid(token,purpose=purpose) for token in tokens)
 
     def verify_allowed_fields(self,purpose,token,fields):
-        if not isinstance(fields,(tuple,list)) or not fields or any(not isinstance(k,str) for k in fields) or len(set(fields))!=len(fields): raise ValueError('Invalid fields')
+        if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields): raise ValueError('Invalid fields')
         value=self.verify_object(purpose,token)
         if not value.keys()<=set(fields): raise ValueError('Unexpected signed fields')
         return value
@@ -267,7 +267,7 @@ class Signer:
         if not isinstance(audience,str) or not 1<=len(audience)<=256:
             raise ValueError("Invalid audience")
         value=self.verify_object(purpose,token)
-        if set(value)!={"audience","claims"} or value["audience"]!=audience or not isinstance(value["claims"],dict) or len(value["claims"])>100:
+        if set(value)!={"audience","claims"} or value["audience"]!=audience or not isinstance(value["claims"],dict) or len(value["claims"])>100 or any(not k for k in value["claims"]):
             raise ValueError("Invalid signed claims")
         return value["claims"]
 
