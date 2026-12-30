@@ -161,7 +161,7 @@ class Cache:
     def remember(self,key,callback,ttl=60):
         """Compute a missing entry under the local cache lock."""
         import math
-        from inspect import isawaitable,iscoroutine
+        from inspect import isawaitable,iscoroutine,isgenerator,isasyncgen
         if not callable(callback) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):raise ValueError("Invalid cache loader")
         with self._lock:
             if self.has(key):return self._data[key][0]
@@ -169,6 +169,11 @@ class Cache:
             if isawaitable(value):
                 if iscoroutine(value):value.close()
                 raise TypeError("Expected synchronous cache loader")
+            if isgenerator(value):
+                value.close()
+                raise TypeError("Expected completed cache loader")
+            if isasyncgen(value):
+                raise TypeError("Expected completed cache loader")
             self.put(key,value,ttl)
             return value
 
