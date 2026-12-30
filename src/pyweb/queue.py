@@ -128,7 +128,13 @@ class Queue:
         if any(name is not None and (not isinstance(name,str) or name not in self.handlers) for name in handlers.values()):
             raise ValueError('Unknown group callback job')
         items=[];total_bytes=0
-        for name,payload in jobs:
+        if isinstance(jobs,(str,bytes,dict)):raise ValueError("Invalid job group")
+        try:inventory=iter(jobs)
+        except TypeError:raise ValueError("Invalid job group") from None
+        for item in inventory:
+            if len(items)>=1000:raise ValueError('At most 1000 jobs per group')
+            if not isinstance(item,(tuple,list)) or len(item)!=2:raise ValueError("Invalid group job")
+            name,payload=item
             if not isinstance(name,str) or name not in self.handlers: raise ValueError('Unknown job')
             try:
                 raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
@@ -137,7 +143,6 @@ class Queue:
             total_bytes+=size
             if size>1048576 or total_bytes>16777216:raise ValueError('Group payload budget exceeded')
             items.append((name,raw))
-            if len(items)>1000: raise ValueError('At most 1000 jobs per group')
         if not items: raise ValueError('Empty job group')
         group=secrets.token_hex(16)
         def insert(s):
