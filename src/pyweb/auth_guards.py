@@ -29,7 +29,8 @@ class Guard(Protocol):
 
 class TokenGuard:
     def __init__(self,db,provider=None):
-        self.db=db;self.provider=provider or DatabaseUserProvider()
+        self.db=db;self.provider=DatabaseUserProvider() if provider is None else provider
+        if not callable(getattr(self.provider,"retrieve",None)):raise TypeError("Invalid user provider")
     def resolve(self,request):
         headers=request.headers.getlist("authorization")
         if not headers:return None
@@ -40,19 +41,24 @@ class TokenGuard:
         with self.db.transaction() as session:
             token=session.get(Token,digest(match[1]))
             if not token or token.expires<=time.time():raise HTTPException(401,"Invalid or expired token",headers=challenge)
-            principal=self.provider.retrieve(session,token.user_id)
+            from .orm_tools import sync_call
+            principal=sync_call(self.provider.retrieve,session,token.user_id)
+            if principal is not None and not isinstance(principal,Principal):raise TypeError("Invalid provider principal")
             if principal is None:raise HTTPException(401,"Invalid identity",headers=challenge)
             return principal
 
 class SessionGuard:
     def __init__(self,sessions,provider=None):
-        self.sessions=sessions;self.provider=provider or DatabaseUserProvider()
+        self.sessions=sessions;self.provider=DatabaseUserProvider() if provider is None else provider
+        if not callable(getattr(self.provider,"retrieve",None)):raise TypeError("Invalid user provider")
     def resolve(self,request):
         if self.sessions.cookie not in request.cookies:return None
         # Existing session service enforces expiry and CSRF on unsafe methods.
         identity=self.sessions.current(request)
         with self.sessions.db.transaction() as session:
-            principal=self.provider.retrieve(session,identity)
+            from .orm_tools import sync_call
+            principal=sync_call(self.provider.retrieve,session,identity)
+            if principal is not None and not isinstance(principal,Principal):raise TypeError("Invalid provider principal")
             if principal is None:raise HTTPException(401,"Invalid identity")
             return principal
 
