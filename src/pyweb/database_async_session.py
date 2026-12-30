@@ -242,9 +242,12 @@ def _index_projection_keys(statement):
     from sqlalchemy.sql.elements import Label
     # SQLAlchemy disambiguates selected_columns.keys() even for duplicate
     # explicit labels, but the returned row mapping still has ambiguous keys.
-    explicit=[column.name for column in statement.selected_columns if isinstance(column,Label)]
-    if len(explicit)!=len(set(explicit)):
-        raise ValueError("Ambiguous projected column labels")
+    seen=set()
+    for projected_key,column in zip(statement.selected_columns.keys(),statement.selected_columns,strict=True):
+        if isinstance(column,Label) and column.name in seen:
+            raise ValueError("Ambiguous projected column labels")
+        seen.add(projected_key)
+        if isinstance(column,Label):seen.add(column.name)
     return set(statement.selected_columns.keys())
 
 
