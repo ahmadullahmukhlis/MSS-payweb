@@ -275,6 +275,7 @@ def principal_project(principal,fields):
     return {"id":principal.id,**{k:principal.attributes[k] for k in principal_field_policy(fields) if k in principal.attributes}}
 
 def principal_required_fields(principal,fields):
+    fields=principal_field_policy(fields)
     row=principal_project(principal,fields)
     if not set(fields)<=row.keys():raise HTTPException(403,"Identity attributes unavailable")
     return row
