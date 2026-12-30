@@ -1107,8 +1107,17 @@ class RateLimiter:
             q.extend([now]*count)
             return True
 
+    @staticmethod
+    def _batch_keys(keys):
+        if not isinstance(keys,(list,tuple)) or len(keys)>500:raise ValueError('Invalid key selection')
+        keys=tuple(keys)
+        try:unique=len(set(keys))
+        except TypeError:raise ValueError('Invalid key selection') from None
+        if unique!=len(keys):raise ValueError('Invalid key selection')
+        return keys
+
     def clear_many(self,keys):
-        if not isinstance(keys,(list,tuple)) or len(keys)>500 or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        keys=self._batch_keys(keys)
         with self.lock: return sum(self.hits.pop(k,None) is not None for k in keys)
 
     def prune(self,*,limit=500):
@@ -1126,7 +1135,7 @@ class RateLimiter:
             return sum(bool(q) and q[-1]>now-self.seconds for q in self.hits.values())
 
     def remaining_many(self,keys):
-        if not isinstance(keys,(tuple,list)) or len(keys)>500 or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
+        keys=self._batch_keys(keys)
         with self.lock:
             now=time.monotonic()
             active=sum(bool(q) and q[-1]>now-self.seconds for q in self.hits.values())
