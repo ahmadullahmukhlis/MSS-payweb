@@ -16,7 +16,7 @@ def _allowed_fields(allowed):
     if isinstance(allowed,(str,bytes,Mapping)):raise ValueError("Invalid allowed fields")
     try:fields=tuple(islice(iter(allowed),101))
     except TypeError:raise ValueError("Invalid allowed fields") from None
-    if len(fields)>100 or any(not isinstance(k,str) for k in fields):raise ValueError("Invalid allowed fields")
+    if len(fields)>100 or any(not isinstance(k,str) or not k for k in fields):raise ValueError("Invalid allowed fields")
     return frozenset(fields)
 
 
@@ -103,7 +103,7 @@ def replicate(instance, *, allowed, overrides=None):
     if isinstance(allowed,(str,bytes,Mapping)):raise ValueError("Invalid replication fields")
     try:names=tuple(islice(iter(allowed),101))
     except TypeError:raise ValueError("Invalid replication fields") from None
-    if len(names)>100 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid replication fields")
+    if len(names)>100 or any(not isinstance(name,str) or not name for name in names) or len(set(names))!=len(names):raise ValueError("Invalid replication fields")
     if protected.intersection(names):
         raise ValueError("Cannot copy identity or lifecycle fields")
     for name in names:
