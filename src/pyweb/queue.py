@@ -585,8 +585,9 @@ class Queue:
         started=time.monotonic()
         try:
             data=json.loads(payload)
-            if name in self.context_handlers: self.handlers[name](data,JobContext(id,attempts,self,token))
-            else: self.handlers[name](data)
+            from .orm_tools import sync_call
+            if name in self.context_handlers: sync_call(self.handlers[name],data,JobContext(id,attempts,self,token))
+            else: sync_call(self.handlers[name],data)
         except Exception as exc:
             values=dict(state='failed' if attempts>=self.max_attempts else 'pending',available=int(time.time())+min(60,2**min(attempts,6)),error=type(exc).__name__)
         else: values=dict(state='done',error=None)
