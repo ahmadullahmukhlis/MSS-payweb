@@ -78,7 +78,7 @@ class Queue:
         return True
 
     def missing_handlers(self,names):
-        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(n,str) or not n for n in names): raise ValueError('Invalid handler selection')
+        if not isinstance(names,(list,tuple)) or len(names)>500 or any(not isinstance(n,str) or not n.strip() or len(n)>200 or any(ord(c)<32 or ord(c)==127 for c in n) for n in names): raise ValueError('Invalid handler selection')
         return tuple(dict.fromkeys(n for n in names if not self.registered(n)))
 
     def unregister_many(self,names):
@@ -422,9 +422,13 @@ class Queue:
         now = int(time.time()) if now is None else now
         if type(now) is not int or not 0 <= now < 2**63:
             raise ValueError("Invalid clock")
-        stmt = select(Job.name).where(Job.state == "pending", Job.available <= now, Job.name.in_(tuple(self.handlers))).distinct().order_by(Job.name)
+        names=tuple(self.handlers)
+        if not names:return ()
+        stmt = select(Job.name).where(Job.state == "pending", Job.available <= now, Job.name.in_(names)).distinct().order_by(Job.name)
         with self.db.transaction() as session:
-            return tuple(session.scalars(stmt))
+            rows=session.scalars(stmt)
+            try:return tuple(rows)
+            finally:rows.close()
 
     def oldest_pending_available(self, *, registered_only=True):
         if type(registered_only) is not bool:
