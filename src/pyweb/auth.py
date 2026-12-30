@@ -5,7 +5,7 @@ from sqlalchemy import String,Integer,ForeignKey,select,delete,update
 from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from .database import Model
 from .security import Sessions
 from .accounts import Accounts, AccountState, AccountAction
@@ -31,6 +31,13 @@ class Credentials(BaseModel):
     password:str=Field(min_length=12,max_length=256)
     otp:str|None=Field(default=None,max_length=6)
     recovery_code:str|None=Field(default=None,max_length=32)
+
+    @field_validator("email")
+    @classmethod
+    def validate_normalized_email(cls,value):
+        if len(value.casefold())>254:
+            raise ValueError("Normalized email exceeds maximum length")
+        return value
 
 class SessionCredentials(Credentials):
     remember:bool=Field(default=False,strict=True)
