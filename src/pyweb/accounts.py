@@ -47,9 +47,13 @@ class Accounts:
         if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid account")
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
-                raise ValueError("Unknown account")
-            _,raw=self._issue_locked(s,s.get(User,user_id),purpose,ttl)
+            result=s.execute(update(User).where(User.id==user_id).values(email=User.email))
+            try:locked=result.rowcount
+            finally:result.close()
+            if locked!=1:raise ValueError("Unknown account")
+            account=s.get(User,user_id)
+            if account is None:raise ValueError("Unknown account")
+            _,raw=self._issue_locked(s,account,purpose,ttl)
         return raw
     def _issue_locked(self,s,account,purpose,ttl):
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
@@ -65,7 +69,10 @@ class Accounts:
         email=email.casefold()
         if len(email)>254:raise ValueError("Invalid email")
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.email==email).values(email=User.email)).rowcount!=1:return None
+            result=s.execute(update(User).where(User.email==email).values(email=User.email))
+            try:locked=result.rowcount
+            finally:result.close()
+            if locked!=1:return None
             account=s.scalar(select(User).where(User.email==email))
             if account is None:return None
             return self._issue_locked(s,account,"reset-password",ttl)
