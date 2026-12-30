@@ -97,11 +97,11 @@ class Authorization:
         return _name(role) in self.roles(uid)
 
     def has_all_roles(self,uid,*roles):
-        if not roles: raise ValueError('Roles required')
+        if not 1<=len(roles)<=100: raise ValueError('Roles required (1 to 100)')
         return set(map(_name,roles))<=set(self.roles(uid))
 
     def has_any_role(self,uid,*roles):
-        if not roles: raise ValueError('Roles required')
+        if not 1<=len(roles)<=100: raise ValueError('Roles required (1 to 100)')
         return bool(set(map(_name,roles))&set(self.roles(uid)))
 
     def assign_many(self,uid,roles):
@@ -120,8 +120,12 @@ class Authorization:
         with self.db.transaction() as s: return s.execute(delete(UserRole).where(UserRole.user_id==uid,UserRole.role.in_(selected))).rowcount
 
     def role_user_ids(self,role,*,after=0,limit=100):
-        if type(after) is not int or after<0 or type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid page')
-        with self.db.transaction() as s: return tuple(s.scalars(select(UserRole.user_id).where(UserRole.role==_name(role),UserRole.user_id>after).order_by(UserRole.user_id).limit(limit)))
+        if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid page')
+        role=_name(role)
+        with self.db.transaction() as s:
+            result=s.scalars(select(UserRole.user_id).where(UserRole.role==role,UserRole.user_id>after).order_by(UserRole.user_id).limit(limit))
+            try:return tuple(result)
+            finally:result.close()
 
     def role_user_count(self,role):
         from sqlalchemy import func
