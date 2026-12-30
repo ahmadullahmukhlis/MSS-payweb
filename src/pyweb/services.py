@@ -1609,7 +1609,7 @@ class Mailer:
         return message
 
     def with_cc(self, message, addresses):
-        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a.strip() or any(ord(c)<32 or ord(c)==127 for c in a) for a in addresses):
             raise ValueError("Invalid CC")
         value = ", ".join(addresses)
         if "Cc" in message:
@@ -1619,7 +1619,7 @@ class Mailer:
         return message
 
     def with_bcc(self, message, addresses):
-        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a for a in addresses):
+        if not isinstance(message, EmailMessage) or not isinstance(addresses, (tuple, list)) or not 1 <= len(addresses) <= 100 or any(not isinstance(a, str) or not a.strip() or any(ord(c)<32 or ord(c)==127 for c in a) for a in addresses):
             raise ValueError("Invalid BCC")
         value = ", ".join(addresses)
         if "Bcc" in message:
