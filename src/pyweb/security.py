@@ -679,8 +679,11 @@ class Sessions:
         self._user_selection([user_id])
         if not isinstance(tokens,(tuple,list)) or len(tokens)>100 or any(not isinstance(t,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",t) for t in tokens) or len(set(tokens))!=len(tokens):
             raise ValueError("Invalid token selection")
+        if not tokens:return 0
         with self.db.transaction() as s:
-            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_([digest(t) for t in tokens]))).rowcount
+            result=s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_([digest(t) for t in tokens])))
+            try:return result.rowcount
+            finally:result.close()
 
     def active_token(self,user_id,token):
         remaining=self.remaining(user_id,token)
@@ -692,8 +695,13 @@ class Sessions:
             raise ValueError("Invalid prune limit")
         now=int(time.time())
         with self.db.transaction() as s:
-            ids=list(s.scalars(select(BrowserSession.digest).where(BrowserSession.user_id==user_id,BrowserSession.expires<=now).order_by(BrowserSession.digest).limit(limit+1)))
-            removed=s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_(ids[:limit]),BrowserSession.expires<=now)).rowcount
+            result=s.scalars(select(BrowserSession.digest).where(BrowserSession.user_id==user_id,BrowserSession.expires<=now).order_by(BrowserSession.digest).limit(limit+1))
+            try:ids=list(result)
+            finally:result.close()
+            if not ids:return {"removed":0,"more":False}
+            result=s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.digest.in_(ids[:limit]),BrowserSession.expires<=now))
+            try:removed=result.rowcount
+            finally:result.close()
         return {"removed":removed,"more":len(ids)>limit}
 
     def revoke_expiring(self,user_id,seconds):
