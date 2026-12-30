@@ -41,13 +41,18 @@ class Authorization:
             raise ValueError('Invalid user identity')
         with self.db.transaction() as s:return list(s.scalars(select(UserRole.role).where(UserRole.user_id==uid).order_by(UserRole.role)))
     def permissions(self,uid):
-        with self.db.transaction() as s:return list(s.scalars(select(RoleGrant.permission).join(UserRole,UserRole.role==RoleGrant.role).where(UserRole.user_id==uid).distinct().order_by(RoleGrant.permission)))
+        if type(uid) is not int or not 1<=uid<2**63:
+            raise ValueError('Invalid user identity')
+        with self.db.transaction() as s:
+            result=s.scalars(select(RoleGrant.permission).join(UserRole,UserRole.role==RoleGrant.role).where(UserRole.user_id==uid).distinct().order_by(RoleGrant.permission))
+            try:return list(result)
+            finally:result.close()
     def allows(self,uid,permission):return _name(permission) in self.permissions(uid)
     def allows_all(self,uid,*permissions):
-        if not permissions:raise ValueError("Permissions required")
+        if not 1<=len(permissions)<=100:raise ValueError("Permissions required (1 to 100)")
         return set(map(_name,permissions)).issubset(self.permissions(uid))
     def allows_any(self,uid,*permissions):
-        if not permissions:raise ValueError("Permissions required")
+        if not 1<=len(permissions)<=100:raise ValueError("Permissions required (1 to 100)")
         return bool(set(map(_name,permissions)).intersection(self.permissions(uid)))
     def role_exists(self,name):
         with self.db.transaction() as s: return s.get(Role,_name(name)) is not None
@@ -139,7 +144,7 @@ class Authorization:
         with self.db.transaction() as s: return s.execute(delete(UserRole).where(UserRole.user_id==uid)).rowcount
 
     def require(self,auth,*permissions):
-        if not permissions:raise ValueError("Permissions required")
+        if not 1<=len(permissions)<=100:raise ValueError("Permissions required (1 to 100)")
         required=tuple(map(_name,permissions))
         def dependency(user=Depends(auth.current_user)):
             if not self.allows_all(user["id"],*required):raise HTTPException(403,"Forbidden")
