@@ -782,13 +782,14 @@ class Events:
 
     def subscribe(self, event, listener):
         from contextlib import contextmanager
+        from inspect import iscoroutinefunction,isasyncgenfunction
         @contextmanager
         def registered():
+            if not callable(listener) or iscoroutinefunction(listener) or isasyncgenfunction(listener):
+                raise TypeError("Expected synchronous listener")
             def wrapper(payload):
                 from .orm_tools import sync_call
                 return sync_call(listener, payload)
-            if not callable(listener):
-                raise TypeError("Expected listener")
             self.listen(event, wrapper)
             try:
                 yield wrapper
