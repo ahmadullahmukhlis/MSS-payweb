@@ -64,10 +64,12 @@ class RequestInput:
         return value
 
     def has_all(self,*keys):
+        if len(keys)>1000:raise ValueError("Invalid field group")
         for key in keys:self._validate_key(key)
         return all(k in self._values for k in keys)
 
     def has_any(self,*keys):
+        if len(keys)>1000:raise ValueError("Invalid field group")
         for key in keys:self._validate_key(key)
         return any(k in self._values for k in keys)
 
@@ -258,10 +260,12 @@ class RequestInput:
         return tuple(key for key in keys if not self.has(key))
 
     def filled_all(self, *keys):
+        if len(keys)>1000:raise ValueError("Invalid field group")
         for key in keys:self._validate_key(key)
         return all(self.filled(key) for key in keys)
 
     def filled_any(self, *keys):
+        if len(keys)>1000:raise ValueError("Invalid field group")
         for key in keys:self._validate_key(key)
         return any(self.filled(key) for key in keys)
 
