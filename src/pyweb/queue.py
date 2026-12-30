@@ -465,8 +465,11 @@ class Queue:
             name,payload,delay=item
             if not self.registered(name) or type(delay) is not int or not 0<=delay<=365*86400:
                 raise ValueError("Invalid job specification")
-            raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
-            size=len(raw.encode("utf-8"))
+            try:
+                raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+                size=len(raw.encode("utf-8"))
+            except (TypeError,ValueError,RecursionError) as exc:
+                raise ValueError("Invalid job payload") from exc
             total+=size
             if size>1048576 or total>16777216:
                 raise ValueError("Job batch exceeds byte budget")
