@@ -254,8 +254,9 @@ class Signer:
 
     def verify_allowed_fields(self,purpose,token,fields):
         if not isinstance(fields,(tuple,list)) or not 1<=len(fields)<=100 or any(not isinstance(k,str) or not k for k in fields) or len(set(fields))!=len(fields): raise ValueError('Invalid fields')
+        allowed=frozenset(fields)
         value=self.verify_object(purpose,token)
-        if not value.keys()<=set(fields): raise ValueError('Unexpected signed fields')
+        if not value.keys()<=allowed: raise ValueError('Unexpected signed fields')
         return value
 
 
@@ -307,6 +308,7 @@ class Signer:
         return value
 
     def verify_exact_fields(self, purpose, token, fields):
+        if isinstance(fields,(list,tuple)):fields=tuple(fields)
         value=self.verify_required_fields(purpose,token,fields)
         if set(value)!=set(fields):
             raise ValueError("Unexpected signed fields")
