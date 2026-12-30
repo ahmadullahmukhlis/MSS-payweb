@@ -63,6 +63,7 @@ class Accounts:
         if not isinstance(email,str) or not 3<=len(email)<=254:raise ValueError("Invalid email")
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
         email=email.casefold()
+        if len(email)>254:raise ValueError("Invalid email")
         with self.db.transaction() as s:
             if s.execute(update(User).where(User.email==email).values(email=User.email)).rowcount!=1:return None
             account=s.scalar(select(User).where(User.email==email))
@@ -73,11 +74,15 @@ class Accounts:
         from .auth import User
         if type(user_id) is not int or not 1<=user_id<2**63:raise ValueError("Invalid account")
         if type(ttl) is not int or not 1<=ttl<=86400:raise ValueError("Invalid action lifetime")
-        if expected_email is not None and not isinstance(expected_email,str):raise ValueError("Invalid email")
+        if expected_email is not None:
+            if not isinstance(expected_email,str) or not 3<=len(expected_email)<=254:
+                raise ValueError("Invalid email")
+            expected_email=expected_email.casefold()
+            if len(expected_email)>254:raise ValueError("Invalid email")
         with self.db.transaction() as s:
             if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return None
             account=s.get(User,user_id)
-            if expected_email is not None and account.email!=expected_email.casefold():return None
+            if expected_email is not None and account.email!=expected_email:return None
             state=s.get(AccountState,user_id)
             if state and state.verified:return None
             return self._issue_locked(s,account,"verify-email",ttl)
