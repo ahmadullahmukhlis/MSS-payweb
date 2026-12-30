@@ -322,6 +322,7 @@ class Signer:
         from collections.abc import Mapping
         if type(exact) is not bool or not isinstance(types,Mapping) or not 1<=len(types)<=100 or any(t not in (str,int,float,bool,list,dict,type(None)) for t in types.values()):
             raise ValueError("Invalid field type contract")
+        types=dict(types)
         value=self.verify_required_fields(purpose,token,list(types))
         if exact and set(value)!=set(types):
             raise ValueError("Unexpected signed fields")
@@ -334,6 +335,8 @@ class Signer:
         from .json_serialization import json_equal
         if not isinstance(expected,Mapping) or not 1<=len(expected)<=100:
             raise ValueError("Invalid expected fields")
+        from copy import deepcopy
+        expected=deepcopy(dict(expected))
         value=self.verify_required_fields(purpose,token,list(expected))
         if any(not json_equal(value[k],v) for k,v in expected.items()):
             raise ValueError("Unexpected signed value")
