@@ -574,12 +574,15 @@ class Queue:
         if not names:return False
         eligible=and_(Job.name.in_(names),or_(and_(Job.state=='pending',Job.available<=now),and_(Job.state=='running',Job.lease_until<=now)))
         with self.db.transaction() as s:
-            s.execute(update(Job).where(eligible,Job.attempts>=self.max_attempts).values(state='failed',error='AttemptLimit',lease_until=None,lease_token=None))
+            result=s.execute(update(Job).where(eligible,Job.attempts>=self.max_attempts).values(state='failed',error='AttemptLimit',lease_until=None,lease_token=None))
+            result.close()
             job=s.scalars(select(Job).where(eligible,Job.attempts<self.max_attempts).order_by(Job.id).limit(1)).first()
             if job:
                 id,name,payload,attempts=job.id,job.name,job.payload,job.attempts+1
                 group,step=job.group_id,job.chain_step
-                changed=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token)).rowcount
+                result=s.execute(update(Job).where(Job.id==id,eligible,Job.attempts<self.max_attempts).values(state='running',attempts=Job.attempts+1,lease_until=now+self.lease_seconds,lease_token=token))
+                try:changed=result.rowcount
+                finally:result.close()
             else: changed=0
         if not changed: return bool(reconcile(self.db))
         started=time.monotonic()
@@ -592,7 +595,9 @@ class Queue:
             values=dict(state='failed' if attempts>=self.max_attempts else 'pending',available=int(time.time())+min(60,2**min(attempts,6)),error=type(exc).__name__)
         else: values=dict(state='done',error=None)
         with self.db.transaction() as s:
-            changed=s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None)).rowcount
+            result=s.execute(update(Job).where(Job.id==id,Job.lease_token==token,Job.state=='running',Job.lease_until>int(time.time())).values(**values,lease_token=None,lease_until=None))
+            try:changed=result.rowcount
+            finally:result.close()
             if changed and self.history_enabled:
                 from .queue_history import record
                 record(s,self.worker_id,'retried' if values['state']=='pending' else values['state'],started)
