@@ -473,21 +473,26 @@ class RedisCache:
         self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),ex=ttl)
     @observed('cache','get',also_redis=True)
     def get(self,key,default=None):
+        self._selection([key])
         raw=self.client.get(self.prefix+key); return json.loads(raw) if raw is not None else default
     def add(self,key,value,ttl=60):
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        self._selection([key])
         return bool(self.client.set(self.prefix+key,json.dumps(value,allow_nan=False),ex=ttl,nx=True))
 
     def pull(self,key,default=None):
+        self._selection([key])
         raw=self.client.getdel(self.prefix+key)
         return default if raw is None else json.loads(raw)
 
     def has(self,key):
         """Check key existence without decoding its stored value."""
+        self._selection([key])
         return bool(self.client.exists(self.prefix+key))
 
     def ttl(self,key):
         """Return remaining seconds, None if absent, or infinity if persistent."""
+        self._selection([key])
         value=self.client.pttl(self.prefix+key)
         if value==-2:return None
         if value==-1:return float("inf")
@@ -496,6 +501,7 @@ class RedisCache:
     def touch(self,key,ttl=60):
         """Renew a live Redis key without reading or replacing its value."""
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
+        self._selection([key])
         return bool(self.client.expire(self.prefix+key,ttl))
 
     def put_many(self,values,ttl=60):
@@ -562,7 +568,9 @@ class RedisCache:
             return sum(bool(result) for result in pipe.execute())
 
     @observed('cache','forget',also_redis=True)
-    def forget(self,key): self.client.delete(self.prefix+key)
+    def forget(self,key):
+        self._selection([key])
+        self.client.delete(self.prefix+key)
 
     def add_forever(self,key,value):
         self._selection([key])
