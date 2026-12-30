@@ -420,7 +420,9 @@ class Storage:
     def read_line(self,name,index,*,max_line_bytes=65536):
         if type(index) is not int or not 0<=index<100000: raise ValueError('Invalid line index')
         from itertools import islice
-        return next(islice(self.iter_lines(name,max_line_bytes=max_line_bytes),index,index+1),None)
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:return next(islice(lines,index,index+1),None)
+        finally:lines.close()
 
     def is_empty_file(self,name):
         return self.size(name)==0
@@ -431,7 +433,9 @@ class Storage:
     def line_slice(self,name,start,stop,*,max_line_bytes=65536):
         from itertools import islice
         if type(start) is not int or type(stop) is not int or not 0<=start<=stop<=100000: raise ValueError('Invalid line slice')
-        return list(islice(self.iter_lines(name,max_line_bytes=max_line_bytes),start,stop))
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:return list(islice(lines,start,stop))
+        finally:lines.close()
 
     def line_head(self,name,count,*,max_line_bytes=65536):
         return self.line_slice(name,0,count,max_line_bytes=max_line_bytes)
@@ -448,10 +452,13 @@ class Storage:
     def find_line(self,name,predicate,*,max_line_bytes=65536,max_lines=100000):
         from .orm_tools import sync_call
         if not callable(predicate) or type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid search policy')
-        for i,line in enumerate(self.iter_lines(name,max_line_bytes=max_line_bytes)):
-            if i>=max_lines: raise ValueError('Line budget exceeded')
-            if sync_call(predicate,line) is True: return i,line
-        return None
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for i,line in enumerate(lines):
+                if i>=max_lines: raise ValueError('Line budget exceeded')
+                if sync_call(predicate,line) is True: return i,line
+            return None
+        finally:lines.close()
 
     def has_line(self,name,value,**options):
         if not isinstance(value,str): raise TypeError('Expected line')
