@@ -199,8 +199,11 @@ class Container:
 
     def _selected_keys(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>100:raise ValueError("Invalid dependency selection")
-        if len(set(keys))!=len(keys):raise ValueError("Duplicate dependency selection")
-        return tuple(keys)
+        keys=tuple(keys)
+        try:unique=len(set(keys))
+        except TypeError:raise ValueError("Invalid dependency selection") from None
+        if unique!=len(keys):raise ValueError("Duplicate dependency selection")
+        return keys
 
     def bound_any(self,keys):
         with self._lock:return any(self.bound(key) for key in self._selected_keys(keys))
@@ -241,7 +244,9 @@ class Container:
             raise ValueError("Expected up to 100 dependency keys")
         keys=tuple(keys)
         with self._lock:
-            if len(set(keys))!=len(keys):raise ValueError("Duplicate dependency keys")
+            try:unique=len(set(keys))
+            except TypeError:raise ValueError("Invalid dependency selection") from None
+            if unique!=len(keys):raise ValueError("Duplicate dependency keys")
             for key in keys:
                 if not self.bound(key):raise KeyError(key)
             return {key:self.resolve(key) for key in keys}
