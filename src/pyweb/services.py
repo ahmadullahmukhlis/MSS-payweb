@@ -1030,8 +1030,11 @@ class RateLimiter:
         import math
         if type(limit) is not int or limit < 1:
             raise ValueError("Invalid permit limit")
-        if type(seconds) not in (int,float) or not math.isfinite(seconds) or seconds <= 0:
+        if type(seconds) not in (int,float) or seconds <= 0:
             raise ValueError("Invalid rate limit window")
+        try:finite=math.isfinite(seconds)
+        except OverflowError:finite=False
+        if not finite:raise ValueError("Invalid rate limit window")
         if type(max_keys) is not int or max_keys < 1:
             raise ValueError("Invalid key capacity")
         self.limit=limit; self.seconds=seconds; self.max_keys=max_keys
