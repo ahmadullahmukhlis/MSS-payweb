@@ -230,7 +230,9 @@ class Storage:
                     yield chunk
             if not hmac.compare_digest(digest.hexdigest(),expected.lower()):
                 raise ValueError("Storage checksum mismatch")
-        return self.put_stream(destination,chunks(),max_bytes=max_bytes,overwrite=overwrite)
+        stream=chunks()
+        try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
+        finally:stream.close()
 
     def put_verified(self,name,chunks,expected,*,max_bytes,overwrite=False):
         import hashlib,hmac,re
