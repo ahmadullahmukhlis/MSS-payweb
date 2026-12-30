@@ -36,9 +36,13 @@ class Queue:
         self.history_enabled=history; self.worker_id=secrets.token_hex(16)
         if type(max_attempts) is not int or type(lease_seconds) is not int or not 1<=max_attempts<=2**31-1 or not 1<=lease_seconds<=2**31-1: raise ValueError('Invalid queue settings')
         self.db=db; self.handlers={}; self.context_handlers=set(); self.max_attempts=max_attempts; self.lease_seconds=lease_seconds
-    def register(self,name,handler,*,with_context=False):
+    @staticmethod
+    def _validate_registration(name,handler,with_context):
         if not isinstance(name,str) or not name.strip() or len(name)>200 or any(ord(c)<32 or ord(c)==127 for c in name) or not callable(handler) or type(with_context) is not bool:
             raise ValueError('Invalid job registration')
+
+    def register(self,name,handler,*,with_context=False):
+        self._validate_registration(name,handler,with_context)
         self.handlers[name]=handler
         if with_context: self.context_handlers.add(name)
         else: self.context_handlers.discard(name)
@@ -68,6 +72,7 @@ class Queue:
         return tuple(name for name in self.handlers if name not in self.context_handlers)
 
     def register_if_missing(self,name,handler,*,with_context=False):
+        self._validate_registration(name,handler,with_context)
         if self.registered(name): return False
         self.register(name,handler,with_context=with_context)
         return True
