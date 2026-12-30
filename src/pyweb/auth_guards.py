@@ -74,6 +74,8 @@ class CallbackGuard:
 
 class AuthManager:
     def __init__(self,default="api"):
+        if not isinstance(default,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",default):
+            raise ValueError("Invalid default guard")
         self.default=default;self.guards={}
     def register(self,name,guard):
         if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name) or name in self.guards:raise ValueError("Invalid or duplicate guard")
@@ -95,6 +97,9 @@ class AuthManager:
         return self
 
     def register_if_missing(self,name,guard):
+        if not isinstance(name,str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name):
+            raise ValueError("Invalid or duplicate guard")
+        if not callable(getattr(guard,"resolve",None)):raise TypeError("Invalid guard")
         if self.has(name): return False
         self.register(name,guard)
         return True
