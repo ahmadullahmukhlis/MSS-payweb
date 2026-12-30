@@ -5,12 +5,18 @@ from .orm_tools import column
 
 
 def where_not_in(query, name, values):
-    if not isinstance(values,(list,tuple)) or len(values)>1000 or any(value is None for value in values):
+    from sqlalchemy.sql import Select
+    from sqlalchemy.sql.selectable import ScalarSelect
+    if isinstance(values,(Select,ScalarSelect)):
+        statement=values.element if isinstance(values,ScalarSelect) else values
+        if len(statement.selected_columns)!=1:raise ValueError("Expected one membership column")
+    elif not isinstance(values,(list,tuple)) or len(values)>1000 or any(value is None for value in values):
         raise ValueError("Invalid membership values")
     return query.filter(column(query.model, name).not_in(values))
 
 
 def where_not_between(query, name, lower, upper):
+    if lower is None or upper is None:raise ValueError("Invalid range")
     return query.filter(not_(column(query.model, name).between(lower, upper)))
 
 
