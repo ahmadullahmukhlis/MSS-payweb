@@ -1644,6 +1644,7 @@ class Mailer:
             raise ValueError("Invalid message serialization")
         copy = deepcopy(message)
         del copy["Bcc"]
+        del copy["Resent-Bcc"]
         raw = copy.as_bytes(policy=SMTP)
         if len(raw) > maximum_bytes:
             raise ValueError("Message exceeds byte budget")
