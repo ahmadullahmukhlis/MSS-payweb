@@ -42,6 +42,12 @@ jobs:
           number = int(os.environ["GITHUB_RUN_ID"]) * 10000 + int(os.environ["GITHUB_RUN_ATTEMPT"])
           version = f"{base}.dev{number}"
           path.write_text(re.sub(r'^version\s*=\s*"[^"]+"', f'version = "{version}"', text, count=1, flags=re.M))
+          runtime = Path("src/pyweb/__init__.py")
+          module = runtime.read_text()
+          updated, count = re.subn(r'^__version__\s*=\s*"[^"]+"', f'__version__ = "{version}"', module, count=1, flags=re.M)
+          if count != 1:
+              raise RuntimeError("Missing runtime version assignment")
+          runtime.write_text(updated)
           print(f"Publishing development version {version}")
           PY
 
@@ -50,6 +56,12 @@ jobs:
 
       - name: Validate distributions
         run: uvx --python 3.11 twine check dist/*
+
+      - name: Verify installed package version and fresh starters
+        run: |
+          uv venv --python 3.11 /tmp/pyweb-release
+          uv pip install --python /tmp/pyweb-release/bin/python dist/*.whl
+          /tmp/pyweb-release/bin/python -I scripts/beta_starter_smoke.py
 
       - name: Upload distributions
         uses: actions/upload-artifact@v4
