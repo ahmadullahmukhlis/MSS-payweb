@@ -201,7 +201,8 @@ class Validator:
                 continue
             for rule in rules:
                 outcome=rule.check(value,data)
-                from inspect import isawaitable,iscoroutine
+                from inspect import isawaitable,iscoroutine,isgenerator
+                if isgenerator(outcome):outcome.close()
                 if isawaitable(outcome):
                     if iscoroutine(outcome):outcome.close()
                     raise TypeError("Validation callbacks must be synchronous")
