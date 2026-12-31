@@ -427,6 +427,12 @@ class BrowserSession(Model):
     csrf:Mapped[str]=mapped_column(String(64))
     expires:Mapped[int]=mapped_column(Integer,index=True)
 
+def _session_mutation_count(session, statement):
+    result=session.execute(statement)
+    try:return result.rowcount
+    finally:result.close()
+
+
 class Sessions:
     def __init__(self,db,*,secure=True,ttl=3600,cookie='pyweb_session',remember_ttl=30*86400):
         if type(secure) is not bool or type(ttl) is not int or not 1<=ttl<=365*86400:
@@ -525,7 +531,9 @@ class Sessions:
     def revoke(self,request,response):
         raw=self.request_token(request)
         if isinstance(raw,str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):
-            with self.db.transaction() as s: s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
+            with self.db.transaction() as s:
+                result=s.execute(delete(BrowserSession).where(BrowserSession.digest==digest(raw)))
+                result.close()
         response.delete_cookie(self.cookie,path='/',secure=self.secure,httponly=True,samesite='strict')
         response.headers['Cache-Control']='no-store'
     def revoke_user(self,user_id,*,except_token=None):
@@ -539,7 +547,7 @@ class Sessions:
                 raise ValueError("Invalid preserved session token")
             conditions.append(BrowserSession.digest!=digest(except_token))
         with self.db.transaction() as s:
-            return s.execute(delete(BrowserSession).where(*conditions)).rowcount
+            return _session_mutation_count(s, delete(BrowserSession).where(*conditions))
 
     def active_count(self,user_id):
         """Count unexpired sessions for a trusted account identity."""
@@ -598,12 +606,12 @@ class Sessions:
         """Trusted administrator only; revoke selected accounts' sessions."""
         ids=self._user_selection(user_ids)
         if not ids:return 0
-        with self.db.transaction() as s:return s.execute(delete(BrowserSession).where(BrowserSession.user_id.in_(ids))).rowcount
+        with self.db.transaction() as s:return _session_mutation_count(s, delete(BrowserSession).where(BrowserSession.user_id.in_(ids)))
 
     def prune_users(self,user_ids):
         ids=self._user_selection(user_ids)
         if not ids:return 0
-        with self.db.transaction() as s:return s.execute(delete(BrowserSession).where(BrowserSession.user_id.in_(ids),BrowserSession.expires<=int(time.time()))).rowcount
+        with self.db.transaction() as s:return _session_mutation_count(s, delete(BrowserSession).where(BrowserSession.user_id.in_(ids),BrowserSession.expires<=int(time.time())))
 
     def has_active(self,user_id):
         return self.active_count(user_id)>0
@@ -620,8 +628,8 @@ class Sessions:
             ids=list(s.scalars(select(BrowserSession.digest).where(BrowserSession.expires<=cutoff)
                 .order_by(BrowserSession.digest).limit(limit+1)))
             if not ids:return {"removed":0,"more":False}
-            removed=s.execute(delete(BrowserSession).where(BrowserSession.digest.in_(ids[:limit]),
-                BrowserSession.expires<=cutoff)).rowcount
+            removed=_session_mutation_count(s, delete(BrowserSession).where(BrowserSession.digest.in_(ids[:limit]),
+                BrowserSession.expires<=cutoff))
             return {"removed":removed,"more":len(ids)>limit}
 
     def prune_user(self,user_id):
@@ -629,11 +637,11 @@ class Sessions:
         if type(user_id) is not int or not 1<=user_id<2**63:
             raise ValueError("Invalid user identity")
         with self.db.transaction() as s:
-            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,
-                BrowserSession.expires<=int(time.time()))).rowcount
+            return _session_mutation_count(s, delete(BrowserSession).where(BrowserSession.user_id==user_id,
+                BrowserSession.expires<=int(time.time())))
 
     def prune(self):
-        with self.db.transaction() as s: return s.execute(delete(BrowserSession).where(BrowserSession.expires<=int(time.time()))).rowcount
+        with self.db.transaction() as s: return _session_mutation_count(s, delete(BrowserSession).where(BrowserSession.expires<=int(time.time())))
 
 
     def total_count(self,user_id):
@@ -714,4 +722,4 @@ class Sessions:
             raise ValueError("Invalid expiry window")
         now=int(time.time())
         with self.db.transaction() as s:
-            return s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires>now,BrowserSession.expires<=now+seconds)).rowcount
+            return _session_mutation_count(s, delete(BrowserSession).where(BrowserSession.user_id==user_id,BrowserSession.expires>now,BrowserSession.expires<=now+seconds))
