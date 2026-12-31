@@ -7,6 +7,27 @@ from .upgrade_lock import serialize_apply
 from .upgrade_space import check_upgrade_space
 from .upgrade_atomic import atomic_write
 import hashlib
+
+def _managed_non_angular(target):
+    """Identify generated Next/Nuxt apps using their package and workspace entrypoint."""
+    package=target/"package.json"
+    if package.is_symlink():raise ValueError("Refusing symlinked frontend package")
+    if not package.is_file():return False
+    data=json.loads(package.read_text(encoding="utf-8"))
+    if not isinstance(data,dict):raise ValueError("Invalid frontend package")
+    for name,dependency,relative in (
+        ("pyweb-next","next","app/layout.tsx"),
+        ("pyweb-nuxt","nuxt","app/app.vue"),
+    ):
+        if data.get("name")!=name:continue
+        dependencies=data.get("dependencies")
+        if not isinstance(dependencies,dict) or dependency not in dependencies:return False
+        entry=target/relative
+        if entry.is_symlink() or entry.parent.is_symlink():
+            raise ValueError("Refusing symlinked frontend source")
+        return entry.is_file() and "/mss-workspace.js" in entry.read_text(encoding="utf-8")
+    return False
+
 from .upgrade_backups import create_backup, complete_backup, retention_policy, apply_upgrade_retention, record_upgrade_changes
 from shutil import copy2
 from .template_loader import template_files
@@ -50,7 +71,7 @@ def update_frontend(root, *, apply=False, missing_only=False, estimate_space=Fal
                 app = updated
             if "await import(/* @vite-ignore */ workspaceUrl);" in app and "const workspaceUrl='/mss-workspace.js';" in app:
                 angular_updates["src/index.html"] = (index_path, html.replace(legacy, "", 1).encode("utf-8"))
-    if not (public / "mss-workspace.js").is_file() and not managed_angular:
+    if not (public / "mss-workspace.js").is_file() and not managed_angular and not _managed_non_angular(target):
         raise ValueError("Legacy frontend: regenerate it once with the current starter")
     files = template_files("frontends", "shared-ui")
     logo = base64.b64decode(files.pop("mss-reference-logo.b64"), validate=False)
@@ -162,6 +183,10 @@ def prepare_frontend_start(root):
     if target.is_symlink() or angular.is_symlink() or (target / "src").is_symlink() or index.is_symlink():
         raise ValueError("Refusing symlinked frontend startup paths")
     if not angular.is_file() or not index.is_file():
+        if _managed_non_angular(target):
+            try:return update_frontend(root,apply=True,missing_only=True)
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                raise ValueError("Frontend workspace repair failed; run pyweb frontend:update --apply") from exc
         return {"changed": [], "backup": None}
     app = target / "src/app.ts"
     if app.is_symlink():
