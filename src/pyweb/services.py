@@ -256,6 +256,7 @@ class Cache:
 
     def forget_prefix(self,prefix,*,limit=500):
         if not isinstance(prefix,str) or not prefix: raise ValueError('Expected nonempty prefix')
+        if type(limit) is not int or limit<1:raise ValueError('Invalid key limit')
         with self._lock: return self.forget_many(list(self.active_keys(prefix=prefix,limit=min(limit,500))))
 
     def add_many(self,values,ttl=60):
