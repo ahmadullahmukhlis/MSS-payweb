@@ -30,12 +30,12 @@ def test_bulk_restore_is_scoped_and_rollback_safe():
                 ])
             async with factory() as session:
                 transaction = await session.begin()
-                query = BetaRestoreRecord.async_query(session).where("group", "selected")
+                query = BetaRestoreRecord.async_query(session).where_equal(group="selected")
                 assert await query.bulk_restore() == 1
                 assert await query.count() == 2
                 await transaction.rollback()
             async with factory.begin() as session:
-                query = BetaRestoreRecord.async_query(session).where("group", "selected")
+                query = BetaRestoreRecord.async_query(session).where_equal(group="selected")
                 assert await query.count() == 1
                 assert await query.bulk_restore() == 1
             async with factory.begin() as session:
