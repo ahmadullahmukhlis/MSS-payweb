@@ -1309,7 +1309,9 @@ class Scheduler:
         # Callbacks may register or remove jobs. New jobs belong to the next tick.
         for job in tuple(self.jobs):
             if any(current is job for current in self.jobs) and now>=job[2]:
-                job[2]=now+job[0]
+                due=now+job[0]
+                if not self._valid_clock(due):raise ValueError("Invalid due time")
+                job[2]=due
                 run_scheduled(self,job[1])
     def work(self):
         while True: self.tick(); time.sleep(1)
@@ -1386,8 +1388,12 @@ class Scheduler:
         now = time.monotonic() if now is None else now
         if not self._valid_clock(now):
             raise ValueError("Invalid clock")
+        if type(seconds) not in (int,float) or not 0<seconds<=31536000:
+            raise ValueError("Invalid schedule interval or callback")
+        due=now+seconds
+        if not self._valid_clock(due):raise ValueError("Invalid due time")
         self.every(seconds, callback)
-        self.jobs[-1][2] = now + seconds
+        self.jobs[-1][2] = due
         return callback
 
     def delay_until(self, callback, *, now, seconds):
@@ -1419,7 +1425,9 @@ class Scheduler:
             if executed >= maximum:
                 break
             if any(current is job for current in self.jobs) and now >= job[2]:
-                job[2] = now + job[0]
+                due=now+job[0]
+                if not self._valid_clock(due):raise ValueError("Invalid due time")
+                job[2]=due
                 run_scheduled(self, job[1])
                 executed += 1
         return executed
