@@ -655,7 +655,8 @@ class BroadcastBus:
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid cursor')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after).order_by(Broadcast.id).limit(limit))
-            return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
+            try:return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
+            finally:rows.close()
     def prune(self, retention_seconds=86400):
         if type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.created<int(time.time())-retention_seconds)).rowcount
@@ -676,7 +677,11 @@ class BroadcastBus:
         with self.db.transaction() as s: return s.scalar(select(func.min(Broadcast.id)).where(Broadcast.channel==channel))
 
     def has_after(self,channel,after=0):
-        return bool(self.poll(channel,after=after,limit=1))
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError("Invalid channel")
+        if type(after) is not int or not 0<=after<2**63:raise ValueError("Invalid cursor")
+        with self.db.transaction() as session:
+            stmt=select(Broadcast.id).where(Broadcast.channel==channel,Broadcast.id>after)
+            return bool(session.scalar(select(stmt.exists())))
 
     def poll_page(self,channel,after=0,limit=20):
         if type(limit) is not int or not 1<=limit<=99: raise ValueError('Invalid page limit')
@@ -694,7 +699,8 @@ class BroadcastBus:
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid channel or limit')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel).order_by(Broadcast.id.desc()).limit(limit))
-            return [{'id':r.id,'payload':json.loads(r.payload)} for r in reversed(list(rows))]
+            try:return [{'id':r.id,'payload':json.loads(r.payload)} for r in reversed(list(rows))]
+            finally:rows.close()
 
     def channel_counts(self,channels):
         from sqlalchemy import func
@@ -731,7 +737,8 @@ class BroadcastBus:
         filters=[(Broadcast.channel==c)&(Broadcast.id>i) for c,i in cursors.items()]
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(or_(*filters)).order_by(Broadcast.id).limit(limit))
-            return [{"id":r.id,"channel":r.channel,"payload":json.loads(r.payload)} for r in rows]
+            try:return [{"id":r.id,"channel":r.channel,"payload":json.loads(r.payload)} for r in rows]
+            finally:rows.close()
 
     def poll_channels_page(self,cursors,*,limit=20):
         if type(limit) is not int or not 1<=limit<=99:
