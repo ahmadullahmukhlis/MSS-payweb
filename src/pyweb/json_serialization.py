@@ -259,6 +259,9 @@ def pointer_walk(document,*,maximum=1000):
         pointer=stack.pop(); seen+=1
         if seen>maximum: raise ValueError('JSON node budget exceeded')
         yield pointer
+        value=pointer_get(document,pointer)
+        if isinstance(value,(dict,list)) and len(value)>maximum-seen-len(stack):
+            raise ValueError('JSON node budget exceeded')
         stack.extend(reversed(pointer_children(document,pointer)))
 
 def pointer_leaf_paths(document,*,maximum=1000):
