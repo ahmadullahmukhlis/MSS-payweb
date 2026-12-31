@@ -129,7 +129,9 @@ def _lookup(model, session, match, allowed):
 def first_or_new(model, session, match, defaults=None, *, allowed):
     allowed=_allowed_fields(allowed)
     _fields(model,match,allowed)
-    defaults = _fields(model, {} if defaults is None else defaults, allowed)
+    defaults = {} if defaults is None else defaults
+    _validate_model_fill(model,defaults,allowed)
+    if "deleted_at" in match:raise ValueError("Protected fields")
     if set(match) & set(defaults):
         raise ValueError("Defaults cannot override lookup")
     query = _lookup(model, session, match, allowed)
