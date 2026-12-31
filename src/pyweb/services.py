@@ -1458,7 +1458,7 @@ class Views:
 
     def render_first(self,names,**data):
         from jinja2 import TemplateNotFound
-        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=32: raise ValueError('Invalid view selection')
+        if not isinstance(names,(list,tuple)) or not 1<=len(names)<=32 or any(not isinstance(name,str) or not name.strip() for name in names): raise ValueError('Invalid view selection')
         for name in names:
             if self.exists(name): return self.render(name,**data)
         raise TemplateNotFound(names[-1])
@@ -1467,7 +1467,7 @@ class Views:
         return tuple(sorted(name for name in self.env.list_templates() if extension is None or name.endswith(extension)))
 
     def render_many(self,names,**data):
-        if not isinstance(names,(list,tuple)) or len(names)>32 or len(set(names))!=len(names): raise ValueError('Invalid view selection')
+        if not isinstance(names,(list,tuple)) or len(names)>32 or any(not isinstance(name,str) or not name.strip() for name in names) or len(set(names))!=len(names): raise ValueError('Invalid view selection')
         return {name:self.render_text(name,**data) for name in names}
 
     def variables(self,name):
@@ -1566,7 +1566,7 @@ class Views:
         finally:generated.close()
 
     def template_inventory(self, names):
-        if not isinstance(names, (list, tuple)) or len(names) > 100 or len(set(names)) != len(names):
+        if not isinstance(names, (list, tuple)) or len(names) > 100 or any(not isinstance(name,str) or not name.strip() for name in names) or len(set(names)) != len(names):
             raise ValueError("Invalid template selection")
         return {name: {"variables": self.variables(name), "blocks": self.template_blocks(name), "references": self.template_references(name)} for name in names}
 
