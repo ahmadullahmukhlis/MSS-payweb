@@ -19,3 +19,5 @@ jobs:
       - run: python -m venv /tmp/pyweb-installed-project
       - run: /tmp/pyweb-installed-project/bin/python -m pip install dist/*.whl
       - run: /tmp/pyweb-installed-project/bin/python -I scripts/smoke_installed_project.py
+      - name: Verify Angular, Next.js and Nuxt starter backends
+        run: /tmp/pyweb-installed-project/bin/python -I scripts/beta_starter_smoke.py
