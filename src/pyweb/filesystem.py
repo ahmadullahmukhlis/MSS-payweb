@@ -137,10 +137,20 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
-    def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True):
+    def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True,max_depth=64):
         """Write strict UTF-8 JSON atomically under the storage byte budget."""
         import json
         if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
+        if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        def validate(item,depth):
+            if depth>max_depth:raise ValueError("JSON exceeds depth budget")
+            if isinstance(item,dict):
+                for key,child in item.items():
+                    if not isinstance(key,str):raise ValueError("Expected JSON object keys")
+                    validate(child,depth+1)
+            elif isinstance(item,(tuple,list)):
+                for child in item:validate(child,depth+1)
+        validate(value,0)
         encoder=json.JSONEncoder(ensure_ascii=False,allow_nan=False,separators=(",",":"))
         chunks=(part.encode("utf-8") for part in encoder.iterencode(value))
         return self.put_stream(name,chunks,max_bytes=max_bytes,overwrite=overwrite)
