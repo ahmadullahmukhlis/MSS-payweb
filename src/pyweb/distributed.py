@@ -644,6 +644,11 @@ class DistributedScheduler:
 class BroadcastBus:
     """Durable polling transport, not Redis pub/sub. Application must authorize channels."""
     def __init__(self,db): self.db=db
+
+    @staticmethod
+    def _decode_payload(raw):
+        from .json_serialization import strict_loads
+        return strict_loads(raw,max_bytes=65536)
     def publish(self,channel,payload):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
         data=json.dumps(payload,allow_nan=False,ensure_ascii=False)
@@ -656,7 +661,7 @@ class BroadcastBus:
         if type(after) is not int or not 0<=after<2**63 or type(limit) is not int or not 1<=limit<=100:raise ValueError('Invalid cursor')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after).order_by(Broadcast.id).limit(limit))
-            try:return [{'id':r.id,'payload':json.loads(r.payload)} for r in rows]
+            try:return [{'id':r.id,'payload':self._decode_payload(r.payload)} for r in rows]
             finally:rows.close()
     def prune(self, retention_seconds=86400):
         if type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
@@ -708,7 +713,7 @@ class BroadcastBus:
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid channel or limit')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel).order_by(Broadcast.id.desc()).limit(limit))
-            try:return [{'id':r.id,'payload':json.loads(r.payload)} for r in reversed(list(rows))]
+            try:return [{'id':r.id,'payload':self._decode_payload(r.payload)} for r in reversed(list(rows))]
             finally:rows.close()
 
     def channel_counts(self,channels):
@@ -752,7 +757,7 @@ class BroadcastBus:
         filters=[(Broadcast.channel==c)&(Broadcast.id>i) for c,i in cursors.items()]
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(or_(*filters)).order_by(Broadcast.id).limit(limit))
-            try:return [{"id":r.id,"channel":r.channel,"payload":json.loads(r.payload)} for r in rows]
+            try:return [{"id":r.id,"channel":r.channel,"payload":self._decode_payload(r.payload)} for r in rows]
             finally:rows.close()
 
     def poll_channels_page(self,cursors,*,limit=20):
