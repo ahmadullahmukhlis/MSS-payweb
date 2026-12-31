@@ -76,6 +76,15 @@ def _single_result_limit(statement,maximum):
 
 
 def sole(query):
+    if all(getattr(query.statement,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+        from sqlalchemy import inspect
+        keys=tuple(inspect(query.model).primary_key)
+        statement=query._select().order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().limit(2)
+        result=query.session.execute(statement)
+        try:identities=result.all()
+        finally:result.close()
+        if len(identities)!=1:raise LookupError("Expected exactly one model")
+        query=query.filter(*(key==value for key,value in zip(keys,identities[0],strict=True)))
     rows=query.limit(_single_result_limit(query.statement,2)).get()
     if len(rows) != 1:
         raise LookupError("Expected exactly one model")
