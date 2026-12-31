@@ -1479,11 +1479,14 @@ class Views:
     def render_bounded(self,name,/,*,max_bytes=1048576,**data):
         if type(max_bytes) is not int or not 1<=max_bytes<=16777216: raise ValueError('Invalid output budget')
         parts=[];size=0
-        for part in self.env.get_template(name).generate(**data):
-            size+=len(part.encode('utf-8'))
-            if size>max_bytes: raise ValueError('View output exceeds budget')
-            parts.append(part)
-        return HTMLResponse(''.join(parts))
+        generated=self.env.get_template(name).generate(**data)
+        try:
+            for part in generated:
+                size+=len(part.encode('utf-8'))
+                if size>max_bytes: raise ValueError('View output exceeds budget')
+                parts.append(part)
+            return HTMLResponse(''.join(parts))
+        finally:generated.close()
 
     def render_private(self,name,/,**data):
         return HTMLResponse(self.render_text(name,**data),headers={'Cache-Control':'private, no-store'})
