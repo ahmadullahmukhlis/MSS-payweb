@@ -340,8 +340,15 @@ class Cache:
     def take_first(self,keys,default=None):
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys): raise ValueError('Invalid key selection')
         with self._lock:
+            now=time.monotonic()
             for key in keys:
-                if self.has(key): return key,self.pull(key)
+                entry=self._data.get(key)
+                if entry is not None:
+                    if entry[1]<=now:
+                        self._data.pop(key,None)
+                        continue
+                    del self._data[key]
+                    return key,entry[0]
         return default
 
     def expiring_keys(self,seconds,*,limit=500):
