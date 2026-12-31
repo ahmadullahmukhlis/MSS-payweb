@@ -40,3 +40,27 @@ def test_model_pagination_ignores_join_multiplicity():
             assert resource["has_more"] is True
     finally:
         db.engine.dispose()
+
+
+def test_composite_identity_cursor_pagination():
+    from sqlalchemy import Integer
+    class BetaCursorItem(Model):
+        __tablename__ = "beta_sync_cursor_item"
+        group_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        item_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    db = Database("sqlite://")
+    try:
+        BetaCursorItem.__table__.create(db.engine)
+        with db.transaction() as session:
+            session.add_all([BetaCursorItem(group_id=g, item_id=i) for g, i in [(1, 1), (1, 2), (2, 1)]])
+            session.flush()
+            query = BetaCursorItem.query(session)
+            first = query.cursor_page_models(per_page=2)
+            assert [(r.group_id, r.item_id) for r in first["data"]] == [(1, 1), (1, 2)]
+            assert first["next_cursor"] == (1, 2)
+            second = query.cursor_page_models(after=first["next_cursor"], per_page=2)
+            assert [(r.group_id, r.item_id) for r in second["data"]] == [(2, 1)]
+            assert second["next_cursor"] is None
+    finally:
+        db.engine.dispose()

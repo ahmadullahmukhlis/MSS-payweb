@@ -734,6 +734,22 @@ class Query:
         finally:result.close()
         return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
 
+    def cursor_page_models(self,*,after=None,per_page=20):
+        """Read a distinct model page after a complete primary-key identity."""
+        query=self
+        keys=tuple(inspect(self.model).primary_key)
+        if after is not None:
+            values=tuple(after) if isinstance(after,(tuple,list)) else (after,)
+            if len(values)!=len(keys) or any(value is None for value in values):
+                raise ValueError("Invalid identity cursor")
+            from sqlalchemy import and_,or_
+            query=self.filter(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key>values[i])
+                                    for i,key in enumerate(keys))))
+        result=query.page_models(1,per_page)
+        rows=result["data"]
+        cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
+        return {"data":rows,"per_page":per_page,"has_more":result["has_more"],"next_cursor":cursor}
+
     def resource_page_models(self,page=1,per_page=20,*,fields,relations=None):
         """Serialize a distinct-identity page, including its total model count."""
         from .model_serialization import resource_selection,resource_collection
