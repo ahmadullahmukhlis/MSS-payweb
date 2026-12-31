@@ -223,9 +223,15 @@ class DatabaseCache:
         keys=self._selection(list(values))
         expires=int(time.time())+ttl
         prepared={keys[k]:json.dumps(v,allow_nan=False) for k,v in values.items()}
+        if not prepared:return 0
         with self.db.transaction() as s:
-            for key,value in sorted(prepared.items()):
-                s.merge(CacheEntry(key=key,value=value,expires=expires))
+            dialect=s.get_bind().dialect.name
+            rows=[{"key":key,"value":value,"expires":expires} for key,value in sorted(prepared.items())]
+            if dialect in ("sqlite","postgresql","mysql","mariadb"):
+                from .orm_tools import upsert
+                upsert(s,CacheEntry,rows,update_fields=("value","expires"))
+            else:
+                for row in rows:s.merge(CacheEntry(**row))
         return len(prepared)
 
     def get_or_fail(self,key):
