@@ -147,9 +147,10 @@ class AsyncQuery:
     async def count_models(self):
         """Count distinct mapped identities within the current query window."""
         keys=tuple(inspect(self.model).primary_key)
-        stmt=self._scoped().with_only_columns(*keys,maintain_column_froms=True)
-        source=self._aggregate_source(stmt).subquery()
-        identities=select(*source.c).distinct().subquery()
+        source=self._aggregate_source(self._scoped()).subquery()
+        projected=[source.corresponding_column(key) for key in keys]
+        if any(key is None for key in projected):raise ValueError("Model identity not projected")
+        identities=select(*projected).distinct().subquery()
         return await self.session.scalar(select(func.count()).select_from(identities))
 
     async def page_models(self,number=1,size=20):
