@@ -109,7 +109,9 @@ class Auth:
             # Credential issuance and security-state changes use the same
             # account row lock. SQLite requires a write before reading.
             email=data.email.casefold()
-            locked=session.execute(update(User).where(User.email==email).values(email=User.email)).rowcount
+            result=session.execute(update(User).where(User.email==email).values(email=User.email))
+            try:locked=result.rowcount
+            finally:result.close()
             user=User.query(session).where('email',email).first() if locked==1 else None
             try: valid=self.hasher.verify(user.password_hash if user else self.dummy,data.password)
             except (VerificationError,InvalidHashError): valid=False
@@ -268,6 +270,8 @@ class Auth:
             if credentials is None:
                 self.sessions.revoke(request,response)
                 return
-            with db.transaction() as session: session.execute(delete(Token).where(Token.digest==self.digest(credentials.credentials)))
+            with db.transaction() as session:
+                result=session.execute(delete(Token).where(Token.digest==self.digest(credentials.credentials)))
+                result.close()
     @staticmethod
     def digest(value): return hashlib.sha256(value.encode()).hexdigest()
