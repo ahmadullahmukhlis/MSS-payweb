@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pyweb.auth import Auth,User,Token
+from pyweb.auth import Auth,User,Token,AccountState
 from pyweb.database import Database
 
 
@@ -9,6 +9,7 @@ def test_bearer_login_and_revocation_with_real_database():
     try:
         User.__table__.create(db.engine)
         Token.__table__.create(db.engine)
+        AccountState.__table__.create(db.engine)
         auth=Auth(db,secure_cookies=False)
         app=FastAPI()
         app.include_router(auth.router,prefix="/api")
