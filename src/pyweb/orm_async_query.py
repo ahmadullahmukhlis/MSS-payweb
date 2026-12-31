@@ -843,12 +843,17 @@ class AsyncQuery:
             page=stmt.where(pk<=high)
             if last is not None:page=page.where(pk>last)
             limit=min(size,maximum-total+1)
-            rows=(await self.session.scalars(page.order_by(pk).limit(limit))).unique().all()
-            if not rows:return
+            key_result=await self.session.scalars(page.with_only_columns(pk,maintain_column_froms=True).distinct().order_by(pk).limit(limit))
+            try:identities=key_result.all()
+            finally:key_result.close()
+            if not identities:return
+            last=identities[-1]
+            result=await self.session.scalars(stmt.where(pk.in_(identities)).order_by(pk))
+            try:rows=result.unique().all()
+            finally:result.close()
             total+=len(rows)
             if total>maximum:raise ValueError("Row budget exceeded")
-            last=getattr(rows[-1],pk.key)
-            yield rows
+            if rows:yield rows
             if last>=high:return
 
     async def lazy_by_id(self,**options):
