@@ -7,6 +7,11 @@ on:
       - 'src/pyweb/templates/frontends/**'
       - 'src/pyweb/shared_ui.py'
       - 'src/pyweb/scaffold.py'
+      - 'src/pyweb/frontend_update.py'
+      - 'src/pyweb/template_loader.py'
+      - 'src/pyweb/cli.py'
+      - 'src/pyweb/templates/application/**'
+      - 'scripts/beta_starter_smoke.py'
       - 'scripts/frontend_*.py'
       - '.github/workflows/frontend-release-acceptance.yml'
 permissions:
