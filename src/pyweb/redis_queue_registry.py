@@ -110,6 +110,12 @@ class RedisQueueRegistry:
         target.redis_queues=self.queues
         return target
 
+    def detach(self,target):
+        """Remove only this registry's queue mapping from a discovery target."""
+        if getattr(target,"redis_queues",None) is not self.queues:return False
+        delattr(target,"redis_queues")
+        return True
+
     def close(self):
         if not self._closed:
             if self._owned:self.client.close()
