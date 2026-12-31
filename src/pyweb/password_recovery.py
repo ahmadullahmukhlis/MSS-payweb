@@ -147,7 +147,8 @@ def password_recovery_router(auth, deliver=None, *, limiter=None, account_limite
         if issued:
             email,token=issued
             try:
-                deliver(email, token)
+                from .orm_tools import sync_call
+                sync_call(deliver,email,token)
             except Exception:
                 # Never log tokens, recipients or SMTP credentials.
                 logger.warning("Password reset delivery failed")
