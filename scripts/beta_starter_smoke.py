@@ -26,6 +26,29 @@ async def check():
             response=await client.get("/api/health")
             response.raise_for_status()
             assert response.json()=={"status":"ok","framework":"PyWeb"}, response.text
+            credentials={"email":"beta-smoke@example.test","password":"Beta-smoke-passphrase-2027!"}
+            assert (await client.get("/api/me")).status_code==401
+            registration=await client.post("/api/register",json=credentials)
+            assert registration.status_code==201, registration.status_code
+            token=registration.json()["access_token"]
+            assert isinstance(token,str) and len(token)==43
+            headers={"Authorization":"Bearer "+token}
+            profile=await client.get("/api/me",headers=headers)
+            assert profile.status_code==200, profile.status_code
+            assert profile.json()["email"]==credentials["email"]
+            assert "password_hash" not in profile.json()
+            duplicate=await client.post("/api/register",json=credentials)
+            assert duplicate.status_code==409, duplicate.status_code
+            wrong=await client.post("/api/login",json={**credentials,"password":"incorrect-password"})
+            assert wrong.status_code==401, wrong.status_code
+            logout=await client.post("/api/logout",headers=headers)
+            assert logout.status_code==204, logout.status_code
+            assert (await client.get("/api/me",headers=headers)).status_code==401
+            login=await client.post("/api/login",json=credentials)
+            assert login.status_code==200, login.status_code
+            fresh=login.json()["access_token"]
+            assert fresh!=token
+            assert (await client.get("/api/me",headers={"Authorization":"Bearer "+fresh})).status_code==200
 
 asyncio.run(check())
 """
