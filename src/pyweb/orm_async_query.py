@@ -672,8 +672,19 @@ class AsyncQuery:
     async def first_n(self,count):
         if type(count) is not int or not 0<=count<=10000:raise ValueError("Invalid row count")
         if count==0:return []
-        bounded=self._cap(self.statement,count)
-        return await self._new(bounded.limit(min(count,bounded._limit_clause.value))).all(maximum=count)
+        statement=self._scoped()
+        # Validate existing row windows without applying a new SQL row limit:
+        # duplicate join rows must not consume the distinct model budget.
+        self._cap(statement,count)
+        if statement._limit_clause is not None and statement._limit_clause.value==0:return []
+        result=await self.session.stream_scalars(statement)
+        try:
+            rows=[]
+            async for row in result.unique():
+                rows.append(row)
+                if len(rows)==count:break
+            return rows
+        finally:await result.close()
 
     def where_not_distinct_from(self,name,value):
         return self.where(column(self.model,name).is_not_distinct_from(value))
