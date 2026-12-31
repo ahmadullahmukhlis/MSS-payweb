@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import delete,select,update
 from argon2.exceptions import VerificationError,InvalidHashError
 from .auth import User,Token
-from .accounts import AccountState,AccountAction
+from .accounts import AccountState,AccountAction,_mutation_count,_execute_mutation
 from .security import BrowserSession
 from .recovery import RecoveryCode,RecoveryCodes
 
@@ -92,12 +92,12 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
     def no_cache(response:Response):
         response.headers["Cache-Control"]="no-store"
     def revoke(session,uid):
-        session.execute(delete(Token).where(Token.user_id==uid))
-        session.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
+        _execute_mutation(session, delete(Token).where(Token.user_id==uid))
+        _execute_mutation(session, delete(BrowserSession).where(BrowserSession.user_id==uid))
         from .account_token_revocation import revoke_personal_tokens
         revoke_personal_tokens(session,uid)
     def confirm(session,uid,data):
-        if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+        if _mutation_count(session, update(User).where(User.id==uid).values(email=User.email))!=1:
             raise HTTPException(401,"Invalid credentials or verification code")
         user=session.get(User,uid,populate_existing=True)
         try:valid=auth.hasher.verify(user.password_hash if user else auth.dummy,data.password)
@@ -176,7 +176,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
                 if account.email==email:return {"email":email,"reauthenticate":False}
                 account.email=email
                 auth.accounts.state(session,account.id).verified=0
-                session.execute(delete(AccountAction).where(AccountAction.user_id==account.id))
+                _execute_mutation(session, delete(AccountAction).where(AccountAction.user_id==account.id))
                 revoke(session,account.id)
                 session.flush()
         except IntegrityError:
@@ -197,7 +197,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         with db.transaction() as session:
             account=confirm(session,user["id"],data)
             account.password_hash=auth.hasher.hash(data.new_password)
-            session.execute(delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose.in_(("reset-password","mfa-enroll"))))
+            _execute_mutation(session, delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose.in_(("reset-password","mfa-enroll"))))
             revoke(session,account.id)
         return {"reauthenticate":True}
     @router.post("/sessions/revoke",dependencies=[Depends(limited)])
@@ -218,7 +218,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
             if not state or not state.mfa_secret:raise HTTPException(409,"MFA not enabled")
             state.mfa_secret=None
             state.last_step=-1
-            session.execute(delete(RecoveryCode).where(RecoveryCode.user_id==account.id))
+            _execute_mutation(session, delete(RecoveryCode).where(RecoveryCode.user_id==account.id))
             revoke(session,account.id)
         return {"reauthenticate":True}
     @router.post("/profile/delete",dependencies=[Depends(limited)])
@@ -231,7 +231,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
         try:
             with db.transaction() as session:
                 uid=user["id"]
-                if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+                if _mutation_count(session, update(User).where(User.id==uid).values(email=User.email))!=1:
                     raise HTTPException(401,"Unknown account")
                 session.execute(select(User.id).where(User.id==uid).with_for_update()).scalar_one()
                 account=confirm(session,uid,data)
@@ -239,7 +239,7 @@ def fortify_router(auth,deliver,*,limiter,account_limiter=None,recent=None):
                 if inspector.has_table(Team.__tablename__) and session.scalar(select(Team.id).where(Team.owner_id==uid).limit(1)) is not None:
                     raise HTTPException(409,"Transfer or delete owned teams before deleting your account")
                 if inspector.has_table(TeamInvite.__tablename__):
-                    session.execute(delete(TeamInvite).where(TeamInvite.email==account.email.casefold()))
+                    _execute_mutation(session, delete(TeamInvite).where(TeamInvite.email==account.email.casefold()))
                 revoke(session,uid)
                 session.delete(account)
                 session.flush()
