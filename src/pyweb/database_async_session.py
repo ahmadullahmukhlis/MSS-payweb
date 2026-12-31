@@ -107,6 +107,9 @@ async def async_savepoint_authorized(session,callback,*,actor,authorize):
     if actor is None or not callable(authorize):raise PermissionError("Savepoint denied")
     decision=authorize(actor)
     if inspect.isawaitable(decision):decision=await decision
+    if inspect.iscoroutine(decision):decision.close()
+    elif inspect.isasyncgen(decision):await decision.aclose()
+    elif inspect.isgenerator(decision):decision.close()
     if decision is not True:raise PermissionError("Savepoint denied")
     return await async_savepoint(session,callback)
 
@@ -126,7 +129,10 @@ async def async_savepoint_timeout(session,callback,*,seconds=30):
 
 async def async_ping(engine):
     if not isinstance(engine,AsyncEngine):raise TypeError('AsyncEngine required')
-    async with engine.connect() as connection:return (await connection.execute(text('SELECT 1'))).scalar_one()==1
+    async with engine.connect() as connection:
+        result=await connection.execute(text('SELECT 1'))
+        try:return result.scalar_one()==1
+        finally:result.close()
 
 async def async_select_rows(session,statement,*,limit=1000):
     from sqlalchemy.sql import Select
