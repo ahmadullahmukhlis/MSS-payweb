@@ -688,7 +688,9 @@ class Query:
         stmt=self._select()
         limit=_single_result_limit(stmt,1)
         if not limit:return None
-        return self.session.scalars(stmt.limit(limit)).first()
+        result=self.session.scalars(stmt.limit(limit))
+        try:return result.first()
+        finally:result.close()
     def count(self):
         statement=self._select()
         if all(getattr(statement,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
@@ -815,7 +817,9 @@ class Query:
         if not isinstance(names,(tuple,list)) or not 1<=len(names)<=32 or any(not isinstance(name,str) for name in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
         attrs=[column(self.model,name).label(name) for name in names]
         stmt=self._select().with_only_columns(*attrs,maintain_column_froms=True)
-        return [dict(row) for row in self.session.execute(stmt).mappings()]
+        result=self.session.execute(stmt).mappings()
+        try:return [dict(row) for row in result]
+        finally:result.close()
 
     def order_by_nulls(self,name,*,descending=False,nulls_first=False):
         from .orm_tools import column
@@ -888,12 +892,16 @@ class Query:
     def pluck_tuples(self,names):
         attrs=self._selected_columns(names)
         stmt=self._select().with_only_columns(*attrs,maintain_column_froms=True)
-        return [tuple(row) for row in self.session.execute(stmt)]
+        result=self.session.execute(stmt)
+        try:return [tuple(row) for row in result]
+        finally:result.close()
 
     def distinct_rows(self,names):
         attrs=self._selected_columns(names)
         scoped=self._select().with_only_columns(*(attr.label(name) for attr,name in zip(attrs,names)),maintain_column_froms=True).subquery()
-        return [dict(row) for row in self.session.execute(select(*scoped.c).distinct()).mappings()]
+        result=self.session.execute(select(*scoped.c).distinct()).mappings()
+        try:return [dict(row) for row in result]
+        finally:result.close()
 
     def offset(self,amount):
         from .query_extensions import offset
@@ -978,8 +986,10 @@ class Query:
         if all(getattr(stmt, field, None) is None for field in ("_limit_clause", "_offset_clause", "_fetch_clause")):
             stmt = stmt.order_by(None)
         source = stmt.subquery()
-        row = self.session.execute(select(func.count(), *(func.count(col) for col in source.c))
-                                   .select_from(source)).one()
+        result = self.session.execute(select(func.count(), *(func.count(col) for col in source.c))
+                                      .select_from(source))
+        try:row=result.one()
+        finally:result.close()
         return {name: {"rows": row[0], "null": row[0] - count, "non_null": count}
                 for name, count in zip(names, row[1:], strict=True)}
 
@@ -988,7 +998,9 @@ class Query:
         attr=mapped_column(self.model,column)
         rows=self._select().with_only_columns(attr.label('group_key'),maintain_column_froms=True).subquery()
         stmt=select(rows.c.group_key,func.count()).group_by(rows.c.group_key)
-        return dict(self.session.execute(stmt).all())
+        result=self.session.execute(stmt)
+        try:return dict(result.all())
+        finally:result.close()
 
     def group_aggregate(self,group_column,value_column,operation):
         from .orm_tools import column as mapped_column
@@ -997,7 +1009,9 @@ class Query:
         value=mapped_column(self.model,value_column)
         rows=self._select().with_only_columns(group.label('group_key'),value.label('metric'),maintain_column_froms=True).subquery()
         stmt=select(rows.c.group_key,getattr(func,operation)(rows.c.metric)).group_by(rows.c.group_key)
-        return dict(self.session.execute(stmt).all())
+        result=self.session.execute(stmt)
+        try:return dict(result.all())
+        finally:result.close()
 
     def aggregate_many(self,metrics):
         from .orm_tools import column as mapped_column
