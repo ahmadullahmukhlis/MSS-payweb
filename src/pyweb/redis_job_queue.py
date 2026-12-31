@@ -213,15 +213,10 @@ class RedisQueue:
         identity,raw=result
         try:
             if isinstance(identity,bytes):identity=identity.decode("ascii")
-            from .redis_broadcast import _unique_pairs,_invalid_constant,_finite_float
+            from .json_serialization import strict_loads
             from .redis_queue_idempotent import _payload
             def decode(value,maximum):
-                if not isinstance(value,(str,bytes)) or len(value)>maximum:
-                    raise ValueError("Invalid reservation body")
-                if isinstance(value,bytes):value=value.decode("utf-8")
-                if len(value.encode("utf-8"))>maximum:raise ValueError("Reservation exceeds budget")
-                return json.loads(value,object_pairs_hook=_unique_pairs,
-                                  parse_constant=_invalid_constant,parse_float=_finite_float)
+                return strict_loads(value,max_bytes=maximum,max_depth=64)
             # The JSON envelope includes the escaped payload string.
             row=decode(raw,6*1048576+4096)
             if not isinstance(row,dict) or row.get("state")!="running" or row.get("token")!=token:
