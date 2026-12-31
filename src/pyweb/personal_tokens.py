@@ -5,6 +5,7 @@ from sqlalchemy.orm import Mapped,mapped_column
 from fastapi import Request,HTTPException
 from .database import Model
 from .auth import User
+from .accounts import _mutation_count
 from .sanctum import _ability_set, _stored_abilities
 from .orm_tools import sync_call
 from .security import digest
@@ -50,7 +51,7 @@ class PersonalTokens:
         uid=_owner(user)
         if not isinstance(identity,str) or not re.fullmatch(r"[a-f0-9]{32}",identity):raise ValueError("Invalid ID")
         if sync_call(self.authorize,user,"revoke",frozenset()) is not True:raise PermissionError("Revocation denied")
-        with self.db.transaction() as s:return s.execute(delete(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid)).rowcount==1
+        with self.db.transaction() as s:return _mutation_count(s, delete(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid))==1
     def revoke_selected(self,user,identities,*,confirmed=False):
         uid=_owner(user)
         if confirmed is not True:
@@ -65,7 +66,7 @@ class PersonalTokens:
         class SelectionConflict(Exception):pass
         try:
             with self.db.transaction() as s:
-                count=s.execute(delete(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id.in_(ids))).rowcount
+                count=_mutation_count(s, delete(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id.in_(ids)))
                 if count!=len(ids):raise SelectionConflict()
             return True
         except SelectionConflict:
@@ -86,7 +87,7 @@ class PersonalTokens:
             granted=_stored_abilities(token.abilities,self.allowed)
             if not requested<=granted:
                 raise PermissionError("Cannot expand token abilities")
-            return s.execute(update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.abilities==token.abilities,PersonalToken.expires>int(time.time())).values(abilities=json.dumps(sorted(requested)))).rowcount==1
+            return _mutation_count(s, update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.abilities==token.abilities,PersonalToken.expires>int(time.time())).values(abilities=json.dumps(sorted(requested))))==1
 
     def shorten_lifetime(self,user,identity,*,ttl):
         uid=_owner(user)
@@ -95,7 +96,7 @@ class PersonalTokens:
         if sync_call(self.authorize,user,"shorten",frozenset()) is not True:raise PermissionError("Lifetime change denied")
         now=int(time.time());expires=now+ttl
         with self.db.transaction() as s:
-            return s.execute(update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.expires>expires).values(expires=expires)).rowcount==1
+            return _mutation_count(s, update(PersonalToken).where(PersonalToken.id==identity,PersonalToken.owner==uid,PersonalToken.expires>expires).values(expires=expires))==1
 
     def require(self,*abilities):
         return self._guard(abilities,mode="all")
@@ -120,7 +121,7 @@ class PersonalTokens:
                     permitted=any(sync_call(self.authorize,principal,"use",frozenset({ability})) is True
                                   for ability in sorted(wanted&granted))
                 if not permitted:raise HTTPException(403,"Ability denied")
-                changed=s.execute(update(PersonalToken).where(PersonalToken.id==token.id,PersonalToken.digest==digest(match[1]),PersonalToken.expires>int(time.time()),PersonalToken.abilities==token.abilities).values(last_used=now)).rowcount
+                changed=_mutation_count(s, update(PersonalToken).where(PersonalToken.id==token.id,PersonalToken.digest==digest(match[1]),PersonalToken.expires>int(time.time()),PersonalToken.abilities==token.abilities).values(last_used=now))
                 if changed!=1:raise HTTPException(401,"Invalid token")
                 return principal
         return dependency
@@ -158,7 +159,7 @@ class PersonalTokens:
         if sync_call(self.authorize,user,"rename",frozenset()) is not True:
             raise PermissionError("Rename denied")
         with self.db.transaction() as s:
-            return s.execute(update(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id==identity).values(name=name)).rowcount==1
+            return _mutation_count(s, update(PersonalToken).where(PersonalToken.owner==uid,PersonalToken.id==identity).values(name=name))==1
 
     def inventory(self,user):
         from sqlalchemy import func,case
@@ -176,7 +177,7 @@ class PersonalTokens:
         now=int(time.time())
         with self.db.transaction() as s:
             ids=select(PersonalToken.id).where(PersonalToken.expires<=now).order_by(PersonalToken.expires,PersonalToken.id).limit(limit)
-            return s.execute(delete(PersonalToken).where(PersonalToken.id.in_(ids),PersonalToken.expires<=now)).rowcount
+            return _mutation_count(s, delete(PersonalToken).where(PersonalToken.id.in_(ids),PersonalToken.expires<=now))
 
     def prune(self):
-        with self.db.transaction() as s:return s.execute(delete(PersonalToken).where(PersonalToken.expires<=int(time.time()))).rowcount
+        with self.db.transaction() as s:return _mutation_count(s, delete(PersonalToken).where(PersonalToken.expires<=int(time.time())))
