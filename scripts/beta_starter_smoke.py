@@ -80,9 +80,12 @@ asyncio.run(check())
 
 
 def clean_environment(environment):
-    prefixes=("APP_","PYWEB_","MAIL_","GOOGLE_OAUTH_","GITHUB_OAUTH_")
-    excluded={"DATABASE_URL","CORS_ORIGINS","PASSWORD_RESET_URL","PYTHON_DOTENV_DISABLED","PYTHONPATH","PYTHONHOME"}
-    return {k:v for k,v in environment.items() if k not in excluded and not k.startswith(prefixes)}
+    # Keep toolchain and OS configuration, but never inherit database or app
+    # credentials. Generated projects own their local dotenv configuration.
+    allowed={"PATH","HOME","USERPROFILE","SYSTEMROOT","WINDIR","LANG","LC_ALL",
+             "TMPDIR","TEMP","TMP","COMSPEC","PATHEXT","APPDATA","LOCALAPPDATA",
+             "XDG_CACHE_HOME","XDG_CONFIG_HOME","SSL_CERT_FILE","SSL_CERT_DIR"}
+    return {k:v for k,v in environment.items() if k.upper() in allowed or k.startswith("LC_")}
 
 
 def check_assets(project):
