@@ -8,7 +8,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 from .database import Model
 from .security import Sessions
-from .accounts import Accounts, AccountState, AccountAction
+from .accounts import Accounts, AccountState, AccountAction, _mutation_count, _execute_mutation
 from .recovery import RecoveryCodes
 from .security import BrowserSession
 from fastapi import Response
@@ -198,14 +198,14 @@ class Auth:
             account_limit("mfa-enroll-start",user["id"])
             if not self.accounts.encryption: raise HTTPException(503,'MFA encryption not configured')
             with db.transaction() as s:
-                if s.execute(update(User).where(User.id==user['id']).values(email=User.email)).rowcount!=1:
+                if _mutation_count(s, update(User).where(User.id==user['id']).values(email=User.email))!=1:
                     raise HTTPException(401,'Invalid credentials')
                 account=s.get(User,user['id']); row=s.get(AccountState,user['id'])
                 if not password_ok(account,data.password): raise HTTPException(401,'Invalid credentials')
                 if row and row.mfa_secret: raise HTTPException(409,'MFA already enabled')
                 secret=self.accounts.new_secret()
                 action=secrets.token_urlsafe(32)
-                s.execute(delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose=='mfa-enroll'))
+                _execute_mutation(s, delete(AccountAction).where(AccountAction.user_id==account.id,AccountAction.purpose=='mfa-enroll'))
                 s.add(AccountAction(digest=self.digest(action),user_id=account.id,purpose='mfa-enroll',expires=int(time.time())+300))
                 version=self.digest(json.dumps([account.email,account.password_hash],separators=(',',':')))
                 token=self.accounts.encryption.encrypt(json.dumps({'purpose':'mfa-enrollment','uid':account.id,'secret':secret,'action':action,'version':version}).encode())
@@ -235,7 +235,7 @@ class Auth:
                         raise ValueError('Account changed')
                     if self.accounts.consume(s,payload['action'],'mfa-enroll')!=uid:
                         raise ValueError('Invalid enrollment owner')
-                    s.execute(delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='mfa-enroll'))
+                    _execute_mutation(s, delete(AccountAction).where(AccountAction.user_id==uid,AccountAction.purpose=='mfa-enroll'))
                     return True
                 codes=self.accounts.enable_mfa(user['id'],payload['secret'],data.otp,confirm_pending=confirm_pending)
             except (InvalidToken,ValueError,KeyError,TypeError,IntegrityError): raise HTTPException(400,'Invalid enrollment or verification code') from None
@@ -250,15 +250,15 @@ class Auth:
             account_limit("mfa-recovery-rotate",user["id"])
             with db.transaction() as session:
                 uid=user['id']
-                if session.execute(update(User).where(User.id==uid).values(email=User.email)).rowcount!=1:
+                if _mutation_count(session, update(User).where(User.id==uid).values(email=User.email))!=1:
                     raise HTTPException(401,'Invalid credentials or verification code')
                 row=session.get(AccountState,uid); account=session.get(User,uid)
                 valid=password_ok(account,data.password)
                 if not valid or not row or not row.mfa_secret or not self.accounts.check_mfa(session,uid,data.otp):
                     raise HTTPException(401,'Invalid credentials or verification code')
                 codes=RecoveryCodes.replace(session,uid)
-                session.execute(delete(Token).where(Token.user_id==uid))
-                session.execute(delete(BrowserSession).where(BrowserSession.user_id==uid))
+                _execute_mutation(session, delete(Token).where(Token.user_id==uid))
+                _execute_mutation(session, delete(BrowserSession).where(BrowserSession.user_id==uid))
                 from .account_token_revocation import revoke_personal_tokens
                 revoke_personal_tokens(session,uid)
                 response.headers['Cache-Control']='no-store'
