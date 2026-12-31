@@ -429,8 +429,11 @@ class Cache:
         with self._lock:
             if not self.has(key):
                 raise KeyError(key)
-            value, expires = self._data[key]
+            entry=self._data[key]
+            value, expires = entry
             updated = sync_call(callback, deepcopy(value))
+            if self._data.get(key) is not entry:
+                raise RuntimeError("Cache entry changed during callback")
             self._data[key] = (updated, expires)
             return updated
 
@@ -440,8 +443,10 @@ class Cache:
         if not callable(predicate):
             raise TypeError("Expected predicate")
         with self._lock:
-            if not self.has(key) or sync_call(predicate, deepcopy(self._data[key][0])) is not True:
-                return False
+            if not self.has(key):return False
+            entry=self._data[key]
+            if sync_call(predicate,deepcopy(entry[0])) is not True:return False
+            if self._data.get(key) is not entry:return False
             self._data.pop(key, None)
             return True
 
