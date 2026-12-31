@@ -386,8 +386,10 @@ class AsyncQuery:
 
     async def resource_page(self,page=1,per_page=20,*,fields,relations=None):
         """Return a paginated resource envelope without implicit lazy reads."""
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
         result=await self.paginate(page,per_page)
-        result["data"]=[row.to_resource_dict(fields=fields,relations=relations) for row in result["data"]]
+        result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         return result
 
     def where_between(self,name,lower,upper):
