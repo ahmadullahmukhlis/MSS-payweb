@@ -25,7 +25,7 @@ import main
 async def check():
     assert main.key and main.key == os.environ.get("APP_KEY"), "Missing generated encryption key"
     async with main.app.router.lifespan_context(main.app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),base_url="http://testserver") as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),base_url="https://testserver") as client:
             response=await client.get("/api/health")
             response.raise_for_status()
             assert response.json()=={"status":"ok","framework":"PyWeb"}, response.text
@@ -54,6 +54,26 @@ async def check():
             fresh=login.json()["access_token"]
             assert fresh!=token
             assert (await client.get("/api/auth/me",headers={"Authorization":"Bearer "+fresh})).status_code==200
+            session=await client.post("/api/auth/session/login",json=credentials)
+            assert session.status_code==200, session.status_code
+            csrf=session.json()["csrf_token"]
+            assert isinstance(csrf,str) and len(csrf)==43
+            cookie=session.headers["set-cookie"].lower()
+            assert "httponly" in cookie and "samesite=strict" in cookie
+            assert "access_token" not in session.json()
+            session_profile=await client.get("/api/auth/session/me")
+            assert session_profile.status_code==200
+            assert session_profile.json()["email"]==credentials["email"]
+            if main.auth.spa_sessions:
+                restored=await client.get("/api/auth/session/restore")
+                assert restored.status_code==200
+                assert restored.json()["csrf_token"]==csrf
+                assert restored.json()["user"]["email"]==credentials["email"]
+            assert (await client.post("/api/auth/session/logout")).status_code==403
+            assert (await client.post("/api/auth/session/logout",headers={"X-CSRF-Token":"x"*43})).status_code==403
+            assert (await client.get("/api/auth/session/me")).status_code==200
+            assert (await client.post("/api/auth/session/logout",headers={"X-CSRF-Token":csrf})).status_code==204
+            assert (await client.get("/api/auth/session/me")).status_code==401
 
 asyncio.run(check())
 """
