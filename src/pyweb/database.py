@@ -294,9 +294,11 @@ class Model(DeclarativeBase):
         checks=[column(cls,name).is_not_distinct_from(value) for name,value in expected.items()]
         session.flush()
         result=session.execute(update(cls).where(condition,*checks).values(**values).execution_options(synchronize_session=False))
-        if result.rowcount not in (0,1):raise RuntimeError("Unexpected affected row count")
+        try:affected=result.rowcount
+        finally:result.close()
+        if affected not in (0,1):raise RuntimeError("Unexpected affected row count")
         session.expire_all()
-        return result.rowcount==1
+        return affected==1
 
     @classmethod
     async def compare_and_update_async(cls,session,identity,expected,values,*,allowed):
@@ -1040,8 +1042,10 @@ class Query:
             raise ValueError("Expected numeric column")
         condition=_mutation_predicate(self)
         result=self.session.execute(update(self.model).where(condition,attr.is_not(None)).values({name:attr+amount}).execution_options(synchronize_session=False))
+        try:affected=result.rowcount
+        finally:result.close()
         self.session.expire_all()
-        return result.rowcount
+        return affected
 
     def decrement(self,name,amount=1,*,allowed):
         from decimal import Decimal
@@ -1062,8 +1066,10 @@ class Query:
             raise RuntimeError("Active transaction required")
         condition=_mutation_predicate(self.only_trashed())
         result=self.session.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+        try:affected=result.rowcount
+        finally:result.close()
         self.session.expire_all()
-        return result.rowcount
+        return affected
 
     def bulk_delete(self,*,force=False):
         from .query_extensions import bulk_delete
