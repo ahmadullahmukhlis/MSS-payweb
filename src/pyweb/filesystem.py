@@ -574,7 +574,9 @@ class Storage:
         def chunks():
             for name in names:
                 yield from self.iter_chunks(name)
-        return self.put_stream(destination, chunks(), max_bytes=max_bytes, overwrite=overwrite)
+        stream=chunks()
+        try:return self.put_stream(destination,stream,max_bytes=max_bytes,overwrite=overwrite)
+        finally:stream.close()
 
     def file_manifest(self, names, *, maximum_bytes=10485760):
         if type(maximum_bytes) is not int or maximum_bytes < 0:
