@@ -6,6 +6,19 @@ from .database import Model
 from .security import digest, BrowserSession
 from .recovery import RecoveryCodes
 
+def _mutation_count(session, statement):
+    result = session.execute(statement)
+    try:
+        return result.rowcount
+    finally:
+        result.close()
+
+
+def _execute_mutation(session, statement):
+    result = session.execute(statement)
+    result.close()
+
+
 class AccountState(Model):
     __tablename__='account_states'
     user_id:Mapped[int]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),primary_key=True)
@@ -170,16 +183,16 @@ class Accounts:
         if step is None: raise ValueError('Invalid TOTP')
         from .auth import Token,User
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:
                 raise ValueError('Unknown account')
             row=self.state(s,user_id)
             if row.mfa_secret: raise ValueError('MFA already enabled')
             if confirm_pending is not None:
                 from .orm_tools import sync_call
                 if sync_call(confirm_pending,s,user_id) is not True:raise ValueError('Invalid pending enrollment')
-            if s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.mfa_secret.is_(None)).values(mfa_secret=self.encryption.encrypt(secret.encode()),last_step=step)).rowcount!=1: raise ValueError('MFA already enabled')
+            if _mutation_count(s, update(AccountState).where(AccountState.user_id==user_id,AccountState.mfa_secret.is_(None)).values(mfa_secret=self.encryption.encrypt(secret.encode()),last_step=step))!=1: raise ValueError('MFA already enabled')
             codes=RecoveryCodes.replace(s,user_id)
-            s.execute(delete(Token).where(Token.user_id==user_id)); s.execute(delete(BrowserSession).where(BrowserSession.user_id==user_id))
+            _execute_mutation(s, delete(Token).where(Token.user_id==user_id)); _execute_mutation(s, delete(BrowserSession).where(BrowserSession.user_id==user_id))
             from .account_token_revocation import revoke_personal_tokens
             revoke_personal_tokens(s,user_id)
             return codes
@@ -196,7 +209,7 @@ class Accounts:
         except (InvalidToken,ValueError,TypeError):
             return False
         if step is None: return False
-        return s.execute(update(AccountState).where(AccountState.user_id==user_id,AccountState.last_step<step).values(last_step=step)).rowcount==1
+        return _mutation_count(s, update(AccountState).where(AccountState.user_id==user_id,AccountState.last_step<step).values(last_step=step))==1
 
     def account_status(self,user_id):
         if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
@@ -217,9 +230,9 @@ class Accounts:
         if purpose not in ("verify-email","reset-password","mfa-enroll") or type(ttl) is not int or not 1<=ttl<=86400:
             raise ValueError("Invalid account action")
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:
                 raise ValueError("Unknown account")
-            s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose))
+            _execute_mutation(s, delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose))
             _,raw=self._issue_locked(s,s.get(User,user_id),purpose,ttl)
             return raw
 
@@ -240,8 +253,8 @@ class Accounts:
         if purpose is not None: stmt=stmt.where(AccountAction.purpose==purpose)
         from .auth import User
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
-            return s.execute(stmt).rowcount
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:return 0
+            return _mutation_count(s, stmt)
 
     def revoke_action_token(self,user_id,purpose,raw):
         """Revoke only the selected token, without exposing its digest."""
@@ -250,8 +263,8 @@ class Accounts:
         if type(user_id) is not int or not 1<=user_id<2**63 or purpose not in ('verify-email','reset-password','mfa-enroll') or not isinstance(raw,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",raw):
             raise ValueError("Invalid action selection")
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return False
-            return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.digest==digest(raw))).rowcount==1
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:return False
+            return _mutation_count(s, delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.purpose==purpose,AccountAction.digest==digest(raw)))==1
 
     def action_token_status(self,user_id,purpose,raw):
         import re
@@ -275,14 +288,14 @@ class Accounts:
         now=int(time.time())
         with self.db.transaction() as s:
             ids=select(AccountAction.digest).where(AccountAction.expires<=now).order_by(AccountAction.digest).limit(limit)
-            return s.execute(delete(AccountAction).where(AccountAction.digest.in_(ids),AccountAction.expires<=now)).rowcount
+            return _mutation_count(s, delete(AccountAction).where(AccountAction.digest.in_(ids),AccountAction.expires<=now))
 
     def prune_account_actions(self,user_id):
         if type(user_id) is not int or not 1<=user_id<2**63: raise ValueError('Invalid account')
         from .auth import User
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
-            return s.execute(delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.expires<=int(time.time()))).rowcount
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:return 0
+            return _mutation_count(s, delete(AccountAction).where(AccountAction.user_id==user_id,AccountAction.expires<=int(time.time())))
 
     def action_lifecycle(self,user_id):
         """Report active and expired actions from one account-scoped query."""
@@ -308,9 +321,9 @@ class Accounts:
         conditions=[AccountAction.user_id==user_id,AccountAction.expires<=now]
         if purpose is not None:conditions.append(AccountAction.purpose==purpose)
         with self.db.transaction() as s:
-            if s.execute(update(User).where(User.id==user_id).values(email=User.email)).rowcount!=1:return 0
+            if _mutation_count(s, update(User).where(User.id==user_id).values(email=User.email))!=1:return 0
             ids=select(AccountAction.digest).where(*conditions).order_by(AccountAction.expires,AccountAction.digest).limit(limit)
-            return s.execute(delete(AccountAction).where(*conditions,AccountAction.digest.in_(ids))).rowcount
+            return _mutation_count(s, delete(AccountAction).where(*conditions,AccountAction.digest.in_(ids)))
 
     def recovery_inventory(self,user_id):
         if type(user_id) is not int or not 1<=user_id<2**63:
