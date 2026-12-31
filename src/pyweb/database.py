@@ -734,6 +734,16 @@ class Query:
         finally:result.close()
         return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
 
+    def resource_page_models(self,page=1,per_page=20,*,fields,relations=None):
+        """Serialize a distinct-identity page, including its total model count."""
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
+        result=self.page_models(page,per_page)
+        total=self.count_models()
+        result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
+        result.update(total=total,last_page=max(1,(total+per_page-1)//per_page))
+        return result
+
     def resource_page(self,page=1,per_page=20,*,fields,relations=None):
         """Return explicitly serialized records with deterministic pagination."""
         if any(getattr(self.statement,k) is not None for k in ("_limit_clause","_offset_clause","_fetch_clause")):
