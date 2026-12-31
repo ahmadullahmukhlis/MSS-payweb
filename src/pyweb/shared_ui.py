@@ -17,11 +17,12 @@ def angular_public_assets(data):
         raise ValueError("Invalid Angular build options")
     if any(not isinstance(v, dict) for v in configurations.values()):
         raise ValueError("Invalid Angular build configuration entry")
+    selected = (options, *(v for v in configurations.values() if "assets" in v))
+    if any(not isinstance(settings.get("assets", []), list) for settings in selected):
+        raise ValueError("Invalid Angular assets configuration")
     changed = False
-    for settings in (options, *(v for v in configurations.values() if "assets" in v)):
+    for settings in selected:
         assets = settings.setdefault("assets", [])
-        if not isinstance(assets, list):
-            raise ValueError("Invalid Angular assets configuration")
         if not any(isinstance(row, dict) and row.get("glob") == "**/*"
                    and isinstance(row.get("input"), str)
                    and row["input"].rstrip("/") == "public"
