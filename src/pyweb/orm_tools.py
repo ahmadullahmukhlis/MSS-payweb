@@ -276,6 +276,13 @@ class QueryMonitor:
             if event.contains(self.db.engine,name,fn):event.remove(self.db.engine,name,fn)
 
 
+def _valid_profile_timing(value):
+    from math import isfinite
+    if type(value) not in (int,float) or value<0:return False
+    try:return isfinite(value)
+    except OverflowError:return False
+
+
 def query_profile_budget(profile,*,max_queries,max_failed=0,max_slow=None,max_total_ms=None):
     """Evaluate captured query metrics against explicit execution budgets."""
     from math import isfinite
@@ -284,9 +291,9 @@ def query_profile_budget(profile,*,max_queries,max_failed=0,max_slow=None,max_to
     for key,value in limits.items():
         if value is None and key in ("slow","total_ms"):continue
         if key=="total_ms":
-            if type(value) not in (int,float) or not isfinite(value) or value<0:raise ValueError("Invalid timing budget")
+            if not _valid_profile_timing(value):raise ValueError("Invalid timing budget")
         elif type(value) is not int or value<0:raise ValueError("Invalid query budget")
-    if any(type(getattr(profile,k)) is not int or getattr(profile,k)<0 for k in ("count","failed","slow")) or profile.failed>profile.count or profile.slow>profile.count or type(profile.total_ms) not in (int,float) or not isfinite(profile.total_ms) or profile.total_ms<0:
+    if any(type(getattr(profile,k)) is not int or getattr(profile,k)<0 for k in ("count","failed","slow")) or profile.failed>profile.count or profile.slow>profile.count or not _valid_profile_timing(profile.total_ms):
         raise ValueError("Invalid query profile")
     values={key:getattr(profile,key) for key in limits}
     exceeded=tuple(key for key,limit in limits.items() if limit is not None and values[key]>limit)
@@ -297,7 +304,7 @@ def compare_query_profiles(baseline, candidate, *, max_extra_queries=0, max_extr
     from math import isfinite
     if type(max_extra_queries) is not int or max_extra_queries < 0:
         raise ValueError("Invalid query allowance")
-    if type(max_extra_ms) not in (int, float) or not isfinite(max_extra_ms) or max_extra_ms < 0:
+    if not _valid_profile_timing(max_extra_ms):
         raise ValueError("Invalid timing allowance")
     for profile in (baseline, candidate):
         query_profile_budget(profile, max_queries=0)
