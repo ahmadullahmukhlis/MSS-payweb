@@ -40,7 +40,8 @@ def strict_loads(value,*,max_bytes=1048576,max_depth=64):
         if len(value)>max_bytes:raise ValueError("JSON exceeds byte budget")
         value=value.decode("utf-8")
     if not isinstance(value,str) or len(value.encode("utf-8"))>max_bytes:raise ValueError("JSON exceeds byte budget")
-    result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject)
+    try:result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject)
+    except RecursionError:raise ValueError("JSON exceeds depth budget") from None
     stack=[(result,0)]
     while stack:
         item,depth=stack.pop()
@@ -100,7 +101,7 @@ def merge_patch(document,patch):
     return result
 
 def strict_lines(text,*,max_records=1000,max_bytes=1048576):
-    if type(max_records) is not int or max_records<1 or type(max_bytes) is not int or max_bytes<1 or len(text.encode("utf-8"))>max_bytes:
+    if not isinstance(text,str) or type(max_records) is not int or max_records<1 or type(max_bytes) is not int or max_bytes<1 or len(text.encode("utf-8"))>max_bytes:
         raise ValueError("Invalid JSON lines budget")
     result=[]
     for line in text.split('\n'):
