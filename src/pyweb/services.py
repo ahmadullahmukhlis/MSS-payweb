@@ -252,7 +252,13 @@ class Cache:
 
     def pull_many(self,keys,default=None):
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
-        with self._lock: return {k:self.pull(k,default) for k in keys}
+        with self._lock:
+            now=time.monotonic()
+            result={}
+            for key in keys:
+                entry=self._data.pop(key,None)
+                result[key]=entry[0] if entry is not None and entry[1]>now else default
+            return result
 
     def forget_prefix(self,prefix,*,limit=500):
         if not isinstance(prefix,str) or not prefix: raise ValueError('Expected nonempty prefix')
