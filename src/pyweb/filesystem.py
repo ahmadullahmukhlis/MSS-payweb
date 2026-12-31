@@ -405,19 +405,25 @@ class Storage:
         from .json_serialization import strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
         count=0
-        for line in self.iter_lines(name,max_line_bytes=max_line_bytes):
-            if not line.strip(): continue
-            count+=1
-            if count>max_records: raise ValueError('Too many records')
-            yield strict_loads(line,max_bytes=max_line_bytes)
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for line in lines:
+                if not line.strip():continue
+                count+=1
+                if count>max_records:raise ValueError('Too many records')
+                yield strict_loads(line,max_bytes=max_line_bytes)
+        finally:lines.close()
 
     def count_lines(self,name,*,max_line_bytes=65536,max_lines=100000):
         if type(max_lines) is not int or max_lines<1: raise ValueError('Invalid line count budget')
         count=0
-        for _ in self.iter_lines(name,max_line_bytes=max_line_bytes):
-            count+=1
-            if count>max_lines: raise ValueError('Too many lines')
-        return count
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for _ in lines:
+                count+=1
+                if count>max_lines:raise ValueError('Too many lines')
+            return count
+        finally:lines.close()
 
     def read_line(self,name,index,*,max_line_bytes=65536):
         if type(index) is not int or not 0<=index<100000: raise ValueError('Invalid line index')
