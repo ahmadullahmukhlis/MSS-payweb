@@ -266,7 +266,7 @@ class RedisQueue:
             if not isinstance(row,dict):raise ValueError("Invalid job record")
             name=_label(row["name"])
             state=row["state"]
-            if state not in ("pending","running","done","failed","cancelled"):
+            if state not in ("pending","running","completed","failed","cancelled"):
                 raise ValueError("Invalid job state")
             maximum=_integer(row["maximum"],1,100)
             attempts=_integer(row["attempts"],0,maximum)
