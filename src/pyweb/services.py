@@ -1426,9 +1426,9 @@ class Scheduler:
 
     def once_after(self, seconds, callback, *, now=None):
         """Schedule a callback once; remove its registration before invocation."""
-        from inspect import iscoroutinefunction
+        from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
         from .orm_tools import sync_call
-        if not callable(callback) or iscoroutinefunction(callback):
+        if not callable(callback) or iscoroutinefunction(callback) or isgeneratorfunction(callback) or isasyncgenfunction(callback):
             raise ValueError("Expected synchronous callback")
         def run_once():
             self.forget(run_once)
