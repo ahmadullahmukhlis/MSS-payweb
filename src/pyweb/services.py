@@ -294,7 +294,16 @@ class Cache:
 
     def replace_many(self,values):
         if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values): raise ValueError('Invalid cache batch')
-        with self._lock: return {key:self.replace(key,value) for key,value in values.items()}
+        with self._lock:
+            now=time.monotonic()
+            result={}
+            for key,value in values.items():
+                entry=self._data.get(key)
+                live=entry is not None and entry[1]>now
+                result[key]=live
+                if live:self._data[key]=(value,entry[1])
+                else:self._data.pop(key,None)
+            return result
 
     def increment_many(self,amounts,*,ttl=60):
         import math
