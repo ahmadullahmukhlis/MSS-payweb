@@ -332,8 +332,10 @@ class AsyncQuery:
             query=Query(self.model,sync,self.statement,include_deleted=True).only_trashed()
             condition=_mutation_predicate(query)
             result=sync.execute(update(self.model).where(condition,self.model.deleted_at.is_not(None)).values(deleted_at=None))
+            try:restored=result.rowcount
+            finally:result.close()
             sync.expire_all()
-            return result.rowcount
+            return restored
         return await self.session.run_sync(restore)
 
     async def bulk_delete(self,*,force=False):
