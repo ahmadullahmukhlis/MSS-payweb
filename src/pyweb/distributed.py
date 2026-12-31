@@ -45,15 +45,8 @@ class DatabaseCache:
         return key
     @observed('cache','put')
     def put(self,key,value,ttl=60):
-        if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
-        key=self._key(key); data=dict(value=json.dumps(value,allow_nan=False),expires=int(time.time())+ttl)
-        try:
-            with self.db.transaction() as s:
-                if not _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==key).values(**data)):
-                    s.add(CacheEntry(key=key,**data))
-        except IntegrityError:
-            with self.db.transaction() as s:
-                s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data))
+        self._key(key)
+        self.put_many({key:value},ttl)
     def add(self,key,value,ttl=60):
         """Insert only when the shared entry is absent or expired."""
         if type(ttl) is not int or not 1<=ttl<=31536000:raise ValueError("Invalid TTL")
