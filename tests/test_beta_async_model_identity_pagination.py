@@ -38,6 +38,11 @@ def test_async_model_pagination_ignores_join_multiplicity():
                 assert [row.id for row in second["items"]] == [3]
                 assert second["has_more"] is False
                 assert (await query.page_models(3, 2))["items"] == []
+                resource = await query.resource_page_models(1, 2, fields=["id"])
+                assert resource["data"] == [{"id": 1}, {"id": 2}]
+                assert resource["total"] == 3
+                assert resource["last_page"] == 2
+                assert resource["has_more"] is True
         finally:
             await engine.dispose()
     asyncio.run(exercise())
