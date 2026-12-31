@@ -86,7 +86,9 @@ def value(query, name):
     stmt = query._select().with_only_columns(column(query.model, name),maintain_column_froms=True)
     limit=_single_result_limit(stmt,1)
     if limit==0:return None
-    return query.session.execute(stmt.limit(limit)).scalar()
+    result=query.session.execute(stmt.limit(limit))
+    try:return result.scalar()
+    finally:result.close()
 
 
 def distinct_values(query, name):
