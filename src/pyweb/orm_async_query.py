@@ -315,9 +315,9 @@ class AsyncQuery:
         return await self.session.run_sync(lambda sync:Query(self.model,sync,self.statement,include_deleted=self.include_deleted).increment(name,amount,allowed=allowed))
 
     async def decrement(self,name,amount=1,*,allowed):
-        from decimal import Decimal
-        if type(amount) not in (int,float,Decimal):raise ValueError("Invalid adjustment")
-        return await self.increment(name,-amount,allowed=allowed)
+        from .database import Query
+        if not self.session.in_transaction():raise RuntimeError("Active transaction required")
+        return await self.session.run_sync(lambda sync:Query(self.model,sync,self.statement,include_deleted=self.include_deleted).decrement(name,amount,allowed=allowed))
 
     async def bulk_restore(self):
         """Restore scoped deleted records within the caller's transaction."""
