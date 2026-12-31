@@ -18,7 +18,7 @@ def _name(value):
 
 
 def _timeout(value):
-    if type(value) not in (int,float) or not math.isfinite(value) or not 0<=value<=30:
+    if type(value) not in (int,float) or not 0<=value<=30 or not math.isfinite(value):
         raise ValueError('Timeout must be between 0 and 30 seconds')
     return value
 
