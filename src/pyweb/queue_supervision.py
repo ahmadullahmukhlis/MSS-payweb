@@ -22,6 +22,12 @@ def _id(value):
     return value
 
 
+def _worker_mutation_count(session, statement):
+    result=session.execute(statement)
+    try:return result.rowcount
+    finally:result.close()
+
+
 class WorkerRegistry:
     def __init__(self, db, ttl=30):
         if type(ttl) is not int or not 5 <= ttl <= 3600:
@@ -38,8 +44,8 @@ class WorkerRegistry:
         """Read the desired pause flag at an atomic polling boundary."""
         now = int(time.time())
         with self.db.transaction() as s:
-            changed = s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
-                state=case((Worker.paused.is_(True), 'paused'), else_='busy'), seen=now, expires=now+self.ttl)).rowcount
+            changed = _worker_mutation_count(s, update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state=case((Worker.paused.is_(True), 'paused'), else_='busy'), seen=now, expires=now+self.ttl))
             if changed != 1:
                 raise RuntimeError('Worker registration unavailable')
             return not s.scalar(select(Worker.paused).where(Worker.id==worker))
@@ -49,23 +55,23 @@ class WorkerRegistry:
             raise ValueError('Invalid worker state')
         now = int(time.time())
         with self.db.transaction() as s:
-            changed = s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
-                state=state, seen=now, expires=now+self.ttl)).rowcount
+            changed = _worker_mutation_count(s, update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state=state, seen=now, expires=now+self.ttl))
             if changed != 1:
                 raise RuntimeError('Worker registration unavailable')
 
     def stop(self, worker):
         now = int(time.time())
         with self.db.transaction() as s:
-            return s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
-                state='stopped', seen=now, expires=now)).rowcount == 1
+            return _worker_mutation_count(s, update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(
+                state='stopped', seen=now, expires=now)) == 1
 
     def pause(self, worker, paused=True):
         if type(paused) is not bool:
             raise ValueError('Invalid pause flag')
         with self.db.transaction() as s:
             # Desired state is independent of the current in-flight job.
-            return s.execute(update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(paused=paused)).rowcount == 1
+            return _worker_mutation_count(s, update(Worker).where(Worker.id==_id(worker), Worker.state!='stopped').values(paused=paused)) == 1
 
     def listing(self, limit=100):
         if type(limit) is not int or not 1<=limit<=100:
@@ -95,7 +101,7 @@ class WorkerRegistry:
             raise ValueError('Worker retention must be 1 to 365 days')
         cutoff=int(time.time())-days*86400
         with self.db.transaction() as s:
-            return s.execute(delete(Worker).where(Worker.expires<cutoff)).rowcount
+            return _worker_mutation_count(s, delete(Worker).where(Worker.expires<cutoff))
 
 
     def get(self,worker):
@@ -116,7 +122,7 @@ class WorkerRegistry:
         if not isinstance(workers,(tuple,list)) or not 1<=len(workers)<=100 or type(paused) is not bool: raise ValueError('Invalid worker selection')
         ids=tuple(map(_id,workers))
         if len(set(ids))!=len(ids): raise ValueError('Duplicate worker')
-        with self.db.transaction() as s: return s.execute(update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(paused=paused)).rowcount
+        with self.db.transaction() as s: return _worker_mutation_count(s, update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(paused=paused))
 
     def resume(self,worker):
         return self.pause(worker,False)
@@ -154,7 +160,7 @@ class WorkerRegistry:
         cutoff=int(time.time())-days*86400
         with self.db.transaction() as s:
             ids=select(Worker.id).where(Worker.state=='stopped',Worker.expires<cutoff).order_by(Worker.id).limit(limit)
-            return s.execute(delete(Worker).where(Worker.id.in_(ids),Worker.state=='stopped',Worker.expires<cutoff)).rowcount
+            return _worker_mutation_count(s, delete(Worker).where(Worker.id.in_(ids),Worker.state=='stopped',Worker.expires<cutoff))
 
     def status_many(self,workers):
         if not isinstance(workers,(tuple,list)) or len(workers)>100: raise ValueError('Invalid workers')
@@ -192,7 +198,7 @@ class WorkerRegistry:
         if len(set(ids))!=len(ids): raise ValueError('Duplicate workers')
         now=int(time.time())
         with self.db.transaction() as s:
-            return s.execute(update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(state='stopped',seen=now,expires=now)).rowcount
+            return _worker_mutation_count(s, update(Worker).where(Worker.id.in_(ids),Worker.state!='stopped').values(state='stopped',seen=now,expires=now))
 
     def heartbeat_age(self,worker):
         row=self.get(worker)
