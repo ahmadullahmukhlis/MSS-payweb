@@ -364,7 +364,11 @@ class Leases:
 
     def locked_many(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid lease selection')
-        with self.db.transaction() as s: rows=set(s.scalars(select(Lease.key).where(Lease.key.in_(keys),Lease.expires>int(time.time()))))
+        if not keys:return {}
+        with self.db.transaction() as s:
+            result=s.scalars(select(Lease.key).where(Lease.key.in_(keys),Lease.expires>int(time.time())))
+            try:rows=set(result)
+            finally:result.close()
         return {k:k in rows for k in keys}
 
     def active_count(self):
@@ -719,7 +723,11 @@ class BroadcastBus:
     def channel_counts(self,channels):
         from sqlalchemy import func
         if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c) for c in channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channel selection')
-        with self.db.transaction() as s: rows=dict(s.execute(select(Broadcast.channel,func.count()).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel)).all())
+        if not channels:return {}
+        with self.db.transaction() as s:
+            result=s.execute(select(Broadcast.channel,func.count()).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel))
+            try:rows=dict(result.all())
+            finally:result.close()
         return {c:rows.get(c,0) for c in channels}
 
     def prune_channel(self,channel,retention_seconds=86400):
