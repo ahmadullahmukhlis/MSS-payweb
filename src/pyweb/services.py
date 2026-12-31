@@ -721,7 +721,8 @@ class Events:
                 if fired:return None
                 fired=True
                 self.forget(event,wrapper)
-            return listener(payload)
+            from .orm_tools import sync_call
+            return sync_call(listener,payload)
         self.listen(event,wrapper)
         return wrapper
 
