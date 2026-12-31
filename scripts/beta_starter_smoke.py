@@ -12,11 +12,14 @@ import tempfile
 
 STARTERS=("angular","next","nuxt")
 ASSETS=("mss-workspace.js","mss-workspace.css","mss-config.js","mss-logo.png")
-CLI=(sys.executable,"-c","from pyweb.cli import main; raise SystemExit(main())")
+CLI=(sys.executable,"-I","-c","from pyweb.cli import main; raise SystemExit(main())")
 HEALTH_CHECK="""
 import asyncio
 import os
+import sys
+from pathlib import Path
 import httpx
+sys.path.insert(0,str(Path.cwd()))
 import main
 
 async def check():
@@ -33,7 +36,7 @@ asyncio.run(check())
 
 def clean_environment(environment):
     prefixes=("APP_","PYWEB_","MAIL_","GOOGLE_OAUTH_","GITHUB_OAUTH_")
-    excluded={"DATABASE_URL","CORS_ORIGINS","PASSWORD_RESET_URL","PYTHON_DOTENV_DISABLED"}
+    excluded={"DATABASE_URL","CORS_ORIGINS","PASSWORD_RESET_URL","PYTHON_DOTENV_DISABLED","PYTHONPATH","PYTHONHOME"}
     return {k:v for k,v in environment.items() if k not in excluded and not k.startswith(prefixes)}
 
 
@@ -57,7 +60,7 @@ def smoke(kind,root,env,*,npm_build=False):
     check_assets(project)
     run([*CLI,"migrate"],project,env)
     run([*CLI,"migrate"],project,env)
-    run([sys.executable,"-c",HEALTH_CHECK],project,env)
+    run([sys.executable,"-I","-c",HEALTH_CHECK],project,env)
     if npm_build:
         frontend=project/"frontend"
         run(["npm","install","--no-audit","--no-fund"],frontend,env,timeout=900)
