@@ -186,8 +186,12 @@ class RedisQueue:
         return self.client.eval(_SCRIPT,4,*self.keys,op,id,*args)
 
     def register(self,name,handler):
+        from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
         _label(name)
         if not callable(handler):raise TypeError("Expected job handler")
+        for callback in (handler,getattr(handler,"__call__",None)):
+            if iscoroutinefunction(callback) or isgeneratorfunction(callback) or isasyncgenfunction(callback):
+                raise TypeError("Expected synchronous completed job handler")
         self.handlers[name]=handler
 
     def dispatch(self,name,payload=None,delay=0):
