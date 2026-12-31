@@ -144,6 +144,14 @@ class AsyncQuery:
         return await self.where_key(identity).first()
     async def count(self):
         return await self.session.scalar(select(func.count()).select_from(self._aggregate_source(self._scoped()).subquery()))
+    async def count_models(self):
+        """Count distinct mapped identities within the current query window."""
+        keys=tuple(inspect(self.model).primary_key)
+        stmt=self._scoped().with_only_columns(*keys,maintain_column_froms=True)
+        source=self._aggregate_source(stmt).subquery()
+        identities=select(*source.c).distinct().subquery()
+        return await self.session.scalar(select(func.count()).select_from(identities))
+
     async def page(self,number=1,size=20):
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:raise ValueError("Invalid page")
         self._require_unwindowed()
