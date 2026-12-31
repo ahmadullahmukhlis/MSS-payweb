@@ -411,7 +411,16 @@ class AsyncQuery:
         return bool(await self.session.scalar(select(stmt.exists())))
 
     async def sole(self):
-        stmt=self._cap(self._scoped(),1)
+        scoped=self._scoped()
+        if all(getattr(scoped,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            keys=tuple(inspect(self.model).primary_key)
+            statement=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().limit(2)
+            result=await self.session.execute(statement)
+            try:identities=result.all()
+            finally:result.close()
+            if len(identities)!=1:raise ValueError("Expected exactly one model")
+            scoped=scoped.where(*(key==value for key,value in zip(keys,identities[0],strict=True)))
+        stmt=self._cap(scoped,1)
         if stmt._limit_clause.value==0:raise ValueError("Expected exactly one model")
         result=await self.session.scalars(stmt)
         try:
