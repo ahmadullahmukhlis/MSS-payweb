@@ -412,6 +412,16 @@ class AsyncQuery:
         result=await self.page(page,per_page)
         return {"data":result["items"],"total":total,"page":page,"per_page":per_page,"last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
 
+    async def resource_page_models(self,page=1,per_page=20,*,fields,relations=None):
+        """Serialize a distinct-identity page with model totals."""
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
+        result=await self.page_models(page,per_page)
+        total=await self.count_models()
+        data=resource_collection(result["items"],model=self.model,fields=fields,relations=relations)
+        return {"data":data,"total":total,"page":page,"per_page":per_page,
+                "last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
+
     async def resource_page(self,page=1,per_page=20,*,fields,relations=None):
         """Return a paginated resource envelope without implicit lazy reads."""
         from .model_serialization import resource_selection,resource_collection
