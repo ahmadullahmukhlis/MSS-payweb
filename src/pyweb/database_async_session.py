@@ -181,6 +181,10 @@ def _bounded_select(statement,limit):
         if type(existing) is not int or existing<0:raise ValueError("Expected static query limit")
         cap=min(cap,existing)
     if statement._fetch_clause is not None:raise ValueError("FETCH clause unsupported")
+    if statement._offset_clause is not None:
+        offset=getattr(statement._offset_clause,"value",None)
+        if type(offset) is not int or not 0<=offset<2**63:
+            raise ValueError("Expected static query offset")
     return statement.limit(cap)
 
 
