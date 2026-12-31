@@ -51,7 +51,7 @@ class RedisSubscription:
         """Return one event or None. Invalid or foreign frames are ignored."""
         timeout=_timeout(timeout)
         message=self._pubsub.get_message(ignore_subscribe_messages=True,timeout=timeout)
-        if not message or message.get('type')!='message':
+        if not isinstance(message,dict) or message.get('type')!='message':
             return None
         channel=message.get('channel')
         if channel not in (self._key,self._key.encode()):
@@ -62,7 +62,8 @@ class RedisSubscription:
         try:
             if len(data if isinstance(data,bytes) else data.encode('utf-8'))>MAX_BYTES:
                 return None
-            event=json.loads(data,parse_constant=_invalid_constant,parse_float=_finite_float,object_pairs_hook=_unique_pairs)
+            from .json_serialization import strict_loads
+            event=strict_loads(data,max_bytes=MAX_BYTES)
             if (not isinstance(event,dict) or set(event)!={'id','payload'} or
                 not isinstance(event['id'],str) or not re.fullmatch(r'[a-f0-9]{32}',event['id'])):
                 return None
@@ -113,7 +114,7 @@ class RedisBroadcast:
             while True:
                 remaining=max(0,deadline-time.monotonic())
                 message=pubsub.get_message(ignore_subscribe_messages=False,timeout=remaining)
-                if message and message.get('type')=='subscribe' and message.get('channel') in (key,key.encode()):
+                if isinstance(message,dict) and message.get('type')=='subscribe' and message.get('channel') in (key,key.encode()):
                     break
                 if time.monotonic()>=deadline:
                     raise TimeoutError('Redis subscription acknowledgement timed out')
