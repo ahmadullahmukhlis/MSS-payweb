@@ -100,6 +100,8 @@ class RedisBroadcast:
         raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
         if len(raw.encode('utf-8'))>MAX_BYTES:
             raise ValueError('Broadcast payload too large')
+        from .json_serialization import strict_loads
+        strict_loads(raw,max_bytes=MAX_BYTES)
         subscribers=self.client.publish(key,raw)
         return {'id':event['id'],'subscribers':subscribers}
 
