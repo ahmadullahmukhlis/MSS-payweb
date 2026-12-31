@@ -1510,11 +1510,15 @@ class Views:
         compiled = self.env.get_template(template)
         context = compiled.new_context(data)
         # Rendering the root populates inherited blocks and template variables.
-        for _ in compiled.root_render_func(context):
-            pass
+        root=compiled.root_render_func(context)
+        try:
+            for _ in root:pass
+        finally:root.close()
         if block not in context.blocks:
             raise KeyError(block)
-        return "".join(context.blocks[block][0](context))
+        generated=context.blocks[block][0](context)
+        try:return "".join(generated)
+        finally:generated.close()
 
     def template_blocks(self, name):
         return tuple(sorted(self.env.get_template(name).blocks))
