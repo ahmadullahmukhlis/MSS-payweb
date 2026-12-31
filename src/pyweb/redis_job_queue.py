@@ -264,7 +264,10 @@ class RedisQueue:
         return {k:row[k] for k in ("name","state","attempts","maximum")}
 
     def stats(self):
-        return dict(zip(("pending","running","terminal","total"),map(int,self._run("stats"))))
+        result=self._run("stats")
+        if not isinstance(result,(list,tuple)) or len(result)!=4 or any(type(v) is not int or v<0 for v in result):
+            raise RuntimeError("Invalid Redis statistics")
+        return dict(zip(("pending","running","terminal","total"),result))
 
     def purge(self,*,older_than=86400,limit=100,confirmed=False):
         if confirmed is not True:raise PermissionError("Purge confirmation required")
