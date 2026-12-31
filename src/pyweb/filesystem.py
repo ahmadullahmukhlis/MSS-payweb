@@ -581,15 +581,9 @@ class Storage:
     def file_manifest(self, names, *, maximum_bytes=10485760):
         if type(maximum_bytes) is not int or maximum_bytes < 0:
             raise ValueError("Invalid byte budget")
-        paths = self._selected_paths(names)
-        result = {}
-        total = 0
-        for name in names:
-            data = self.get_bounded(name, max_bytes=min(maximum_bytes-total, 2**31-2))
-            total += len(data)
-            import hashlib
-            result[name] = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-        return result
+        self._selected_paths(names)
+        if not names:return {}
+        return self.digest_manifest(names,max_bytes=maximum_bytes)
 
     def changes(self, **options):
         """Create an independent bounded local disk change observer."""
