@@ -14,23 +14,9 @@ def _ip(v):
     try:return ipaddress.ip_address(v).version
     except ValueError:return None
 def _strict_json(value):
-    if not isinstance(value,str) or len(value)>1048576 or len(value.encode("utf-8"))>1048576:
-        raise ValueError("Invalid JSON input budget")
-    def pairs(items):
-        result={}
-        for key,item in items:
-            if key in result:raise ValueError("Duplicate JSON key")
-            result[key]=item
-        return result
-    def constant(value):raise ValueError("Nonfinite JSON value")
-    def number(value):
-        result=float(value)
-        if not math.isfinite(result):raise ValueError("Nonfinite JSON value")
-        return result
-    parsed=json.loads(value,object_pairs_hook=pairs,parse_constant=constant,parse_float=number)
-    # Encoding every decoded string also checks JSON-escaped surrogates.
-    json.dumps(parsed,ensure_ascii=False,allow_nan=False).encode("utf-8")
-    return parsed
+    from .json_serialization import strict_loads
+    if not isinstance(value,str):raise ValueError("Expected JSON text")
+    return strict_loads(value,max_bytes=1048576,max_depth=64)
 
 def _json(v):
     try:_strict_json(v);return True
