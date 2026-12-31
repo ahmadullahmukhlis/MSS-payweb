@@ -152,6 +152,26 @@ class AsyncQuery:
         identities=select(*source.c).distinct().subquery()
         return await self.session.scalar(select(func.count()).select_from(identities))
 
+    async def page_models(self,number=1,size=20):
+        """Page distinct model identities in primary-key order."""
+        if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:
+            raise ValueError("Invalid page")
+        self._require_unwindowed()
+        keys=tuple(inspect(self.model).primary_key)
+        scoped=self._scoped()
+        stmt=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
+        result=await self.session.execute(stmt.offset((number-1)*size).limit(size+1))
+        try:identities=[tuple(row) for row in result.all()]
+        finally:result.close()
+        selected=identities[:size]
+        if not selected:return {"items":[],"page":number,"has_more":False}
+        from sqlalchemy import and_,or_
+        condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
+        result=await self.session.scalars(scoped.where(condition).order_by(None).order_by(*keys))
+        try:items=result.unique().all()
+        finally:result.close()
+        return {"items":items,"page":number,"has_more":len(identities)>size}
+
     async def page(self,number=1,size=20):
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:raise ValueError("Invalid page")
         self._require_unwindowed()
