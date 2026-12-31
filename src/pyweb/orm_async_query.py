@@ -896,6 +896,7 @@ class AsyncQuery:
                 for row in rows:yield row
 
     async def authorized_fields(self,*names,actor,authorize,maximum=1000):
+        if type(maximum) is not int or not 1<=maximum<=10000:raise ValueError("Invalid row budget")
         from inspect import isawaitable,iscoroutine,isasyncgen,isgenerator
         if not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
         for name in names:self._visible_column(name)
