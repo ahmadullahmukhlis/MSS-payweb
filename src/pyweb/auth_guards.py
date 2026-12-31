@@ -52,7 +52,10 @@ class SessionGuard:
         self.sessions=sessions;self.provider=DatabaseUserProvider() if provider is None else provider
         if not callable(getattr(self.provider,"retrieve",None)):raise TypeError("Invalid user provider")
     def resolve(self,request):
-        if self.sessions.cookie not in request.cookies:return None
+        parser=getattr(self.sessions,"request_token",None)
+        if callable(parser):
+            if parser(request) is None:return None
+        elif self.sessions.cookie not in request.cookies:return None
         # Existing session service enforces expiry and CSRF on unsafe methods.
         identity=self.sessions.current(request)
         with self.sessions.db.transaction() as session:
