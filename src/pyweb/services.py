@@ -1507,9 +1507,13 @@ class Views:
         if not isinstance(headers, Mapping) or len(headers) > 32:
             raise ValueError("Invalid headers")
         import re
+        seen=set()
         for key, value in headers.items():
             if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", key) or key.lower() in ("content-length", "transfer-encoding", "content-type") or not isinstance(value, str) or len(value) > 4096 or any(ord(c) < 32 or ord(c) > 126 for c in value):
                 raise ValueError("Invalid response header")
+            normalized=key.lower()
+            if normalized in seen:raise ValueError("Duplicate response header")
+            seen.add(normalized)
         return HTMLResponse(self.env.get_template(template).render(**data), headers=dict(headers))
 
     def render_fragment(self, template, block, **data):
