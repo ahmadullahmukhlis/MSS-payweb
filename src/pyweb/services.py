@@ -296,7 +296,10 @@ class Cache:
         with self._lock:
             now=time.monotonic();missing=[k for k in keys if k not in self._data or self._data[k][1]<=now]
             current={k:self._data[k][0] for k in keys if k not in missing}
-            values={k:sync_call(loader,k) for k in missing}
+            if self._loading.intersection(missing):raise RuntimeError("Recursive cache loader")
+            self._loading.update(missing)
+            try:values={k:sync_call(loader,k) for k in missing}
+            finally:self._loading.difference_update(missing)
             self.put_many(values,ttl)
             return {k:current[k] if k in current else values[k] for k in keys}
 
@@ -418,7 +421,10 @@ class Cache:
         with self._lock:
             if self.has(key):
                 return self._data[key][0]
-            value = sync_call(loader)
+            if key in self._loading:raise RuntimeError("Recursive cache loader")
+            self._loading.add(key)
+            try:value=sync_call(loader)
+            finally:self._loading.discard(key)
             self.put_forever(key,value)
             return value
 
