@@ -750,6 +750,14 @@ class Query:
         cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
         return {"data":rows,"per_page":per_page,"has_more":result["has_more"],"next_cursor":cursor}
 
+    def resource_cursor_page_models(self,*,after=None,per_page=20,fields,relations=None):
+        """Serialize a distinct cursor page without implicit lazy reads."""
+        from .model_serialization import resource_selection,resource_collection
+        fields,relations=resource_selection(self.model,fields,relations)
+        result=self.cursor_page_models(after=after,per_page=per_page)
+        result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
+        return result
+
     def resource_page_models(self,page=1,per_page=20,*,fields,relations=None):
         """Serialize a distinct-identity page, including its total model count."""
         from .model_serialization import resource_selection,resource_collection
