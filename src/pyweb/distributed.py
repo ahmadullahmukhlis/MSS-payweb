@@ -7,6 +7,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.exc import IntegrityError
 from .database import Model
 
+def _cache_mutation_count(session, statement):
+    result=session.execute(statement)
+    try:return result.rowcount
+    finally:result.close()
+
+
 class CacheEntry(Model):
     __tablename__ = 'pyweb_cache'
     key: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -43,7 +49,7 @@ class DatabaseCache:
         key=self._key(key); data=dict(value=json.dumps(value,allow_nan=False),expires=int(time.time())+ttl)
         try:
             with self.db.transaction() as s:
-                if not s.execute(update(CacheEntry).where(CacheEntry.key==key).values(**data)).rowcount:
+                if not _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==key).values(**data)):
                     s.add(CacheEntry(key=key,**data))
         except IntegrityError:
             with self.db.transaction() as s:
@@ -56,7 +62,7 @@ class DatabaseCache:
         data={"value":json.dumps(value,allow_nan=False),"expires":now+ttl}
         try:
             with self.db.transaction() as s:
-                if s.execute(update(CacheEntry).where(CacheEntry.key==key,CacheEntry.expires<=now).values(**data)).rowcount:return True
+                if _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==key,CacheEntry.expires<=now).values(**data)):return True
                 if s.get(CacheEntry,key) is not None:return False
                 s.add(CacheEntry(key=key,**data))
                 s.flush()
@@ -105,7 +111,7 @@ class DatabaseCache:
         qualified=[self._key(key) for key in keys]
         if not qualified:return 0
         with self.db.transaction() as session:
-            return session.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified))).rowcount
+            return _cache_mutation_count(session, delete(CacheEntry).where(CacheEntry.key.in_(qualified)))
 
     def ttl(self,key):
         """Return remaining seconds without loading the cached payload."""
@@ -122,7 +128,7 @@ class DatabaseCache:
         qualified=self._key(key)
         now=int(time.time())
         with self.db.transaction() as session:
-            return session.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>now).values(expires=now+ttl)).rowcount==1
+            return _cache_mutation_count(session, update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>now).values(expires=now+ttl))==1
 
     def _selection(self,keys):
         if not isinstance(keys,(list,tuple)) or len(keys)>500 or any(not isinstance(k,str) for k in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
@@ -132,7 +138,7 @@ class DatabaseCache:
         qualified=self._key(key)
         raw=json.dumps(value,allow_nan=False)
         with self.db.transaction() as s:
-            return s.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>int(time.time())).values(value=raw)).rowcount==1
+            return _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.expires>int(time.time())).values(value=raw))==1
 
     def has_many(self,keys):
         qualified=self._selection(keys)
@@ -155,7 +161,7 @@ class DatabaseCache:
         if not qualified:return 0
         now=int(time.time())
         with self.db.transaction() as s:
-            return s.execute(update(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>now).values(expires=now+ttl)).rowcount
+            return _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>now).values(expires=now+ttl))
 
     def active_count(self):
         prefix=self.namespace+":"
@@ -195,7 +201,7 @@ class DatabaseCache:
         """Remove all entries in this cache namespace, not other namespaces."""
         with self.db.transaction() as session:
             prefix=self.namespace+":"
-            return session.execute(delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix)).rowcount
+            return _cache_mutation_count(session, delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(prefix))==prefix))
 
     def prune_namespace(self,*,limit=500):
         """Prune expired rows in this namespace with a bounded selection."""
@@ -207,12 +213,12 @@ class DatabaseCache:
         with self.db.transaction() as s:
             keys=list(s.scalars(select(CacheEntry.key).where(scope,CacheEntry.expires<=cutoff).order_by(CacheEntry.key).limit(limit+1)))
             if not keys:return {"removed":0,"more":False}
-            removed=s.execute(delete(CacheEntry).where(scope,CacheEntry.key.in_(keys[:limit]),CacheEntry.expires<=cutoff)).rowcount
+            removed=_cache_mutation_count(s, delete(CacheEntry).where(scope,CacheEntry.key.in_(keys[:limit]),CacheEntry.expires<=cutoff))
             return {"removed":removed,"more":len(keys)>limit}
 
     @observed('cache','prune')
     def prune(self):
-        with self.db.transaction() as s: return s.execute(delete(CacheEntry).where(CacheEntry.expires<=int(time.time()))).rowcount
+        with self.db.transaction() as s: return _cache_mutation_count(s, delete(CacheEntry).where(CacheEntry.expires<=int(time.time())))
 
 
     def put_many(self,values,ttl=60):
@@ -246,20 +252,20 @@ class DatabaseCache:
         encoded={k:json.dumps(v,allow_nan=False) for k,v in values.items()}
         now=int(time.time())
         with self.db.transaction() as s:
-            return {k:s.execute(update(CacheEntry).where(CacheEntry.key==keys[k],CacheEntry.expires>now).values(value=encoded[k])).rowcount==1 for k in sorted(keys)}
+            return {k:_cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==keys[k],CacheEntry.expires>now).values(value=encoded[k]))==1 for k in sorted(keys)}
 
     def compare_and_swap(self,key,expected,value):
         qualified=self._key(key)
         old=json.dumps(expected,allow_nan=False)
         new=json.dumps(value,allow_nan=False)
         with self.db.transaction() as s:
-            return s.execute(update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time())).values(value=new)).rowcount==1
+            return _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time())).values(value=new))==1
 
     def compare_and_delete(self,key,expected):
         qualified=self._key(key)
         old=json.dumps(expected,allow_nan=False)
         with self.db.transaction() as s:
-            return s.execute(delete(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time()))).rowcount==1
+            return _cache_mutation_count(s, delete(CacheEntry).where(CacheEntry.key==qualified,CacheEntry.value==old,CacheEntry.expires>int(time.time())))==1
 
     def compare_and_swap_many(self,changes):
         if not isinstance(changes,dict) or len(changes)>500 or any(not isinstance(p,(list,tuple)) or len(p)!=2 for p in changes.values()):
@@ -271,7 +277,7 @@ class DatabaseCache:
             with self.db.transaction() as s:
                 for key in sorted(keys):
                     old,new=encoded[key]
-                    if s.execute(update(CacheEntry).where(CacheEntry.key==keys[key],CacheEntry.value==old,CacheEntry.expires>now).values(value=new)).rowcount!=1:
+                    if _cache_mutation_count(s, update(CacheEntry).where(CacheEntry.key==keys[key],CacheEntry.value==old,CacheEntry.expires>now).values(value=new))!=1:
                         raise _LeaseUnavailable()
             return True
         except _LeaseUnavailable:
@@ -289,7 +295,7 @@ class DatabaseCache:
     def clear_prefix(self,prefix):
         full=self._key(prefix)
         with self.db.transaction() as s:
-            return s.execute(delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(full))==full)).rowcount
+            return _cache_mutation_count(s, delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(full))==full))
 
 
 class Leases:
