@@ -713,6 +713,27 @@ class Query:
         return self._new(self.statement.order_by(*inspect(self.model).primary_key).offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
+    def page_models(self,page=1,per_page=20):
+        """Page distinct identities in primary-key order, independent of join multiplicity."""
+        if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63:
+            raise ValueError("Invalid pagination")
+        if any(getattr(self.statement,key) is not None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            raise ValueError("Pagination requires an unwindowed query")
+        keys=tuple(inspect(self.model).primary_key)
+        scoped=self._select()
+        statement=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
+        result=self.session.execute(statement.offset((page-1)*per_page).limit(per_page+1))
+        try:identities=[tuple(row) for row in result.all()]
+        finally:result.close()
+        selected=identities[:per_page]
+        if not selected:return {"data":[],"page":page,"per_page":per_page,"has_more":False}
+        from sqlalchemy import and_,or_
+        condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
+        result=self.session.scalars(scoped.where(condition).order_by(None).order_by(*keys))
+        try:items=result.unique().all()
+        finally:result.close()
+        return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
+
     def resource_page(self,page=1,per_page=20,*,fields,relations=None):
         """Return explicitly serialized records with deterministic pagination."""
         if any(getattr(self.statement,k) is not None for k in ("_limit_clause","_offset_clause","_fetch_clause")):
