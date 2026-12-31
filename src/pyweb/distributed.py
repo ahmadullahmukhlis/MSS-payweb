@@ -94,14 +94,8 @@ class DatabaseCache:
         return {key:json.loads(rows[full]) if full in rows else default for key,full in qualified.items()}
 
     def pull(self,key,default=None):
-        """Read and delete an active entry with one SQL DELETE RETURNING."""
-        now=int(time.time())
-        with self.db.transaction() as s:
-            result=s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key),
-                CacheEntry.expires>now).returning(CacheEntry.value))
-            try:row=result.first()
-            finally:result.close()
-            return default if row is None else json.loads(row[0])
+        """Read and delete an active entry atomically."""
+        return self.pull_many([key],default)[key]
 
     @observed('cache','forget')
     def forget(self,key):
@@ -243,10 +237,23 @@ class DatabaseCache:
 
     def pull_many(self,keys,default=None):
         qualified=self._selection(keys)
+        if not qualified:return {}
         with self.db.transaction() as s:
-            result=s.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time())).returning(CacheEntry.key,CacheEntry.value))
-            try:rows=dict(result.all())
-            finally:result.close()
+            from sqlalchemy import and_
+            condition=and_(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time()))
+            dialect=s.get_bind().dialect
+            if dialect.delete_returning:
+                result=s.execute(delete(CacheEntry).where(condition).returning(CacheEntry.key,CacheEntry.value))
+                try:rows=dict(result.all())
+                finally:result.close()
+            else:
+                if dialect.name not in ("mysql","mariadb"):raise ValueError("Unsupported atomic cache pull dialect")
+                result=s.execute(select(CacheEntry.key,CacheEntry.value).where(condition).order_by(CacheEntry.key).with_for_update())
+                try:rows=dict(result.all())
+                finally:result.close()
+                if rows:
+                    count=_cache_mutation_count(s,delete(CacheEntry).where(CacheEntry.key.in_(rows)))
+                    if count!=len(rows):raise RuntimeError("Unexpected cache pull count")
             return {k:json.loads(rows[full]) if full in rows else default for k,full in qualified.items()}
 
     def replace_many(self,values):
