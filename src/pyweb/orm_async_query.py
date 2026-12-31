@@ -397,7 +397,10 @@ class AsyncQuery:
         return self.where(column(self.model,name).between(lower,upper))
 
     async def exists(self):
-        return await self.first() is not None
+        stmt=self._first_cap(self._scoped())
+        if stmt._limit_clause.value==0:return False
+        # The SQL EXISTS projection does not instantiate ORM models.
+        return bool(await self.session.scalar(select(stmt.exists())))
 
     async def sole(self):
         stmt=self._cap(self._scoped(),1)
