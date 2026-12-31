@@ -696,6 +696,15 @@ class Query:
         if all(getattr(statement,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
             statement=statement.order_by(None)
         return self.session.scalar(select(func.count()).select_from(statement.subquery()))
+    def count_models(self):
+        """Count distinct mapped identities within the current query window."""
+        keys=tuple(inspect(self.model).primary_key)
+        stmt=self._select().with_only_columns(*keys,maintain_column_froms=True)
+        if all(getattr(stmt,key) is None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
+            stmt=stmt.order_by(None)
+        source=stmt.subquery()
+        identities=select(*source.c).distinct().subquery()
+        return self.session.scalar(select(func.count()).select_from(identities))
     def exists(self): return self.session.scalar(select(self._select().exists()))
     def paginate(self,page=1,per_page=20):
         if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63: raise ValueError('Invalid pagination')
