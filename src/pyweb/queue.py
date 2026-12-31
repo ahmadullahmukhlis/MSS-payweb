@@ -3,6 +3,12 @@ from dataclasses import dataclass, field
 from sqlalchemy import String, Text, Integer, select, update, func, or_, and_
 from sqlalchemy.orm import Mapped,mapped_column
 from .database import Model
+def _queue_mutation_count(session, statement):
+    result=session.execute(statement)
+    try:return result.rowcount
+    finally:result.close()
+
+
 class Job(Model):
     __tablename__='jobs'
     id:Mapped[int]=mapped_column(primary_key=True)
@@ -186,9 +192,9 @@ class Queue:
         with self.db.transaction() as s:
             lock_group(s,group)
             settle_locked(s,group)
-            count=s.execute(update(Job).where(Job.group_id==group,members(),
+            count=_queue_mutation_count(s, update(Job).where(Job.group_id==group,members(),
                 Job.state.in_(('pending','waiting','running','failed'))).values(
-                state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount
+                state='cancelled',error=None,lease_token=None,lease_until=None))
             settle_locked(s,group)
             return count
     def stats(self,*,name=None):
@@ -270,8 +276,8 @@ class Queue:
         """Cancel an unclaimed standalone job without interfering with group callbacks."""
         if type(id) is not int or not 1<=id<2**63:raise ValueError('Invalid job identity')
         with self.db.transaction() as s:
-            return s.execute(update(Job).where(Job.id==id,Job.state=='pending',Job.group_id.is_(None))
-                .values(state='cancelled',error=None,lease_token=None,lease_until=None)).rowcount==1
+            return _queue_mutation_count(s, update(Job).where(Job.id==id,Job.state=='pending',Job.group_id.is_(None))
+                .values(state='cancelled',error=None,lease_token=None,lease_until=None))==1
 
     def cancel_many(self,ids):
         """Cancel selected unclaimed standalone jobs in one transaction."""
@@ -279,8 +285,8 @@ class Queue:
             raise ValueError("Invalid job selection")
         if not ids:return 0
         with self.db.transaction() as session:
-            return session.execute(update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
-                state="cancelled",error=None,lease_token=None,lease_until=None)).rowcount
+            return _queue_mutation_count(session, update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
+                state="cancelled",error=None,lease_token=None,lease_until=None))
 
     def state_count(self,state,*,name=None):
         if state not in ("pending","waiting","running","done","failed","cancelled"):raise ValueError("Invalid job state")
@@ -300,7 +306,7 @@ class Queue:
         ids=self._administrative_ids(ids)
         if not ids:return 0
         with self.db.transaction() as s:
-            return s.execute(update(Job).where(Job.id.in_(ids),Job.state=="failed",Job.group_id.is_(None)).values(state="pending",attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None)).rowcount
+            return _queue_mutation_count(s, update(Job).where(Job.id.in_(ids),Job.state=="failed",Job.group_id.is_(None)).values(state="pending",attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None))
 
     def _administrative_ids(self,ids):
         if not isinstance(ids,(list,tuple)) or len(ids)>500 or any(type(id) is not int or not 1<=id<2**63 for id in ids) or len(set(ids))!=len(ids):raise ValueError("Invalid job selection")
@@ -312,7 +318,7 @@ class Queue:
         ids=self._administrative_ids(ids)
         if not ids:return 0
         with self.db.transaction() as s:
-            return s.execute(delete(Job).where(Job.id.in_(ids),Job.state.in_(("done","cancelled")),Job.group_id.is_(None))).rowcount
+            return _queue_mutation_count(s, delete(Job).where(Job.id.in_(ids),Job.state.in_(("done","cancelled")),Job.group_id.is_(None)))
 
     def expired_lease_count(self):
         with self.db.transaction() as s:
@@ -323,8 +329,8 @@ class Queue:
         if type(id) is not int or not 1<=id<2**63:raise ValueError("Invalid job identity")
         if type(delay) is not int or not 0<=delay<=365*86400:raise ValueError("Invalid job delay")
         with self.db.transaction() as s:
-            return s.execute(update(Job).where(Job.id==id,Job.state=="pending",Job.group_id.is_(None))
-                .values(available=int(time.time())+delay)).rowcount==1
+            return _queue_mutation_count(s, update(Job).where(Job.id==id,Job.state=="pending",Job.group_id.is_(None))
+                .values(available=int(time.time())+delay))==1
 
     def reschedule_many(self,ids,delay):
         """Reschedule selected unclaimed standalone jobs in one update."""
@@ -333,8 +339,8 @@ class Queue:
         if type(delay) is not int or not 0<=delay<=365*86400:raise ValueError("Invalid job delay")
         if not ids:return 0
         with self.db.transaction() as session:
-            return session.execute(update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
-                available=int(time.time())+delay)).rowcount
+            return _queue_mutation_count(session, update(Job).where(Job.id.in_(ids),Job.state=="pending",Job.group_id.is_(None)).values(
+                available=int(time.time())+delay))
 
     def reschedule_at(self,id,when):
         """Move an unclaimed standalone job to an aware datetime."""
@@ -356,7 +362,7 @@ class Queue:
             if group is not None and (step is None or step>=0):
                 lock_group(s,group)
                 settle_locked(s,group)
-            return s.execute(update(Job).where(Job.id==id,Job.state=='failed').values(state='pending',attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None)).rowcount==1
+            return _queue_mutation_count(s, update(Job).where(Job.id==id,Job.state=='failed').values(state='pending',attempts=0,error=None,available=int(time.time()),lease_token=None,lease_until=None))==1
     def count_by_handler(self,*,limit=100):
         if type(limit) is not int or not 1<=limit<=500: raise ValueError('Invalid report limit')
         with self.db.transaction() as s: return dict(s.execute(select(Job.name,func.count()).group_by(Job.name).order_by(Job.name).limit(limit)).all())
