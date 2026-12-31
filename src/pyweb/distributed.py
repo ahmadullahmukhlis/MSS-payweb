@@ -644,12 +644,12 @@ class BroadcastBus:
 
     def latest_id(self,channel):
         from sqlalchemy import func
-        if not isinstance(channel,str) or not 1<=len(channel)<=160: raise ValueError('Invalid channel')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel): raise ValueError('Invalid channel')
         with self.db.transaction() as s: return s.scalar(select(func.max(Broadcast.id)).where(Broadcast.channel==channel))
 
     def earliest_id(self,channel):
         from sqlalchemy import func
-        if not isinstance(channel,str) or not 1<=len(channel)<=160: raise ValueError('Invalid channel')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel): raise ValueError('Invalid channel')
         with self.db.transaction() as s: return s.scalar(select(func.min(Broadcast.id)).where(Broadcast.channel==channel))
 
     def has_after(self,channel,after=0):
@@ -668,23 +668,23 @@ class BroadcastBus:
         with self.db.transaction() as s: return tuple(Broadcast.create(s,channel=channel,payload=row,created=int(time.time())).id for row in rows)
 
     def poll_latest(self,channel,*,limit=20):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid channel or limit')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(limit) is not int or not 1<=limit<=100: raise ValueError('Invalid channel or limit')
         with self.db.transaction() as s:
             rows=s.scalars(select(Broadcast).where(Broadcast.channel==channel).order_by(Broadcast.id.desc()).limit(limit))
             return [{'id':r.id,'payload':json.loads(r.payload)} for r in reversed(list(rows))]
 
     def channel_counts(self,channels):
         from sqlalchemy import func
-        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 for c in channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channel selection')
+        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c) for c in channels) or len(set(channels))!=len(channels): raise ValueError('Invalid channel selection')
         with self.db.transaction() as s: rows=dict(s.execute(select(Broadcast.channel,func.count()).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel)).all())
         return {c:rows.get(c,0) for c in channels}
 
     def prune_channel(self,channel,retention_seconds=86400):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.created<int(time.time())-retention_seconds)).rowcount
 
     def delete_through(self,channel,cursor):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(cursor) is not int or not 1<=cursor<2**63: raise ValueError('Invalid cursor')
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(cursor) is not int or not 1<=cursor<2**63: raise ValueError('Invalid cursor')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id<=cursor)).rowcount
 
 
@@ -722,27 +722,27 @@ class BroadcastBus:
 
     def count_after(self,channel,after=0):
         from sqlalchemy import func
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(after) is not int or not 0<=after<2**63:
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(after) is not int or not 0<=after<2**63:
             raise ValueError("Invalid cursor")
         with self.db.transaction() as s:
             return s.scalar(select(func.count()).select_from(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after))
 
     def get_message(self,channel,identity):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(identity) is not int or not 1<=identity<2**63:
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(identity) is not int or not 1<=identity<2**63:
             raise ValueError("Invalid message identity")
         with self.db.transaction() as s:
             row=s.scalar(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id==identity))
             return None if row is None else {"id":row.id,"payload":json.loads(row.payload),"created":row.created}
 
     def delete_message(self,channel,identity):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160 or type(identity) is not int or not 1<=identity<2**63:
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(identity) is not int or not 1<=identity<2**63:
             raise ValueError("Invalid message identity")
         with self.db.transaction() as s:
             return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id==identity)).rowcount==1
 
     def latest_cursors(self,channels):
         from sqlalchemy import func
-        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 for c in channels) or len(set(channels))!=len(channels):
+        if not isinstance(channels,(tuple,list)) or len(channels)>100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c) for c in channels) or len(set(channels))!=len(channels):
             raise ValueError("Invalid channels")
         with self.db.transaction() as s:
             rows=dict(s.execute(select(Broadcast.channel,func.max(Broadcast.id)).where(Broadcast.channel.in_(channels)).group_by(Broadcast.channel)).all())
@@ -750,20 +750,20 @@ class BroadcastBus:
 
     def channel_bounds(self,channel):
         from sqlalchemy import func
-        if not isinstance(channel,str) or not 1<=len(channel)<=160:
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel):
             raise ValueError("Invalid channel")
         with self.db.transaction() as s:
             return tuple(s.execute(select(func.min(Broadcast.id),func.max(Broadcast.id)).where(Broadcast.channel==channel)).one())
 
     def clear_channel(self,channel):
-        if not isinstance(channel,str) or not 1<=len(channel)<=160:
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel):
             raise ValueError("Invalid channel")
         with self.db.transaction() as s:
             return s.execute(delete(Broadcast).where(Broadcast.channel==channel)).rowcount
 
     def delete_cursors(self,cursors):
         from collections.abc import Mapping
-        if not isinstance(cursors,Mapping) or not 1<=len(cursors)<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or type(i) is not int or not 1<=i<2**63 for c,i in cursors.items()):
+        if not isinstance(cursors,Mapping) or not 1<=len(cursors)<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c) or type(i) is not int or not 1<=i<2**63 for c,i in cursors.items()):
             raise ValueError("Invalid cursors")
         with self.db.transaction() as s:
             return {c:s.execute(delete(Broadcast).where(Broadcast.channel==c,Broadcast.id<=i)).rowcount for c,i in cursors.items()}
