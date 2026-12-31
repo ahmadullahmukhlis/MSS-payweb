@@ -18,7 +18,9 @@ def resource_json(instance,*,fields,relations=None):
         if isinstance(value,UUID):return str(value)
         if isinstance(value,Enum):return value.value
         raise TypeError("Unsupported resource value: "+type(value).__name__)
-    return json.dumps(resource_dict(instance,fields=fields,relations=relations),default=default,allow_nan=False,ensure_ascii=False)
+    raw=json.dumps(resource_dict(instance,fields=fields,relations=relations),default=default,allow_nan=False,ensure_ascii=False)
+    raw.encode("utf-8")
+    return raw
 
 def resource_selection(model,fields,relations=None,*,_depth=0):
     """Validate a complete projection against mapper metadata before querying."""
