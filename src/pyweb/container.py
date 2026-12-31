@@ -196,7 +196,8 @@ class Container:
             self.bind(alias,lambda container:container.resolve(target))
 
     def bound_all(self,keys):
-        if not isinstance(keys,(list,tuple)) or not keys or len(keys)>100:raise ValueError("Invalid dependency selection")
+        keys=self._selected_keys(keys)
+        if not keys:raise ValueError("Invalid dependency selection")
         with self._lock:return all(self.bound(key) for key in keys)
 
     def resolved_keys(self):
