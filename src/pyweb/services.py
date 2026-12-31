@@ -190,7 +190,14 @@ class Cache:
 
     def has_many(self,keys):
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(key,str) or not key for key in keys) or len(set(keys))!=len(keys):raise ValueError("Invalid cache selection")
-        with self._lock:return {key:self.has(key) for key in keys}
+        with self._lock:
+            now=time.monotonic()
+            result={}
+            for key in keys:
+                entry=self._data.get(key)
+                result[key]=entry is not None and entry[1]>now
+                if not result[key]:self._data.pop(key,None)
+            return result
 
     def touch_many(self,keys,ttl=60):
         import math
@@ -232,7 +239,16 @@ class Cache:
 
     def ttl_many(self,keys):
         if not isinstance(keys,(tuple,list)) or len(keys)>500 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys): raise ValueError('Invalid key selection')
-        with self._lock: return {k:self.ttl(k) for k in keys}
+        with self._lock:
+            now=time.monotonic()
+            result={}
+            for key in keys:
+                entry=self._data.get(key)
+                if entry is None or entry[1]<=now:
+                    self._data.pop(key,None)
+                    result[key]=None
+                else:result[key]=entry[1]-now
+            return result
 
     def compare_and_swap(self,key,expected,value):
         with self._lock:
