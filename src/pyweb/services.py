@@ -1545,12 +1545,15 @@ class Views:
         if type(max_bytes) is not int or not 1 <= max_bytes <= 16777216:
             raise ValueError("Invalid output budget")
         total = 0
-        for part in self.env.get_template(template).generate(**data):
-            chunk = part.encode("utf-8")
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError("View output exceeds budget")
-            yield chunk
+        generated=self.env.get_template(template).generate(**data)
+        try:
+            for part in generated:
+                chunk=part.encode("utf-8")
+                total+=len(chunk)
+                if total>max_bytes:
+                    raise ValueError("View output exceeds budget")
+                yield chunk
+        finally:generated.close()
 
     def template_inventory(self, names):
         if not isinstance(names, (list, tuple)) or len(names) > 100 or len(set(names)) != len(names):
