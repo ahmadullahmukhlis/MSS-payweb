@@ -260,8 +260,19 @@ class RedisQueue:
     def status(self,id):
         raw=self.client.hget(self.keys[0],_identity(id))
         if raw is None:return None
-        row=json.loads(raw)
-        return {k:row[k] for k in ("name","state","attempts","maximum")}
+        from .json_serialization import strict_loads
+        try:
+            row=strict_loads(raw,max_bytes=6*1048576+4096)
+            if not isinstance(row,dict):raise ValueError("Invalid job record")
+            name=_label(row["name"])
+            state=row["state"]
+            if state not in ("pending","running","done","failed","cancelled"):
+                raise ValueError("Invalid job state")
+            maximum=_integer(row["maximum"],1,100)
+            attempts=_integer(row["attempts"],0,maximum)
+            return {"name":name,"state":state,"attempts":attempts,"maximum":maximum}
+        except (ValueError,TypeError,KeyError,RecursionError):
+            raise RuntimeError("Invalid stored job status") from None
 
     def stats(self):
         return dict(zip(("pending","running","terminal","total"),map(int,self._run("stats"))))
