@@ -31,6 +31,9 @@ def test_async_model_pagination_ignores_join_multiplicity():
                 session.add_all([BetaAsyncPageChild(parent_id=i) for i in (1, 1, 1, 2, 3, 3)])
             async with factory.begin() as session:
                 query = AsyncQuery(BetaAsyncPageParent, session, select(BetaAsyncPageParent).join(BetaAsyncPageChild))
+                window = query._new(query.statement.add_columns(BetaAsyncPageChild.id).distinct().order_by(BetaAsyncPageChild.id).limit(3))
+                assert await window.count_models() == 1
+                assert await query.count_models() == 3
                 first = await query.page_models(1, 2)
                 second = await query.page_models(2, 2)
                 assert [row.id for row in first["items"]] == [1, 2]
