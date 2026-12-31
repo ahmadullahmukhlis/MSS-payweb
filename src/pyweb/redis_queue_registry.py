@@ -85,12 +85,18 @@ class RedisQueueRegistry:
         self.settings=settings
         self._closed=False
         queues={}
-        for name in settings.names:
-            queue=RedisQueue(client,name,namespace=settings.namespace,max_attempts=settings.max_attempts,
-                             lease_seconds=settings.lease_seconds,max_bytes=settings.max_bytes)
-            for key,handler in inventories[name].items():queue.register(key,handler)
-            queues[name]=queue
-        self.queues=MappingProxyType(queues)
+        try:
+            for name in settings.names:
+                queue=RedisQueue(client,name,namespace=settings.namespace,max_attempts=settings.max_attempts,
+                                 lease_seconds=settings.lease_seconds,max_bytes=settings.max_bytes)
+                for key,handler in inventories[name].items():queue.register(key,handler)
+                queues[name]=queue
+            self.queues=MappingProxyType(queues)
+        except BaseException:
+            if self._owned:
+                try:client.close()
+                except Exception:pass
+            raise
 
     def get(self,name="default"):
         if self._closed:raise RuntimeError("Redis registry closed")
