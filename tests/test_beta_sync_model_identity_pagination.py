@@ -26,6 +26,9 @@ def test_model_pagination_ignores_join_multiplicity():
             session.flush()
             query = BetaPageParent.query(session)
             query = query._new(query.statement.join(BetaPageChild))
+            window = query._new(query.statement.add_columns(BetaPageChild.id).distinct().order_by(BetaPageChild.id).limit(3))
+            assert window.count_models() == 1
+            assert query.count_models() == 3
             first = query.page_models(1, 2)
             second = query.page_models(2, 2)
             assert [row.id for row in first["data"]] == [1, 2]
