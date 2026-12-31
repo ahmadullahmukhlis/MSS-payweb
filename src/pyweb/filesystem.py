@@ -142,8 +142,14 @@ class Storage:
         import json
         if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
         if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        remaining=max_bytes
         def validate(item,depth):
+            nonlocal remaining
             if depth>max_depth:raise ValueError("JSON exceeds depth budget")
+            remaining-=1
+            if remaining<0:raise ValueError("Storage byte limit exceeded")
+            if isinstance(item,(dict,list,tuple)) and len(item)>remaining:
+                raise ValueError("Storage byte limit exceeded")
             if isinstance(item,dict):
                 for key,child in item.items():
                     if not isinstance(key,str):raise ValueError("Expected JSON object keys")
