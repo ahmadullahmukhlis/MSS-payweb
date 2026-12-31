@@ -4,6 +4,23 @@ from . import __version__
 from .scaffold import FRONTENDS,new_project,frontend
 from .cli_presentation import ProfessionalParser, descriptions
 
+def _stop_frontend(process):
+    """Stop the isolated npm process group and reap the child on every exit."""
+    import signal
+    def send(sig):
+        try:
+            os.killpg(process.pid,sig)
+        except ProcessLookupError:
+            pass
+    if process.poll() is None:
+        send(signal.SIGTERM)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        send(signal.SIGKILL)
+        process.wait(timeout=10)
+
+
 def project():
     if not Path('main.py').is_file(): raise ValueError('Run inside a PyWeb application directory')
     sys.path.insert(0,str(Path.cwd()))
@@ -702,10 +719,8 @@ def main(argv=None):
                     show_server_start(args.host,args.port,reload=cmd=='dev',frontend=getattr(args,'with_frontend',False),color_mode=color_mode)
                 uvicorn.run('main:app',host=args.host,port=args.port,reload=cmd=='dev')
             finally:
-                if process:
-                    import signal
-                    if process.poll() is None: os.killpg(process.pid,signal.SIGTERM)
-                    process.wait(timeout=10)
+                if process is not None:
+                    _stop_frontend(process)
         else:
             app=project()
             if cmd in ('db:show','db:table'):
