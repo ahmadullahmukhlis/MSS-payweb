@@ -298,6 +298,12 @@ class DatabaseCache:
             return _cache_mutation_count(s, delete(CacheEntry).where(func.substr(CacheEntry.key,1,len(full))==full))
 
 
+def _lease_mutation_count(session, statement):
+    result=session.execute(statement)
+    try:return result.rowcount
+    finally:result.close()
+
+
 class Leases:
     def __init__(self, db): self.db=db
     def acquire(self,key,ttl):
@@ -306,7 +312,7 @@ class Leases:
         owner=secrets.token_hex(24); now=int(time.time())
         try:
             with self.db.transaction() as s:
-                if s.execute(update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owner,expires=now+ttl)).rowcount: return owner
+                if _lease_mutation_count(s, update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owner,expires=now+ttl)): return owner
                 if s.get(Lease,key): return None
                 s.add(Lease(key=key,owner=owner,expires=now+ttl))
             return owner
@@ -334,13 +340,13 @@ class Leases:
             raise ValueError("Invalid lease renewal")
         now=int(time.time())
         with self.db.transaction() as s:
-            return s.execute(update(Lease).where(Lease.key==key,Lease.owner==owner,Lease.expires>now)
-                .values(expires=now+ttl)).rowcount==1
+            return _lease_mutation_count(s, update(Lease).where(Lease.key==key,Lease.owner==owner,Lease.expires>now)
+                .values(expires=now+ttl))==1
 
     def release(self,key,owner):
-        with self.db.transaction() as s: return bool(s.execute(delete(Lease).where(Lease.key==key,Lease.owner==owner)).rowcount)
+        with self.db.transaction() as s: return bool(_lease_mutation_count(s, delete(Lease).where(Lease.key==key,Lease.owner==owner)))
     def prune(self):
-        with self.db.transaction() as s: return s.execute(delete(Lease).where(Lease.expires<=int(time.time()))).rowcount
+        with self.db.transaction() as s: return _lease_mutation_count(s, delete(Lease).where(Lease.expires<=int(time.time())))
 
     def locked(self,key):
         if not isinstance(key,str) or not 1<=len(key)<=255: raise ValueError('Invalid lease key')
@@ -371,7 +377,7 @@ class Leases:
         try:
             with self.db.transaction() as s:
                 for key in sorted(keys):
-                    if s.execute(update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owners[key],expires=now+ttl)).rowcount: continue
+                    if _lease_mutation_count(s, update(Lease).where(Lease.key==key,Lease.expires<=now).values(owner=owners[key],expires=now+ttl)): continue
                     if s.get(Lease,key) is not None: raise _LeaseUnavailable()
                     s.add(Lease(key=key,owner=owners[key],expires=now+ttl));s.flush()
         except (IntegrityError,_LeaseUnavailable): return None
@@ -379,19 +385,19 @@ class Leases:
 
     def release_many(self,owners):
         if not isinstance(owners,dict) or len(owners)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()): raise ValueError('Invalid lease identities')
-        with self.db.transaction() as s: return sum(s.execute(delete(Lease).where(Lease.key==k,Lease.owner==o)).rowcount for k,o in owners.items())
+        with self.db.transaction() as s: return sum(_lease_mutation_count(s, delete(Lease).where(Lease.key==k,Lease.owner==o)) for k,o in owners.items())
 
     def renew_many(self,owners,ttl):
         if not isinstance(owners,dict) or len(owners)>100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()) or type(ttl) is not int or not 1<=ttl<=86400: raise ValueError('Invalid lease renewal')
         now=int(time.time())
-        with self.db.transaction() as s: return {k:s.execute(update(Lease).where(Lease.key==k,Lease.owner==o,Lease.expires>now).values(expires=now+ttl)).rowcount==1 for k,o in owners.items()}
+        with self.db.transaction() as s: return {k:_lease_mutation_count(s, update(Lease).where(Lease.key==k,Lease.owner==o,Lease.expires>now).values(expires=now+ttl))==1 for k,o in owners.items()}
 
     def prune_batch(self,*,limit=500):
         if type(limit) is not int or not 1<=limit<=1000: raise ValueError('Invalid prune limit')
         now=int(time.time())
         with self.db.transaction() as s:
             keys=select(Lease.key).where(Lease.expires<=now).order_by(Lease.key).limit(limit)
-            return s.execute(delete(Lease).where(Lease.key.in_(keys),Lease.expires<=now)).rowcount
+            return _lease_mutation_count(s, delete(Lease).where(Lease.key.in_(keys),Lease.expires<=now))
 
     def run_if_acquired(self,key,ttl,callback):
         from .orm_tools import sync_call
