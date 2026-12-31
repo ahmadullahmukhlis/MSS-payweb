@@ -206,7 +206,10 @@ class RedisQueue:
         return identity
 
     def recover(self,*,limit=100):
-        return int(self._run("recover","",_integer(limit,1,1000)))
+        limit=_integer(limit,1,1000)
+        result=self._run("recover","",limit)
+        if type(result) is not int or not 0<=result<=limit:raise RuntimeError("Invalid recovery count")
+        return result
 
     def claim(self,*,recovery_limit=100):
         token=secrets.token_hex(32)
@@ -281,7 +284,10 @@ class RedisQueue:
 
     def purge(self,*,older_than=86400,limit=100,confirmed=False):
         if confirmed is not True:raise PermissionError("Purge confirmation required")
-        return int(self._run("purge","",_integer(older_than,0,365*86400)*1000,_integer(limit,1,1000)))
+        limit=_integer(limit,1,1000)
+        result=self._run("purge","",_integer(older_than,0,365*86400)*1000,limit)
+        if type(result) is not int or not 0<=result<=limit:raise RuntimeError("Invalid purge count")
+        return result
 
     def work_once(self,*,retry_delay=0):
         _integer(retry_delay,0,365*86400)
