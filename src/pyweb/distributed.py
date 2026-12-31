@@ -730,10 +730,16 @@ class BroadcastBus:
         from collections.abc import Mapping
         if not isinstance(messages,Mapping) or not 1<=len(messages)<=100 or any(not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(x)<32 or ord(x)==127 for x in c) for c in messages):
             raise ValueError("Invalid channel mapping")
-        encoded={c:json.dumps(v,allow_nan=False,ensure_ascii=False) for c,v in messages.items()}
-        sizes=[len(v.encode("utf-8")) for v in encoded.values()]
-        if max(sizes)>65536 or sum(sizes)>1048576:
-            raise ValueError("Payload budget exceeded")
+        from .json_serialization import strict_loads
+        encoded={}
+        total=0
+        for channel,payload in messages.items():
+            raw=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+            size=len(raw.encode("utf-8"))
+            total+=size
+            if size>65536 or total>1048576:raise ValueError("Payload budget exceeded")
+            strict_loads(raw,max_bytes=65536)
+            encoded[channel]=raw
         with self.db.transaction() as s:
             now=int(time.time())
             return {c:Broadcast.create(s,channel=c,payload=v,created=now).id for c,v in encoded.items()}
