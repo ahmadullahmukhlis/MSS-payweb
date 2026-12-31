@@ -1,3 +1,9 @@
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Application entrypoint owns dotenv initialization; process environment wins.
+load_dotenv(Path(__file__).resolve().with_name(".env"), override=False, interpolate=False)
+
 from pyweb import Application, Settings, Database, Translator
 from pyweb.config_cache import Config
 from pyweb.disks import Disks
