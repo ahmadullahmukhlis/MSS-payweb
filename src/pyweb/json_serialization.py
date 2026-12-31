@@ -356,6 +356,10 @@ def restricted_json_patch(document, operations, *, allowed_paths, max_operations
     for operation in operations:
         if not isinstance(operation,dict) or "path" not in operation:
             raise ValueError("Invalid patch operation")
+    if type(max_bytes) is not int or not 1<=max_bytes<=16*1048576:
+        raise ValueError("Invalid patch byte budget")
+    if encoded_json_size(operations)>max_bytes:
+        raise ValueError("Patch byte budget exceeded")
     # Check each operation against the evolving document. Array insertions
     # and removals shift sibling indices, so authorize their parent as well.
     result=apply_json_patch(document,[],max_operations=max_operations,max_bytes=max_bytes)
