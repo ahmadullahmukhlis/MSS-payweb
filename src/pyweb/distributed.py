@@ -655,6 +655,8 @@ class BroadcastBus:
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
         data=json.dumps(payload,allow_nan=False,ensure_ascii=False)
         if len(data.encode())>65536: raise ValueError('Payload too large')
+        from .json_serialization import strict_loads
+        strict_loads(data,max_bytes=65536)
         with self.db.transaction() as s: return Broadcast.create(s,channel=channel,payload=data,created=int(time.time())).id
     def poll(self,channel,after=0,limit=100):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel):raise ValueError('Invalid channel')
@@ -697,8 +699,16 @@ class BroadcastBus:
 
     def publish_many(self,channel,payloads):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(c)<32 or ord(c)==127 for c in channel) or not isinstance(payloads,(tuple,list)) or not 1<=len(payloads)<=100: raise ValueError('Invalid broadcast batch')
-        rows=[json.dumps(p,allow_nan=False,ensure_ascii=False) for p in payloads]
-        if any(len(row.encode())>65536 for row in rows) or sum(len(row.encode()) for row in rows)>1048576: raise ValueError('Broadcast batch exceeds budget')
+        from .json_serialization import strict_loads
+        rows=[]
+        total=0
+        for payload in payloads:
+            row=json.dumps(payload,allow_nan=False,ensure_ascii=False)
+            size=len(row.encode("utf-8"))
+            total+=size
+            if size>65536 or total>1048576:raise ValueError("Broadcast batch exceeds budget")
+            strict_loads(row,max_bytes=65536)
+            rows.append(row)
         with self.db.transaction() as s: return tuple(Broadcast.create(s,channel=channel,payload=row,created=int(time.time())).id for row in rows)
 
     def poll_latest(self,channel,*,limit=20):
