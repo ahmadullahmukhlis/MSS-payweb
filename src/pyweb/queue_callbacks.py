@@ -28,7 +28,8 @@ def add_callbacks(session, group, handlers):
 
 def lock_group(session, group):
     # A write acquires the group rows on SQLite as well as on server databases.
-    session.execute(update(Job).where(Job.group_id == group).values(group_id=Job.group_id))
+    result=session.execute(update(Job).where(Job.group_id == group).values(group_id=Job.group_id))
+    result.close()
 
 
 def settle_locked(session, group):
