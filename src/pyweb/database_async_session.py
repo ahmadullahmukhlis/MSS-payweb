@@ -326,6 +326,7 @@ async def async_transaction_timeout(factory,callback,*,seconds=30):
 
 async def async_authorized_rows(session,statement,*,actor,authorize,limit=1000):
     _bounded_select(statement,limit)
+    _index_projection_keys(statement)
     if actor is None or not callable(authorize):raise PermissionError("Query denied")
     decision=authorize(actor)
     if inspect.isawaitable(decision):decision=await decision
