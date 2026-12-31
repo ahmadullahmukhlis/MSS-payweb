@@ -78,7 +78,9 @@ class WorkerRegistry:
             raise ValueError('Invalid worker limit')
         now = int(time.time())
         with self.db.transaction() as s:
-            rows = s.scalars(select(Worker).order_by(Worker.seen.desc(),Worker.id).limit(limit)).all()
+            result=s.scalars(select(Worker).order_by(Worker.seen.desc(),Worker.id).limit(limit))
+            try:rows=result.all()
+            finally:result.close()
             return [{'id':r.id, 'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,
                      'pause_requested':r.paused, 'started':r.started, 'last_seen':r.seen,
                      'expires':r.expires} for r in rows]
@@ -166,9 +168,12 @@ class WorkerRegistry:
         if not isinstance(workers,(tuple,list)) or len(workers)>100: raise ValueError('Invalid workers')
         ids=tuple(map(_id,workers))
         if len(set(ids))!=len(ids): raise ValueError('Duplicate workers')
+        if not ids:return {}
         now=int(time.time())
         with self.db.transaction() as s:
-            rows={r.id:{'id':r.id,'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,'pause_requested':r.paused,'last_seen':r.seen,'started':r.started,'expires':r.expires} for r in s.scalars(select(Worker).where(Worker.id.in_(ids)))}
+            result=s.scalars(select(Worker).where(Worker.id.in_(ids)))
+            try:rows={r.id:{'id':r.id,'state':'stale' if r.state!='stopped' and r.expires<=now else r.state,'pause_requested':r.paused,'last_seen':r.seen,'started':r.started,'expires':r.expires} for r in result}
+            finally:result.close()
         return {k:rows.get(k) for k in ids}
 
     def missing_workers(self,workers):
