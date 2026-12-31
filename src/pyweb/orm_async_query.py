@@ -865,13 +865,16 @@ class AsyncQuery:
                 for row in rows:yield row
 
     async def authorized_fields(self,*names,actor,authorize,maximum=1000):
-        from inspect import isawaitable
+        from inspect import isawaitable,iscoroutine,isasyncgen,isgenerator
         if not 1<=len(names)<=64 or any(not isinstance(n,str) for n in names) or len(set(names))!=len(names):raise ValueError("Invalid projection")
         for name in names:self._visible_column(name)
         if actor is None or not callable(authorize):raise PermissionError("Projection denied")
         for name in names:
             allowed=authorize(actor,self.model,name)
             if isawaitable(allowed):allowed=await allowed
+            if iscoroutine(allowed):allowed.close()
+            elif isasyncgen(allowed):await allowed.aclose()
+            elif isgenerator(allowed):allowed.close()
             if allowed is not True:raise PermissionError("Projection denied")
         return await self.select_fields(*names,maximum=maximum)
 
