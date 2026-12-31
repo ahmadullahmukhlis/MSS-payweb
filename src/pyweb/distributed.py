@@ -91,8 +91,10 @@ class DatabaseCache:
         """Read and delete an active entry with one SQL DELETE RETURNING."""
         now=int(time.time())
         with self.db.transaction() as s:
-            row=s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key),
-                CacheEntry.expires>now).returning(CacheEntry.value)).first()
+            result=s.execute(delete(CacheEntry).where(CacheEntry.key==self._key(key),
+                CacheEntry.expires>now).returning(CacheEntry.value))
+            try:row=result.first()
+            finally:result.close()
             return default if row is None else json.loads(row[0])
 
     @observed('cache','forget')
@@ -236,8 +238,10 @@ class DatabaseCache:
     def pull_many(self,keys,default=None):
         qualified=self._selection(keys)
         with self.db.transaction() as s:
-            rows=dict(s.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time())).returning(CacheEntry.key,CacheEntry.value)).all())
-        return {k:json.loads(rows[full]) if full in rows else default for k,full in qualified.items()}
+            result=s.execute(delete(CacheEntry).where(CacheEntry.key.in_(qualified.values()),CacheEntry.expires>int(time.time())).returning(CacheEntry.key,CacheEntry.value))
+            try:rows=dict(result.all())
+            finally:result.close()
+            return {k:json.loads(rows[full]) if full in rows else default for k,full in qualified.items()}
 
     def replace_many(self,values):
         if not isinstance(values,dict) or len(values)>500:
