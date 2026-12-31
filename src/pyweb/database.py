@@ -1326,12 +1326,17 @@ class Database:
 
     def sole_row(self, statement, parameters=None):
         with self.transaction() as session:
-            return dict(session.execute(statement,parameters or {}).mappings().one())
+            result=session.execute(statement,parameters or {}).mappings()
+            try:return dict(result.one())
+            finally:result.close()
 
     def sole_row_or_none(self, statement, parameters=None):
         with self.transaction() as session:
-            result=session.execute(statement,parameters or {}).mappings().one_or_none()
-            return None if result is None else dict(result)
+            result=session.execute(statement,parameters or {}).mappings()
+            try:
+                row=result.one_or_none()
+                return None if row is None else dict(row)
+            finally:result.close()
 
     def has_rows(self, statement, parameters=None):
         with self.transaction() as session:
@@ -1346,7 +1351,12 @@ class Database:
         if not isinstance(operations,(list,tuple)) or not 1<=len(operations)<=100 or any(not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[1],Mapping) for item in operations):
             raise ValueError("Invalid transaction operations")
         with self.transaction() as session:
-            return tuple(session.execute(stmt,dict(params)).rowcount for stmt,params in operations)
+            counts=[]
+            for stmt,params in operations:
+                result=session.execute(stmt,dict(params))
+                try:counts.append(result.rowcount)
+                finally:result.close()
+            return tuple(counts)
 
     def run_sequence(self, callbacks):
         from .orm_tools import sync_call
@@ -1398,7 +1408,9 @@ class Database:
         if type(expected) is not int or expected<0:
             raise ValueError("Invalid expected row count")
         with self.transaction() as session:
-            count=session.execute(statement,parameters or {}).rowcount
+            result=session.execute(statement,parameters or {})
+            try:count=result.rowcount
+            finally:result.close()
             if count!=expected:
                 raise ValueError("Unexpected affected row count")
             return count
@@ -1408,4 +1420,9 @@ class Database:
         if not isinstance(statements,Mapping) or not 1<=len(statements)<=100 or any(not isinstance(k,str) or not k or not isinstance(v,(list,tuple)) or len(v)!=2 or not isinstance(v[1],Mapping) for k,v in statements.items()):
             raise ValueError("Invalid statement mapping")
         with self.transaction() as session:
-            return {key:session.execute(stmt,dict(params)).scalar_one() for key,(stmt,params) in statements.items()}
+            values={}
+            for key,(stmt,params) in statements.items():
+                result=session.execute(stmt,dict(params))
+                try:values[key]=result.scalar_one()
+                finally:result.close()
+            return values
