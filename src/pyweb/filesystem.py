@@ -511,11 +511,14 @@ class Storage:
     def line_inventory(self,name,*,max_line_bytes=65536,max_lines=100000):
         if type(max_lines) is not int or not 1<=max_lines<=100000: raise ValueError('Invalid line budget')
         count=blank=longest=0
-        for line in self.iter_lines(name,max_line_bytes=max_line_bytes):
-            count+=1
-            if count>max_lines: raise ValueError('Line budget exceeded')
-            blank+=not bool(line.strip());longest=max(longest,len(line.encode('utf-8')))
-        return {'count':count,'blank':blank,'longest_bytes':longest}
+        lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
+        try:
+            for line in lines:
+                count+=1
+                if count>max_lines:raise ValueError('Line budget exceeded')
+                blank+=not bool(line.strip());longest=max(longest,len(line.encode('utf-8')))
+            return {'count':count,'blank':blank,'longest_bytes':longest}
+        finally:lines.close()
 
     def extension(self, name):
         return self.path(name).suffix.removeprefix(".").lower()
