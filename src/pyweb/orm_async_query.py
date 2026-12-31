@@ -172,6 +172,22 @@ class AsyncQuery:
         finally:result.close()
         return {"items":items,"page":number,"has_more":len(identities)>size}
 
+    async def cursor_page_models(self,*,after=None,size=20):
+        """Read a distinct model page after a complete primary-key identity."""
+        query=self
+        keys=tuple(inspect(self.model).primary_key)
+        if after is not None:
+            values=tuple(after) if isinstance(after,(tuple,list)) else (after,)
+            if len(values)!=len(keys) or any(value is None for value in values):
+                raise ValueError("Invalid identity cursor")
+            from sqlalchemy import and_,or_
+            query=self.where(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key>values[i])
+                                   for i,key in enumerate(keys))))
+        result=await query.page_models(1,size)
+        rows=result["items"]
+        cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
+        return {"items":rows,"size":size,"has_more":result["has_more"],"next_cursor":cursor}
+
     async def page(self,number=1,size=20):
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:raise ValueError("Invalid page")
         self._require_unwindowed()

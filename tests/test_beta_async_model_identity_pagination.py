@@ -46,3 +46,30 @@ def test_async_model_pagination_ignores_join_multiplicity():
         finally:
             await engine.dispose()
     asyncio.run(exercise())
+
+
+def test_async_composite_identity_cursor_pagination():
+    class BetaAsyncCursorItem(Model):
+        __tablename__ = "beta_async_cursor_item"
+        group_id: Mapped[int] = mapped_column(primary_key=True)
+        item_id: Mapped[int] = mapped_column(primary_key=True)
+
+    async def exercise():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        factory = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(BetaAsyncCursorItem.__table__.create)
+            async with factory.begin() as session:
+                session.add_all([BetaAsyncCursorItem(group_id=g, item_id=i) for g, i in [(1, 1), (1, 2), (2, 1)]])
+            async with factory.begin() as session:
+                query = AsyncQuery(BetaAsyncCursorItem, session)
+                first = await query.cursor_page_models(size=2)
+                assert [(r.group_id, r.item_id) for r in first["items"]] == [(1, 1), (1, 2)]
+                assert first["next_cursor"] == (1, 2)
+                second = await query.cursor_page_models(after=first["next_cursor"], size=2)
+                assert [(r.group_id, r.item_id) for r in second["items"]] == [(2, 1)]
+                assert second["next_cursor"] is None
+        finally:
+            await engine.dispose()
+    asyncio.run(exercise())
