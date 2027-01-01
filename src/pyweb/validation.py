@@ -522,6 +522,26 @@ class Validator:
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
 
+    def validate_mapped_at(self, payload, key, aliases):
+        """Validate a nested record with field aliases and prefixed errors."""
+        if not isinstance(key, str) or not key or "." in key:
+            raise ValueError("Expected a single object field name")
+        if not isinstance(aliases, Mapping) or any(
+                not isinstance(source, str) or not source or not isinstance(target, str)
+                or target not in self.fields for source, target in aliases.items()):
+            raise ValueError("Invalid aliases")
+        if not isinstance(payload, Mapping):
+            raise ValidationError(self._format_errors({"_payload": ["Must be an object."]}))
+        if key not in payload:
+            raise ValidationError(self._format_errors({key: ["Field is required."]}))
+        if not isinstance(payload[key], Mapping):
+            raise ValidationError({key: ["Must be an object."]})
+        try:
+            return self.validate_mapped(payload[key], aliases)
+        except ValidationError as exc:
+            raise ValidationError({key if field == "_payload" else f"{key}.{field}": messages
+                                   for field, messages in exc.errors.items()}) from exc
+
     def validate_array_at(self, payload, key, *, maximum=100, minimum=0):
         """Validate nested object arrays and report errors at indexed field paths."""
         if type(maximum) is not int or not 1 <= maximum <= 1000:
