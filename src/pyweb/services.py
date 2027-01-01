@@ -289,7 +289,7 @@ class Cache:
 
     def add_many(self,values,ttl=60):
         import math
-        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid cache batch')
+        if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl): raise ValueError('Invalid cache batch')
         with self._lock:
             now=time.monotonic();result={}
             for key,value in values.items():
@@ -313,7 +313,7 @@ class Cache:
 
     def increment_many(self,amounts,*,ttl=60):
         import math
-        if not isinstance(amounts,dict) or len(amounts)>500 or any(not isinstance(k,str) or not k or type(v) is not int for k,v in amounts.items()) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid counter batch')
+        if not isinstance(amounts,dict) or len(amounts)>500 or any(not isinstance(k,str) or not k or type(v) is not int for k,v in amounts.items()) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl): raise ValueError('Invalid counter batch')
         with self._lock:
             now=time.monotonic();prepared={}
             for key,amount in amounts.items():
@@ -330,7 +330,7 @@ class Cache:
     def remember_many(self,keys,loader,*,ttl=60):
         from .orm_tools import sync_call
         import math
-        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys) or not callable(loader) or type(ttl) not in (int,float) or not math.isfinite(ttl) or not 0<ttl<=31536000: raise ValueError('Invalid cache load')
+        if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys) or not callable(loader) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl): raise ValueError('Invalid cache load')
         with self._lock:
             now=time.monotonic();missing=[k for k in keys if k not in self._data or self._data[k][1]<=now]
             current={k:self._data[k][0] for k in keys if k not in missing}
