@@ -359,8 +359,19 @@ class Storage:
     def existing_files(self,names):
         return [name for name,exists in self.exists_many(names).items() if exists]
 
-    def get_text_many(self,names,*,max_bytes):
-        return {name:value.decode("utf-8") for name,value in self.get_many(names,max_bytes=max_bytes).items()}
+    def get_text_many(self,names,*,max_bytes,max_file_bytes=None):
+        """Decode selected UTF-8 files within aggregate and individual budgets."""
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 64*1024*1024:
+            raise ValueError("Invalid total byte budget")
+        result = {}
+        for name in self._selected_names_for_stats(names):
+            limit = max_bytes if max_file_bytes is None else min(max_bytes, max_file_bytes)
+            data = self.get_bounded(name, max_bytes=limit)
+            result[name] = data.decode("utf-8")
+            max_bytes -= len(data)
+        return result
 
     def read_head(self,name,length):
         return self.read_range(name,0,length)
