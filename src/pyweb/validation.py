@@ -464,9 +464,17 @@ class Validator:
         return self.validate_named_batch({key: rows[key] for key in identifiers},
                                          maximum=maximum, aliases=aliases, defaults=defaults)
 
-    def validate_named_batch(self,rows,*,maximum=100,aliases=None,defaults=None):
-        """Validate all named records, reporting failures with JSON Pointer paths."""
+    def validate_named_batch(self,rows,*,maximum=100,aliases=None,defaults=None,minimum=0):
+        """Validate named records and enforce optional minimum cardinality."""
         from .json_serialization import pointer_join
+        if type(maximum) is not int or not 1 <= maximum <= 1000:
+            raise ValueError("Invalid named batch budget")
+        if type(minimum) is not int or not 0 <= minimum <= maximum:
+            raise ValueError("Invalid named batch minimum")
+        if not isinstance(rows,Mapping) or len(rows)>maximum:
+            raise ValueError("Invalid named batch")
+        if len(rows)<minimum:
+            raise ValueError("Named batch below minimum size")
         report=self.named_batch_report(rows,maximum=maximum,aliases=aliases,defaults=defaults)
         if report["errors"]:
             errors={}
