@@ -1486,6 +1486,7 @@ class Database:
                         raise RuntimeError("Callback ended its transaction")
                     if session.in_nested_transaction():
                         raise RuntimeError("Callback left a nested transaction open")
+                    session.flush()
                 return tuple(results)
             finally:
                 event.remove(session,"before_commit",prevent_commit)
