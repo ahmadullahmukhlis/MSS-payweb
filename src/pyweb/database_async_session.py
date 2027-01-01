@@ -90,10 +90,30 @@ async def async_savepoint(session,callback):
         await session.flush()
         return result
 
+async def async_savepoint_named(session,callbacks):
+    """Execute named callbacks within one savepoint of the caller's transaction."""
+    from collections.abc import Mapping
+    if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
+        raise ValueError("Invalid named callback selection")
+    entries=tuple(callbacks.items())
+    if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+           any(ord(ch)<32 or ord(ch)==127 for ch in name) or not callable(callback)
+           for name,callback in entries):
+        raise ValueError("Invalid named callback")
+    names=tuple(name for name,_ in entries)
+    if len(set(names))!=len(names):raise ValueError("Duplicate callback name")
+    results=await async_savepoint_batch(session,tuple(callback for _,callback in entries))
+    return dict(zip(names,results,strict=True))
+
+
 async def async_savepoint_batch(session,callbacks):
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(not callable(cb) for cb in callbacks):
         raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
+    for callback in callbacks:
+        for candidate in (callback,getattr(callback,"__call__",None)):
+            if inspect.isgeneratorfunction(candidate) or inspect.isasyncgenfunction(candidate):
+                raise TypeError("Expected asynchronous completed callback")
     async with async_savepoint_scope(session):
         owned=session.get_nested_transaction()
         results=[]
