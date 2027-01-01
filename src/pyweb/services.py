@@ -1957,6 +1957,21 @@ class Scheduler:
         return sum(self.forget(callback) for callback in callbacks)
 
 
+    def once_at(self, deadline, callback, *, now=None):
+        """Schedule a one-shot callback at a future or immediately due deadline."""
+        from inspect import iscoroutinefunction, isgeneratorfunction, isasyncgenfunction
+        from .orm_tools import sync_call
+        now = time.monotonic() if now is None else now
+        if not self._valid_clock(now) or not self._valid_clock(deadline):
+            raise ValueError("Invalid clock")
+        if not callable(callback) or iscoroutinefunction(callback) or isgeneratorfunction(callback) or isasyncgenfunction(callback):
+            raise ValueError("Expected synchronous callback")
+        def run_once():
+            self.forget(run_once)
+            return sync_call(callback)
+        self.jobs.append([1, run_once, max(now, deadline)])
+        return run_once
+
     def once_after(self, seconds, callback, *, now=None):
         """Schedule a callback once; remove its registration before invocation."""
         from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
