@@ -1224,8 +1224,9 @@ class Events:
         if any(not isinstance(item, (list, tuple)) or len(item) != 2
                or not isinstance(item[0], str) or not item[0].strip() for item in items):
             raise ValueError("Invalid event item")
+        prepared = tuple((event, payload) for event, payload in items)
         return tuple({"event": event, **self.dispatch_settled(event, payload)}
-                     for event, payload in items)
+                     for event, payload in prepared)
 
 
 
