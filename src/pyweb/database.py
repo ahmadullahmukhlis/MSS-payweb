@@ -737,7 +737,7 @@ class Query:
         finally:result.close()
         return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
 
-    def cursor_page_models(self,*,after=None,per_page=20):
+    def cursor_page_models(self,*,after=None,before=None,per_page=20):
         """Read a distinct model page after a complete primary-key identity."""
         query=self
         keys=tuple(inspect(self.model).primary_key)
@@ -748,6 +748,13 @@ class Query:
             from sqlalchemy import and_,or_
             query=self.filter(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key>values[i])
                                     for i,key in enumerate(keys))))
+        if before is not None:
+            values=tuple(before) if isinstance(before,(tuple,list)) else (before,)
+            if len(values)!=len(keys) or any(value is None for value in values):
+                raise ValueError("Invalid identity cursor")
+            from sqlalchemy import and_,or_
+            query=query.filter(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
+                                     for i,key in enumerate(keys))))
         result=query.page_models(1,per_page)
         rows=result["data"]
         cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
@@ -757,7 +764,7 @@ class Query:
         """Serialize a distinct cursor page without implicit lazy reads."""
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        result=self.cursor_page_models(after=after,per_page=per_page)
+        result=self.cursor_page_models(after=after,before=before,per_page=per_page)
         result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         return result
 
