@@ -383,6 +383,22 @@ class RedisQueue:
             if total>max_bytes:raise ValueError("Redis status byte budget exceeded")
         return {identity:self._decode_status(raw) for identity,raw in zip(identities,values,strict=True)}
 
+    def status_named(self,jobs,*,max_bytes=20*(6*1048576+4096)):
+        """Return job metadata keyed by caller record identifiers."""
+        from collections.abc import Mapping
+        if not isinstance(jobs,Mapping) or len(jobs)>100:
+            raise ValueError("Invalid named job selection")
+        entries=tuple(jobs.items())
+        names=tuple(name for name,_ in entries)
+        if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+               any(ord(ch)<32 or ord(ch)==127 for ch in name) for name in names):
+            raise ValueError("Invalid job record identifier")
+        if len(set(names))!=len(names):raise ValueError("Duplicate job record identifier")
+        prepared=tuple((name,_identity(identity)) for name,identity in entries)
+        identities=tuple(dict.fromkeys(identity for _,identity in prepared))
+        statuses=self.status_many(identities,max_bytes=max_bytes)
+        return {name:None if statuses[identity] is None else dict(statuses[identity]) for name,identity in prepared}
+
     @staticmethod
     def _decode_status(raw):
         if raw is None:return None
