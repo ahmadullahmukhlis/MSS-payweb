@@ -331,14 +331,16 @@ class Container:
             hint_target=callback if isroutine(callback) else callback.__call__
         hints=get_type_hints(hint_target)
         kwargs={}
+        pending=[]
         for name,param in params.items():
             if param.kind==Parameter.POSITIONAL_ONLY: raise TypeError('Positional-only injection is unsupported')
             if param.kind in (Parameter.VAR_POSITIONAL,Parameter.VAR_KEYWORD):
                 if name in supplied: raise TypeError('Cannot supply variadic parameter')
                 continue
             if name in supplied: kwargs[name]=supplied[name]
-            elif self.bound(hints.get(name,param.annotation)): kwargs[name]=self.resolve(hints.get(name,param.annotation))
+            elif self.bound(hints.get(name,param.annotation)): pending.append((name,hints.get(name,param.annotation)))
             elif param.default is Parameter.empty: raise KeyError(name)
+        for name,key in pending:kwargs[name]=self.resolve(key)
         return kwargs
 
     def call(self,callback,*,arguments=None):
@@ -380,14 +382,16 @@ class Container:
         if set(supplied)-set(params): raise ValueError('Unexpected constructor arguments')
         hints=get_type_hints(cls.__init__)
         kwargs={}
+        pending=[]
         for name,param in params.items():
             if param.kind==Parameter.POSITIONAL_ONLY: raise TypeError('Positional-only injection is unsupported')
             if param.kind in (Parameter.VAR_POSITIONAL,Parameter.VAR_KEYWORD):
                 if name in supplied: raise TypeError('Cannot supply variadic parameter')
                 continue
             if name in supplied: kwargs[name]=supplied[name]
-            elif self.bound(hints.get(name,param.annotation)): kwargs[name]=self.resolve(hints.get(name,param.annotation))
+            elif self.bound(hints.get(name,param.annotation)): pending.append((name,hints.get(name,param.annotation)))
             elif param.default is Parameter.empty: raise KeyError(name)
+        for name,key in pending:kwargs[name]=self.resolve(key)
         return cls(**kwargs)
 
     def binding_count(self):
