@@ -1253,9 +1253,23 @@ class RateLimiter:
         return True,sync_call(callback)
 
 
-    def permit_many_keys(self, permits):
+    @staticmethod
+    def _permit_selection(permits):
         if not isinstance(permits,dict) or not 1<=len(permits)<=500 or any(not isinstance(k,str) or not k or type(v) is not int or not 1<=v<=10000 for k,v in permits.items()):
             raise ValueError("Invalid permit mapping")
+        return dict(permits)
+
+    def can_allow_many_keys(self,permits):
+        """Check a complete batch without consuming permits or modifying history."""
+        permits=self._permit_selection(permits)
+        with self.lock:
+            cutoff=time.monotonic()-self.seconds
+            active={k for k,q in self.hits.items() if q and q[-1]>cutoff}
+            if len(active | permits.keys())>self.max_keys:return False
+            return all(sum(t>cutoff for t in self.hits.get(k,()))+n<=self.limit for k,n in permits.items())
+
+    def permit_many_keys(self, permits):
+        permits=self._permit_selection(permits)
         with self.lock:
             now=time.monotonic()
             cutoff=now-self.seconds
