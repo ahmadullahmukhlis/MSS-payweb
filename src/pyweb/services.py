@@ -1855,6 +1855,25 @@ class Scheduler:
         self.jobs[-1][2] = due
         return callback
 
+    def schedule_many_after(self, entries, *, now=None):
+        """Validate all delayed registrations before publishing any job."""
+        now = time.monotonic() if now is None else now
+        if not self._valid_clock(now) or not isinstance(entries, (list, tuple)) or len(entries) > 100:
+            raise ValueError("Invalid schedule batch")
+        prepared = []
+        for pair in entries:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError("Invalid schedule entry")
+            seconds, callback = pair
+            if type(seconds) not in (int, float) or not 0 < seconds <= 31536000 or not callable(callback):
+                raise ValueError("Invalid schedule entry")
+            due = now + seconds
+            if not self._valid_clock(due):
+                raise ValueError("Invalid due time")
+            prepared.append([seconds, callback, due])
+        self.jobs.extend(prepared)
+        return tuple(job[1] for job in prepared)
+
     def delay_until(self, callback, *, now, seconds):
         import math
         if any(not self._valid_clock(v) for v in (now, seconds)):
