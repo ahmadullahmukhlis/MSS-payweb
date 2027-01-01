@@ -362,7 +362,9 @@ class Container:
         return kwargs
 
     def call(self,callback,*,arguments=None):
-        from inspect import isawaitable, iscoroutine
+        from inspect import isawaitable, iscoroutine, iscoroutinefunction
+        if iscoroutinefunction(callback) or iscoroutinefunction(getattr(callback,'__call__',None)):
+            raise TypeError('Expected synchronous callback')
         result=callback(**self._callback_arguments(callback, arguments=arguments))
         if isawaitable(result):
             if iscoroutine(result): result.close()
