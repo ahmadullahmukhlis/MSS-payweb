@@ -155,6 +155,10 @@ class AsyncQuery:
 
     async def page_models(self,number=1,size=20,*,descending=False):
         """Page distinct model identities in primary-key order."""
+        result,_=await self._page_model_selection(number,size,descending=descending)
+        return result
+
+    async def _page_model_selection(self,number,size,*,descending=False):
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:
             raise ValueError("Invalid page")
         self._require_unwindowed()
@@ -168,13 +172,13 @@ class AsyncQuery:
         try:identities=[tuple(row) for row in result.all()]
         finally:result.close()
         selected=identities[:size]
-        if not selected:return {"items":[],"page":number,"has_more":False}
+        if not selected:return {"items":[],"page":number,"has_more":False},None
         from sqlalchemy import and_,or_
         condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
         result=await self.session.scalars(scoped.where(condition).order_by(None).order_by(*ordering))
         try:items=result.unique().all()
         finally:result.close()
-        return {"items":items,"page":number,"has_more":len(identities)>size}
+        return {"items":items,"page":number,"has_more":len(identities)>size},selected[-1]
 
     async def cursor_page_models(self,*,after=None,before=None,size=20,descending=False):
         """Read a distinct model page after a complete primary-key identity."""
@@ -194,9 +198,9 @@ class AsyncQuery:
             from sqlalchemy import and_,or_
             query=query.where(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
                                     for i,key in enumerate(keys))))
-        result=await query.page_models(1,size,descending=descending)
+        result,boundary=await query._page_model_selection(1,size,descending=descending)
         rows=result["items"]
-        cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
+        cursor=boundary if result["has_more"] else None
         return {"items":rows,"size":size,"has_more":result["has_more"],"next_cursor":cursor}
 
     async def page(self,number=1,size=20):
