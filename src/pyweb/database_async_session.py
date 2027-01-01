@@ -277,6 +277,23 @@ async def async_scalar_value(session,statement):
     return next(iter(row.values()))
 
 
+async def async_scalar_map(session,statements):
+    """Read exactly one scalar from each selected SELECT in caller order."""
+    from collections.abc import Mapping
+    if not isinstance(statements,Mapping) or not 1<=len(statements)<=100:
+        raise ValueError("Invalid statement mapping")
+    entries=tuple(statements.items())
+    if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+           any(ord(ch)<32 or ord(ch)==127 for ch in name) for name,_ in entries):
+        raise ValueError("Invalid statement name")
+    if len({name for name,_ in entries})!=len(entries):raise ValueError("Duplicate statement name")
+    for _,statement in entries:
+        _require_scalar_projection(statement)
+        _bounded_select(statement,2)
+        _index_projection_keys(statement)
+    return {name:await async_scalar_value(session,statement) for name,statement in entries}
+
+
 async def async_pluck(session,statement,*,limit=1000):
     from contextlib import aclosing
     _require_scalar_projection(statement)
