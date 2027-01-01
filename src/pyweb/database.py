@@ -774,14 +774,19 @@ class Query:
         result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         return result
 
-    def resource_page_models(self,page=1,per_page=20,*,fields,relations=None):
+    def paginate_models(self,page=1,per_page=20,*,descending=False):
+        """Page distinct mapped identities with total and last-page metadata."""
+        result=self.page_models(page,per_page,descending=descending)
+        total=self.count_models()
+        result.update(total=total,last_page=max(1,(total+per_page-1)//per_page))
+        return result
+
+    def resource_page_models(self,page=1,per_page=20,*,fields,relations=None,descending=False):
         """Serialize a distinct-identity page, including its total model count."""
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        result=self.page_models(page,per_page)
-        total=self.count_models()
+        result=self.paginate_models(page,per_page,descending=descending)
         result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
-        result.update(total=total,last_page=max(1,(total+per_page-1)//per_page))
         return result
 
     def resource_page(self,page=1,per_page=20,*,fields,relations=None):
