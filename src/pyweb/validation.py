@@ -566,6 +566,22 @@ class Validator:
             normalized[target] = value
         return self.validate(normalized)
 
+    def validate_mapped_with_defaults(self, data, aliases, defaults):
+        """Normalize aliases before applying defaults and validating a record."""
+        if not isinstance(data, Mapping) or not isinstance(aliases, Mapping) or any(
+                not isinstance(key, str) or not key or not isinstance(target, str)
+                or target not in self.fields for key, target in aliases.items()):
+            raise ValueError("Invalid aliases")
+        if not isinstance(defaults, Mapping) or any(key not in self.fields for key in defaults):
+            raise ValueError("Invalid validation defaults")
+        normalized = {}
+        for key, value in data.items():
+            target = aliases.get(key, key)
+            if target in normalized:
+                raise ValidationError(self._format_errors({"_payload": ["Ambiguous field aliases."]}))
+            normalized[target] = value
+        return self.validate_with_defaults(normalized, defaults)
+
     def rule_messages(self, field):
         if not self.has_field(field):
             raise KeyError(field)
