@@ -9,7 +9,7 @@ class Dependency:
 def test_invalid_injection_does_not_resolve_earlier_factories():
     container = Container()
     calls = []
-    def factory():
+    def factory(current):
         calls.append("resolved")
         return Dependency()
     container.bind(Dependency, factory)
