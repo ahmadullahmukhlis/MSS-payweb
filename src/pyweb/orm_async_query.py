@@ -174,7 +174,7 @@ class AsyncQuery:
         finally:result.close()
         return {"items":items,"page":number,"has_more":len(identities)>size}
 
-    async def cursor_page_models(self,*,after=None,size=20):
+    async def cursor_page_models(self,*,after=None,before=None,size=20):
         """Read a distinct model page after a complete primary-key identity."""
         query=self
         keys=tuple(inspect(self.model).primary_key)
@@ -185,6 +185,13 @@ class AsyncQuery:
             from sqlalchemy import and_,or_
             query=self.where(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key>values[i])
                                    for i,key in enumerate(keys))))
+        if before is not None:
+            values=tuple(before) if isinstance(before,(tuple,list)) else (before,)
+            if len(values)!=len(keys) or any(value is None for value in values):
+                raise ValueError("Invalid identity cursor")
+            from sqlalchemy import and_,or_
+            query=query.where(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
+                                    for i,key in enumerate(keys))))
         result=await query.page_models(1,size)
         rows=result["items"]
         cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
@@ -430,11 +437,11 @@ class AsyncQuery:
         result=await self.page(page,per_page)
         return {"data":result["items"],"total":total,"page":page,"per_page":per_page,"last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
 
-    async def resource_cursor_page_models(self,*,after=None,per_page=20,fields,relations=None):
+    async def resource_cursor_page_models(self,*,after=None,before=None,per_page=20,fields,relations=None):
         """Serialize a distinct cursor page without implicit lazy reads."""
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        result=await self.cursor_page_models(after=after,size=per_page)
+        result=await self.cursor_page_models(after=after,before=before,size=per_page)
         data=resource_collection(result["items"],model=self.model,fields=fields,relations=relations)
         return {"data":data,"per_page":per_page,"has_more":result["has_more"],"next_cursor":result["next_cursor"]}
 
