@@ -518,8 +518,11 @@ class Validator:
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
 
-    def validate_array_at(self, payload, key, *, maximum=100, minimum=0):
+    def validate_array_at(self, payload, key, *, maximum=100, minimum=0, unique_fields=()):
         """Validate nested object arrays and report errors at indexed field paths."""
+        if not isinstance(unique_fields, (list, tuple)) or len(unique_fields) > 100 or any(not isinstance(field, str) or field not in self.fields for field in unique_fields) or len(set(unique_fields)) != len(unique_fields):
+            raise ValueError("Invalid unique fields")
+        unique_fields = tuple(unique_fields)
         if type(maximum) is not int or not 1 <= maximum <= 1000:
             raise ValueError("Invalid array validation budget")
         if type(minimum) is not int or not 0 <= minimum <= maximum:
@@ -544,7 +547,17 @@ class Validator:
                 for index, errors in report["errors"].items()
                 for field, messages in errors.items()
             })
-        return list(report["valid"].values())
+        validated = list(report["valid"].values())
+        for field in unique_fields:
+            seen = []
+            for index, row in enumerate(validated):
+                if field not in row:
+                    continue
+                value = row[field]
+                if any(type(value) is type(previous) and value == previous for previous in seen):
+                    raise ValidationError({f"{key}.{index}.{field}": ["Must be unique within array."]})
+                seen.append(value)
+        return validated
 
     def validate_with_defaults(self, data, defaults):
         if not isinstance(data, Mapping) or not isinstance(defaults, Mapping) or any(k not in self.fields for k in defaults):
