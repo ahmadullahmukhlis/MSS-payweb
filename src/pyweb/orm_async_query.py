@@ -153,15 +153,17 @@ class AsyncQuery:
         identities=select(*projected).distinct().subquery()
         return await self.session.scalar(select(func.count()).select_from(identities))
 
-    async def page_models(self,number=1,size=20):
+    async def page_models(self,number=1,size=20,*,descending=False):
         """Page distinct model identities in primary-key order."""
         if type(number) is not int or not 1<=number<=100000 or type(size) is not int or not 1<=size<=100:
             raise ValueError("Invalid page")
         self._require_unwindowed()
+        if type(descending) is not bool:raise ValueError("Invalid page direction")
         keys=tuple(inspect(self.model).primary_key)
+        ordering=tuple(key.desc() for key in keys) if descending else keys
         if size*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
         scoped=self._scoped()
-        stmt=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
+        stmt=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*ordering)
         result=await self.session.execute(stmt.offset((number-1)*size).limit(size+1))
         try:identities=[tuple(row) for row in result.all()]
         finally:result.close()
@@ -169,12 +171,12 @@ class AsyncQuery:
         if not selected:return {"items":[],"page":number,"has_more":False}
         from sqlalchemy import and_,or_
         condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
-        result=await self.session.scalars(scoped.where(condition).order_by(None).order_by(*keys))
+        result=await self.session.scalars(scoped.where(condition).order_by(None).order_by(*ordering))
         try:items=result.unique().all()
         finally:result.close()
         return {"items":items,"page":number,"has_more":len(identities)>size}
 
-    async def cursor_page_models(self,*,after=None,before=None,size=20):
+    async def cursor_page_models(self,*,after=None,before=None,size=20,descending=False):
         """Read a distinct model page after a complete primary-key identity."""
         query=self
         keys=tuple(inspect(self.model).primary_key)
@@ -192,7 +194,7 @@ class AsyncQuery:
             from sqlalchemy import and_,or_
             query=query.where(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
                                     for i,key in enumerate(keys))))
-        result=await query.page_models(1,size)
+        result=await query.page_models(1,size,descending=descending)
         rows=result["items"]
         cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
         return {"items":rows,"size":size,"has_more":result["has_more"],"next_cursor":cursor}
@@ -437,11 +439,11 @@ class AsyncQuery:
         result=await self.page(page,per_page)
         return {"data":result["items"],"total":total,"page":page,"per_page":per_page,"last_page":max(1,(total+per_page-1)//per_page),"has_more":result["has_more"]}
 
-    async def resource_cursor_page_models(self,*,after=None,before=None,per_page=20,fields,relations=None):
+    async def resource_cursor_page_models(self,*,after=None,before=None,per_page=20,fields,relations=None,descending=False):
         """Serialize a distinct cursor page without implicit lazy reads."""
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        result=await self.cursor_page_models(after=after,before=before,size=per_page)
+        result=await self.cursor_page_models(after=after,before=before,size=per_page,descending=descending)
         data=resource_collection(result["items"],model=self.model,fields=fields,relations=relations)
         return {"data":data,"per_page":per_page,"has_more":result["has_more"],"next_cursor":result["next_cursor"]}
 
