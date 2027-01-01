@@ -276,6 +276,24 @@ class Cache:
             now=time.monotonic()
             return sum(expires<=now for _,expires in self._data.values())
 
+    def count_by_prefix(self, prefix):
+        """Return active, expired and persistent counts for a string prefix."""
+        if not isinstance(prefix, str) or not prefix:
+            raise ValueError("Invalid cache prefix")
+        with self._lock:
+            now = time.monotonic()
+            active = expired = persistent = 0
+            for key, (_, expiry) in self._data.items():
+                if not isinstance(key, str) or not key.startswith(prefix):
+                    continue
+                if expiry <= now:
+                    expired += 1
+                else:
+                    active += 1
+                    if expiry == float("inf"):
+                        persistent += 1
+            return {"active": active, "expired": expired, "persistent": persistent}
+
     def present_keys(self,keys):
         return tuple(k for k,v in self.has_many(keys).items() if v)
 
