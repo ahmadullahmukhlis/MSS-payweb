@@ -15,7 +15,7 @@ class Target:
 def test_autowire_checks_missing_binding_before_factory_call():
     container = Container()
     calls = []
-    def factory():
+    def factory(current):
         calls.append("called")
         return Dependency()
     container.bind(Dependency, factory)
