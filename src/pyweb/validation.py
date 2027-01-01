@@ -431,6 +431,27 @@ class Validator:
             raise ValidationError(errors)
         return report["valid"]
 
+    def validate_named_at(self,payload,key,*,maximum=100):
+        """Validate a nested named record mapping using JSON Pointer error paths."""
+        from .json_serialization import pointer_join
+        if not isinstance(key,str) or not key or len(key)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in key):
+            raise ValueError("Invalid object field name")
+        if type(maximum) is not int or not 1<=maximum<=1000:
+            raise ValueError("Invalid named batch budget")
+        prefix=pointer_join(key)
+        if not isinstance(payload,Mapping):
+            raise ValidationError(self._format_errors({"_payload":["Must be an object."]}))
+        if key not in payload:
+            raise ValidationError({prefix:["Field is required."]})
+        rows=payload[key]
+        if not isinstance(rows,Mapping):
+            raise ValidationError({prefix:["Must be an object."]})
+        if len(rows)>maximum:
+            raise ValidationError({prefix:["Object exceeds limit."]})
+        try:return self.validate_named_batch(rows,maximum=maximum)
+        except ValidationError as exc:
+            raise ValidationError({prefix+path:messages for path,messages in exc.errors.items()}) from exc
+
     def validate_at(self, payload, key):
         if not isinstance(key,str) or not key or "." in key:
             raise ValueError("Expected a single object field name")
