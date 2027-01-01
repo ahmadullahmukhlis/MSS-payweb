@@ -422,6 +422,33 @@ class Cache:
             self._data.update(prepared)
             return {key:value for key,(value,_) in prepared.items()}
 
+    def increment_many_for(self, entries):
+        """Atomically update integer counters with individual TTLs for new keys."""
+        import math
+        if not isinstance(entries, dict) or len(entries) > 500:
+            raise ValueError("Invalid counter batch")
+        prepared = {}
+        for key, pair in entries.items():
+            if not isinstance(key, str) or not key or not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid counter batch")
+            amount, ttl = pair
+            if type(amount) is not int:
+                raise ValueError("Invalid counter amount")
+            if type(ttl) not in (int, float) or not 0 < ttl <= 31536000 or not math.isfinite(ttl):
+                raise ValueError("Invalid TTL")
+            prepared[key] = (amount, ttl)
+        with self._lock:
+            now = time.monotonic()
+            changes = {}
+            for key, (amount, ttl) in prepared.items():
+                entry = self._data.get(key)
+                current, expires = entry if entry is not None and entry[1] > now else (0, now + ttl)
+                if type(current) is not int:
+                    raise TypeError("Expected integer cache value")
+                changes[key] = (current + amount, expires)
+            self._data.update(changes)
+            return {key: value for key, (value, _) in changes.items()}
+
     def decrement_many(self,amounts,*,ttl=60):
         if not isinstance(amounts,dict) or any(type(v) is not int or v<0 for v in amounts.values()): raise ValueError('Invalid decrements')
         return self.increment_many({k:-v for k,v in amounts.items()},ttl=ttl)
