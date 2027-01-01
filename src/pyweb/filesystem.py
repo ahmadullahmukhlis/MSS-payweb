@@ -395,12 +395,24 @@ class Storage:
                 if len(line)>max_line_bytes: raise ValueError('Storage line exceeds budget')
                 yield line.decode('utf-8').removesuffix('\n').removesuffix('\r')
 
-    def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True):
-        from .json_serialization import dumps
+    def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True,max_records=100000,max_line_bytes=16*1048576,max_depth=64):
+        from .json_serialization import dumps,strict_loads
+        if type(max_records) is not int or not 1<=max_records<=100000:raise ValueError("Invalid record budget")
+        if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576:raise ValueError("Invalid line budget")
+        if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
         if isinstance(records,(str,bytes,bytearray,dict)):raise ValueError("Expected record iterable")
         try:records=iter(records)
         except TypeError:raise ValueError("Expected record iterable") from None
-        return self.put_lines(name,(dumps(record) for record in records),max_bytes=max_bytes,overwrite=overwrite)
+        def lines():
+            for count,record in enumerate(records,1):
+                if count>max_records:raise ValueError("Too many records")
+                raw=dumps(record)
+                if len(raw.encode("utf-8"))+1>max_line_bytes:raise ValueError("Storage line exceeds budget")
+                strict_loads(raw,max_bytes=max_line_bytes,max_depth=max_depth)
+                yield raw
+        stream=lines()
+        try:return self.put_lines(name,stream,max_bytes=max_bytes,overwrite=overwrite)
+        finally:stream.close()
 
     def get_json_lines(self,name,*,max_records=1000,max_bytes=1048576):
         from .json_serialization import strict_lines
