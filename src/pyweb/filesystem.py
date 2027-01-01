@@ -368,6 +368,17 @@ class Storage:
     def read_head(self,name,length):
         return self.read_range(name,0,length)
 
+    def read_heads(self, names, length, *, max_bytes=16777216):
+        """Read a prefix from each selected file under a combined read budget."""
+        if type(length) is not int or not 0 <= length <= 16777216:
+            raise ValueError("Invalid header length")
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 67108864:
+            raise ValueError("Invalid byte budget")
+        names = self._selected_names_for_stats(names)
+        if len(names) * length > max_bytes:
+            raise ValueError("Storage byte limit exceeded")
+        return {name: self.read_head(name, length) for name in names}
+
     def move(self, source, destination, *, overwrite=True):
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
         source = self.path(source)
