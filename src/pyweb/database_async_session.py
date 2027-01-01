@@ -310,6 +310,29 @@ async def async_index_rows(session,statement,identity,*,limit=1000):
     return result
 
 
+async def async_execute_named_transaction(factory,operations,*,seconds=None):
+    """Execute named SQLAlchemy statement/parameter pairs atomically."""
+    from collections.abc import Mapping
+    from sqlalchemy.sql import Executable
+    if not isinstance(operations,Mapping) or not 1<=len(operations)<=100:
+        raise ValueError("Invalid named transaction operations")
+    entries=tuple(operations.items())
+    prepared={}
+    for name,item in entries:
+        if not isinstance(name,str) or not name.strip() or len(name)>128 or any(ord(ch)<32 or ord(ch)==127 for ch in name):
+            raise ValueError("Invalid operation name")
+        if not isinstance(item,(tuple,list)) or len(item)!=2 or not isinstance(item[0],Executable) or not isinstance(item[1],Mapping):
+            raise ValueError("Invalid transaction operation")
+        if name in prepared:raise ValueError("Duplicate operation name")
+        statement,parameters=item[0],dict(item[1])
+        async def execute(session,statement=statement,parameters=parameters):
+            result=await session.execute(statement,parameters)
+            try:return result.rowcount
+            finally:result.close()
+        prepared[name]=execute
+    return await async_transaction_named(factory,prepared,seconds=seconds)
+
+
 async def async_transaction_named(factory,callbacks,*,seconds=None):
     """Execute a named callback batch under one owned transaction."""
     from collections.abc import Mapping
