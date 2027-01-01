@@ -88,6 +88,7 @@ class RedisBroadcast:
                 raise ValueError('Specify a URL or a client, not both')
             self._owned=False
         self.client=client
+        self._closed=False
 
     def key(self,channel):
         # Length-prefixed namespace avoids collisions when names contain colons.
@@ -95,6 +96,7 @@ class RedisBroadcast:
 
     @observed('redis','publish')
     def publish(self,channel,payload):
+        if self._closed:raise RuntimeError('Redis broadcast closed')
         key=self.key(channel)
         event={'id':secrets.token_hex(16),'payload':payload}
         raw=json.dumps(event,ensure_ascii=False,allow_nan=False,separators=(',',':'))
@@ -103,10 +105,12 @@ class RedisBroadcast:
         from .json_serialization import strict_loads
         strict_loads(raw,max_bytes=MAX_BYTES)
         subscribers=self.client.publish(key,raw)
+        if type(subscribers) is not int or subscribers<0:raise RuntimeError('Invalid Redis subscriber count')
         return {'id':event['id'],'subscribers':subscribers}
 
     @contextmanager
     def subscribe(self,channel,*,ready_timeout=5):
+        if self._closed:raise RuntimeError('Redis broadcast closed')
         key=self.key(channel)
         ready_timeout=_timeout(ready_timeout)
         pubsub=self.client.pubsub(ignore_subscribe_messages=False)
@@ -125,5 +129,13 @@ class RedisBroadcast:
             pubsub.close()
 
     def close(self):
-        if self._owned:
-            self.client.close()
+        if not self._closed:
+            if self._owned:self.client.close()
+            self._closed=True
+
+    def __enter__(self):
+        if self._closed:raise RuntimeError('Redis broadcast closed')
+        return self
+
+    def __exit__(self,*args):
+        self.close()
