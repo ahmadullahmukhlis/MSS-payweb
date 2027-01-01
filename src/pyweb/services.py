@@ -1043,6 +1043,20 @@ class Gate:
         if not isinstance(abilities,(list,tuple)) or not 1<=len(abilities)<=100 or any(not isinstance(a,str) or not a for a in abilities) or len(set(abilities))!=len(abilities): raise ValueError('Invalid ability selection')
         return {a:self.allows(a,user,*args) for a in abilities}
 
+    def contextual_decisions(self,requests,user):
+        """Evaluate selected abilities with independent positional arguments."""
+        from collections.abc import Mapping
+        if not isinstance(requests,Mapping) or not 1<=len(requests)<=100:
+            raise ValueError("Invalid ability selection")
+        entries=tuple(requests.items())
+        if any(not isinstance(name,str) or not 1<=len(name)<=150 or not name.strip() or
+               any(ord(ch)<32 or ord(ch)==127 for ch in name) or
+               not isinstance(args,(list,tuple)) or len(args)>32 for name,args in entries):
+            raise ValueError("Invalid contextual ability selection")
+        if len({name for name,_ in entries})!=len(entries):raise ValueError("Duplicate ability")
+        prepared=tuple((name,tuple(args)) for name,args in entries)
+        return {name:self.allows(name,user,*args) for name,args in prepared}
+
     def allowed_abilities(self,abilities,user,*args):
         return tuple(a for a,allowed in self.decisions(abilities,user,*args).items() if allowed)
 
