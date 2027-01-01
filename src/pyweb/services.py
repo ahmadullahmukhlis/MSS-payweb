@@ -354,9 +354,14 @@ class Cache:
     def rename(self,old,new,*,overwrite=False):
         if not isinstance(old,str) or not isinstance(new,str) or not old or not new or type(overwrite) is not bool: raise ValueError('Invalid cache rename')
         with self._lock:
-            if not self.has(old): return False
-            if old==new: return True
-            if self.has(new) and not overwrite: return False
+            now=time.monotonic()
+            source=self._data.get(old)
+            if source is None or source[1]<=now:
+                self._data.pop(old,None)
+                return False
+            if old==new:return True
+            destination=self._data.get(new)
+            if destination is not None and destination[1]>now and not overwrite:return False
             self._data[new]=self._data.pop(old)
             return True
 
@@ -364,8 +369,17 @@ class Cache:
         from copy import deepcopy
         if not isinstance(source,str) or not source or not isinstance(destination,str) or not destination or type(overwrite) is not bool: raise ValueError('Invalid cache copy')
         with self._lock:
-            if not self.has(source) or (self.has(destination) and not overwrite): return False
-            value,expires=self._data[source];self._data[destination]=(deepcopy(value),expires)
+            now=time.monotonic()
+            entry=self._data.get(source)
+            if entry is None or entry[1]<=now:
+                self._data.pop(source,None)
+                return False
+            previous=self._data.get(destination)
+            if previous is not None and previous[1]>now and not overwrite:return False
+            copied=deepcopy(entry[0])
+            if self._data.get(source) is not entry or self._data.get(destination) is not previous:
+                raise RuntimeError("Cache entry changed during copy")
+            self._data[destination]=(copied,entry[1])
             return True
 
     def take_first(self,keys,default=None):
