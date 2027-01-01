@@ -90,7 +90,7 @@ async def async_savepoint(session,callback):
         await session.flush()
         return result
 
-async def async_savepoint_named(session,callbacks):
+async def async_savepoint_named(session,callbacks,*,seconds=None):
     """Execute named callbacks within one savepoint of the caller's transaction."""
     from collections.abc import Mapping
     if not isinstance(callbacks,Mapping) or not 1<=len(callbacks)<=100:
@@ -102,11 +102,14 @@ async def async_savepoint_named(session,callbacks):
         raise ValueError("Invalid named callback")
     names=tuple(name for name,_ in entries)
     if len(set(names))!=len(names):raise ValueError("Duplicate callback name")
-    results=await async_savepoint_batch(session,tuple(callback for _,callback in entries))
+    results=await async_savepoint_batch(session,tuple(callback for _,callback in entries),seconds=seconds)
     return dict(zip(names,results,strict=True))
 
 
-async def async_savepoint_batch(session,callbacks):
+async def async_savepoint_batch(session,callbacks,*,seconds=None):
+    import asyncio,math
+    if seconds is not None and (type(seconds) not in (int,float) or not 0<seconds<=3600 or not math.isfinite(seconds)):
+        raise ValueError("Invalid savepoint timeout")
     if not isinstance(callbacks,(tuple,list)) or not 1<=len(callbacks)<=100 or any(not callable(cb) for cb in callbacks):
         raise ValueError("Invalid callback selection")
     callbacks=tuple(callbacks)
@@ -117,10 +120,14 @@ async def async_savepoint_batch(session,callbacks):
     async with async_savepoint_scope(session):
         owned=session.get_nested_transaction()
         results=[]
-        for callback in callbacks:
-            results.append(await async_call(callback,session))
-            _require_owned_savepoint(session,owned)
-            await session.flush()
+        timer=asyncio.timeout(seconds)
+        async with timer:
+            for callback in callbacks:
+                results.append(await async_call(callback,session))
+                _require_owned_savepoint(session,owned)
+                await session.flush()
+                if timer.expired():raise TimeoutError("Savepoint deadline exceeded")
+        if timer.expired():raise TimeoutError("Savepoint deadline exceeded")
         return tuple(results)
 
 async def async_savepoint_authorized(session,callback,*,actor,authorize):
