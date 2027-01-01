@@ -514,18 +514,18 @@ class Validator:
             raise TypeError("Expected mapping")
         return tuple(field for field, (required, _, sometimes, _) in self.fields.items()
                      if field not in self.missing_fields
-                     and not any(check(data) for check in self.conditional_missing[field])
+                     and not any(self._condition_matches(check,data) for check in self.conditional_missing[field])
                      and not sometimes
-                     and (required or any(check(data) for check in self.presence[field][1])))
+                     and (required or any(self._condition_matches(check,data) for check in self.presence[field][1])))
 
     def missing_required(self, data):
         if not isinstance(data,Mapping):raise TypeError("Expected mapping")
         missing=[]
         for field,(required,_,sometimes,_) in self.fields.items():
-            if field in self.missing_fields or any(check(data) for check in self.conditional_missing[field]):
+            if field in self.missing_fields or any(self._condition_matches(check,data) for check in self.conditional_missing[field]):
                 continue
             present,conditions=self.presence[field]
-            required=required or any(check(data) for check in conditions)
+            required=required or any(self._condition_matches(check,data) for check in conditions)
             if field not in data:
                 if (required and not sometimes) or present:missing.append(field)
             elif required and _empty(data[field]):
