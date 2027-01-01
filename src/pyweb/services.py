@@ -1057,6 +1057,14 @@ class Gate:
         prepared=tuple((name,tuple(args)) for name,args in entries)
         return {name:self.allows(name,user,*args) for name,args in prepared}
 
+    def authorize_contextual(self,requests,user,*,mode="all"):
+        """Require all or at least one contextual ability to be granted."""
+        if mode not in ("all","any"):raise ValueError("Invalid authorization mode")
+        decisions=self.contextual_decisions(requests,user)
+        allowed=all(decisions.values()) if mode=="all" else any(decisions.values())
+        if not allowed:raise HTTPException(403,"Forbidden")
+        return decisions
+
     def allowed_abilities(self,abilities,user,*args):
         return tuple(a for a,allowed in self.decisions(abilities,user,*args).items() if allowed)
 
