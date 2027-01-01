@@ -295,16 +295,25 @@ class RedisQueue:
     def status(self,id):
         return self._decode_status(self.client.hget(self.keys[0],_identity(id)))
 
-    def status_many(self,identities):
+    def status_many(self,identities,*,max_bytes=20*(6*1048576+4096)):
         """Read bounded job metadata without exposing payloads or lease tokens."""
         if not isinstance(identities,(list,tuple)) or len(identities)>20:
             raise ValueError("Invalid job selection")
+        if type(max_bytes) is not int or not 1<=max_bytes<=20*(6*1048576+4096):
+            raise ValueError("Invalid status byte budget")
         identities=tuple(_identity(identity) for identity in identities)
         if len(set(identities))!=len(identities):raise ValueError("Duplicate job identity")
         if not identities:return {}
         values=self.client.hmget(self.keys[0],identities)
         if not isinstance(values,(list,tuple)) or len(values)!=len(identities):
             raise RuntimeError("Invalid Redis status response")
+        total=0
+        for raw in values:
+            if raw is None:continue
+            if not isinstance(raw,(str,bytes)):raise RuntimeError("Invalid Redis status response")
+            try:total+=len(raw.encode("utf-8")) if isinstance(raw,str) else len(raw)
+            except UnicodeError:raise RuntimeError("Invalid Redis status response") from None
+            if total>max_bytes:raise ValueError("Redis status byte budget exceeded")
         return {identity:self._decode_status(raw) for identity,raw in zip(identities,values,strict=True)}
 
     @staticmethod
