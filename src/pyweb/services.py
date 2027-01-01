@@ -92,6 +92,25 @@ class Cache:
             self._data.update({key:(value,expires) for key,value in values.items()})
         return len(values)
 
+    def put_many_for(self,entries):
+        """Publish values with individual TTLs under one lock and clock snapshot."""
+        import math
+        if not isinstance(entries,dict) or len(entries)>500:
+            raise ValueError("Invalid cache batch")
+        prepared={}
+        for key,pair in entries.items():
+            if not isinstance(key,str) or not key or not isinstance(pair,(tuple,list)) or len(pair)!=2:
+                raise ValueError("Invalid cache batch")
+            value,ttl=pair
+            if type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl):
+                raise ValueError("Invalid TTL")
+            prepared[key]=(value,ttl)
+        if not prepared:return 0
+        with self._lock:
+            now=time.monotonic()
+            self._data.update({key:(value,now+ttl) for key,(value,ttl) in prepared.items()})
+        return len(prepared)
+
     def get_many(self,keys,default=None):
         """Return selected cache values using one expiry snapshot."""
         if not isinstance(keys,(tuple,list)) or len(keys)>500:
