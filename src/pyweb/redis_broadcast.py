@@ -48,10 +48,11 @@ class RedisSubscription:
         self._closed=False
 
     @observed('redis','receive')
-    def receive(self,timeout=1):
+    def receive(self,timeout=1,*,max_nodes=None):
         """Return one event or None. Invalid or foreign frames are ignored."""
         if self._closed:raise RuntimeError('Redis subscription closed')
         timeout=_timeout(timeout)
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError('Invalid JSON node budget')
         message=self._pubsub.get_message(ignore_subscribe_messages=True,timeout=timeout)
         if not isinstance(message,dict) or message.get('type')!='message':
             return None
@@ -65,7 +66,7 @@ class RedisSubscription:
             if len(data if isinstance(data,bytes) else data.encode('utf-8'))>MAX_BYTES:
                 return None
             from .json_serialization import strict_loads
-            event=strict_loads(data,max_bytes=MAX_BYTES)
+            event=strict_loads(data,max_bytes=MAX_BYTES,max_nodes=max_nodes)
             if (not isinstance(event,dict) or set(event)!={'id','payload'} or
                 not isinstance(event['id'],str) or not re.fullmatch(r'[a-f0-9]{32}',event['id'])):
                 return None
@@ -73,18 +74,19 @@ class RedisSubscription:
             return None
         return event
 
-    def receive_many(self,*,limit=100,timeout=1):
+    def receive_many(self,*,limit=100,timeout=1,max_nodes=None):
         """Read up to limit events, stopping at the first absent or invalid frame."""
         if self._closed:raise RuntimeError('Redis subscription closed')
         if type(limit) is not int or not 1<=limit<=100:
             raise ValueError("Invalid receive limit")
         timeout=_timeout(timeout)
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError('Invalid JSON node budget')
         deadline=time.monotonic()+timeout
         events=[]
         for index in range(limit):
             remaining=max(0,deadline-time.monotonic())
             if index and timeout>0 and remaining==0:break
-            event=self.receive(remaining)
+            event=self.receive(remaining) if max_nodes is None else self.receive(remaining,max_nodes=max_nodes)
             if event is None:break
             events.append(event)
         return events
