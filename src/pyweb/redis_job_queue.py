@@ -201,7 +201,7 @@ class RedisQueue:
         from .redis_queue_idempotent import _payload
         raw=_payload(payload,self.max_bytes)
         identity=secrets.token_hex(16)
-        if self._run("dispatch",identity,name,raw,delay,self.max_attempts)!=1:
+        if not self._mutation_result(self._run("dispatch",identity,name,raw,delay,self.max_attempts)):
             raise RuntimeError("Job identity collision")
         return identity
 
@@ -241,7 +241,7 @@ class RedisQueue:
 
     def _owned(self,op,job,*args):
         if not isinstance(job,RedisJob):raise TypeError("Expected claimed job")
-        return self._run(op,_identity(job.id),_token(job.token),*args)==1
+        return self._mutation_result(self._run(op,_identity(job.id),_token(job.token),*args))
 
     def renew(self,job):
         return self._owned("renew",job,self.lease_ms)
@@ -266,7 +266,22 @@ class RedisQueue:
         return self._mutation_result(self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000))
 
     def status(self,id):
-        raw=self.client.hget(self.keys[0],_identity(id))
+        return self._decode_status(self.client.hget(self.keys[0],_identity(id)))
+
+    def status_many(self,identities):
+        """Read bounded job metadata without exposing payloads or lease tokens."""
+        if not isinstance(identities,(list,tuple)) or len(identities)>20:
+            raise ValueError("Invalid job selection")
+        identities=tuple(_identity(identity) for identity in identities)
+        if len(set(identities))!=len(identities):raise ValueError("Duplicate job identity")
+        if not identities:return {}
+        values=self.client.hmget(self.keys[0],identities)
+        if not isinstance(values,(list,tuple)) or len(values)!=len(identities):
+            raise RuntimeError("Invalid Redis status response")
+        return {identity:self._decode_status(raw) for identity,raw in zip(identities,values,strict=True)}
+
+    @staticmethod
+    def _decode_status(raw):
         if raw is None:return None
         from .json_serialization import strict_loads
         try:
