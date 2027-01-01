@@ -671,6 +671,24 @@ class Cache:
             self._data.update({key:(value,float("inf")) for key,value in values.items()})
         return len(values)
 
+    def add_many_forever(self, values):
+        """Insert absent or expired keys without expiration."""
+        if not isinstance(values, dict) or len(values) > 500:
+            raise ValueError("Invalid cache batch")
+        prepared = dict(values)
+        if any(not isinstance(key, str) or not key for key in prepared):
+            raise ValueError("Invalid cache batch")
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key, value in prepared.items():
+                entry = self._data.get(key)
+                added = entry is None or entry[1] <= now
+                result[key] = added
+                if added:
+                    self._data[key] = (value, float("inf"))
+            return result
+
     def remember_forever(self, key, loader):
         from .orm_tools import sync_call
         if not callable(loader):
