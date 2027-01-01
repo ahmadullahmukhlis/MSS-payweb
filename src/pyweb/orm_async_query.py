@@ -159,6 +159,7 @@ class AsyncQuery:
             raise ValueError("Invalid page")
         self._require_unwindowed()
         keys=tuple(inspect(self.model).primary_key)
+        if size*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
         scoped=self._scoped()
         stmt=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
         result=await self.session.execute(stmt.offset((number-1)*size).limit(size+1))
