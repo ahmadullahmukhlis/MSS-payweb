@@ -13,7 +13,13 @@ def json_default(value):
     raise TypeError("Unsupported JSON type")
 def dumps(value):return json.dumps(value,default=json_default,allow_nan=False,ensure_ascii=False,separators=(",",":"))
 def _reject(value):raise ValueError("Invalid JSON constant")
-def loads(value):return json.loads(value,parse_constant=_reject)
+def _finite_float(value):
+    import math
+    number=float(value)
+    if not math.isfinite(number):raise ValueError("Nonfinite JSON number")
+    return number
+
+def loads(value):return json.loads(value,parse_constant=_reject,parse_float=_finite_float)
 def canonical_json(value):return json.dumps(value,default=json_default,allow_nan=False,ensure_ascii=False,sort_keys=True,separators=(",",":"))
 def json_digest(value):return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 def pretty_json(value):return json.dumps(value,default=json_default,allow_nan=False,ensure_ascii=False,indent=2)
@@ -40,7 +46,7 @@ def strict_loads(value,*,max_bytes=1048576,max_depth=64):
         if len(value)>max_bytes:raise ValueError("JSON exceeds byte budget")
         value=value.decode("utf-8")
     if not isinstance(value,str) or len(value.encode("utf-8"))>max_bytes:raise ValueError("JSON exceeds byte budget")
-    try:result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject)
+    try:result=json.loads(value,object_pairs_hook=_unique_pairs,parse_constant=_reject,parse_float=_finite_float)
     except RecursionError:raise ValueError("JSON exceeds depth budget") from None
     stack=[(result,0)]
     while stack:
@@ -265,7 +271,11 @@ def pointer_walk(document,*,maximum=1000):
         stack.extend(reversed(pointer_children(document,pointer)))
 
 def pointer_leaf_paths(document,*,maximum=1000):
-    return tuple(p for p in pointer_walk(document,maximum=maximum) if not pointer_children(document,p))
+    leaves=[]
+    for pointer in pointer_walk(document,maximum=maximum):
+        value=pointer_get(document,pointer)
+        if not isinstance(value,(dict,list)) or not value:leaves.append(pointer)
+    return tuple(leaves)
 
 def pointer_require_type(document,pointer,expected):
     actual=pointer_type(document,pointer)
