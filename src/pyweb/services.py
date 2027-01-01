@@ -1689,6 +1689,18 @@ class RateLimiter:
             return 1.0
         return min(1.0,self.attempts(key)/self.limit)
 
+    def utilization_many(self, keys):
+        """Return used fractions for selected keys at one instant."""
+        if not isinstance(keys, (list, tuple)) or len(keys) > 500:
+            raise ValueError("Invalid key selection")
+        keys = tuple(keys)
+        if any(not isinstance(key, str) or not key for key in keys) or len(set(keys)) != len(keys):
+            raise ValueError("Invalid key selection")
+        with self.lock:
+            cutoff = time.monotonic() - self.seconds
+            return {key: min(1.0, sum(t > cutoff for t in self.hits.get(key, ())) / self.limit)
+                    for key in keys}
+
     def capacity_report(self):
         with self.lock:
             cutoff=time.monotonic()-self.seconds
