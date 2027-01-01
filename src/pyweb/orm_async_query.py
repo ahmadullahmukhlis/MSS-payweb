@@ -935,6 +935,7 @@ class AsyncQuery:
 
         Caller owns session/transaction isolation. Concurrent changes can affect
         membership; the high watermark alone does not guarantee a snapshot.
+        The maximum counts selected identities, even if hydration finds no row.
         """
         from .orm_tools import _integer_pk
         if type(size) is not int or not 1<=size<=1000 or type(maximum) is not int or not 1<=maximum<=1000000:
@@ -954,12 +955,12 @@ class AsyncQuery:
             try:identities=key_result.all()
             finally:key_result.close()
             if not identities:return
+            total+=len(identities)
+            if total>maximum:raise ValueError("Row budget exceeded")
             last=identities[-1]
             result=await self.session.scalars(stmt.where(pk.in_(identities)).order_by(pk))
             try:rows=result.unique().all()
             finally:result.close()
-            total+=len(rows)
-            if total>maximum:raise ValueError("Row budget exceeded")
             if rows:yield rows
             if last>=high:return
 
