@@ -153,6 +153,31 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
+    def read_ranges(self, name, ranges, *, max_bytes=16777216):
+        """Read ordered byte ranges with a combined allocation budget."""
+        if type(max_bytes) is not int or not 0 <= max_bytes <= 67108864:
+            raise ValueError("Invalid byte budget")
+        if not isinstance(ranges, (list, tuple)) or len(ranges) > 100:
+            raise ValueError("Invalid range selection")
+        prepared = []
+        total = 0
+        for pair in ranges:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError("Invalid read range")
+            offset, length = pair
+            if type(offset) is not int or not 0 <= offset < 2**63 or type(length) is not int or not 0 <= length <= 16777216:
+                raise ValueError("Invalid read range")
+            total += length
+            if total > max_bytes:
+                raise ValueError("Storage byte limit exceeded")
+            prepared.append((offset, length))
+        result = []
+        with self.open_read(name) as stream:
+            for offset, length in prepared:
+                stream.seek(offset)
+                result.append(stream.read(length))
+        return tuple(result)
+
     def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True,max_depth=64,max_nodes=None):
         """Write strict UTF-8 JSON atomically under the storage byte budget."""
         import json
