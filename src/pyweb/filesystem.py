@@ -562,8 +562,26 @@ class Storage:
         try:return list(islice(lines,start,stop))
         finally:lines.close()
 
-    def line_head(self,name,count,*,max_line_bytes=65536):
-        return self.line_slice(name,0,count,max_line_bytes=max_line_bytes)
+    def line_head(self,name,count,*,max_line_bytes=65536,max_bytes=None):
+        """Read initial lines within an optional cumulative UTF-8 budget."""
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError("Invalid byte budget")
+        if max_bytes is None:
+            return self.line_slice(name,0,count,max_line_bytes=max_line_bytes)
+        from itertools import islice
+        if type(count) is not int or not 0 <= count <= 100000:
+            raise ValueError("Invalid line count")
+        lines = self.iter_lines(name,max_line_bytes=max_line_bytes)
+        result = []
+        try:
+            for line in islice(lines,count):
+                max_bytes -= len(line.encode("utf-8"))
+                if max_bytes < 0:
+                    raise ValueError("Line header byte budget exceeded")
+                result.append(line)
+            return result
+        finally:
+            lines.close()
 
     def line_tail(self,name,count,*,max_line_bytes=65536,max_lines=100000):
         from collections import deque
