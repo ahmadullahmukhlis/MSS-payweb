@@ -1839,6 +1839,12 @@ class Scheduler:
     def due_count(self,now):
         return len(self.due_callbacks(now))
 
+    def overdue_count(self, now, *, grace=0):
+        """Count jobs strictly overdue beyond a nonnegative grace period."""
+        if not self._valid_clock(now) or not self._valid_clock(grace):
+            raise ValueError("Invalid clock or grace period")
+        return sum(job[2] < now - grace for job in self.jobs)
+
     def inventory(self):
         return tuple({'interval':job[0],'next_due':job[2]} for job in self.jobs)
 
