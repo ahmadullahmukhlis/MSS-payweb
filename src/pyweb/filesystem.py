@@ -555,11 +555,22 @@ class Storage:
     def same_content(self,left,right):
         return self.size(left)==self.size(right) and self.checksum(left)==self.checksum(right)
 
-    def line_slice(self,name,start,stop,*,max_line_bytes=65536):
+    def line_slice(self,name,start,stop,*,max_line_bytes=65536,max_bytes=None):
         from itertools import islice
         if type(start) is not int or type(stop) is not int or not 0<=start<=stop<=100000: raise ValueError('Invalid line slice')
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise ValueError("Invalid byte budget")
         lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
-        try:return list(islice(lines,start,stop))
+        try:
+            result=[]
+            total=0
+            for line in islice(lines,start,stop):
+                if max_bytes is not None:
+                    total += len(line.encode("utf-8"))
+                    if total > max_bytes:
+                        raise ValueError("Line slice byte budget exceeded")
+                result.append(line)
+            return result
         finally:lines.close()
 
     def line_head(self,name,count,*,max_line_bytes=65536):
