@@ -143,14 +143,19 @@ class Storage:
             stream.seek(offset)
             return stream.read(length)
 
-    def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True,max_depth=64):
+    def put_json(self,name,value,*,max_bytes=1024*1024,overwrite=True,max_depth=64,max_nodes=None):
         """Write strict UTF-8 JSON atomically under the storage byte budget."""
         import json
         if type(max_bytes) is not int or max_bytes<0:raise ValueError("Invalid byte limit")
         if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
         remaining=max_bytes
+        nodes=0
         def validate(item,depth):
-            nonlocal remaining
+            nonlocal remaining,nodes
+            nodes+=1
+            if max_nodes is not None and (nodes>max_nodes or (isinstance(item,(dict,list,tuple)) and len(item)>max_nodes-nodes)):
+                raise ValueError("JSON exceeds node budget")
             if depth>max_depth:raise ValueError("JSON exceeds depth budget")
             remaining-=1
             if remaining<0:raise ValueError("Storage byte limit exceeded")
@@ -174,12 +179,13 @@ class Storage:
         if len(text)>max_bytes:raise ValueError("Storage byte limit exceeded")
         return self.put_stream(name,(text.encode("utf-8"),),max_bytes=max_bytes,overwrite=overwrite)
 
-    def get_json(self,name,*,max_bytes=1024*1024,max_depth=64):
+    def get_json(self,name,*,max_bytes=1024*1024,max_depth=64,max_nodes=None):
         """Read bounded JSON with strict Unicode, numeric and nesting validation."""
         from .json_serialization import strict_loads
         if type(max_depth) is not int or not 1<=max_depth<=128:
             raise ValueError("Invalid JSON budget")
-        return strict_loads(self.get_bounded(name,max_bytes=max_bytes),max_bytes=max_bytes,max_depth=max_depth)
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
+        return strict_loads(self.get_bounded(name,max_bytes=max_bytes),max_bytes=max_bytes,max_depth=max_depth,max_nodes=max_nodes)
 
     def get_text(self,name,*,max_bytes=1024*1024):
         """Read a bounded local file as strict UTF-8."""
@@ -470,12 +476,13 @@ class Storage:
         from .json_serialization import strict_lines
         return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes)
 
-    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None):
+    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None,max_nodes=None):
         """Stream JSON records under per-line, optional total-content and depth budgets."""
         from .json_serialization import strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
         if max_bytes is not None and (type(max_bytes) is not int or max_bytes<1):raise ValueError("Invalid byte budget")
         if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
         count=0
         total=0
         lines=self.iter_lines(name,max_line_bytes=max_line_bytes,max_file_bytes=max_file_bytes)
@@ -486,7 +493,7 @@ class Storage:
                 if not line.strip():continue
                 count+=1
                 if count>max_records:raise ValueError('Too many records')
-                yield strict_loads(line,max_bytes=max_line_bytes,max_depth=max_depth)
+                yield strict_loads(line,max_bytes=max_line_bytes,max_depth=max_depth,max_nodes=max_nodes)
         finally:lines.close()
 
     def count_lines(self,name,*,max_line_bytes=65536,max_lines=100000):
