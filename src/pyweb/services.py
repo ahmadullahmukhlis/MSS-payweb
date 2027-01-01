@@ -335,13 +335,17 @@ class Cache:
         from .orm_tools import sync_call
         import math
         if not isinstance(keys,(list,tuple)) or len(keys)>100 or any(not isinstance(k,str) or not k for k in keys) or len(set(keys))!=len(keys) or not callable(loader) or type(ttl) not in (int,float) or not 0<ttl<=31536000 or not math.isfinite(ttl): raise ValueError('Invalid cache load')
+        keys=tuple(keys)
         with self._lock:
             now=time.monotonic();missing=[k for k in keys if k not in self._data or self._data[k][1]<=now]
             current={k:self._data[k][0] for k in keys if k not in missing}
             if self._loading.intersection(missing):raise RuntimeError("Recursive cache loader")
+            prior={k:self._data.get(k) for k in missing}
             self._loading.update(missing)
             try:values={k:sync_call(loader,k) for k in missing}
             finally:self._loading.difference_update(missing)
+            if any(self._data.get(k) is not entry for k,entry in prior.items()):
+                raise RuntimeError('Cache entry changed during load')
             self.put_many(values,ttl)
             return {k:current[k] if k in current else values[k] for k in keys}
 
