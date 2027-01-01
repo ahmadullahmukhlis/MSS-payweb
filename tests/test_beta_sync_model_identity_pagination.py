@@ -73,5 +73,10 @@ def test_composite_identity_cursor_pagination():
             assert [(r.group_id, r.item_id) for r in bounded["data"]] == [(1, 2)]
             assert bounded["next_cursor"] is None
             assert query.resource_cursor_page_models(before=(1, 1), fields=["group_id"])["data"] == []
+            reverse = query.resource_cursor_page_models(per_page=2, fields=["group_id", "item_id"], descending=True)
+            assert reverse["data"] == [{"group_id": 2, "item_id": 1}, {"group_id": 1, "item_id": 2}]
+            assert reverse["next_cursor"] == (1, 2)
+            tail = query.cursor_page_models(before=reverse["next_cursor"], descending=True)
+            assert [(r.group_id, r.item_id) for r in tail["data"]] == [(1, 1)]
     finally:
         db.engine.dispose()

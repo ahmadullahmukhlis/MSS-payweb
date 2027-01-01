@@ -715,16 +715,18 @@ class Query:
         return self._new(self.statement.order_by(*inspect(self.model).primary_key).offset((page-1)*per_page).limit(per_page)).get()
     def page(self,page=1,per_page=20):
         items=self.paginate(page,per_page); total=self.count(); return {'data':items,'total':total,'page':page,'per_page':per_page,'last_page':(total+per_page-1)//per_page}
-    def page_models(self,page=1,per_page=20):
+    def page_models(self,page=1,per_page=20,*,descending=False):
         """Page distinct identities in primary-key order, independent of join multiplicity."""
         if type(page) is not int or type(per_page) is not int or not 1<=page<2**63 or not 1<=per_page<=100 or (page-1)*per_page>=2**63:
             raise ValueError("Invalid pagination")
         if any(getattr(self.statement,key) is not None for key in ("_limit_clause","_offset_clause","_fetch_clause")):
             raise ValueError("Pagination requires an unwindowed query")
+        if type(descending) is not bool:raise ValueError("Invalid page direction")
         keys=tuple(inspect(self.model).primary_key)
+        ordering=tuple(key.desc() for key in keys) if descending else keys
         if per_page*len(keys)>500:raise ValueError("Identity parameter budget exceeded")
         scoped=self._select()
-        statement=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*keys)
+        statement=scoped.order_by(None).with_only_columns(*keys,maintain_column_froms=True).distinct().order_by(*ordering)
         result=self.session.execute(statement.offset((page-1)*per_page).limit(per_page+1))
         try:identities=[tuple(row) for row in result.all()]
         finally:result.close()
@@ -732,12 +734,12 @@ class Query:
         if not selected:return {"data":[],"page":page,"per_page":per_page,"has_more":False}
         from sqlalchemy import and_,or_
         condition=or_(*(and_(*(key==value for key,value in zip(keys,row,strict=True))) for row in selected))
-        result=self.session.scalars(scoped.where(condition).order_by(None).order_by(*keys))
+        result=self.session.scalars(scoped.where(condition).order_by(None).order_by(*ordering))
         try:items=result.unique().all()
         finally:result.close()
         return {"data":items,"page":page,"per_page":per_page,"has_more":len(identities)>per_page}
 
-    def cursor_page_models(self,*,after=None,before=None,per_page=20):
+    def cursor_page_models(self,*,after=None,before=None,per_page=20,descending=False):
         """Read a distinct model page after a complete primary-key identity."""
         query=self
         keys=tuple(inspect(self.model).primary_key)
@@ -755,16 +757,16 @@ class Query:
             from sqlalchemy import and_,or_
             query=query.filter(or_(*(and_(*(keys[j]==values[j] for j in range(i)),key<values[i])
                                      for i,key in enumerate(keys))))
-        result=query.page_models(1,per_page)
+        result=query.page_models(1,per_page,descending=descending)
         rows=result["data"]
         cursor=inspect(rows[-1]).identity if result["has_more"] and rows else None
         return {"data":rows,"per_page":per_page,"has_more":result["has_more"],"next_cursor":cursor}
 
-    def resource_cursor_page_models(self,*,after=None,per_page=20,fields,relations=None):
+    def resource_cursor_page_models(self,*,after=None,before=None,per_page=20,fields,relations=None,descending=False):
         """Serialize a distinct cursor page without implicit lazy reads."""
         from .model_serialization import resource_selection,resource_collection
         fields,relations=resource_selection(self.model,fields,relations)
-        result=self.cursor_page_models(after=after,before=before,per_page=per_page)
+        result=self.cursor_page_models(after=after,before=before,per_page=per_page,descending=descending)
         result["data"]=resource_collection(result["data"],model=self.model,fields=fields,relations=relations)
         return result
 
