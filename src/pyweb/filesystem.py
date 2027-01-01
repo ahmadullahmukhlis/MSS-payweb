@@ -336,12 +336,15 @@ class Storage:
         manifest=self.digest_manifest(names,max_bytes=max_bytes,max_file_bytes=max_file_bytes)
         return {name:manifest[name]["sha256"] for name in names}
 
-    def get_many(self,names,*,max_bytes):
+    def get_many(self,names,*,max_bytes,max_file_bytes=None):
         if type(max_bytes) is not int or not 0<=max_bytes<=64*1024*1024:raise ValueError("Invalid total byte budget")
+        if max_file_bytes is not None and (type(max_file_bytes) is not int or max_file_bytes < 0):
+            raise ValueError("Invalid per-file byte budget")
         names=self._selected_names_for_stats(names)
         result={}
         for name in names:
-            data=self.get_bounded(name,max_bytes=max_bytes)
+            limit=max_bytes if max_file_bytes is None else min(max_bytes,max_file_bytes)
+            data=self.get_bounded(name,max_bytes=limit)
             result[name]=data
             max_bytes-=len(data)
         return result
