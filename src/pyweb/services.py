@@ -1247,6 +1247,23 @@ class Events:
 
 
 
+    def unique_listeners(self, names):
+        """Return each listener once, in first-seen event and registration order."""
+        if not isinstance(names, (list, tuple)) or len(names) > 100:
+            raise ValueError("Invalid event selection")
+        names = tuple(names)
+        if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid event selection")
+        seen = set()
+        result = []
+        for name in names:
+            for listener in self.listeners(name):
+                identity = id(listener)
+                if identity not in seen:
+                    seen.add(identity)
+                    result.append(listener)
+        return tuple(result)
+
     def common_listeners(self, names):
         """Find exact listener objects registered for every selected event."""
         if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 100 or any(
