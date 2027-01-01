@@ -801,12 +801,29 @@ class BroadcastBus:
         with self.db.transaction() as s:
             return s.scalar(select(func.count()).select_from(Broadcast).where(Broadcast.channel==channel,Broadcast.id>after))
 
+    def count_after_many(self,cursors):
+        """Count messages after each channel's own cursor without decoding payloads."""
+        from collections.abc import Mapping
+        from sqlalchemy import or_
+        if not isinstance(cursors,Mapping) or len(cursors)>100 or any(
+            not isinstance(c,str) or not 1<=len(c)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in c)
+            or type(i) is not int or not 0<=i<2**63 for c,i in cursors.items()):
+            raise ValueError("Invalid channel cursors")
+        if not cursors:return {}
+        filters=[(Broadcast.channel==c)&(Broadcast.id>i) for c,i in cursors.items()]
+        with self.db.transaction() as session:
+            stmt=select(Broadcast.channel,func.count()).where(or_(*filters)).group_by(Broadcast.channel)
+            result=session.execute(stmt)
+            try:counts=dict(result.all())
+            finally:result.close()
+        return {c:counts.get(c,0) for c in cursors}
+
     def get_message(self,channel,identity):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(identity) is not int or not 1<=identity<2**63:
             raise ValueError("Invalid message identity")
         with self.db.transaction() as s:
             row=s.scalar(select(Broadcast).where(Broadcast.channel==channel,Broadcast.id==identity))
-            return None if row is None else {"id":row.id,"payload":json.loads(row.payload),"created":row.created}
+            return None if row is None else {"id":row.id,"payload":self._decode_payload(row.payload),"created":row.created}
 
     def delete_message(self,channel,identity):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(identity) is not int or not 1<=identity<2**63:
