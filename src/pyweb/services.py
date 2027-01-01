@@ -1108,6 +1108,13 @@ class Events:
         self.listen(event,listener)
         return True
 
+    def events_for_listener(self, listener):
+        """Return registered event names containing the exact callback."""
+        if not callable(listener):
+            raise TypeError("Expected listener")
+        return tuple(event for event, callbacks in self._listeners.items()
+                     if any(callback is listener for callback in callbacks))
+
     def listeners(self,event):
         return tuple(self._listeners.get(event,()))
 
