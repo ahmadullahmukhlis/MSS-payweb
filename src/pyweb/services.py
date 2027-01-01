@@ -1211,6 +1211,10 @@ class Events:
             raise ValueError("Invalid event prefix")
         return tuple(name for name in self.event_names() if name.startswith(prefix))
 
+    def listener_counts_under(self, prefix):
+        """Inspect counts for registered event names matching a literal prefix."""
+        return {name: len(self.listeners(name)) for name in self.event_names_under(prefix)}
+
     def dispatch_required(self, event, payload=None):
         from .orm_tools import sync_call
         listeners = self.listeners(event)
