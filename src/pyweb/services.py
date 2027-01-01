@@ -1906,6 +1906,12 @@ class Scheduler:
             raise ValueError("Invalid clock")
         return tuple(job[1] for job in self.jobs if job[2] <= now)
 
+    def callbacks_due_between(self, start, end):
+        """Return callbacks with deadlines in the inclusive requested window."""
+        if not self._valid_clock(start) or not self._valid_clock(end) or start > end:
+            raise ValueError("Invalid schedule window")
+        return tuple(job[1] for job in self.jobs if start <= job[2] <= end)
+
     def seconds_until_next(self, now):
         import math
         if not self._valid_clock(now):
