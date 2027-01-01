@@ -253,8 +253,17 @@ class Container:
             try:unique=len(set(keys))
             except TypeError:raise ValueError("Invalid dependency selection") from None
             if unique!=len(keys):raise ValueError("Duplicate dependency keys")
+            stack=self._resolving.get()
+            scope=self._active_scope()
             for key in keys:
                 if not self.bound(key):raise KeyError(key)
+                if key in self._instances:continue
+                if any(active==key for active,_ in stack):
+                    raise RuntimeError(f'Circular dependency: {key!r}')
+                if self._bindings[key][1]=='scoped':
+                    if any(kind=='singleton' for _,kind in stack):
+                        raise RuntimeError('Singleton cannot capture a scoped dependency')
+                    if scope is None:raise RuntimeError('Scoped dependency requires an active scope')
             return {key:self.resolve(key) for key in keys}
 
     def autowire(self, cls, *, singleton=False, scoped=False):
