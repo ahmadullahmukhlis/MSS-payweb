@@ -453,11 +453,12 @@ class Storage:
                     raise ValueError("Storage file byte budget exceeded")
                 yield line.decode('utf-8').removesuffix('\n').removesuffix('\r')
 
-    def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True,max_records=100000,max_line_bytes=16*1048576,max_depth=64):
+    def put_json_lines(self,name,records,*,max_bytes=1048576,overwrite=True,max_records=100000,max_line_bytes=16*1048576,max_depth=64,max_nodes=None):
         from .json_serialization import dumps,strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000:raise ValueError("Invalid record budget")
         if type(max_line_bytes) is not int or not 1<=max_line_bytes<=16*1048576:raise ValueError("Invalid line budget")
         if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
         if isinstance(records,(str,bytes,bytearray,dict)):raise ValueError("Expected record iterable")
         try:records=iter(records)
         except TypeError:raise ValueError("Expected record iterable") from None
@@ -466,15 +467,18 @@ class Storage:
                 if count>max_records:raise ValueError("Too many records")
                 raw=dumps(record)
                 if len(raw.encode("utf-8"))+1>max_line_bytes:raise ValueError("Storage line exceeds budget")
-                strict_loads(raw,max_bytes=max_line_bytes,max_depth=max_depth)
+                strict_loads(raw,max_bytes=max_line_bytes,max_depth=max_depth,max_nodes=max_nodes)
                 yield raw
         stream=lines()
         try:return self.put_lines(name,stream,max_bytes=max_bytes,overwrite=overwrite)
         finally:stream.close()
 
-    def get_json_lines(self,name,*,max_records=1000,max_bytes=1048576):
+    def get_json_lines(self,name,*,max_records=1000,max_bytes=1048576,max_depth=64,max_nodes=None):
         from .json_serialization import strict_lines
-        return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes)
+        if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
+        if max_nodes is not None and (type(max_nodes) is not int or max_nodes<1):raise ValueError("Invalid JSON node budget")
+        if type(max_records) is not int or max_records<1:raise ValueError("Invalid record budget")
+        return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes,max_depth=max_depth,max_nodes=max_nodes)
 
     def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64,max_file_bytes=None,max_nodes=None):
         """Stream JSON records under per-line, optional total-content and depth budgets."""
