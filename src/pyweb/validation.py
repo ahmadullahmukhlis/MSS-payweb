@@ -514,10 +514,12 @@ class Validator:
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
 
-    def validate_array_at(self, payload, key, *, maximum=100):
+    def validate_array_at(self, payload, key, *, maximum=100, minimum=0):
         """Validate nested object arrays and report errors at indexed field paths."""
         if type(maximum) is not int or not 1 <= maximum <= 1000:
             raise ValueError("Invalid array validation budget")
+        if type(minimum) is not int or not 0 <= minimum <= maximum:
+            raise ValueError("Invalid array minimum")
         if not isinstance(key, str) or not key or "." in key:
             raise ValueError("Expected a single array field name")
         if not isinstance(payload, Mapping):
@@ -529,6 +531,8 @@ class Validator:
             raise ValidationError(self._format_errors({key: ["Must be array."]}))
         if len(rows) > maximum:
             raise ValidationError(self._format_errors({key: ["Array exceeds limit."]}))
+        if len(rows) < minimum:
+            raise ValidationError(self._format_errors({key: ["Array below minimum size."]}))
         report = self.batch_report(rows, maximum=maximum)
         if report["errors"]:
             raise ValidationError({
