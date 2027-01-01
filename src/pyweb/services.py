@@ -347,6 +347,30 @@ class Cache:
                 if result[key]: self._data[key]=(value,now+ttl)
             return result
 
+    def add_many_for(self, entries):
+        """Add missing or expired keys with individual TTLs under one lock."""
+        import math
+        if not isinstance(entries, dict) or len(entries) > 500:
+            raise ValueError("Invalid cache batch")
+        prepared = {}
+        for key, pair in entries.items():
+            if not isinstance(key, str) or not key or not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError("Invalid cache batch")
+            value, ttl = pair
+            if type(ttl) not in (int, float) or not 0 < ttl <= 31536000 or not math.isfinite(ttl):
+                raise ValueError("Invalid TTL")
+            prepared[key] = (value, ttl)
+        with self._lock:
+            now = time.monotonic()
+            result = {}
+            for key, (value, ttl) in prepared.items():
+                entry = self._data.get(key)
+                added = entry is None or entry[1] <= now
+                result[key] = added
+                if added:
+                    self._data[key] = (value, now + ttl)
+            return result
+
     def replace_many(self,values):
         if not isinstance(values,dict) or len(values)>500 or any(not isinstance(k,str) or not k for k in values): raise ValueError('Invalid cache batch')
         with self._lock:
