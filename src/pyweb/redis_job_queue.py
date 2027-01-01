@@ -269,6 +269,20 @@ class RedisQueue:
             identities.append(identity)
         return tuple(identities)
 
+    def dispatch_named(self,jobs,*,max_bytes=1048576):
+        """Submit named jobs individually and correlate returned identities."""
+        from collections.abc import Mapping
+        if not isinstance(jobs,Mapping) or not 1<=len(jobs)<=100:
+            raise ValueError("Invalid named job selection")
+        entries=tuple(jobs.items())
+        names=tuple(name for name,_ in entries)
+        if any(not isinstance(name,str) or not name.strip() or len(name)>128 or
+               any(ord(ch)<32 or ord(ch)==127 for ch in name) for name in names):
+            raise ValueError("Invalid job record identifier")
+        if len(set(names))!=len(names):raise ValueError("Duplicate job record identifier")
+        identities=self.dispatch_many([job for _,job in entries],max_bytes=max_bytes)
+        return dict(zip(names,identities,strict=True))
+
     def recover(self,*,limit=100):
         limit=_integer(limit,1,1000)
         result=self._run("recover","",limit)
