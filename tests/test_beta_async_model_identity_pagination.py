@@ -82,6 +82,11 @@ def test_async_composite_identity_cursor_pagination():
                 assert bounded["next_cursor"] is None
                 empty = await query.resource_cursor_page_models(before=(1, 1), fields=["group_id"])
                 assert empty["data"] == []
+                reverse = await query.resource_cursor_page_models(per_page=2, fields=["group_id", "item_id"], descending=True)
+                assert reverse["data"] == [{"group_id": 2, "item_id": 1}, {"group_id": 1, "item_id": 2}]
+                assert reverse["next_cursor"] == (1, 2)
+                tail = await query.cursor_page_models(before=reverse["next_cursor"], descending=True)
+                assert [(r.group_id, r.item_id) for r in tail["items"]] == [(1, 1)]
         finally:
             await engine.dispose()
     asyncio.run(exercise())
