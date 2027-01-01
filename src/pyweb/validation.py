@@ -402,10 +402,14 @@ class Validator:
                 errors[index] = exc.errors
         return {"valid": valid, "errors": errors}
 
-    def named_batch_report(self,rows,*,maximum=100,aliases=None,defaults=None):
-        """Validate named records and preserve their caller-selected identifiers."""
+    def named_batch_report(self,rows,*,maximum=100,aliases=None,defaults=None,minimum=0):
+        """Validate named records with optional minimum cardinality."""
         if type(maximum) is not int or not 1<=maximum<=1000 or not isinstance(rows,Mapping) or len(rows)>maximum:
             raise ValueError("Invalid named batch")
+        if type(minimum) is not int or not 0<=minimum<=maximum:
+            raise ValueError("Invalid named batch minimum")
+        if len(rows)<minimum:
+            raise ValueError("Named batch below minimum size")
         if aliases is not None:
             if not isinstance(aliases,Mapping) or any(not isinstance(k,str) or not k or not isinstance(v,str) or v not in self.fields for k,v in aliases.items()):
                 raise ValueError("Invalid aliases")
