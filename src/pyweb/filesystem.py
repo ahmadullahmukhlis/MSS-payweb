@@ -362,8 +362,14 @@ class Storage:
     def get_text_many(self,names,*,max_bytes):
         return {name:value.decode("utf-8") for name,value in self.get_many(names,max_bytes=max_bytes).items()}
 
-    def read_head(self,name,length):
-        return self.read_range(name,0,length)
+    def read_head(self,name,length,*,exact=False):
+        """Read a bounded header, optionally rejecting short files."""
+        if type(exact) is not bool:
+            raise ValueError("Invalid exact length option")
+        data = self.read_range(name,0,length)
+        if exact and len(data) != length:
+            raise ValueError("File header shorter than requested")
+        return data
 
     def move(self, source, destination, *, overwrite=True):
         if type(overwrite) is not bool:raise ValueError("Invalid overwrite policy")
