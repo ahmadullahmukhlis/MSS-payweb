@@ -668,20 +668,27 @@ class Storage:
         data = self.read_range(source, offset, length)
         return self.put_stream(destination, (data,), max_bytes=length, overwrite=overwrite)
 
-    def concatenate_files(self, names, destination, *, max_bytes, overwrite=False, max_source_bytes=None):
-        """Atomically concatenate files with aggregate and per-source byte limits."""
+    def concatenate_files(self, names, destination, *, max_bytes, overwrite=False, max_source_bytes=None, separator=b""):
+        """Atomically concatenate files with bounded optional separators."""
         if not isinstance(names, (list, tuple)) or not 1 <= len(names) <= 100 or type(max_bytes) is not int or max_bytes < 0:
             raise ValueError("Invalid concatenation")
         if max_source_bytes is not None and (type(max_source_bytes) is not int or max_source_bytes < 0):
             raise ValueError("Invalid source byte budget")
+        if not isinstance(separator, bytes):
+            raise TypeError("Expected byte separator")
         names = tuple(names)
+        separator_bytes = len(separator) * (len(names) - 1)
+        if separator_bytes > max_bytes:
+            raise ValueError("Storage byte limit exceeded")
         paths = [self.path(name) for name in names]
         target = self.path(destination)
         if target in paths:
             raise ValueError("Destination overlaps source")
         def chunks():
-            remaining = max_bytes
-            for name in names:
+            remaining = max_bytes - separator_bytes
+            for index, name in enumerate(names):
+                if index and separator:
+                    yield separator
                 limit = remaining if max_source_bytes is None else min(remaining, max_source_bytes)
                 for chunk in self.iter_chunks(name, max_bytes=limit):
                     remaining -= len(chunk)
