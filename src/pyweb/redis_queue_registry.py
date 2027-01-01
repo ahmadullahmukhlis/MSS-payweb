@@ -101,6 +101,17 @@ class RedisQueueRegistry:
         if self._closed:raise RuntimeError("Redis registry closed")
         return self.queues[_label(name)]
 
+    def handler_inventory(self,names=None):
+        """Inspect registered handler names without querying Redis."""
+        if self._closed:raise RuntimeError("Redis registry closed")
+        if names is None:names=tuple(self.queues)
+        if not isinstance(names,(list,tuple)) or len(names)>100:
+            raise ValueError("Invalid queue selection")
+        names=tuple(_label(name) for name in names)
+        if len(set(names))!=len(names):raise ValueError("Duplicate queue name")
+        if any(name not in self.queues for name in names):raise KeyError("Unknown queue")
+        return {name:self.queues[name].registered_names() for name in names}
+
     def attach(self,target):
         """Attach to a module or application object for Redis queue CLI discovery."""
         if self._closed:raise RuntimeError("Redis registry closed")
