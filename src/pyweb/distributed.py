@@ -506,6 +506,22 @@ class Leases:
         finally:
             self.release_many(owners)
 
+    def release_all(self,owners):
+        """Release the entire selection atomically or leave every lease unchanged."""
+        if not isinstance(owners,dict) or not 1<=len(owners)<=100 or any(
+            not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64
+            for k,o in owners.items()):
+            raise ValueError("Invalid lease identities")
+        owners=dict(owners)
+        try:
+            with self.db.transaction() as session:
+                for key in sorted(owners):
+                    stmt=delete(Lease).where(Lease.key==key,Lease.owner==owners[key])
+                    if _lease_mutation_count(session,stmt)!=1:raise _LeaseUnavailable()
+            return True
+        except _LeaseUnavailable:
+            return False
+
     def renew_all(self,owners,ttl):
         if not isinstance(owners,dict) or not 1<=len(owners)<=100 or any(not isinstance(k,str) or not 1<=len(k)<=255 or not isinstance(o,str) or not 1<=len(o)<=64 for k,o in owners.items()) or type(ttl) is not int or not 1<=ttl<=86400:
             raise ValueError("Invalid lease renewal")
@@ -514,7 +530,7 @@ class Leases:
             with self.db.transaction() as s:
                 for key in sorted(owners):
                     stmt=update(Lease).where(Lease.key==key,Lease.owner==owners[key],Lease.expires>now).values(expires=now+ttl)
-                    if s.execute(stmt).rowcount!=1:
+                    if _lease_mutation_count(s,stmt)!=1:
                         raise _LeaseUnavailable()
             return True
         except _LeaseUnavailable:
