@@ -2005,6 +2005,17 @@ class Views:
     def missing_variables(self,name,data):
         return tuple(k for k in self.variables(name) if k not in data and k not in self.env.globals)
 
+    def missing_variables_many(self, names, data):
+        """Inspect missing variables for a bounded ordered template selection."""
+        from collections.abc import Mapping
+        if not isinstance(data, Mapping):
+            raise ValueError("Invalid template context")
+        if not isinstance(names, (list, tuple)) or len(names) > 32 or any(
+                not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+            raise ValueError("Invalid view selection")
+        context = dict(data)
+        return {name: self.missing_variables(name, context) for name in names}
+
     def render_strict(self,name,/,**data):
         from jinja2 import StrictUndefined
         return self.env.overlay(undefined=StrictUndefined).get_template(name).render(**data)
