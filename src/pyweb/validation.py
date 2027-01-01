@@ -510,7 +510,9 @@ class Validator:
         except ValidationError as exc:
             raise ValidationError({prefix+path:messages for path,messages in exc.errors.items()}) from exc
 
-    def validate_at(self, payload, key):
+    def validate_at(self, payload, key, *, defaults=None):
+        if defaults is not None and (not isinstance(defaults, Mapping) or any(field not in self.fields for field in defaults)):
+            raise ValueError("Invalid validation defaults")
         if not isinstance(key,str) or not key or "." in key:
             raise ValueError("Expected a single object field name")
         if not isinstance(payload, Mapping):
@@ -518,6 +520,8 @@ class Validator:
         if key not in payload:
             raise ValidationError(self._format_errors({key: ["Field is required."]}))
         try:
+            if defaults is not None and isinstance(payload[key], Mapping):
+                return self.validate_with_defaults(payload[key], defaults)
             return self.validate(payload[key])
         except ValidationError as exc:
             raise ValidationError({f"{key}.{field}": messages for field, messages in exc.errors.items()}) from exc
