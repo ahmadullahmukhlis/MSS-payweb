@@ -406,17 +406,23 @@ class Storage:
         from .json_serialization import strict_lines
         return strict_lines(self.get_text(name,max_bytes=max_bytes),max_records=max_records,max_bytes=max_bytes)
 
-    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000):
+    def iter_json_lines(self,name,*,max_line_bytes=65536,max_records=1000,max_bytes=None,max_depth=64):
+        """Stream JSON records under per-line, optional total-content and depth budgets."""
         from .json_serialization import strict_loads
         if type(max_records) is not int or not 1<=max_records<=100000: raise ValueError('Invalid record budget')
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes<1):raise ValueError("Invalid byte budget")
+        if type(max_depth) is not int or not 1<=max_depth<=128:raise ValueError("Invalid JSON budget")
         count=0
+        total=0
         lines=self.iter_lines(name,max_line_bytes=max_line_bytes)
         try:
             for line in lines:
+                total+=len(line.encode("utf-8"))
+                if max_bytes is not None and total>max_bytes:raise ValueError("JSON lines byte budget exceeded")
                 if not line.strip():continue
                 count+=1
                 if count>max_records:raise ValueError('Too many records')
-                yield strict_loads(line,max_bytes=max_line_bytes)
+                yield strict_loads(line,max_bytes=max_line_bytes,max_depth=max_depth)
         finally:lines.close()
 
     def count_lines(self,name,*,max_line_bytes=65536,max_lines=100000):
