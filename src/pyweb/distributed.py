@@ -769,6 +769,24 @@ class BroadcastBus:
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(retention_seconds) is not int or not 1<=retention_seconds<=31536000: raise ValueError('Invalid retention')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.created<int(time.time())-retention_seconds)).rowcount
 
+    def delete_through_batch(self,channel,cursor,*,limit=500):
+        """Remove a bounded batch at or below the acknowledged channel cursor."""
+        if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel):
+            raise ValueError("Invalid channel")
+        if type(cursor) is not int or not 1<=cursor<2**63 or type(limit) is not int or not 1<=limit<=500:
+            raise ValueError("Invalid cursor budget")
+        condition=(Broadcast.channel==channel)&(Broadcast.id<=cursor)
+        with self.db.transaction() as session:
+            result=session.scalars(select(Broadcast.id).where(condition).order_by(Broadcast.id).limit(limit+1))
+            try:identities=list(result)
+            finally:result.close()
+            if not identities:return {"removed":0,"more":False}
+            result=session.execute(delete(Broadcast).where(condition,Broadcast.id.in_(identities[:limit])))
+            try:removed=result.rowcount
+            finally:result.close()
+            if not 0<=removed<=limit:raise RuntimeError("Invalid deletion count")
+            return {"removed":removed,"more":len(identities)>limit}
+
     def delete_through(self,channel,cursor):
         if not isinstance(channel,str) or not 1<=len(channel)<=160 or any(ord(ch)<32 or ord(ch)==127 for ch in channel) or type(cursor) is not int or not 1<=cursor<2**63: raise ValueError('Invalid cursor')
         with self.db.transaction() as s: return s.execute(delete(Broadcast).where(Broadcast.channel==channel,Broadcast.id<=cursor)).rowcount
