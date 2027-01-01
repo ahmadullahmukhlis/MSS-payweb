@@ -1363,6 +1363,18 @@ class Gate:
         return tuple(a for a in abilities if self.forget(a))
 
 
+    def allows_resource_threshold(self, ability, user, resources, *, minimum):
+        """Evaluate a bounded resource selection once against a grant threshold."""
+        if not isinstance(ability, str) or not ability.strip():
+            raise ValueError("Invalid ability")
+        if not isinstance(resources, (list, tuple)) or len(resources) > 100:
+            raise ValueError("Invalid resource selection")
+        snapshot = tuple(resources)
+        if type(minimum) is not int or not 1 <= minimum <= len(snapshot):
+            raise ValueError("Invalid resource threshold")
+        decisions = self.decisions_for_resources(ability, user, snapshot)
+        return sum(decisions) >= minimum
+
     def partition_resources(self, ability, user, resources):
         """Evaluate each resource once and retain original order in both partitions."""
         if not isinstance(ability, str) or not ability:
