@@ -41,10 +41,10 @@ async def async_call(callback,*args,**kwargs):
         raise TypeError("Async callback returned a lazy generator")
     return result
 
-async def async_run_transaction(factory,callback):
+async def async_run_transaction(factory,callback,*,seconds=None):
     if not callable(callback):
         raise TypeError("Callback required")
-    return (await async_transaction_batch(factory,(callback,)))[0]
+    return (await async_transaction_batch(factory,(callback,),seconds=seconds))[0]
 
 @asynccontextmanager
 async def async_savepoint_scope(session):
