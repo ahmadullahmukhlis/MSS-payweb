@@ -252,12 +252,18 @@ class RedisQueue:
     def fail(self,job,*,delay=0):
         return self._owned("fail",job,_integer(delay,0,365*86400)*1000)
 
+    @staticmethod
+    def _mutation_result(result):
+        if type(result) is not int or result not in (0,1):
+            raise RuntimeError("Invalid Redis mutation response")
+        return result==1
+
     def cancel(self,id):
-        return self._run("cancel",_identity(id))==1
+        return self._mutation_result(self._run("cancel",_identity(id)))
 
     def retry(self,id,*,confirmed=False,delay=0):
         if confirmed is not True:raise PermissionError("Retry confirmation required")
-        return self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000)==1
+        return self._mutation_result(self._run("retry",_identity(id),_integer(delay,0,365*86400)*1000))
 
     def status(self,id):
         raw=self.client.hget(self.keys[0],_identity(id))
