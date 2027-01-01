@@ -68,17 +68,20 @@ class Storage:
             Path(temporary).unlink(missing_ok=True)
         return total
 
-    def append_stream(self, name, chunks, *, max_bytes=10485760):
+    def append_stream(self, name, chunks, *, max_bytes=10485760,max_chunks=None):
         """Atomically replace a file with its old bytes followed by new chunks.
 
         Concurrent writers require external coordination.
         """
         if type(max_bytes) is not int or not 0 <= max_bytes <= 2**31-2:
             raise ValueError("Invalid append budget")
+        if max_chunks is not None and (type(max_chunks) is not int or max_chunks<1):raise ValueError("Invalid chunk count budget")
         def combined():
             if self.exists(name):
                 yield from self.iter_chunks(name,max_bytes=max_bytes)
-            yield from chunks
+            for count,chunk in enumerate(chunks,1):
+                if max_chunks is not None and count>max_chunks:raise ValueError('Storage chunk count exceeded')
+                yield chunk
         stream=combined()
         try:return self.put_stream(name,stream,max_bytes=max_bytes)
         finally:stream.close()
@@ -94,6 +97,8 @@ class Storage:
             raise TypeError("Expected bytes")
         if type(max_bytes) is not int or not 0 <= max_bytes <= 2**31-2:
             raise ValueError("Invalid prepend budget")
+        size=data.nbytes if isinstance(data,memoryview) else len(data)
+        if size>max_bytes:raise ValueError("Storage byte limit exceeded")
         data=bytes(data)
         if len(data)>max_bytes:raise ValueError("Storage byte limit exceeded")
         def combined():
