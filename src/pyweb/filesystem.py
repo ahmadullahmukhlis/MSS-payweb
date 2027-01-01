@@ -72,7 +72,7 @@ class Storage:
             raise ValueError("Invalid append budget")
         def combined():
             if self.exists(name):
-                yield from self.iter_chunks(name)
+                yield from self.iter_chunks(name,max_bytes=max_bytes)
             yield from chunks
         stream=combined()
         try:return self.put_stream(name,stream,max_bytes=max_bytes)
@@ -89,6 +89,8 @@ class Storage:
             raise TypeError("Expected bytes")
         if type(max_bytes) is not int or not 0 <= max_bytes <= 2**31-2:
             raise ValueError("Invalid prepend budget")
+        data=bytes(data)
+        if len(data)>max_bytes:raise ValueError("Storage byte limit exceeded")
         def combined():
             yield data
             if self.exists(name):
