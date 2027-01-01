@@ -185,14 +185,29 @@ class RedisQueue:
     def _run(self,op,id="",*args):
         return self.client.eval(_SCRIPT,4,*self.keys,op,id,*args)
 
-    def register(self,name,handler):
+    @staticmethod
+    def _validate_handler(name,handler):
         from inspect import iscoroutinefunction,isgeneratorfunction,isasyncgenfunction
         _label(name)
         if not callable(handler):raise TypeError("Expected job handler")
         for callback in (handler,getattr(handler,"__call__",None)):
             if iscoroutinefunction(callback) or isgeneratorfunction(callback) or isasyncgenfunction(callback):
                 raise TypeError("Expected synchronous completed job handler")
+    def register(self,name,handler):
+        self._validate_handler(name,handler)
         self.handlers[name]=handler
+
+    def register_many(self,handlers,*,replace=False):
+        """Preflight a complete handler inventory before modifying registrations."""
+        if not isinstance(handlers,dict) or not 1<=len(handlers)<=1000 or type(replace) is not bool:
+            raise ValueError("Invalid handler inventory")
+        prepared=dict(handlers)
+        for name,handler in prepared.items():
+            self._validate_handler(name,handler)
+        if not replace and any(name in self.handlers for name in prepared):
+            raise ValueError("Handler already registered")
+        self.handlers.update(prepared)
+        return len(prepared)
 
     def registered_names(self):
         """Return the registered job names in registration order."""
